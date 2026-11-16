@@ -11,13 +11,14 @@ async function axeViolations(page: Page) {
 
 for (const path of RENDERED_PAGES) {
   test(`TC-22 axe WCAG 2.2 AA, light mode: ${path}`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: 'light' });
+    // reduced motion: axe scrolls sections into view, and a 700 ms fade-in caught mid-way fails contrast at random
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
     await page.goto(path);
     expect(await axeViolations(page)).toEqual([]);
   });
 
   test(`TC-23 axe WCAG 2.2 AA incl. contrast, dark mode: ${path}`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
     await page.goto(path);
     expect(await axeViolations(page)).toEqual([]);
   });
