@@ -142,6 +142,7 @@ td .sub.phone { display: none; }
 /* ---------- phone: the rail becomes a bottom bar; rows become two-line items ---------- */
 @media (max-width: 700px) {
   :root { --pad: 16px; }
+  html { scroll-padding-bottom: 72px; } /* WCAG 2.4.11: keyboard focus scrolls above the 56px bottom bar, never under it */
   .shell { grid-template-columns: minmax(0, 1fr); }
   .rail { position: fixed; inset: auto 0 0 0; z-index: 10; height: 56px; flex-direction: row; justify-content: space-around; padding: 0 8px; border-right: 0; border-top: 1px solid var(--border); background: var(--bg); }
   .mark { margin: 0; }
