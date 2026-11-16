@@ -113,7 +113,8 @@ func TestCloneScript(t *testing.T) {
 	git("tag", "main") // the tag shadows the branch for `git fetch <url> main`
 	git("checkout", "-q", "main")
 
-	script := strings.ReplaceAll(strings.Replace(cloneScript, "cd /out", "cd "+out, 1), "/tmp/", scratch+"/")
+	// /tmp/ first: when TMPDIR is /tmp (as in CI), out itself starts with /tmp/ and must not be rewritten.
+	script := strings.Replace(strings.ReplaceAll(cloneScript, "/tmp/", scratch+"/"), "cd /out", "cd "+out, 1)
 	cmd := exec.Command("sh", "-c", script, "sh", "file://"+src, "main", "1000000", "1000", "main HEAD", strconv.Itoa(maxIgnoreBytes+1), "main")
 	cfg := append([]string{"protocol.file.allow=always"}, cloneConfig...)
 	cmd.Env = append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(len(cfg)))
