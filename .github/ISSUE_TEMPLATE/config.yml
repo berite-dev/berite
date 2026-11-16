@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/berite-dev/berite/blob/main/docs/run/security.md#report-a-vulnerability
+    about: Please don't open a public issue. Email security@berite.dev instead.
+  - name: Documentation
+    url: https://github.com/berite-dev/berite/tree/main/docs
+    about: Check the docs before filing an issue. For other questions, email hello@berite.dev.
