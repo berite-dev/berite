@@ -423,7 +423,7 @@ async function back() {
           </ul>
           <!-- D40: a placeholder only. No requests, no settings, no output; aria-disabled keeps the buttons readable and announced -->
           <section class="ai" aria-labelledby="ai-h">
-            <h3 id="ai-h">AI assist <span class="tag">Planned</span></h3>
+            <h3 id="ai-h">AI assist&nbsp;<span class="tag">Planned</span></h3>
             <p id="ai-what" class="hint">Off by default. You’ll bring your own model through an OpenAI-compatible endpoint; secrets are removed before anything leaves.</p>
             <div class="actions">
               <button v-for="a in ['Explain', 'Suggest a fix', 'Triage hint']" :key="a" class="btn" type="button" aria-disabled="true" aria-describedby="ai-what">{{ a }}</button>
