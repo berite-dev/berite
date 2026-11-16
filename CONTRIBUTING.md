@@ -1,0 +1,36 @@
+# Contributing to Berite
+
+Thanks for helping. Berite is free software under the [GNU AGPL v3.0](LICENSE) only, and every contribution is accepted under that licence.
+
+## Ways to help
+
+- **Bugs, features, docs:** open an issue and pick a template.
+- **Security issues:** don't open an issue. Email security@berite.dev ([how we handle reports](docs/run/security.md#report-a-vulnerability)).
+- **Code:** fixes, scanner integrations, code rules and docs are all welcome. For anything bigger than a small fix, open an issue first so we can agree on the approach.
+
+## Development
+
+The [Contribute section](docs/contribute/index.md) of the docs covers the setup: Go, PostgreSQL for the database tests, Docker for the scanner images, and Node.js for the web app and the end-to-end tests. The quick check before you push:
+
+```sh
+go build ./... && go vet ./... && go test ./...
+```
+
+More: [Architecture](docs/contribute/architecture.md), [Adding a scanner](docs/contribute/scanners.md), [Code rules](docs/contribute/rules.md), [These docs](docs/contribute/docs.md).
+
+## Pull requests
+
+1. Branch from `main` and keep the change focused on one thing.
+2. Add tests that prove the fix or the feature, and update the docs it touches.
+3. Title the PR `type(scope): one sentence`, at most 72 characters, for example `fix(scan): keep a scan running when Syft runs out of memory`. Types: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `ci`, `build`, `perf`, `revert`. Your commits follow the same rule ([details](docs/contribute/index.md#commit-messages-and-releases)).
+4. Fill in the PR template. The checks must pass: commit messages, and Go (gofmt, vet, tests, Gitleaks).
+
+PRs are squash-merged, so the title becomes the commit on `main`. Releases are made from these messages: a `fix` makes a patch release, a `feat` a minor one.
+
+## AI tools
+
+AI tools are welcome, as long as you review, understand and own what you submit. Read the [AI policy](docs/contribute/ai-policy.md) and tick its box in the PR template when AI generated code or content.
+
+## Code of conduct
+
+Everyone who takes part follows the [Code of conduct](CODE_OF_CONDUCT.md). Report problems to conduct@berite.dev.
