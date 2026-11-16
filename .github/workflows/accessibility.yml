@@ -73,13 +73,13 @@ jobs:
           BERITE_API_TOKEN=$token BERITE_FINGERPRINT_KEY=$(openssl rand -hex 32) BERITE_WEB_DIR=web/landing \
             BERITE_SCAN_ROOT=$RUNNER_TEMP/root BERITE_BLOB_DIR=$RUNNER_TEMP/blobs BERITE_HTTP_ADDR=127.0.0.1:8080 \
             nohup bin/berite all > "$RUNNER_TEMP/berite.log" 2>&1 &
-          for i in $(seq 60); do curl -fs "$BERITE_BASE_URL/readyz" >/dev/null && break; sleep 1; done
+          for _ in $(seq 60); do curl -fs "$BERITE_BASE_URL/readyz" >/dev/null && break; sleep 1; done
           id=$(curl -fs -H "Authorization: Bearer $token" -H 'Content-Type: application/sarif+json' \
             --data-binary @tests/e2e/fixtures/a11y-demo.sarif "$BERITE_BASE_URL/v1/imports?path=demo" | jq -r .id)
-          for i in $(seq 60); do
+          for _ in $(seq 60); do
             status=$(curl -fs -H "Authorization: Bearer $token" "$BERITE_BASE_URL/v1/scans/$id" | jq -r .status)
-            [ "$status" = done ] && break
-            [ "$status" = failed ] && { echo "import failed"; exit 1; }
+            [ "$status" = "done" ] && break
+            [ "$status" = "failed" ] && { echo "import failed"; exit 1; }
             sleep 1
           done
           echo "demo import: scan $id $status"
