@@ -38,7 +38,7 @@ Fixes #
 
 ## Checklist
 
-- [ ] I have read the [contributing guide](https://github.com/berite-dev/berite/blob/main/docs/contribute/index.md).
+- [ ] I have read the [contributing guide](https://github.com/berite-dev/berite/blob/main/CONTRIBUTING.md).
 - [ ] The PR title follows the commit rule: `type(scope): one sentence`, at most 72 characters.
 - [ ] I have added tests that prove my fix works or that my feature works.
 - [ ] I have updated the docs where relevant.

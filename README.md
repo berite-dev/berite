@@ -54,6 +54,7 @@ Every install serves the documentation at `/docs/`. Its source is in [docs/](doc
 
 ## Contributing
 
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request.
 - Set up a development environment with the [Contribute section](docs/contribute/index.md) of the documentation.
 - Read the [Code of conduct](CODE_OF_CONDUCT.md).
 - Report security issues to security@berite.dev, not in public issues.
