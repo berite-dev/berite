@@ -1,0 +1,11 @@
+// berite.dev: the landing page from web/landing. Static files only, no Worker script, so requests are free.
+// Only the custom domain serves it: workers.dev and preview URLs are off. Cloudflare Access guards berite.dev.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "berite-landing",
+  "compatibility_date": "2026-11-16",
+  "assets": { "directory": "./public", "not_found_handling": "404-page" },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "berite.dev", "custom_domain": true }]
+}

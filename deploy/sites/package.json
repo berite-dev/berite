@@ -1,0 +1,9 @@
+{
+  "name": "berite-sites",
+  "private": true,
+  "description": "Deploys the landing page (berite.dev) and the docs (docs.berite.dev) to Cloudflare Workers static assets. Not part of the product.",
+  "license": "AGPL-3.0-only",
+  "devDependencies": {
+    "wrangler": "4.163.0"
+  }
+}

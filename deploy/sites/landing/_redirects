@@ -1,0 +1,4 @@
+# The server serves the docs at /docs and its metadata at /v1/meta; the static site has neither.
+/docs      https://docs.berite.dev/              301
+/docs/*    https://docs.berite.dev/:splat        301
+/v1/meta   https://github.com/berite-dev/berite  302

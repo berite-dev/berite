@@ -28,3 +28,5 @@ tests/e2e/playwright-report/
 
 # Local compose overrides (ports, DAST targets): per install, never committed
 /compose.override.yaml
+# static site builds (deploy/sites/*/public, made by the site workflows)
+/deploy/sites/*/public/
