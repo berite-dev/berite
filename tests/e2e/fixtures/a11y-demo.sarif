@@ -1,0 +1,30 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "demo-checker",
+          "informationUri": "https://example.org/demo-checker",
+          "rules": [
+            { "id": "DEMO001", "name": "SqlInjection", "shortDescription": { "text": "SQL built from user input" }, "properties": { "security-severity": "9.1", "tags": ["CWE-89"] } },
+            { "id": "DEMO002", "name": "WeakHash", "shortDescription": { "text": "MD5 used for passwords" }, "properties": { "security-severity": "7.4", "tags": ["CWE-328"] } },
+            { "id": "DEMO003", "name": "OpenRedirect", "shortDescription": { "text": "Redirect target from a query parameter" }, "properties": { "security-severity": "5.4", "tags": ["CWE-601"] } },
+            { "id": "DEMO004", "name": "DebugEnabled", "shortDescription": { "text": "Debug mode left on" }, "properties": { "security-severity": "2.0" } }
+          ]
+        }
+      },
+      "results": [
+        { "ruleId": "DEMO001", "level": "error", "message": { "text": "The query string is built from the request's name parameter." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/users.py" }, "region": { "startLine": 12, "snippet": { "text": "cur.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")" } } } }] },
+        { "ruleId": "DEMO002", "level": "error", "message": { "text": "Passwords are hashed with MD5." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/auth.py" }, "region": { "startLine": 30 } } }] },
+        { "ruleId": "DEMO003", "level": "warning", "message": { "text": "The next parameter decides where the user is sent." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/views.py" }, "region": { "startLine": 44 } } }] },
+        { "ruleId": "DEMO004", "level": "note", "message": { "text": "DEBUG is true in the settings." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/settings.py" }, "region": { "startLine": 3 } } }] }
+      ]
+    }
+  ]
+}
