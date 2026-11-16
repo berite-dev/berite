@@ -31,7 +31,7 @@ Fixes #
 - [ ] End-to-end tests (`tests/e2e`, Playwright)
 - [ ] A real scan on a local stack (`docker compose up -d --build`)
 - [ ] Manual verification (described above)
-- [ ] Accessibility, for the landing page, docs or app: the Accessibility check's summary, then keyboard only and 200% zoom by hand
+- [ ] Accessibility, for the landing page, docs or app: the Accessibility check's PR comment, then keyboard only and 200% zoom by hand
 
 ## Screenshots / logs
 

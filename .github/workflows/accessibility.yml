@@ -2,7 +2,8 @@
 # light, at desktop and phone width, reflow at 320 px, the app's keyboard flow and CSP, and the docs' links. Runs the
 # Playwright specs against Berite built from the PR, with a PostgreSQL service and one imported SARIF as demo data
 # (no scanner images in CI, so the one test that needs a real scan's SBOM skips itself).
-# Informational: it never fails the PR. Failures show as a warning and in the job summary.
+# Informational: it never fails the PR. A second job, which runs none of the PR's code, posts the result as one PR
+# comment and updates it on every push.
 name: Accessibility
 
 on:
@@ -29,6 +30,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     continue-on-error: true # informational, also when the setup itself breaks
+    outputs:
+      report: ${{ steps.test.outputs.report }}
     services:
       postgres:
         image: postgres:18.6-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
@@ -84,24 +87,42 @@ jobs:
           done
           echo "demo import: scan $id $status"
       - name: Accessibility tests
+        id: test
         working-directory: tests/e2e
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/a11y.json
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npx playwright install --with-deps chromium
-          set +e
-          npx playwright test ui/a11y.spec.ts ui/app-a11y.spec.ts ui/docs.spec.ts --project chromium --reporter=line > "$RUNNER_TEMP/a11y.txt" 2>&1
-          rc=$?
-          cat "$RUNNER_TEMP/a11y.txt"
-          {
-            echo "## Accessibility (WCAG 2.2 AA)"
-            grep -E '^ +[0-9]+ (passed|failed|flaky|skipped)' "$RUNNER_TEMP/a11y.txt" | sed 's/^ */- /'
-            if [ "$rc" -ne 0 ]; then
-              echo; echo "Failed checks (informational, the PR is not blocked):"; echo
-              grep -E '^ +[0-9]+\) \[chromium\]' "$RUNNER_TEMP/a11y.txt" | sed -E 's/^ +[0-9]+\) \[chromium\] › /- /'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          [ "$rc" -ne 0 ] && echo "::warning title=Accessibility::Some WCAG 2.2 AA checks failed. See the job summary. This does not block the PR."
-          exit 0
+          npx playwright test ui/a11y.spec.ts ui/app-a11y.spec.ts ui/docs.spec.ts --project chromium --reporter=line,json || true
+          { echo 'report<<EOF_A11Y_REPORT'; node a11y-report.mjs "$PLAYWRIGHT_JSON_OUTPUT_NAME" "$RUN_URL"; echo 'EOF_A11Y_REPORT'; } >> "$GITHUB_OUTPUT"
       - name: Server log
         if: failure()
         run: tail -n 50 "$RUNNER_TEMP/berite.log"
+
+  comment:
+    name: Post the accessibility result on the PR
+    needs: a11y
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true # a fork's PR gets a read-only token: no comment, still no failure
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Create or update the PR comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          REPORT: ${{ needs.a11y.outputs.report }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -n "$REPORT" ]; then printf '%s\n' "$REPORT" > report.md
+          else printf '<!-- berite-a11y -->\n### Accessibility check (WCAG 2.2 AA)\n\n⚠️ The check could not run. [Run log](%s).\n' "$RUN_URL" > report.md
+          fi
+          id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq '.[] | select(.body | startswith("<!-- berite-a11y -->")) | .id' | tail -n 1)
+          if [ -n "$id" ]; then gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@report.md > /dev/null
+          else gh api "repos/$REPO/issues/$PR/comments" -F body=@report.md > /dev/null
+          fi
