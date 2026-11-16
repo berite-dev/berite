@@ -1,0 +1,107 @@
+# Accessibility review for PRs that change the landing page, the docs or the app: WCAG 2.2 AA with axe in dark and
+# light, at desktop and phone width, reflow at 320 px, the app's keyboard flow and CSP, and the docs' links. Runs the
+# Playwright specs against Berite built from the PR, with a PostgreSQL service and one imported SARIF as demo data
+# (no scanner images in CI, so the one test that needs a real scan's SBOM skips itself).
+# Informational: it never fails the PR. Failures show as a warning and in the job summary.
+name: Accessibility
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - web/landing/**
+      - web/app/**
+      - docs/**
+      - zensical.toml
+      - tests/e2e/**
+      - .github/workflows/accessibility.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a11y-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  a11y:
+    name: Accessibility (WCAG 2.2 AA)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    continue-on-error: true # informational, also when the setup itself breaks
+    services:
+      postgres:
+        image: postgres:18.6-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
+        env:
+          POSTGRES_PASSWORD: ci-only # a throwaway database inside this job
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/postgres?sslmode=disable
+      BERITE_BASE_URL: http://127.0.0.1:8080
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            web/app/package-lock.json
+            tests/e2e/package-lock.json
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Build the app, the docs and the server
+        run: |
+          (cd web/app && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+          pip install --require-hashes --only-binary=:all: -r docs/requirements.txt
+          zensical build
+          CGO_ENABLED=0 go build -o bin/berite ./cmd/berite
+      - name: Start Berite with demo findings
+        run: |
+          token=$(openssl rand -hex 32)
+          echo "::add-mask::$token"
+          echo "BERITE_API_TOKEN=$token" >> "$GITHUB_ENV"
+          psql "$DATABASE_URL" -q -c 'CREATE ROLE berite_api' -c 'CREATE ROLE berite_worker'
+          bin/berite migrate
+          mkdir -p "$RUNNER_TEMP/root/demo" "$RUNNER_TEMP/blobs"
+          BERITE_API_TOKEN=$token BERITE_FINGERPRINT_KEY=$(openssl rand -hex 32) BERITE_WEB_DIR=web/landing \
+            BERITE_SCAN_ROOT=$RUNNER_TEMP/root BERITE_BLOB_DIR=$RUNNER_TEMP/blobs BERITE_HTTP_ADDR=127.0.0.1:8080 \
+            nohup bin/berite all > "$RUNNER_TEMP/berite.log" 2>&1 &
+          for i in $(seq 60); do curl -fs "$BERITE_BASE_URL/readyz" >/dev/null && break; sleep 1; done
+          id=$(curl -fs -H "Authorization: Bearer $token" -H 'Content-Type: application/sarif+json' \
+            --data-binary @tests/e2e/fixtures/a11y-demo.sarif "$BERITE_BASE_URL/v1/imports?path=demo" | jq -r .id)
+          for i in $(seq 60); do
+            status=$(curl -fs -H "Authorization: Bearer $token" "$BERITE_BASE_URL/v1/scans/$id" | jq -r .status)
+            [ "$status" = done ] && break
+            [ "$status" = failed ] && { echo "import failed"; exit 1; }
+            sleep 1
+          done
+          echo "demo import: scan $id $status"
+      - name: Accessibility tests
+        working-directory: tests/e2e
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          set +e
+          npx playwright test ui/a11y.spec.ts ui/app-a11y.spec.ts ui/docs.spec.ts --project chromium --reporter=line > "$RUNNER_TEMP/a11y.txt" 2>&1
+          rc=$?
+          cat "$RUNNER_TEMP/a11y.txt"
+          {
+            echo "## Accessibility (WCAG 2.2 AA)"
+            grep -E '^ +[0-9]+ (passed|failed|flaky|skipped)' "$RUNNER_TEMP/a11y.txt" | sed 's/^ */- /'
+            if [ "$rc" -ne 0 ]; then
+              echo; echo "Failed checks (informational, the PR is not blocked):"; echo
+              grep -E '^ +[0-9]+\) \[chromium\]' "$RUNNER_TEMP/a11y.txt" | sed -E 's/^ +[0-9]+\) \[chromium\] › /- /'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$rc" -ne 0 ] && echo "::warning title=Accessibility::Some WCAG 2.2 AA checks failed. See the job summary. This does not block the PR."
+          exit 0
+      - name: Server log
+        if: failure()
+        run: tail -n 50 "$RUNNER_TEMP/berite.log"

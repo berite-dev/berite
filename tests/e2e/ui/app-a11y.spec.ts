@@ -15,20 +15,23 @@ async function axeViolations(page: Page) {
 }
 
 /** The newest finished scan, so the detail view has real counts and findings. */
-async function doneScanId(page: Page) {
+async function doneScanId(page: Page, needSbom = true) {
   const res = await page.request.get('/v1/scans?limit=100', { headers: { Authorization: `Bearer ${TOKEN}` } });
   // a relative path = scanned under this server's root, so its SBOM is in this server's blob dir (test runs leave others)
-  const scan = (await res.json()).scans.find((s: { status: string; path: string | null; findings: number | null; type?: string }) =>
+  const scans = (await res.json()).scans;
+  const scan = scans.find((s: { status: string; path: string | null; findings: number | null; type?: string }) =>
     s.status === 'done' && s.findings && !!s.path && !s.path.startsWith('/') /* D38: a DAST scan has path null */
     && s.type !== 'import' /* D41: an import has no SBOM */);
-  return scan?.id as number | undefined;
+  // CI has no scanner images, only an imported SARIF: the scan detail view still renders without an SBOM
+  const any = needSbom ? undefined : scans.find((s: { status: string; findings: number | null }) => s.status === 'done' && s.findings);
+  return (scan ?? any)?.id as number | undefined;
 }
 
 const VIEWS: [string, (page: Page) => Promise<string>][] = [
   ['findings', async () => '#/findings'],
   ['finding detail', async () => '#/findings?status=all&f='], // f= empty: wide screens open the first row
   ['scans', async () => '#/scans'],
-  ['scan detail', async (page) => `#/scans/${await doneScanId(page)}`],
+  ['scan detail', async (page) => `#/scans/${await doneScanId(page, false)}`],
 ];
 
 for (const scheme of ['dark', 'light'] as const) {
@@ -60,6 +63,7 @@ for (const scheme of ['dark', 'light'] as const) {
 
 test('APP-KBD keyboard only: sign in → Scans → a scan → Download SBOM → Findings → a finding', async ({ page }) => {
   const id = await doneScanId(page);
+  test.skip(!id, 'needs a scanned folder with an SBOM (CI has no scanner images)');
   await page.goto('/app/');
   const tabTo = async (target: Locator, key = 'Tab') => {
     for (let i = 0; i < 80; i++) {
