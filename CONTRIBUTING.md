@@ -24,7 +24,7 @@ More: [Architecture](docs/contribute/architecture.md), [Adding a scanner](docs/c
 2. Add tests that prove the fix or the feature, and update the docs it touches.
 3. Title the PR `type(scope): one sentence`, at most 72 characters, for example `fix(scan): keep a scan running when Syft runs out of memory`. Types: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `ci`, `build`, `perf`, `revert`. Your commits follow the same rule ([details](docs/contribute/index.md#commit-messages-and-releases)).
 4. Fill in the PR template. The checks must pass: commit messages, and Go (gofmt, vet, tests, Gitleaks).
-   Changes to the landing page, docs or app also get an Accessibility check (WCAG 2.2 AA, see the [accessibility statement](web/landing/accessibility.html)). It doesn't block the PR, but read its summary and fix what it finds.
+   Changes to the landing page, docs or app also get an Accessibility check (WCAG 2.2 AA, see the [accessibility statement](web/landing/accessibility.html)). It doesn't block the PR, but read its comment on the PR and fix what it finds.
 
 PRs are squash-merged, so the title becomes the commit on `main`. Releases are made from these messages: a `fix` makes a patch release, a `feat` a minor one.
 
