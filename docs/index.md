@@ -1,7 +1,5 @@
 ---
-revision_date: 2026-11-15
-hide:
-  - navigation
+revision_date: 2026-11-17
 ---
 
 # What is Berite?
@@ -15,6 +13,36 @@ You point it at a folder of code, a Git repository, a container image, a web app
 
 !!! info "Status"
     Berite is in early development and has no release yet. These pages describe the code as it is today. Features that don't exist yet are marked **Planned** or **Coming soon**.
+
+## Choose your path
+
+<div class="grid cards" markdown>
+
+-   **Run it**
+
+    Install Berite on your own server with Docker Compose.
+
+    [Prerequisites](run/prerequisites.md)
+
+-   **Use it**
+
+    Scan your code and work through the findings.
+
+    [Your first scan](use/index.md)
+
+-   **API**
+
+    Start scans and read findings from your own tools.
+
+    [Getting started with the API](api/index.md)
+
+-   **Contribute**
+
+    Set up a development environment and learn how the code fits together.
+
+    [Development setup](contribute/index.md)
+
+</div>
 
 ## Why run it yourself?
 
@@ -34,33 +62,3 @@ Your code, your findings and your cloud credentials stay on your servers. By def
 ## Self-hosted
 
 Berite is free and self-hosted: you run it on your own server, and the community helps when you get stuck. All of it is under the [GNU Affero General Public License v3.0](https://www.gnu.org/licenses/agpl-3.0.html), with no closed or paid-only features.
-
-## Choose your path
-
-<div class="grid cards" markdown>
-
--   **Use it**
-
-    Scan your code and work through the findings.
-
-    [Your first scan](use/index.md)
-
--   **Run it**
-
-    Install Berite on your own server with Docker Compose.
-
-    [Prerequisites](run/prerequisites.md)
-
--   **API**
-
-    Start scans and read findings from your own tools.
-
-    [Getting started with the API](api/index.md)
-
--   **Contribute**
-
-    Set up a development environment and learn how the code fits together.
-
-    [Development setup](contribute/index.md)
-
-</div>

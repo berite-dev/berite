@@ -146,14 +146,20 @@ function submitIgnore() {
   setStatus({ status: 'ignored', reason: form.value.reason, note: form.value.note.trim() })
 }
 
+// D12, WCAG 2.4.3: focus moves into the detail at every width; on wide screens the detail sits after the whole table
 async function pick(f) {
   await setQ({ f: String(f.id) })
-  if (!wide.value) { await nextTick(); window.scrollTo(0, 0); document.getElementById('detail-title')?.focus() }
-}
-async function back() {
-  const id = q.value.f
-  await setQ({ f: '' }) // the list is back in the DOM only once the route has changed
   await nextTick()
+  if (!wide.value) window.scrollTo(0, 0)
+  document.getElementById('detail-title')?.focus()
+}
+// Back to findings, or Esc in the detail: focus returns to the picked row; a wide screen keeps the finding open
+async function back() {
+  const id = String(selected.value?.id)
+  if (!wide.value) {
+    await setQ({ f: '' }) // the list is back in the DOM only once the route has changed
+    await nextTick()
+  }
   ;(document.querySelector(`[data-id="${id}"] .rowbtn`) ?? document.getElementById('main'))?.focus() // an ignored row may be filtered out now
 }
 </script>
@@ -288,7 +294,7 @@ async function back() {
           </div>
         </div>
 
-        <aside v-if="selected" class="detail" aria-labelledby="detail-title">
+        <aside v-if="selected" class="detail" aria-labelledby="detail-title" @keydown.esc="back">
           <button v-if="!wide" class="link back" type="button" @click="back">Back to findings</button>
           <span class="sev" :class="sevClass(selected.severity)">{{ selected.severity }}</span>
           <h2 id="detail-title" tabindex="-1">{{ findingTitle(selected) }}</h2>
@@ -398,7 +404,7 @@ async function back() {
               <p id="restore-what" class="hint">Makes it open again, so it counts in scans.</p>
             </template>
             <button v-else-if="!form" id="ignore-btn" class="btn" type="button" @click="openForm">Ignore…</button>
-            <form v-else class="ignore" novalidate aria-label="Ignore this finding" @submit.prevent="submitIgnore" @keydown.esc="closeForm">
+            <form v-else class="ignore" novalidate aria-label="Ignore this finding" @submit.prevent="submitIgnore" @keydown.esc.stop="closeForm">
               <fieldset :aria-invalid="triageError && !form.reason ? 'true' : null" aria-describedby="triage-error">
                 <legend>Why ignore it?</legend>
                 <label class="radio"><input id="reason-fp" v-model="form.reason" type="radio" name="reason" value="false_positive"> False positive</label>

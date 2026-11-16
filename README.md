@@ -25,6 +25,7 @@ Status: early development, not released yet.
 Needs Docker Engine 26+ with Compose v2, and about 7 GB of free disk for the vulnerability data. Use rootless Docker or a server or VM that does nothing else: the worker reaches Docker only through `docker-guard`, but the guard itself holds the Docker socket.
 
 ```sh
+git clone https://github.com/berite-dev/berite.git && cd berite
 cp .env.example .env && chmod 600 .env
 # fill in .env: the four POSTGRES_*PASSWORD values (openssl rand -hex 24 each),
 #   BERITE_API_TOKEN and BERITE_FINGERPRINT_KEY (openssl rand -hex 32 each; back up the fingerprint key),
