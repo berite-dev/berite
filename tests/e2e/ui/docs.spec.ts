@@ -79,3 +79,15 @@ test('TC-59 docs: every internal link and #anchor resolves', async ({ request })
   expect([...seen.keys()].filter((p) => p.startsWith('/docs/') && seen.get(p)).length).toBeGreaterThanOrEqual(36);
   expect(broken).toEqual([]);
 });
+
+// D65: a long error answer in a table's first column must not push "Why" off-screen on a desktop (phones may scroll).
+test('DOCS-TABLES /docs/api/scans/ at 1440: no table is wider than its column', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/docs/api/scans/');
+  const { column, tables } = await page.evaluate(() => ({
+    column: document.querySelector('.md-content__inner')!.getBoundingClientRect().width,
+    tables: [...document.querySelectorAll('.md-typeset__table table')].map((t) => t.getBoundingClientRect().width),
+  }));
+  expect(tables.length).toBeGreaterThan(1);
+  expect(tables.filter((w) => w > column + 0.5), `column ${column}px`).toEqual([]);
+});

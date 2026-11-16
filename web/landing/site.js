@@ -8,25 +8,17 @@
   root.classList.add("js");
   var still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  // 1. severity filter: one severity at a time; pressing it again shows all
+  // 1. severity filter: one severity at a time, like the app with a severity picked. The hero opens on High and never
+  //    shows all six rows at once, so it fits a laptop screen (D65).
   var ledger = document.querySelector(".frag-findings .ledger");
   if (ledger) {
     var rows = document.querySelectorAll(".frag-findings tbody tr");
-    var sub = document.querySelector(".frag-findings .title-row .sub");
-    var all = sub ? sub.textContent : "";
     ledger.querySelectorAll("button").forEach(function (b) {
       if (b.querySelector(".zero")) b.disabled = true; // nothing to show at this severity
       b.addEventListener("click", function () {
-        var on = b.getAttribute("aria-pressed") !== "true";
-        ledger.querySelectorAll("button").forEach(function (o) { o.setAttribute("aria-pressed", String(o === b && on)); });
+        ledger.querySelectorAll("button").forEach(function (o) { o.setAttribute("aria-pressed", String(o === b)); });
         var sev = b.querySelector(".label").textContent.toLowerCase();
-        var n = 0;
-        rows.forEach(function (r) {
-          var hit = !on || r.querySelector(".sev-" + sev);
-          r.hidden = !hit;
-          if (hit) n++;
-        });
-        if (sub) sub.textContent = on ? n + " " + sev + " of " + all.charAt(0).toLowerCase() + all.slice(1) : all;
+        rows.forEach(function (r) { r.hidden = !r.querySelector(".sev-" + sev); });
       });
     });
   }

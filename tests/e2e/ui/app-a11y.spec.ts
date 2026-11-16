@@ -103,6 +103,24 @@ test('APP-KBD keyboard only: sign in → Scans → a scan → Download SBOM → 
   await expect(page.locator('#detail-title')).toHaveText(title);
 });
 
+// D65 / WCAG 2.4.3: on a wide screen the detail comes after the whole table; picking a row moves focus into it.
+test('APP-KBD-DETAIL 1440px: a keyboard pick reaches "Ignore…" in 5 Tabs or fewer, Esc returns to the row', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, '#/findings');
+  await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
+  const row = page.locator('tbody .rowbtn').first();
+  test.skip(!(await row.count()), 'needs a done scan with open findings');
+  await row.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#detail-title')).toBeFocused();
+  const ignore = page.getByRole('button', { name: 'Ignore…' });
+  let tabs = 0;
+  while (tabs < 5 && !(await ignore.evaluate((el) => el === document.activeElement))) { await page.keyboard.press('Tab'); tabs++; }
+  await expect(ignore).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(row).toBeFocused();
+});
+
 test('APP-CSP the app runs under the server’s CSP: header set, 0 violations, 0 third-party requests', async ({ page, baseURL }) => {
   const problems: string[] = [];
   page.on('console', (m) => { if (/Content.Security.Policy|Refused to/i.test(m.text())) problems.push(m.text()); });
