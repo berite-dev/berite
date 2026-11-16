@@ -52,6 +52,7 @@ func TestCloudFailedClass(t *testing.T) {
 	if c := cloudFailed("ClientAuthenticationError: invalid client secret"); c != "cloud_auth" {
 		t.Errorf("bad keys: %q", c)
 	}
+	needImage(t, "berite-zap:2.17.0")
 	s := &Service{Docker: docker.New("/var/run/docker.sock")}
 	sc := prowler
 	sc.image, sc.cmd, sc.env, sc.memory = "berite-zap:2.17.0", []string{"sh", "-c", `printf %s "$E" >&2; exit 1`}, []string{"E=" + string(b)}, 0

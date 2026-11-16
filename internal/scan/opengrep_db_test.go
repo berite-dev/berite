@@ -34,6 +34,11 @@ func TestOpengrepRules(t *testing.T) {
 	defer cancel()
 	s := &Service{Docker: docker.New("/var/run/docker.sock"), Images: map[string]string{"opengrep": os.Getenv("BERITE_OPENGREP_IMAGE")}}
 	sc := opengrep
+	if img := s.Images["opengrep"]; img != "" {
+		needImage(t, img)
+	} else {
+		needImage(t, sc.image)
+	}
 	sc.cmd = []string{"scan", "--test", "--strict", "--disable-version-check", "/rules"}
 	var out []byte
 	err := s.sandboxed(ctx, &sc, docker.Spec{User: fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), Mounts: []docker.Mount{
