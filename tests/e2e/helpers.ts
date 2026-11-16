@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 
-export const PAGES = ['/', '/privacy.html'];
+export const PAGES = ['/', '/privacy.html', '/accessibility.html'];
 /** Pages a human can land on, incl. the custom 404 body (served with status 404). */
 export const RENDERED_PAGES = [...PAGES, '/does-not-exist'];
 /** Plain-text extras linked from every footer (brief: D24, D26). */
