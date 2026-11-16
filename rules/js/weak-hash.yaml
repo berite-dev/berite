@@ -1,0 +1,40 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.weak-hash
+    message: >-
+      A broken hash function (MD5, MD4, MD2 or SHA-1) is used. Collisions are cheap, and as a password hash it falls
+      to precomputed tables in seconds.
+    severity: MEDIUM
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-328", "CWE-327"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        For passwords use a slow salted hash (argon2, bcrypt, scrypt: crypto.scrypt); for integrity and signatures use
+        SHA-256 or better (crypto.createHash("sha256")). A checksum with no security role may keep MD5: mark it so.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: $C.createHash("$ALG", ...)
+                  - pattern: createHash("$ALG", ...)
+                  - pattern: $C.hash("$ALG", ...)
+              - metavariable-regex:
+                  metavariable: $ALG
+                  regex: (?i)^(md2|md4|md5|sha1|sha-1|rsa-md5|rsa-sha1|md5-sha1)$
+          - pattern: $CJS.MD5(...)
+          - pattern: $CJS.SHA1(...)
+          - pattern: md5(...)
+          - pattern: sha1(...)
+      - pattern-not: $CJS.MD5.$X(...)
+      # a checksum of a file's bytes (build artefacts, ETags, dedupe) has no security role
+      - pattern-not-inside: |
+          $B = <... $FS.readFile(...) ...>;
+          ...
+          $V = <... $H.update($B, ...) ...>;
+      - pattern-not-inside: |
+          $B = <... $FS.readFileSync(...) ...>;
+          ...
+          $V = <... $H.update($B, ...) ...>;

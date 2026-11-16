@@ -1,0 +1,150 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.code-injection
+    message: >-
+      Request data is run as JavaScript (eval, new Function, a string timer, or node:vm). An attacker runs any code
+      in the server process: read files and secrets, or start a shell.
+    severity: HIGH
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-94", "CWE-95"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Never evaluate request data. Parse it as data instead (JSON.parse, a small expression parser with an
+        allow-list of operations), or map the input to one of a fixed set of functions.
+    mode: taint
+    pattern-sources:
+      # --- shared framework sources (D46-04, BUG-50): the same block in every taint rule ---
+      # plain Node http: the request URL (also parsed: new URL(req.url, base), url.parse(req.url, true).query)
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.url
+              - pattern: $REQ.originalUrl
+              - pattern: $REQ.path
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|context|context\.request)$
+      # NestJS: a handler parameter bound with @Query() / @Body() / @Param() / @Headers() / @Cookies()
+      - patterns:
+          - pattern-inside: |
+              function $M(..., @$D(...) $P: $T, ...) { ... }
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $D
+              regex: ^(Query|Body|Param|Headers|Cookies)$
+      # Next.js route handler: the dynamic segments, GET(request, { params })
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $F($R, {..., $P, ...}: $T, ...) { ... }
+              - pattern-inside: |
+                  function $F($R, {..., $P, ...}, ...) { ... }
+              - pattern-inside: |
+                  ($R, {..., $P, ...}: $T, ...) => { ... }
+              - pattern-inside: |
+                  ($R, {..., $P, ...}, ...) => { ... }
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^_?(req|request)$
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^params$
+      # Next.js page: Page({ searchParams })
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $F({..., $P, ...}: $T, ...) { ... }
+              - pattern-inside: |
+                  function $F({..., $P, ...}, ...) { ... }
+              - pattern-inside: |
+                  ({..., $P, ...}: $T, ...) => { ... }
+              - pattern-inside: |
+                  ({..., $P, ...}, ...) => { ... }
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^searchParams$
+      # Next.js Server Action: formData.get('field')
+      - pattern-either:
+          - pattern: formData.get(...)
+          - pattern: formData.getAll(...)
+      # --- end of the shared block ---
+      # destructured handler parameters: ({ query, body }: Request, res) => ..., ({ params }, res) => ...
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          ({..., $P, ...}: $T, ...) => { ... }
+                      - pattern-inside: |
+                          function $F({..., $P, ...}: $T, ...) { ... }
+                  - metavariable-regex:
+                      metavariable: $T
+                      regex: ^(.*Request.*|Req)$
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          ({..., $P, ...}, $RES, ...) => { ... }
+                      - pattern-inside: |
+                          function $F({..., $P, ...}, $RES, ...) { ... }
+                  - metavariable-regex:
+                      metavariable: $RES
+                      regex: ^(res|response|resp|reply)$
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(query|body|params|cookies|headers)$
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+              - pattern: $REQ.params
+              - pattern: $REQ.cookies
+              - pattern: $REQ.headers
+              - pattern: $REQ.nextUrl
+              - pattern: $REQ.json()
+              - pattern: $REQ.text()
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|context|context\.request)$
+      # a header read, req.get('Host') / ctx.request.header('X-Url'): only on a handler's request parameter, and only
+      # the result (exact), so an HTTP client called request (Playwright's request.get(path)) is not a source
+      - patterns:
+          - pattern-either:
+              - pattern-inside: function $F(..., $R, ...) { ... }
+              - pattern-inside: (..., $R, ...) => { ... }
+          - pattern-either:
+              - pattern: $R.get(...)
+              - pattern: $R.header(...)
+              - pattern: $R.request.get(...)
+              - pattern: $R.request.header(...)
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|ctx|context)$
+        exact: true
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: parseInt(...)
+          - pattern: Number(...)
+          - pattern: JSON.stringify(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: eval($C)
+              - pattern: window.eval($C)
+              - pattern: globalThis.eval($C)
+              - pattern: new Function(..., $C)
+              - pattern: Function(..., $C)
+              - pattern: setTimeout($C, ...)
+              - pattern: setInterval($C, ...)
+              - pattern: $VM.runInContext($C, ...)
+              - pattern: $VM.runInNewContext($C, ...)
+              - pattern: $VM.runInThisContext($C, ...)
+              - pattern: $VM.compileFunction($C, ...)
+              - pattern: new $VM.Script($C, ...)
+              - pattern: new Script($C, ...)
+              - pattern: new $VM.SourceTextModule($C, ...)
+          - focus-metavariable: $C

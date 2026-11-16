@@ -1,0 +1,161 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.reflected-xss
+    message: >-
+      Request data is marked as safe HTML or sent as HTML without escaping (html_safe, raw, render html:, a Roda or
+      Sinatra route returning the string). A <script> or onerror= in it runs in the user's browser.
+    severity: HIGH
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-79"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Let the template escape the value (<%= value %>, not raw / html_safe / <%==). If some HTML must stay, pass
+        it through sanitize(value, tags: [...]) or Rails::Html::SafeListSanitizer, or escape it first with
+        ERB::Util.html_escape / CGI.escapeHTML / Rack::Utils.escape_html.
+    mode: taint
+    pattern-sources:
+      # --- shared Ruby request sources (D49): the same block in every Ruby taint rule ---
+      # Rails / Sinatra params (not a method's own parameter that happens to be called params)
+      - patterns:
+          - pattern-either:
+              - pattern: params
+              - pattern: cookies[...]
+          - pattern-not-inside: |
+              def $M(..., params, ...)
+                ...
+              end
+          - pattern-not-inside: |
+              def self.$M(..., params, ...)
+                ...
+              end
+      # the request object: Rails (request), Rack/Sinatra (request, req), Roda (request)
+      - patterns:
+          - pattern-either:
+              - pattern: $R.params
+              - pattern: $R.GET
+              - pattern: $R.POST
+              - pattern: $R.query_parameters
+              - pattern: $R.request_parameters
+              - pattern: $R.path_parameters
+              - pattern: $R.raw_post
+              - pattern: $R.body
+              - pattern: $R.headers
+              - pattern: $R.cookies
+              - pattern: $R.referer
+              - pattern: $R.referrer
+              - pattern: $R.url
+              - pattern: $R.original_url
+              - pattern: $R.fullpath
+              - pattern: $R.path
+              - pattern: $R.path_info
+              - pattern: $R.query_string
+              - pattern: $R.user_agent
+              # only env keys the client sets (headers, query, path); app keys like "app.user" are set by the app
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|rack_request)$
+      # Rack env: only the keys the client sets (headers, query, path); keys like "app.user" are set by the app
+      - patterns:
+          - pattern: $R.env[$K]
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|req|request|rack_request)$
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^["'](HTTP_|QUERY_STRING|PATH_INFO|REQUEST_URI|REQUEST_PATH|rack\.input)
+      # Roda: r is the request inside route / hash_branch blocks
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  route do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  route(...) do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  hash_branch(...) do |r|
+                    ...
+                  end
+          - pattern-either:
+              - pattern: r.params
+              - pattern: r.GET
+              - pattern: r.POST
+              - pattern: r.body
+              - pattern: r.cookies
+              - pattern: r.referrer
+              - pattern: r.url
+              - pattern: r.path
+              - pattern: r.query_string
+      # Roda typecast_params: the string and raw getters (int, pos_int, float, bool, date... are typed)
+      - patterns:
+          - pattern: typecast_params.$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(str|nonempty_str|str!|nonempty_str!|any|any!|array|array!|Hash|Hash!|file|file!)$
+      # Roda: a path segment captured with the String matcher, r.on "files", String do |name|
+      - patterns:
+          - pattern-inside: |
+              $R.$VERB(..., String, ...) do |..., $X, ...|
+                ...
+              end
+          - pattern: $X
+          # the routing tree's request (r), not OptionParser#on("--x", String) { |v| }
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|request)$
+      # --- end of the shared Ruby sources ---
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: h(...)
+          - pattern: html_escape(...)
+          - pattern: ERB::Util.html_escape(...)
+          - pattern: ERB::Util.h(...)
+          - pattern: CGI.escapeHTML(...)
+          - pattern: Rack::Utils.escape_html(...)
+          - pattern: sanitize(...)
+          - pattern: strip_tags(...)
+          - pattern: $X.to_i
+          - pattern: $X.to_json
+          - pattern: json_escape(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $H.html_safe
+              - pattern: raw($H)
+              - pattern: 'render(..., html: $H, ...)'
+              - pattern: 'render html: $H'
+              - pattern: response.write($H)
+              - pattern: 'r.halt([$S, $HD, [$H]])'
+          - focus-metavariable: $H
+      # a Roda / Sinatra route block whose last value is an HTML string: the response body (BUG-54)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $R.$VERB(...) do
+                    ...
+                    $H
+                  end
+              - pattern-inside: |
+                  $R.$VERB(...) do |...|
+                    ...
+                    $H
+                  end
+              - pattern-inside: |
+                  $VERB(...) do
+                    ...
+                    $H
+                  end
+          - metavariable-regex:
+              metavariable: $VERB
+              regex: ^(get|post|put|patch|delete|is|on|root)$
+          - metavariable-regex:
+              metavariable: $H
+              regex: ^"\s*<
+          - focus-metavariable: $H
+      # shortcut: `...` before $H is not anchored to the block's end, so a bare HTML string that is not the last
+      # statement counts too (dead code in practice). Costs ~18 s on ubicloud's 1,982 files (14 → 32 s for this rule).

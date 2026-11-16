@@ -1,0 +1,244 @@
+<script setup>
+import { ref, computed, watch, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { all, api, startScan, importSarif, isLive, stateWord, usePoll } from '../api.js'
+import { when, whenShort, duration, plural, errorText, unchecked, scanLabel, providerName, tokenText, twin, importText, bytes, shortDigest, CLOUDS, cloudName } from '../format.js'
+
+const router = useRouter()
+const scans = ref(null) // null = loading
+const error = ref('')
+const mode = ref('path') // 'path' = a directory, 'target' = a web app URL (DAST, D38), 'image' = a local image ref (D48), 'cloud' = a cloud account (D47), 'repo_id' = a registered repo (D39); also the API's field name
+const path = ref('') // the directory, the URL, or the repo's branch/commit
+const cloud = ref('aws')
+const repoId = ref('')
+const repoData = ref(null) // GET /v1/repos, loaded on mount
+const startError = ref('')
+const starting = ref(false)
+const mine = ref(0) // the scan started from this screen; its progress goes to the live line
+const live = ref('')
+watch([mode, cloud], () => { startError.value = ''; path.value = '' })
+const MODES = [['path', 'Directory'], ['target', 'Web app URL'], ['image', 'Container image'], ['repo_id', 'Repository'], ['cloud', 'Cloud account'], ['import', 'Import SARIF']]
+const FIELD = { path: 'Directory', target: 'URL', image: 'Image' }
+// Import SARIF (D41): a file from any tool, into a directory ('' = type one) or a registered repo (its default branch)
+const MAX_SARIF = 20 * 1048576 // the API's cap (413 above it)
+const file = ref(null)
+const into = ref('')
+const pickFile = (e) => { file.value = e.target.files[0] ?? null; startError.value = file.value?.size > MAX_SARIF ? `This file is ${bytes(file.value.size)}; the limit is 20\u00a0MiB.` : '' }
+const repo = computed(() => repoData.value?.repos.find((r) => r.id === repoId.value))
+// the token state, said before the scan, not after a failed clone
+const repoNote = computed(() => {
+  const p = repoData.value?.providers.find((x) => x.name === repo.value?.provider)
+  return p?.token_set === false ? `${tokenText(p)} A public repository still clones; a private one fails.` : ''
+})
+
+// BUG-37: twin repos (one path on GitHub and GitLab) are told apart against the listed scans
+const label = (s) => scanLabel(s, scans.value ?? [])
+
+function line(s) {
+  const of = `${s.type === 'import' ? 'Import' : 'Scan'} ${s.id} of ${label(s)}`
+  if (s.status === 'done') return `${of} finished in ${duration(s.started_at, s.finished_at)}: ${plural(s.findings ?? 0, 'open finding')}, ${(s.new_findings ?? 0).toLocaleString('en')} new${s.reopened_findings ? `, ${s.reopened_findings.toLocaleString('en')} reopened` : ''}.${unchecked(s) ? ` ${unchecked(s)}.` : ''}`
+  if (s.status === 'failed') return `${of} failed. ${errorText(s.error)}`
+  return `${of} is ${stateWord(s)}.`
+}
+
+async function load() {
+  error.value = ''
+  try { scans.value = await all('/v1/scans', 'scans'); kick() } catch (e) {
+    if (e.status !== 401) error.value = `Couldn't load scans: ${e.message}.`
+  }
+}
+// the poll reads only the newest page and keeps the older rows as they were
+async function refresh() {
+  const page = (await (await api('/v1/scans?limit=100')).json()).scans
+  const min = page.at(-1)?.id ?? Infinity
+  scans.value = [...page, ...(scans.value ?? []).filter((s) => s.id < min)]
+  const m = scans.value.find((s) => s.id === mine.value)
+  if (m) live.value = line(m)
+}
+const kick = usePoll(refresh, () => scans.value?.some((s) => isLive(s)))
+async function loadRepos() {
+  try {
+    repoData.value = await (await api('/v1/repos')).json()
+    if (!repo.value) repoId.value = repoData.value.repos[0]?.id ?? ''
+  } catch { repoData.value = false } // Repository mode then says it couldn't load them
+}
+onMounted(() => { load(); loadRepos() })
+
+async function submit() {
+  const p = path.value.trim()
+  if (mode.value === 'import') return submitImport(p)
+  const body = mode.value === 'repo_id' ? repo.value && { repo_id: repoId.value, ...(p && { ref: p }) } : mode.value === 'cloud' ? { cloud: cloud.value } : p && { [mode.value]: p }
+  if (!body || starting.value) return
+  starting.value = true
+  startError.value = ''
+  try {
+    const { id } = await startScan(body)
+    mine.value = id
+    live.value = `Scan ${id} of ${mode.value === 'repo_id' ? `${repo.value.full_name}@${p || 'HEAD'}${twin(repo.value.url, repoData.value.repos.map((x) => x.url))}` : mode.value === 'cloud' ? cloudName(cloud.value) : p} is queued.`
+    path.value = ''
+    await refresh()
+    kick()
+  } catch (e) {
+    // the API's own 400 text at the field ("DAST disabled", "target origin … is not in BERITE_DAST_TARGETS",
+    // D47 "cloud scanning not configured: set BERITE_AWS_… for the worker"; the worker reports its credentials at start)
+    if (e.status !== 401) startError.value = `Couldn't start the scan: ${e.message}.${e.message === 'DAST disabled' ? ' Set BERITE_DAST_TARGETS on the server to turn it on.' : e.message.startsWith('cloud scanning not configured') ? ' Then restart the worker.' : ''}`
+  } finally {
+    starting.value = false
+  }
+}
+
+async function submitImport(p) {
+  const r = repoData.value?.repos?.find((x) => x.id === into.value)
+  if (!file.value || (!r && !p) || file.value.size > MAX_SARIF || starting.value) return
+  starting.value = true
+  startError.value = ''
+  try {
+    const { id, results } = await importSarif(r ? { repo_id: r.id } : { path: p }, file.value)
+    mine.value = id
+    path.value = ''
+    await refresh()
+    // after refresh, which says only "is queued"; the next poll says how it went
+    live.value = `Import ${id} of ${file.value.name} into ${r ? r.full_name + twin(r.url, repoData.value.repos.map((x) => x.url)) : p}: ${plural(results, 'result')}, queued.`
+    kick()
+  } catch (e) {
+    // the API's own 400 text at the field ("invalid SARIF: version must be \"2.1.0\"", "path: …")
+    if (e.status !== 401) startError.value = `Couldn't import the file: ${e.message}.`
+  } finally {
+    starting.value = false
+  }
+}
+
+const known = computed(() => (mode.value === 'repo_id' ? [] : [...new Set((scans.value ?? []).map((s) => s[mode.value === 'import' ? 'path' : mode.value]).filter((p) => p && !p.startsWith('/')))]))
+const summary = computed(() => {
+  const s = scans.value?.[0]
+  if (!s) return 'No scans yet.'
+  if (s.status === 'done') return `The latest ${s.type === 'import' ? 'import' : 'scan'}, ${s.id} of ${label(s)}, finished at ${whenShort(s.finished_at)} with ${plural(s.findings ?? 0, 'open finding')}${unchecked(s) ? `; ${unchecked(s)}` : ''}.`
+  if (s.status === 'failed') return `The latest ${s.type === 'import' ? 'import' : 'scan'}, ${s.id} of ${label(s)}, failed.`
+  return `Scan ${s.id} of ${label(s)} is ${stateWord(s)}.`
+})
+const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
+</script>
+
+<template>
+  <div>
+    <div class="title-row">
+      <div>
+        <h1>Scans</h1>
+        <p class="sub">
+          <template v-if="scans">{{ summary }}</template>
+          <span v-else-if="!error" class="skel" />
+        </p>
+      </div>
+      <form class="start" @submit.prevent="submit">
+        <div class="seg" role="group" aria-label="What to scan">
+          <button v-for="[m, word] in MODES" :key="m" type="button" :aria-pressed="mode === m" @click="mode = m">{{ word }}</button>
+        </div>
+        <template v-if="mode === 'repo_id'">
+          <template v-if="repoData?.repos.length">
+            <label for="scan-repo">Repository</label>
+            <select id="scan-repo" v-model="repoId" name="repo_id" class="select span" aria-describedby="scan-path-hint">
+              <option v-for="r in repoData.repos" :key="r.id" :value="r.id">{{ r.full_name }} ({{ providerName(r.provider) }})</option>
+            </select>
+            <label for="scan-ref">Branch or commit</label>
+            <input id="scan-ref" v-model="path" name="ref" class="input mono" autocomplete="off" spellcheck="false"
+              aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError ? 'true' : null">
+            <button class="btn primary" type="submit" :disabled="starting">{{ starting ? 'Starting…' : 'Start scan' }}</button>
+            <p id="scan-path-hint" class="hint">Empty scans the default branch. <strong v-if="repoNote" class="warn">{{ repoNote }}</strong></p>
+          </template>
+          <p v-else class="hint span-all">
+            <template v-if="repoData === false">Couldn't load the repositories. <button class="link" type="button" @click="loadRepos">Retry</button></template>
+            <template v-else-if="repoData">No repositories yet. <RouterLink to="/repos">Add one under Repositories</RouterLink>.</template>
+          </p>
+        </template>
+        <template v-else-if="mode === 'import'">
+          <label for="scan-file">SARIF file</label>
+          <input id="scan-file" type="file" name="sarif" class="file span" accept=".sarif,.json,application/sarif+json,application/json" required
+            aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError ? 'true' : null" @change="pickFile">
+          <label for="scan-into">Into</label>
+          <select id="scan-into" v-model="into" name="into" class="select" :class="{ span: !into }">
+            <option value="">A directory…</option>
+            <optgroup v-if="repoData?.repos.length" label="Repositories (default branch)">
+              <option v-for="r in repoData.repos" :key="r.id" :value="r.id">{{ r.full_name }} ({{ providerName(r.provider) }})</option>
+            </optgroup>
+          </select>
+          <template v-if="!into">
+            <label for="scan-path">Directory</label>
+            <input id="scan-path" v-model="path" name="path" class="input mono" list="scan-paths" autocomplete="off" spellcheck="false"
+              required aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError ? 'true' : null">
+            <datalist id="scan-paths"><option v-for="p in known" :key="p" :value="p" /></datalist>
+          </template>
+          <button class="btn primary" type="submit" :disabled="starting">{{ starting ? 'Importing…' : 'Import' }}</button>
+          <p id="scan-path-hint" class="hint"><template v-if="file">{{ file.name }}: {{ bytes(file.size) }}. </template>SARIF 2.1.0 from any tool (CodeQL, Semgrep, …), .sarif or .json, up to 20&nbsp;MiB. Its results become Code findings.</p>
+        </template>
+        <template v-else-if="mode === 'cloud'">
+          <label for="scan-cloud">Provider</label>
+          <select id="scan-cloud" v-model="cloud" name="cloud" class="select" aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError ? 'true' : null">
+            <option v-for="(c, k) in CLOUDS" :key="k" :value="k">{{ c[0] }}</option>
+          </select>
+          <button class="btn primary" type="submit" :disabled="starting">{{ starting ? 'Starting…' : 'Start scan' }}</button>
+          <p id="scan-path-hint" class="hint">Read-only checks of the {{ CLOUDS[cloud][1].toLowerCase() }} the worker’s credentials can see. The credentials stay on the worker, and the scanner reaches only the provider’s API.</p>
+        </template>
+        <template v-else>
+          <label for="scan-path">{{ FIELD[mode] }}</label>
+          <input id="scan-path" v-model="path" :name="mode" class="input mono" list="scan-paths" autocomplete="off" spellcheck="false"
+            :inputmode="mode === 'target' ? 'url' : null" required aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError ? 'true' : null">
+          <datalist id="scan-paths"><option v-for="p in known" :key="p" :value="p" /></datalist>
+          <button class="btn primary" type="submit" :disabled="starting">{{ starting ? 'Starting…' : 'Start scan' }}</button>
+          <p v-if="mode === 'path'" id="scan-path-hint" class="hint">A folder under the scan root, such as <code>berite</code>.</p>
+          <p v-else-if="mode === 'image'" id="scan-path-hint" class="hint">An image already in this host’s Docker, such as <code>alpine:3.20.3</code>; Berite never pulls one.</p>
+          <p v-else id="scan-path-hint" class="hint">Only URLs on the server’s allow-list (<code>BERITE_DAST_TARGETS</code>) can be scanned.</p>
+        </template>
+        <p id="scan-start-error" class="field-error" role="alert">{{ startError }}</p>
+      </form>
+    </div>
+
+    <p class="live" aria-live="polite">{{ live }}</p>
+
+    <p v-if="error" class="banner" role="alert">{{ error }} <button class="link" type="button" @click="load">Retry</button></p>
+
+    <div v-else-if="scans && !scans.length" class="panel empty">
+      <strong>Start your first scan</strong>
+      <p>Type a folder under the scan root in Directory above, for example a repository, and press Start scan.
+        Berite runs its scanners on it offline and lists what they find.</p>
+    </div>
+
+    <div v-else class="list panel">
+      <table class="scans">
+        <caption class="sr-only">Scans, newest first.</caption>
+        <thead>
+          <tr>
+            <th scope="col">Scan</th>
+            <th scope="col" class="c-dir">What was scanned</th>
+            <th scope="col">Status</th>
+            <th scope="col" class="n">Open<span class="hide-phone"> findings</span></th>
+            <th scope="col" class="n c-wide">New</th>
+            <th scope="col" class="n c-wide">Fixed</th>
+            <th scope="col" class="n c-wide">Dup ratio</th>
+            <th scope="col" class="n c-wide">Finished</th>
+            <th scope="col" class="n c-wide">Took</th>
+          </tr>
+        </thead>
+        <tbody v-if="!scans">
+          <tr v-for="i in 6" :key="i"><td colspan="9"><span class="skel" /></td></tr>
+        </tbody>
+        <tbody v-else>
+          <tr v-for="s in scans" :key="s.id" :class="{ 'is-selected': s.id === mine }" @click="router.push(`/scans/${s.id}`)">
+            <td>
+              <RouterLink class="rowlink mono" :to="`/scans/${s.id}`" @click.stop>Scan {{ s.id }}</RouterLink>
+              <span v-if="importText(s)" class="sub">{{ importText(s) }}</span>
+              <span class="sub mono phone path">{{ label(s) }}<template v-if="s.image_digest"> · {{ shortDigest(s.image_digest) }}</template></span><span v-if="s.finished_at" class="sub mono phone">{{ when(s.finished_at) }}</span>
+            </td>
+            <td class="c-dir"><span class="mono path" :title="label(s)">{{ label(s) }}</span><span v-if="s.image_digest" class="sub mono" :title="s.image_digest">image {{ shortDigest(s.image_digest) }}</span></td>
+            <td><span class="state" :class="`st-${s.status}`">{{ stateWord(s) }}</span></td>
+            <td class="n mono">{{ dash(s.findings) }}</td>
+            <td class="n mono c-wide">{{ dash(s.new_findings) }}</td>
+            <td class="n mono c-wide">{{ dash(s.fixed_findings) }}</td>
+            <td class="n mono c-wide">{{ s.dup_ratio == null ? '—' : s.dup_ratio.toFixed(2) }}</td>
+            <td class="n mono c-wide">{{ when(s.finished_at) || '—' }}</td>
+            <td class="n mono c-wide">{{ duration(s.started_at, s.finished_at) || '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</template>

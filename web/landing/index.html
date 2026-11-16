@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Berite: multiple scanners in one install</title>
+<meta name="description" content="Berite runs open-source security scanners on your own server and merges their reports into one list. For teams that keep code in-house. AGPLv3, in early development.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0a1020" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3f6fb" media="(prefers-color-scheme: light)">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:image" content="https://berite.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Berite: Multiple scanners in one install">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/styles.css">
+<script src="/site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="top">
+  <a class="word" href="/" translate="no"><picture><source srcset="/lockup-light.svg" media="(prefers-color-scheme: light)"><img src="/lockup-dark.svg" alt="Berite" width="96" height="36"></picture></a>
+  <nav aria-label="Main"><ul>
+    <li><a href="#how">Scan</a></li>
+    <li><a href="#features">Features</a></li>
+    <li><a href="#self-host">Self-host</a></li>
+    <li><a href="#quick-start">Quick start</a></li>
+    <li><a href="/docs/">Docs</a></li>
+  </ul></nav>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="say">
+      <h1 id="hero-title"><span class="line"><span>Multiple scanners</span></span><span class="line"><span>in one install</span></span></h1>
+      <p class="lede">Berite runs open-source security scanners on your own server and merges their reports into one list. For teams that keep code in-house.</p>
+      <div class="acts">
+        <a class="btn-main" href="/docs/run/install/">Install Berite</a>
+        <a class="link" href="#quick-start">Read the quick start</a>
+      </div>
+      <p class="status">Not launched yet. The scanners and the app run today in a development build.</p>
+    </div>
+    <figure class="stage" aria-labelledby="hero-cap">
+      <figcaption id="hero-cap" class="cap demo">Demo data</figcaption>
+      <div class="frag frag-findings" data-ui><!--F:hero--><div class="title-row"><div><p class="frag-title">Findings</p><p class="sub">6 open findings in myrepo; the most severe is high.</p></div></div>
+<div class="ledger" role="group" aria-label="Filter by severity"><button type="button" aria-pressed="false"><span class="label">Critical</span><span class="value zero">0</span></button><button type="button" aria-pressed="false"><span class="label">High</span><span class="value sev-high">3</span></button><button type="button" aria-pressed="false"><span class="label">Medium</span><span class="value sev-medium">3</span></button><button type="button" aria-pressed="false"><span class="label">Low</span><span class="value zero">0</span></button></div>
+<div class="list panel"><table><caption class="sr-only">Findings in myrepo, most severe first.</caption><thead><tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col" class="c-loc">Location</th><th scope="col" class="c-src">Reported by</th><th scope="col" class="c-seen n">Last seen</th></tr></thead><tbody><tr data-id="7"><td><span class="sev sev-high">high</span></td><td><span class="rowbtn" title="lodash vulnerable to Code Injection via _.template imports key names">lodash vulnerable to Code Injection via <code>_.template</code> imports key names</span><span class="sub">dependency · <code class="nobr">CVE-2026-4800</code></span><span class="sub phone">lodash@4.17.15 · 2 sources</span></td><td class="c-loc"><code title="lodash@4.17.15">lodash@4.17.15</code><span class="sub">myrepo</span></td><td class="c-src"><span class="tag">2 sources</span></td><td class="c-seen n"><span class="num">2026-10-27 08:34</span><span class="sub">first 2026-10-27</span></td></tr><tr data-id="3"><td><span class="sev sev-high">high</span></td><td><span class="rowbtn">Prototype Pollution in lodash</span><span class="sub">dependency · <code class="nobr">CVE-2020-8203</code></span><span class="sub phone">lodash@4.17.15 · 2 sources</span></td><td class="c-loc"><code title="lodash@4.17.15">lodash@4.17.15</code><span class="sub">myrepo</span></td><td class="c-src"><span class="tag">2 sources</span></td><td class="c-seen n"><span class="num">2026-10-27 08:34</span><span class="sub">first 2026-10-27</span></td></tr><tr data-id="1" class="is-selected"><td><span class="sev sev-high">high</span></td><td><span class="rowbtn">Command Injection in lodash</span><span class="sub">dependency · <code class="nobr">CVE-2021-23337</code></span><span class="sub phone">lodash@4.17.15 · 2 sources</span></td><td class="c-loc"><code title="lodash@4.17.15">lodash@4.17.15</code><span class="sub">myrepo</span></td><td class="c-src"><span class="tag">2 sources</span></td><td class="c-seen n"><span class="num">2026-10-27 08:34</span><span class="sub">first 2026-10-27</span></td></tr><tr data-id="11"><td><span class="sev sev-medium">medium</span></td><td><span class="rowbtn" title="lodash vulnerable to Prototype Pollution via array path bypass in _.unset and _.omit">lodash vulnerable to Prototype Pollution via array path bypass in <code>_.unset</code> and <code>_.omit</code></span><span class="sub">dependency · <code class="nobr">CVE-2026-2950</code></span><span class="sub phone">lodash@4.17.15 · 2 sources</span></td><td class="c-loc"><code title="lodash@4.17.15">lodash@4.17.15</code><span class="sub">myrepo</span></td><td class="c-src"><span class="tag">2 sources</span></td><td class="c-seen n"><span class="num">2026-10-27 08:34</span><span class="sub">first 2026-10-27</span></td></tr><tr data-id="9"><td><span class="sev sev-medium">medium</span></td><td><span class="rowbtn" title="Lodash has Prototype Pollution Vulnerability in _.unset and _.omit functions">Lodash has Prototype Pollution Vulnerability in <code>_.unset</code> and <code>_.omit</code> functions</span><span class="sub">dependency · <code class="nobr">CVE-2025-13465</code></span><span class="sub phone">lodash@4.17.15 · 2 sources</span></td><td class="c-loc"><code title="lodash@4.17.15">lodash@4.17.15</code><span class="sub">myrepo</span></td><td class="c-src"><span class="tag">2 sources</span></td><td class="c-seen n"><span class="num">2026-10-27 08:34</span><span class="sub">first 2026-10-27</span></td></tr><tr data-id="5"><td><span class="sev sev-medium">medium</span></td><td><span class="rowbtn">Regular Expression Denial of Service (ReDoS) in lodash</span><span class="sub">dependency · <code class="nobr">CVE-2020-28500</code></span><span class="sub phone">lodash@4.17.15 · 2 sources</span></td><td class="c-loc"><code title="lodash@4.17.15">lodash@4.17.15</code><span class="sub">myrepo</span></td><td class="c-src"><span class="tag">2 sources</span></td><td class="c-seen n"><span class="num">2026-10-27 08:34</span><span class="sub">first 2026-10-27</span></td></tr></tbody></table></div>
+<!--/F:hero--></div>
+    </figure>
+  </section>
+
+  <section id="how" class="how" aria-labelledby="how-title">
+    <div class="how-head">
+      <h2 id="how-title">What happens when you scan</h2>
+      <div class="clauses">
+        <p class="clause c1">Five scanners send 6 reports. Berite turns them into 5 findings.</p>
+        <p class="clause c2">You upgrade minimist and mark the CI key as a false positive. The rescan shows 1 fixed and 1 ignored.</p>
+        <p class="clause c3">A pull request adds ansi-regex 5.0.0. Berite posts 1 new finding on the request, and main stays as it was.</p>
+      </div>
+    </div>
+    <fieldset class="track">
+      <legend class="sr-only">Stage of the demo</legend>
+      <span class="stop"><input type="radio" name="stage" id="st1" value="1" checked><label for="st1">First scan</label></span>
+      <span class="stop"><input type="radio" name="stage" id="st2" value="2"><label for="st2">Fix, rescan</label></span>
+      <span class="stop"><input type="radio" name="stage" id="st3" value="3"><label for="st3">Pull request</label></span>
+    </fieldset>
+    <div class="how-show">
+      <div class="how-frags">
+        <p class="demo">Demo data</p>
+        <div class="frag frag-scan c1" data-ui><div class="title-row"><div><p class="frag-title">Scan 1 of webshop</p><p class="sub"><span class="state st-done">done</span> · <span>Finished 2026-10-29 22:55 after 20 s.</span></p></div></div><dl class="kpis panel"><div><dt>Open findings</dt><dd class="num">5</dd><dd class="kpi-sub">1 secret, 1 dependency, 2 IaC, 1 code finding</dd></div><div><dt>New in this scan</dt><dd class="num">5</dd></div><div><dt>Fixed by this scan</dt><dd class="num">0</dd></div><div><dt>Scanner reports</dt><dd class="num">6</dd></div><div><dt>Dup ratio</dt><dd class="num">1.20</dd><dd class="kpi-sub">6 reports, 5 open findings</dd></div></dl><div class="list panel"><table><caption class="sr-only">Findings after scan 1: all five are new and open.</caption><thead><tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col">Status</th></tr></thead><tbody><tr><td><span class="sev sev-critical">critical</span></td><td><span class="rowbtn">Prototype Pollution in minimist</span><span class="sub">dependency · <code>minimist@1.2.5</code> · 2 sources</span></td><td><span class="state st-open">open</span><span class="sub">new</span></td></tr><tr><td><span class="sev sev-high">high</span></td><td><span class="rowbtn">aws-access-token</span><span class="sub">secret · <code>ci/test.env:1</code></span></td><td><span class="state st-open">open</span><span class="sub">new</span></td></tr><tr><td><span class="sev sev-high">high</span></td><td><span class="rowbtn">subprocess call with shell=True identified, security issue.</span><span class="sub">Code · <code>app.py:6</code></span></td><td><span class="state st-open">open</span><span class="sub">new</span></td></tr><tr><td><span class="sev sev-high">high</span></td><td><span class="rowbtn">Image user should not be &#39;root&#39;</span><span class="sub">IaC · <code>Dockerfile</code></span></td><td><span class="state st-open">open</span><span class="sub">new</span></td></tr><tr><td><span class="sev sev-low">low</span></td><td><span class="rowbtn">No HEALTHCHECK defined</span><span class="sub">IaC · <code>Dockerfile</code></span></td><td><span class="state st-open">open</span><span class="sub">new</span></td></tr></tbody></table></div></div>
+        <div class="frag frag-scan c2" data-ui><div class="title-row"><div><p class="frag-title">Scan 2 of webshop</p><p class="sub"><span class="state st-done">done</span> · <span>Finished 2026-10-29 22:55 after 17 s.</span></p></div></div><dl class="kpis panel"><div><dt>Open findings</dt><dd class="num">3</dd><dd class="kpi-sub">2 IaC, 1 code finding</dd></div><div><dt>New in this scan</dt><dd class="num">0</dd></div><div><dt>Fixed by this scan</dt><dd class="num">1</dd></div><div><dt>Scanner reports</dt><dd class="num">4</dd></div><div><dt>Dup ratio</dt><dd class="num">1.33</dd><dd class="kpi-sub">4 reports, 3 open findings</dd></div></dl><div class="list panel"><table><caption class="sr-only">Findings after scan 2: the dependency is fixed, the secret is ignored as a false positive, three stay open.</caption><thead><tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col">Status</th></tr></thead><tbody><tr class="is-selected"><td><span class="sev sev-critical">critical</span></td><td><span class="rowbtn">Prototype Pollution in minimist</span><span class="sub">dependency · <code>minimist@1.2.5</code> · 2 sources</span></td><td><span class="state st-done">fixed</span><span class="sub">fix in 1.2.6</span></td></tr><tr class="is-selected"><td><span class="sev sev-high">high</span></td><td><span class="rowbtn">aws-access-token</span><span class="sub">secret · <code>ci/test.env:1</code></span></td><td><span class="state st-ignored">ignored</span><span class="sub">false positive</span></td></tr><tr><td><span class="sev sev-high">high</span></td><td><span class="rowbtn">subprocess call with shell=True identified, security issue.</span><span class="sub">Code · <code>app.py:6</code></span></td><td><span class="state st-open">open</span></td></tr><tr><td><span class="sev sev-high">high</span></td><td><span class="rowbtn">Image user should not be &#39;root&#39;</span><span class="sub">IaC · <code>Dockerfile</code></span></td><td><span class="state st-open">open</span></td></tr><tr><td><span class="sev sev-low">low</span></td><td><span class="rowbtn">No HEALTHCHECK defined</span><span class="sub">IaC · <code>Dockerfile</code></span></td><td><span class="state st-open">open</span></td></tr></tbody></table></div></div>
+        <div class="frag frag-scan frag-pr c3" data-ui><div class="title-row"><div><p class="frag-title">Pull request #4</p><p class="sub">Adds ansi-regex 5.0.0 · commit <code>0fe28add6075</code></p></div></div><div class="panel pad"><p class="frag-h">Status from Berite</p><p><span class="state st-failed">failure</span> · 1 new (1 critical/high), 5 open</p></div><div class="panel pad"><p class="frag-h">Comment from Berite</p><p><strong>Berite</strong> scanned <code>0fe28add6075</code>: <strong>5 open findings, 1 new.</strong></p><table class="counts"><caption class="sr-only">Open and new findings on the pull request, by severity</caption><thead><tr><td></td><th scope="col">Critical</th><th scope="col">High</th><th scope="col">Medium</th><th scope="col">Low</th><th scope="col">Info</th></tr></thead><tbody><tr><th scope="row">Open</th><td>0</td><td>4</td><td>0</td><td>1</td><td>0</td></tr><tr><th scope="row">New</th><td>0</td><td>1</td><td>0</td><td>0</td><td>0</td></tr></tbody></table><p class="frag-sub">New findings (top 1 of 1)</p><p><span class="sev sev-high">high</span> dependency · Inefficient Regular Expression Complexity in chalk/ansi-regex (<code>pkg:npm/ansi-regex@5.0.0</code>) · <code>package-lock.json</code></p></div><p class="pr-main">Main is not touched: still 3 open, 1 ignored, 1 fixed.</p></div>
+      </div>
+      <div class="limits">
+        <h3>Each scanner gets its own container</h3>
+        <ul>
+          <li>No network. The web-app scanners reach only the apps you allow-list, the cloud scanner only your cloud’s API.</li>
+          <li>A read-only filesystem.</li>
+          <li>All Linux capabilities dropped.</li>
+          <li>Never root, no new privileges.</li>
+          <li>1&nbsp;GiB of memory and 2&nbsp;CPUs.</li>
+          <li>At most 256 processes.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="merged" class="merged" aria-labelledby="merged-title">
+    <div class="merged-say">
+      <h2 id="merged-title">Duplicates become one finding</h2>
+      <p>The two dependency scanners both report CVE-2021-23337 in lodash 4.17.15. Berite keeps one finding with one fingerprint and lists both scanners under it.</p>
+      <p>A rescan matches findings by that fingerprint, so a finding you fixed shows as fixed instead of vanishing. For a secret, the fingerprint is all Berite stores. The value never reaches the database.</p>
+    </div>
+    <figure class="merged-fig" aria-labelledby="merged-cap">
+      <figcaption id="merged-cap" class="demo">Demo data</figcaption>
+      <div class="frag frag-detail" data-ui><!--F:detail--><div class="detail panel"><span class="sev sev-high">high</span><p class="frag-h" id="md-detail-title">Command Injection in lodash</p><dl><dt>Rule</dt><dd><code>CVE-2021-23337</code></dd><dt>Package</dt><dd><code>lodash@4.17.15</code></dd><dt>Vulnerability</dt><dd><code>CVE-2021-23337, GHSA-35jh-r3h4-6jhm</code></dd><dt>Package URL</dt><dd><code>pkg:npm/lodash@4.17.15</code></dd><dt>Repository</dt><dd><code>myrepo</code></dd><dt>Kind</dt><dd>dependency</dd><dt>Status</dt><dd><span>open</span></dd><dt>First seen</dt><dd class="num">2026-10-27 08:33</dd><dt>Last seen</dt><dd><span class="num">2026-10-27 08:34</span> <span class="a">scan 2</span></dd><dt>Fingerprint</dt><dd class="fp"><code title="382aaa9c1db63d6e55e387fc80d3645ac453e6c3e027f3c7a0b974e7c320d300">382aaa9c…</code><span class="btn icon"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-1h-8v8h1"></path></svg></span></dd></dl><p class="frag-h">Merged from 2 sources</p><ul class="sources"><li><code>grype</code><code class="muted">GHSA-35jh-r3h4-6jhm</code></li><li><code>osv-scanner</code><code class="muted">GHSA-35jh-r3h4-6jhm</code></li></ul></div><!--/F:detail--></div>
+    </figure>
+  </section>
+
+  <section id="features" class="features" aria-labelledby="features-title">
+    <div class="features-head">
+      <h2 id="features-title">What it checks today</h2>
+      <p>All of it runs in today’s development build, unless an item says otherwise.</p>
+    </div>
+    <div class="lists">
+      <div class="group">
+        <h3>Scanning</h3>
+        <ul class="items">
+          <li><span class="what">Secrets</span><span class="line">Keys and tokens in your code. Berite stores a fingerprint, never the secret.</span></li>
+          <li><span class="what">Dependencies</span><span class="line">Known-vulnerable packages, with the versions that fix them. In Go code it also tells you whether the vulnerable function is called.</span></li>
+          <li><span class="what">Container images</span><span class="line">Images already on your Docker host, matched the same way.</span></li>
+          <li><span class="what">Licences</span><span class="line">Packages whose licence is on your deny list.</span></li>
+          <li><span class="what">Infrastructure code</span><span class="line">Misconfigured Terraform, Dockerfiles, Kubernetes manifests and Helm charts.</span></li>
+          <li><span class="what">Code</span><span class="line">Python, Go, JavaScript, TypeScript and Ruby, plus SARIF from the tools you already run.</span></li>
+          <li><span class="what">Web apps</span><span class="line">Detection-only checks on web apps you allow-list. Nothing that attacks or changes them.</span><span class="when">Off by default</span></li>
+          <li id="feature-cloud"><span class="what">Cloud accounts</span><span class="line">Read-only checks of your AWS accounts. Azure and GCP: coming soon.</span></li>
+        </ul>
+      </div>
+      <div class="group">
+        <h3>Workflow</h3>
+        <ul class="items">
+          <li><span class="what">One list</span><span class="line">Duplicates are merged, and a rescan marks what you fixed as fixed.</span></li>
+          <li><span class="what">Pull requests</span><span class="line">One status and one comment per pull or merge request, on GitHub or GitLab.</span><span class="when">Off by default</span></li>
+          <li><span class="what">Exports</span><span class="line">CycloneDX and SPDX SBOMs and a SARIF file per scan, for your findings tracker or code scanning view.</span></li>
+          <li><span class="what">Triage</span><span class="line">Ignore a finding as a false positive or accepted risk, and restore it any time.</span></li>
+          <li><span class="what">Coverage gaps</span><span class="line">A dependency Berite could not check is listed as a gap, never skipped.</span></li>
+          <li><span class="what">AI on findings</span><span class="line">Explanations, triage and fix proposals, worked out from the scanners’ findings. Opt-in, with your own key or a local model.</span><span class="when">Coming soon</span></li>
+        </ul>
+      </div>
+    </div>
+    <details class="which">
+      <summary>Which scanners?</summary>
+      <dl>
+        <dt>Secrets</dt><dd>Gitleaks 8.30.1</dd>
+        <dt>Dependencies</dt><dd>Syft 1.55.0, Grype 0.121.0, OSV-Scanner 2.7.0, govulncheck 1.9.0</dd>
+        <dt>Container images</dt><dd>Syft 1.55.0, Grype 0.121.0, OSV-Scanner 2.7.0</dd>
+        <dt>Licences</dt><dd>Grant 0.6.8</dd>
+        <dt>Infrastructure code</dt><dd>Trivy 0.76.1</dd>
+        <dt>Code</dt><dd>Bandit 1.9.4, gosec 2.30.0, Opengrep 1.33.1 with Berite’s own rules</dd>
+        <dt>Web apps</dt><dd>ZAP 2.17.0, Nuclei 3.11.1</dd>
+        <dt>Cloud accounts</dt><dd>Prowler 5.47.0</dd>
+      </dl>
+      <p>Each one’s licence and notices: <a href="/lawyers.txt">lawyers.txt</a>.</p>
+    </details>
+  </section>
+
+  <section id="self-host" class="editions" aria-labelledby="self-host-title">
+    <div class="ed-head">
+      <h2 id="self-host-title">Where Berite runs</h2>
+      <p class="statement">Everybody deserves <span class="nowrap">easy-to-manage</span> <span class="nowrap">open-source</span> security scanners.</p>
+    </div>
+    <p class="promise">Self-hosted: your code, findings and credentials stay on your servers.</p>
+    <div class="table-wrap">
+      <table>
+        <caption class="sr-only">Self-hosted Berite at a glance</caption>
+        <tbody>
+          <tr><th scope="row">Status</th><td>In development</td></tr>
+          <tr><th scope="row">Who runs it</th><td>You</td></tr>
+          <tr><th scope="row">Where your code is</th><td>Your servers</td></tr>
+          <tr><th scope="row">Licence</th><td>AGPLv3</td></tr>
+          <tr><th scope="row">Price</th><td>Free</td></tr>
+          <tr><th scope="row">Support</th><td>Community</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="fine">Berite is free software under the <a href="https://www.gnu.org/licenses/agpl-3.0.html">GNU Affero General Public License v3.0</a>.</p>
+  </section>
+
+  <section id="quick-start" class="quick" aria-labelledby="quick-title">
+    <div class="quick-say">
+      <h2 id="quick-title">Quick start</h2>
+      <p>Fetching the vulnerability data needs about 7&nbsp;GB of disk. With web-app, Git and cloud scanning off, it is the only step that goes online.</p>
+    </div>
+    <figure class="frag frag-term" data-ui aria-labelledby="term-cap">
+      <figcaption id="term-cap" class="demo">Demo data</figcaption>
+<pre class="term"><code><span class="p">$</span> cp .env.example .env &amp;&amp; chmod 600 .env
+<span class="c"># edit .env: database passwords, BERITE_API_TOKEN, BERITE_FINGERPRINT_KEY, BERITE_SCAN_ROOT</span>
+<span class="p">$</span> set -a; . ./.env; set +a
+<span class="p">$</span> docker compose up -d --build --wait
+<span class="p">$</span> docker compose run --rm dbupdate
+<span class="p">$</span> auth="Authorization: Bearer $BERITE_API_TOKEN"
+<span class="p">$</span> curl -s -H "$auth" -H 'Content-Type: application/json' \
+    -d '{"path":"myrepo"}' http://127.0.0.1:8080/v1/scans
+{"id":1,"status":"queued"}
+<span class="p">$</span> curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1 \
+    | jq -c '{status, findings, raw_findings, dup_ratio}'
+{"status":"done","findings":6,"raw_findings":12,"dup_ratio":2}
+<span class="p">$</span> curl -s -H "$auth" http://127.0.0.1:8080/v1/findings \
+    | jq '.findings[0] | {kind, rule_id, purl, severity, sources: [.sources[].rule_id]}'
+{
+  "kind": <span class="s">"dependency"</span>,
+  "rule_id": <span class="s">"CVE-2026-2950"</span>,
+  "purl": <span class="s">"pkg:npm/lodash@4.17.15"</span>,
+  "severity": <span class="s">"medium"</span>,
+  "sources": [
+    <span class="s">"GHSA-f23m-r3pf-42rh"</span>,
+    <span class="s">"GHSA-f23m-r3pf-42rh"</span>
+  ]
+}
+<span class="p">$</span> curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1/sbom -o sbom.cdx.json
+<span class="p">$</span> curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1/sarif -o findings.sarif</code></pre>
+    </figure>
+  </section>
+</main>
+
+<footer class="foot">
+  <p class="foot-what">Berite, free software (AGPLv3)</p>
+  <ul>
+    <li><a href="/docs/">Docs</a></li>
+    <li><a href="/humans.txt">Humans.txt</a></li>
+    <li><a href="/lawyers.txt">Lawyers.txt</a></li>
+    <li><a href="/.well-known/security.txt">Security.txt</a></li>
+    <li><a href="/v1/meta">Source code</a></li>
+    <li><a href="/privacy.html#contact">Contact</a></li>
+  </ul>
+  <p class="foot-end"><a href="/privacy.html">Privacy</a></p>
+</footer>
+</body>
+</html>

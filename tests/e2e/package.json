@@ -1,0 +1,17 @@
+{
+  "name": "berite-e2e",
+  "private": true,
+  "engines": {
+    "node": ">=26.13.0 <27"
+  },
+  "description": "Black-box tests for Berite (API, a11y, HTML validity, container). See docs/qa/test-plan.md.",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "test": "playwright test",
+    "list": "playwright test --list"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.64.1"
+  }
+}

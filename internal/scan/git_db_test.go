@@ -1,0 +1,659 @@
+package scan
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// forge is a fake GitHub or GitLab REST API: commit statuses, the token owner (/user), PR comments / MR notes. It
+// answers 401 without the token and 403 when someone edits a comment they don't own, like the real ones.
+type forge struct {
+	*httptest.Server
+	mu       sync.Mutex
+	statuses []map[string]string // + "sha"
+	comments []fcomment
+	creates  int
+	edits    int
+	bad      int // requests without the right token
+}
+
+type fcomment struct {
+	ID         int64
+	Body, User string
+}
+
+const forgeUser = "berite-bot"
+
+func fakeForge(t *testing.T, provider, token, project string, pr int) *forge {
+	t.Helper()
+	f := &forge{}
+	mux := http.NewServeMux()
+	auth := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			ok := r.Header.Get("Authorization") == "Bearer "+token
+			if provider == "gitlab" {
+				ok = r.Header.Get("PRIVATE-TOKEN") == token && r.Header.Get("Authorization") == ""
+			}
+			if !ok || r.UserAgent() != "berite" {
+				f.mu.Lock()
+				f.bad++
+				f.mu.Unlock()
+				http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+				return
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			h(w, r)
+		}
+	}
+	list := func(w http.ResponseWriter, r *http.Request) {
+		out := []map[string]any{}
+		if r.URL.Query().Get("page") == "1" {
+			for _, c := range f.comments {
+				who := map[string]any{"login": c.User}
+				if provider == "gitlab" {
+					out = append(out, map[string]any{"id": c.ID, "body": c.Body, "author": map[string]any{"username": c.User}, "system": false})
+					continue
+				}
+				out = append(out, map[string]any{"id": c.ID, "body": c.Body, "user": who})
+			}
+		}
+		json.NewEncoder(w).Encode(out)
+	}
+	create := func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Body string }
+		json.NewDecoder(r.Body).Decode(&in)
+		f.creates++
+		f.comments = append(f.comments, fcomment{int64(100 + len(f.comments)), in.Body, forgeUser})
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte(`{}`))
+	}
+	edit := func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		var in struct{ Body string }
+		json.NewDecoder(r.Body).Decode(&in)
+		for i, c := range f.comments {
+			if c.ID == id {
+				if c.User != forgeUser {
+					http.Error(w, `{"message":"forbidden"}`, http.StatusForbidden)
+					return
+				}
+				f.comments[i].Body = in.Body
+				f.edits++
+				w.Write([]byte(`{}`))
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}
+	status := func(w http.ResponseWriter, r *http.Request) {
+		var in map[string]string
+		json.NewDecoder(r.Body).Decode(&in)
+		in["sha"] = r.PathValue("sha")
+		f.statuses = append(f.statuses, in)
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte(`{}`))
+	}
+	n := strconv.Itoa(pr)
+	if provider == "github" {
+		mux.HandleFunc("GET /user", auth(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, `{"login":%q}`, forgeUser) }))
+		mux.HandleFunc("POST /repos/"+project+"/statuses/{sha}", auth(status))
+		mux.HandleFunc("GET /repos/"+project+"/issues/"+n+"/comments", auth(list))
+		mux.HandleFunc("POST /repos/"+project+"/issues/"+n+"/comments", auth(create))
+		mux.HandleFunc("PATCH /repos/"+project+"/issues/comments/{id}", auth(edit))
+	} else {
+		// The project id is the escaped path (g%2Fsub%2Fp): one segment, so a raw "/" in it would 404 here.
+		p := "/api/v4/projects/" + strings.ReplaceAll(project, "/", "%2F")
+		mux.HandleFunc("GET /api/v4/user", auth(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, `{"username":%q}`, forgeUser) }))
+		mux.HandleFunc("POST "+p+"/statuses/{sha}", auth(status))
+		mux.HandleFunc("GET "+p+"/merge_requests/"+n+"/notes", auth(list))
+		mux.HandleFunc("POST "+p+"/merge_requests/"+n+"/notes", auth(create))
+		mux.HandleFunc("PUT "+p+"/merge_requests/"+n+"/notes/{id}", auth(edit))
+	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("fake %s: unexpected %s %s", provider, r.Method, r.URL.EscapedPath())
+		http.NotFound(w, r)
+	})
+	f.Server = httptest.NewServer(mux)
+	t.Cleanup(f.Close)
+	return f
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// gitDBService is an e2eService with both providers configured: repos on github.com and gitlab.test, unique owner
+// names per run, and everything the test registers deleted afterwards.
+func gitDBService(t *testing.T) (*Service, context.Context, string) {
+	t.Helper()
+	s, ctx := e2eService(t, t.TempDir())
+	gh, gl, err := NewGitHosts("https://gitlab.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.GitHub, s.GitLab = gh, gl
+	s.RepoMaxBytes, s.RepoMaxFiles = 1<<30, 300000
+	owner := "bt" + randHex(4)
+	t.Cleanup(func() {
+		c := context.Background()
+		like := "%/" + owner + "/%"
+		s.Pool.Exec(c, `DELETE FROM job WHERE payload->>'scan_id' IN (SELECT id::text FROM scan WHERE path LIKE $1)`, like)
+		s.Pool.Exec(c, `DELETE FROM finding WHERE asset LIKE $1`, like)
+		s.Pool.Exec(c, `DELETE FROM scan WHERE path LIKE $1`, like)
+		s.Pool.Exec(c, `DELETE FROM repo WHERE url LIKE $1`, like)
+	})
+	return s, ctx, owner
+}
+
+// req calls h with a JSON body (and path values) and returns status + body.
+func req(h http.HandlerFunc, method, target, body string, hdr map[string]string, pv ...string) (int, []byte) {
+	r := httptest.NewRequest(method, target, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	for k, v := range hdr {
+		r.Header.Set(k, v)
+	}
+	for i := 0; i+1 < len(pv); i += 2 {
+		r.SetPathValue(pv[i], pv[i+1])
+	}
+	w := httptest.NewRecorder()
+	h(w, r)
+	return w.Code, w.Body.Bytes()
+}
+
+func ghSig(secret string, body []byte) string {
+	m := hmac.New(sha256.New, []byte(secret))
+	m.Write(body)
+	return "sha256=" + hex.EncodeToString(m.Sum(nil))
+}
+
+// TestReposAndHooks: /v1/repos (create, idempotent re-create, 400s, list with provider state, delete), POST /v1/scans
+// with repo_id, and both webhooks end to end up to the queued scan: the right repo/ref/pr, acked < 1 s, 204 for
+// repos that aren't registered and for events that start no scan.
+func TestReposAndHooks(t *testing.T) {
+	s, ctx, owner := gitDBService(t)
+	s.GitHubSecret, s.GitLabSecret = randHex(16), randHex(16)
+	s.GitHub.Token = "x" // ReportProviders only stores whether it is set
+	if err := s.ReportProviders(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Pool.Exec(context.Background(), `DELETE FROM git_provider`) })
+	// The handlers run as berite_api with its shipped grants (D39-13: a row lock needed UPDATE it doesn't have); the
+	// worker's and the test's own writes go through ownerPool.
+	ownerPool := s.Pool
+	cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["role"] = "berite_api"
+	api, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Pool = api
+	t.Cleanup(func() { api.Close(); s.Pool = ownerPool }) // runs before gitDBService's cleanup, which deletes as owner
+
+	create := func(url string) (int, repoRow) {
+		code, b := req(s.CreateRepo, "POST", "/v1/repos", fmt.Sprintf(`{"url":%q}`, url), nil)
+		var r repoRow
+		json.Unmarshal(b, &r)
+		return code, r
+	}
+	code, gh := create("https://github.com/" + owner + "/App.git")
+	if code != 201 || gh.Provider != "github" || gh.URL != "https://github.com/"+owner+"/App" || gh.FullName != owner+"/App" {
+		t.Fatalf("create: %d %+v", code, gh)
+	}
+	if code, again := create("https://GITHUB.com/" + owner + "/app/"); code != 200 || again.ID != gh.ID {
+		t.Errorf("re-create: %d %+v, want 200 and id %d", code, again, gh.ID)
+	}
+	code, gl := create("https://gitlab.test/" + owner + "/sub/proj")
+	if code != 201 || gl.Provider != "gitlab" {
+		t.Fatalf("create gitlab: %d %+v", code, gl)
+	}
+	if code, _ := create("http://github.com/" + owner + "/x"); code != 400 {
+		t.Errorf("http URL: %d", code)
+	}
+	if code, _ := req(s.CreateRepo, "POST", "/v1/repos", `{"url":"https://github.com/o/r"}`, map[string]string{"Content-Type": "text/plain"}); code != 415 {
+		t.Errorf("text/plain: %d", code)
+	}
+
+	code, b := req(s.ListRepos, "GET", "/v1/repos", "", nil)
+	var list struct {
+		Repos     []repoRow
+		Providers []struct {
+			Name, Host string
+			TokenSet   *bool `json:"token_set"`
+			Webhook    bool
+		}
+	}
+	json.Unmarshal(b, &list)
+	if code != 200 || len(list.Repos) < 2 || list.Repos[0].ID != gl.ID || len(list.Providers) != 2 ||
+		list.Providers[0].Name != "github" || list.Providers[0].TokenSet == nil || !*list.Providers[0].TokenSet || !list.Providers[0].Webhook ||
+		list.Providers[1].Host != "gitlab.test" || list.Providers[1].TokenSet == nil || *list.Providers[1].TokenSet {
+		t.Errorf("list: %d %s", code, b)
+	}
+	if bytes.Contains(b, []byte(s.GitHubSecret)) || bytes.Contains(b, []byte(s.GitLabSecret)) {
+		t.Error("list leaks a webhook secret")
+	}
+
+	// POST /v1/scans with repo_id
+	id := strconv.FormatInt(gh.ID, 10)
+	for body, want := range map[string]int{
+		`{"repo_id":` + id + `,"ref":"main"}`:              202,
+		`{"repo_id":` + id + `}`:                           202, // HEAD
+		`{"repo_id":999999999,"ref":"main"}`:               400,
+		`{"repo_id":` + id + `,"ref":"-x"}`:                400,
+		`{"repo_id":` + id + `,"ref":"a:b"}`:               400,
+		`{"ref":"main"}`:                                   400,
+		`{"repo_id":` + id + `,"path":"x"}`:                400,
+		`{"repo_id":` + id + `,"target":"http://a.test/"}`: 400,
+	} {
+		code, b := req(s.Create, "POST", "/v1/scans", body, nil)
+		if code != want {
+			t.Errorf("POST /v1/scans %s: %d %s, want %d", body, code, b, want)
+		}
+		if code == 202 {
+			var out struct{ ID int64 }
+			json.Unmarshal(b, &out)
+			var sc scanRow
+			json.Unmarshal(call(t, s.Get, "/v1/scans/x", "id", strconv.FormatInt(out.ID, 10)).Body.Bytes(), &sc)
+			if sc.Repo == nil || *sc.Repo != gh.URL || sc.Path != nil || sc.Target != nil || sc.RepoID == nil || *sc.RepoID != gh.ID ||
+				sc.Ref == nil || (*sc.Ref != "main" && *sc.Ref != "HEAD") || sc.PR != nil || sc.Status != "queued" {
+				t.Errorf("repo scan row: %+v", sc)
+			}
+		}
+	}
+
+	// Webhooks: signed GitHub events, GitLab token events.
+	sha, sha2 := randHex(20), randHex(20)
+	hook := func(h http.HandlerFunc, hdr map[string]string, body []byte) (int, scanRow) {
+		start := time.Now()
+		code, b := req(h, "POST", "/v1/hooks/x", string(body), hdr)
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("webhook ack took %s", d)
+		}
+		var sc scanRow
+		if code == 202 {
+			var out struct{ ID int64 }
+			json.Unmarshal(b, &out)
+			json.Unmarshal(call(t, s.Get, "/v1/scans/x", "id", strconv.FormatInt(out.ID, 10)).Body.Bytes(), &sc)
+		}
+		return code, sc
+	}
+	gitHub := func(event string, body []byte) (int, scanRow) {
+		return hook(s.GitHubHook, map[string]string{"X-GitHub-Event": event, "X-Hub-Signature-256": ghSig(s.GitHubSecret, body)}, body)
+	}
+	repoJSON := `"repository":{"html_url":"https://github.com/` + owner + `/App","default_branch":"main"}`
+	pull := []byte(`{"action":"opened","number":7,"pull_request":{"head":{"sha":"` + sha + `"},"base":{"ref":"release"}},` + repoJSON + `}`)
+	code, prScan := gitHub("pull_request", pull)
+	if code != 202 || prScan.PR == nil || *prScan.PR != 7 || *prScan.Ref != sha || *prScan.RepoID != gh.ID {
+		t.Errorf("pull_request opened: %d %+v", code, prScan)
+	}
+	// D60-04: the job carries the PR's target branch, whose .beriteignore the worker reads.
+	var payload string
+	if err := ownerPool.QueryRow(ctx, `SELECT payload::text FROM job WHERE payload->>'scan_id' = $1`, strconv.FormatInt(prScan.ID, 10)).Scan(&payload); err != nil ||
+		payload != fmt.Sprintf(`{"base": "release", "scan_id": %d}`, prScan.ID) {
+		t.Errorf("PR job payload: %s %v", payload, err)
+	}
+	push := func(after string) []byte {
+		return []byte(`{"ref":"refs/heads/main","after":"` + after + `",` + repoJSON + `}`)
+	}
+	if code, sc := gitHub("push", push(sha2)); code != 202 || sc.PR != nil || *sc.Ref != sha2 {
+		t.Errorf("push main: %d %+v", code, sc)
+	}
+	// D39-02: a replay (or redelivery) of a queued or running scan's event answers with that scan; 4 scans are queued
+	// now (2 POST /v1/scans, the PR, the push), so one more event fits and the next gets 429.
+	replay := func(what string) {
+		t.Helper()
+		if code, again := gitHub("pull_request", pull); code != 202 || again.ID != prScan.ID {
+			t.Errorf("replay (%s): %d scan %d, want 202 scan %d", what, code, again.ID, prScan.ID)
+		}
+	}
+	replay("queued")
+	replay("queued")
+	// 20 concurrent deliveries of one new event: all 202 with one scan; it is the 5th queued, so the next event gets 429.
+	// shortcut: a smoke test, the race window is too small to fail reliably without the advisory lock.
+	codes, ids := make([]int, 20), make([]int64, 20)
+	fifth := push(randHex(20))
+	var wg sync.WaitGroup
+	for i := range codes {
+		wg.Go(func() {
+			code, b := req(s.GitHubHook, "POST", "/v1/hooks/x", string(fifth), map[string]string{"X-GitHub-Event": "push", "X-Hub-Signature-256": ghSig(s.GitHubSecret, fifth)})
+			var out struct{ ID int64 }
+			json.Unmarshal(b, &out)
+			codes[i], ids[i] = code, out.ID
+		})
+	}
+	wg.Wait()
+	for i := range codes {
+		if codes[i] != 202 || ids[i] != ids[0] {
+			t.Errorf("concurrent 5th queued scan: %v %v, want 202 and one id", codes, ids)
+			break
+		}
+	}
+	if code, _ := gitHub("push", push(randHex(20))); code != 429 {
+		t.Errorf("6th queued scan: %d, want 429", code)
+	}
+	ownerPool.Exec(ctx, `UPDATE scan SET status = 'running' WHERE id = $1`, prScan.ID)
+	replay("running")
+	// D44 (D39-02 residual): a delivery is remembered for hookWindow, also after its scan finished, by delivery id or by
+	// body (the header is not signed, so a replay with a new id is still the same body).
+	gitHubID := func(event, delivery string, body []byte) (int, int64) {
+		code, b := req(s.GitHubHook, "POST", "/v1/hooks/x", string(body), map[string]string{"X-GitHub-Event": event,
+			"X-GitHub-Delivery": delivery, "X-Hub-Signature-256": ghSig(s.GitHubSecret, body)})
+		var out struct{ ID int64 }
+		json.Unmarshal(b, &out)
+		return code, out.ID
+	}
+	ownerPool.Exec(ctx, `UPDATE scan SET status = 'done' WHERE id = $1`, prScan.ID)
+	replay("done")
+	if code, id := gitHubID("pull_request", "a-new-delivery-id", pull); code != 202 || id != prScan.ID {
+		t.Errorf("replay with another delivery id: %d scan %d, want 202 scan %d", code, id, prScan.ID)
+	}
+	_, pushID := gitHubID("push", "delivery-6", push(randHex(20))) // 4 queued now, so it fits
+	ownerPool.Exec(ctx, `UPDATE scan SET status = 'done' WHERE repo_id = $1`, gh.ID)
+	if code, id := gitHubID("push", "delivery-6", push(randHex(20))); code != 202 || id != pushID || id == 0 {
+		t.Errorf("same delivery id, other body: %d scan %d, want 202 scan %d", code, id, pushID)
+	}
+	var seen int
+	ownerPool.QueryRow(ctx, `SELECT count(*) FROM scan WHERE repo_id = $1 AND (pr = 7 OR id >= $2)`, gh.ID, pushID).Scan(&seen)
+	if seen != 2 {
+		t.Errorf("%d scans after replays of finished scans, want 2", seen)
+	}
+	// After the window the delivery is forgotten (rows pruned): the replay is a new event again.
+	ownerPool.Exec(ctx, `UPDATE hook_delivery SET received_at = now() - interval '31 days'`)
+	if code, id := gitHubID("pull_request", "", pull); code != 202 || id == prScan.ID {
+		t.Errorf("replay after the window: %d scan %d, want 202 and a new scan", code, id)
+	}
+	if ownerPool.QueryRow(ctx, `SELECT count(*) FROM hook_delivery WHERE received_at < now() - interval '30 days'`).Scan(&seen); seen != 0 {
+		t.Errorf("%d deliveries older than the window left", seen)
+	}
+	// D60-09: retargeting the PR (edited + changes.base) rescans it against the new target, even while a scan of the
+	// same head and PR (against the old target) is still queued; an edit of anything else does not.
+	queuedID := int64(0)
+	ownerPool.QueryRow(ctx, `SELECT max(id) FROM scan WHERE repo_id = $1 AND pr = 7 AND status = 'queued'`, gh.ID).Scan(&queuedID)
+	retarget := []byte(`{"action":"edited","number":7,"changes":{"base":{"ref":{"from":"release"}}},"pull_request":{"head":{"sha":"` + sha + `"},"base":{"ref":"main"}},` + repoJSON + `}`)
+	if code, sc := gitHub("pull_request", retarget); code != 202 || queuedID == 0 || sc.ID == queuedID || sc.PR == nil || *sc.PR != 7 || *sc.Ref != sha {
+		t.Errorf("PR retargeted: %d %+v, want 202 and a scan other than the queued %d", code, sc, queuedID)
+	} else if ownerPool.QueryRow(ctx, `SELECT payload->>'base' FROM job WHERE payload->>'scan_id' = $1`, strconv.FormatInt(sc.ID, 10)).Scan(&payload); payload != "main" {
+		t.Errorf("retargeted PR's job: base %q, want main", payload)
+	}
+	for name, c := range map[string]struct {
+		event string
+		body  string
+	}{
+		"push other branch": {"push", `{"ref":"refs/heads/dev","after":"` + sha2 + `",` + repoJSON + `}`},
+		"push deleted":      {"push", `{"ref":"refs/heads/main","deleted":true,"after":"` + strings.Repeat("0", 40) + `",` + repoJSON + `}`},
+		"pr closed":         {"pull_request", `{"action":"closed","number":7,"pull_request":{"head":{"sha":"` + sha + `"}},` + repoJSON + `}`},
+		"pr title edited":   {"pull_request", `{"action":"edited","number":7,"changes":{"title":{"from":"x"}},"pull_request":{"head":{"sha":"` + sha + `"},"base":{"ref":"main"}},` + repoJSON + `}`},
+		"unregistered repo": {"pull_request", `{"action":"opened","number":7,"pull_request":{"head":{"sha":"` + sha + `"}},"repository":{"html_url":"https://github.com/` + owner + `/other"}}`},
+		"gitlab repo url":   {"push", `{"ref":"refs/heads/main","after":"` + sha2 + `","repository":{"html_url":"https://gitlab.test/` + owner + `/sub/proj","default_branch":"main"}}`},
+		"ping":              {"ping", `{"zen":"x"}`},
+	} {
+		if code, _ := gitHub(c.event, []byte(c.body)); code != 204 {
+			t.Errorf("%s: %d, want 204", name, code)
+		}
+	}
+	if code, _ := gitHub("pull_request", []byte(`{"action":"opened","number":7,"pull_request":{"head":{"sha":"main"}},`+repoJSON+`}`)); code != 400 {
+		t.Errorf("non-sha head: %d", code)
+	}
+	if code, _ := gitHub("pull_request", []byte(`{"action":"opened","number":8,"pull_request":{"head":{"sha":"`+sha+`"},"base":{"ref":"-x/../y"}},`+repoJSON+`}`)); code != 400 {
+		t.Errorf("bad target branch: %d", code)
+	}
+	// A valid signature replayed with another body (here: the push body) is refused.
+	if code, _ := hook(s.GitHubHook, map[string]string{"X-GitHub-Event": "push", "X-Hub-Signature-256": ghSig(s.GitHubSecret, pull)},
+		[]byte(`{"ref":"refs/heads/main","after":"`+sha2+`",`+repoJSON+`}`)); code != 401 {
+		t.Errorf("replayed signature: %d", code)
+	}
+
+	gitLab := func(event, body string) (int, scanRow) {
+		return hook(s.GitLabHook, map[string]string{"X-Gitlab-Event": event, "X-Gitlab-Token": s.GitLabSecret}, []byte(body))
+	}
+	project := `"project":{"web_url":"https://gitlab.test/` + owner + `/sub/proj","default_branch":"main"}`
+	mr := func(action, oldrev string) string {
+		return `{"object_kind":"merge_request",` + project + `,"object_attributes":{"iid":3,"action":"` + action + `","oldrev":"` + oldrev +
+			`","target_branch":"develop","last_commit":{"id":"` + sha + `"}}}`
+	}
+	if code, sc := gitLab("Merge Request Hook", mr("open", "")); code != 202 || sc.PR == nil || *sc.PR != 3 || *sc.Ref != sha || *sc.RepoID != gl.ID {
+		t.Errorf("MR open: %d %+v", code, sc)
+	} else if ownerPool.QueryRow(ctx, `SELECT payload->>'base' FROM job WHERE payload->>'scan_id' = $1`, strconv.FormatInt(sc.ID, 10)).Scan(&payload); payload != "develop" {
+		t.Errorf("MR job's target branch: %q", payload)
+	}
+	if code, sc := gitLab("Merge Request Hook", mr("update", sha2)); code != 202 || sc.PR == nil {
+		t.Errorf("MR update with commits: %d %+v", code, sc)
+	}
+	if code, _ := gitLab("Merge Request Hook", mr("update", "")); code != 204 {
+		t.Errorf("MR update without commits (title edit): %d", code)
+	}
+	// D60-09: an update that retargets the MR (changes.target_branch, no new commits) rescans it, not reusing the
+	// queued scan of the same head against the old target.
+	var mrQueued int64
+	ownerPool.QueryRow(ctx, `SELECT min(id) FROM scan WHERE repo_id = $1 AND pr = 3 AND ref = $2 AND status = 'queued'`, gl.ID, sha).Scan(&mrQueued)
+	retargetMR := `{"object_kind":"merge_request",` + project + `,"changes":{"target_branch":{"previous":"develop","current":"main"}},` +
+		`"object_attributes":{"iid":3,"action":"update","target_branch":"main","last_commit":{"id":"` + sha + `"}}}`
+	if code, sc := gitLab("Merge Request Hook", retargetMR); code != 202 || mrQueued == 0 || sc.ID == mrQueued || sc.PR == nil || *sc.PR != 3 {
+		t.Errorf("MR retargeted: %d %+v, want 202 and a scan other than the queued %d", code, sc, mrQueued)
+	} else if ownerPool.QueryRow(ctx, `SELECT payload->>'base' FROM job WHERE payload->>'scan_id' = $1`, strconv.FormatInt(sc.ID, 10)).Scan(&payload); payload != "main" {
+		t.Errorf("retargeted MR's job: base %q, want main", payload)
+	}
+	if code, sc := gitLab("Push Hook", `{"ref":"refs/heads/main","checkout_sha":"`+sha2+`",`+project+`}`); code != 202 || sc.PR != nil || *sc.Ref != sha2 {
+		t.Errorf("GitLab push: %d %+v", code, sc)
+	}
+	// D44: GitLab's delivery id is X-Gitlab-Event-UUID; remembered after the scan finished
+	glPush := func(uuid string) (int, scanRow) {
+		return hook(s.GitLabHook, map[string]string{"X-Gitlab-Event": "Push Hook", "X-Gitlab-Token": s.GitLabSecret, "X-Gitlab-Event-UUID": uuid},
+			[]byte(`{"ref":"refs/heads/main","checkout_sha":"`+randHex(20)+`",`+project+`}`))
+	}
+	_, first := glPush("uuid-1")
+	ownerPool.Exec(ctx, `UPDATE scan SET status = 'done' WHERE repo_id = $1`, gl.ID)
+	if code, sc := glPush("uuid-1"); code != 202 || sc.ID != first.ID || first.ID == 0 {
+		t.Errorf("GitLab redelivery of uuid-1: %d scan %d, want scan %d", code, sc.ID, first.ID)
+	}
+	if code, _ := hook(s.GitLabHook, map[string]string{"X-Gitlab-Event": "Push Hook", "X-Gitlab-Token": s.GitHubSecret}, []byte(mr("open", ""))); code != 401 {
+		t.Errorf("GitLab wrong token: %d", code)
+	}
+
+	// Delete: 204, then 404; its scans stay (repo_id null) and a queued one fails with repo_deleted, without retry.
+	if code, _ := req(s.DeleteRepo, "DELETE", "/v1/repos/x", "", nil, "id", strconv.FormatInt(gl.ID, 10)); code != 204 {
+		t.Errorf("delete: %d", code)
+	}
+	if code, _ := req(s.DeleteRepo, "DELETE", "/v1/repos/x", "", nil, "id", strconv.FormatInt(gl.ID, 10)); code != 404 {
+		t.Errorf("delete again: %d", code)
+	}
+	var orphan int64
+	if err := s.Pool.QueryRow(ctx, `SELECT id FROM scan WHERE path = $1 AND repo_id IS NULL ORDER BY id LIMIT 1`, gl.URL).Scan(&orphan); err != nil {
+		t.Fatalf("scans of a deleted repo: %v", err)
+	}
+	// The review's leftover case (D39-01): files of a killed attempt are removed before the repo lookup fails. Worker side.
+	s.Pool = ownerPool
+	s.CloneDir = t.TempDir()
+	n := strconv.FormatInt(orphan, 10)
+	left := []string{filepath.Join(s.CloneDir, n, "big"), filepath.Join(s.CloneDir, n+".token"), filepath.Join(s.BlobDir, "scans", n, "src", "big")}
+	for _, p := range left {
+		os.MkdirAll(filepath.Dir(p), 0o700)
+		os.WriteFile(p, nil, 0o600)
+	}
+	if err := s.RunJob(ctx, fmt.Appendf(nil, `{"scan_id":%d}`, orphan)); err == nil || !strings.Contains(err.Error(), "not retried") {
+		t.Errorf("scan of a deleted repo: %v", err)
+	}
+	for _, p := range left {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("%s left after the attempt", p)
+		}
+	}
+	var sc scanRow
+	json.Unmarshal(call(t, s.Get, "/v1/scans/x", "id", strconv.FormatInt(orphan, 10)).Body.Bytes(), &sc)
+	if sc.Status != "failed" || sc.Error == nil || *sc.Error != "repo_deleted" || sc.Repo == nil || *sc.Repo != gl.URL {
+		t.Errorf("orphan scan: %+v", sc)
+	}
+}
+
+// TestFeedback posts the summary of a seeded PR/MR scan to fake GitHub and GitLab APIs, twice: one status per scan,
+// one comment created then edited (never a second one), a look-alike comment by someone else left alone, repo text
+// escaped, the app link; a failed scan gets an error status; no token = no request at all.
+func TestFeedback(t *testing.T) {
+	for _, provider := range []string{"github", "gitlab"} {
+		t.Run(provider, func(t *testing.T) {
+			s, ctx, owner := gitDBService(t)
+			project, base := owner+"/app", "https://github.com/"
+			if provider == "gitlab" {
+				project, base = owner+"/sub/app", "https://gitlab.test/"
+			}
+			token := "fake-" + randHex(16)
+			f := fakeForge(t, provider, token, project, 5)
+			h := s.host(provider)
+			h.API = f.URL
+			if provider == "gitlab" {
+				h.API += "/api/v4"
+			}
+			s.PublicURL = "https://berite.example"
+			var repoID int64
+			if err := s.Pool.QueryRow(ctx, `INSERT INTO repo (provider, url) VALUES ($1, $2) RETURNING id`, provider, base+project).Scan(&repoID); err != nil {
+				t.Fatal(err)
+			}
+			f.comments = append(f.comments, fcomment{1, summaryMarker + " planted", "mallory"}, fcomment{2, "LGTM", forgeUser})
+			scan := func(status string, findings []up) (int64, string) {
+				sha := randHex(20)
+				var id int64
+				if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, repo_id, ref, commit_sha, pr, status, error) VALUES ($1, $2, $3, $4, $4, 5, $5,
+					CASE WHEN $5 = 'failed' THEN 'clone_failed' END) RETURNING id`, base+project, scanners, repoID, sha, status).Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				for _, u := range findings { // as run stores a PR/MR scan's findings (D39-06)
+					u.key += "#pr/5"
+					if _, err := s.Pool.Exec(ctx, upsertFinding, upArgs(u, base+project+"#pr/5", id)...); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return id, sha
+			}
+			hostile := up{key: randHex(8), kind: "secret", scanner: "gitleaks", ruleID: "aws-access-token", title: "<img src=x onerror=alert(1)> @alice",
+				file: "x|y](http://evil.example)", line: 3, severity: "high"}
+			dep := up{key: randHex(8), kind: "dependency", scanner: "grype", ruleID: "CVE-2021-23337", title: "Command injection in lodash",
+				file: "package-lock.json", severity: "medium", purl: "pkg:npm/lodash@4.17.15"}
+
+			// Without a token: nothing is sent.
+			id1, _ := scan("done", []up{hostile, dep})
+			s.feedback(ctx, id1)
+			if len(f.statuses)+f.creates+f.bad != 0 {
+				t.Fatalf("no token, but the fake got %d statuses, %d comments, %d bad", len(f.statuses), f.creates, f.bad)
+			}
+			h.Token = token
+			s.feedback(ctx, id1)
+			f.mu.Lock()
+			body := ""
+			if len(f.comments) == 3 {
+				body = f.comments[2].Body
+			}
+			f.mu.Unlock()
+			for _, want := range []string{summaryMarker + "\n", "**2 open findings, 2 new.**", "| Open | 0 | 1 | 1 | 0 | 0 |", "| New | 0 | 1 | 1 | 0 | 0 |",
+				"By kind: dependency 1 · secret 1",
+				"| high | secret | `<img src=x onerror=alert(1)> @alice` | `x\\|y](http://evil.example):3` |",
+				"| medium | dependency | `Command injection in lodash (pkg:npm/lodash@4.17.15)` | `package-lock.json` |",
+				fmt.Sprintf("[Scan %d in Berite](https://berite.example/app/#/scans/%d)", id1, id1)} {
+				if !strings.Contains(body, want) {
+					t.Errorf("summary lacks %q:\n%s", want, body)
+				}
+			}
+			if strings.Index(body, "| high |") > strings.Index(body, "| medium |") {
+				t.Errorf("top findings not by severity:\n%s", body)
+			}
+			// The base branch has lodash now (a branch scan): the next PR scan still sees it, but it is not new.
+			var branch int64
+			if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, repo_id, ref, status) VALUES ($1, $2, $3, 'main', 'done') RETURNING id`,
+				base+project, scanners, repoID).Scan(&branch); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Pool.Exec(ctx, upsertFinding, upArgs(dep, base+project, branch)...); err != nil {
+				t.Fatal(err)
+			}
+			id2, sha2 := scan("done", []up{dep}) // second push to the PR: the secret is gone, lodash stays (not new)
+			s.feedback(ctx, id2)
+			id3, sha3 := scan("failed", nil)
+			s.feedback(ctx, id3)
+
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.bad != 0 || f.creates != 1 || f.edits != 2 || len(f.comments) != 3 || f.comments[0].Body != summaryMarker+" planted" {
+				t.Fatalf("comments: %d bad, %d created, %d edited, %+v", f.bad, f.creates, f.edits, f.comments)
+			}
+			if len(f.statuses) != 3 {
+				t.Fatalf("statuses: %+v", f.statuses)
+			}
+			fail, ok, errState, name := "failure", "success", "error", "context"
+			if provider == "gitlab" {
+				fail, errState, name = "failed", "failed", "name"
+			}
+			st := f.statuses
+			if st[0]["state"] != fail || st[0][name] != "berite" || st[0]["target_url"] != fmt.Sprintf("https://berite.example/app/#/scans/%d", id1) ||
+				st[0]["description"] != "2 new (1 critical/high), 2 open" || st[1]["state"] != ok || st[1]["sha"] != sha2 ||
+				st[1]["description"] != "0 new (0 critical/high), 1 open" || st[2]["state"] != errState || st[2]["sha"] != sha3 {
+				t.Errorf("statuses: %+v", st)
+			}
+			if c := f.comments[2].Body; !strings.HasPrefix(c, summaryMarker) || !strings.Contains(c, "could not scan") || !strings.Contains(c, "`clone_failed`") {
+				t.Errorf("comment after the failed scan: %q", c)
+			}
+		})
+	}
+}
+
+// TestFeedbackIgnoreFile (D60-01): a PR/MR's new findings that the target branch's .beriteignore ignored are counted in
+// the status and the comment and listed, so code added under an ignored folder shows up in review; one the base has
+// too is not new. They do not fail the status.
+func TestFeedbackIgnoreFile(t *testing.T) {
+	s, ctx, owner := gitDBService(t)
+	asset := "https://github.com/" + owner + "/app"
+	var id, baseID int64
+	if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, ref, pr, status) VALUES ($1, $2, $3, 5, 'done') RETURNING id`,
+		asset, scanners, randHex(20)).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, ref, status) VALUES ($1, $2, 'main', 'done') RETURNING id`, asset, scanners).Scan(&baseID)
+	open := up{key: randHex(8), kind: "sast", scanner: "bandit", ruleID: "B602", title: "shell=True", file: "src/app.py", line: 4, severity: "medium"}
+	hidden := up{key: randHex(8), kind: "sast", scanner: "bandit", ruleID: "B307", title: "eval", file: "rules/js/evil.py", line: 2, severity: "high"}
+	old := up{key: randHex(8), kind: "sast", scanner: "bandit", ruleID: "B101", title: "assert", file: "rules/js/old.py", line: 1, severity: "low"}
+	// old is on the base too: not new.
+	if _, err := s.Pool.Exec(ctx, upsertFinding, upArgs(old, asset, baseID)...); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []up{open, hidden, old} {
+		u.key += "#pr/5"
+		if _, err := s.Pool.Exec(ctx, upsertFinding, upArgs(u, asset+"#pr/5", id)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Pool.Exec(ctx, `UPDATE finding SET status = 'ignored', ignored_reason = 'ignore_file', ignored_note = 'rules/js/ (line 1)', ignored_at = now()
+		WHERE asset = $1 AND file LIKE 'rules/js/%'`, asset+"#pr/5")
+	state, desc, body, err := s.summary(ctx, id, "done", nil, randHex(20), "")
+	if err != nil || state != "success" || desc != "1 new (0 critical/high), 1 open, 1 ignored by .beriteignore" {
+		t.Errorf("status: %v %q %q", err, state, desc)
+	}
+	for _, want := range []string{"**1 open findings, 1 new.** **1 new ignored by .beriteignore.**", "**New findings** (top 1 of 1)",
+		"**New findings ignored by .beriteignore** (top 1 of 1)", "| high | sast | `eval` | `rules/js/evil.py:2` |"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("comment lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "old.py") || strings.Index(body, "evil.py") < strings.Index(body, "src/app.py") {
+		t.Errorf("comment lists the base's finding or puts the ignored ones first:\n%s", body)
+	}
+}

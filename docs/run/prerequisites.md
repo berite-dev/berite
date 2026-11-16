@@ -1,0 +1,53 @@
+---
+revision_date: 2026-11-16
+---
+
+# Prerequisites
+
+Berite runs on one Linux server with Docker. You need shell access with permission to use Docker.
+
+## Machine
+
+| | Minimum | Why |
+|---|---|---|
+| CPU | x86_64 (amd64), 2 cores | Berite is built and tested on x86_64 only. ARM64 (aarch64) isn't supported yet: the code-rules scanner image uses Opengrep's x86_64 build. Each scanner container gets up to 2 CPUs. |
+| Memory | 2 GB; 6 GB for cloud scans | Scanners run one at a time, each capped at 1 GiB. The cloud scanner is capped at 4 GiB. The database, `api` and `worker` together are capped at under 400 MiB. |
+| Disk | 20 GB free | See below. |
+
+Disk space, as measured on a fresh install:
+
+| What | Size |
+|---|---|
+| Docker images (Berite, 14 scanner images, 2 proxy images, PostgreSQL) | about 4.5 GB, of which 1.5 GB is the cloud scanner |
+| Vulnerability data (`BERITE_VULNDB_DIR`) | 3.6 GB, and up to 7 GB while an update runs |
+| Scan results (`BERITE_BLOB_DIR`) | a few KB to a few MB per scan, kept until you delete them |
+| Database | grows with findings; a few MB for a small team |
+
+!!! warning "Not verified yet"
+    The CPU and memory minimums come from the limits Berite sets on its containers, not from a test on a small machine.
+
+## Software
+
+- Linux with **Docker Engine 26 or later** and the **Docker Compose v2** plugin (`docker compose`, not `docker-compose`). `docker-guard` hands folders to the scanners as volume subpaths, which need Engine 26 (Docker API 1.45). Berite is tested with Docker Engine 29.10 and Compose 5.7.
+- `git` to get the source, and `openssl` to make passwords and keys.
+- Internet access from the server, once for building the images and daily for vulnerability data. A server without internet access works too; see [Air-gapped installs](vulnerability-data.md#air-gapped-installs).
+
+Check your versions:
+
+```sh
+docker version --format '{{.Server.Version}}'
+docker compose version
+```
+
+## Rootless Docker
+
+Only `docker-guard` holds the Docker socket. The `worker` and `dbupdate` reach Docker through it and can start only Berite's locked-down scanner containers; see [Security model](security.md#the-docker-socket). The guard itself can still control Docker, and on rootful Docker that means the machine. So we recommend [rootless Docker](https://docs.docker.com/engine/security/rootless/) or Podman: there, a scanner's user maps to an unprivileged user on the host, and whoever controls the socket is your user, not root. Point `DOCKER_SOCKET` in `.env` at the rootless socket (`$XDG_RUNTIME_DIR/docker.sock`) and set `DOCKER_GID` to its group.
+
+!!! warning "Not verified yet"
+    The Compose setup has been tested on rootful Docker only.
+
+## Network
+
+Berite listens on `127.0.0.1:8080` only. To reach it from other machines, put a reverse proxy with TLS in front of it; see [Security model](security.md#reverse-proxy). You don't need to open any port for a first install.
+
+Next: [Install](install.md).

@@ -1,0 +1,25 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.tls-verify-disabled
+    message: >-
+      TLS certificate checking is switched off (rejectUnauthorized: false or NODE_TLS_REJECT_UNAUTHORIZED=0). Anyone
+      on the network path can impersonate the server and read or change the traffic, credentials included.
+    severity: MEDIUM
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep verification on; for a private CA pass its certificate (ca: fs.readFileSync("ca.pem") or
+        NODE_EXTRA_CA_CERTS) instead of disabling the check.
+    pattern-either:
+      - pattern: '{..., rejectUnauthorized: false, ...}'
+      - pattern: '{..., strictSSL: false, ...}'
+      - pattern: '{..., insecure: true, ...}'
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = 0
+      - pattern: process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
+      - pattern: '{..., checkServerIdentity: () => undefined, ...}'
+      - pattern: '{..., checkServerIdentity: () => {}, ...}'

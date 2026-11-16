@@ -1,0 +1,367 @@
+/* Berite app. Style: taste-skill app route, "data terminal" (dark, dense, icon rail), palette D31 via tokens.css.
+   Colour goes on data: severity is the only strong colour; brand blue marks actions and selection. */
+:root { --rule: #1b2640; --rail: 56px; --gap: 16px; --pad: 32px; --row: 44px; --control-h: 34px; }
+@media (prefers-color-scheme: light) { :root { --rule: #e2e7f0; } }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; }
+body { margin: 0; background: var(--bg); color: var(--text); font: var(--fs-body)/20px var(--font); }
+h1, h2, h3, p, dl, dd, ul { margin: 0; }
+ul { padding: 0; list-style: none; }
+button, input, select { font: inherit; color: inherit; }
+a { color: var(--brand); }
+code, .mono { font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.muted { color: var(--muted); }
+
+/* ---------- shell: icon rail + canvas. 56 + fluid canvas with 32px gutters ---------- */
+.shell { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); min-height: 100svh; }
+.rail { position: sticky; top: 0; height: 100svh; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 0; border-right: 1px solid var(--border); }
+.mark { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 12px; color: var(--brand); }
+.mark svg { width: 32px; height: 32px; }
+.mark .on-light { display: none; }
+@media (prefers-color-scheme: light) { .mark .on-dark { display: none; } .mark .on-light { display: inline; } }
+.nav { position: relative; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--muted); text-decoration: none; cursor: pointer; }
+.nav svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.nav span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.nav:hover { color: var(--text); }
+/* the selection mark: a line in brand blue on the rail's own edge */
+.nav[aria-current="page"] { color: var(--text); background: var(--raised); }
+.nav[aria-current="page"]::after { content: ""; position: absolute; right: -9px; top: 8px; bottom: 8px; width: 2px; background: var(--brand); }
+.nav.bottom { margin-top: auto; }
+.canvas { min-width: 0; padding: 28px var(--pad) 40px; }
+
+/* ---------- title row ---------- */
+.title-row { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--gap); margin-bottom: 20px; }
+h1 { font-size: var(--fs-title); line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.title-row .sub { margin-top: 4px; color: var(--muted); }
+h2 { font-size: var(--fs-section); line-height: 22px; font-weight: 600; }
+h3 { font-size: var(--fs-small); line-height: 18px; font-weight: 500; color: var(--muted); }
+
+/* ---------- severity ledger: the counts are also the severity filter ---------- */
+.ledger { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: var(--gap); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.ledger button { position: relative; display: grid; gap: 2px; padding: 12px 16px; border: 0; background: none; text-align: left; cursor: pointer; }
+.ledger button + button { border-left: 1px solid var(--border); }
+.ledger .label { color: var(--muted); font-size: var(--fs-small); line-height: 18px; }
+.ledger .value { font-family: var(--mono); font-size: var(--fs-kpi); line-height: 28px; font-variant-numeric: tabular-nums; }
+.ledger .value.zero { color: var(--muted); }
+.ledger button[aria-pressed="true"] { background: var(--raised); }
+.ledger button[aria-pressed="true"] .label { color: var(--text); }
+.ledger button[aria-pressed="true"]::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: -1px; height: 2px; background: var(--brand); }
+
+/* ---------- filters ---------- */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 8px; }
+.filter { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-small); }
+.select, .input { height: var(--control-h); padding: 0 10px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: var(--fs-body); }
+.select { max-width: 280px; }
+.filters .count { margin-left: auto; color: var(--muted); font-size: var(--fs-small); }
+
+/* ---------- buttons ---------- */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: var(--control-h); padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); color: var(--text); font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer; transition: transform 120ms; }
+.btn:hover { background: var(--raised); }
+.btn:active { transform: translateY(1px); }
+.btn.primary { border-color: var(--brand); background: var(--brand); color: var(--on-brand); }
+.link { padding: 0; border: 0; background: none; color: var(--brand); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* ---------- list + detail: table 1fr, detail 380px, one 16px gutter ---------- */
+.work { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--gap); align-items: start; }
+.panel { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.list { overflow-x: auto; }
+
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { height: 36px; padding: 0 10px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: var(--fs-small); font-weight: 400; text-align: left; white-space: nowrap; }
+td { padding: 8px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+tbody tr:last-child td { border-bottom: 0; }
+th:first-child, td:first-child { padding-left: 16px; }
+th:last-child, td:last-child { padding-right: 16px; }
+.n { text-align: right; }
+td .sub { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-small); line-height: 18px; }
+td .mono.sub { font-size: var(--fs-small); }
+tbody tr { cursor: pointer; }
+tbody tr.is-selected td { background: var(--raised); }
+tbody tr.is-selected td:first-child { box-shadow: inset 2px 0 var(--brand); }
+/* 2 lines at most (BUG-23): the full title is in the detail and in the row's aria-label */
+.rowbtn { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; padding: 0; border: 0; background: none; color: var(--text); font-weight: 500; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+tbody tr:hover .rowbtn { text-decoration: underline; text-underline-offset: 3px; }
+/* BUG-24: Location gives way first (its path ellipsizes) and sub-lines may break, so the table fits beside the detail rail */
+.work .c-loc { width: 22%; max-width: 0; }
+.work td .sub { overflow-wrap: anywhere; }
+.c-loc .mono { display: block; max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-loc .tail { direction: rtl; text-align: left; } /* a long path is cut at its start, so file:line stays visible; <bdi> keeps the text LTR */
+.c-src { white-space: nowrap; }
+td .sub.phone { display: none; }
+.c-seen, .c-seen .sub { white-space: nowrap; }
+.skel { display: block; height: 14px; margin: 3px 0; border-radius: 3px; background: var(--raised); }
+.skel.short { width: 40%; }
+
+/* severity: a dot and the word in the severity's colour, one mark per row */
+.sev { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; white-space: nowrap; }
+.sev::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.sev-critical { color: var(--sev-critical); } .sev-high { color: var(--sev-high); }
+.sev-medium { color: var(--sev-medium); } .sev-low { color: var(--sev-low); } .sev-info { color: var(--muted); }
+.fixed { color: var(--fixed); }
+.tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: 1px solid var(--control); border-radius: 4px; font-family: var(--mono); font-size: var(--fs-small); white-space: nowrap; }
+
+/* ---------- detail panel ---------- */
+.detail { position: sticky; top: 16px; max-height: calc(100svh - 32px); overflow: auto; padding: 4px 4px 20px 8px; } /* a rail on the ground beside the list, not a card (app-screens §3.4) */
+.detail h2 { margin: 8px 0 16px; overflow-wrap: anywhere; }
+.detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
+.detail dt { color: var(--muted); font-size: var(--fs-small); line-height: 20px; }
+.detail dd { overflow-wrap: anywhere; }
+.detail h3 { margin: 20px 0 8px; }
+.sources li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--rule); }
+.refs li { padding: 2px 0; } /* 24 px per link: WCAG 2.5.8 target spacing */
+.detail dd.lines { white-space: pre-line; } /* DAST descriptions come in several lines */
+/* DAST evidence (redacted, ≤ 500 chars): raw text, wrapped, never rendered */
+.evidence { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.evidence code { font-size: var(--fs-small); line-height: 18px; }
+.back { display: block; min-height: 44px; margin-bottom: 8px; } /* its own line above the severity, phone-sized target */
+
+/* ---------- states ---------- */
+.empty { padding: 32px 16px; color: var(--muted); text-align: center; }
+.empty strong { display: block; margin-bottom: 4px; color: var(--text); font-size: var(--fs-section); }
+.banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: var(--gap); padding: 10px 14px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); }
+.banner::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
+.more { display: flex; justify-content: center; padding: 12px; border-top: 1px solid var(--rule); }
+
+/* ---------- sign-in ---------- */
+.signin { display: grid; gap: 8px; max-width: 420px; margin: 12vh auto 0; }
+.signin h1 { margin-bottom: 12px; }
+.signin label { font-weight: 500; }
+.signin .hint, .signin .note { color: var(--muted); font-size: var(--fs-small); }
+.signin .note { color: var(--text); }
+.signin .btn { justify-self: start; margin-top: 8px; }
+
+/* ---------- tablet: the detail stacks under the list ---------- */
+@media (max-width: 1100px) {
+  .work { grid-template-columns: minmax(0, 1fr); }
+  .detail { position: static; max-height: none; }
+}
+
+/* ---------- phone: the rail becomes a bottom bar; rows become two-line items ---------- */
+@media (max-width: 700px) {
+  :root { --pad: 16px; }
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .rail { position: fixed; inset: auto 0 0 0; z-index: 10; height: 56px; flex-direction: row; justify-content: space-around; padding: 0 8px; border-right: 0; border-top: 1px solid var(--border); background: var(--bg); }
+  .mark { margin: 0; }
+  .nav { width: auto; height: 48px; flex: 1 1 auto; min-width: 0; padding: 4px 2px; gap: 2px; }
+  /* D50: five items; the mark (a second link to Findings) gives way so every label fits a 360px phone */
+  .rail:has(.nav) .mark { display: none; }
+  .nav span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; font-size: var(--fs-small); line-height: 14px; }
+  .nav.bottom { margin-top: 0; }
+  .nav[aria-current="page"]::after { right: 8px; left: 8px; top: auto; bottom: -4px; width: auto; height: 2px; }
+  .canvas { padding: 20px var(--pad) 80px; }
+  .ledger { grid-template-columns: repeat(3, minmax(0, 1fr)); } /* 5 cards (BUG-32) in 2 rows: the list starts higher */
+  .ledger button:nth-child(4) { border-left: 0; }
+  .ledger button:nth-child(n + 4) { border-top: 1px solid var(--border); }
+  .ledger button:nth-child(5) { grid-column: span 2; }
+  .filters { display: grid; grid-template-columns: 1fr 1fr; }
+  .filter { display: grid; gap: 4px; }
+  .filter:first-child, .filters .count { grid-column: 1 / -1; }
+  .select { max-width: none; width: 100%; height: 44px; }
+  .filters .count { margin: 0; }
+  .c-loc, .c-src, .c-seen, .c-status { display: none; }
+  td .sub.phone { display: block; }
+  .has-detail .list { display: none; }
+  .btn { height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* ---------- scans: the start form sits in the title row, where the screen's main job is ---------- */
+.start { display: grid; grid-template-columns: auto minmax(260px, 320px) auto; align-items: center; gap: 4px 8px; } /* 260: the mode row sets the form's width, so this min is the field's width (an image ref or URL fits) */
+.start label { color: var(--muted); }
+.start .hint, .start .field-error { grid-column: 2 / -1; width: 0; min-width: 100%; font-size: var(--fs-small); line-height: 18px; } /* width 0: notes wrap to the form, never widen it */
+/* Directory | Web app URL (D38): toggle buttons, so the input's own label stays the only "Directory" label */
+/* nowrap: six modes (D47/D48) wrapped and clipped at 1280; now the row's width holds the form open and the heading wraps instead */
+.seg { grid-column: 2 / -1; justify-self: start; display: inline-flex; margin-bottom: 4px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); }
+.seg button { height: 28px; padding: 0 12px; white-space: nowrap; border: 0; border-radius: calc(var(--radius) - 1px); background: none; color: var(--muted); font-size: var(--fs-small); cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--control); border-radius: 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0; }
+.seg button:first-child { border-radius: calc(var(--radius) - 1px) 0 0 calc(var(--radius) - 1px); }
+.seg button[aria-pressed="true"], .seg button:hover { background: var(--raised); color: var(--text); }
+.seg button[aria-pressed="true"] { font-weight: 500; }
+.hint { color: var(--muted); }
+.field-error { color: var(--danger); font-size: var(--fs-small); }
+.field-error:empty, .live:empty { display: none; }
+.live { margin: -4px 0 var(--gap); }
+.rowlink { color: var(--text); font-weight: 500; text-decoration: none; }
+tbody tr:hover .rowlink { text-decoration: underline; text-underline-offset: 3px; }
+.path { display: block; max-width: 48ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.n, th.n { text-align: right; }
+td.mono.n { white-space: nowrap; }
+.scans .c-dir { width: 30%; max-width: 0; } /* Directory may shrink and its path ellipsizes, so Took always fits */
+
+/* scan state: words carry it; only a failure gets a colour (the danger dot) */
+.state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.state::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); }
+.st-done::before { border-color: var(--fixed); background: var(--fixed); }
+.st-failed { color: var(--danger); }
+.st-failed::before { border-color: var(--danger); background: var(--danger); }
+
+/* ---------- scan detail ---------- */
+.crumb { margin-bottom: 6px; font-size: var(--fs-small); }
+.failure { display: grid; gap: 4px; margin-bottom: var(--gap); padding: 14px 16px; border-color: var(--danger); }
+.kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0 0 var(--gap); }
+.kpis > div { padding: 12px 16px; }
+.kpis > div + div { border-left: 1px solid var(--border); }
+.kpis dt { color: var(--muted); font-size: var(--fs-small); line-height: 18px; }
+.kpis dd { font-size: var(--fs-kpi); line-height: 28px; }
+.kpis dd.kpi-sub { font-family: var(--font); font-size: var(--fs-small); line-height: 18px; color: var(--muted); }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+.pad { padding: 20px; }
+.pad h2 { margin-bottom: 14px; }
+.exports { display: grid; gap: 12px; }
+.exports li { display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: center; gap: 12px; }
+.exports .btn { width: 100%; }
+.note { margin-top: 12px; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
+.facts dt { color: var(--muted); }
+.facts dd { overflow-wrap: anywhere; }
+/* dashed and unfilled like the D40 AI buttons, so it reads as off without a hover (BUG-46); the label stays --muted */
+.btn:disabled { cursor: not-allowed; border-style: dashed; border-color: var(--control); background: transparent; color: var(--muted); transform: none; }
+
+/* fingerprint: 8 characters and a copy button */
+.fp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.btn.icon { width: 28px; height: 28px; padding: 0; }
+.btn.icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+
+@media (max-width: 1100px) {
+  .title-row { flex-wrap: wrap; align-items: flex-start; }
+  .start { grid-template-columns: auto minmax(0, 1fr) auto; width: 100%; }
+  .start .seg { grid-column: 1 / -1; } /* full-width form: the row starts at its left edge, so it fits at 768 */
+  .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .kpis > div:nth-child(4) { border-left: 0; }
+  .kpis > div:nth-child(n + 4) { border-top: 1px solid var(--border); }
+  .c-wide { display: none; }
+}
+/* D48/D47: six modes don't fit one row below ~745px; 3 + 3 cells, the 1px gap draws the dividers */
+@media (max-width: 760px) {
+  .start .seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; justify-self: stretch; overflow: hidden; background: var(--control); }
+  .start .seg button { border: 0; border-radius: 0; background: var(--surface); white-space: normal; } /* 44px phone cells hold 2 lines */
+  .start .seg button[aria-pressed="true"], .start .seg button:hover { background: var(--raised); }
+}
+@media (max-width: 700px) {
+  .start { grid-template-columns: minmax(0, 1fr) auto; }
+  .start label { grid-column: 1 / -1; }
+  .start .hint, .start .field-error, .start .seg { grid-column: 1 / -1; }
+  .seg button { height: 44px; }
+  .start .input { height: 44px; }
+  .c-dir { display: none; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpis > div:nth-child(n) { border-left: 0; border-top: 1px solid var(--border); }
+  .kpis > div:nth-child(-n + 2) { border-top: 0; }
+  .kpis > div:nth-child(even) { border-left: 1px solid var(--border); }
+  .kpis > div:last-child { grid-column: 1 / -1; border-left: 0; }
+  .pair { grid-template-columns: minmax(0, 1fr); }
+  .exports li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .btn.icon { width: 44px; height: 44px; }
+}
+.nobr { white-space: nowrap; }
+td:first-child .rowlink { white-space: nowrap; }
+td .sub.phone { overflow-wrap: anywhere; }
+.found { margin-top: var(--gap); overflow-x: auto; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; padding: 16px 16px 12px; }
+.pad-x { padding: 0 16px 16px; }
+.panel-head .count { margin-left: 8px; font-weight: 400; }
+.kpis dd.none { color: var(--muted); font-size: var(--fs-body); }  /* a missing value is a small grey dash, never a value-sized one */
+@media (max-width: 700px) { .scans { table-layout: fixed; } .scans th:first-child { width: 50%; } td .sub.phone.path { overflow-wrap: normal; } }
+@media (max-width: 700px) { .hide-phone { display: none; } .scans th:first-child { width: 46%; } .scans th:nth-child(4) { width: 18%; } .scans .state { white-space: normal; } }
+#main:focus { outline: none; } /* focus lands here on a new screen; the landmark itself is not a control */
+.title-row > div { min-width: 0; }
+.title-row h1, .title-row .sub { overflow-wrap: anywhere; } /* long scan paths break instead of widening the page */
+
+/* ---------- triage (D33): Ignore opens a small form in the detail rail; Restore is one button ---------- */
+textarea.input { display: block; width: 100%; height: auto; padding: 8px 10px; font: inherit; resize: vertical; }
+.triage { margin-top: 16px; }
+.triage > * + * { margin-top: 8px; }
+.triage > p:empty { margin: 0; }
+.triage .hint { font-size: var(--fs-small); line-height: 18px; }
+.ignore { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.ignore fieldset { display: grid; margin: 0 0 4px; padding: 0; border: 0; }
+.ignore legend { margin-bottom: 4px; padding: 0; font-weight: 500; }
+.ignore > label { font-weight: 500; }
+.radio { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.radio input { width: 16px; height: 16px; margin: 0; accent-color: var(--brand); }
+.ignore .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---------- coverage gaps (D33): a warning, so a caution dot, never the danger colour ---------- */
+.gaps { margin-bottom: var(--gap); }
+.gaps h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.gaps h2::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--sev-medium); }
+.gaps ul { margin-top: 12px; }
+.gaps li { display: grid; gap: 2px; padding: 10px 0; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+.gaps li:last-child { padding-bottom: 0; }
+/* D47: cloud gaps under their reason */
+.gap-reason h3 { margin-top: 18px; color: var(--text); font-size: var(--fs-body); line-height: 20px; }
+.gap-reason > p { margin-top: 4px; overflow-wrap: anywhere; }
+.gap-reason summary, .compliance summary { width: fit-content; padding: 2px 0; color: var(--brand); cursor: pointer; }
+.gaps .gap-reason ul { margin-top: 6px; }
+/* D47 compliance: framework names in the summary, their requirement ids when opened */
+.compliance summary { color: inherit; }
+.compliance ul { margin-top: 6px; }
+.compliance li { display: grid; padding: 3px 0; }
+@media (max-width: 700px) { .radio { min-height: 44px; } }
+
+/* ---------- scanner text (BUG-33): ZAP's "* " lines as a plain list ---------- */
+.detail dd.lines > * + * { margin-top: 6px; }
+.bullets { padding-left: 18px; list-style: disc; }
+.bullets li + li { margin-top: 2px; }
+
+/* ---------- AI assist (D40): planned; aria-disabled buttons look off but keep readable text ---------- */
+.ai { margin-top: 20px; }
+.ai h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
+.ai .hint { font-size: var(--fs-small); line-height: 18px; }
+.ai .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+/* dashed and unfilled, so they read as off without a hover (BUG-36); the label stays --muted (≥ 6.8:1) */
+.btn[aria-disabled="true"] { cursor: not-allowed; border-style: dashed; border-color: var(--control); background: transparent; color: var(--muted); transform: none; }
+
+/* ---------- repositories (D39) ---------- */
+.providers { margin-bottom: var(--gap); padding: 12px 16px; }
+.providers ul { display: grid; gap: 6px; }
+.providers li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, auto); align-items: baseline; gap: 2px 24px; }
+.providers .note { margin-top: 8px; font-size: var(--fs-small); }
+/* the token state: a dot and the words; caution (not danger) when a token is missing */
+.conn { display: inline-flex; align-items: baseline; gap: 8px; font-weight: 500; }
+.conn::before { content: ""; flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); }
+.conn.on::before { border-color: var(--fixed); background: var(--fixed); }
+.conn.off::before { border-color: var(--sev-medium); background: var(--sev-medium); }
+.warn { color: var(--text); font-weight: 500; }
+.repos tbody tr { cursor: default; }
+.repos .name { display: block; font-weight: 500; }
+.repos .c-dir { width: 28%; }
+.repos td.actions { white-space: nowrap; text-align: right; }
+.repos td.actions .btn + .btn { margin-left: 8px; }
+.rowform-row td { background: var(--raised); }
+.rowform { display: grid; grid-template-columns: auto minmax(160px, 280px) auto auto; justify-content: start; align-items: center; gap: 4px 8px; }
+.rowform label { color: var(--muted); }
+.rowform .hint, .rowform .field-error { grid-column: 2 / -1; width: 0; min-width: 100%; font-size: var(--fs-small); line-height: 18px; } /* width 0: notes wrap, never widen the buttons */
+.rowform.confirm { grid-template-columns: auto auto auto; }
+.rowform.confirm .field-error { grid-column: 1 / -1; }
+.btn.danger { border-color: var(--danger); color: var(--danger); }
+/* D50 network: a read-only list, one row per feature */
+.network tbody tr { cursor: default; }
+.network tbody th { width: 40%; padding: 10px 10px 10px 16px; color: var(--text); font-size: var(--fs-body); font-weight: 500; white-space: normal; vertical-align: top; border-bottom: 1px solid var(--rule); }
+.network li { padding: 2px 0; overflow-wrap: anywhere; }
+.start .span { grid-column: 2 / -1; }
+.start .select { max-width: none; width: 100%; }
+.start .hint.span-all { grid-column: 1 / -1; }
+@media (max-width: 700px) {
+  .start .span { grid-column: 1 / -1; }
+  .providers li { grid-template-columns: minmax(0, 1fr); }
+  .providers ul { gap: 12px; }
+  .rowform, .rowform.confirm { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .rowform label, .rowform .input, .rowform .hint, .rowform .field-error, .rowform.confirm p { grid-column: 1 / -1; }
+  .repos td.actions { white-space: normal; }
+  .repos td.actions .btn { display: flex; width: 100%; }
+  .repos td.actions .btn + .btn { margin: 8px 0 0; }
+  .repos td:first-child { width: 100%; max-width: 0; } /* takes the rest of the row; the URL ellipsizes instead of widening the page */
+  .repos .name { overflow-wrap: anywhere; }
+}
+
+/* ---------- SAST (D41): SARIF file picker in the start form; D42 "not reported" line on scan detail ---------- */
+.start .file { min-width: 0; width: 100%; color: var(--muted); font-size: var(--fs-small); }
+.file::file-selector-button { height: 28px; margin-right: 10px; padding: 0 12px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.file::file-selector-button:hover { background: var(--raised); }
+.unreported { margin-bottom: var(--gap); padding: 12px 16px; color: var(--muted); overflow-wrap: anywhere; }
+@media (max-width: 700px) { .file::file-selector-button { height: 44px; } }
+.network tbody tr:last-child th { border-bottom: 0; }

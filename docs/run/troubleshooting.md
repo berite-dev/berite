@@ -1,0 +1,140 @@
+---
+revision_date: 2026-11-16
+---
+
+# Troubleshooting
+
+## A scan failed
+
+A failed scan has `"status": "failed"` and a short error class in `error`. The app shows the same class as a sentence. The full error is in the worker's log only, because it can contain paths and host details the API shouldn't show:
+
+```sh
+docker compose logs worker --since 1h
+```
+
+Some failures are retried automatically; while a retry is pending, the scan is `queued` again with `error` saying why. The classes marked "no retry" fail at once, because retrying can't help.
+
+| Error | What happened | What to do |
+|---|---|---|
+| `vulndb_missing` | There is no vulnerability data, or it is incomplete. No retry. | Run `docker compose run --rm dbupdate`, then scan again. |
+| `vulndb_stale` | The vulnerability data is older than `BERITE_VULNDB_MAX_AGE`, or was written by an older Berite version. No retry. | Run `docker compose run --rm dbupdate`. Set up the [daily update](vulnerability-data.md#update-every-day). |
+| `path_rejected` | The folder is no longer a directory under the scan root, for example because it was replaced by a symlink. No retry. | Check the folder, then scan again. |
+| `scanner_failed` | A scanner exited with an error. No retry. | The worker log names the scanner and its message. |
+| `scanner_incomplete` | Nuclei didn't run all its checks, so nothing was marked fixed. No retry. | Look at the worker log; scan again. |
+| `scanner_oom` | A scanner hit its memory limit (1 GiB, or 4 GiB for cloud scans). No retry. | Scan a smaller folder or repository. |
+| `sandbox_error` | A scanner container could not start. A message "scanner image … not built" means an image is missing; one with `docker-guard:` means the guard refused it. | Check that Docker runs. For a missing image: `docker compose build`. For the guard: [A scan fails with `docker-guard: …`](#a-scan-fails-with-docker-guard). |
+| `timeout` | The scan ran past `BERITE_SCAN_TIMEOUT` (15 minutes by default). | Raise the limit or scan something smaller. |
+| `interrupted` | The worker stopped before the scan finished, for example during a restart. | Scan again. |
+| `internal_error` | Berite hit an error it doesn't classify. | The worker log has the details. Scan again; if it repeats, report it. |
+| `git_unsupported` | The folder is a Git worktree or submodule checkout, or uses a Git index Berite can't read. | Scan the main checkout, or scan with `include_untracked`. |
+| `git_copy_failed` | A tracked file in the folder could not be read. | Check the files' permissions. |
+| `target_rejected` | The web app is no longer on `BERITE_DAST_TARGETS`. No retry. | Add it back, restart `api` and `worker`, scan again. |
+| `dast_network` | The DAST network is missing, not internal, or holds a container that is not an allow-listed target. No retry. | The worker log names the container. Remove it from the network. |
+| `request_cap` | The web app scan reached `BERITE_DAST_MAX_REQUESTS`. No retry. | Raise the limit. |
+| `git_network` | The clone network is missing or not internal. No retry. | Run `docker compose up -d` so Compose creates it. |
+| `clone_failed` | The repository could not be cloned: wrong branch or commit, a private repository without a token, or the `git` profile is off. | Check the ref and the token. Set `COMPOSE_PROFILES=git`. |
+| `clone_timeout` | The clone took over 5 minutes, or crawled at under 1 KB/s for a minute. No retry. | Check that the Git host is reachable, or scan a smaller repository. |
+| `repo_too_large` | The repository is over `BERITE_REPO_MAX_BYTES` or `BERITE_REPO_MAX_FILES` at that ref. Nothing was checked out. No retry. | Raise the limits or scan a smaller ref. |
+| `repo_deleted` | The repository was removed from Berite before the scan started. No retry. | Register it again. |
+| `repo_rejected` | The worker refused the repository, for example because `BERITE_GITLAB_URL` changed. No retry. | Register the repository again. |
+| `image_missing` | The image was gone from the host's Docker when the scan started. No retry. | Pull or build it again. |
+| `image_too_large` | The image is over `BERITE_IMAGE_MAX_BYTES` or `BERITE_IMAGE_MAX_FILES`. No retry. | Scan a smaller image. |
+| `image_unsupported` | A layer is compressed with zstd or damaged. No retry. | Rebuild the image with gzip layers. |
+| `cloud_not_configured` | The worker has no credentials for that cloud provider. No retry. | Set them, see [Cloud accounts](../use/cloud-accounts.md). |
+| `cloud_network` | The cloud network is missing or not internal. No retry. | Run `docker compose up -d`. |
+| `cloud_auth` | The cloud provider rejected the credentials, or they expired. No retry. | Renew them and restart the worker. |
+| `cloud_unreachable` | The cloud scanner could not reach the provider's sign-in or API hosts. No retry. | Check that `cloud` is in `COMPOSE_PROFILES` and that the server has internet access. |
+
+Scheduled rescans skip an asset whose last scan failed in a way a rescan can't fix (for example `image_missing` or `repo_deleted`), until a scan you start by hand succeeds.
+
+## A scan fails with `docker-guard: …`
+
+The scan fails with `sandbox_error`, and the worker log has `docker api 403: docker-guard:` followed by a reason. It means [`docker-guard`](security.md#the-docker-socket) refused a container or a call the worker asked for. The guard logs each refusal too:
+
+```sh
+docker compose logs docker-guard --since 1h | grep refused
+```
+
+```
+time=2026-11-16T14:39:33.989Z level=WARN msg="docker-guard: refused" method=POST path=/v1.45/containers/create why="A1: image \"alpine:latest\" is not a Berite scanner image"
+```
+
+Berite's own scans pass the guard, so a refusal usually means the guard and the worker have different settings, or another program used the guard's socket. Check the reason:
+
+| Reason starts with | What to check |
+|---|---|
+| `A1: image … is not a Berite scanner image` | A `BERITE_*_IMAGE` setting changed, but only the worker restarted. Run `docker compose up -d`, which restarts both with the same images. |
+| `A9: mount …: bind source is outside the scan root, vuln-data and blob dirs` | The folder isn't under `BERITE_SCAN_ROOT`, `BERITE_VULNDB_DIR` or `BERITE_BLOB_DIR`. `BERITE_CLONE_DIR` must be inside `BERITE_BLOB_DIR`. |
+| `A9: mount …: bind source does not resolve` | The guard, which runs as `SCAN_UID`, can't see the folder: it was removed during the scan, or `SCAN_UID` can't open it. |
+| `busy: too many container creates at once` | More than 4 container creates at once. The worker starts one at a time, so another program is using the guard's socket. |
+
+If `docker-guard` doesn't start, neither do the `worker` and `dbupdate`. `docker compose logs docker-guard` names the reason. A message ending in `must be a named volume mounted in docker-guard` means the guard's container lacks the `blobs` or `vulndb` volume: start it with Berite's `compose.yaml`.
+
+## The worker or api doesn't start
+
+Both check their settings at start and stop with a message that names the setting, for example:
+
+```
+BERITE_RESCAN_INTERVAL: want a Go duration of at least 1m (e.g. 24h), or empty for no scheduled rescans
+```
+
+Read it with `docker compose logs worker` (or `api`), fix `.env`, and run `docker compose up -d` again. Common ones:
+
+| Message starts with | Fix |
+|---|---|
+| `BERITE_API_TOKEN is required` | Set the token in `.env`. |
+| `BERITE_FINGERPRINT_KEY: want >= 32 bytes as hex` | Make one with `openssl rand -hex 32`. |
+| `BERITE_AWS_ACCESS_KEY_ID and BERITE_AWS_SECRET_ACCESS_KEY: set both or neither` | Set both AWS keys, or empty both. |
+| `schema is at …, this binary needs …` | The `migrate` job didn't run. Start with `docker compose up -d --wait`, not by starting `api` alone. |
+
+`docker compose up` itself stops early when a required value is missing, with a message such as `set BERITE_API_TOKEN in .env`.
+
+## Port 8080 is in use
+
+`docker compose up` stops with `port is already allocated` when another program already uses port 8080. Pick a free port, for example 8081, and put it in a file called `compose.override.yaml` next to `compose.yaml`. Compose reads that file by itself:
+
+```yaml
+services:
+  api:
+    ports: !override # needs Docker Compose 2.24.4 or later
+      - "127.0.0.1:8081:8080"
+```
+
+Then run `docker compose up -d --wait` again, and use the new port in every address in these docs: <http://127.0.0.1:8081/app/>. `!override` needs Docker Compose 2.24 or later. Without it, Compose adds your port and still asks for 8080.
+
+To run a second Berite on the same server, for example a test install next to the real one, use another checkout with its own `.env`. In that `.env`, set a new port as above, and give these settings values the first install doesn't use:
+
+```sh
+COMPOSE_PROJECT_NAME=berite-test
+BERITE_DAST_NETWORK=berite-test_dast
+BERITE_GIT_NETWORK=berite-test_git
+BERITE_CLOUD_NETWORK=berite-test_cloud
+```
+
+Also give it its own `BERITE_VULNDB_DIR` and `BERITE_BLOB_DIR`. Without a new `COMPOSE_PROJECT_NAME`, the second checkout takes over the first install's containers.
+
+## The scan root belongs to root
+
+If `BERITE_SCAN_ROOT` didn't exist when Berite first started, Docker created it, owned by root. Putting a project in it then fails with `Permission denied`. Give the folder to `SCAN_UID`, from the folder that holds `compose.yaml`:
+
+```sh
+set -a; . ./.env; set +a
+sudo chown "$SCAN_UID:$SCAN_GID" "$BERITE_SCAN_ROOT"
+```
+
+The containers see the new owner at once, so you don't need to restart them. If Docker also created `BERITE_VULNDB_DIR` or `BERITE_BLOB_DIR`, give them to `SCAN_UID` the same way.
+
+## A scan says it found nothing
+
+Before you trust "0 findings", look at the scan's coverage gaps: files Berite could not fully check are listed there instead of being skipped silently. See [Coverage gaps](../use/coverage-gaps.md).
+
+## The API answers with an error
+
+| Status | Usual cause |
+|---|---|
+| `401 {"error":"unauthorized"}` | The `Authorization: Bearer` header is missing or holds the wrong token. |
+| `421 {"error":"host not allowed"}` | You reached Berite under a host name that isn't in `BERITE_ALLOWED_HOSTS`. |
+| `415` | The request body isn't sent as `Content-Type: application/json`. |
+| `400 {"error":"path is outside BERITE_SCAN_ROOT"}` | The path isn't inside the scan root. Give it relative to the scan root (`myrepo`) or as an absolute path inside it. |
+
+The [API reference](../api/index.md#errors) lists the error format.

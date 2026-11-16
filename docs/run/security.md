@@ -1,0 +1,100 @@
+---
+revision_date: 2026-11-16
+---
+
+# Security model
+
+Berite runs other people's software (the scanners) against your code, and some of that code may be hostile. The design assumes a scanner can be tricked by what it reads, and limits what a tricked scanner can do.
+
+## The scanner sandbox
+
+The worker starts every scanner as its own container with these settings, set in code for every scan:
+
+- **No network** for code, dependency, secret, license and image scans. The web app, repository-clone and cloud scanners are the exceptions; each joins its own internal network, described below.
+- **Read-only root file system**, with a small `tmpfs` at `/tmp`.
+- **No Linux capabilities** (`cap_drop: ALL`) and **no privilege escalation** (`no-new-privileges`).
+- **Not root**: the scanner runs as `SCAN_UID`, the owner of the scan root.
+- **Limits**: 1 GiB of memory (4 GiB for the cloud scanner), 2 CPUs and 256 processes (1024 for the cloud scanner). A scanner that runs out of memory fails the scan with `scanner_oom`.
+- **Read-only input**: the folder, image export or SBOM it scans, and the vulnerability data, are mounted read-only.
+- **Pinned images only**: the worker starts only the images named in its settings, which Compose builds from pinned sources. It never pulls from a registry.
+
+`docker-guard` checks these settings on every container before Docker creates it; see [The Docker socket](#the-docker-socket).
+
+### The scanners that get a network
+
+| Scanner | Network | What it can reach |
+|---|---|---|
+| Web app scanners (ZAP, Nuclei) | `berite_dast`: internal, and its gateway has no address | Only containers on that network. Before each scan, the worker checks that every other container there is an allow-listed target and refuses to scan if not. The host and its ports are unreachable. |
+| Repository clone (git) | `berite_git`: internal, gateway without an address | Only `git-proxy`, which lets through `github.com` and your GitLab host. Not `api.github.com`, so code in a clone can't use your token against the API. |
+| Cloud scanner (Prowler) | `berite_cloud`: internal, gateway without an address | Only `cloud-proxy`, which lets through the cloud provider's API hosts for the providers you configured. No cloud metadata endpoint. |
+
+The worker checks that each of these networks exists and is `internal` before it uses it. If not, the scan fails (`dast_network`, `git_network` or `cloud_network`).
+
+## The Docker socket
+
+Whoever controls the Docker socket controls the machine. In Berite, only one small service holds it: `docker-guard`. It has no network, a read-only root file system and no capabilities, and it runs as `SCAN_UID`.
+
+- The `worker` and `dbupdate` reach Docker only through the guard. It passes only the calls they need: create, start, wait for, read the logs of and remove a scanner container, and look up or export an image. Start, logs and remove work only on containers the guard created itself.
+- The `api` reaches Docker only through `docker-proxy`. For image scans it asks whether an image exists: the proxy passes `GET /images/{name}/json` and answers `403` to everything else.
+
+The guard checks every container before Docker creates it. It refuses a container that:
+
+- uses an image that isn't one of Berite's scanner images;
+- runs as root, or asks for more rights: capabilities, privileged mode, host namespaces, devices, a writable root file system or privilege escalation;
+- joins any network except none or one of Berite's three internal networks;
+- mounts anything outside the scan root, the vulnerability data and the scan results, or mounts the scan root writable;
+- has no memory, process or CPU limit, or one above the caps (4 GiB, 1024 processes, 2 CPUs).
+
+It refuses every other Docker call too, such as exec, attach, pulling or building an image, and listing your containers. A refused call gets `403` and a line in the guard's log; see [Troubleshooting](troubleshooting.md#a-scan-fails-with-docker-guard).
+
+The guard itself still holds the socket, so an attacker who found a flaw in it would control Docker. That's why we still recommend [rootless Docker](prerequisites.md#rootless-docker). There, a scanner's user maps to an unprivileged user on the host. A container that got past a flaw in the guard and mounted `/` would see your files only as `nobody`, and couldn't open the Docker socket.
+
+## The rest of the install
+
+- **The database** has no published port. The `api` and `worker` connect as roles that can read and write rows but not change the schema; only the `migrate` job can.
+- **The API** needs the bearer token on every `/v1` route except the webhooks, which check their own signature instead. It rejects unknown `Host` headers (`421`), so a web page you visit can't reach it through DNS rebinding. It answers to JSON bodies only, so another site's form can't post to it.
+- Secrets in findings are redacted. Secret findings never store the secret, and code snippets of credential rules have every string literal masked.
+- Tokens and cloud keys stay in the worker. They are never written to the database, logs, API answers or findings. Git gets the token through a short-lived file that only exists while it runs.
+- **Finding fingerprints are keyed** with `BERITE_FINGERPRINT_KEY`, so a database dump doesn't let anyone confirm a guessed secret offline.
+
+## Your part
+
+- Keep `.env` at `chmod 600` and out of version control.
+- Keep `BERITE_SCAN_ROOT` writable only by people you trust. It is mounted into containers at the same path, and a folder swapped for a symlink at the wrong moment could point a scan elsewhere.
+- Prefer rootless Docker or Podman.
+- Scan only web apps you own or have written permission to test.
+- Give repository and cloud tokens the least access that works; see [Repositories](../use/repositories.md#tokens) and [Cloud accounts](../use/cloud-accounts.md).
+
+## Reverse proxy
+
+Berite listens on `127.0.0.1:8080` only. To use it from other machines, put a reverse proxy with TLS in front of it (Caddy, nginx, Traefik) and:
+
+1. Add the public host name to `BERITE_ALLOWED_HOSTS`, for example `localhost,127.0.0.1,::1,berite.example.org`. Otherwise the API answers `421`. The port doesn't matter.
+2. If you changed the port as in [Port 8080 is in use](troubleshooting.md#port-8080-is-in-use), point the proxy at the new port.
+3. Let request bodies of up to 20 MiB through on `/v1/imports`, for SARIF uploads. nginx allows 1 MiB by default: set `client_max_body_size 20m;`.
+
+There is one shared API token and no user accounts yet, so anyone who can reach the app and has the token can do everything. Put the app behind your VPN or single sign-on if more than a few people use it.
+
+## Rotate the API token
+
+Signing out of the app only removes the token from that browser tab. The token itself stays valid until you change it. Change it when it may have leaked, when someone who had it should lose access, or after you used it on a computer you don't trust.
+
+1. In Berite's folder, put a new token in `.env`:
+
+    ```sh
+    sed -i "s/^BERITE_API_TOKEN=.*/BERITE_API_TOKEN=$(openssl rand -hex 32)/" .env
+    ```
+
+2. Restart the api with it:
+
+    ```sh
+    docker compose up -d api
+    ```
+
+3. Sign in again with the new token. Every request with the old token now gets `401`: an open app tab goes back to the sign-in prompt, and scripts or CI jobs that call the API need the new token.
+
+Scans, findings and webhooks are not affected.
+
+## Report a vulnerability
+
+Email security@berite.dev. Please don't open a public issue. The same address is in [`/.well-known/security.txt`](/.well-known/security.txt).

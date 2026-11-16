@@ -1,0 +1,482 @@
+package scan
+
+import (
+	"bufio"
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/berite-dev/berite/internal/jsonstream"
+)
+
+// report is one raw vulnerability match from one scanner: one package × one vulnerability id.
+type report struct {
+	scanner  string
+	id       string // as the scanner reported it (GHSA-…, CVE-…, MAL-…, GO-…)
+	aliases  []string
+	purl     string   // with version, as reported
+	file     string   // lockfile/manifest relative to the scanned dir; "" if the scanner gave none
+	files    []string // every location the scanner gave (file is the first): a merged package can sit in several (BUG-59)
+	title    string
+	severity string
+	fixedIn  []string // fix versions above the reported version (D33)
+}
+
+// depFinding is one deduped dependency finding (ADR-0004): same versionless purl and overlapping vuln ids.
+type depFinding struct {
+	pkg, vulnID           string // versionless purl + canonical vuln id: the fingerprint parts (scanning.md §5)
+	purl                  string // first reported purl, with version (shown to users)
+	title, file, severity string
+	fixedIn               []string // union of the reports' fix versions, sorted by cmpVersion
+	sources               []report // at most one per scanner
+	ids                   []string // every id and alias of its reports (D48: matched against govulncheck's)
+	files                 []string // every location of its reports, sorted (BUG-59: each Go module's verdict counts)
+}
+
+// merge dedupes reports: two reports are the same finding when their versionless purls are equal and their
+// id sets ({id} ∪ aliases) overlap, directly or through a third report (union-find). This is what turns the same
+// vuln from Grype (GHSA id, CVE related) and OSV-Scanner (GHSA id, CVE alias) into one finding with two sources.
+func merge(reports []report) []depFinding {
+	parent := make([]int, len(reports))
+	var find func(int) int
+	find = func(i int) int {
+		if parent[i] != i {
+			parent[i] = find(parent[i])
+		}
+		return parent[i]
+	}
+	pkgs := make([]string, len(reports))
+	seen := map[string]int{} // pkg \0 id → first report carrying it
+	for i, r := range reports {
+		parent[i] = i
+		pkgs[i] = versionless(r.purl)
+		for _, id := range append([]string{r.id}, r.aliases...) {
+			k := pkgs[i] + "\x00" + id
+			if j, ok := seen[k]; ok {
+				parent[find(i)] = find(j)
+			} else {
+				seen[k] = i
+			}
+		}
+	}
+	var out []depFinding
+	at := map[int]int{} // root → index in out
+	ids := map[int][]string{}
+	for i, r := range reports {
+		root := find(i)
+		n, ok := at[root]
+		if !ok {
+			n = len(out)
+			at[root] = n
+			out = append(out, depFinding{pkg: pkgs[i], purl: r.purl, severity: r.severity})
+		}
+		f := &out[n]
+		ids[n] = append(append(ids[n], r.id), r.aliases...)
+		if rank(r.severity) > rank(f.severity) {
+			f.severity = r.severity
+		}
+		if r.title != "" && (f.title == "" || len(r.title) < len(f.title)) { // shortest = the summary, not a paragraph
+			f.title = r.title
+		}
+		f.file = cmp.Or(f.file, r.file)
+		f.files = append(f.files, r.files...)
+		f.fixedIn = append(f.fixedIn, r.fixedIn...)
+		if !slices.ContainsFunc(f.sources, func(s report) bool { return s.scanner == r.scanner }) {
+			f.sources = append(f.sources, r)
+		}
+	}
+	for n := range out {
+		out[n].vulnID = canonical(ids[n])
+		out[n].ids = ids[n]
+		slices.Sort(out[n].files)
+		out[n].files = slices.Compact(out[n].files)
+		out[n].title = cmp.Or(out[n].title, out[n].vulnID)
+		slices.SortFunc(out[n].fixedIn, cmpVersion)
+		out[n].fixedIn = slices.CompactFunc(out[n].fixedIn, func(a, b string) bool { return cmpVersion(a, b) == 0 })
+	}
+	return out
+}
+
+// canonical picks the id a finding is keyed on: a CVE if any, else a GHSA, else any other OSV id; lowest
+// first within a class, so the choice does not depend on report order.
+// shortcut: if a CVE is assigned to a GHSA-only vuln later, its key changes and the finding reopens under the
+// CVE; a vuln/vuln_alias table (ADR-0004) that remembers the first canonical id fixes that.
+func canonical(ids []string) string {
+	class := func(id string) int {
+		switch {
+		case strings.HasPrefix(id, "CVE-"):
+			return 0
+		case strings.HasPrefix(id, "GHSA-"):
+			return 1
+		}
+		return 2
+	}
+	return slices.MinFunc(ids, func(a, b string) int { return cmp.Or(cmp.Compare(class(a), class(b)), strings.Compare(a, b)) })
+}
+
+// versionless normalises a purl for the fingerprint: no version, qualifiers or subpath, lowercase type,
+// percent-decoded segments, and the purl spec's case/name rules for types where names are case-insensitive.
+func versionless(purl string) string {
+	p, _, _ := strings.Cut(purl, "#")
+	p, _, _ = strings.Cut(p, "?")
+	if i := strings.LastIndexByte(p, '@'); i > strings.LastIndexByte(p, '/') {
+		p = p[:i]
+	}
+	scheme, rest, ok := strings.Cut(p, ":")
+	if !ok || !strings.EqualFold(scheme, "pkg") {
+		return p
+	}
+	typ, path, _ := strings.Cut(strings.TrimLeft(rest, "/"), "/")
+	typ = strings.ToLower(typ)
+	segs := strings.Split(strings.Trim(path, "/"), "/")
+	for i, s := range segs {
+		if u, err := url.PathUnescape(s); err == nil {
+			s = u
+		}
+		switch typ {
+		case "npm", "composer", "github", "bitbucket", "hex":
+			s = strings.ToLower(s)
+		case "pypi": // PEP 503: lowercase, runs of - _ . become one -
+			s = strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return r == '-' || r == '_' || r == '.' }), "-")
+		}
+		segs[i] = s
+	}
+	return "pkg:" + typ + "/" + strings.Join(segs, "/")
+}
+
+var severityRank = map[string]int{"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
+func rank(s string) int { return severityRank[s] }
+
+// cvssSeverity maps a CVSS base score ("7.5") to the finding severity; "" if it is not a score.
+func cvssSeverity(score string) string {
+	f, err := strconv.ParseFloat(score, 64)
+	switch {
+	case err != nil || f <= 0:
+		return ""
+	case f >= 9:
+		return "critical"
+	case f >= 7:
+		return "high"
+	case f >= 4:
+		return "medium"
+	}
+	return "low"
+}
+
+// wordSeverity maps scanner words (Grype "High", GHSA "MODERATE", "Negligible") to the finding severity.
+// Unknown or missing is "medium": not knowing must not hide a vuln at the bottom of the list.
+func wordSeverity(s string) string {
+	switch strings.ToLower(s) {
+	case "critical":
+		return "critical"
+	case "high":
+		return "high"
+	case "low", "negligible":
+		return "low"
+	}
+	return "medium"
+}
+
+// parseGrype streams Grype's JSON report (`-o json`) and returns one report per match.
+func parseGrype(r io.Reader, add func(report)) error {
+	return jsonstream.Each(r, func(dec *json.Decoder) error {
+		var m struct {
+			Vulnerability struct {
+				ID          string `json:"id"`
+				Severity    string `json:"severity"`
+				Description string `json:"description"`
+				Fix         struct {
+					Versions []string `json:"versions"`
+				} `json:"fix"`
+			} `json:"vulnerability"`
+			Related []struct {
+				ID string `json:"id"`
+			} `json:"relatedVulnerabilities"`
+			Artifact struct {
+				Name      string `json:"name"`
+				Version   string `json:"version"`
+				Type      string `json:"type"`
+				PURL      string `json:"purl"`
+				Locations []struct {
+					Path string `json:"path"`
+				} `json:"locations"`
+			} `json:"artifact"`
+		}
+		if err := dec.Decode(&m); err != nil {
+			return err
+		}
+		rp := report{scanner: grype.name, id: m.Vulnerability.ID, title: m.Vulnerability.Description,
+			severity: wordSeverity(m.Vulnerability.Severity), fixedIn: fixesAbove(m.Artifact.Version, m.Vulnerability.Fix.Versions),
+			purl: cmp.Or(m.Artifact.PURL, "pkg:"+m.Artifact.Type+"/"+m.Artifact.Name)}
+		for _, v := range m.Related {
+			rp.aliases = append(rp.aliases, v.ID)
+		}
+		for _, l := range m.Artifact.Locations {
+			rp.files = append(rp.files, strings.TrimPrefix(l.Path, "/"))
+		}
+		if len(rp.files) > 0 {
+			rp.file = rp.files[0]
+		}
+		add(rp)
+		return nil
+	}, "matches")
+}
+
+// parseOSV streams OSV-Scanner's JSON report (`--format json`) and returns one report per package × vuln.
+// MAL- (malicious package) entries are kept and rated critical.
+func parseOSV(r io.Reader, add func(report)) error {
+	br := bufio.NewReader(r)
+	if _, err := br.Peek(1); err == io.EOF {
+		return nil // exit 128 "no package sources found" writes nothing; the exit code is checked by the caller
+	}
+	return jsonstream.Each(br, func(dec *json.Decoder) error {
+		var p struct {
+			Package struct {
+				osvPackage
+				Version string `json:"version"`
+				PURL    string `json:"purl"`
+			} `json:"package"`
+			Vulns []struct {
+				ID       string   `json:"id"`
+				Aliases  []string `json:"aliases"`
+				Summary  string   `json:"summary"`
+				Affected []struct {
+					Package osvPackage `json:"package"`
+					Ranges  []struct {
+						Type   string              `json:"type"`
+						Events []map[string]string `json:"events"`
+					} `json:"ranges"`
+				} `json:"affected"`
+				Specific struct {
+					Severity any `json:"severity"` // a string in GHSA records; other sources vary
+				} `json:"database_specific"`
+			} `json:"vulnerabilities"`
+			Groups []struct {
+				IDs         []string `json:"ids"`
+				MaxSeverity string   `json:"max_severity"`
+			} `json:"groups"`
+		}
+		if err := dec.Decode(&p); err != nil {
+			return err
+		}
+		// shortcut: OSV-Scanner fills purl from the SBOM, which Syft always sets; the fallback is rough.
+		purl := cmp.Or(p.Package.PURL, "pkg:"+strings.ToLower(p.Package.Ecosystem)+"/"+p.Package.Name)
+		for _, v := range p.Vulns {
+			sev := ""
+			for _, g := range p.Groups {
+				if slices.Contains(g.IDs, v.ID) {
+					sev = cvssSeverity(g.MaxSeverity)
+				}
+			}
+			if sev == "" {
+				word, _ := v.Specific.Severity.(string)
+				sev = wordSeverity(word)
+			}
+			if strings.HasPrefix(v.ID, "MAL-") {
+				sev = "critical"
+			}
+			var fixes []string // the "fixed" events of this package's ranges; a GIT range fixes at a commit, not a version
+			for _, a := range v.Affected {
+				if a.Package.key() != p.Package.key() {
+					continue
+				}
+				for _, rg := range a.Ranges {
+					for _, e := range rg.Events {
+						if e["fixed"] != "" && rg.Type != "GIT" {
+							fixes = append(fixes, e["fixed"])
+						}
+					}
+				}
+			}
+			add(report{scanner: osv.name, id: v.ID, aliases: v.Aliases, purl: purl, title: v.Summary, severity: sev,
+				fixedIn: fixesAbove(p.Package.Version, fixes)})
+		}
+		return nil
+	}, "results", "packages")
+}
+
+// osvTypes maps the purl types OSV-Scanner can match offline (an OSV DB from dbupdate and a version parser in its
+// osv-scalibr semantic.Parse) to their OSV ecosystem. Nothing else goes into its SBOM: GitHub Actions (pkg:github, from
+// workflow `uses:` lines) and opam have a DB but no parser, and v2.7.0 panics on the first advisory that matches one
+// by name (google/osv-scanner#2831); OS packages have no DB. Grype still gets the full SBOM.
+var osvTypes = map[string]string{"npm": "npm", "pypi": "PyPI", "golang": "Go", "maven": "Maven", "cargo": "crates.io",
+	"gem": "RubyGems", "composer": "Packagist", "nuget": "NuGet", "pub": "Pub", "hex": "Hex", "hackage": "Hackage",
+	"cran": "CRAN", "swift": "SwiftURL", "julia": "Julia"}
+
+const osvFailedReason = "OSV-Scanner failed on this scan, so these packages were matched against Grype's vulnerability data only"
+
+// osvSBOM copies the CycloneDX SBOM r to w with only the components of osvTypes and without the dependency graph
+// (it would name the dropped ones). It returns one vulnerabilities gap per file and ecosystem of what it kept: what
+// is left unchecked by OSV-Scanner if it fails (D33).
+func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, error) {
+	dec := json.NewDecoder(r)
+	bw := bufio.NewWriter(w)
+	gaps := map[[2]string]*coverageGap{}
+	if err := expect(dec, json.Delim('{')); err != nil {
+		return nil, err
+	}
+	bw.WriteByte('{')
+	for n := 0; dec.More(); {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		var v json.RawMessage
+		if t == "dependencies" {
+			if err := dec.Decode(&v); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if n++; n > 1 {
+			bw.WriteByte(',')
+		}
+		k, _ := json.Marshal(t)
+		bw.Write(k)
+		bw.WriteByte(':')
+		if t != "components" {
+			if err := dec.Decode(&v); err != nil {
+				return nil, err
+			}
+			bw.Write(v)
+			continue
+		}
+		if err := expect(dec, json.Delim('[')); err != nil {
+			return nil, err
+		}
+		bw.WriteByte('[')
+		for kept := 0; dec.More(); {
+			if err := dec.Decode(&v); err != nil {
+				return nil, err
+			}
+			var c struct {
+				Name       string
+				PURL       string `json:"purl"`
+				Properties []struct{ Name, Value string }
+			}
+			json.Unmarshal(v, &c) // a component that isn't an object has no purl: dropped
+			rest, _ := strings.CutPrefix(c.PURL, "pkg:")
+			typ, _, _ := strings.Cut(rest, "/")
+			eco, ok := osvTypes[typ]
+			if !ok || rest == c.PURL {
+				continue
+			}
+			if kept++; kept > 1 {
+				bw.WriteByte(',')
+			}
+			bw.Write(v)
+			files := []string{}
+			for _, p := range c.Properties {
+				if strings.HasPrefix(p.Name, "syft:location:") && strings.HasSuffix(p.Name, ":path") {
+					files = append(files, cmp.Or(strings.TrimPrefix(p.Value, "/"), "."))
+				}
+			}
+			if len(files) == 0 {
+				files = append(files, ".")
+			}
+			slices.Sort(files)
+			for _, f := range slices.Compact(files) {
+				g := gaps[[2]string{f, eco}]
+				if g == nil {
+					g = &coverageGap{File: f, Check: "vulnerabilities", Ecosystem: eco, Examples: []string{}, Reason: osvFailedReason}
+					gaps[[2]string{f, eco}] = g
+				}
+				if g.Count++; len(g.Examples) < 5 {
+					g.Examples = append(g.Examples, c.Name)
+				}
+			}
+		}
+		if err := expect(dec, json.Delim(']')); err != nil {
+			return nil, err
+		}
+		bw.WriteByte(']')
+	}
+	if err := expect(dec, json.Delim('}')); err != nil {
+		return nil, err
+	}
+	bw.WriteByte('}')
+	out := make([]coverageGap, 0, len(gaps))
+	for _, g := range gaps {
+		out = append(out, *g)
+	}
+	slices.SortFunc(out, func(a, b coverageGap) int {
+		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Ecosystem, b.Ecosystem))
+	})
+	return out, bw.Flush()
+}
+
+func expect(dec *json.Decoder, d json.Delim) error {
+	if t, err := dec.Token(); err != nil || t != d {
+		return fmt.Errorf("sbom: want %v, got %v (%v)", d, t, err)
+	}
+	return nil
+}
+
+// osvPackage is a package as OSV names it; key compares two by the purl spec's name rules (PyPI case, - _ .).
+type osvPackage struct {
+	Name      string `json:"name"`
+	Ecosystem string `json:"ecosystem"`
+}
+
+func (p osvPackage) key() string {
+	return versionless("pkg:" + strings.ToLower(p.Ecosystem) + "/" + p.Name)
+}
+
+// fixesAbove keeps the fix versions newer than installed: a fix in an older release line (3.14.2 for a 4.1.0
+// install) cannot fix this install. installed "" keeps them all.
+func fixesAbove(installed string, fixes []string) []string {
+	if installed == "" {
+		return fixes
+	}
+	return slices.DeleteFunc(fixes, func(v string) bool { return cmpVersion(v, installed) <= 0 })
+}
+
+// cmpVersion orders version strings semver-style where it can: digit runs compare as numbers, letter runs as
+// text, a leading "v" / "go" is ignored, and a suffix that starts with '-' or a letter is a pre-release
+// (1.0.0-rc.1 and 1.0.0a1 sort before 1.0.0).
+// shortcut: no full PEP 440 / Maven ordering (post releases, epochs, qualifiers); add per-ecosystem rules if a
+// real report sorts wrong.
+func cmpVersion(a, b string) int {
+	trim := func(s string) string { return strings.TrimPrefix(strings.TrimPrefix(s, "go"), "v") }
+	a, b = trim(a), trim(b)
+	for a != "" && b != "" {
+		var ta, tb string
+		ta, a = versionToken(a)
+		tb, b = versionToken(b)
+		if isDigit(ta[0]) && isDigit(tb[0]) {
+			ta, tb = strings.TrimLeft(ta, "0"), strings.TrimLeft(tb, "0")
+			if c := cmp.Compare(len(ta), len(tb)); c != 0 {
+				return c
+			}
+		}
+		if c := strings.Compare(ta, tb); c != 0 {
+			return c
+		}
+	}
+	pre := func(rest string) bool { return rest != "" && (rest[0] == '-' || rest[0] >= 'A') }
+	switch {
+	case a == "" && b == "":
+		return 0
+	case a == "" && pre(b), b == "" && !pre(a): // b is a's pre-release, or a has a post/sub release
+		return 1
+	}
+	return -1
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// versionToken splits off the leading run of digits, the leading run of letters, or one other byte (a separator).
+func versionToken(s string) (tok, rest string) {
+	letter := func(c byte) bool { return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' }
+	n := 1
+	for n < len(s) && (isDigit(s[0]) && isDigit(s[n]) || letter(s[0]) && letter(s[n])) {
+		n++
+	}
+	return s[:n], s[n:]
+}

@@ -1,0 +1,168 @@
+// Regenerates the app screenshots in docs/assets/screens/ (dark + light WebP, desktop + mobile) from a running Berite.
+// Point it at a demo install with public data only (see docs/contribute/docs.md, "Screenshots"), never a real one:
+//   BERITE_URL=http://127.0.0.1:8091 BERITE_TOKEN_FILE=/path/to/token node docs/scripts/screenshots.mjs [name ...]
+// Uses the Playwright of tests/e2e (cd tests/e2e && npm ci && npx playwright install chromium). Writes nothing else,
+// except that it ignores one secret finding through the API when the demo has no ignored finding yet (for "Restore").
+import { createRequire } from 'node:module'
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+
+const root = new URL('../../', import.meta.url)
+const { chromium } = createRequire(new URL('tests/e2e/package.json', root))('@playwright/test')
+const base = process.env.BERITE_URL ?? 'http://127.0.0.1:8091'
+const token = readFileSync(process.env.BERITE_TOKEN_FILE ?? '', 'utf8').trim()
+const out = new URL('docs/assets/screens/', root)
+const MAX = 150_000 // bytes per image (docs/contribute/docs.md)
+
+const api = async (path, init = {}) => {
+  const r = await fetch(base + path, { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } })
+  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`)
+  return r.json()
+}
+async function all(path, field) { // every page, like the app's api.js all()
+  const items = []
+  for (let page; (page = (await api(`${path}?limit=1000${items.length ? `&before=${items.at(-1).id}` : ''}`))[field]).length;) {
+    items.push(...page)
+    if (page.length < 1000) break
+  }
+  return items
+}
+const scans = (await all('/v1/scans', 'scans')).filter((s) => s.status === 'done')
+let findings = await all('/v1/findings', 'findings')
+const scan = (test, what) => scans.find(test) ?? fail(`no done scan of ${what}`)
+const pick = (test, what) => findings.find(test) ?? fail(`no finding: ${what}`)
+function fail(m) { throw new Error(`demo data: ${m}`) }
+const sevRank = { critical: 0, high: 1, medium: 2, low: 3, info: 4 }
+findings.sort((a, b) => sevRank[a.severity] - sevRank[b.severity] || a.id - b.id)
+
+if (!findings.some((f) => f.status === 'ignored')) {
+  const f = pick((f) => f.kind === 'secret' && f.status === 'open', 'an open secret to ignore')
+  await api(`/v1/findings/${f.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'ignored', reason: 'false_positive', note: 'Test fixture in the demo app' }) })
+  findings = findings.map((x) => (x.id === f.id ? { ...x, status: 'ignored' } : x))
+}
+
+// getters, so named shots need only their own scans (triage-ignore-file needs just a repo with a .beriteignore)
+const S = {
+  get code() { return scan((s) => s.path === 'nodegoat', 'nodegoat') },
+  get image() { return scan((s) => s.image, 'an image') },
+  get dast() { return scan((s) => s.target, 'a web app') },
+  get cloud() { return scan((s) => s.cloud, 'a cloud account') },
+  get gaps() { return scan((s) => s.path === 'juice-shop', 'juice-shop') },
+}
+// Which finding each detail shot opens: the first row on screen that passes the test (so it is visible in the list).
+const F = {
+  dependency: (f) => f.kind === 'dependency' && f.sources.length > 1 && f.fixed_in?.length,
+  sast: (f) => f.kind === 'sast' && f.snippet,
+  secret: (f) => f.kind === 'secret',
+  dast: (f) => f.kind === 'dast' && f.evidence,
+  cloud: (f) => f.kind === 'cloud' && f.rule_id === 's3_bucket_public_access',
+  reachable: (f) => f.reachable === true,
+  ignored: (f) => f.status === 'ignored' && f.ignored_reason !== 'ignore_file', // ignore_file ones have no Restore
+  ignoreFile: (f) => f.ignored_reason === 'ignore_file',
+}
+const byId = new Map(findings.map((f) => [String(f.id), f]))
+const select = (test, then) => async (p) => {
+  await p.locator('.list tbody tr[data-id]').first().waitFor()
+  const ids = await p.locator('.list tbody tr[data-id]').evaluateAll((rs) => rs.map((r) => r.dataset.id))
+  const id = ids.find((i) => test(byId.get(i))) ?? fail(`no row on screen passes ${test}`)
+  await p.locator(`tr[data-id="${id}"] .rowbtn`).click()
+  if (then) await then(p)
+}
+
+const detail = ['.detail .sev', '.detail dl'] // a finding's title down to its last field, without the list next to it
+const start = (mode, value) => async (p) => {
+  await p.getByRole('group', { name: 'What to scan' }).getByRole('button', { name: mode, exact: true }).click()
+  if (value) await p.locator('#scan-path, #scan-ref').fill(value)
+}
+// name: [route, crop (the first match of each selector; their union is kept, plus a 16 px margin), prepare, phone crop if not the same]
+// The shots that use S are getters, so they look up their scan only when taken.
+const SHOTS = {
+  get hero() { return [`/findings?repo=${S.code.path}`, null, select(F.dependency)] },
+  'findings-list': ['/findings', ['.title-row', '.filters', '.list tbody tr:nth-child(8)'], null, ['.title-row', '.filters', '.list tbody tr:nth-child(3)']],
+  get 'finding-dependency'() { return [`/findings?kind=dependency&repo=${encodeURIComponent(S.image.image)}`, detail, select(F.dependency)] },
+  'finding-code': ['/findings?kind=sast', detail, select(F.sast)],
+  'finding-secret': ['/findings?kind=secret', detail, select(F.secret)],
+  'finding-dast': ['/findings?kind=dast', detail, select(F.dast)],
+  'finding-cloud': ['/findings?kind=cloud', detail, select(F.cloud)],
+  reachability: ['/findings?kind=dependency&reachable=true', ['.filters', ...detail], select(F.reachable)],
+  'triage-ignore': ['/findings?kind=secret', ['.list thead', '.detail .triage'], select(F.secret, async (p) => {
+    await p.locator('#ignore-btn').click()
+    await p.locator('#reason-fp').check()
+    await p.locator('#ignore-note').fill('Test fixture in the demo app')
+  })],
+  'triage-restore': ['/findings?status=ignored', ['.filters', '.detail .triage'], select(F.ignored)],
+  'triage-ignore-file': ['/findings?status=ignored', ['.filters', '.detail .triage'], select(F.ignoreFile)],
+  'scan-start-directory': ['/scans', ['.title-row'], start('Directory', 'nodegoat')],
+  'scan-start-repository': ['/scans', ['.title-row'], start('Repository', 'master')],
+  get 'scan-start-image'() { return ['/scans', ['.title-row'], start('Container image', S.image.image)] },
+  get 'scan-start-webapp'() { return ['/scans', ['.title-row'], start('Web app URL', S.dast.target)] },
+  'scan-start-cloud': ['/scans', ['.title-row'], start('Cloud account')],
+  'scans-list': ['/scans', ['.title-row', '.list']],
+  get 'scan-counts'() { return [`/scans/${S.code.id}`, ['.crumb', '.kpis']] },
+  get 'scan-gaps'() { return [`/scans/${S.gaps.id}`, ['.kpis', '.gaps']] },
+  get 'scan-exports'() { return [`/scans/${S.code.id}`, ['.pair']] },
+  get 'scan-image'() { return [`/scans/${S.image.id}`, ['.crumb', '.pair']] },
+  get 'scan-cloud'() { return [`/scans/${S.cloud.id}`, ['.crumb', '.pair'], null, ['.pair']] }, // on a phone the coverage gaps sit between them
+  repos: ['/repos', ['.title-row', '.list']],
+  network: ['/network', ['.title-row', '.note']],
+}
+
+// Desktop: 1104 wide, just above the app's 1100 px breakpoint, so the list and the details still sit side by side
+// and the crop stays readable on a 768 px tablet. Mobile: the app's own phone layout at 390 wide, at 1.5x for sharp text
+// (the pages mark it 1.5x, so it shows at 390 CSS px). [suffix, width, height of an uncropped shot, device scale]
+const SIZES = [['', 1104, 800, 1], ['-mobile', 390, 844, 1.5]]
+const only = process.argv.slice(2)
+mkdirSync(out, { recursive: true })
+const browser = await chromium.launch()
+const enc = await (await browser.newContext()).newPage() // a page without the app's CSP, to encode WebP
+for (const scheme of ['dark', 'light']) for (const [suffix, width, height, deviceScaleFactor] of SIZES) {
+  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor, colorScheme: scheme, reducedMotion: 'reduce' })
+  await ctx.addInitScript((t) => sessionStorage.setItem('berite.token', t), token)
+  const page = await ctx.newPage()
+  for (const name of Object.keys(SHOTS)) { // keys, not entries: entries would run every getter
+    if (only.length && !only.includes(name)) continue
+    const [route, deskCrop, prepare, phoneCrop] = SHOTS[name]
+    const crop = (suffix && phoneCrop) || deskCrop
+    // the uncropped hero shows the whole list; below 1140 its Location column is too narrow for its header
+    const w = name === 'hero' && !suffix ? 1140 : width
+    await page.setViewportSize({ width: w, height: crop ? 2400 : height }) // tall: nothing scrolls inside the app
+    await page.goto('about:blank') // a hash-only change would keep the last screen's state
+    await page.goto(`${base}/app/#${route}`)
+    await page.waitForLoadState('networkidle')
+    await page.locator('.skel').first().waitFor({ state: 'detached' }).catch(() => {})
+    if (prepare) await prepare(page)
+    await page.mouse.move(0, 0)
+    let clip
+    if (crop) {
+      const boxes = []
+      for (const s of crop) {
+        const l = page.locator(s).first()
+        await l.waitFor({ state: 'attached', timeout: 10000 }).catch(() => fail(`${name}: ${s} not on the page`))
+        const b = await l.boundingBox()
+        if (b?.width) boxes.push(b) // hidden in this layout (the phone shows a finding without the list): skip
+      }
+      if (!boxes.length) fail(`${name}: nothing of ${crop} is visible at ${width}`)
+      const top = Math.max(0, Math.min(...boxes.map((b) => b.y)) - 4) // 4, not 16: more would cut the line above in half
+      const x = Math.max(0, Math.min(...boxes.map((b) => b.x)) - 16) // no empty page menu or margins
+      clip = { x, y: top, width: Math.min(width, Math.max(...boxes.map((b) => b.x + b.width)) + 16) - x, height: Math.min(1200, Math.max(...boxes.map((b) => b.y + b.height)) + 16 - top) }
+    }
+    const png = await page.screenshot({ clip, animations: 'disabled', caret: 'hide' })
+    const file = new URL(`${name}${suffix}-${scheme}.webp`, out)
+    for (const q of [0.9, 0.8, 0.7, 0.6]) {
+      const bytes = Buffer.from(await enc.evaluate(async ([b64, q]) => {
+        const img = new Image()
+        img.src = `data:image/png;base64,${b64}`
+        await img.decode()
+        const c = new OffscreenCanvas(img.width, img.height)
+        c.getContext('2d').drawImage(img, 0, 0)
+        return Array.from(new Uint8Array(await (await c.convertToBlob({ type: 'image/webp', quality: q })).arrayBuffer()))
+      }, [png.toString('base64'), q]))
+      if (bytes.length <= MAX || q === 0.6) {
+        writeFileSync(file, bytes)
+        console.log(`${name}${suffix}-${scheme}.webp ${Math.round(bytes.length / 1024)} KB q${q}${bytes.length > MAX ? ' OVER LIMIT' : ''}`)
+        break
+      }
+    }
+  }
+  await ctx.close()
+}
+await browser.close()

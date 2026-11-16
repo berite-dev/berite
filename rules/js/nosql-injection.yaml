@@ -1,0 +1,145 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.nosql-injection
+    message: >-
+      Request data is used as (part of) a MongoDB-style query. A JSON body or a nested query string (?id[$ne]=x)
+      can send an operator object such as {"$ne": null} instead of a string and match every document, for example
+      to log in without a password. Route parameters are always strings, so they are not a source here.
+    severity: HIGH
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-943"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Turn each request value into the type you expect before it enters the query (String(x), Number(x), a schema
+        validator), or strip keys that start with "$" (mongo-sanitize / express-mongo-sanitize).
+    mode: taint
+    pattern-sources:
+      # --- shared framework sources (D46-04, BUG-50): the same block in every taint rule ---
+      # plain Node http: the request URL (also parsed: new URL(req.url, base), url.parse(req.url, true).query)
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.url
+              - pattern: $REQ.originalUrl
+              - pattern: $REQ.path
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|context|context\.request)$
+      # NestJS: a handler parameter bound with @Query() / @Body() / @Param() / @Headers() / @Cookies()
+      - patterns:
+          - pattern-inside: |
+              function $M(..., @$D(...) $P: $T, ...) { ... }
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $D
+              regex: ^(Query|Body|Param|Headers|Cookies)$
+      # Next.js route handler: the dynamic segments, GET(request, { params })
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $F($R, {..., $P, ...}: $T, ...) { ... }
+              - pattern-inside: |
+                  function $F($R, {..., $P, ...}, ...) { ... }
+              - pattern-inside: |
+                  ($R, {..., $P, ...}: $T, ...) => { ... }
+              - pattern-inside: |
+                  ($R, {..., $P, ...}, ...) => { ... }
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^_?(req|request)$
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^params$
+      # Next.js page: Page({ searchParams })
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $F({..., $P, ...}: $T, ...) { ... }
+              - pattern-inside: |
+                  function $F({..., $P, ...}, ...) { ... }
+              - pattern-inside: |
+                  ({..., $P, ...}: $T, ...) => { ... }
+              - pattern-inside: |
+                  ({..., $P, ...}, ...) => { ... }
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^searchParams$
+      # Next.js Server Action: formData.get('field')
+      - pattern-either:
+          - pattern: formData.get(...)
+          - pattern: formData.getAll(...)
+      # --- end of the shared block ---
+      # destructured handler parameters: ({ query, body }: Request, res) => ..., ({ params }, res) => ...
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          ({..., $P, ...}: $T, ...) => { ... }
+                      - pattern-inside: |
+                          function $F({..., $P, ...}: $T, ...) { ... }
+                  - metavariable-regex:
+                      metavariable: $T
+                      regex: ^(.*Request.*|Req)$
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          ({..., $P, ...}, $RES, ...) => { ... }
+                      - pattern-inside: |
+                          function $F({..., $P, ...}, $RES, ...) { ... }
+                  - metavariable-regex:
+                      metavariable: $RES
+                      regex: ^(res|response|resp|reply)$
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(query|body|cookies|headers)$
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+              - pattern: $REQ.cookies
+              - pattern: $REQ.json()
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|context|context\.request)$
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: String(...)
+          - pattern: Number(...)
+          - pattern: parseInt(...)
+          - pattern: parseFloat(...)
+          - pattern: $X.toString()
+          - pattern: sanitize(...)
+          - pattern: mongoSanitize(...)
+          - pattern: $M.sanitize(...)
+          - pattern: ObjectId(...)
+          - pattern: new ObjectId(...)
+          - pattern: new $T.ObjectId(...)
+          - pattern: $X.length
+    pattern-sinks:
+      # reads and deletes: the first argument is the filter
+      - patterns:
+          - pattern: $COLL.$OP($Q, ...)
+          - pattern-not: '$COLL.$OP({..., where: $W, ...}, ...)'
+          - pattern-not: '$COLL.$OP({..., include: $I, ...}, ...)'
+          - pattern-not: $COLL.$OP("...", ...)
+          - metavariable-regex:
+              metavariable: $OP
+              regex: ^(find|findOne|findOneAndDelete|findOneAndRemove|deleteOne|deleteMany|remove|count|countDocuments|exists|where)$
+          - metavariable-regex:
+              metavariable: $COLL
+              regex: ^(?!.*(?i:array|list|items|arr|\])).*$
+          - focus-metavariable: $Q
+      # updates take (filter, update, ...); a one-argument update(values) or update(values, { where }) is Sequelize
+      - patterns:
+          - pattern: $COLL.$OP($Q, $U, ...)
+          - pattern-not: '$COLL.$OP($Q, {..., where: $W, ...}, ...)'
+          - metavariable-regex:
+              metavariable: $OP
+              regex: ^(update|updateOne|updateMany|findOneAndUpdate|findOneAndReplace|replaceOne)$
+          - focus-metavariable: $Q

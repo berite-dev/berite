@@ -1,0 +1,130 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.unsafe-deserialization
+    message: >-
+      Request data is deserialized into Ruby objects (Marshal.load, YAML.unsafe_load, YAML.load on old Psych,
+      Oj.load in object mode, JSON.load). A crafted payload builds objects whose methods run code on load.
+    severity: HIGH
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Read request data with JSON.parse (plain hashes and arrays) or YAML.safe_load with no extra classes. Keep
+        Marshal for data this server wrote and signed itself (MessageVerifier / MessageEncryptor).
+    mode: taint
+    pattern-sources:
+      # --- shared Ruby request sources (D49): the same block in every Ruby taint rule ---
+      # Rails / Sinatra params (not a method's own parameter that happens to be called params)
+      - patterns:
+          - pattern-either:
+              - pattern: params
+              - pattern: cookies[...]
+          - pattern-not-inside: |
+              def $M(..., params, ...)
+                ...
+              end
+          - pattern-not-inside: |
+              def self.$M(..., params, ...)
+                ...
+              end
+      # the request object: Rails (request), Rack/Sinatra (request, req), Roda (request)
+      - patterns:
+          - pattern-either:
+              - pattern: $R.params
+              - pattern: $R.GET
+              - pattern: $R.POST
+              - pattern: $R.query_parameters
+              - pattern: $R.request_parameters
+              - pattern: $R.path_parameters
+              - pattern: $R.raw_post
+              - pattern: $R.body
+              - pattern: $R.headers
+              - pattern: $R.cookies
+              - pattern: $R.referer
+              - pattern: $R.referrer
+              - pattern: $R.url
+              - pattern: $R.original_url
+              - pattern: $R.fullpath
+              - pattern: $R.path
+              - pattern: $R.path_info
+              - pattern: $R.query_string
+              - pattern: $R.user_agent
+              # only env keys the client sets (headers, query, path); app keys like "app.user" are set by the app
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|rack_request)$
+      # Rack env: only the keys the client sets (headers, query, path); keys like "app.user" are set by the app
+      - patterns:
+          - pattern: $R.env[$K]
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|req|request|rack_request)$
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^["'](HTTP_|QUERY_STRING|PATH_INFO|REQUEST_URI|REQUEST_PATH|rack\.input)
+      # Roda: r is the request inside route / hash_branch blocks
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  route do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  route(...) do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  hash_branch(...) do |r|
+                    ...
+                  end
+          - pattern-either:
+              - pattern: r.params
+              - pattern: r.GET
+              - pattern: r.POST
+              - pattern: r.body
+              - pattern: r.cookies
+              - pattern: r.referrer
+              - pattern: r.url
+              - pattern: r.path
+              - pattern: r.query_string
+      # Roda typecast_params: the string and raw getters (int, pos_int, float, bool, date... are typed)
+      - patterns:
+          - pattern: typecast_params.$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(str|nonempty_str|str!|nonempty_str!|any|any!|array|array!|Hash|Hash!|file|file!)$
+      # Roda: a path segment captured with the String matcher, r.on "files", String do |name|
+      - patterns:
+          - pattern-inside: |
+              $R.$VERB(..., String, ...) do |..., $X, ...|
+                ...
+              end
+          - pattern: $X
+          # the routing tree's request (r), not OptionParser#on("--x", String) { |v| }
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|request)$
+      # --- end of the shared Ruby sources ---
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Marshal.load($C, ...)
+              - pattern: Marshal.restore($C, ...)
+              - pattern: YAML.load($C, ...)
+              - pattern: YAML.unsafe_load($C, ...)
+              - pattern: YAML.load_documents($C, ...)
+              - pattern: Psych.load($C, ...)
+              - pattern: Psych.unsafe_load($C, ...)
+              - pattern: Oj.load($C, ...)
+              - pattern: Oj.object_load($C, ...)
+              - pattern: JSON.load($C, ...)
+              - pattern: JSON.restore($C, ...)
+          # Oj in a safe mode builds plain values only
+          - pattern-not: 'Oj.load($X, mode: :strict, ...)'
+          - pattern-not: 'Oj.load($X, mode: :compat, ...)'
+          - pattern-not: 'Oj.load($X, mode: :json, ...)'
+          - pattern-not: 'Oj.load($X, mode: :null, ...)'
+          - focus-metavariable: $C

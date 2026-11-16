@@ -1,0 +1,43 @@
+---
+revision_date: 2026-11-16
+---
+
+# Coverage gaps
+
+"0 findings" can mean two things: nothing is wrong, or nothing was checked. Coverage gaps tell them apart. Each scan lists the files and services it couldn't fully check, why, and how to fix that.
+
+In the app, open a scan. Its gaps are in panels under the counts, one per kind of check.
+
+<a href="../assets/screens/scan-gaps-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-gaps-mobile-light.webp 1.5x"><img src="../assets/screens/scan-gaps-light.webp#only-light" alt="The coverage gap panels of a juice-shop scan: two package.json files whose dependencies were not checked because there is no lockfile, and GitHub workflow files whose licenses were not checked"></picture></a>
+<a href="../assets/screens/scan-gaps-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-gaps-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-gaps-dark.webp#only-dark" alt="The coverage gap panels of a juice-shop scan: two package.json files whose dependencies were not checked because there is no lockfile, and GitHub workflow files whose licenses were not checked"></picture></a>
+
+With the API, they are the scan's `coverage_gaps` in `GET /v1/scans/{id}`:
+
+```json
+{
+  "file": "requirements.txt",
+  "check": "vulnerabilities",
+  "ecosystem": "PyPI",
+  "count": 1,
+  "examples": ["flask"],
+  "reason": "not in the SBOM with an exact version (a plain == pin), so it was not matched against the vulnerability data",
+  "fix": "pin"
+}
+```
+
+Here `flask` had no exact version, so nobody could say which flask is installed or whether it is vulnerable.
+
+## Kinds of gap
+
+| `check` | What wasn't checked | Usual fix |
+|---|---|---|
+| `vulnerabilities` | Declared dependencies without an exact version, for example a `package.json` without a lockfile or a `requirements.txt` line without `==` | Pin the version (`fix: "pin"`) or commit a lockfile (`fix: "lockfile"`) |
+| `licenses` | A lockfile with no license data, such as `yarn.lock`, `go.mod` or `requirements.txt` | None in Berite; the file format doesn't carry licenses |
+| `code` | A Python file Bandit couldn't parse, a Go package gosec couldn't load, or Ruby inside templates and `Rakefile`s | Fix the syntax error, or vendor Go dependencies |
+| `reachability` | A Go module govulncheck couldn't load offline | Vendor its dependencies (`go mod vendor`) |
+| `ignore_file` | `.beriteignore` lines that were not applied: a pattern that matches half or more of the scanned files (`*`, `*.*`, `/`), a line Berite can't read, or the whole file when it is over 64 KiB, binary or a symlink | Name the folders or files to ignore, see [Triage](triage.md#lines-that-are-not-applied) |
+| `cloud` | A cloud service the scanner couldn't read, with the error, such as `AccessDeniedException` | Grant the read-only policies in [Cloud accounts](cloud-accounts.md) |
+
+`unchecked_dependencies` on the scan counts only the `vulnerabilities` gaps.
+
+Findings in a file or service with a gap stay as they were. Berite won't mark them fixed just because nothing was checked.

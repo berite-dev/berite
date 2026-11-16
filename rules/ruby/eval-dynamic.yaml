@@ -1,0 +1,43 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.eval-dynamic
+    message: >-
+      A string that is not a fixed literal is run as Ruby code (eval, instance_eval / class_eval / module_eval with a
+      string). If any part of it can come from a user or from stored data, it can run its own code.
+    severity: MEDIUM
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-95"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Use the block form (class_eval { ... }), define_method / public_send with a name from a fixed allow-list, or
+        a Hash of lambdas. Never build Ruby source from data.
+    paths:
+      # bin/ and script/ hold the operator's own command-line tools: their input is the operator's, not a user's
+      exclude: ["*_spec.rb", "*_test.rb", "spec/", "test/", "bin/", "script/"]
+    patterns:
+      - pattern-either:
+          - pattern: eval($X, ...)
+          - pattern: Kernel.eval($X, ...)
+          - pattern: $B.eval($X, ...)
+          - pattern: instance_eval($X, ...)
+          - pattern: $O.instance_eval($X, ...)
+          - pattern: class_eval($X, ...)
+          - pattern: $O.class_eval($X, ...)
+          - pattern: module_eval($X, ...)
+          - pattern: $O.module_eval($X, ...)
+          - pattern: class_exec($X, ...)
+      # code generation with a file/line for backtraces names code-defined methods (attr helpers): not data
+      - pattern-not: $F($X, __FILE__, ...)
+      - pattern-not: $O.$F($X, __FILE__, ...)
+      - pattern-not: $F("...", ...)
+      - pattern-not: $O.$F("...", ...)
+      - metavariable-pattern:
+          metavariable: $X
+          patterns:
+            - pattern-not: |
+                "..."
+            - pattern-not-regex: ^:\w+$
+      - focus-metavariable: $X

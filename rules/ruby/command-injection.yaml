@@ -1,0 +1,163 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.command-injection
+    message: >-
+      Request data reaches a shell command (system, exec, spawn, backticks, %x, Open3, IO.popen, Kernel#open with
+      "|", or a command run over SSH). An attacker can run any command on the server or the remote host.
+    severity: HIGH
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Pass the program and its arguments separately so no shell runs: system("convert", path, out),
+        Open3.capture2("git", "log", ref). If a shell string is unavoidable, escape every value with
+        Shellwords.escape (or value.shellescape) and check it against an allow-list first. Never pass request data to
+        Kernel#open; use File.open or URI.open on a checked URL.
+    mode: taint
+    pattern-sources:
+      # --- shared Ruby request sources (D49): the same block in every Ruby taint rule ---
+      # Rails / Sinatra params (not a method's own parameter that happens to be called params)
+      - patterns:
+          - pattern-either:
+              - pattern: params
+              - pattern: cookies[...]
+          - pattern-not-inside: |
+              def $M(..., params, ...)
+                ...
+              end
+          - pattern-not-inside: |
+              def self.$M(..., params, ...)
+                ...
+              end
+      # the request object: Rails (request), Rack/Sinatra (request, req), Roda (request)
+      - patterns:
+          - pattern-either:
+              - pattern: $R.params
+              - pattern: $R.GET
+              - pattern: $R.POST
+              - pattern: $R.query_parameters
+              - pattern: $R.request_parameters
+              - pattern: $R.path_parameters
+              - pattern: $R.raw_post
+              - pattern: $R.body
+              - pattern: $R.headers
+              - pattern: $R.cookies
+              - pattern: $R.referer
+              - pattern: $R.referrer
+              - pattern: $R.url
+              - pattern: $R.original_url
+              - pattern: $R.fullpath
+              - pattern: $R.path
+              - pattern: $R.path_info
+              - pattern: $R.query_string
+              - pattern: $R.user_agent
+              # only env keys the client sets (headers, query, path); app keys like "app.user" are set by the app
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|rack_request)$
+      # Rack env: only the keys the client sets (headers, query, path); keys like "app.user" are set by the app
+      - patterns:
+          - pattern: $R.env[$K]
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|req|request|rack_request)$
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^["'](HTTP_|QUERY_STRING|PATH_INFO|REQUEST_URI|REQUEST_PATH|rack\.input)
+      # Roda: r is the request inside route / hash_branch blocks
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  route do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  route(...) do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  hash_branch(...) do |r|
+                    ...
+                  end
+          - pattern-either:
+              - pattern: r.params
+              - pattern: r.GET
+              - pattern: r.POST
+              - pattern: r.body
+              - pattern: r.cookies
+              - pattern: r.referrer
+              - pattern: r.url
+              - pattern: r.path
+              - pattern: r.query_string
+      # Roda typecast_params: the string and raw getters (int, pos_int, float, bool, date... are typed)
+      - patterns:
+          - pattern: typecast_params.$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(str|nonempty_str|str!|nonempty_str!|any|any!|array|array!|Hash|Hash!|file|file!)$
+      # Roda: a path segment captured with the String matcher, r.on "files", String do |name|
+      - patterns:
+          - pattern-inside: |
+              $R.$VERB(..., String, ...) do |..., $X, ...|
+                ...
+              end
+          - pattern: $X
+          # the routing tree's request (r), not OptionParser#on("--x", String) { |v| }
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|request)$
+      # --- end of the shared Ruby sources ---
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: $X.shellescape
+          - pattern: Shellwords.escape(...)
+          - pattern: Shellwords.shellescape(...)
+          - pattern: $X.shelljoin
+          - pattern: Shellwords.join(...)
+          - pattern: $X.to_i
+          - pattern: Integer(...)
+    pattern-sinks:
+      # one string = run through /bin/sh; system("prog", arg) with separate arguments does not use a shell
+      - patterns:
+          - pattern-either:
+              - pattern: system($C)
+              - pattern: system($ENV, $C)
+              - pattern: exec($C)
+              - pattern: spawn($C, ...)
+              - pattern: Kernel.system($C)
+              - pattern: Kernel.exec($C)
+              - pattern: Kernel.spawn($C, ...)
+              - pattern: Process.spawn($C, ...)
+              - pattern: PTY.spawn($C)
+              - pattern: IO.popen($C, ...)
+              - pattern: Open3.$F($C)
+              - pattern: 'Open3.$F($C, stdin_data: $D, ...)'
+              - pattern: 'Open3.$F($C, chdir: $D, ...)'
+              - pattern: open($C, ...)
+              - pattern: Kernel.open($C, ...)
+              - pattern: IO.read($C, ...)
+              - pattern: IO.readlines($C, ...)
+              - pattern: IO.foreach($C, ...)
+              - pattern: IO.write($C, ...)
+          - pattern-not: spawn("...", ...)
+          - focus-metavariable: $C
+      - pattern-either:
+          - pattern: |
+              `...`
+          - pattern: |
+              %x(...)
+      # a command string run on another host: Net::SSH's exec / exec!, or an SSH wrapper's cmd / run
+      - patterns:
+          - pattern-either:
+              - pattern: $S.exec!($C, ...)
+              - pattern: $S.exec($C, ...)
+              - pattern: $S.cmd($C, ...)
+              - pattern: $S.run($C, ...)
+              - pattern: $S.execute($C, ...)
+          - metavariable-regex:
+              metavariable: $S
+              regex: (?i)^.*(ssh|session|sshable|channel|remote|host)\w*$
+          - focus-metavariable: $C

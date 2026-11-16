@@ -1,0 +1,135 @@
+package scan
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"testing"
+)
+
+// gitRepo makes a work tree with tracked, ignored, untracked, symlinked and deleted files, staged in an index of
+// the given version (2 or 4; an intent-to-add entry makes git write 3). Host git config is ignored.
+func gitRepo(t *testing.T, version string) string {
+	t.Helper()
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Env = dir, append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	for name, body := range map[string]string{".gitignore": ".env\nbin/\n", "a.txt": "a", "sub/dir/b.txt": "b",
+		"sub/dir/c.txt": "c", "gone.txt": "g", "ita.txt": "i", ".env": "secret", "bin/x": "x", "new.txt": "n"} {
+		os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o700)
+		os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600)
+	}
+	os.Symlink("a.txt", filepath.Join(dir, "link"))
+	os.Chmod(filepath.Join(dir, "sub/dir/c.txt"), 0o750) // tracked as 100755
+	git("init", "-q")
+	git("add", ".gitignore", "a.txt", "sub", "gone.txt", "link")
+	if version == "3" {
+		git("add", "-N", "ita.txt")
+	}
+	git("update-index", "--index-version", version)
+	os.Remove(filepath.Join(dir, "gone.txt"))
+	return dir
+}
+
+func TestCopyTracked(t *testing.T) {
+	for _, v := range []string{"2", "3", "4"} {
+		src := gitRepo(t, v)
+		root, _ := os.OpenRoot(src)
+		dst := filepath.Join(t.TempDir(), "src")
+		tracked, err := copyTracked(root, dst, false)
+		root.Close()
+		if err != nil {
+			t.Fatalf("v%s: %v", v, err)
+		}
+		var got []string
+		filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
+			if fi, _ := d.Info(); err == nil && !d.IsDir() {
+				rel, _ := filepath.Rel(dst, p)
+				got = append(got, rel)
+				if want := map[bool]fs.FileMode{false: 0o600, true: 0o700}[rel == "sub/dir/c.txt"]; fi.Mode() != want {
+					t.Errorf("v%s %s: mode %v, want %v (executable kept for shebang scripts)", v, rel, fi.Mode(), want)
+				}
+			}
+			return nil
+		})
+		want := []string{".gitignore", "a.txt", "sub/dir/b.txt", "sub/dir/c.txt"}
+		if v == "3" {
+			want = append(want, "ita.txt")
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("v%s copied %v, want %v (no .env, bin/, untracked, symlink or deleted file)", v, got, want)
+		}
+		want = append(want, "gone.txt") // the tracked set: deleted from the work tree, still in the index
+		slices.Sort(want)
+		slices.Sort(tracked)
+		if !slices.Equal(tracked, want) {
+			t.Errorf("v%s tracked %v, want %v", v, tracked, want)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dst, "sub/dir/c.txt")); string(b) != "c" {
+			t.Errorf("v%s: content %q", v, b)
+		}
+	}
+
+	// Not a work tree: scanned as is. A .git file (linked worktree): refused with a class.
+	plain := t.TempDir()
+	root, _ := os.OpenRoot(plain)
+	defer root.Close()
+	if tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false); tracked != nil || err != nil {
+		t.Errorf("plain dir: %v %v", tracked, err)
+	}
+	os.Mkdir(filepath.Join(plain, ".git"), 0o700) // fresh repo, no index: a work tree with nothing tracked
+	if tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false); tracked == nil || len(tracked) != 0 || err != nil {
+		t.Errorf("fresh repo: %#v %v, want non-nil empty", tracked, err)
+	}
+	os.Remove(filepath.Join(plain, ".git"))
+	os.WriteFile(filepath.Join(plain, ".git"), []byte("gitdir: /elsewhere\n"), 0o600)
+	var ce *classErr
+	if _, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false); !errors.As(err, &ce) || ce.class != "git_unsupported" {
+		t.Errorf(".git file: %v", err)
+	}
+}
+
+// TestTrackedScanE2E: a tracked file and a gitignored .env each hold a fake secret. By default only the tracked
+// one is reported; include_untracked reports both. Needs what TestDependencyScanE2E needs, plus git.
+func TestTrackedScanE2E(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := e2eService(t, root)
+	repo := filepath.Join(root, "repo")
+	os.Mkdir(repo, 0o700)
+	for _, args := range [][]string{{"init", "-q"}, {"add", ".gitignore", "config.txt"}} {
+		if args[0] == "add" {
+			os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(".env\n"), 0o600)
+			os.WriteFile(filepath.Join(repo, "config.txt"), []byte("aws_access_key_id = "+fakeAWSKey()+"\n"), 0o600)
+			os.WriteFile(filepath.Join(repo, ".env"), []byte("AWS_ACCESS_KEY_ID="+fakeAWSKey()+"\n"), 0o600)
+		}
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Env = repo, append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	for _, c := range []struct {
+		untracked bool
+		want      int
+	}{{false, 1}, {true, 2}, {false, 1}} {
+		sc := runScan(t, ctx, s, repo, c.untracked)
+		if sc.Status != "done" || sc.Findings == nil || *sc.Findings != c.want || sc.Untracked != c.untracked {
+			t.Errorf("include_untracked=%v: %+v, want %d findings", c.untracked, sc, c.want)
+		}
+		if _, err := os.Stat(filepath.Join(s.BlobDir, "scans", strconv.FormatInt(sc.ID, 10), "src")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("tracked-file copy left behind: %v", err)
+		}
+	}
+}

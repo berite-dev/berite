@@ -1,0 +1,117 @@
+package scan
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Scheduled rescans (D48): with BERITE_RESCAN_INTERVAL set, the worker checks once a minute for assets (a dir, a repo
+// at a ref, an image, a DAST target) whose last scan finished (done, or failed for a reason a rescan could fix) longer
+// than the interval ago and has no queued/running scan, and enqueues a copy of that last scan. PR/MR scans and SARIF
+// imports are never rescanned. D48-02/03: a repo's commit shas (push webhooks) are rescanned as one HEAD scan, one
+// image's aliases and one DAST origin's paths as one scan each.
+
+// MinRescanInterval is the smallest BERITE_RESCAN_INTERVAL: below it the worker would do little but rescan.
+const MinRescanInterval = time.Minute
+
+// permanentFailures are the scan.error classes (an SQL list) of an asset that can't be scanned any more as it is (image
+// removed, dir or repo gone, target no longer allowed, over a size cap): it is not rescanned, and shows no next rescan,
+// until a scan by hand ends otherwise (BUG-61). Any other failure (DB out of date, timeout, scanner error) is rescanned.
+const permanentFailures = `'image_missing', 'image_too_large', 'image_unsupported', 'path_rejected', 'target_rejected', 'cloud_not_configured',
+	'repo_deleted', 'repo_rejected', 'repo_too_large'`
+
+// RunRescans enqueues due rescans every minute until ctx ends; nothing when RescanInterval is 0.
+func (s *Service) RunRescans(ctx context.Context) {
+	if s.RescanInterval <= 0 {
+		return
+	}
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		if n, err := s.Rescan(ctx, s.RescanInterval); err != nil && ctx.Err() == nil {
+			slog.Error("scheduled rescans", "err", err)
+		} else if n > 0 {
+			slog.Info("scheduled rescans queued", "n", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Rescan enqueues one rescan per asset whose last finished scan is older than interval and that has no queued or
+// running scan; returns how many. One transaction under an advisory lock, so two workers never both enqueue one.
+func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, err error) {
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(4848)"); err != nil {
+			return err
+		}
+		// The newest scan per asset (path + ref), then per rescan unit: one per image ID (aliases of one image), per DAST
+		// origin, per repo's default branch (push shas and HEAD; D48-02: never each historical sha) and per other path +
+		// ref. Due if that newest scan is done, or failed for a reason a rescan could fix (BUG-61), longer than the
+		// interval ago.
+		rows, err := tx.Query(ctx, `WITH last AS (
+			SELECT DISTINCT ON (path, coalesce(ref, '')) id, path, scanner, include_untracked, target, repo_id, ref, image, image_digest, cloud, status, error, finished_at
+			FROM scan WHERE type = 'scan' AND pr IS NULL ORDER BY path, coalesce(ref, ''), id DESC
+		), cur AS (
+			SELECT DISTINCT ON (unit) * FROM (SELECT *, CASE
+				WHEN image IS NOT NULL THEN 'image ' || coalesce(image_digest, -- a queued or failed scan has no ID yet: the asset's last known one
+					(SELECT p.image_digest FROM scan p WHERE p.path = last.path AND p.image_digest IS NOT NULL ORDER BY p.id DESC LIMIT 1), path)
+				WHEN target IS NOT NULL THEN 'dast ' || coalesce(substring(target from '^[a-z]+://[^/]+'), target)
+				WHEN repo_id IS NOT NULL AND (ref = 'HEAD' OR ref ~ '^([0-9a-f]{40}|[0-9a-f]{64})$') THEN 'repo ' || repo_id
+				ELSE 'path ' || path || ' ' || coalesce(ref, '') END AS unit FROM last) u
+			ORDER BY unit, id DESC)
+		SELECT path, scanner, include_untracked, target, repo_id, CASE WHEN unit LIKE 'repo %' THEN 'HEAD' ELSE ref END, image, cloud FROM cur
+		WHERE (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (`+permanentFailures+`)) AND finished_at < now() - $1::interval AND (ref IS NULL OR repo_id IS NOT NULL)
+		AND NOT EXISTS (SELECT 1 FROM scan q WHERE q.path = cur.path AND q.ref IS NOT DISTINCT FROM cur.ref AND q.status IN ('queued', 'running'))
+		-- a repo with a queued scan gets no rescan, so rescans never fill its webhook queue (maxQueuedHooks, D48-02)
+		AND (repo_id IS NULL OR NOT EXISTS (SELECT 1 FROM scan q WHERE q.repo_id = cur.repo_id AND q.status IN ('queued', 'running')))
+		ORDER BY unit`, interval)
+		if err != nil {
+			return err
+		}
+		type due struct {
+			path, names             string
+			untracked               bool
+			target, ref, img, cloud *string
+			repoID                  *int64
+		}
+		var todo []due
+		for rows.Next() {
+			var d due
+			if err := rows.Scan(&d.path, &d.names, &d.untracked, &d.target, &d.repoID, &d.ref, &d.img, &d.cloud); err != nil {
+				rows.Close()
+				return err
+			}
+			todo = append(todo, d)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		repos := map[int64]bool{} // one rescan per repo per tick: its other refs wait for the next (webhook room)
+		for _, d := range todo {
+			if d.target != nil { // a target dropped from BERITE_DAST_TARGETS is no longer scanned
+				if _, err := CheckTarget(s.DASTTargets, *d.target); err != nil {
+					continue
+				}
+			}
+			if d.repoID != nil {
+				if repos[*d.repoID] {
+					continue
+				}
+				repos[*d.repoID] = true
+			}
+			if _, err := s.enqueue(ctx, tx, d.path, d.names, d.untracked, d.target, d.repoID, d.ref, nil, d.img, d.cloud, ""); err != nil {
+				return err
+			}
+			n++
+		}
+		return nil
+	})
+	return n, err
+}

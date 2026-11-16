@@ -1,0 +1,66 @@
+---
+revision_date: 2026-11-05
+---
+
+# API
+
+Everything the web app does goes through a small JSON API under `/v1/`. You can use it to start scans from CI, pull findings into another tool, or script your own reports.
+
+The examples use `http://127.0.0.1:8080`, the default address. Every response on these pages comes from a real install; long ones are shortened, and local paths are replaced with `/home/you/code`.
+
+## Authentication
+
+Send the API token (`BERITE_API_TOKEN`) as a bearer token:
+
+```sh
+set -a; . ./.env; set +a
+auth="Authorization: Bearer $BERITE_API_TOKEN"
+curl -s -H "$auth" http://127.0.0.1:8080/v1/scans
+```
+
+There is one token per install, with full access. Treat it like a password. Two kinds of route don't take it: [`/v1/meta`](meta.md), which is public, and the [webhooks](webhooks.md), which check their own secret.
+
+## Requests
+
+- Send bodies as JSON with `Content-Type: application/json`. Anything else gets `415`.
+- The `Host` header must be one of `BERITE_ALLOWED_HOSTS` (by default `localhost`, `127.0.0.1` and `::1`), or you get `421`. Behind a reverse proxy, add your public hostname there.
+- Lists are newest first. Page with `limit` (1 to 1000, default 100) and `before` (an id): `?limit=50&before=120` returns up to 50 items with an id below 120.
+
+## Errors
+
+Errors are JSON with one `error` field that says what went wrong:
+
+```console
+$ curl -s http://127.0.0.1:8080/v1/scans
+{"error":"unauthorized"}
+```
+
+| Status | Meaning |
+|---|---|
+| `400` | The request is invalid; the message says why, for example `{"error":"path does not exist"}` |
+| `401` | Missing or wrong token |
+| `404` | No such scan, finding or repository |
+| `415` | Wrong `Content-Type` |
+| `421` | `Host` not in `BERITE_ALLOWED_HOSTS` |
+| `429` | Too many at once; wait for the number of seconds in `Retry-After` |
+
+## Routes
+
+| Method and path | What it does |
+|---|---|
+| [`POST /v1/scans`](scans.md#start-a-scan) | Start a scan |
+| [`GET /v1/scans`](scans.md#list-scans) | List scans |
+| [`GET /v1/scans/{id}`](scans.md#get-a-scan) | One scan |
+| [`GET /v1/scans/{id}/sbom`](scans.md#exports) | CycloneDX SBOM |
+| [`GET /v1/scans/{id}/spdx`](scans.md#exports) | SPDX SBOM |
+| [`GET /v1/scans/{id}/sarif`](scans.md#exports) | SARIF findings |
+| [`GET /v1/findings`](findings.md#list-findings) | List findings |
+| [`PATCH /v1/findings/{id}`](findings.md#ignore-or-restore-a-finding) | Ignore or restore a finding |
+| [`POST /v1/imports`](imports.md) | Import a SARIF file |
+| [`POST /v1/repos`](repos.md#register-a-repository) | Register a repository |
+| [`GET /v1/repos`](repos.md#list-repositories) | List repositories and providers |
+| [`DELETE /v1/repos/{id}`](repos.md#remove-a-repository) | Remove a repository |
+| [`POST /v1/hooks/github`](webhooks.md) | GitHub webhook |
+| [`POST /v1/hooks/gitlab`](webhooks.md) | GitLab webhook |
+| [`GET /v1/outbound`](meta.md#outbound) | Hosts this install can reach |
+| [`GET /v1/meta`](meta.md#meta) | Name, version, license, source |

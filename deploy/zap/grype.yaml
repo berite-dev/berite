@@ -1,0 +1,50 @@
+# grype ignore list for berite-zap:2.17.0 (grype ... -c deploy/zap/grype.yaml). Only named CVEs in jars inside ZAP
+# add-ons that have
+# no fixed release: ZapVersions-2.17.xml (2026-10-27) lists network 0.32.0, commonlib 1.44.0 and database 0.9.0 as the
+# newest, and the spider needs database. The findings are netty server/codec DoS and SNI routing (ZAP's local proxy +
+# API listen only inside the sandbox; ZAP is an HTTP client of one allow-listed target on an internal network) and
+# jackson parser DoS / polymorphic-typing bypasses (ZAP parses its own config and the target's JSON; a hostile target
+# could at worst hang the sandbox, which the scan timeout and 1 GiB cap bound). Recheck on every ZAP bump; drop an
+# entry as soon as its add-on has a fix. Everything else (OS packages, Python) must stay at 0 high/critical, except the
+# sqlite-libs rows and the python3 FIPS row at the end (no fix yet).
+# One entry per vulnerability + package name/version + jar (D38-06): a new CVE in these jars fails the gate again.
+ignore:
+  # commonlib-release-1.44.0.zap
+  - { vulnerability: GHSA-7hhh-6rmp-j9qf, package: { name: jackson-core, version: "2.22.2", location: "/zap/plugin/commonlib-release-1.44.0.zap" } } # High CVE-2026-89425, fixed in 2.22.3
+  - { vulnerability: GHSA-p6pp-m3f8-5c89, package: { name: jackson-core, version: "2.22.2", location: "/zap/plugin/commonlib-release-1.44.0.zap" } } # High CVE-2026-89407, fixed in 2.22.3
+  - { vulnerability: GHSA-cxp5-3px4-pw24, package: { name: jackson-databind, version: "2.22.2", location: "/zap/plugin/commonlib-release-1.44.0.zap" } } # High CVE-2026-91777, fixed in 2.22.3
+  - { vulnerability: GHSA-wv8q-qhhj-9h54, package: { name: jackson-databind, version: "2.22.2", location: "/zap/plugin/commonlib-release-1.44.0.zap" } } # High CVE-2026-91776, fixed in 2.22.3
+  # database-alpha-0.9.0.zap
+  - { vulnerability: GHSA-7hhh-6rmp-j9qf, package: { name: jackson-core, version: "2.19.1", location: "/zap/plugin/database-alpha-0.9.0.zap" } } # High CVE-2026-89425, fixed in 2.21.7
+  - { vulnerability: GHSA-p6pp-m3f8-5c89, package: { name: jackson-core, version: "2.19.1", location: "/zap/plugin/database-alpha-0.9.0.zap" } } # High CVE-2026-89407, fixed in 2.21.7
+  - { vulnerability: GHSA-r7wm-3cxj-wff9, package: { name: jackson-core, version: "2.19.1", location: "/zap/plugin/database-alpha-0.9.0.zap" } } # High CVE-2026-68494, fixed in 2.21.4
+  - { vulnerability: GHSA-cxp5-3px4-pw24, package: { name: jackson-databind, version: "2.19.1", location: "/zap/plugin/database-alpha-0.9.0.zap" } } # High CVE-2026-91777, fixed in 2.21.7
+  - { vulnerability: GHSA-j3rv-43j4-c7qm, package: { name: jackson-databind, version: "2.19.1", location: "/zap/plugin/database-alpha-0.9.0.zap" } } # High CVE-2026-54512, fixed in 2.21.4
+  - { vulnerability: GHSA-q4xh-88c3-wmh7, package: { name: jackson-databind, version: "2.19.1", location: "/zap/plugin/database-alpha-0.9.0.zap" } } # High CVE-2026-68497, fixed in 2.21.6
+  - { vulnerability: GHSA-rmj7-2vxq-3g9f, package: { name: jackson-databind, version: "2.19.1", location: "/zap/plugin/database-alpha-0.9.0.zap" } } # High CVE-2026-54513, fixed in 2.21.4
+  - { vulnerability: GHSA-wv8q-qhhj-9h54, package: { name: jackson-databind, version: "2.19.1", location: "/zap/plugin/database-alpha-0.9.0.zap" } } # High CVE-2026-91776, fixed in 2.21.7
+  # network-beta-0.32.0.zap
+  - { vulnerability: GHSA-558v-64gr-wgg4, package: { name: netty-codec, version: "4.1.134.Final", location: "/zap/plugin/network-beta-0.32.0.zap" } } # High CVE-2026-59901, fixed in 4.1.136.Final
+  - { vulnerability: GHSA-93wv-jw9v-4972, package: { name: netty-codec-http2, version: "4.1.134.Final", location: "/zap/plugin/network-beta-0.32.0.zap" } } # High CVE-2026-56819, fixed in 4.1.136.Final
+  - { vulnerability: GHSA-6jqx-86gh-f27w, package: { name: netty-codec-http, version: "4.1.134.Final", location: "/zap/plugin/network-beta-0.32.0.zap" } } # High CVE-2026-55831, fixed in 4.1.136.Final
+  - { vulnerability: GHSA-jppx-w49h-x2qq, package: { name: netty-codec-http, version: "4.1.134.Final", location: "/zap/plugin/network-beta-0.32.0.zap" } } # High CVE-2026-56745, fixed in 4.1.136.Final
+  - { vulnerability: GHSA-mvh2-crg5-v77c, package: { name: netty-codec-http, version: "4.1.134.Final", location: "/zap/plugin/network-beta-0.32.0.zap" } } # High CVE-2026-55833, fixed in 4.1.136.Final
+  - { vulnerability: GHSA-3qp7-7mw8-wx86, package: { name: netty-handler, version: "4.1.134.Final", location: "/zap/plugin/network-beta-0.32.0.zap" } } # High CVE-2026-44249, fixed in 4.1.135.Final
+  - { vulnerability: GHSA-c4c3-7fpv-j4q5, package: { name: netty-handler, version: "4.1.134.Final", location: "/zap/plugin/network-beta-0.32.0.zap" } } # Critical CVE-2026-75595, fixed in 4.1.137.Final
+  - { vulnerability: GHSA-c653-97m9-rcg9, package: { name: netty-handler, version: "4.1.134.Final", location: "/zap/plugin/network-beta-0.32.0.zap" } } # High CVE-2026-50010, fixed in 4.1.135.Final
+  - { vulnerability: GHSA-x4gw-5cx5-pgmh, package: { name: netty-handler, version: "4.1.134.Final", location: "/zap/plugin/network-beta-0.32.0.zap" } } # High CVE-2026-45416, fixed in 4.1.135.Final
+  # Guava in add-on jars: newest add-on releases per ZapVersions-2.17.xml (2026-11-05: spiderAjax 23.33.0, graphql 0.35.0,
+  # openapi 58). GHSA-xxph-c9ww-hj94 needs Java deserialization of Guava collections; these add-ons parse the target's
+  # HTML/JSON/YAML/GraphQL text, not Java objects, and spiderAjax needs a browser this image does not ship. Drop each entry when its add-on bundles guava >= 33.7.2.
+  - { vulnerability: GHSA-xxph-c9ww-hj94, package: { name: guava, version: "31.0.1-jre", location: "/zap/plugin/spiderAjax-release-23.33.0.zap" } } # High CVE-2026-102554, fixed in 33.7.2
+  - { vulnerability: GHSA-xxph-c9ww-hj94, package: { name: guava, version: "32.1.2-jre", location: "/zap/plugin/graphql-alpha-0.35.0.zap" } } # High CVE-2026-102554, fixed in 33.7.2
+  - { vulnerability: GHSA-xxph-c9ww-hj94, package: { name: guava, version: "32.1.3-jre", location: "/zap/plugin/openapi-beta-58.zap" } } # High CVE-2026-102554, fixed in 33.7.2
+  # sqlite-libs (python3 dependency): no Alpine fix yet. ZAP and its Python client never open SQLite (ZAP uses HSQLDB) and the
+  # image ships no sqlite3 CLI. Drop when Alpine 3.24 has sqlite >= 3.54 and this image is rebuilt.
+  - { vulnerability: CVE-2026-119373, package: { name: sqlite-libs, version: 3.53.4-r0, type: apk } }
+  - { vulnerability: CVE-2026-119374, package: { name: sqlite-libs, version: 3.53.4-r0, type: apk } }
+  - { vulnerability: CVE-2026-119379, package: { name: sqlite-libs, version: 3.53.4-r0, type: apk } }
+  - { vulnerability: CVE-2026-119586, package: { name: sqlite-libs, version: 3.53.4-r0, type: apk } }
+  # python3 3.14.10-r1: hashlib FIPS-enforcement regression, only with OpenSSL in FIPS mode (never here); no Alpine or
+  # upstream 3.14.11 yet (2026-11-15). Drop when Alpine ships a fixed python3 and this image is rebuilt.
+  - { vulnerability: CVE-2026-119170, package: { name: python3, version: 3.14.10-r1, type: apk } }

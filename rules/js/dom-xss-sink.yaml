@@ -1,0 +1,62 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.dom-xss-sink
+    message: >-
+      Data the page's visitor or another site controls (the URL, the referrer, window.name, a postMessage) is
+      written as HTML (innerHTML, outerHTML, insertAdjacentHTML, document.write). A <script> or onerror= in it runs
+      in the page (DOM XSS).
+    severity: MEDIUM
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-79"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Set text instead (textContent, innerText, createTextNode), build elements with the DOM API, or pass the HTML
+        through a sanitizer such as DOMPurify.sanitize first.
+    # BUG-49: a taint rule now, from browser sources only; a value of unknown origin (static text, numbers, a vendored
+    # library's own markup) is no longer reported. Not modelled: data fetched from the server (stored XSS) and flows
+    # across files.
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: location.$P
+          - pattern: window.location.$P
+          - pattern: document.location.$P
+          - pattern: document.URL
+          - pattern: document.documentURI
+          - pattern: document.baseURI
+          - pattern: document.referrer
+          - pattern: window.name
+      # the data of a message event: addEventListener('message', (e) => ... e.data ...)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $W.addEventListener("message", ($E) => { ... })
+              - pattern-inside: |
+                  $W.addEventListener("message", function ($E) { ... })
+              - pattern-inside: |
+                  $W.onmessage = ($E) => { ... }
+              - pattern-inside: |
+                  $W.onmessage = function ($E) { ... }
+          - pattern: $E.data
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: $P.sanitize(...)
+          - pattern: sanitize(...)
+          - pattern: escapeHtml(...)
+          - pattern: encodeURIComponent(...)
+          - pattern: parseInt(...)
+          - pattern: Number(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $EL.innerHTML = $H
+              - pattern: $EL.outerHTML = $H
+              - pattern: $EL.innerHTML += $H
+              - pattern: $EL.insertAdjacentHTML($POS, $H)
+              - pattern: document.write($H, ...)
+              - pattern: document.writeln($H, ...)
+              - pattern: $R.createContextualFragment($H)
+          - focus-metavariable: $H

@@ -1,0 +1,209 @@
+package scan
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// cloudDBService is an e2eService for the cloud lifecycle tests: every cloud scan, finding, job and provider row is
+// deleted before and after.
+func cloudDBService(t *testing.T) (*Service, context.Context) {
+	t.Helper()
+	s, ctx := e2eService(t, t.TempDir())
+	clean := func() {
+		c := context.Background()
+		s.Pool.Exec(c, "DELETE FROM finding WHERE kind = 'cloud'")
+		s.Pool.Exec(c, "DELETE FROM job WHERE payload->>'scan_id' IN (SELECT id::text FROM scan WHERE cloud IS NOT NULL)")
+		s.Pool.Exec(c, "DELETE FROM scan WHERE cloud IS NOT NULL")
+		s.Pool.Exec(c, "DELETE FROM cloud_provider")
+	}
+	clean()
+	t.Cleanup(clean)
+	return s, ctx
+}
+
+// prowlerResult is one JSON-OCSF result as Prowler 5.47.0 writes it (the fields parseProwler reads).
+func prowlerResult(status, check, service, account, resource string) string {
+	return fmt.Sprintf(`{"status_code":%q,"status":"New","severity":"High","status_detail":"%s fails %s","metadata":{"event_code":%q},
+		"finding_info":{"title":"Ensure %s"},"resources":[{"uid":%q,"region":"r1","group":{"name":%q}}],"cloud":{"account":{"uid":%q},"region":"r1"}}`,
+		status, resource, check, check, check, resource, service, account)
+}
+
+// cloudScan runs the part of a cloud scan after Prowler (cloudResults) on a report + log written here, as the worker
+// would find them in scans/<id>/prowler, and returns the scan as GET /v1/scans/{id} shows it.
+func cloudScan(t *testing.T, ctx context.Context, s *Service, provider string, results []string, log string) scanRow {
+	t.Helper()
+	var id int64
+	if err := s.Pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, cloud, status) VALUES ($1, 'prowler', $1, 'running') RETURNING id", provider).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(s.BlobDir, "scans", strconv.FormatInt(id, 10), "prowler")
+	os.MkdirAll(out, 0o700)
+	os.WriteFile(filepath.Join(out, "prowler.ocsf.json"), []byte("["+strings.Join(results, ",")+"]"), 0o600)
+	os.WriteFile(filepath.Join(out, "prowler.log"), []byte(log), 0o600)
+	if err := s.cloudResults(ctx, id, provider, out); err != nil {
+		t.Fatalf("scan %d: %v", id, err)
+	}
+	var sc scanRow
+	json.Unmarshal(call(t, s.Get, "/v1/scans/"+strconv.FormatInt(id, 10), "id", strconv.FormatInt(id, 10)).Body.Bytes(), &sc)
+	return sc
+}
+
+// TestCloudLifecycle (D47-01, BUG-D47-01, BUG-D47-02): per provider, a service whose Prowler errors carry quotes and
+// newlines (AWS ResponseParserError from the by-hand run, GCP HttpError, Azure HttpResponseError) keeps its findings
+// open with a gap; a log that isn't whole records keeps every finding open with a blind gap per service; a clean log
+// with the checks passing fixes them (the control). A scan of account B neither sees nor fixes account A's findings.
+// SARIF: Prowler's failure text, the resource as logical location.
+func TestCloudLifecycle(t *testing.T) {
+	s, ctx := cloudDBService(t)
+	malformed, err := os.ReadFile(filepath.Join("testdata", "prowler", "aws-malformed.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := func(provider, account, check string) (st string, last int64) {
+		t.Helper()
+		if err := s.Pool.QueryRow(ctx, "SELECT status, last_seen_scan_id FROM finding WHERE asset = $1 AND account = $2 AND rule_id = $3",
+			provider, account, check).Scan(&st, &last); err != nil {
+			t.Fatalf("%s %s %s: %v", provider, account, check, err)
+		}
+		return st, last
+	}
+	gaps := func(sc scanRow) map[string]string { // service → reason
+		var gs []coverageGap
+		json.Unmarshal(sc.CoverageGaps, &gs)
+		m := map[string]string{}
+		for _, g := range gs {
+			m[g.Service] = g.Reason
+		}
+		return m
+	}
+	for _, c := range []struct {
+		provider, x, xService, y, yService, errLog string
+	}{
+		{"aws", "ec2_securitygroup_not_used", "ec2", "s3_bucket_public_access", "s3", string(malformed)},
+		{"gcp", "compute_firewall_rdp_access_from_the_internet_allowed", "compute", "iam_sa_no_administrative_privileges", "iam", gcpDenied},
+		{"azure", "storage_blob_public_access_level_is_disabled", "storage", "keyvault_rbac_enabled", "keyvault", azureDenied},
+	} {
+		p := c.provider
+		res := func(st, check, svc, account string) string {
+			return prowlerResult(st, check, svc, account, "res-"+account+"-"+check)
+		}
+		sc1 := cloudScan(t, ctx, s, p, []string{res("FAIL", c.x, c.xService, "A"), res("FAIL", c.y, c.yService, "A")}, "")
+		if sc1.Status != "done" || *sc1.NewFindings != 2 {
+			t.Fatalf("%s scan 1: %+v", p, sc1)
+		}
+		if p == "aws" { // BUG-D47-02: the SARIF result says what failed and where
+			b, _ := os.ReadFile(filepath.Join(s.BlobDir, "scans", strconv.FormatInt(sc1.ID, 10), "findings.sarif"))
+			var log struct {
+				Runs []struct {
+					Results []struct {
+						RuleID    string
+						Message   struct{ Text string }
+						Locations []struct {
+							LogicalLocations []struct{ FullyQualifiedName, Kind string }
+						}
+					}
+				}
+			}
+			json.Unmarshal(b, &log)
+			r := log.Runs[0].Results
+			if len(r) != 2 || r[0].Message.Text != "res-A-"+r[0].RuleID+" fails "+r[0].RuleID || len(r[0].Locations) != 1 ||
+				r[0].Locations[0].LogicalLocations[0] != (struct{ FullyQualifiedName, Kind string }{"res-A-" + r[0].RuleID, "resource"}) {
+				t.Errorf("sarif %s", b)
+			}
+		}
+
+		// BUG-D47-01: account B's scan touches only B
+		scB := cloudScan(t, ctx, s, p, []string{res("FAIL", c.x, c.xService, "B")}, "")
+		if *scB.FixedFindings != 0 || *scB.Findings != 1 {
+			t.Errorf("%s account B: %+v", p, scB)
+		}
+		for _, check := range []string{c.x, c.y} {
+			if st, last := status(p, "A", check); st != "open" || last != sc1.ID {
+				t.Errorf("%s account B's scan: A %s %s last seen %d, want open, %d", p, check, st, last, sc1.ID)
+			}
+		}
+
+		// D47-01: x's service errored with quotes/newlines in the message and reported nothing: x stays open
+		sc2 := cloudScan(t, ctx, s, p, []string{res("FAIL", c.y, c.yService, "A")}, c.errLog)
+		if st, _ := status(p, "A", c.x); *sc2.FixedFindings != 0 || st != "open" || gaps(sc2)[c.xService] == "" || gaps(sc2)[c.xService] == cloudBlind {
+			t.Errorf("%s service error: fixed %d, %s %s, gaps %v", p, *sc2.FixedFindings, c.x, st, gaps(sc2))
+		}
+
+		// a log that isn't whole records: blind, every service of the account stays open (y passes, still not fixed)
+		sc3 := cloudScan(t, ctx, s, p, []string{res("PASS", c.y, c.yService, "A")}, "garbage\n"+c.errLog)
+		g := gaps(sc3)
+		if *sc3.FixedFindings != 0 || g[c.xService] != cloudBlind || g[c.yService] != cloudBlind {
+			t.Errorf("%s blind log: fixed %d, gaps %v", p, *sc3.FixedFindings, g)
+		}
+		for _, check := range []string{c.x, c.y} {
+			if st, last := status(p, "A", check); st != "open" || last != sc3.ID {
+				t.Errorf("%s blind log: %s %s last seen %d, want open, %d", p, check, st, last, sc3.ID)
+			}
+		}
+
+		// control: a clean log and both checks passing fix both, and only A's
+		sc4 := cloudScan(t, ctx, s, p, []string{res("PASS", c.x, c.xService, "A"), res("PASS", c.y, c.yService, "A")}, "")
+		if st, _ := status(p, "B", c.x); *sc4.FixedFindings != 2 || st != "open" {
+			t.Errorf("%s control: fixed %d, B's %s", p, *sc4.FixedFindings, st)
+		}
+	}
+}
+
+// TestCloudScanLimit (D47-02): 10 concurrent POSTs queue one scan (the rest get its id); while it is queued or running
+// every POST answers it; within BERITE_CLOUD_MIN_INTERVAL of a done scan → 429 + Retry-After; after it → a new scan.
+func TestCloudScanLimit(t *testing.T) {
+	s, ctx := cloudDBService(t)
+	var err error
+	if s.Clouds, err = ParseClouds(func(k string) string {
+		return map[string]string{"BERITE_AWS_ACCESS_KEY_ID": "a", "BERITE_AWS_SECRET_ACCESS_KEY": "b"}[k]
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReportClouds(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.CloudMinInterval = time.Hour
+	var wg sync.WaitGroup
+	codes, ids := make([]int, 10), make([]int64, 10)
+	for i := range 10 {
+		wg.Go(func() { codes[i], ids[i] = create(t, s, `{"cloud": "aws"}`) })
+	}
+	wg.Wait()
+	var queued int
+	s.Pool.QueryRow(ctx, "SELECT count(*) FROM scan WHERE cloud = 'aws'").Scan(&queued)
+	for i := range 10 {
+		if codes[i] != http.StatusAccepted || ids[i] != ids[0] {
+			t.Errorf("POST %d: %d id %d, want 202 id %d", i, codes[i], ids[i], ids[0])
+		}
+	}
+	if queued != 1 {
+		t.Fatalf("%d scans queued, want 1", queued)
+	}
+	s.Pool.Exec(ctx, "UPDATE scan SET status = 'running' WHERE id = $1", ids[0])
+	if c, id := create(t, s, `{"cloud": "aws"}`); c != http.StatusAccepted || id != ids[0] {
+		t.Errorf("while running: %d %d", c, id)
+	}
+	s.Pool.Exec(ctx, "UPDATE scan SET status = 'done', finished_at = now() WHERE id = $1", ids[0])
+	r := httptest.NewRequest("POST", "/v1/scans", strings.NewReader(`{"cloud": "aws"}`))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Create(w, r)
+	if ra, _ := strconv.Atoi(w.Header().Get("Retry-After")); w.Code != http.StatusTooManyRequests || ra < 3500 || ra > 3601 {
+		t.Errorf("within the interval: %d Retry-After %q %s", w.Code, w.Header().Get("Retry-After"), w.Body)
+	}
+	s.Pool.Exec(ctx, "UPDATE scan SET finished_at = now() - interval '61 minutes' WHERE id = $1", ids[0])
+	if c, id := create(t, s, `{"cloud": "aws"}`); c != http.StatusAccepted || id == ids[0] {
+		t.Errorf("after the interval: %d %d", c, id)
+	}
+}

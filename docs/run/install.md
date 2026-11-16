@@ -1,0 +1,119 @@
+---
+revision_date: 2026-11-16
+---
+
+# Install with Docker Compose
+
+This page takes you from an empty server to a first scan. Most of the time goes into building images and downloading vulnerability data.
+
+Run every command as the user who will own the code you scan. The `worker` runs as that user, never as root.
+
+## 1. Get the source
+
+```sh
+git clone https://github.com/berite-dev/berite.git
+cd berite
+```
+
+!!! warning "Not verified yet"
+    The repository is private until the first release, so this clone only works for people with access.
+
+## 2. Create the settings file
+
+Berite reads its settings from environment variables. Compose takes them from a file called `.env` next to `compose.yaml`. Start from the example and make it readable only by you, because it will hold passwords:
+
+```sh
+cp .env.example .env && chmod 600 .env
+```
+
+Open `.env` in an editor and set these values. The rest can stay as they are for now.
+
+| Setting | What to put there |
+|---|---|
+| `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD`, `POSTGRES_API_PASSWORD`, `POSTGRES_WORKER_PASSWORD` | Four different passwords, one per database role. Make each with `openssl rand -hex 24`. Use hex only: they end up in a URL. |
+| `BERITE_API_TOKEN` | The token you sign in with. Make it with `openssl rand -hex 32`. |
+| `BERITE_FINGERPRINT_KEY` | The key Berite uses to recognise a finding across scans. Make it with `openssl rand -hex 32` and back it up: a new key makes every finding look new. |
+| `BERITE_SCAN_ROOT` | The absolute path of the folder that holds the code you want to scan, for example `/home/you/code`. Berite can scan only folders inside it. Step 3 creates it if it doesn't exist yet. |
+| `SCAN_UID`, `SCAN_GID` | The owner of that folder: the output of `id -u` and `id -g`. |
+| `DOCKER_GID` | The group of the Docker socket: `stat -c %g /var/run/docker.sock`. |
+| `BERITE_VULNDB_DIR` | An absolute path for the vulnerability data, for example `/home/you/berite-data/vulndb`. Needs up to 7 GB. |
+| `BERITE_BLOB_DIR` | An absolute path for scan results, for example `/home/you/berite-data/blobs`. |
+
+[Configuration](configuration.md) explains every other setting.
+
+## 3. Create the folders
+
+Load the settings into your shell, then create the scan root and the two data folders. They must belong to `SCAN_UID`, which they do when you run this as that user:
+
+```sh
+set -a; . ./.env; set +a
+mkdir -p "$BERITE_SCAN_ROOT" "$BERITE_VULNDB_DIR" "$BERITE_BLOB_DIR" && chmod 750 "$BERITE_VULNDB_DIR" "$BERITE_BLOB_DIR"
+```
+
+Do this before step 4. If a folder is missing when Berite starts, Docker creates it as root, and you can't put projects in it. [Troubleshooting](troubleshooting.md#the-scan-root-belongs-to-root) has the fix.
+
+## 4. Start Berite
+
+!!! warning "One service controls Docker"
+    `docker-guard` holds the Docker socket and lets the `worker` start only Berite's locked-down scanner containers. Whoever controls that socket controls the machine, so a flaw in the guard would too. Run Berite on [rootless Docker](prerequisites.md#rootless-docker) or on a server or VM that does nothing else. [Security](security.md#the-docker-socket) explains why.
+
+Berite uses port 8080 on `127.0.0.1`. If another program uses that port, or Berite already runs on this server, read [Port 8080 is in use](troubleshooting.md#port-8080-is-in-use) first.
+
+```sh
+docker compose up -d --build --wait
+```
+
+The first run builds the Berite image and every scanner image. This takes about 15 to 20 minutes (17 minutes on an 8-core test machine) and downloads about 4.5 GB. Later builds take about a minute. When the command returns, the long-running services are healthy and each scanner image has passed a quick self-check:
+
+```console
+$ docker compose ps --format '{{.Service}}\t{{.Status}}'
+api	Up About a minute (healthy)
+db	Up About a minute (healthy)
+docker-guard	Up About a minute (healthy)
+docker-proxy	Up About a minute
+worker	Up 56 seconds
+```
+
+## 5. Download the vulnerability data
+
+Scans need vulnerability data before they can run. Download it now:
+
+```sh
+docker compose run --rm dbupdate
+```
+
+For about 3 minutes it prints only Docker's container lines, until the first database is in, then one line per database. It is done when the prompt returns. This took 4 minutes 44 seconds on our test install and left 3.6 GB in `BERITE_VULNDB_DIR`. Scans refuse to run on data older than 48 hours, so set up the [daily update](vulnerability-data.md#update-every-day) next.
+
+## 6. Sign in
+
+Open <http://127.0.0.1:8080/app/> on the server (or through an SSH tunnel: `ssh -L 8080:127.0.0.1:8080 you@server`) and paste `BERITE_API_TOKEN` from `.env`. The token stays in that browser tab only.
+
+## 7. Run a first scan
+
+Put a project under `BERITE_SCAN_ROOT`, for example `$BERITE_SCAN_ROOT/myrepo`, and start a scan from the app, or with the API:
+
+```sh
+set -a; . ./.env; set +a
+auth="Authorization: Bearer $BERITE_API_TOKEN"
+curl -s -H "$auth" -H 'Content-Type: application/json' -d '{"path":"myrepo"}' http://127.0.0.1:8080/v1/scans
+```
+
+```json
+{"id":1,"status":"queued"}
+```
+
+A small project takes under a minute. Then read the result:
+
+```sh
+curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1
+curl -s -H "$auth" http://127.0.0.1:8080/v1/findings
+```
+
+Next: [Configuration](configuration.md), or [Use Berite](../use/index.md) to learn what the findings mean.
+
+## Stop and start
+
+```sh
+docker compose stop        # stop, keep everything
+docker compose up -d --wait  # start again
+```

@@ -1,0 +1,6 @@
+# Security contact for Berite (RFC 9116).
+# Please report vulnerabilities privately to the address below.
+Contact: mailto:security@berite.dev
+Expires: 2027-10-27T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://berite.dev/.well-known/security.txt

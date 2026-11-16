@@ -1,0 +1,436 @@
+<script setup>
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { all, triage } from '../api.js'
+import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText } from '../format.js'
+
+// the severity cards (BUG-32): DAST's info findings get one too, so the cards add up to the list
+const LEDGER = [...SEVERITIES, 'info']
+
+const route = useRoute()
+const router = useRouter()
+const findings = ref(null) // null = loading
+const scans = ref([])
+const error = ref('')
+const limit = ref(100)
+
+async function load() {
+  error.value = ''
+  try {
+    const [f, s] = await Promise.all([all('/v1/findings', 'findings'), all('/v1/scans', 'scans')])
+    scans.value = s
+    findings.value = f
+  } catch (e) {
+    if (e.status !== 401) error.value = `Couldn't load findings: ${e.message}.`
+  }
+}
+
+// one wide layout keeps a finding open beside the list; on a phone the detail replaces the list
+const mq = matchMedia('(min-width: 701px)')
+const wide = ref(mq.matches)
+const onMq = () => { wide.value = mq.matches }
+onMounted(() => { mq.addEventListener('change', onMq); load() })
+onUnmounted(() => mq.removeEventListener('change', onMq))
+
+// filters live in the URL, so a scan can link to its repository's findings
+const q = computed(() => {
+  const v = { repo: '', kind: '', sev: '', status: 'open', reachable: '', ...route.query }
+  if (v.kind === 'all') v.kind = '' // the API's word for every kind (D35)
+  return v
+})
+function setQ(patch) {
+  const next = { ...route.query, ...patch }
+  for (const k of Object.keys(next)) if (next[k] === '' || next[k] == null) delete next[k]
+  if ('repo' in patch || 'kind' in patch || 'sev' in patch || 'status' in patch || 'reachable' in patch) limit.value = 100
+  return router.replace({ query: next })
+}
+
+const rows = computed(() => (findings.value ?? []).map((f) => ({ ...f, repo: assetOf(f, scans.value), loc: where(f) })))
+const repos = computed(() => {
+  const n = new Map()
+  for (const r of rows.value) n.set(r.repo, (n.get(r.repo) ?? 0) + 1)
+  return [...n].sort((a, b) => b[1] - a[1])
+})
+// D48 ?reachable= as the API spells it; unknown here = dependency findings without a verdict (a secret has none either,
+// but "reachability unknown" means nothing for it). No value = every finding: unreachable ones are never hidden (D33).
+const reachKey = (r) => (r.kind !== 'dependency' ? '' : r.reachable == null ? 'unknown' : String(r.reachable))
+const scoped = computed(() => rows.value.filter((r) =>
+  (!q.value.repo || r.repo === q.value.repo) && (!q.value.kind || r.kind === q.value.kind) &&
+  (!q.value.reachable || reachKey(r) === q.value.reachable) &&
+  (q.value.status === 'all' || r.status === q.value.status)))
+const counts = computed(() => Object.fromEntries(LEDGER.map((s) => [s, scoped.value.filter((r) => r.severity === s).length])))
+const shown = computed(() => scoped.value.filter((r) => !q.value.sev || r.severity === q.value.sev)
+  .sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || b.last_seen.localeCompare(a.last_seen) || b.id - a.id))
+const visible = computed(() => shown.value.slice(0, limit.value))
+const selected = computed(() => (q.value.f ? rows.value.find((r) => String(r.id) === q.value.f) : wide.value ? shown.value[0] : null) ?? null)
+
+// a deep link (?f=) to a row past the first page: show enough pages to include it, so it is selected and Back can focus it
+watch(() => shown.value.findIndex((r) => String(r.id) === q.value.f), (i) => {
+  if (i < limit.value) return
+  limit.value = Math.ceil((i + 1) / 100) * 100
+  if (wide.value) nextTick(() => document.querySelector(`[data-id="${q.value.f}"]`)?.scrollIntoView({ block: 'nearest' }))
+})
+
+// BUG-31: a DAST finding's asset is a target (a URL), not a repository; D47: a cloud finding's is a cloud account
+const SCOPES = [['repository', 'repositories'], ['target', 'targets'], ['cloud account', 'cloud accounts']]
+const scopeOf = (r) => (r.kind === 'dast' ? 1 : r.kind === 'cloud' ? 2 : 0)
+const assets = (rs, k) => new Set(rs.filter((r) => scopeOf(r) === k).map((r) => r.repo)).size
+const present = computed(() => { const k = [0, 1, 2].filter((i) => assets(rows.value, i)); return k.length ? k : [0] })
+const words = (xs, and) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} ${and} ${xs.at(-1)}` : xs[0])
+const scopeLabel = computed(() => words(present.value.map((k) => SCOPES[k][0]), 'or').replace(/^./, (c) => c.toUpperCase()))
+const scopeAll = computed(() => `All ${words(present.value.map((k) => SCOPES[k][1]), 'and')}`)
+
+const statusWord = { open: 'open', fixed: 'fixed', ignored: 'ignored', all: '' }
+const summary = computed(() => {
+  const n = scoped.value.length
+  const across = words(SCOPES.map(([one, many], k) => { const c = assets(scoped.value, k); return c && plural(c, one, many) }).filter(Boolean), 'and') || plural(0, 'repository', 'repositories')
+  const scope = q.value.repo ? `in ${q.value.repo}` : `across ${across}`
+  const top = LEDGER.find((s) => counts.value[s])
+  return `${[n.toLocaleString('en'), statusWord[q.value.status], n === 1 ? 'finding' : 'findings'].filter(Boolean).join(' ')} ${scope}` +
+    (top ? `; the most severe is ${top}.` : '.')
+})
+
+const sourcesText = (f) => (f.sources.length > 1 ? `${f.sources.length} sources` : f.sources[0]?.scanner ?? f.scanner)
+// rows of one rule read alike in a screen reader's list of buttons; rule + location (+ repo, source, status) tells them apart
+// (O-2; BUG-43: a scanner finding and its SARIF-import twin differ only by source; imported results with no location
+// differ only by text, so they get the detail's short fingerprint)
+const rowName = (f) => [findingTitle(f), f.title !== f.rule_id && f.kind !== 'license' && f.rule_id,
+  (f.loc || `no location, fingerprint ${f.fingerprint?.replace(/^h1:/, '').slice(0, 8)}`) + (q.value.repo ? '' : ` in ${f.repo}`),
+  f.kind === 'cloud' ? f.region : f.resource, f.parameter, reachText(f), sourcesText(f), f.status !== 'open' ? statusText(f) : f.reopen_count && 'reopened'].filter(Boolean).join(', ')
+  .replace(/\s+/g, ' ').trim() // as the AX tree reads it (an imported tool name may hold newlines)
+// BUG-58: two findings can still read alike (2 keys on one line of one file); those get the short fingerprint
+const rowNames = computed(() => {
+  const named = shown.value.map((f) => [f, rowName(f)])
+  const n = new Map()
+  for (const [, s] of named) n.set(s, (n.get(s) ?? 0) + 1)
+  return new Map(named.map(([f, s]) => [f.id, n.get(s) > 1 ? `${s}, fingerprint ${f.fingerprint?.replace(/^h1:/, '').slice(0, 8)}` : s]))
+})
+const vulnIds = (f) => [...new Set([f.rule_id, ...f.sources.map((s) => s.rule_id)])]
+// D47: what the provider calls the account, resource id and region (Azure: subscription, resource ID, location)
+const cloud = computed(() => CLOUDS[selected.value?.asset] ?? ['', 'Account', 'Resource', 'Region'])
+const compliance = computed(() => Object.entries(selected.value?.compliance ?? {}))
+
+// short fingerprint of the open finding, with a copy of the full value (app-screens.md: IDs ~8 chars + copy)
+const fp = computed(() => selected.value?.fingerprint?.replace(/^h1:/, '') ?? '')
+const copied = ref('')
+watch(() => selected.value?.id, () => { copied.value = ''; form.value = null; triageError.value = ''; triageDone.value = '' })
+async function copyFp() {
+  try { await navigator.clipboard.writeText(fp.value); copied.value = 'Fingerprint copied.' } catch { copied.value = 'Copy failed; select the text instead.' }
+}
+
+// triage (D33): ignore with a reason and a note, or restore. A real form, no confirm: either one is undone in one click.
+const form = ref(null) // null = closed, else { reason, note }
+const busy = ref(false)
+const triageError = ref('')
+const triageDone = ref('') // the outcome, for the live region
+const focusId = async (id) => { await nextTick(); document.getElementById(id)?.focus() }
+function openForm() { form.value = { reason: '', note: '' }; triageError.value = ''; triageDone.value = ''; focusId('reason-fp') }
+function closeForm() { form.value = null; triageError.value = ''; focusId('ignore-btn') }
+async function setStatus(body) {
+  const id = selected.value.id
+  busy.value = true
+  triageError.value = ''
+  try {
+    const next = await triage(id, body)
+    await setQ({ f: String(id) }) // first: the status filter may hide it now, and the detail must stay on it
+    findings.value = findings.value.map((x) => (x.id === id ? next : x))
+    form.value = null
+    triageDone.value = next.status === 'ignored' ? `Ignored as ${REASONS[next.ignored_reason]}. Later scans keep it ignored.` : `Restored. It is ${next.status} again.`
+    focusId(next.status === 'ignored' ? 'restore-btn' : 'ignore-btn')
+  } catch (e) {
+    if (e.status !== 401) triageError.value = `Couldn't ${body.status === 'open' ? 'restore' : 'ignore'} the finding: ${e.message}.`
+  } finally { busy.value = false }
+}
+function submitIgnore() {
+  if (!form.value.reason) { triageError.value = 'Choose a reason: false positive or accepted risk.'; focusId('reason-fp'); return }
+  setStatus({ status: 'ignored', reason: form.value.reason, note: form.value.note.trim() })
+}
+
+async function pick(f) {
+  await setQ({ f: String(f.id) })
+  if (!wide.value) { await nextTick(); window.scrollTo(0, 0); document.getElementById('detail-title')?.focus() }
+}
+async function back() {
+  const id = q.value.f
+  await setQ({ f: '' }) // the list is back in the DOM only once the route has changed
+  await nextTick()
+  ;(document.querySelector(`[data-id="${id}"] .rowbtn`) ?? document.getElementById('main'))?.focus() // an ignored row may be filtered out now
+}
+</script>
+
+<template>
+  <div :class="{ 'has-detail': selected && !wide }">
+    <div class="title-row">
+      <div>
+        <h1>Findings</h1>
+        <p class="sub">
+          <template v-if="findings">{{ summary }}</template>
+          <span v-else-if="!error" class="skel" />
+        </p>
+      </div>
+    </div>
+
+    <p v-if="error" class="banner" role="alert">{{ error }} <button class="link" type="button" @click="load">Retry</button></p>
+
+    <template v-else-if="findings && !findings.length">
+      <div class="panel empty">
+        <strong>No findings yet</strong>
+        <p>Scan a repository, a web app or a cloud account, and its secrets, vulnerable dependencies, IaC misconfigurations, license issues, web vulnerabilities, code issues and cloud misconfigurations show up here.</p>
+        <p><a class="btn primary" href="#/scans">Start your first scan</a></p>
+      </div>
+    </template>
+
+    <template v-else>
+      <div class="ledger" role="group" aria-label="Filter by severity">
+        <button v-for="s in LEDGER" :key="s" type="button" :aria-pressed="q.sev === s"
+          @click="setQ({ sev: q.sev === s ? '' : s })">
+          <span class="label">{{ s[0].toUpperCase() + s.slice(1) }}</span>
+          <span v-if="findings" class="value" :class="counts[s] ? sevClass(s) : 'zero'">{{ counts[s].toLocaleString('en') }}</span>
+          <span v-else class="skel short" />
+        </button>
+      </div>
+
+      <div class="filters">
+        <label class="filter">{{ scopeLabel }}
+          <select class="select" :value="q.repo" @change="setQ({ repo: $event.target.value, f: '' })">
+            <option value="">{{ scopeAll }}</option>
+            <option v-for="[r, n] in repos" :key="r" :value="r">{{ r }} ({{ n }})</option>
+          </select>
+        </label>
+        <label class="filter">Kind
+          <select class="select" :value="q.kind" @change="setQ({ kind: $event.target.value, f: '' })">
+            <option value="">All kinds</option>
+            <option value="secret">Secrets</option>
+            <option value="dependency">Dependencies</option>
+            <option value="iac">IaC</option>
+            <option value="license">Licenses</option>
+            <option value="dast">DAST</option>
+            <option value="sast">Code</option>
+            <option value="cloud">Cloud</option>
+          </select>
+        </label>
+        <!-- D48: govulncheck's verdict on Go dependency findings; the default lists every finding (D33) -->
+        <label class="filter">Reachability
+          <select class="select" :value="q.reachable" @change="setQ({ reachable: $event.target.value, f: '' })">
+            <option value="">Any</option>
+            <option value="true">Reachable</option>
+            <option value="false">Not reachable</option>
+            <option value="unknown">Unknown</option>
+          </select>
+        </label>
+        <label class="filter">Status
+          <select class="select" :value="q.status" @change="setQ({ status: $event.target.value, f: '' })">
+            <option value="open">Open</option>
+            <option value="fixed">Fixed</option>
+            <option value="ignored">Ignored</option>
+            <option value="all">Any status</option>
+          </select>
+        </label>
+        <p class="count" aria-live="polite">
+          <template v-if="findings">{{ shown.length ? `1–${visible.length} of ${shown.length.toLocaleString('en')}` : 'None' }}</template>
+        </p>
+      </div>
+
+      <div class="work">
+        <div class="list panel">
+          <table>
+            <caption class="sr-only">Findings, most severe first. Choose one to see its details.</caption>
+            <thead>
+              <tr>
+                <th scope="col">Severity</th>
+                <th scope="col">Finding</th>
+                <th scope="col" class="c-loc">Location</th>
+                <th scope="col" class="c-src">Reported by</th>
+                <th scope="col" class="c-seen n">Last seen</th>
+                <th v-if="q.status !== 'open'" scope="col" class="c-status">Status</th>
+              </tr>
+            </thead>
+            <tbody v-if="!findings">
+              <tr v-for="i in 8" :key="i"><td colspan="6"><span class="skel" /><span class="skel short" /></td></tr>
+            </tbody>
+            <tbody v-else>
+              <tr v-for="f in visible" :key="f.id" :data-id="f.id" :class="{ 'is-selected': selected?.id === f.id }" @click="pick(f)">
+                <td><span class="sev" :class="sevClass(f.severity)">{{ f.severity }}</span></td>
+                <td>
+                  <button class="rowbtn" type="button" :aria-label="rowNames.get(f.id)" :aria-current="selected?.id === f.id ? 'true' : null" @click.stop="pick(f)">{{ findingTitle(f) }}</button>
+                  <span class="sub mono">{{ kindName(f.kind) }}<template v-if="f.title !== f.rule_id && f.kind !== 'license'"> · <span v-if="f.kind === 'cloud'"><!-- D47: check ids run to 60 characters; break after _ --><template v-for="(p, i) in f.rule_id.split(/(?<=_)/)" :key="i"><wbr v-if="i">{{ p }}</template></span><span v-else :class="{ nobr: f.kind !== 'dast' }">{{ f.rule_id }}</span></template><template v-if="rowNote(f)"> · <span :class="{ nobr: !['iac', 'cloud'].includes(f.kind) }"><!-- N-5: an IaC resource breaks after . or _ before mid-word --><template v-for="(p, i) in rowNote(f).split(/(?<=[._])/)" :key="i"><wbr v-if="i">{{ p }}</template></span></template><template v-if="reachText(f)"> · <span v-if="f.reachable" class="tag">Reachable</span><span v-else class="nobr">Not reachable</span></template><template v-if="f.status === 'open' && f.reopen_count"> · <span class="tag">Reopened</span></template></span>
+                  <span class="sub mono phone">{{ f.loc || '—' }} · <template v-if="f.kind === 'cloud'">{{ f.repo }} · {{ f.region }}</template><template v-else>{{ sourcesText(f) }}</template><template v-if="f.status !== 'open'"> · {{ statusText(f) }}</template></span>
+                </td>
+                <td class="c-loc">
+                  <span class="mono" :class="{ tail: !f.purl }" :title="f.kind === 'cloud' ? f.resource : f.loc"><bdi>{{ f.loc || '—' }}</bdi></span>
+                  <span class="sub mono" :title="f.repo">{{ f.repo }}</span>
+                  <span v-if="f.kind === 'cloud' && f.region" class="sub mono">{{ f.region }}</span>
+                </td>
+                <td class="c-src">
+                  <span v-if="f.sources.length > 1" class="tag">{{ f.sources.length }} sources</span>
+                  <span v-else class="mono muted">{{ sourcesText(f) }}</span>
+                </td>
+                <td class="c-seen n">
+                  <span class="mono">{{ when(f.last_seen) }}</span>
+                  <span class="sub mono">first {{ when(f.first_seen).slice(0, 10) }}</span>
+                </td>
+                <td v-if="q.status !== 'open'" class="c-status">
+                  <span v-if="f.status === 'fixed'" class="fixed">fixed</span>
+                  <span v-else :class="{ muted: f.status !== 'open' }">{{ f.status }}</span>
+                  <span v-if="f.ignored_reason" class="sub nobr">{{ REASONS[f.ignored_reason] }}</span>
+                  <span v-else-if="f.fixed_at" class="sub mono">{{ when(f.fixed_at).slice(0, 10) }}</span>
+                </td>
+              </tr>
+              <tr v-if="!shown.length">
+                <td colspan="6" class="empty">No findings match these filters.
+                  <button class="link" type="button" @click="setQ({ repo: '', kind: '', sev: '', reachable: '', status: 'all' })">Show all</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-if="shown.length > limit" class="more">
+            <button class="btn" type="button" @click="limit += 100">Show {{ Math.min(100, shown.length - limit) }} more</button>
+          </div>
+        </div>
+
+        <aside v-if="selected" class="detail" aria-labelledby="detail-title">
+          <button v-if="!wide" class="link back" type="button" @click="back">Back to findings</button>
+          <span class="sev" :class="sevClass(selected.severity)">{{ selected.severity }}</span>
+          <h2 id="detail-title" tabindex="-1">{{ findingTitle(selected) }}</h2>
+          <dl>
+            <dt>{{ ['iac', 'cloud'].includes(selected.kind) ? 'Check' : 'Rule' }}</dt><dd><span class="mono">{{ selected.rule_id }}</span><template v-if="selected.kind === 'cloud'"><br>{{ selected.title }}</template></dd>
+            <template v-if="selected.kind === 'license'">
+              <dt>Package</dt><dd class="mono">{{ selected.loc }}</dd>
+              <dt>License</dt><dd :class="{ mono: selected.license !== 'unknown' }">{{ licenseText(selected) }}</dd>
+              <dt>Why</dt><dd>{{ licenseWhy(selected) }}</dd>
+              <dt>Found in</dt><dd class="mono">{{ selected.file || '—' }}</dd>
+              <dt>Package URL</dt><dd class="mono">{{ selected.purl }}</dd>
+            </template>
+            <template v-else-if="selected.purl">
+              <dt>Package</dt><dd class="mono">{{ selected.loc }}</dd>
+              <dt>Fixed in</dt>
+              <dd v-if="selected.fixed_in?.length" class="mono">{{ selected.fixed_in.join(', ') }}</dd>
+              <dd v-else>No fix known yet</dd>
+              <dt>Vulnerability</dt><dd class="mono">{{ vulnIds(selected).join(', ') }}</dd>
+              <template v-if="reachText(selected)">
+                <dt>Reachability</dt>
+                <dd>{{ reachText(selected) }}: {{ selected.reachable ? 'govulncheck found a call path from this module to the vulnerable code.' : 'govulncheck found no call from this module to the vulnerable code. It stays listed, since a later change can call it.' }}</dd>
+              </template>
+              <dt>Package URL</dt><dd class="mono">{{ selected.purl }}</dd>
+            </template>
+            <template v-else>
+              <template v-if="selected.kind === 'dast'">
+                <dt>URL</dt><dd class="mono">{{ selected.url || '—' }}</dd>
+                <dt>Method</dt><dd class="mono">{{ selected.method || '—' }}</dd>
+                <template v-if="selected.parameter"><dt>Parameter</dt><dd class="mono">{{ selected.parameter }}</dd></template>
+                <!-- evidence is the target's own response (may hold HTML): text interpolation only, never v-html -->
+                <template v-if="selected.evidence"><dt>Evidence</dt><dd><pre class="evidence"><code>{{ selected.evidence }}</code></pre></dd></template>
+              </template>
+              <!-- D47: the resource in full here; the row shows it without account and region -->
+              <template v-else-if="selected.kind === 'cloud'">
+                <dt>Service</dt><dd class="mono">{{ selected.service || '—' }}</dd>
+                <dt>{{ cloud[2] }}</dt><dd class="mono">{{ selected.resource || '—' }}</dd>
+                <dt>{{ cloud[1] }}</dt><dd class="mono">{{ selected.repo }}</dd>
+                <dt>{{ cloud[3] }}</dt><dd class="mono">{{ selected.region || '—' }}</dd>
+              </template>
+              <template v-else><dt>Location</dt><dd class="mono">{{ selected.loc || '—' }}</dd></template>
+              <template v-if="selected.kind === 'sast'">
+                <template v-if="selected.cwe?.length">
+                  <dt>CWE</dt>
+                  <dd><template v-for="(c, i) in selected.cwe" :key="c">{{ i ? ', ' : '' }}<a v-if="cweUrl(c)" class="mono" :href="cweUrl(c)" rel="noopener noreferrer">{{ c }}</a><span v-else class="mono">{{ c }}</span></template></dd>
+                </template>
+                <dt>Confidence</dt><dd :class="{ muted: !selected.confidence }">{{ selected.confidence ?? 'Not given' }}</dd>
+                <!-- the flagged code (D41, redacted, ≤ 500 chars): text interpolation only, never v-html -->
+                <template v-if="selected.snippet"><dt>Code</dt><dd><pre class="evidence"><code>{{ dedent(selected.snippet) }}</code></pre></dd></template>
+              </template>
+              <template v-if="selected.resource && selected.kind !== 'cloud'"><dt>Resource</dt><dd class="mono">{{ selected.resource }}</dd></template>
+              <!-- scanner text (BUG-33): "* " lines as a list, by text interpolation only, never v-html -->
+              <template v-for="[label, text] in [['What’s wrong', selected.kind !== 'cloud' && selected.description], [selected.kind === 'cloud' ? 'Remediation' : 'Resolution', selected.resolution]]" :key="label">
+                <template v-if="text">
+                  <dt>{{ label }}</dt>
+                  <dd class="lines"><template v-for="(b, i) in blocks(selected.kind === 'cloud' ? plainMd(text) : text)" :key="i"><ul v-if="b.items" class="bullets"><li v-for="(t, j) in b.items" :key="j">{{ t }}</li></ul><p v-else>{{ b.text }}</p></template></dd>
+                </template>
+              </template>
+              <template v-if="selected.references?.length">
+                <dt>References</dt>
+                <dd><ul class="refs"><li v-for="u in selected.references" :key="u"><a v-if="/^https?:\/\//i.test(u)" :href="u" rel="noopener noreferrer">{{ u }}</a><span v-else class="mono">{{ u }}</span></li></ul></dd>
+              </template>
+              <!-- D47: the frameworks the check maps to; their requirement ids behind a disclosure (PCI alone lists 20+) -->
+              <template v-if="compliance.length">
+                <dt>Compliance</dt>
+                <dd>
+                  <details class="compliance">
+                    <summary>{{ plural(compliance.length, 'framework') }}: <span class="mono">{{ compliance.slice(0, 4).map(([k]) => k).join(', ') }}{{ compliance.length > 4 ? ', …' : '' }}</span></summary>
+                    <ul class="refs"><li v-for="[k, ids] in compliance" :key="k"><span class="mono">{{ k }}</span><span v-if="ids?.length" class="mono muted">{{ ids.join(', ') }}</span></li></ul>
+                  </details>
+                </dd>
+              </template>
+            </template>
+            <template v-if="selected.kind === 'sast'"><dt>Reported by</dt><dd class="mono">{{ selected.sources.map((s) => s.scanner).join(', ') || selected.scanner }}</dd></template>
+            <template v-if="selected.kind !== 'cloud'"><dt>{{ selected.kind === 'dast' ? 'Target' : 'Repository' }}</dt><dd class="mono">{{ selected.repo }}</dd></template>
+            <dt>Kind</dt><dd>{{ kindName(selected.kind) }}</dd>
+            <dt>Status</dt>
+            <dd>
+              <span v-if="selected.status === 'fixed'" class="fixed">fixed <span class="mono">{{ when(selected.fixed_at) }}</span></span>
+              <span v-else>{{ statusText(selected) }}<template v-if="selected.ignored_reason && selected.ignored_reason !== 'ignore_file'">, as {{ REASONS[selected.ignored_reason] }}</template></span>
+            </dd>
+            <template v-if="selected.status === 'ignored'">
+              <dt>Ignored</dt><dd class="mono">{{ when(selected.ignored_at) }}</dd>
+              <!-- D60: an ignore_file finding's note is "<pattern> (line N)" -->
+              <template v-if="selected.ignored_note && selected.ignored_reason === 'ignore_file'"><dt>Pattern</dt><dd class="mono">{{ selected.ignored_note }}</dd></template>
+              <template v-else-if="selected.ignored_note"><dt>Note</dt><dd>{{ selected.ignored_note }}</dd></template>
+            </template>
+            <template v-if="selected.reopen_count">
+              <dt>Reopened</dt><dd>{{ plural(selected.reopen_count, 'time') }}, last <span class="mono">{{ when(selected.reopened_at) }}</span></dd>
+            </template>
+            <dt>First seen</dt><dd class="mono">{{ when(selected.first_seen) }}</dd>
+            <dt>Last seen</dt><dd class="mono">{{ when(selected.last_seen) }} <RouterLink class="mono" :to="`/scans/${selected.last_seen_scan_id}`">scan {{ selected.last_seen_scan_id }}</RouterLink></dd>
+            <dt>Fingerprint</dt>
+            <dd v-if="fp" class="fp">
+              <span class="mono" :title="fp">{{ fp.slice(0, 8) }}…</span>
+              <button class="btn icon" type="button" aria-label="Copy fingerprint" title="Copy fingerprint" @click="copyFp">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-1h-8v8h1"/></svg>
+              </button>
+              <span class="muted" aria-live="polite">{{ copied }}</span>
+            </dd>
+            <dd v-else class="mono muted">—</dd>
+          </dl>
+          <div class="triage">
+            <!-- D60: the next scan ignores it again while the pattern is there, so no Restore button -->
+            <p v-if="selected.ignored_reason === 'ignore_file'" class="hint">Edit .beriteignore to restore it: remove or change that line, and the next scan reopens it.</p>
+            <template v-else-if="selected.status === 'ignored'">
+              <button id="restore-btn" class="btn" type="button" :disabled="busy" aria-describedby="restore-what" @click="setStatus({ status: 'open' })">{{ busy ? 'Restoring…' : 'Restore' }}</button>
+              <p id="restore-what" class="hint">Makes it open again, so it counts in scans.</p>
+            </template>
+            <button v-else-if="!form" id="ignore-btn" class="btn" type="button" @click="openForm">Ignore…</button>
+            <form v-else class="ignore" novalidate aria-label="Ignore this finding" @submit.prevent="submitIgnore" @keydown.esc="closeForm">
+              <fieldset :aria-invalid="triageError && !form.reason ? 'true' : null" aria-describedby="triage-error">
+                <legend>Why ignore it?</legend>
+                <label class="radio"><input id="reason-fp" v-model="form.reason" type="radio" name="reason" value="false_positive"> False positive</label>
+                <label class="radio"><input v-model="form.reason" type="radio" name="reason" value="accepted_risk"> Accepted risk</label>
+              </fieldset>
+              <label for="ignore-note">Note <span class="muted">(optional)</span></label>
+              <textarea id="ignore-note" v-model="form.note" name="note" class="input" rows="3" maxlength="500" autocomplete="off" aria-describedby="ignore-note-hint" />
+              <p id="ignore-note-hint" class="hint">Up to 500 characters. Later scans keep it ignored.</p>
+              <div class="actions">
+                <button class="btn primary" type="submit" :disabled="busy">{{ busy ? 'Ignoring…' : 'Ignore finding' }}</button>
+                <button class="btn" type="button" @click="closeForm">Cancel</button>
+              </div>
+            </form>
+            <p id="triage-error" class="field-error" role="alert">{{ triageError }}</p>
+            <p class="hint" aria-live="polite">{{ triageDone }}</p>
+          </div>
+          <h3>{{ selected.sources.length > 1 ? `Merged from ${selected.sources.length} sources` : 'Source' }}</h3>
+          <ul class="sources">
+            <li v-for="s in selected.sources" :key="s.scanner + s.rule_id">
+              <span class="mono">{{ s.scanner }}</span><span class="mono muted">{{ s.rule_id }}</span>
+            </li>
+          </ul>
+          <!-- D40: a placeholder only. No requests, no settings, no output; aria-disabled keeps the buttons readable and announced -->
+          <section class="ai" aria-labelledby="ai-h">
+            <h3 id="ai-h">AI assist <span class="tag">Planned</span></h3>
+            <p id="ai-what" class="hint">Off by default. You’ll bring your own model through an OpenAI-compatible endpoint; secrets are removed before anything leaves.</p>
+            <div class="actions">
+              <button v-for="a in ['Explain', 'Suggest a fix', 'Triage hint']" :key="a" class="btn" type="button" aria-disabled="true" aria-describedby="ai-what">{{ a }}</button>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </template>
+  </div>
+</template>

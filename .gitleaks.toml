@@ -1,0 +1,10 @@
+# gitleaks config for this repo: the default rules, minus test fixtures that hold made-up secrets on purpose.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Test fixtures with made-up secrets (a rule test file, recorded scanner output)"
+paths = [
+  '''(^|/)rules/ruby/hardcoded-secret\.rb$''',
+  '''(^|/)internal/scan/testdata/opengrep\.json$''',
+]

@@ -1,0 +1,26 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.xxe-entity-expansion
+    message: >-
+      XML is parsed with external entity substitution switched on (libxmljs noent: true, or a DTD load / network
+      option). A document can then read local files (<!ENTITY x SYSTEM "file:///etc/passwd">), reach internal URLs or
+      exhaust memory.
+    severity: HIGH
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-611", "CWE-776"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Parse with entity substitution and DTD loading off (libxmljs defaults: drop noent, dtdload and nonet: false),
+        or use a parser that never resolves external entities (fast-xml-parser, xml2js with its defaults).
+    patterns:
+      - pattern-either:
+          - pattern: '$LIB.$PARSE($X, {..., noent: true, ...}, ...)'
+          - pattern: '$LIB.$PARSE($X, {..., dtdload: true, ...}, ...)'
+          - pattern: '$LIB.$PARSE($X, {..., nonet: false, ...}, ...)'
+          - pattern: '$LIB.$PARSE($X, {..., replaceEntities: true, ...}, ...)'
+      - metavariable-regex:
+          metavariable: $PARSE
+          regex: ^(parseXml|parseXmlString|parseXmlAsync|parseHtml|parseHtmlString|parseFile|parseString|parse)$

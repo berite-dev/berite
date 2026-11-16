@@ -1,0 +1,33 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.weak-cipher
+    message: >-
+      A weak cipher or mode is used (DES, 3DES, RC2, RC4, Blowfish, ECB mode, or the deprecated createCipher that
+      derives its key with one MD5 round and no IV). Encrypted data can be read or changed.
+    severity: MEDIUM
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-327"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use an authenticated cipher: crypto.createCipheriv("aes-256-gcm", key, iv) with a random 12-byte IV per
+        message (or chacha20-poly1305), a key from crypto.randomBytes or scrypt, and check the auth tag on decrypt.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: $C.createCipheriv("$ALG", ...)
+                  - pattern: $C.createDecipheriv("$ALG", ...)
+                  - pattern: createCipheriv("$ALG", ...)
+                  - pattern: createDecipheriv("$ALG", ...)
+              - metavariable-regex:
+                  metavariable: $ALG
+                  regex: (?i)^(des|des-.*|des3|.*-des.*|rc2.*|rc4.*|bf|bf-.*|blowfish.*|cast.*|idea.*|seed.*|.*-ecb|id-aes.*-wrap)$
+          - pattern: $C.createCipher(...)
+          - pattern: $C.createDecipher(...)
+          - pattern: $CJS.DES.$OP(...)
+          - pattern: $CJS.TripleDES.$OP(...)
+          - pattern: $CJS.RC4.$OP(...)
+          - pattern: '$CJS.$ALGO.encrypt($M, $K, {..., mode: $CJS.mode.ECB, ...})'

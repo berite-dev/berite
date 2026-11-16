@@ -1,0 +1,653 @@
+Berite: lawyers.txt
+===================
+
+Thank you. Berite is built on software and data that other people made
+and chose to share. This file names them, says what Berite uses each one
+for, and carries the notices their licences ask for.
+
+Last updated: 2026-11-16
+Questions or corrections: hello@berite.dev
+
+
+1. Berite
+---------
+
+Berite is free software, licensed under the GNU Affero General Public
+License, version 3 (SPDX: AGPL-3.0-only). It comes with no warranty.
+Source code: https://github.com/berite-dev/berite
+The running server also reports its source and licence at /v1/meta.
+Licence text: https://www.gnu.org/licenses/agpl-3.0.html
+
+
+2. Third-party software in Berite today
+---------------------------------------
+
+Everything in this section ships in the container images Berite runs.
+Versions are the ones we pin. Each licence was checked on 2026-10-28
+against the project's own licence file at that version; the link under
+"Licence" is that file. Section 3 lists the base images and the system
+packages inside them.
+
+Berite server and app
+
+Go 1.27.4
+  Copyright: Copyright 2009 The Go Authors
+  Licence:   BSD-3-Clause
+             https://github.com/golang/go/blob/go1.27.4/LICENSE
+  URL:       https://go.dev/
+  Used for:  the language, compiler and standard library of Berite and of
+             our Gitleaks, Syft, Grype, OSV-Scanner, Grant, Nuclei, gosec
+             and govulncheck builds; the gosec and govulncheck images carry
+             the Go toolchain itself
+
+pgx 5.11.0
+  Copyright: Copyright (c) 2013-2021 Jack Christensen
+  Licence:   MIT
+             https://github.com/jackc/pgx/blob/v5.11.0/LICENSE
+  URL:       https://github.com/jackc/pgx
+  Used for:  the PostgreSQL driver and connection pool
+
+pgpassfile 1.0.0, pgservicefile (2024-06-06), puddle 2.2.2
+  Copyright: Copyright (c) 2019 Jack Christensen (pgpassfile);
+             Copyright (c) 2020 Jack Christensen (pgservicefile);
+             Copyright (c) 2018 Jack Christensen (puddle)
+  Licence:   MIT
+             https://github.com/jackc/pgpassfile/blob/v1.0.0/LICENSE
+             https://github.com/jackc/pgservicefile/blob/master/LICENSE
+             https://github.com/jackc/puddle/blob/v2.2.2/LICENSE
+  URL:       https://github.com/jackc
+  Used for:  parts of pgx: password file, service file, connection pool
+
+golang.org/x/text 0.41.0, golang.org/x/sync 0.22.0
+  Copyright: Copyright 2009 The Go Authors
+  Licence:   BSD-3-Clause
+             https://github.com/golang/text/blob/v0.41.0/LICENSE
+             https://github.com/golang/sync/blob/v0.22.0/LICENSE
+  URL:       https://pkg.go.dev/golang.org/x/text
+  Used for:  text encoding and concurrency helpers that pgx uses
+
+Vue 3.5.44
+  Copyright: Copyright (c) 2018-present, Yuxi (Evan) You and Vue
+             contributors
+  Licence:   MIT
+             https://github.com/vuejs/core/blob/v3.5.44/LICENSE
+  URL:       https://vuejs.org/
+  Used for:  the app UI (bundled into /app)
+
+Vue Router 5.4.0
+  Copyright: Copyright (c) 2019-present Eduardo San Martin Morote
+  Licence:   MIT
+             https://github.com/vuejs/router/blob/v5.4.0/LICENSE
+  URL:       https://router.vuejs.org/
+  Used for:  page routing in the app UI (bundled into /app)
+
+Zensical 0.0.74 and zensical-ui 0.0.41
+  Copyright: Copyright (c) 2025-2026 Zensical and contributors
+  Licence:   MIT
+             https://github.com/zensical/zensical/blob/master/LICENSE.md
+             https://github.com/zensical/ui/blob/master/LICENSE
+  URL:       https://zensical.org/
+  Used for:  building the documentation at /docs. The theme's JavaScript
+             and CSS ship in /docs/assets; three of its small inline
+             scripts are copied, unchanged, to /docs/javascripts/md-*.js.
+             The theme's JavaScript bundle includes clipboard 2.0.11
+             (MIT, Zeno Rocha), escape-html 1.0.3 (MIT, TJ Holowaychuk,
+             Andreas Lubbe, Tiancheng "Timothy" Gu), focus-visible 5.2.1
+             (W3C, WICG) and RxJS 7.8.2 (Apache-2.0, Google, Netflix,
+             Microsoft and contributors).
+
+Octicons (icons in /docs/assets/icons)
+  Copyright: Copyright (c) 2026 GitHub Inc.
+  Licence:   MIT
+             https://github.com/primer/octicons/blob/main/LICENSE
+  URL:       https://primer.style/octicons/
+  Used for:  the documentation theme's icons (copy button, admonitions,
+             navigation), shipped with zensical-ui
+
+Lucide (icons in /docs)
+  Copyright: Copyright (c) 2026 Lucide Icons and Contributors
+  Licence:   ISC
+             https://github.com/lucide-icons/lucide/blob/main/LICENSE
+  URL:       https://lucide.dev/
+  Used for:  the documentation's menu, search, light/dark, arrow and
+             back-to-top icons, shipped with zensical-ui
+
+Material Design Icons (one icon in /docs)
+  Copyright: Pictogrammers (http://pictogrammers.com/)
+  Licence:   Apache-2.0
+             https://github.com/Templarian/MaterialDesign/blob/master/LICENSE
+  URL:       https://pictogrammers.com/library/mdi/
+  Used for:  the "last update" clock icon on each documentation page,
+             shipped with zensical-ui
+
+PostgreSQL 18.6
+  Copyright: Portions Copyright (c) 1996-2026, PostgreSQL Global
+             Development Group;
+             Portions Copyright (c) 1994, The Regents of the University
+             of California
+  Licence:   PostgreSQL
+             https://github.com/postgres/postgres/blob/REL_18_6/COPYRIGHT
+  URL:       https://www.postgresql.org/
+  Used for:  storing scans and findings; queueing scan jobs.
+
+JetBrains Mono
+  Copyright: Copyright 2020 The JetBrains Mono Project Authors
+  Licence:   OFL-1.1
+             /jetbrains-mono-OFL.txt
+  URL:       https://github.com/JetBrains/JetBrainsMono
+  Used for:  headings and code on this site (subset, served as /mono.woff2)
+  See section 7 for the font notice.
+
+Scanners
+
+Each one runs in its own container, offline. Where we build a scanner
+from source, its binary also contains the Go modules it depends on, each
+under its own licence (listed in that project's go.mod).
+
+Gitleaks 8.30.1
+  Copyright: Copyright (c) 2019 Zachary Rice
+  Licence:   MIT
+             https://github.com/gitleaks/gitleaks/blob/v8.30.1/LICENSE
+  URL:       https://github.com/gitleaks/gitleaks
+  Used for:  finding secrets; we build it from source into our own image
+
+Syft 1.55.0
+  Copyright: Anchore, Inc.
+  Licence:   Apache-2.0
+             https://github.com/anchore/syft/blob/v1.55.0/LICENSE
+  URL:       https://github.com/anchore/syft
+  Used for:  one SBOM per scanned repository; we build it from source
+
+Grype 0.121.0
+  Copyright: Anchore, Inc.
+  Licence:   Apache-2.0
+             https://github.com/anchore/grype/blob/v0.121.0/LICENSE
+  URL:       https://github.com/anchore/grype
+  Used for:  matching that SBOM against known vulnerabilities; we build it
+             from source. We also use it to check our own images.
+
+OSV-Scanner 2.7.0
+  Copyright: Google LLC
+  Licence:   Apache-2.0
+             https://github.com/google/osv-scanner/blob/v2.7.0/LICENSE
+  URL:       https://github.com/google/osv-scanner
+  Used for:  matching the same SBOM against OSV.dev data; we build it from
+             source
+
+Trivy 0.76.1
+  Copyright: Copyright 2019-2020 Aqua Security Software Ltd.
+  Licence:   Apache-2.0
+             https://github.com/aquasecurity/trivy/blob/v0.76.1/LICENSE
+  URL:       https://github.com/aquasecurity/trivy
+  Used for:  finding misconfigurations in infrastructure code; we copy the
+             upstream release binary into our own image
+  See section 6 for its NOTICE.
+
+Grant 0.6.8
+  Copyright: Anchore, Inc.
+  Licence:   Apache-2.0
+             https://github.com/anchore/grant/blob/v0.6.8/LICENSE
+  URL:       https://github.com/anchore/grant
+  Used for:  reading the licences of dependencies from the SBOM; we build
+             it from source
+
+Bandit 1.9.4
+  Copyright: The Bandit developers (PyCQA)
+  Licence:   Apache-2.0
+             https://github.com/PyCQA/bandit/blob/1.9.4/LICENSE
+  URL:       https://github.com/PyCQA/bandit
+  Used for:  finding security problems in Python code, with its default
+             rules
+
+Python packages in the Bandit image
+  PyYAML 6.0.3          MIT           Ingy döt Net, Kirill Simonov
+  stevedore 5.9.1       Apache-2.0    OpenStack Foundation
+  rich 15.0.0           MIT           Will McGugan
+  Pygments 2.21.0       BSD-2-Clause  Georg Brandl and the Pygments team
+  markdown-it-py 4.2.0  MIT           ExecutableBookProject
+  mdurl 0.1.2           MIT           ExecutableBookProject; Vitaly
+                                      Puzrin and Alex Kocharin
+  Licences as published on https://pypi.org (checked 2026-10-28).
+  Used for:  Bandit's configuration, plugins and output
+
+gosec 2.30.0
+  Copyright: The gosec authors (securego)
+  Licence:   Apache-2.0
+             https://github.com/securego/gosec/blob/v2.30.0/LICENSE.txt
+  URL:       https://github.com/securego/gosec
+  Used for:  finding security problems in Go code, with its default
+             rules; we build it from source into our own image, with the
+             Go toolchain it needs to read Go code
+
+govulncheck 1.9.0 (golang.org/x/vuln)
+  Copyright: Copyright 2009 The Go Authors
+  Licence:   BSD-3-Clause
+             https://github.com/golang/vuln/blob/v1.9.0/LICENSE
+  URL:       https://go.dev/security/vuln/
+  Used for:  telling whether your Go code calls the vulnerable function
+             of a dependency (reachability), offline; we build it from
+             source into our own image, with the Go toolchain it needs.
+             Built in: golang.org/x/tools 0.52.0, x/mod 0.42.0, x/sync
+             0.24.0 and x/telemetry (2026-10-10), all BSD-3-Clause by The
+             Go Authors (the LICENSE file in each repository, e.g.
+             https://github.com/golang/tools/blob/v0.52.0/LICENSE)
+
+Opengrep 1.33.1
+  Copyright: Semgrep, Inc. and the Opengrep contributors (Opengrep is a
+             fork of Semgrep)
+  Licence:   LGPL-2.1 (checked 2026-10-30)
+             https://github.com/opengrep/opengrep/blob/v1.33.1/LICENSE
+  Source:    https://github.com/opengrep/opengrep/tree/v1.33.1
+  URL:       https://github.com/opengrep/opengrep
+  Used for:  finding security problems in JavaScript and TypeScript
+             code, only with Berite's own rules (written for Berite,
+             AGPL-3.0, in rules/ of Berite's source). We ship upstream's
+             signed release binary unmodified and run it as a separate
+             program. That binary bundles CPython 3.12.16 (PSF-2.0), the
+             Python packages pinned in
+             https://github.com/opengrep/opengrep/blob/v1.33.1/cli/setup.py
+             and the C libraries CPython uses (among them OpenSSL 3.5.9,
+             SQLite, expat 2.9.0, libffi, bzip2, xz, mpdecimal, ncurses
+             and GNU readline), each under its own licence.
+
+ZAP 2.17.0
+  Copyright: Copyright 2010 The ZAP Development Team
+  Licence:   Apache-2.0
+             https://github.com/zaproxy/zaproxy/blob/v2.17.0/LICENSE
+  URL:       https://www.zaproxy.org/
+  Used for:  passive checks of web apps you own (spider and passive
+             rules, no browser). Our image keeps upstream's /zap folder
+             with its add-ons and their libraries; their licences ship in
+             /zap/license and inside each add-on.
+
+ZAP Python API client (zaproxy) 0.6.0
+  Copyright: Copyright 2012 ZAP development team
+  Licence:   Apache-2.0
+             https://github.com/zaproxy/zap-api-python/blob/main/LICENSE
+  URL:       https://github.com/zaproxy/zap-api-python
+  Used for:  driving ZAP from its baseline script
+
+Python packages in the ZAP image
+  requests 2.34.2           Apache-2.0    Kenneth Reitz (NOTICE in
+                                          section 6)
+  urllib3 2.8.0             MIT           Andrey Petrov and contributors
+  certifi 2026.10.23        MPL-2.0       the certifi authors
+  idna 3.20                 BSD-3-Clause  Kim Davies and contributors
+  charset-normalizer 3.5.2  MIT           TAHRI Ahmed R.
+  six 1.17.0                MIT           Benjamin Peterson
+  PyYAML 6.0.3              MIT           Ingy döt Net, Kirill Simonov
+  Licence files (checked 2026-10-28):
+    https://github.com/psf/requests/blob/main/LICENSE
+    https://github.com/urllib3/urllib3/blob/main/LICENSE.txt
+    https://github.com/certifi/python-certifi/blob/master/LICENSE
+    https://github.com/kjd/idna/blob/master/LICENSE.md
+    https://github.com/jawah/charset_normalizer/blob/master/LICENSE
+    https://github.com/benjaminp/six/blob/main/LICENSE
+    https://github.com/yaml/pyyaml/blob/main/LICENSE
+  certifi's source code: https://pypi.org/project/certifi/
+  Used for:  ZAP's API client and its HTTP stack
+
+OpenJDK 17.0.21 (Java runtime, headless)
+  Copyright: Copyright (c) Oracle and/or its affiliates, and the OpenJDK
+             contributors
+  Licence:   GPL-2.0-only WITH Classpath-exception-2.0
+             https://github.com/openjdk/jdk17u/blob/jdk-17.0.21.0.3-ga/LICENSE
+  URL:       https://openjdk.org/
+  Used for:  running ZAP; the Alpine Linux build (openjdk17-jre-headless),
+             unmodified
+
+Nuclei 3.11.1
+  Copyright: Copyright (c) 2025 ProjectDiscovery, Inc.
+  Licence:   MIT
+             https://github.com/projectdiscovery/nuclei/blob/v3.11.1/LICENSE.md
+  URL:       https://github.com/projectdiscovery/nuclei
+  Used for:  template checks of web apps you own; we build it from source
+
+Prowler 5.47.0
+  Copyright: Prowler (prowler-cloud) and contributors
+  Licence:   Apache-2.0 (checked 2026-10-30)
+             https://github.com/prowler-cloud/prowler/blob/5.47.0/LICENSE
+  URL:       https://github.com/prowler-cloud/prowler
+  Used for:  read-only checks of the AWS, Azure and GCP accounts you
+             connect. Our image installs the published release
+             (pypi.org/project/prowler) with only the cloud SDKs those
+             three providers need; Prowler is not modified.
+
+Python packages in the Prowler image
+  175 packages besides Prowler: the 173 pinned with their hashes in
+  deploy/prowler/requirements.txt of Berite's source, plus lz4 4.4.5 and
+  zstd 1.5.7.2 (BSD-3-Clause), which we compile from their published
+  source because no Alpine build exists. The large ones: boto3, botocore
+  and s3transfer (Amazon.com, Apache-2.0, NOTICE in section 6), the Azure
+  SDK for Python and the Microsoft Graph SDK (Microsoft Corporation, MIT),
+  the Google API client and google-auth (Google LLC, Apache-2.0), the
+  Kubernetes and Alibaba Cloud SDKs (Apache-2.0), pydantic (MIT) and
+  Kingfisher 1.104.0 (MongoDB, Inc., Apache-2.0; a secret scanner Prowler
+  bundles as a program).
+  By licence: 84 MIT, 59 Apache-2.0 (requests, aiofiles, propcache and
+  yarl also with a NOTICE, section 6), 19 BSD (2- and 3-clause), 4 PSF
+  (aiohappyeyeballs, contextlib2, defusedxml, typing-extensions), 4 under
+  Apache-2.0 or BSD at your choice (cryptography, packaging,
+  python-dateutil, uritemplate), 2 ISC (dnspython, requests-oauthlib),
+  2 Unlicense (email-validator, filelock), aiohttp (Apache-2.0 AND MIT)
+  and certifi 2026.10.19 (MPL-2.0; source:
+  https://pypi.org/project/certifi/).
+  Each package's own licence file ships with it in the image
+  (site-packages/<name>.dist-info). Licences as recorded there and on
+  https://pypi.org (checked 2026-10-30).
+  Used for:  Prowler's cloud API clients and its output
+
+Python 3.14.10 and 3.12.16
+  Copyright: Copyright (c) 2001 Python Software Foundation; All Rights
+             Reserved
+  Licence:   PSF-2.0
+             https://github.com/python/cpython/blob/v3.14.10/LICENSE
+  URL:       https://www.python.org/
+  Used for:  running Bandit and ZAP's baseline script (3.14.10), Prowler
+             (3.12.16)
+
+Git integration
+
+Git 2.54.0
+  Copyright: Linus Torvalds and the Git contributors
+  Licence:   GPL-2.0-only
+             https://github.com/git/git/blob/v2.54.0/COPYING
+  URL:       https://git-scm.com/
+  Used for:  cloning the repositories you connect, in its own container;
+             the Alpine Linux build, unmodified
+
+Tinyproxy 1.11.3
+  Copyright: Copyright (C) 1998 Steven Young; 1998-2002 Robert James Kaes;
+             2000 Chris Lightfoot; 2009-2010 Mukund Sivaraman;
+             2009-2010 Michael Adam; and the Tinyproxy contributors
+  Licence:   GPL-2.0-or-later
+             https://github.com/tinyproxy/tinyproxy/blob/1.11.3/COPYING
+  URL:       https://tinyproxy.github.io/
+  Used for:  the allow-list proxies that are the only way out to your Git
+             host and, for cloud scans, to your cloud provider's API; the
+             Alpine Linux build, unmodified
+
+HAProxy 3.4.7
+  Copyright: Willy Tarreau and the HAProxy contributors
+  Licence:   GPL-2.0-or-later WITH OpenSSL-Exception (as Alpine records
+             it; upstream: GPL-2.0, its include files LGPL-2.1)
+             https://www.haproxy.org/download/3.4/src/haproxy-3.4.7.tar.gz
+             (LICENSE in the source archive)
+  URL:       https://www.haproxy.org/
+  Used for:  the filter in front of the Docker socket that lets the api
+             only look up a local image; the Alpine Linux build,
+             unmodified
+
+
+3. Base images and system packages
+----------------------------------
+
+distroless (static, Debian 12)
+  Copyright: Google LLC
+  Licence:   Apache-2.0
+             https://github.com/GoogleContainerTools/distroless/blob/main/LICENSE
+  URL:       https://github.com/GoogleContainerTools/distroless
+  Used for:  the base of the Berite, Gitleaks, Syft, Grype, OSV-Scanner,
+             Trivy, Grant, Nuclei, gosec, govulncheck and Opengrep images
+
+Debian 12
+  Copyright: The Debian Project and the authors of each package
+  Licence:   per package; the copyright files ship in the image under
+             /usr/share/doc/<package>/copyright
+  URL:       https://www.debian.org/
+  Used for:  the data packages inside distroless: base-files,
+             ca-certificates (MPL-2.0, GPL-2.0+), media-types, netbase
+             (GPL-2.0), tzdata (public domain)
+
+Alpine Linux 3.24
+  Copyright: The Alpine Linux developers and the authors of each package
+  Licence:   per package; each package's licence is recorded in the image
+             (/lib/apk/db/installed) and on
+             https://pkgs.alpinelinux.org/packages?branch=v3.24
+  URL:       https://alpinelinux.org/
+  Used for:  the base system of the PostgreSQL, Bandit, ZAP, Prowler, Git,
+             Tinyproxy and HAProxy images. In all seven: musl 1.2.6 (MIT;
+             Copyright (c) 2005-2020 Rich Felker, et al.), BusyBox 1.37.0,
+             apk-tools 3.0.8 and alpine-baselayout (GPL-2.0-only),
+             OpenSSL 3.5.9 (Apache-2.0), zlib (Zlib), ca-certificates
+             (MPL-2.0 AND MIT). PostgreSQL, Bandit, ZAP and Prowler also
+             carry GNU readline 8.3 and gdbm 1.26 (GPL-3.0-or-later);
+             PostgreSQL and ZAP also carry bash 5.3.9 (GPL-3.0-or-later) and
+             libgcc and libstdc++ 15.2 (GPL-2.0-or-later AND
+             LGPL-2.1-or-later as Alpine records them). Prowler also carries
+             the libraries of Python's Alpine image: SQLite 3.53 (public
+             domain), xz 5.8 (0BSD), bzip2 (bzip2-1.0.6), libffi and MIT
+             Kerberos 5 (MIT),
+             ncurses (X11), libtirpc and libuuid (BSD-3-Clause), libnsl and
+             libintl (LGPL-2.0-or-later / LGPL-2.1-or-later), keyutils and
+             libcom_err (GPL-2.0-or-later AND LGPL-2.0-or-later). PostgreSQL
+             18 and Git also carry libcurl (curl),
+             libidn2 and libunistring (GPL-2.0-or-later OR
+             LGPL-3.0-or-later); PostgreSQL 18 also carries brotli, c-ares,
+             libpsl and nghttp2 (MIT) and liburing (LGPL-2.1-or-later OR
+             MIT), Git also PCRE2 (BSD-3-Clause). HAProxy also
+             carries PCRE2 and Lua 5.4 (MIT). The Opengrep
+             image takes only two files from Alpine: musl 1.2.6's loader
+             and zlib 1.3.2's library.
+
+Docker Official Image "golang"
+  Copyright: Copyright (c) 2014 Docker, Inc.
+  Licence:   BSD-3-Clause
+             https://github.com/docker-library/golang/blob/master/LICENSE
+  URL:       https://github.com/docker-library/golang
+  Used for:  the image we compile Go code in; the gosec and govulncheck
+             images keep a trimmed copy of its Go toolchain
+
+Docker Official Image "python"
+  Copyright: Copyright (c) 2014 Docker, Inc.
+  Licence:   MIT
+             https://github.com/docker-library/python/blob/master/LICENSE
+  URL:       https://github.com/docker-library/python
+  Used for:  the base of the Bandit and Prowler images
+
+Docker Official Image "postgres"
+  Copyright: Copyright (c) 2014, Docker PostgreSQL Authors
+  Licence:   MIT
+             https://github.com/docker-library/postgres/blob/master/LICENSE
+  URL:       https://github.com/docker-library/postgres
+  Used for:  the PostgreSQL image Berite runs (18.6 on Alpine, with
+             Alpine's newer libcurl and brotli; 16.15 on Alpine for the
+             upgrade from 16)
+
+Upstream release images we take files from
+  aquasec/trivy 0.76.1 (the Trivy binary) and zaproxy/zaproxy 2.17.0
+  (the /zap folder and the Python API client). Their licences are listed
+  in section 2 under Trivy and ZAP.
+
+
+4. Data and rules
+-----------------
+
+Berite downloads these in a separate update step; scans use the local
+copy, offline. Each source sets its own terms.
+
+Nuclei templates 10.5.1
+  Copyright (c) 2025 ProjectDiscovery, Inc. Licensed under MIT.
+  https://github.com/projectdiscovery/nuclei-templates/blob/v10.5.1/LICENSE.md
+  Used for: the checks Nuclei runs
+
+Trivy checks (bundle version 2)
+  Copyright (c) 2024 Aqua Security. Licensed under MIT.
+  https://github.com/aquasecurity/trivy-checks/blob/main/LICENSE
+  Used for: the misconfiguration rules Trivy runs
+
+ZAP passive scan rules (beta) add-on, version 50
+  The ZAP Development Team. Licensed under Apache-2.0.
+  https://github.com/zaproxy/zap-extensions/blob/pscanrulesBeta-v50/LICENSE
+  Used for: extra passive rules ZAP loads
+
+Grype vulnerability database
+  Built by Anchore, Inc. (tooling under Apache-2.0) from public sources
+  such as those below.
+  https://github.com/anchore/grype-db
+
+Go vulnerability database (vuln.go.dev)
+  By the Go team at Google. Database entries are licensed under
+  CC-BY-4.0 (checked 2026-10-30).
+  https://github.com/golang/vulndb#license
+  https://creativecommons.org/licenses/by/4.0/
+  Used for: the vulnerabilities govulncheck checks your Go code against
+
+GitHub Advisory Database
+  By GitHub, Inc. Licensed under CC-BY-4.0.
+  https://github.com/github/advisory-database
+  https://creativecommons.org/licenses/by/4.0/
+
+OSV.dev
+  Run by Google with data from many open-source ecosystems. Each record
+  keeps the licence of its source: for example GitHub, PyPI and the Go
+  vulnerability database use CC-BY-4.0, RustSec uses CC0-1.0, and Ubuntu
+  security notices use CC-BY-SA-4.0. Full list of sources and licences:
+  https://google.github.io/osv.dev/data/
+
+National Vulnerability Database (NVD), by NIST
+  This product uses the NVD API but is not endorsed or certified by the
+  NVD.
+  https://nvd.nist.gov/developers/terms-of-use
+
+EPSS (FIRST) and the CISA KEV catalog will be credited here once the
+planned risk score uses them.
+
+
+5. Tools we build and check with
+--------------------------------
+
+These do not ship with Berite. We use them to build and test it.
+
+Node.js and Vite
+  Copyright: The Node.js and Vite contributors
+  Licence:   MIT
+  URL:       https://nodejs.org/, https://vite.dev/
+  Used for:  building the app UI; only the built files ship
+
+jsonschema 6.0.3
+  Copyright: Santhosh Kumar Tekuri
+  Licence:   Apache-2.0
+             https://github.com/santhosh-tekuri/jsonschema/blob/v6.0.3/LICENSE
+  URL:       https://github.com/santhosh-tekuri/jsonschema
+  Used for:  checking our SARIF output against its schema in tests
+
+Playwright
+  Copyright: Microsoft Corporation
+  Licence:   Apache-2.0
+  URL:       https://playwright.dev/
+  Used for:  browser and API tests
+
+axe-core, @axe-core/playwright
+  Copyright: Deque Systems, Inc.
+  Licence:   MPL-2.0
+  URL:       https://github.com/dequelabs/axe-core
+  Used for:  accessibility checks on every page, in light and dark mode
+
+Nu Html Checker
+  Copyright: Mozilla Foundation and the validator.nu contributors
+  Licence:   MIT
+  URL:       https://validator.github.io/validator/
+  Used for:  checking the HTML, CSS and SVG of this site
+
+Penpot
+  Copyright: Kaleidos INC
+  Licence:   MPL-2.0
+  URL:       https://penpot.app/
+  Used for:  the design file of this site
+
+Hadolint
+  Copyright: The Hadolint contributors
+  Licence:   GPL-3.0-only
+  URL:       https://github.com/hadolint/hadolint
+  Used for:  checking our Dockerfiles
+
+Floci
+  Copyright: The Floci contributors (floci-io)
+  Licence:   MIT (checked 2026-10-30)
+             https://github.com/floci-io/floci/blob/main/LICENSE
+  URL:       https://github.com/floci-io/floci
+  Used for:  a local AWS emulator our cloud-scan tests run Prowler
+             against, so they never touch a real cloud account
+
+
+6. NOTICE files
+---------------
+
+Apache-2.0 asks us to pass on a project's NOTICE file. Of the Apache-2.0
+projects above, these have one; the text follows in full, except:
+aiofiles, propcache and yarl repeat the Apache-2.0 licence header after
+the lines below, and Botocore's NOTICE also quotes the requests and
+urllib3 licences, summarised below (full text in the image, in
+botocore-1.40.61.dist-info/NOTICE).
+
+Trivy
+Copyright 2019-2020 Aqua Security Software Ltd.
+
+This product includes software developed by Aqua Security
+(https://aquasec.com).
+
+Requests
+Copyright 2019 Kenneth Reitz
+
+boto3
+Copyright 2013-2017 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+Botocore
+Copyright 2012-2022 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+Botocore includes vendorized parts of the requests python library for
+backwards compatibility (Requests: Copyright 2013 Kenneth Reitz, Apache-2.0)
+and of the urllib3 library (Copyright 2008-2011 Andrey Petrov and
+contributors, modifications copyright 2012 Kenneth Reitz, MIT), and a
+bundle of CA root certificates under the Mozilla Public License 2.0.
+
+s3transfer
+Copyright 2016 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+aiofiles (Asyncio support for files)
+Copyright 2016 Tin Tvrtkovic
+
+propcache, yarl
+Copyright 2016-2021, Andrew Svetlov and aio-libs team
+
+
+7. Font notice
+--------------
+
+JetBrains Mono
+Copyright 2020 The JetBrains Mono Project Authors
+(https://github.com/JetBrains/JetBrainsMono)
+
+This Font Software is licensed under the SIL Open Font License,
+Version 1.1. The full licence text is served at:
+/jetbrains-mono-OFL.txt
+
+Berite logo and wordmark: custom-drawn for Berite, no third-party
+fonts. Social image headline (/og.png): Noto Sans (SIL Open Font
+License 1.1, https://openfontlicense.org).
+
+
+8. Source code for GPL and LGPL packages
+----------------------------------------
+
+Some packages in our images are under the GNU GPL or LGPL: Git,
+Tinyproxy, HAProxy, OpenJDK, BusyBox, bash, GNU readline and the others
+named in section 3. We ship them as their distributions built them,
+unmodified.
+Their complete source code for the exact versions is published here:
+
+  Alpine Linux packages (build recipes and source links, branch
+  3.24-stable): https://gitlab.alpinelinux.org/alpine/aports
+  Debian packages: https://sources.debian.org/
+  Git: https://github.com/git/git/tree/v2.54.0
+  Tinyproxy: https://github.com/tinyproxy/tinyproxy/tree/1.11.3
+  HAProxy: https://www.haproxy.org/download/3.4/src/haproxy-3.4.7.tar.gz
+  OpenJDK 17: https://github.com/openjdk/jdk17u/tree/jdk-17.0.21.0.3-ga
+
+
+9. Trademarks
+-------------
+
+Product names are trademarks of their owners; no endorsement implied.
+Berite names them only to say what it runs or uses.

@@ -1,0 +1,68 @@
+---
+revision_date: 2026-11-05
+---
+
+# These docs
+
+The docs are Markdown files in `docs/`, built with [Zensical](https://zensical.org). The settings and the page order are in `zensical.toml` at the root of the repository. The build goes to `web/landing/docs/`, which the Go server serves at `/docs/`.
+
+## Build and preview
+
+Install the pinned Zensical into a virtual environment outside the repository, with [uv](https://docs.astral.sh/uv/):
+
+```sh
+uv venv ~/.venvs/berite-docs --python 3.14
+VIRTUAL_ENV=~/.venvs/berite-docs uv pip install --require-hashes -r docs/requirements.txt
+```
+
+From the root of the repository, build the site, or preview it with live reload:
+
+```sh
+~/.venvs/berite-docs/bin/zensical build
+~/.venvs/berite-docs/bin/zensical serve
+```
+
+To see it as users will, with the server's security headers, run the api and open <http://127.0.0.1:8080/docs/>.
+
+## Rules for these pages
+
+- No third-party requests. The server's Content-Security-Policy is `default-src 'self'`, and the docs follow it: no web fonts, no CDN, no analytics, no inline scripts or styles. That is why Mermaid diagrams don't render and there is no repository link in the header yet.
+- Every command and response must be real. Run it before you write it down. If you can't, add a box titled "Not verified yet".
+- **Mark what doesn't exist yet** as **Planned** or **Coming soon**.
+- Short pages, plain words, second person.
+
+## Screenshots and diagrams
+
+Use pages show the app first, then the API. Each screenshot is in `docs/assets/screens/` four times: `<name>-dark.webp` and `<name>-light.webp` from the desktop app, `<name>-mobile-dark.webp` and `<name>-mobile-light.webp` from the app's phone layout. A page shows the one that matches the reader's theme, the phone capture on screens up to 600 pixels wide, and links it to the full-size desktop file. Plain Markdown images can't do that, so write the HTML on one line; the build fixes the relative paths as it does for Markdown:
+
+```markdown
+<a href="../assets/screens/scans-list-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scans-list-mobile-light.webp 1.5x"><img src="../assets/screens/scans-list-light.webp#only-light" alt="What the screenshot shows, in words"></picture></a>
+<a href="../assets/screens/scans-list-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scans-list-mobile-dark.webp 1.5x"><img src="../assets/screens/scans-list-dark.webp#only-dark" alt="What the screenshot shows, in words"></picture></a>
+```
+
+Take them from a demo install with public data only, never a real one: open-source demo apps such as OWASP Juice Shop and NodeGoat, a public image, an AWS emulator. No token, secret or home directory may show. Then, with the Playwright of the end-to-end tests:
+
+```sh
+cd tests/e2e && npm ci && npx playwright install chromium && cd ../..
+BERITE_URL=http://127.0.0.1:8091 BERITE_TOKEN_FILE=/path/to/token node docs/scripts/screenshots.mjs
+```
+
+The script finds the scans and findings it needs, says which one is missing, and writes WebP files of at most 150 KB: the desktop ones from a 1104-pixel-wide window (the narrowest that keeps the list and the details side by side), cropped to the part the page needs, and the phone ones from a 390-pixel-wide window at 1.5x. Name shots to retake only those, for example `node docs/scripts/screenshots.mjs network repos`. Look at every new image before you commit it.
+
+The diagrams on [Architecture](architecture.md) are hand-written SVG in `docs/assets/diagrams/`, with real text and a `<title>` and `<desc>`. Colours are attributes (`fill="#111a2e"`), not a `<style>` block: the CSP blocks inline styles when someone opens the SVG on its own. Edit only the `-dark.svg` file, then write the light one from it:
+
+```sh
+sh docs/scripts/diagrams.sh
+```
+
+## After a Zensical upgrade
+
+The theme's icons and three of its scripts are inline by default, which the CSP blocks. `docs/overrides/` moves the scripts to `docs/javascripts/`, and `docs/scripts/icons.py` writes the icons to files. After a version bump, run the script on the new theme CSS and check the search box under the CSP again:
+
+```sh
+python3 docs/scripts/icons.py ~/.venvs/berite-docs/lib/python3.14/site-packages/zensical_ui/templates/assets/stylesheets/modern/main.*.css
+```
+
+The theme (Zensical and zensical-ui, MIT), its icons (Octicons, MIT; Lucide, ISC; Material Design Icons, Apache-2.0) and the libraries in its JavaScript bundle are credited in `web/landing/lawyers.txt`. Update that entry when you bump Zensical or use an icon from another set.
+
+<!-- TODO: once the repository is public, set repo_url in zensical.toml and turn on "edit this page" links. -->

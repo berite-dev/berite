@@ -1,0 +1,409 @@
+package scan
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// D60: .beriteignore, gitignore-style path patterns at the root of the scanned tree. A sast, iac, dependency or license
+// finding (never a secret) whose file matches is ignored with reason ignore_file; the worker recomputes that on every
+// scan, so removing a pattern reopens its findings, while a hand-made ignore (false_positive, accepted_risk) is sticky.
+
+const (
+	ignoreName        = ".beriteignore"
+	maxIgnoreBytes    = 64 << 10
+	maxIgnorePatterns = 1000
+	maxIgnoreLine     = 400 // bytes; the note "<pattern> (line N)" must fit ignored_note's 500 characters
+)
+
+// ignoreRule is one pattern line.
+type ignoreRule struct {
+	line    int
+	text    string // the line as written (trailing spaces cut), for the note
+	neg     bool   // "!pattern": a match keeps the file in
+	dirOnly bool   // "pattern/": matches folders only
+	re      *regexp.Regexp
+}
+
+// hits reports whether r matches file (a slash path relative to the root) or one of its folders; a dirOnly rule only
+// its folders. So "rules/js/" ignores every file under it. One match per rule: re itself ends in "(/.*)?$" (D60-02).
+func (r *ignoreRule) hits(file string) bool {
+	return r.re.MatchString(file)
+}
+
+// matchIgnore returns the last rule that hits file, nil if none does or that one is a "!" rule. Unlike git, "!" can
+// take a file back out of an ignored folder.
+func matchIgnore(rules []ignoreRule, file string) *ignoreRule {
+	file = strings.TrimPrefix(strings.TrimPrefix(file, "./"), "/")
+	for i := len(rules) - 1; i >= 0; i-- {
+		if rules[i].hits(file) {
+			if rules[i].neg {
+				return nil
+			}
+			return &rules[i]
+		}
+	}
+	return nil
+}
+
+// compileIgnore turns one pattern into a rule (gitignore(5): "*", "?", "[…]", "**/", "/**", "/**/", a leading or
+// middle "/" anchors to the root, a trailing "/" means folders, "\" escapes). re nil = the pattern is the root itself.
+func compileIgnore(s string) (ignoreRule, error) {
+	r := ignoreRule{text: s}
+	p := s
+	if strings.HasPrefix(p, "!") {
+		r.neg, p = true, p[1:]
+	} else if strings.HasPrefix(p, `\!`) || strings.HasPrefix(p, `\#`) {
+		p = p[1:]
+	}
+	if strings.HasSuffix(p, "/") {
+		r.dirOnly, p = true, strings.TrimRight(p, "/")
+	}
+	anchored := strings.Contains(p, "/")
+	if p = strings.TrimPrefix(p, "/"); p == "" {
+		return r, nil
+	}
+	var b strings.Builder
+	b.WriteString("^")
+	if !anchored {
+		b.WriteString("(?:.*/)?")
+	}
+	for i := 0; i < len(p); {
+		switch {
+		case strings.HasPrefix(p[i:], "**/") && (i == 0 || p[i-1] == '/'):
+			b.WriteString("(?:.*/)?")
+			i += 3
+		case p[i:] == "/**":
+			b.WriteString("/.*")
+			i += 3
+		case p[i] == '*':
+			for i < len(p) && p[i] == '*' {
+				i++
+			}
+			b.WriteString("[^/]*")
+		case p[i] == '?':
+			b.WriteString("[^/]")
+			i++
+		case p[i] == '[':
+			j := i + 1
+			if j < len(p) && (p[j] == '!' || p[j] == '^') {
+				j++
+			}
+			if j < len(p) && p[j] == ']' {
+				j++
+			}
+			end := strings.IndexByte(p[j:], ']')
+			if end < 0 {
+				return r, errors.New("unclosed [")
+			}
+			body, neg := p[i+1:j+end], false
+			if body[0] == '!' || body[0] == '^' {
+				body, neg = body[1:], true
+			}
+			b.WriteString("[")
+			if neg {
+				b.WriteString("^/")
+			}
+			for _, c := range body {
+				if c == '-' {
+					b.WriteByte('-')
+				} else {
+					b.WriteString(regexp.QuoteMeta(string(c)))
+				}
+			}
+			b.WriteString("]")
+			i = j + end + 1
+		case p[i] == '\\':
+			if i+1 == len(p) {
+				return r, errors.New("trailing backslash")
+			}
+			c, n := utf8.DecodeRuneInString(p[i+1:])
+			b.WriteString(regexp.QuoteMeta(string(c)))
+			i += 1 + n
+		default:
+			c, n := utf8.DecodeRuneInString(p[i:])
+			b.WriteString(regexp.QuoteMeta(string(c)))
+			i += n
+		}
+	}
+	// The path itself or a path under it (a folder): one regex, not one per ancestor folder (D60-02).
+	if r.dirOnly {
+		b.WriteString("/.*$")
+	} else {
+		b.WriteString("(?:/.*)?$")
+	}
+	var err error
+	r.re, err = regexp.Compile(b.String())
+	return r, err
+}
+
+const (
+	ignoreBadReason   = "These .beriteignore lines could not be read, so they were not applied"
+	ignoreBroadReason = "These .beriteignore patterns match half or more of the scanned files, so they were not applied; name the folders or files to ignore instead"
+	ignoreAllReason   = "Together, these .beriteignore patterns match half or more of the scanned files, so none of them were applied; name the folders or files to ignore instead"
+)
+
+// parseIgnore reads a .beriteignore: a leading BOM is cut, blank and "#" lines are skipped; a line that is not valid
+// UTF-8, too long, past maxIgnorePatterns or not a valid pattern is a bad line. Over-broad (D60-03): a line that
+// matches the root itself, or ≥ 50 % of files (the scanned tree's files, see treeFiles; nil = not checked), and then
+// the whole file if its patterns together still match ≥ 50 %. None of these are applied; each kind is one coverage gap
+// (first 5 lines as examples). A file over maxIgnoreBytes or with a NUL byte (binary) is not applied at all.
+func parseIgnore(data string, files []string) (rules []ignoreRule, gaps []coverageGap) {
+	whole := func(why, what string) []coverageGap {
+		return []coverageGap{{File: ignoreName, Check: "ignore_file", Count: 1, Examples: []string{why},
+			Reason: "The .beriteignore file is " + what + ", so none of it was applied"}}
+	}
+	switch {
+	case len(data) > maxIgnoreBytes:
+		return nil, whole("over "+strconv.Itoa(maxIgnoreBytes>>10)+" KiB", "too large")
+	case strings.IndexByte(data, 0) >= 0:
+		return nil, whole("NUL bytes", "binary")
+	}
+	data = strings.TrimPrefix(data, "\ufeff") // Notepad, PowerShell 5 and "UTF-8 with signature" write one; git skips it
+	bad := coverageGap{File: ignoreName, Check: "ignore_file", Reason: ignoreBadReason}
+	broad := coverageGap{File: ignoreName, Check: "ignore_file", Reason: ignoreBroadReason}
+	all := coverageGap{File: ignoreName, Check: "ignore_file", Reason: ignoreAllReason}
+	add := func(g *coverageGap, ln int, what string) {
+		if g.Count++; len(g.Examples) < 5 {
+			g.Examples = append(g.Examples, fmt.Sprintf("line %d: %s", ln, what))
+		}
+	}
+	for i, line := range strings.Split(data, "\n") {
+		ln := i + 1
+		line = strings.TrimSuffix(line, "\r")
+		if t := strings.TrimRight(line, " "); strings.HasSuffix(t, `\`) && len(t) < len(line) {
+			line = t + " " // "\ " keeps one trailing space
+		} else {
+			line = t
+		}
+		switch {
+		case line == "" || line[0] == '#':
+			continue
+		case !utf8.ValidString(line):
+			add(&bad, ln, "not UTF-8")
+			continue
+		case len(line) > maxIgnoreLine:
+			add(&bad, ln, "over "+strconv.Itoa(maxIgnoreLine)+" bytes")
+			continue
+		case len(rules) == maxIgnorePatterns:
+			add(&bad, ln, "over "+strconv.Itoa(maxIgnorePatterns)+" patterns")
+			continue
+		}
+		r, err := compileIgnore(line)
+		switch {
+		case err != nil:
+			add(&bad, ln, line+" ("+err.Error()+")")
+		case r.re == nil: // "/", "!/": the root itself
+			add(&broad, ln, line)
+		default:
+			r.line = ln
+			rules = append(rules, r)
+		}
+	}
+	// Breadth by the tree, not by probe names (D60-03): first each line on its own, then what is left together.
+	if len(files) > 0 && len(rules) > 0 {
+		hits := make([]int, len(rules))
+		for _, f := range files {
+			for j := range rules {
+				if !rules[j].neg && rules[j].hits(f) {
+					hits[j]++
+				}
+			}
+		}
+		kept := rules[:0:0]
+		for j, r := range rules {
+			if 2*hits[j] >= len(files) {
+				add(&broad, r.line, fmt.Sprintf("%s (%d %% of files)", r.text, 100*hits[j]/len(files)))
+			} else {
+				kept = append(kept, r)
+			}
+		}
+		pos := slices.DeleteFunc(slices.Clone(kept), func(r ignoreRule) bool { return r.neg }) // "!" lines never lower the share (D60-11)
+		n := 0
+		for _, f := range files {
+			if matchIgnore(pos, f) != nil {
+				n++
+			}
+		}
+		if rules = kept; 2*n >= len(files) {
+			all.Examples = []string{fmt.Sprintf("together: %d of %d files", n, len(files))}
+			for _, r := range rules {
+				add(&all, r.line, r.text)
+			}
+			rules = nil
+		}
+	}
+	for _, g := range []coverageGap{bad, broad, all} {
+		if g.Count > 0 {
+			gaps = append(gaps, g)
+		}
+	}
+	return rules, gaps
+}
+
+// readIgnoreFile reads root's .beriteignore: nil if there is none; at most maxIgnoreBytes+1 bytes (parseIgnore refuses
+// more). O_NONBLOCK so a FIFO there cannot hang the scan; anything but a regular file is an error, a symlink too
+// (D60-05; os.Root follows in-root links and ignores O_NOFOLLOW, so the name's own Lstat must be the opened file).
+func readIgnoreFile(root *os.Root) (*string, error) {
+	f, err := root.OpenFile(ignoreName, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		if fi, lerr := root.Lstat(ignoreName); lerr == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			return nil, errors.New("a symlink, not a regular file") // a dangling one
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	if li, err := root.Lstat(ignoreName); err != nil || !os.SameFile(fi, li) {
+		return nil, errors.New("a symlink, not a regular file")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxIgnoreBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	s := string(b)
+	return &s, nil
+}
+
+// maxShareFiles caps the files the over-broad check matches against (rules × files regex runs, twice): past it, an
+// even sample of the walk order. maxSharePath leaves out deeper paths, which a PR author controls and which cost a
+// regex run per byte. shortcut: a sample, so the share is ±~3 % on huge trees; fine for a 50 % line.
+const (
+	maxShareFiles = 1000
+	maxSharePath  = 256
+)
+
+// treeFiles lists the regular files under root as slash paths, as the over-broad check sees the tree: .git and
+// node_modules skipped, like the other walks (a `node_modules/` line must not count as half the tree), and paths over
+// maxSharePath bytes. nil on an empty tree.
+func treeFiles(root *os.Root) (files []string) {
+	fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+		case d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules" || len(p) > maxSharePath):
+			return fs.SkipDir
+		case d.Type().IsRegular() && len(p) <= maxSharePath:
+			files = append(files, p)
+		}
+		return nil
+	})
+	if n := len(files); n > maxShareFiles {
+		sample := make([]string, maxShareFiles)
+		for i := range sample {
+			sample[i] = files[i*n/maxShareFiles]
+		}
+		files = sample
+	}
+	return files
+}
+
+// ignoreSrc is one .beriteignore to apply and the tree its over-broad share is measured on.
+type ignoreSrc struct {
+	data  *string  // nil: there is none
+	err   error    // it could not be read: a gap, nothing applied
+	files []string // its tree's files (treeFiles, or the branch's from cloneScript; D60-12)
+	label string   // the gaps' file: "" = .beriteignore
+}
+
+// applyIgnoreFile applies srcs (one; a PR/MR into another branch: the target's, then the default branch's, D60-09)
+// to the findings of scan scanID on asset, before keepOpen and finish. An open sast/iac/dependency/license finding
+// this scan reported whose file every src matches is ignored (ignore_file, note "<pattern> (line N)" from the first);
+// an ignore_file finding that no longer matches is open again (finish then fixes it if this scan could have seen it and
+// did not). An ignore_file finding this scan did not report keeps its ignore while its pattern is there. Hand-made
+// ignores and secrets are never touched. It stores scan.ignore_file {patterns (the first's), ignored, gaps (all)}
+// (NULL without any file) and returns the gaps for coverage_gaps.
+func (s *Service) applyIgnoreFile(ctx context.Context, scanID int64, asset string, srcs ...ignoreSrc) ([]coverageGap, error) {
+	sets := make([][]ignoreRule, len(srcs))
+	var gaps []coverageGap
+	has := false // any file at all (else scan.ignore_file stays NULL)
+	for i, src := range srcs {
+		var g []coverageGap
+		switch {
+		case src.err != nil:
+			g = []coverageGap{{File: ignoreName, Check: "ignore_file", Count: 1, Examples: []string{src.err.Error()},
+				Reason: "The .beriteignore file could not be read, so none of it was applied"}}
+		case src.data != nil:
+			sets[i], g = parseIgnore(*src.data, src.files)
+		}
+		for j := range g {
+			g[j].File = cmp.Or(src.label, ignoreName)
+		}
+		gaps, has = append(gaps, g...), has || src.data != nil || src.err != nil
+	}
+	match := func(file string) *ignoreRule { // every file must ignore it: the stricter of the target's and the default's
+		var first *ignoreRule
+		for i := range sets {
+			r := matchIgnore(sets[i], file)
+			if r == nil {
+				return nil
+			}
+			first = cmp.Or(first, r)
+		}
+		return first
+	}
+	rows, _ := s.Pool.Query(ctx, `SELECT id, coalesce(file, ''), last_seen_scan_id = $2, ignored_reason IS NOT NULL FROM finding
+		WHERE asset = $1 AND kind IN ('sast', 'iac', 'dependency', 'license')
+		AND (ignored_reason = 'ignore_file' OR status = 'open' AND last_seen_scan_id = $2)`, asset, scanID)
+	var ign, reopen []int64
+	var notes []string
+	var id int64
+	var file string
+	var seen, byFile bool
+	if _, err := pgx.ForEachRow(rows, []any{&id, &file, &seen, &byFile}, func() error {
+		if err := ctx.Err(); err != nil {
+			return err // the scan's deadline holds here too (D60-02)
+		}
+		switch r := match(file); {
+		case r != nil && seen:
+			ign, notes = append(ign, id), append(notes, r.text+" (line "+strconv.Itoa(r.line)+")")
+		case r == nil && byFile:
+			reopen = append(reopen, id)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return gaps, pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		// The status guards keep a hand-made ignore set meanwhile through PATCH /v1/findings.
+		tag, err := tx.Exec(ctx, `UPDATE finding f SET status = 'ignored', ignored_reason = 'ignore_file', ignored_note = v.note,
+			ignored_at = coalesce(f.ignored_at, now()) FROM unnest($1::bigint[], $2::text[]) v(id, note)
+			WHERE f.id = v.id AND (f.status = 'open' OR f.ignored_reason = 'ignore_file')`, ign, notes)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE finding SET status = 'open', ignored_reason = NULL, ignored_note = NULL, ignored_at = NULL
+			WHERE id = ANY($1) AND ignored_reason = 'ignore_file'`, reopen); err != nil {
+			return err
+		}
+		var summary []byte // NULL: no .beriteignore
+		if has {
+			n := 0
+			for _, g := range gaps {
+				n += g.Count
+			}
+			summary, _ = json.Marshal(map[string]int{"patterns": len(sets[0]), "ignored": int(tag.RowsAffected()), "gaps": n})
+		}
+		_, err = tx.Exec(ctx, `UPDATE scan SET ignore_file = $2 WHERE id = $1`, scanID, summary)
+		return err
+	})
+}

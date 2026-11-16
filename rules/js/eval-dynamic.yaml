@@ -1,0 +1,66 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.eval-dynamic
+    message: >-
+      eval, new Function or a string timer runs code built from a non-constant value. If any of it can come from a
+      user, they can run their own code here.
+    severity: MEDIUM
+    languages: [javascript, typescript]
+    paths: # test code (specs, Cypress, test/ dirs) does not run in production
+      exclude: ["*.spec.*", "*.test.*", "**/test/**", "**/tests/**", "**/__tests__/**", "**/cypress/**"]
+    metadata:
+      cwe: ["CWE-95"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Remove the dynamic evaluation: use JSON.parse for data, a lookup table of functions for behaviour, or pass a
+        function (not a string) to setTimeout/setInterval.
+    patterns:
+      - pattern-either:
+          # eval / Function: any code that is not a constant string
+          - patterns:
+              - pattern-either:
+                  - pattern: eval($C)
+                  - pattern: window.eval($C)
+                  - pattern: globalThis.eval($C)
+                  - pattern: new Function(..., $C)
+                  - pattern: Function(..., $C)
+              - pattern-not: eval("...")
+              - pattern-not: window.eval("...")
+              - pattern-not: globalThis.eval("...")
+              - pattern-not: new Function(..., "...")
+              - pattern-not: Function(..., "...")
+              - pattern-not: eval("..." + "...")
+          # timers: only a string built with a value (an identifier is almost always a function)
+          - patterns:
+              - pattern-either:
+                  - pattern: setTimeout($C, ...)
+                  - pattern: setInterval($C, ...)
+              - pattern-not: setTimeout((...) => $B, ...)
+              - pattern-not: setInterval((...) => $B, ...)
+              - pattern-not: 'setTimeout(function (...) { ... }, ...)'
+              - pattern-not: 'setInterval(function (...) { ... }, ...)'
+              - metavariable-pattern:
+                  metavariable: $C
+                  patterns:
+                    - pattern-either:
+                        - pattern: '"..." + $X'
+                        - pattern: $X + "..."
+                        - pattern: '`...${$X}...`'
+                    - pattern-not: '"..." + "..."'
+      - focus-metavariable: $C
+      # inside a request handler the taint rule berite.js.code-injection decides (it knows what came from the request);
+      # this rule covers the code around handlers: helpers, repositories, jobs
+      - pattern-not-inside: |
+          (req, res, ...) => { ... }
+      - pattern-not-inside: |
+          (request, response, ...) => { ... }
+      - pattern-not-inside: |
+          (req, reply, ...) => { ... }
+      - pattern-not-inside: |
+          function $H(req, res, ...) { ... }
+      - pattern-not-inside: |
+          (ctx, ...) => { ... }
+      - pattern-not-inside: |
+          ({...}: Request, res, ...) => { ... }

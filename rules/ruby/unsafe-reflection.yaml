@@ -1,0 +1,147 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.unsafe-reflection
+    message: >-
+      Request data picks the class, constant or method the code calls (constantize, const_get, send, public_send).
+      An attacker can call methods the action never meant to expose, or build any class with chosen arguments.
+    severity: HIGH
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-470"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Look the name up in a fixed allow-list instead: ALLOWED = { "pdf" => PdfReport, "csv" => CsvReport };
+        klass = ALLOWED.fetch(params[:type]). For methods, check the name against a list before public_send.
+    mode: taint
+    pattern-sources:
+      # --- shared Ruby request sources (D49): the same block in every Ruby taint rule ---
+      # Rails / Sinatra params (not a method's own parameter that happens to be called params)
+      - patterns:
+          - pattern-either:
+              - pattern: params
+              - pattern: cookies[...]
+          - pattern-not-inside: |
+              def $M(..., params, ...)
+                ...
+              end
+          - pattern-not-inside: |
+              def self.$M(..., params, ...)
+                ...
+              end
+      # the request object: Rails (request), Rack/Sinatra (request, req), Roda (request)
+      - patterns:
+          - pattern-either:
+              - pattern: $R.params
+              - pattern: $R.GET
+              - pattern: $R.POST
+              - pattern: $R.query_parameters
+              - pattern: $R.request_parameters
+              - pattern: $R.path_parameters
+              - pattern: $R.raw_post
+              - pattern: $R.body
+              - pattern: $R.headers
+              - pattern: $R.cookies
+              - pattern: $R.referer
+              - pattern: $R.referrer
+              - pattern: $R.url
+              - pattern: $R.original_url
+              - pattern: $R.fullpath
+              - pattern: $R.path
+              - pattern: $R.path_info
+              - pattern: $R.query_string
+              - pattern: $R.user_agent
+              # only env keys the client sets (headers, query, path); app keys like "app.user" are set by the app
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|rack_request)$
+      # Rack env: only the keys the client sets (headers, query, path); keys like "app.user" are set by the app
+      - patterns:
+          - pattern: $R.env[$K]
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|req|request|rack_request)$
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^["'](HTTP_|QUERY_STRING|PATH_INFO|REQUEST_URI|REQUEST_PATH|rack\.input)
+      # Roda: r is the request inside route / hash_branch blocks
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  route do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  route(...) do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  hash_branch(...) do |r|
+                    ...
+                  end
+          - pattern-either:
+              - pattern: r.params
+              - pattern: r.GET
+              - pattern: r.POST
+              - pattern: r.body
+              - pattern: r.cookies
+              - pattern: r.referrer
+              - pattern: r.url
+              - pattern: r.path
+              - pattern: r.query_string
+      # Roda typecast_params: the string and raw getters (int, pos_int, float, bool, date... are typed)
+      - patterns:
+          - pattern: typecast_params.$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(str|nonempty_str|str!|nonempty_str!|any|any!|array|array!|Hash|Hash!|file|file!)$
+      # Roda: a path segment captured with the String matcher, r.on "files", String do |name|
+      - patterns:
+          - pattern-inside: |
+              $R.$VERB(..., String, ...) do |..., $X, ...|
+                ...
+              end
+          - pattern: $X
+          # the routing tree's request (r), not OptionParser#on("--x", String) { |v| }
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|request)$
+      # --- end of the shared Ruby sources ---
+    pattern-sanitizers:
+      # an allow-list lookup returns one of the code's own values
+      - patterns:
+          - pattern-either:
+              - pattern: $H.fetch(...)
+              - pattern: $H[...]
+          - metavariable-regex:
+              metavariable: $H
+              regex: ^[A-Z][A-Z0-9_]*$
+      # checked against an allow-list (ALLOWED.include?(x)) or by a validate_*/check_* call that raises: the value
+      # is clean after the check. shortcut: the branch is not modelled (a check whose result is ignored counts too)
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $M.$CHECK($X)
+              - pattern: $CHECK($X)
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: ^(include\?|(check|validate|verify|ensure|assert)_\w+!?)$
+          - focus-metavariable: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $C.constantize
+              - pattern: $C.safe_constantize
+              - pattern: $M.const_get($C, ...)
+              - pattern: const_get($C, ...)
+              - pattern: $O.send($C, ...)
+              - pattern: $O.__send__($C, ...)
+              - pattern: $O.public_send($C, ...)
+              - pattern: send($C, ...)
+              - pattern: public_send($C, ...)
+              - pattern: $O.try($C, ...)
+              - pattern: $O.method($C)
+              - pattern: $O.instance_variable_get($C)
+              - pattern: $O.instance_variable_set($C, ...)
+          - focus-metavariable: $C

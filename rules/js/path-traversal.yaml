@@ -1,0 +1,278 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.path-traversal
+    message: >-
+      A file path built from request data is opened, written, sent or loaded. With ../ (or an absolute path) an
+      attacker reads or overwrites files outside the intended folder.
+    severity: HIGH
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-22"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Reduce the value to a bare file name (path.basename) or look it up in an allow-list; or resolve it against
+        the base folder and refuse it unless the result still starts with that folder. For res.sendFile, pass
+        { root: folder }.
+    mode: taint
+    # cookies and headers are not sources here: values looked up with them (a session's user id) made every
+    # upload path a finding on the benchmark, and a path is rarely sent that way
+    pattern-sources:
+      # --- shared framework sources (D46-04, BUG-50): the same block in every taint rule ---
+      # plain Node http: the request URL (also parsed: new URL(req.url, base), url.parse(req.url, true).query)
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.url
+              - pattern: $REQ.originalUrl
+              - pattern: $REQ.path
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|context|context\.request)$
+      # NestJS: a handler parameter bound with @Query() / @Body() / @Param() / @Headers() / @Cookies()
+      - patterns:
+          - pattern-inside: |
+              function $M(..., @$D(...) $P: $T, ...) { ... }
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $D
+              regex: ^(Query|Body|Param|Headers|Cookies)$
+      # Next.js route handler: the dynamic segments, GET(request, { params })
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $F($R, {..., $P, ...}: $T, ...) { ... }
+              - pattern-inside: |
+                  function $F($R, {..., $P, ...}, ...) { ... }
+              - pattern-inside: |
+                  ($R, {..., $P, ...}: $T, ...) => { ... }
+              - pattern-inside: |
+                  ($R, {..., $P, ...}, ...) => { ... }
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^_?(req|request)$
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^params$
+      # Next.js page: Page({ searchParams })
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $F({..., $P, ...}: $T, ...) { ... }
+              - pattern-inside: |
+                  function $F({..., $P, ...}, ...) { ... }
+              - pattern-inside: |
+                  ({..., $P, ...}: $T, ...) => { ... }
+              - pattern-inside: |
+                  ({..., $P, ...}, ...) => { ... }
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^searchParams$
+      # Next.js Server Action: formData.get('field')
+      - pattern-either:
+          - pattern: formData.get(...)
+          - pattern: formData.getAll(...)
+      # --- end of the shared block ---
+      # destructured handler parameters: ({ query, body }: Request, res) => ..., ({ params }, res) => ...
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          ({..., $P, ...}: $T, ...) => { ... }
+                      - pattern-inside: |
+                          function $F({..., $P, ...}: $T, ...) { ... }
+                  - metavariable-regex:
+                      metavariable: $T
+                      regex: ^(.*Request.*|Req)$
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          ({..., $P, ...}, $RES, ...) => { ... }
+                      - pattern-inside: |
+                          function $F({..., $P, ...}, $RES, ...) { ... }
+                  - metavariable-regex:
+                      metavariable: $RES
+                      regex: ^(res|response|resp|reply)$
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(query|body|params)$
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+              - pattern: $REQ.params
+              - pattern: $REQ.path
+              - pattern: $REQ.url
+              - pattern: $REQ.originalUrl
+              - pattern: $REQ.file.originalname
+              - pattern: $REQ.files
+              - pattern: $REQ.nextUrl
+              - pattern: $REQ.json()
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|context|context\.request)$
+      # a header read, req.get('Host') / ctx.request.header('X-Url'): only on a handler's request parameter, and only
+      # the result (exact), so an HTTP client called request (Playwright's request.get(path)) is not a source
+      - patterns:
+          - pattern-either:
+              - pattern-inside: function $F(..., $R, ...) { ... }
+              - pattern-inside: (..., $R, ...) => { ... }
+          - pattern-either:
+              - pattern: $R.get(...)
+              - pattern: $R.request.get(...)
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|ctx|context)$
+        exact: true
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: path.basename(...)
+          - pattern: basename(...)
+          - pattern: parseInt(...)
+          - pattern: Number(...)
+          - pattern: sanitizeFilename(...)
+          - pattern: sanitize(...)
+          # one of a fixed list, else a default: ['jpg', 'png'].includes(ext) ? ext : 'jpg'
+          - patterns:
+              - pattern-either:
+                  - pattern: '$A.includes($E) ? $E : $D'
+                  - pattern: '$A.has($E) ? $E : $D'
+              - metavariable-regex:
+                  metavariable: $A
+                  regex: (?i)^\[.*\]$|allow|valid|known|permit|white|safe|accepted
+      # guards with an early exit: if (x.includes('..')) return ...; then x is safe below.
+      # shortcut: <... ...> also matches a negated test (if (!x.includes('/')) return); rare, upgrade if seen.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (<... $X.includes($S) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... $X.includes($S) ...>) return ...;
+                  ...
+              - pattern-inside: |
+                  if (<... $X.includes($S) ...>) { ... throw $T; }
+                  ...
+          - metavariable-regex:
+              metavariable: $S
+              regex: ^.(/|\.\.|\\\\).$
+          - pattern: $X
+      # resolved/normalised, then checked against the root folder
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $R = path.$F(...);
+                  ...
+                  if (<... !$R.startsWith(...) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  $R = path.$F(...);
+                  ...
+                  if (<... !$R.startsWith(...) ...>) return ...;
+                  ...
+              - pattern-inside: |
+                  $R = path.$F(...);
+                  ...
+                  if (<... !$R.startsWith(...) ...>) { ... throw $T; }
+                  ...
+              - pattern-inside: |
+                  $R = path.$F(...);
+                  ...
+                  if ($R.startsWith(...)) { ... }
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(resolve|normalize|join)$
+          - pattern: $R
+      # allow-list checks: if (ALLOWED.includes(x)) { ... } / if (!allowed.has(x)) return
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (<... $A.includes($X) ...>) { ... }
+              - pattern-inside: |
+                  if (<... $A.has($X) ...>) { ... }
+              - pattern-inside: |
+                  if (<... !$A.includes($X) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$A.has($X) ...>) { ... return ...; }
+                  ...
+          - metavariable-regex:
+              metavariable: $A
+              regex: (?i)^\[.*\]$|allow|valid|known|permit|white|safe|accepted
+          - pattern: $X
+      # looked up first (a cache, a list of known keys, the DB) and a miss takes the other branch or returns.
+      # shortcut: trusts the function name (get/find/lookup/read/retrieve/load…); a "lookup" that echoes its
+      # input back would hide a real finding. Upgrade if one shows up on the benchmark.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $D = <... $L(..., $X, ...) ...>;
+                  ...
+                  if (<... $D ...>) { ... } else { ... }
+              - pattern-inside: |
+                  $D = <... $L(..., $X, ...) ...>;
+                  ...
+                  if (<... $D ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  try {
+                    ...
+                    $D = <... $L(..., $X, ...) ...>;
+                    ...
+                    if (<... $D ...>) { ... return ...; }
+                    ...
+                  } catch ($E) { ... }
+                  ...
+          - metavariable-regex:
+              metavariable: $L
+              regex: (?i)^(\w+\.)*(get|find|lookup|read|retrieve|load)\w*$
+          - metavariable-regex:
+              metavariable: $L
+              regex: ^(?!(fs|fsp|fse|path)\.)(?!(readFile|readFileSync|readdir|readdirSync)$)
+          - pattern: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              # fs.readFile(p), fsp.writeFile(p), fs.promises.readFile(p), fse.remove(p)
+              - patterns:
+                  - pattern: $FS.$OP($P, ...)
+                  - metavariable-regex:
+                      metavariable: $FS
+                      regex: ^(fs|fsp|fse|fsExtra|fs\.promises|promises|fsPromises|fs_promises)$
+                  - metavariable-regex:
+                      metavariable: $OP
+                      regex: ^(readFile|readFileSync|createReadStream|writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|unlink|unlinkSync|rm|rmSync|remove|removeSync|readdir|readdirSync|open|openSync|copyFile|copyFileSync|rename|renameSync|mkdir|mkdirSync|outputFile|readJson|readJSON|writeJson|exists|existsSync|stat|statSync|access|accessSync|symlink|symlinkSync)$
+                  - focus-metavariable: $P
+              # destructured fs functions: readFile(p) after import { readFile } from 'fs'
+              - patterns:
+                  - pattern: $OP($P, ...)
+                  - metavariable-regex:
+                      metavariable: $OP
+                      regex: ^(readFile|readFileSync|createReadStream|writeFile|writeFileSync|createWriteStream|unlink|unlinkSync|readdir|readdirSync)$
+                  - focus-metavariable: $P
+              # Express: res.sendFile / res.download / res.attachment without a root
+              - patterns:
+                  - pattern-either:
+                      - pattern: $RES.sendFile($P, ...)
+                      - pattern: $RES.download($P, ...)
+                      - pattern: $RES.sendfile($P, ...)
+                  - pattern-not: '$RES.sendFile($P, {..., root: $R, ...}, ...)'
+                  - pattern-not: '$RES.download($P, $N, {..., root: $R, ...}, ...)'
+                  - focus-metavariable: $P
+              # loading code from a request-chosen path
+              - patterns:
+                  - pattern-either:
+                      - pattern: require($P)
+                      - pattern: import($P)
+                  - focus-metavariable: $P
+          # a sink in the same function, inside if (!name.includes('/')) { ... }. Here and not a sanitizer: the
+          # guard must be visible at the sink; a guarded value handed to a helper that serves it is still reported.
+          # shortcut: the guarded name isn't tied to the sink argument, and the else branch counts as guarded too.
+          - pattern-not-inside: |
+              if (<... !$X.includes("/") ...>) { ... }
+          - pattern-not-inside: |
+              if (<... !$X.includes("..") ...>) { ... }

@@ -1,0 +1,338 @@
+// Package docker is a minimal Docker Engine API client over the unix socket (stdlib net/http, no SDK).
+// It only does what a scan needs: create, start, stream logs, wait, remove. It never pulls (D47-12): a scanner image
+// must already be on the host (compose builds them).
+package docker
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+)
+
+const api = "http://docker/v1.45" // API 1.45 = Docker Engine 26+ (volume Subpath, D61); host part is ignored for unix sockets
+
+// Client talks to one Docker Engine. id labels every sandbox it starts (io.berite.worker), so the DAST member check
+// exempts only this process's own sandboxes, not any container that carries io.berite.sandbox=1 (D44-02).
+type Client struct {
+	hc *http.Client
+	id string
+}
+
+func New(socket string) *Client {
+	return &Client{id: rand.Text(), hc: &http.Client{Transport: Transport(socket)}}
+}
+
+// Transport sends every request to the Docker Engine on the unix socket (the URL's host is ignored).
+func Transport(socket string) *http.Transport {
+	return &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		},
+		MaxIdleConns:    2,
+		IdleConnTimeout: 30 * time.Second, // don't keep sockets open between rare scans
+	}
+}
+
+// Mount is a bind (or tmpfs) mount (HostConfig.Mounts); unlike Binds it has no "src:dst:ro" parsing, so paths
+// may contain ':'. A tmpfs mount has no Source.
+type Mount struct {
+	Type         string
+	Source       string `json:",omitempty"`
+	Target       string
+	ReadOnly     bool
+	TmpfsOptions *Tmpfs `json:",omitempty"`
+}
+
+type Tmpfs struct{ Mode uint32 }
+
+// Tmp is a scratch /tmp (sticky, world-writable like the --tmpfs default; the API default is not writable for a
+// non-root user). It lives in the container's memory limit and is gone with the container.
+var Tmp = Mount{Type: "tmpfs", Target: "/tmp", TmpfsOptions: &Tmpfs{Mode: 0o1777}}
+
+// Spec is the sandbox for one scanner run (ADR-0003, self-hosted single node).
+type Spec struct {
+	Image  string
+	Cmd    []string
+	Env    []string
+	User   string // "uid:gid", never root
+	Mounts []Mount
+	// Network is the docker network a DAST scanner joins (D38); "" = no network at all (every static scanner).
+	Network string
+	Memory  int64 // the sandbox's memory cap in bytes; 0 = 1 GiB
+	Pids    int64 // the sandbox's process/thread cap; 0 = 256 (Prowler's thread pools need more, D47)
+}
+
+// Internal reports whether the named network is `internal` (no route off its bridge), the precondition for
+// giving a DAST sandbox a network (D38).
+func (c *Client) Internal(ctx context.Context, network string) (bool, error) {
+	var n struct{ Internal bool }
+	err := c.do(ctx, http.MethodGet, "/networks/"+url.PathEscape(network), nil, &n)
+	return n.Internal, err
+}
+
+// Labels are the labels of every sandbox this Client starts.
+func (c *Client) Labels() map[string]string {
+	return map[string]string{"io.berite.sandbox": "1", "io.berite.worker": c.id}
+}
+
+// Member is a running container on a network: the names it answers to there (container name, aliases, DNS names,
+// its IPv4 address) and whether it is a sandbox this Client started (io.berite.worker = its id, D44-02).
+type Member struct {
+	Names   []string
+	Sandbox bool
+}
+
+// Members lists the running containers on network (D38-05: the worker checks who a DAST scan could reach).
+func (c *Client) Members(ctx context.Context, network string) ([]Member, error) {
+	var n struct {
+		Name       string
+		Containers map[string]struct{}
+	}
+	if err := c.do(ctx, http.MethodGet, "/networks/"+url.PathEscape(network), nil, &n); err != nil {
+		return nil, err
+	}
+	var out []Member
+	for id := range n.Containers {
+		var ct struct {
+			Name            string
+			Config          struct{ Labels map[string]string }
+			NetworkSettings struct {
+				Networks map[string]struct {
+					Aliases, DNSNames []string
+					IPAddress         string
+				}
+			}
+		}
+		err := c.do(ctx, http.MethodGet, "/containers/"+url.PathEscape(id)+"/json", nil, &ct)
+		if e, ok := err.(*apiError); ok && e.status == http.StatusNotFound {
+			continue // gone since the network listed it
+		} else if err != nil {
+			return nil, err
+		}
+		ep := ct.NetworkSettings.Networks[n.Name]
+		out = append(out, Member{Names: slices.Concat([]string{strings.TrimPrefix(ct.Name, "/"), ep.IPAddress}, ep.Aliases, ep.DNSNames),
+			Sandbox: ct.Config.Labels["io.berite.sandbox"] == "1" && ct.Config.Labels["io.berite.worker"] == c.id})
+	}
+	return out, nil
+}
+
+// Run starts the container, streams its stdout into stdout() and returns the exit code.
+// The container is always removed, also on timeout or error.
+func (c *Client) Run(ctx context.Context, s Spec, stdout func(io.Reader) error) (exit int, stderr string, err error) {
+	id, err := c.create(ctx, s)
+	if err != nil {
+		return 0, "", err
+	}
+	defer func() {
+		rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if rerr := c.do(rctx, http.MethodDelete, "/containers/"+id+"?force=1", nil, nil); rerr != nil && err == nil {
+			err = rerr
+		}
+	}()
+	if err := c.do(ctx, http.MethodPost, "/containers/"+id+"/start", nil, nil); err != nil {
+		return 0, "", err
+	}
+	// follow=1 streams until the container exits, so we parse while it runs.
+	resp, err := c.req(ctx, http.MethodGet, "/containers/"+id+"/logs?follow=1&stdout=1&stderr=1", nil)
+	if err != nil {
+		return 0, "", err
+	}
+	dm := &demux{r: resp.Body}
+	perr := stdout(dm)
+	if perr == nil {
+		_, perr = io.Copy(io.Discard, dm) // drain trailing output so stderr is complete
+	}
+	resp.Body.Close()
+	var w struct{ StatusCode int }
+	if perr != nil {
+		// Output ended early, so the container has stopped: its exit code may explain the bad output (BUG-08).
+		if errors.Is(perr, io.EOF) || errors.Is(perr, io.ErrUnexpectedEOF) {
+			c.do(ctx, http.MethodPost, "/containers/"+id+"/wait", nil, &w)
+		}
+		return w.StatusCode, dm.stderr.String(), c.oom(ctx, id, w.StatusCode, perr) // deferred force-remove kills it
+	}
+	if err := c.do(ctx, http.MethodPost, "/containers/"+id+"/wait", nil, &w); err != nil {
+		return 0, dm.stderr.String(), err
+	}
+	return w.StatusCode, dm.stderr.String(), c.oom(ctx, id, w.StatusCode, nil)
+}
+
+// ErrOOMKilled: the kernel killed the container at its memory limit.
+var ErrOOMKilled = errors.New("killed at the container's memory limit")
+
+// oom returns ErrOOMKilled if the stopped container failed because the kernel killed it (or a child, e.g. Opengrep's
+// core: exit 2, D46-03) at its memory limit, else err.
+func (c *Client) oom(ctx context.Context, id string, exit int, err error) error {
+	var st struct{ State struct{ OOMKilled bool } }
+	if exit != 0 && c.do(ctx, http.MethodGet, "/containers/"+id+"/json", nil, &st) == nil && st.State.OOMKilled {
+		return ErrOOMKilled
+	}
+	return err
+}
+
+// ErrNoImage: no image by that name or ID in the host's Docker (D48: image scans never pull).
+var ErrNoImage = errors.New("no such image")
+
+// ImageID inspects a local image (GET /images/{ref}/json, read-only) and returns its ID (sha256:…). ref must be
+// validated by the caller: it goes into the URL path as is (Docker routes /images/{name:.*}/json).
+func (c *Client) ImageID(ctx context.Context, ref string) (string, error) {
+	var img struct{ Id string }
+	err := c.do(ctx, http.MethodGet, "/images/"+ref+"/json", nil, &img)
+	if e, ok := err.(*apiError); ok && e.status == http.StatusNotFound {
+		return "", ErrNoImage
+	}
+	return img.Id, err
+}
+
+// ExportImage streams `docker save` of one image (GET /images/{id}/get, read-only) into w, at most max bytes.
+func (c *Client) ExportImage(ctx context.Context, id string, w io.Writer, max int64) error {
+	resp, err := c.req(ctx, http.MethodGet, "/images/"+id+"/get", nil)
+	if e, ok := err.(*apiError); ok && e.status == http.StatusNotFound {
+		return ErrNoImage
+	}
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if n, err := io.Copy(w, io.LimitReader(resp.Body, max+1)); err != nil {
+		return err
+	} else if n > max {
+		return fmt.Errorf("image export over %d bytes", max)
+	}
+	return nil
+}
+
+func (c *Client) create(ctx context.Context, s Spec) (string, error) {
+	network := cmp.Or(s.Network, "none")
+	body := map[string]any{
+		"Image":           s.Image,
+		"Cmd":             s.Cmd,
+		"Env":             s.Env,
+		"User":            s.User,
+		"NetworkDisabled": network == "none",
+		"HostConfig": map[string]any{
+			"NetworkMode":    network,
+			"ReadonlyRootfs": true,
+			"CapDrop":        []string{"ALL"},
+			"SecurityOpt":    []string{"no-new-privileges"},
+			"Mounts":         s.Mounts,
+			"Memory":         cmp.Or(s.Memory, 1<<30),
+			"NanoCpus":       2_000_000_000,
+			"PidsLimit":      cmp.Or(s.Pids, 256),
+			"LogConfig":      map[string]any{"Type": "json-file"}, // logs API needs a readable driver
+		},
+		"Labels": c.Labels(),
+	}
+	var out struct{ Id string }
+	err := c.do(ctx, http.MethodPost, "/containers/create", body, &out)
+	// Never pull a missing image (D47-12): a registry call is an unlisted outbound destination (D50). A 404 can also
+	// be a missing network, so the image is inspected before blaming it.
+	if e, ok := err.(*apiError); ok && e.status == http.StatusNotFound {
+		if _, ierr := c.ImageID(ctx, s.Image); errors.Is(ierr, ErrNoImage) {
+			return "", fmt.Errorf("scanner image %s not built; run docker compose build", s.Image)
+		}
+	}
+	return out.Id, err
+}
+
+type apiError struct {
+	status int
+	msg    string
+}
+
+func (e *apiError) Error() string { return fmt.Sprintf("docker api %d: %s", e.status, e.msg) }
+
+// req sends a request and returns the response if the status is 2xx.
+func (c *Client) req(ctx context.Context, method, path string, body any) (*http.Response, error) {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		rd = bytes.NewReader(b)
+	}
+	r, err := http.NewRequestWithContext(ctx, method, api+path, rd)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.hc.Do(r)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		defer resp.Body.Close()
+		var m struct{ Message string }
+		json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&m)
+		return nil, &apiError{resp.StatusCode, m.Message}
+	}
+	return resp, nil
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	resp, err := c.req(ctx, method, path, body)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	_, err = io.Copy(io.Discard, resp.Body)
+	return err
+}
+
+// demux reads Docker's multiplexed log stream (8-byte frame headers, no TTY) and yields only stdout.
+// The last 2 KiB of stderr are kept: where a tool's error or final summary is.
+type demux struct {
+	r      io.Reader
+	left   int // stdout bytes remaining in the current frame
+	stderr bytes.Buffer
+	hdr    [8]byte
+}
+
+func (d *demux) Read(p []byte) (int, error) {
+	for d.left == 0 {
+		if _, err := io.ReadFull(d.r, d.hdr[:]); err != nil {
+			if err == io.ErrUnexpectedEOF {
+				err = io.EOF
+			}
+			return 0, err
+		}
+		n := int(binary.BigEndian.Uint32(d.hdr[4:]))
+		if d.hdr[0] == 1 {
+			d.left = n
+			continue
+		}
+		for n > 0 { // in 2 KiB steps, so a huge frame never sits in memory
+			k := min(n, 2048)
+			if _, err := io.CopyN(&d.stderr, d.r, int64(k)); err != nil {
+				return 0, err
+			}
+			d.stderr.Next(max(0, d.stderr.Len()-2048))
+			n -= k
+		}
+	}
+	n, err := d.r.Read(p[:min(len(p), d.left)])
+	d.left -= n
+	if err == io.EOF && d.left > 0 {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
+}

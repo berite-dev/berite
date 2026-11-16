@@ -1,0 +1,261 @@
+<script setup>
+import { ref, computed, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { api, all, download, isLive, stateWord, usePoll } from '../api.js'
+import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText } from '../format.js'
+
+const route = useRoute()
+const scan = ref(null) // null = loading
+const error = ref('')
+const saving = ref('')
+const saveError = ref('')
+const scans = ref([]) // every scan, so a repo with a twin on the other provider is named apart (BUG-37)
+
+async function fetchScan() {
+  const s = await (await api(`/v1/scans/${route.params.id}`)).json()
+  if (String(s.id) === route.params.id) scan.value = s // a late answer for the previous scan is dropped
+}
+async function load() {
+  error.value = ''
+  scan.value = null
+  all('/v1/scans', 'scans').then((s) => { scans.value = s }, () => {}) // without them the name lacks the provider only
+  try { await fetchScan(); kick() } catch (e) {
+    if (e.status === 404) error.value = `There is no scan ${route.params.id}.`
+    else if (e.status !== 401) error.value = `Couldn't load scan ${route.params.id}: ${e.message}.`
+  }
+}
+const kick = usePoll(fetchScan, () => scan.value && isLive(scan.value))
+
+// what the scan found: the findings whose latest sighting is this scan, most severe first
+const found = ref(null) // null = loading
+const foundError = ref('')
+async function loadFound(id) {
+  found.value = null
+  foundError.value = ''
+  if (!id) return
+  try {
+    const rows = (await all('/v1/findings', 'findings')).filter((f) => f.last_seen_scan_id === id)
+    if (scan.value?.id === id) found.value = rows.sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || b.id - a.id)
+  } catch (e) { if (e.status !== 401) foundError.value = `Couldn't load the findings: ${e.message}.` }
+}
+watch(() => scan.value?.status === 'done' && scan.value.id, loadFound)
+watch(() => route.params.id, (id) => { if (id) load() }, { immediate: true })
+
+const done = computed(() => scan.value?.status === 'done')
+const exports = [
+  { key: 'sbom', label: 'Download SBOM', what: 'CycloneDX JSON: every component the scan found.', ext: 'cdx.json' },
+  // D48: converted from the CycloneDX SBOM when the scan finishes; older scans have none (404)
+  { key: 'spdx', label: 'Download SPDX', what: 'SPDX 2.3 JSON: the same components, for tools that read SPDX.', ext: 'spdx.json', gone: 'This scan is from before SPDX exports, so it has the CycloneDX SBOM only. Scan again to get an SPDX file.' },
+  { key: 'sarif', label: 'Download SARIF', what: 'SARIF 2.1.0: this scan’s findings, one result per finding with the scanners that found it.', ext: 'sarif' },
+]
+// a DAST scan, a SARIF import (D41) and a cloud scan (D47) have no SBOM (the API answers 404); SARIF is their only export
+const shownExports = computed(() => exports.filter((x) => !((scan.value?.target || scan.value?.cloud || scan.value?.type === 'import') && x.key !== 'sarif')))
+async function save(x) {
+  saving.value = x.key
+  saveError.value = ''
+  try { await download(`/v1/scans/${scan.value.id}/${x.key}`, `${fileStem(scan.value)}.${x.ext}`) } catch (e) {
+    if (e.status === 404 && x.gone) saveError.value = x.gone
+    else if (e.status !== 401) saveError.value = `Couldn't download the ${x.key.toUpperCase()}: ${e.message}.`
+  } finally { saving.value = '' }
+}
+
+const statusLine = computed(() => {
+  const s = scan.value
+  if (!s) return ''
+  if (s.status === 'done') return `Finished ${when(s.finished_at)} after ${duration(s.started_at, s.finished_at)}.`
+  if (s.status === 'failed') return `Failed ${when(s.finished_at)}.`
+  if (s.status === 'running') return isLive(s) ? `Running since ${when(s.started_at)}.` : `Marked running since ${when(s.started_at)}, with no update since.`
+  return isLive(s) ? `Queued at ${when(s.created_at)}; it starts when the worker is free.` : `Queued at ${when(s.created_at)}, with no update since.`
+})
+const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
+// coverage gaps grouped by what was not checked (D36 `check`; older scans have none, and theirs were all vulnerability gaps)
+const GAP_GROUPS = [
+  { check: 'vulnerabilities', id: 'gaps-h', title: 'Vulnerabilities not checked', one: 'dependency', many: 'dependencies' },
+  { check: 'licenses', id: 'gaps-lic-h', title: 'Licenses not checked', one: 'package', many: 'packages' },
+  // D41: a Python file or Go package dir Bandit/gosec could not fully check; count = the tool's errors
+  { check: 'code', id: 'gaps-code-h', title: 'Code not checked', one: 'error', many: 'errors', head: ['place', 'places'] },
+  // D48: a Go module govulncheck could not load offline; its findings stay listed with reachability unknown
+  { check: 'reachability', id: 'gaps-reach-h', title: 'Reachability not checked', one: 'module', many: 'modules' },
+  // D47: a cloud service Prowler could not (fully) read, per service and reason; count = its failed calls
+  { check: 'cloud', id: 'gaps-cloud-h', title: 'Cloud checks not run', one: 'failed call', many: 'failed calls', head: ['service', 'services'] },
+  // D60: bad or over-broad lines, or a file too large/unreadable (count 1), so "problem" rather than "line"
+  { check: 'ignore_file', id: 'gaps-ignore-h', title: '.beriteignore not fully applied', one: 'problem', many: 'problems' },
+]
+const gapGroups = computed(() => GAP_GROUPS.map((grp) => {
+  const gaps = (scan.value?.coverage_gaps ?? []).filter((g) => (g.check ?? 'vulnerabilities') === grp.check).sort((a, b) => b.count - a.count)
+  const total = grp.check === 'cloud' ? new Set(gaps.map((g) => g.service)).size : grp.head ? gaps.length : gaps.reduce((n, g) => n + g.count, 0)
+  return { ...grp, gaps, total }
+}).filter((grp) => grp.gaps.length))
+// cloud gaps under their reason, the reason with the fewest services first (access denied before "not emulated")
+const byReason = (gaps) => {
+  const m = new Map()
+  for (const g of gaps) m.set(g.reason, [...(m.get(g.reason) ?? []), g])
+  return [...m].sort((a, b) => a[1].length - b[1].length)
+}
+const cap = (s) => s[0].toUpperCase() + s.slice(1)
+// licenses/code gaps list ≤ 5 distinct names/messages while count counts versions/errors, so their "more" is only
+// said when the 5 are full, without a number (backend t_5472bc57: ci.yml read "…, and 1 more" after every name)
+const more = (g, grp) => (g.count <= g.examples.length ? '' : grp.check === 'vulnerabilities' ? `, and ${g.count - g.examples.length} more` : g.examples.length >= 5 ? ', and more' : '')
+// the Findings repository filter = the label of this scan's findings' asset (a directory, a DAST target, owner/repo,
+// or a PR/branch's owner/repo #12 / owner/repo@ref, D39-06), so "View all" lists exactly these rows
+// shortcut: a cloud scan of several accounts links to its first finding's account only; fine while a scan sees one
+const repo = computed(() => found.value?.[0] && assetOf(found.value[0], scans.value))
+// a PR scan's number, as its provider calls it (GitLab: merge request !n)
+const prText = (s) => (new URL(s.repo).host === 'github.com' ? ['Pull request', `#${s.pr}`] : ['Merge request', `!${s.pr}`])
+// "main at 3f9c2a7e5b1d"; a sha ref is its own commit; before the clone there is no commit yet
+const commitText = (s) => {
+  const ref = s.ref === 'HEAD' ? 'default branch' : s.ref
+  if (!s.commit) return `${shortRef(ref)}, not cloned`
+  return s.commit === s.ref ? s.commit.slice(0, 12) : `${ref} at ${s.commit.slice(0, 12)}`
+}
+// "380 low code findings not reported (bandit 370, gosec 10) · set BERITE_SAST_MIN_SEVERITY=low to include them." (D42)
+const SAST_SEVS = ['info', 'low', 'medium', 'high']
+function notReported(n) {
+  const below = SAST_SEVS.slice(1, Math.max(1, SAST_SEVS.indexOf(n.min_severity))).join(' or ') // info is left out of the words
+  const tools = Object.entries(n.by_tool ?? {}).filter(([, c]) => c).map(([t, c]) => `${t} ${c.toLocaleString('en')}`).join(', ')
+  return `${plural(n.count, `${below} code finding`.trim())} not reported${tools ? ` (${tools})` : ''}${below ? ' · set BERITE_SAST_MIN_SEVERITY=low to include them' : ''}.`
+}
+</script>
+
+<template>
+  <div>
+    <p class="crumb"><RouterLink to="/scans">Scans</RouterLink></p>
+    <div class="title-row">
+      <div>
+        <h1>Scan {{ route.params.id }}<template v-if="scan"> of {{ scanLabel(scan, scans) }}</template></h1>
+        <p class="sub">
+          <template v-if="scan"><span class="state" :class="`st-${scan.status}`">{{ stateWord(scan) }}</span> · <template v-if="importText(scan)">{{ importText(scan) }} · </template><span aria-live="polite">{{ statusLine }}</span></template>
+          <span v-else-if="!error" class="skel" />
+        </p>
+      </div>
+    </div>
+
+    <p v-if="error" class="banner" role="alert">{{ error }} <button class="link" type="button" @click="load">Retry</button></p>
+
+    <template v-else>
+      <div v-if="scan?.status === 'failed'" class="failure panel" role="alert">
+        <strong>{{ errorText(scan.error) }}</strong>
+      </div>
+
+      <dl class="kpis panel" aria-label="Counts">
+        <div><dt>Open findings</dt><dd class="mono" :class="{ none: scan?.findings == null }"><span v-if="!scan" class="skel short" /><template v-else>{{ dash(scan.findings) }}</template></dd><dd v-if="scan && byKind(scan)" class="kpi-sub">{{ byKind(scan) }}</dd></div>
+        <div><dt>New in this scan</dt><dd class="mono" :class="{ none: scan?.new_findings == null }"><template v-if="scan">{{ dash(scan.new_findings) }}</template></dd><dd v-if="scan?.reopened_findings" class="kpi-sub">{{ scan.reopened_findings.toLocaleString('en') }} reopened</dd></div>
+        <div><dt>Fixed by this scan</dt><dd class="mono" :class="{ none: scan?.fixed_findings == null }"><template v-if="scan">{{ dash(scan.fixed_findings) }}</template></dd></div>
+        <div><dt>Scanner reports</dt><dd class="mono" :class="{ none: scan?.raw_findings == null }"><template v-if="scan">{{ dash(scan.raw_findings) }}</template></dd></div>
+        <div>
+          <dt>Dup ratio</dt>
+          <dd class="mono" :class="{ none: scan?.dup_ratio == null }"><template v-if="scan">{{ scan.dup_ratio == null ? '—' : scan.dup_ratio.toFixed(2) }}</template></dd>
+          <!-- BUG-47: `findings` counts open ones only, so "N reports into M findings" was wrong once a reported finding is ignored -->
+          <dd v-if="scan?.dup_ratio != null" class="kpi-sub">{{ plural(scan.raw_findings, 'report') }}, {{ plural(scan.findings, 'open finding') }}</dd>
+        </div>
+      </dl>
+
+      <section v-for="grp in gapGroups" :key="grp.check" class="panel pad gaps" :aria-labelledby="grp.id">
+        <h2 :id="grp.id">{{ grp.title }}: {{ plural(grp.total, ...(grp.head ?? [grp.one, grp.many])) }}</h2>
+        <p v-if="grp.check === 'vulnerabilities' && gapHint(grp.gaps)">{{ gapHint(grp.gaps) }}</p>
+        <!-- D47: per reason, then per service; a service whose checks reported nothing keeps its findings open -->
+        <template v-if="grp.check === 'cloud'">
+          <p>These services could not be (fully) read, so their checks may have missed problems. Their open findings stay open until a scan reads them.</p>
+          <div v-for="[reason, gs] in byReason(grp.gaps)" :key="reason" class="gap-reason">
+            <h3>{{ cap(reason) }}.</h3>
+            <p class="mono">{{ gs.map((g) => g.service).join(', ') }}</p>
+            <!-- the failed calls per service; open when there are few, so 30+ "not emulated" services don't bury the page -->
+            <details :open="gs.length <= 3">
+              <summary>Failed calls per service</summary>
+              <ul>
+                <li v-for="g in gs" :key="g.service">
+                  <span><span class="mono">{{ g.service }}</span> <span class="muted">· {{ plural(g.count, grp.one, grp.many) }}</span></span>
+                  <span class="muted">{{ g.examples.join(', ') }}{{ more(g, grp) }}</span>
+                </li>
+              </ul>
+            </details>
+          </div>
+        </template>
+        <ul v-else>
+          <li v-for="g in grp.gaps" :key="g.file + g.reason">
+            <span><span class="mono">{{ g.file }}</span> <span class="muted">· {{ plural(g.count, `${g.ecosystem ?? ''} ${grp.one}`.trim(), `${g.ecosystem ?? ''} ${grp.many}`.trim()) }}</span></span>
+            <span>{{ g.reason[0].toUpperCase() + g.reason.slice(1) }}.</span>
+            <span class="muted">{{ g.examples.join(', ') }}{{ more(g, grp) }}</span>
+          </li>
+        </ul>
+      </section>
+
+      <!-- D60: null = no .beriteignore; a PR scan whose default branch has none gets {patterns: 0} -->
+      <p v-if="scan?.ignore_file && (scan.ignore_file.patterns || scan.ignore_file.gaps)" class="panel unreported">{{ plural(scan.ignore_file.ignored, 'finding') }} ignored by .beriteignore ({{ plural(scan.ignore_file.patterns, 'pattern') }}).</p>
+      <!-- D42: Bandit/gosec results under BERITE_SAST_MIN_SEVERITY are not stored; say how many, never hide it -->
+      <p v-if="scan?.sast_not_reported?.count" class="panel unreported">{{ notReported(scan.sast_not_reported) }}</p>
+
+      <div class="pair">
+        <section class="panel pad" aria-labelledby="exports-h">
+          <h2 id="exports-h">Exports</h2>
+          <ul class="exports">
+            <li v-for="x in shownExports" :key="x.key">
+              <button class="btn" :class="{ primary: x === shownExports[0] }" type="button" :disabled="!done || !!saving"
+                :aria-describedby="`${x.key}-what`" @click="save(x)">{{ saving === x.key ? 'Downloading…' : x.label }}</button>
+              <span :id="`${x.key}-what`" class="muted">{{ x.what }}</span>
+            </li>
+          </ul>
+          <p v-if="scan && !done" class="muted note">{{ scan.status === 'failed' ? 'A failed scan has nothing to export.' : 'The exports are ready when the scan is done.' }}</p>
+          <p v-else-if="scan?.target" class="muted note">No SBOM: a web app scan tests the running app, not the components it is built from.</p>
+          <p v-else-if="scan?.cloud" class="muted note">No SBOM: a cloud scan checks the account’s settings, not the components of any software.</p>
+          <p v-else-if="scan?.type === 'import'" class="muted note">No SBOM: an import brings in another tool’s findings, not the components of the code.</p>
+          <p v-else-if="scan?.image" class="muted note">An image scan checks its packages for known vulnerabilities; secrets, IaC, licenses and code are not checked in images yet.</p>
+          <p v-else-if="scan?.repo" class="muted note">Berite deleted the clone when the scan finished; the findings and these exports stay.</p>
+          <p class="field-error" role="alert">{{ saveError }}</p>
+        </section>
+
+        <section class="panel pad" aria-labelledby="details-h">
+          <h2 id="details-h">Details</h2>
+          <dl class="facts">
+            <template v-if="scan?.repo">
+              <dt>Repository</dt><dd><a class="mono" :href="scan.repo" rel="noopener noreferrer">{{ scan.repo }}</a></dd>
+              <dt>Commit</dt><dd class="mono" :title="scan.commit ?? ''">{{ commitText(scan) }}</dd>
+              <template v-if="scan.pr"><dt>{{ prText(scan)[0] }}</dt><dd class="mono">{{ prText(scan)[1] }}</dd></template>
+            </template>
+            <template v-if="scan?.cloud">
+              <dt>Provider</dt><dd>{{ cloudName(scan.cloud) }}</dd>
+              <dt>{{ CLOUDS[scan.cloud]?.[1] ?? 'Account' }}</dt><dd class="mono" :class="{ muted: !scan.cloud_accounts?.length }">{{ scan.cloud_accounts?.join(', ') || (scan.finished_at ? '—' : 'not known yet') }}</dd>
+              <!-- D47: Prowler's own tally; MANUAL checks need a person to decide, so they never become findings -->
+              <template v-if="scan.cloud_results"><dt>Check results</dt><dd>{{ scan.cloud_results.fail.toLocaleString('en') }} failed, {{ scan.cloud_results.pass.toLocaleString('en') }} passed, {{ scan.cloud_results.manual.toLocaleString('en') }} to check by hand<template v-if="scan.cloud_results.muted">, {{ scan.cloud_results.muted.toLocaleString('en') }} muted</template></dd></template>
+            </template>
+            <dt>{{ scan?.type === 'import' ? 'Imported from' : 'Scanners' }}</dt><dd class="mono">{{ scan?.scanner.split(',').join(', ') ?? '' }}</dd>
+            <template v-if="scan?.image">
+              <dt>Image</dt><dd class="mono">{{ scan.image }}</dd>
+              <dt>Image ID</dt><dd class="mono" :title="scan.image_digest ?? ''" :class="{ muted: !scan.image_digest }">{{ scan.image_digest ? shortDigest(scan.image_digest) : scan.finished_at ? '—' : 'not exported yet' }}</dd>
+            </template>
+            <dt>Queued</dt><dd class="mono">{{ scan ? when(scan.created_at) : '' }}</dd>
+            <dt>Started</dt><dd class="mono">{{ scan ? when(scan.started_at) || '—' : '' }}</dd>
+            <dt>Finished</dt><dd class="mono">{{ scan ? when(scan.finished_at) || '—' : '' }}</dd>
+            <!-- D48: set only while BERITE_RESCAN_INTERVAL is on and this is the asset's latest scan -->
+            <template v-if="scan?.next_rescan_at"><dt>Next rescan</dt><dd class="mono">{{ when(scan.next_rescan_at) }}</dd></template>
+          </dl>
+        </section>
+      </div>
+
+      <section v-if="done" class="panel found" aria-labelledby="found-h">
+        <div class="panel-head">
+          <h2 id="found-h">Findings last seen in this scan{{ found ? " " : "" }}<span v-if="found" class="muted mono count">{{ found.length > 8 ? `8 of ${found.length.toLocaleString("en")}` : found.length.toLocaleString("en") }}</span></h2>
+          <RouterLink v-if="repo && found?.length" :to="{ path: '/findings', query: { repo, status: 'all' } }">View all in Findings</RouterLink>
+        </div>
+        <p v-if="foundError" class="pad-x field-error" role="alert">{{ foundError }} <button class="link" type="button" @click="loadFound(scan.id)">Retry</button></p>
+        <p v-else-if="found && !found.length" class="pad-x muted">None. A later scan of this {{ scan.target ? 'URL' : scan.repo ? 'repository' : scan.image ? 'image' : scan.cloud ? 'account' : 'directory' }} has seen them since, or this scan found nothing.</p>
+        <table v-else>
+          <caption class="sr-only">Up to 8 of the findings this scan was the last to report, most severe first.</caption>
+          <thead><tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col" class="c-loc">Location</th><th scope="col" class="c-src">Reported by</th></tr></thead>
+          <tbody v-if="!found"><tr v-for="i in 4" :key="i"><td colspan="4"><span class="skel" /></td></tr></tbody>
+          <tbody v-else>
+            <tr v-for="f in found.slice(0, 8)" :key="f.id">
+              <td><span class="sev" :class="sevClass(f.severity)">{{ f.severity }}</span></td>
+              <td>
+                <RouterLink class="rowlink" :to="{ path: '/findings', query: { repo, status: 'all', f: String(f.id) } }">{{ findingTitle(f) }}</RouterLink>
+                <span class="sub mono">{{ kindName(f.kind) }}<template v-if="rowNote(f)"> · <span :class="{ nobr: f.kind !== 'cloud' }">{{ rowNote(f) }}</span></template><template v-if="reachText(f)"> · <span v-if="f.reachable" class="tag">Reachable</span><span v-else class="nobr">Not reachable</span></template><template v-if="f.status !== 'open'"> · {{ statusText(f) }}</template></span>
+              </td>
+              <td class="c-loc"><span class="mono" :class="{ tail: !f.purl }" :title="where(f)"><bdi>{{ where(f) || '—' }}</bdi></span></td>
+              <td class="c-src"><span v-if="f.sources.length > 1" class="tag">{{ f.sources.length }} sources</span><span v-else class="mono muted">{{ f.sources[0]?.scanner ?? f.scanner }}</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </template>
+  </div>
+</template>

@@ -1,0 +1,36 @@
+---
+revision_date: 2026-11-05
+---
+
+# What Berite checks
+
+Berite doesn't write its own scanners. It runs well-known open-source ones, each in its own sandbox, and merges what they report. A folder or repository scan runs every scanner that fits the files it finds.
+
+| Kind | In the app | Scanners | What it finds |
+|---|---|---|---|
+| `secret` | Secrets | Gitleaks 8.30.1 | Passwords, API keys and tokens in your files |
+| `dependency` | Dependencies | Syft 1.55.0, then Grype 0.121.0 and OSV-Scanner 2.7.0 | Known vulnerabilities in the packages you use. Syft lists the packages, the other two match them against vulnerability data. |
+| `license` | Licenses | Grant 0.6.8 | Packages under a license you don't allow |
+| `iac` | IaC | Trivy 0.76.1 | Risky settings in Terraform, Kubernetes, Dockerfiles and similar files |
+| `sast` | Code | Bandit 1.9.4 (Python), gosec 2.30.0 (Go), Opengrep 1.33.1 (JavaScript, TypeScript, Ruby) | Risky code: injection, weak crypto, unsafe deserialization |
+| `dast` | DAST | ZAP 2.17.0, Nuclei 3.11.1 | Problems a running web app shows from the outside. Off by default, see [Web apps](web-apps.md). |
+| `cloud` | Cloud | Prowler 5.47.0 | Risky settings in a cloud account, see [Cloud accounts](cloud-accounts.md) |
+
+## Reachability for Go
+
+For Go modules, govulncheck 1.9.0 checks whether your code calls the vulnerable function of a dependency. The finding then says **Reachable** or **Not reachable**. Other findings have no verdict. In **Findings**, the **Reachability** filter shows only one verdict; the finding's details say what govulncheck found.
+
+<a href="../assets/screens/reachability-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/reachability-mobile-light.webp 1.5x"><img src="../assets/screens/reachability-light.webp#only-light" alt="The Findings page filtered to reachable dependency findings: a golang.org/x/text finding in go-demo tagged Reachable, with its details saying govulncheck found a call path"></picture></a>
+<a href="../assets/screens/reachability-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/reachability-mobile-dark.webp 1.5x"><img src="../assets/screens/reachability-dark.webp#only-dark" alt="The Findings page filtered to reachable dependency findings: a golang.org/x/text finding in go-demo tagged Reachable, with its details saying govulncheck found a call path"></picture></a>
+
+With the API: `GET /v1/findings?kind=dependency&reachable=true` (or `false`, `unknown`).
+
+## Licenses
+
+By default these licenses are denied: `BUSL-1.1`, `SSPL-1.0`, `Elastic-2.0` and `Commons-Clause`. A package under one of them is a medium finding. A package with no license data at all is a low finding. Your administrator can change the list with `BERITE_LICENSE_DENY`.
+
+Grant needs license data in your lockfile. npm's `package-lock.json` (version 2 or later) and `composer.lock` have it. Many others, such as `yarn.lock` or `requirements.txt`, don't, and the scan lists them as a [coverage gap](coverage-gaps.md).
+
+## Code rules
+
+Opengrep runs only Berite's own rules, written from scratch for JavaScript, TypeScript, Ruby and ERB templates. Bandit and gosec run their default rules. Code findings below medium severity are counted but not stored; your administrator can lower the threshold with `BERITE_SAST_MIN_SEVERITY`.

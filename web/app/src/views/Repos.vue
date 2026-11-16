@@ -1,0 +1,229 @@
+<script setup>
+import { ref, computed, onMounted, nextTick } from 'vue'
+import { api, all, addRepo, removeRepo, startScan, isLive, stateWord, usePoll } from '../api.js'
+import { when, plural, providerName, tokenText, webhookText, refText, twin } from '../format.js'
+
+// GET /v1/repos (D39): {repos, providers}; scans give each repo its latest scan
+const data = ref(null) // null = loading
+const scans = ref([])
+const error = ref('')
+const live = ref('')
+const liveScan = ref(0) // the scan the live line names, linked
+
+async function load() {
+  error.value = ''
+  try {
+    const [d, s] = await Promise.all([api('/v1/repos').then((r) => r.json()), all('/v1/scans', 'scans')])
+    data.value = d
+    scans.value = s
+    kick()
+  } catch (e) {
+    if (e.status !== 401) error.value = `Couldn't load repositories: ${e.message}.`
+  }
+}
+const kick = usePoll(async () => { scans.value = await all('/v1/scans', 'scans') }, () => scans.value.some((s) => s.repo_id && isLive(s)))
+onMounted(load)
+
+const repos = computed(() => data.value?.repos ?? [])
+// BUG-37: a repo whose owner/repo is also on the other provider gets it in the names read without the URL (buttons, forms, live lines)
+const urls = computed(() => repos.value.map((x) => x.url))
+const name = (r) => r.full_name + twin(r.url, urls.value)
+const providers = computed(() => data.value?.providers ?? [])
+const provider = (name) => providers.value.find((p) => p.name === name)
+const gitlabHost = computed(() => provider('gitlab')?.host ?? 'your GitLab host')
+const lastScan = (r) => scans.value.find((s) => s.repo_id === r.id) // newest first
+// D48: the soonest scheduled rescan of any of its refs (null on every scan while BERITE_RESCAN_INTERVAL is off)
+const nextRescan = (r) => scans.value.filter((s) => s.repo_id === r.id && s.next_rescan_at).map((s) => s.next_rescan_at).sort()[0]
+// said where a scan is started, so a missing token is known before the clone fails
+const tokenNote = (r) => (provider(r.provider)?.token_set === false ? `${tokenText(provider(r.provider))} A public repository still clones; a private one fails.` : '')
+
+// add by URL; the API's 400 names the allowed hosts and shows at the field
+const url = ref('')
+const adding = ref(false)
+const addError = ref('')
+async function add() {
+  const u = url.value.trim()
+  if (!u || adding.value) return
+  adding.value = true
+  addError.value = ''
+  try {
+    const r = await addRepo(u)
+    const known = repos.value.some((x) => x.id === r.id)
+    if (data.value && !known) data.value.repos = [r, ...repos.value] // no list (load failed): the live line still says it
+    url.value = ''
+    live.value = known ? `${name(r)} is already in the list.` : `Added ${name(r)}.`
+    liveScan.value = 0
+  } catch (e) {
+    if (e.status !== 401) addError.value = `Couldn't add the repository: ${e.message}.`
+  } finally { adding.value = false }
+}
+
+// one row form at a time: { id, what: 'scan' | 'remove' }
+const open = ref(null)
+const refName = ref('')
+const busy = ref(false)
+const rowError = ref('')
+const focusId = async (id) => { await nextTick(); document.getElementById(id)?.focus() }
+function show(r, what) {
+  open.value = { id: r.id, what }
+  refName.value = ''
+  rowError.value = ''
+  focusId(what === 'scan' ? `ref-${r.id}` : `rm-cancel-${r.id}`) // the safe choice has focus in a confirm
+}
+function close() {
+  const o = open.value
+  open.value = null
+  rowError.value = ''
+  if (o) focusId(`${o.what}-${o.id}`)
+}
+async function scan(r) {
+  if (busy.value) return
+  const ref_ = refName.value.trim()
+  busy.value = true
+  rowError.value = ''
+  try {
+    const { id } = await startScan({ repo_id: r.id, ...(ref_ && { ref: ref_ }) })
+    live.value = `Scan ${id} of ${r.full_name}@${ref_ || 'HEAD'}${twin(r.url, urls.value)} is queued.`
+    liveScan.value = id
+    scans.value = await all('/v1/scans', 'scans')
+    kick()
+    close()
+  } catch (e) {
+    if (e.status !== 401) rowError.value = `Couldn't start the scan: ${e.message}.`
+  } finally { busy.value = false }
+}
+async function remove(r) {
+  if (busy.value) return
+  busy.value = true
+  rowError.value = ''
+  try {
+    await removeRepo(r.id)
+  } catch (e) {
+    if (e.status !== 404) { // 404: already gone, so the row goes anyway
+      if (e.status !== 401) rowError.value = `Couldn't remove ${name(r)}: ${e.message}.`
+      busy.value = false
+      return
+    }
+  }
+  data.value.repos = repos.value.filter((x) => x.id !== r.id)
+  open.value = null
+  live.value = `Removed ${name(r)}. Its scans and findings stay.`
+  liveScan.value = 0
+  busy.value = false
+  focusId('repo-url')
+}
+
+const summary = computed(() => (repos.value.length
+  ? `${plural(repos.value.length, 'repository', 'repositories')}. A scan clones one branch or commit in a sandbox that reaches only that host.`
+  : 'No repositories yet.'))
+</script>
+
+<template>
+  <div>
+    <div class="title-row">
+      <div>
+        <h1>Repositories</h1>
+        <p class="sub">
+          <template v-if="data">{{ summary }}</template>
+          <span v-else-if="!error" class="skel" />
+        </p>
+      </div>
+      <form class="start" @submit.prevent="add">
+        <label for="repo-url">Repository URL</label>
+        <input id="repo-url" v-model="url" name="url" class="input mono" inputmode="url" autocomplete="off" spellcheck="false" required
+          aria-describedby="repo-url-hint repo-add-error" :aria-invalid="addError ? 'true' : null">
+        <button class="btn primary" type="submit" :disabled="adding">{{ adding ? 'Adding…' : 'Add repository' }}</button>
+        <p id="repo-url-hint" class="hint">An https URL on github.com or {{ gitlabHost }}, such as <code>https://github.com/owner/repo</code>.</p>
+        <p id="repo-add-error" class="field-error" role="alert">{{ addError }}</p>
+      </form>
+    </div>
+
+    <p class="live" aria-live="polite">{{ live }} <RouterLink v-if="liveScan" :to="`/scans/${liveScan}`">Open scan {{ liveScan }}</RouterLink></p>
+
+    <p v-if="error" class="banner" role="alert">{{ error }} <button class="link" type="button" @click="load">Retry</button></p>
+
+    <template v-else>
+      <section class="panel providers" aria-labelledby="providers-h">
+        <h2 id="providers-h" class="sr-only">Git providers</h2>
+        <ul>
+          <li v-for="p in providers" :key="p.name">
+            <span class="conn" :class="p.token_set ? 'on' : p.token_set === false ? 'off' : ''">{{ tokenText(p) }}</span>
+            <span class="mono muted">{{ p.host }}</span>
+            <span class="muted">{{ webhookText(p) }}</span>
+          </li>
+          <li v-if="!data"><span class="skel" /></li>
+        </ul>
+        <p v-if="providers.some((p) => p.token_set === false)" class="muted note">Without a token, public repositories still clone; private ones fail, and pull requests get no status or comment.</p>
+      </section>
+
+      <div v-if="data && !repos.length" class="panel empty">
+        <strong>Add your first repository</strong>
+        <p>Paste a GitHub or GitLab URL above. Then scan a branch or a commit; the findings show up like a directory’s.</p>
+      </div>
+
+      <div v-else class="list panel">
+        <table class="repos">
+          <caption class="sr-only">Repositories, newest first.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Repository</th>
+              <th scope="col" class="c-wide">Provider</th>
+              <th scope="col" class="c-dir">Last scan</th>
+              <th scope="col" class="c-wide">Added</th>
+              <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody v-if="!data">
+            <tr v-for="i in 3" :key="i"><td colspan="5"><span class="skel" /></td></tr>
+          </tbody>
+          <tbody v-else>
+            <template v-for="r in repos" :key="r.id">
+              <tr :class="{ 'is-selected': open?.id === r.id }">
+                <td>
+                  <span class="name mono">{{ r.full_name }}</span><!-- the URL under it names the host -->
+                  <span class="sub mono path">{{ r.url }}</span>
+                  <span v-if="lastScan(r)" class="sub phone">Scan {{ lastScan(r).id }}: {{ stateWord(lastScan(r)) }}, {{ refText(lastScan(r)) }}</span>
+                </td>
+                <td class="c-wide">{{ providerName(r.provider) }}</td>
+                <td class="c-dir">
+                  <template v-if="lastScan(r)">
+                    <RouterLink class="mono" :to="`/scans/${lastScan(r).id}`">Scan {{ lastScan(r).id }}</RouterLink>
+                    <span class="sub"><span class="state" :class="`st-${lastScan(r).status}`">{{ stateWord(lastScan(r)) }}</span> · <span class="mono">{{ refText(lastScan(r)) }}{{ lastScan(r).commit && lastScan(r).commit !== lastScan(r).ref ? ` (${lastScan(r).commit.slice(0, 7)})` : '' }}</span></span>
+                    <span v-if="nextRescan(r)" class="sub">Next rescan <span class="mono">{{ when(nextRescan(r)) }}</span></span>
+                  </template>
+                  <span v-else class="muted">Not scanned yet</span>
+                </td>
+                <td class="c-wide mono">{{ when(r.created_at).slice(0, 10) }}</td>
+                <td class="actions">
+                  <button :id="`scan-${r.id}`" class="btn" type="button" :aria-expanded="open?.id === r.id && open.what === 'scan'"
+                    @click="open?.id === r.id && open.what === 'scan' ? close() : show(r, 'scan')">Scan<span class="sr-only"> {{ name(r) }}</span></button>
+                  <button :id="`remove-${r.id}`" class="btn" type="button" :aria-expanded="open?.id === r.id && open.what === 'remove'"
+                    @click="open?.id === r.id && open.what === 'remove' ? close() : show(r, 'remove')">Remove<span class="sr-only"> {{ name(r) }}</span></button>
+                </td>
+              </tr>
+              <tr v-if="open?.id === r.id" class="rowform-row">
+                <td colspan="5">
+                  <form v-if="open.what === 'scan'" class="rowform" :aria-label="`Scan ${name(r)}`" @submit.prevent="scan(r)" @keydown.esc="close">
+                    <label :for="`ref-${r.id}`">Branch or commit</label>
+                    <input :id="`ref-${r.id}`" v-model="refName" name="ref" class="input mono" autocomplete="off" spellcheck="false"
+                      :aria-describedby="`ref-hint-${r.id} row-error-${r.id}`" :aria-invalid="rowError ? 'true' : null">
+                    <button class="btn primary" type="submit" :disabled="busy">{{ busy ? 'Starting…' : 'Start scan' }}</button>
+                    <button class="btn" type="button" @click="close">Cancel</button>
+                    <p :id="`ref-hint-${r.id}`" class="hint">A branch name or a commit sha; empty scans the default branch. <strong v-if="tokenNote(r)" class="warn">{{ tokenNote(r) }}</strong></p>
+                    <p :id="`row-error-${r.id}`" class="field-error" role="alert">{{ rowError }}</p>
+                  </form>
+                  <div v-else class="rowform confirm" role="group" :aria-labelledby="`rm-q-${r.id}`" @keydown.esc="close">
+                    <p :id="`rm-q-${r.id}`">Remove <span class="mono">{{ name(r) }}</span> from Berite? Its scans and findings stay.</p>
+                    <button class="btn danger" type="button" :disabled="busy" @click="remove(r)">{{ busy ? 'Removing…' : 'Remove' }}</button>
+                    <button :id="`rm-cancel-${r.id}`" class="btn" type="button" @click="close">Cancel</button>
+                    <p :id="`row-error-${r.id}`" class="field-error" role="alert">{{ rowError }}</p>
+                  </div>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </template>
+  </div>
+</template>

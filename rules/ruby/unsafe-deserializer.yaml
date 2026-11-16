@@ -1,0 +1,34 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.unsafe-deserializer
+    message: >-
+      Data is loaded with a deserializer that can build any Ruby object (Marshal.load, YAML.unsafe_load,
+      Oj.load in object mode). If the bytes can come from outside (a cookie, a form, a file, a cache another
+      service writes), loading them can run code.
+    severity: MEDIUM
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Store and load plain data with JSON (JSON.parse) or YAML.safe_load with an explicit permitted_classes list.
+        If an object must be passed through the client, sign it (ActiveSupport::MessageVerifier) and keep it JSON.
+    paths:
+      # bin/ and script/ hold the operator's own command-line tools: their input is the operator's, not a user's
+      exclude: ["*_spec.rb", "*_test.rb", "spec/", "test/", "bin/", "script/"]
+    patterns:
+      - pattern-either:
+          - pattern: Marshal.load($X, ...)
+          - pattern: Marshal.restore($X, ...)
+          - pattern: YAML.unsafe_load($X, ...)
+          - pattern: Psych.unsafe_load($X, ...)
+          - pattern: YAML.unsafe_load_file($X, ...)
+          - pattern: Psych.unsafe_load_file($X, ...)
+          - pattern: 'YAML.load($X, ..., permitted_classes: [..., Object, ...], ...)'
+          - pattern: 'Oj.load($X, ..., mode: :object, ...)'
+          - pattern: Oj.object_load($X, ...)
+      # Marshal.load(Marshal.dump(x)) is a deep copy of the program's own object
+      - pattern-not: Marshal.load(Marshal.dump(...))
+      - pattern-not: $F("...", ...)

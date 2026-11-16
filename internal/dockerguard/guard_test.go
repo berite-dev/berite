@@ -1,0 +1,368 @@
+package dockerguard
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/berite-dev/berite/internal/docker"
+)
+
+type rt func(*http.Request) (*http.Response, error)
+
+func (f rt) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+var (
+	ownID   = strings.Repeat("a", 64)
+	otherID = strings.Repeat("b", 64)
+	sha     = strings.Repeat("c", 64)
+)
+
+// fakeDocker answers like the Engine API and records each request the guard forwards (not its own inspects).
+type fakeDocker struct {
+	method, path, body string
+}
+
+func (f *fakeDocker) serve(w http.ResponseWriter, r *http.Request) {
+	var b []byte
+	if r.Body != nil {
+		b, _ = io.ReadAll(r.Body)
+	}
+	if !strings.HasPrefix(r.URL.Path, "/v1.45/containers/") || !strings.HasSuffix(r.URL.Path, "/json") { // not the guard's own inspects
+		f.method, f.path, f.body = r.Method, r.URL.RequestURI(), string(b)
+	}
+	switch {
+	case r.URL.Path == "/v1.45/networks/berite_dast":
+		w.Write([]byte(`{"Name":"berite_dast","Internal":true}`))
+		return
+	case r.URL.Path == "/v1.45/networks/berite_open":
+		w.Write([]byte(`{"Name":"berite_open","Internal":false}`))
+		return
+	case r.URL.Path == "/v1.45/containers/own/json", r.URL.Path == "/v1.45/containers/con/json":
+		w.Write([]byte(`{"Id":"` + ownID + `","Name":"/s","Config":{"Env":["K=v"],"Labels":{"io.berite.guard":"1","io.berite.sandbox":"1"}}}`))
+		return
+	case r.URL.Path == "/v1.45/containers/other/json":
+		w.Write([]byte(`{"Id":"` + otherID + `","Name":"/target","Config":{"Env":["PW=x"],"Labels":{"com.example":"y","io.berite.sandbox":"1"}},
+			"HostConfig":{"Binds":["/:/host"]},"NetworkSettings":{"Networks":{"berite_dast":{"IPAddress":"10.0.0.2","Aliases":["t"]},"bridge":{"IPAddress":"172.17.0.2"}}}}`))
+		return
+	case strings.HasSuffix(r.URL.Path, "/json") && strings.HasPrefix(r.URL.Path, "/v1.45/containers/"):
+		http.Error(w, `{"message":"no such container"}`, http.StatusNotFound)
+		return
+	}
+	w.Write([]byte(`{}`))
+}
+
+func setup(t *testing.T) (*Guard, *fakeDocker, string, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	root, blob, vdb, out := filepath.Join(dir, "scan"), filepath.Join(dir, "blob"), filepath.Join(dir, "vdb"), filepath.Join(dir, "out")
+	for _, d := range []string{root + "/repo", root + "-evil", blob + "/clones/1", vdb + "/grype.new", vdb + "/grype", out} {
+		os.MkdirAll(d, 0o700)
+	}
+	os.WriteFile(blob+"/clones/1.token", nil, 0o600)
+	os.Symlink(out, root+"/link")
+	os.Symlink(root+"/repo", root+"/inlink")
+	os.Symlink(out, vdb+"/evil.new")
+	f := &fakeDocker{}
+	up := rt(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		f.serve(w, r)
+		return w.Result(), nil
+	})
+	g := New(up, []string{"berite-gitleaks:8.30.1"}, []string{"berite_dast", "berite_open"}, []string{root, "/dev/null"},
+		Vol{blob, "p_blobs"}, Vol{vdb, "p_vulndb"}, []string{vdb + "/grype.new", vdb + "/evil.new"})
+	g.deny = []int{975} // the guard's docker group in compose
+	return g, f, root, blob, out
+}
+
+func do(g *Guard, method, target, body string, hdr ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, target, strings.NewReader(body))
+	if body == "" {
+		r = httptest.NewRequest(method, target, nil)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		r.Header.Set(hdr[i], hdr[i+1])
+	}
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, r)
+	return w
+}
+
+// valid is the create body internal/docker sends for a static scanner (docker.go create()), as a mutable map.
+func valid(root string) map[string]any {
+	return map[string]any{
+		"Image": "berite-gitleaks:8.30.1", "Cmd": []string{"detect"}, "Env": []string{"A=b"}, "User": "1000:1000", "NetworkDisabled": true,
+		"HostConfig": map[string]any{"NetworkMode": "none", "ReadonlyRootfs": true, "CapDrop": []string{"ALL"},
+			"SecurityOpt": []string{"no-new-privileges"}, "Memory": 1 << 30, "NanoCpus": 2_000_000_000, "PidsLimit": 256,
+			"LogConfig": map[string]any{"Type": "json-file"},
+			"Mounts": []map[string]any{{"Type": "bind", "Source": root + "/repo", "Target": "/src", "ReadOnly": true},
+				{"Type": "bind", "Source": "/dev/null", "Target": "/src/.gitleaksignore", "ReadOnly": true},
+				{"Type": "tmpfs", "Target": "/tmp", "TmpfsOptions": map[string]any{"Mode": 0o1777}}}},
+		"Labels": map[string]string{"io.berite.sandbox": "1", "io.berite.worker": "w1"}}
+}
+
+func enc(m map[string]any) string { b, _ := json.Marshal(m); return string(b) }
+
+func TestCreate(t *testing.T) {
+	g, f, root, blob, out := setup(t)
+	hc := func(k string, v any) func(m map[string]any) {
+		return func(m map[string]any) { m["HostConfig"].(map[string]any)[k] = v }
+	}
+	top := func(k string, v any) func(m map[string]any) { return func(m map[string]any) { m[k] = v } }
+	mount := func(src string, ro bool) func(m map[string]any) {
+		return hc("Mounts", []map[string]any{{"Type": "bind", "Source": src, "Target": "/src", "ReadOnly": ro}})
+	}
+	both := func(a, b func(map[string]any)) func(map[string]any) { return func(m map[string]any) { a(m); b(m) } }
+	dast := both(hc("NetworkMode", "berite_dast"), top("NetworkDisabled", false))
+	vol := func(name, sub string, ro bool) string {
+		b, _ := json.Marshal(struct {
+			docker.Mount
+			VolumeOptions volumeOptions
+		}{docker.Mount{Type: "volume", Source: name, Target: "/src", ReadOnly: ro}, volumeOptions{true, sub}})
+		return string(b)
+	}
+	realRoot, _ := filepath.EvalSymlinks(root)
+	vdb := filepath.Dir(out) + "/vdb"
+	for _, c := range []struct {
+		name string
+		mod  func(map[string]any)
+		raw  string // instead of mod: the body as is
+		code int
+		fwd  string // the first forwarded mount, if set
+	}{
+		{name: "static scanner", code: 200,
+			fwd: `{"Type":"bind","Source":"` + realRoot + `/repo","Target":"/src","ReadOnly":true}`},
+		{name: "dast on an internal Berite network", mod: dast, code: 200},
+		// DG-01: anything a client can write goes as a volume subpath, never a bind
+		{name: "rw clone dir under blobs", mod: mount(blob+"/clones/1", false), code: 200, fwd: vol("p_blobs", "clones/1", false)},
+		{name: "ro file under blobs", mod: mount(blob+"/clones/1.token", true), code: 200, fwd: vol("p_blobs", "clones/1.token", true)},
+		{name: "ro vuln DB subdir", mod: mount(vdb+"/grype", true), code: 200, fwd: vol("p_vulndb", "grype", true)},
+		{name: "rw into dbupdate's grype.new", mod: mount(vdb+"/grype.new", false), code: 200, fwd: vol("p_vulndb", "grype.new", false)},
+		{name: "blob dir itself", mod: mount(blob, false), code: 403},
+		{name: "vuln DB dir itself", mod: mount(vdb, true), code: 403},
+		{name: "client VolumeOptions", code: 403, mod: hc("Mounts", []map[string]any{{"Type": "bind", "Source": root + "/repo", "Target": "/src",
+			"ReadOnly": true, "VolumeOptions": map[string]any{"Subpath": "../.."}}})},
+		{name: "ro symlink staying inside the scan root", mod: mount(root+"/inlink", true), code: 200},
+		{name: "rw into the vuln DB", mod: mount(vdb+"/grype", false), code: 403},
+		{name: "rw exact path that is a symlink out", mod: mount(vdb+"/evil.new", false), code: 403},
+		// DG-02
+		{name: "gid of the guard's docker group", mod: top("User", "1000:975"), code: 403},
+		{name: "uid 2^32", mod: top("User", "4294967296:1"), code: 403},
+		{name: "uid 2^31", mod: top("User", "2147483648:1"), code: 403},
+		{name: "gid 2^31", mod: top("User", "1000:2147483648"), code: 403},
+		{name: "nobody", mod: top("User", "65534:65534"), code: 200},
+		{name: "uid 2^31-1", mod: top("User", "2147483647:1000"), code: 200},
+		{name: "lookalike prefix of the scan root", mod: mount(root+"-evil", true), code: 403},
+		{name: "privileged", mod: hc("Privileged", true), code: 403},
+		{name: "CapAdd", mod: hc("CapAdd", []string{"SYS_ADMIN"}), code: 403},
+		{name: "CapDrop missing", mod: hc("CapDrop", nil), code: 403},
+		{name: "SecurityOpt seccomp=unconfined", mod: hc("SecurityOpt", []string{"no-new-privileges", "seccomp=unconfined"}), code: 403},
+		{name: "ReadonlyRootfs false", mod: hc("ReadonlyRootfs", false), code: 403},
+		{name: "bind /", mod: mount("/", true), code: 403},
+		{name: "bind docker.sock", mod: mount("/var/run/docker.sock", true), code: 403},
+		{name: "bind via ..", mod: mount(root+"/repo/../../out", true), code: 403},
+		{name: "bind via a symlink pointing out", mod: mount(root+"/link", true), code: 403},
+		{name: "bind a dir outside the roots", mod: mount(out, true), code: 403},
+		{name: "scan root writable", mod: mount(root+"/repo", false), code: 403},
+		{name: "volume mount", mod: hc("Mounts", []map[string]any{{"Type": "volume", "Source": "x", "Target": "/src"}}), code: 403},
+		{name: "Binds string", mod: hc("Binds", []string{"/:/host"}), code: 403},
+		{name: "VolumesFrom", mod: hc("VolumesFrom", []string{"berite-worker-1"}), code: 403},
+		{name: "host network", mod: hc("NetworkMode", "host"), code: 403},
+		{name: "bridge network", mod: hc("NetworkMode", "bridge"), code: 403},
+		{name: "container network", mod: both(hc("NetworkMode", "container:x"), top("NetworkDisabled", false)), code: 403},
+		{name: "Berite network that is not internal", mod: both(hc("NetworkMode", "berite_open"), top("NetworkDisabled", false)), code: 403},
+		{name: "none without NetworkDisabled", mod: top("NetworkDisabled", false), code: 403},
+		{name: "PidMode host", mod: hc("PidMode", "host"), code: 403},
+		{name: "IpcMode host", mod: hc("IpcMode", "host"), code: 403},
+		{name: "UTSMode host", mod: hc("UTSMode", "host"), code: 403},
+		{name: "UsernsMode host", mod: hc("UsernsMode", "host"), code: 403},
+		{name: "CgroupnsMode host", mod: hc("CgroupnsMode", "host"), code: 403},
+		{name: "Devices", mod: hc("Devices", []map[string]string{{"PathOnHost": "/dev/kvm"}}), code: 403},
+		{name: "Sysctls", mod: hc("Sysctls", map[string]string{"net.ipv4.ip_forward": "1"}), code: 403},
+		{name: "Runtime", mod: hc("Runtime", "nvidia"), code: 403},
+		{name: "CgroupParent", mod: hc("CgroupParent", "/"), code: 403},
+		{name: "OomKillDisable", mod: hc("OomKillDisable", true), code: 403},
+		{name: "unknown image", mod: top("Image", "alpine:latest"), code: 403},
+		{name: "user root", mod: top("User", "root"), code: 403},
+		{name: "user 0", mod: top("User", "0"), code: 403},
+		{name: "user 0:0", mod: top("User", "0:0"), code: 403},
+		{name: "user empty", mod: top("User", ""), code: 403},
+		{name: "gid 0", mod: top("User", "1000:0"), code: 403},
+		{name: "Memory 0", mod: hc("Memory", 0), code: 403},
+		{name: "Memory over the cap", mod: hc("Memory", 8<<30), code: 403},
+		{name: "PidsLimit -1", mod: hc("PidsLimit", -1), code: 403},
+		{name: "LogConfig none", mod: hc("LogConfig", map[string]any{"Type": "none"}), code: 403},
+		{name: "sandbox label missing", mod: top("Labels", map[string]string{"io.berite.worker": "w"}), code: 403},
+		{name: "guard label preset", mod: top("Labels", map[string]string{"io.berite.sandbox": "1", Label: "1"}), code: 403},
+		{name: "unknown JSON field", mod: top("Healthcheck", map[string]any{"Test": []string{"CMD", "sh"}}), code: 403},
+		{name: "privileged lower-case duplicate key", code: 403,
+			raw: strings.Replace(enc(valid(root)), `"ReadonlyRootfs":true`, `"ReadonlyRootfs":true,"privileged":true`, 1)},
+		{name: "user duplicate key, last (root) wins", code: 403,
+			raw: strings.Replace(enc(valid(root)), `"User":"1000:1000"`, `"User":"1000:1000","user":"0:0"`, 1)},
+		{name: "trailing data", raw: enc(valid(root)) + `{}`, code: 403},
+		{name: "lower-case keys are re-encoded", raw: strings.Replace(enc(valid(root)), `"User":`, `"user":`, 1), code: 200},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f.path = ""
+			body := c.raw
+			if body == "" {
+				m := valid(root)
+				if c.mod != nil {
+					c.mod(m)
+				}
+				body = enc(m)
+			}
+			w := do(g, "POST", "/v1.45/containers/create", body)
+			if w.Code != c.code {
+				t.Fatalf("%d %s, want %d", w.Code, w.Body, c.code)
+			}
+			if c.code != 200 {
+				if f.path == "/v1.45/containers/create" {
+					t.Fatal("refused body reached Docker")
+				}
+				return
+			}
+			// forwarded = re-encoded from the checked struct: canonical keys, the guard's label, resolved sources
+			var fw createBody
+			if err := json.Unmarshal([]byte(f.body), &fw); err != nil || fw.Labels[Label] != "1" || fw.User == "" ||
+				strings.Contains(f.body, `"user"`) || strings.Contains(f.body, "inlink") {
+				t.Fatalf("forwarded %s (%v)", f.body, err)
+			}
+			if got, _ := json.Marshal(fw.HostConfig.Mounts[0]); c.fwd != "" && string(got) != c.fwd {
+				t.Fatalf("forwarded mount %s, want %s", got, c.fwd)
+			}
+		})
+	}
+}
+
+// TestBusy (DG-03): with maxCreates bodies in flight, another create is refused before its body is read.
+func TestBusy(t *testing.T) {
+	g, f, root, _, _ := setup(t)
+	for range maxCreates {
+		g.sem <- struct{}{}
+	}
+	if w := do(g, "POST", "/v1.45/containers/create", enc(valid(root))); w.Code != 403 || !strings.Contains(w.Body.String(), "busy") || f.path != "" {
+		t.Fatalf("full: %d %s", w.Code, w.Body)
+	}
+	<-g.sem
+	if w := do(g, "POST", "/v1.45/containers/create", enc(valid(root))); w.Code != 200 {
+		t.Fatalf("one free: %d %s", w.Code, w.Body)
+	}
+	big := valid(root)
+	big["Env"] = []string{strings.Repeat("x", maxBody)}
+	if w := do(g, "POST", "/v1.45/containers/create", enc(big)); w.Code != 403 {
+		t.Fatalf("body over maxBody: %d", w.Code)
+	}
+}
+
+// TestDeny (DG-02): the guard's supplementary groups, not its primary gid, are refused as a sandbox gid.
+func TestDeny(t *testing.T) {
+	g := New(nil, nil, nil, nil, Vol{}, Vol{}, nil)
+	groups, _ := os.Getgroups()
+	for _, gid := range groups {
+		if slices.Contains(g.deny, gid) == (gid == os.Getgid()) {
+			t.Fatalf("gid %d: deny %v (primary %d)", gid, g.deny, os.Getgid())
+		}
+	}
+	if slices.Contains(g.deny, os.Getgid()) {
+		t.Fatal("primary gid denied")
+	}
+}
+
+func TestEndpoints(t *testing.T) {
+	g, f, _, _, _ := setup(t)
+	for _, c := range []struct {
+		method, target, body, fwd string
+		hdr                       []string
+		code                      int
+	}{
+		// every call internal/docker makes
+		{method: "GET", target: "/v1.45/networks/berite_dast", code: 200, fwd: "/v1.45/networks/berite_dast"},
+		{method: "GET", target: "/v1.45/images/berite-gitleaks:8.30.1/json", code: 200, fwd: "/v1.45/images/berite-gitleaks:8.30.1/json"},
+		{method: "GET", target: "/v1.45/images/ghcr.io/google/osv-scanner:v2.7.0@sha256:" + sha + "/json", code: 200},
+		{method: "GET", target: "/v1.45/images/sha256:" + sha + "/get", code: 200},
+		{method: "POST", target: "/v1.45/containers/own/start", code: 200, fwd: "/v1.45/containers/" + ownID + "/start"},
+		{method: "POST", target: "/v1.45/containers/own/wait", code: 200, fwd: "/v1.45/containers/" + ownID + "/wait"},
+		// DG-04: an id that is a prefix of "containers" still rewrites only the id segment
+		{method: "POST", target: "/v1.45/containers/con/start", code: 200, fwd: "/v1.45/containers/" + ownID + "/start"},
+		{method: "GET", target: "/v1.44/containers/own/json", code: 403},
+		{method: "GET", target: "/v1.45/containers/own/logs?follow=1&stdout=1&stderr=1", code: 200,
+			fwd: "/v1.45/containers/" + ownID + "/logs?follow=1&stdout=1&stderr=1"},
+		{method: "DELETE", target: "/v1.45/containers/own?force=1", code: 200, fwd: "/v1.45/containers/" + ownID + "?force=1"},
+		{method: "GET", target: "/v1.45/containers/own/json", code: 200},
+		{method: "GET", target: "/v1.45/containers/other/json", code: 200}, // trimmed, see TestInspectOther
+		{method: "GET", target: "/v1.45/containers/gone/json", code: 404},
+		{method: "GET", target: "/healthz", code: 200},
+		// refused
+		{method: "POST", target: "/v1.45/containers/other/start", code: 403},
+		{method: "POST", target: "/v1.45/containers/other/wait", code: 403},
+		{method: "GET", target: "/v1.45/containers/other/logs?follow=1&stdout=1&stderr=1", code: 403},
+		{method: "DELETE", target: "/v1.45/containers/other?force=1", code: 403},
+		{method: "POST", target: "/v1.45/containers/own/exec", body: `{"Cmd":["sh"]}`, code: 403},
+		{method: "POST", target: "/v1.45/exec/x/start", code: 403},
+		{method: "PUT", target: "/v1.45/containers/own/archive?path=/", code: 403},
+		{method: "GET", target: "/v1.45/containers/own/archive?path=/", code: 403},
+		{method: "POST", target: "/v1.45/containers/own/attach?stream=1&stdin=1", code: 403},
+		{method: "POST", target: "/v1.45/build", code: 403},
+		{method: "POST", target: "/v1.45/images/create?fromImage=alpine", code: 403},
+		{method: "DELETE", target: "/v1.45/images/alpine", code: 403},
+		{method: "GET", target: "/v1.45/volumes", code: 403},
+		{method: "POST", target: "/v1.45/networks/create", body: `{"Name":"x"}`, code: 403},
+		{method: "GET", target: "/v1.45/networks/bridge", code: 403},
+		{method: "GET", target: "/v1.45/plugins", code: 403},
+		{method: "GET", target: "/v1.45/swarm", code: 403},
+		{method: "GET", target: "/v1.45/info", code: 403},
+		{method: "GET", target: "/v1.45/containers/json", code: 403},
+		{method: "POST", target: "/v1.45/containers/create?name=x", body: `{}`, code: 403},
+		{method: "GET", target: "/v1.45/containers/own/logs?follow=1&stdout=1&stderr=1&tail=all", code: 403},
+		{method: "DELETE", target: "/v1.45/containers/own?force=1&v=1", code: 403},
+		{method: "POST", target: "/v1.45/containers/own/start", body: `{"Privileged":true}`, code: 403},
+		{method: "POST", target: "/v1.45/containers/own/start", hdr: []string{"Upgrade", "tcp"}, code: 403},
+		{method: "GET", target: "/v1.43/containers/own/json", code: 403},
+		{method: "GET", target: "/containers/own/json", code: 403},
+		{method: "POST", target: "/v1.45/containers/own/../../build", code: 403},
+		{method: "POST", target: "/v1.45/containers/own/./start", code: 403},
+		{method: "GET", target: "/v1.45//containers/own/json", code: 403},
+		{method: "GET", target: "/v1.45/containers/own/json/", code: 403},
+		{method: "GET", target: "/v1.45/images/a%2F..%2F..%2Fbuild/json", code: 403},
+		{method: "POST", target: "/v1.45/containers/own%2Fexec", code: 403},
+		{method: "GET", target: "/v1.45/images/sha256:abc/get", code: 403},
+	} {
+		t.Run(c.method+" "+c.target, func(t *testing.T) {
+			f.path = ""
+			w := do(g, c.method, c.target, c.body, c.hdr...)
+			if w.Code != c.code {
+				t.Fatalf("%d %s, want %d", w.Code, w.Body, c.code)
+			}
+			if c.code == 403 && f.path != "" {
+				t.Fatalf("refused call reached Docker: %s %s", f.method, f.path)
+			}
+			if c.fwd != "" && f.path != c.fwd {
+				t.Fatalf("forwarded %q, want %q", f.path, c.fwd)
+			}
+		})
+	}
+}
+
+// TestInspectOther: the DAST member check may inspect a container the guard didn't create, but sees only its name,
+// the io.berite.sandbox/worker labels and its endpoints on Berite networks.
+func TestInspectOther(t *testing.T) {
+	g, _, _, _, _ := setup(t)
+	w := do(g, "GET", "/v1.45/containers/other/json", "")
+	var got map[string]any
+	json.Unmarshal(w.Body.Bytes(), &got)
+	s := w.Body.String()
+	if strings.Contains(s, "PW=") || strings.Contains(s, "Binds") || strings.Contains(s, "bridge") || strings.Contains(s, "com.example") ||
+		!strings.Contains(s, `"Aliases":["t"]`) || !strings.Contains(s, `"io.berite.sandbox":"1"`) || got["Name"] != "/target" {
+		t.Fatalf("trimmed inspect: %s", s)
+	}
+	if own := do(g, "GET", "/v1.45/containers/own/json", "").Body.String(); !strings.Contains(own, "K=v") {
+		t.Fatalf("own container's inspect is not passed through: %s", own)
+	}
+}

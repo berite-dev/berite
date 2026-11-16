@@ -1,0 +1,443 @@
+package scan
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+// The allow-list (D38): only an exact scheme+host+port match after normalising passes; every spelling trick that
+// could name another host, or the same host in a way the list does not, is refused.
+func TestCheckTarget(t *testing.T) {
+	allowed, err := ParseTargets(" http://Juice-Shop:3000 , https://app.example.test., http://172.31.250.1:18099,http://[::1]:8080,https://xn--bcher-kva.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"http://juice-shop:3000", "https://app.example.test:443", "http://172.31.250.1:18099", "http://[::1]:8080",
+		"https://xn--bcher-kva.example:443"}; !slices.Equal(allowed, want) {
+		t.Fatalf("ParseTargets: %q, want %q", allowed, want)
+	}
+	for _, c := range []struct{ in, want string }{ // want "" = rejected
+		{"http://juice-shop:3000", "http://juice-shop:3000/"},
+		{"http://juice-shop:3000/#/login", ""},                                           // fragment
+		{"HTTP://JUICE-SHOP:3000/rest/products", "http://juice-shop:3000/rest/products"}, // case
+		{"http://juice-shop.:3000/", "http://juice-shop:3000/"},                          // trailing dot = same host
+		{"http://juice-shop:03000/", "http://juice-shop:3000/"},                          // leading zero in the port
+		{"https://app.example.test", "https://app.example.test:443/"},                    // default port
+		{"https://app.example.test:443/a/b", "https://app.example.test:443/a/b"},
+		{"https://app.example.test:8443/", ""},                                   // other port
+		{"http://app.example.test/", ""},                                         // other scheme
+		{"http://juice-shop:3001/", ""},                                          // other port
+		{"https://juice-shop:3000/", ""},                                         // other scheme
+		{"http://juice-shop/", ""},                                               // default port is 80, not 3000
+		{"http://juice-shop..:3000/", ""},                                        // two dots
+		{"http://juice-shop.evil.test:3000/", ""},                                // suffix
+		{"http://evil.test/juice-shop:3000/", ""},                                // host in the path
+		{"http://juice-shop:3000@evil.test/", ""},                                // userinfo: the real host is evil.test
+		{"http://evil.test@juice-shop:3000/", ""},                                // userinfo on the allowed host
+		{"http://user:pw@juice-shop:3000/", ""},                                  // credentials
+		{"http://juice-shop:3000\\@evil.test/", ""},                              // backslash (browsers read it as a path separator)
+		{"http://juice-shop%2eevil.test:3000/", ""},                              // escaped dot
+		{"http://juice-shop:3000/?q=1", ""},                                      // query
+		{"http://juice shop:3000/", ""},                                          // space
+		{" http://juice-shop:3000/", ""},                                         // leading space
+		{"http://juice-shop:3000/\n", ""},                                        // control character
+		{"http://jüice-shop:3000/", ""},                                          // IDN in Unicode
+		{"https://bücher.example/", ""},                                          // IDN: only the xn-- form is accepted …
+		{"https://xn--bcher-kva.example/", "https://xn--bcher-kva.example:443/"}, // … like this
+		{"http://јuice-shop:3000/", ""},                                          // Cyrillic ј homoglyph
+		{"http://172.31.250.1:18099/", "http://172.31.250.1:18099/"},
+		{"http://2887776769:18099/", ""},                                      // 172.31.250.1 as one decimal number
+		{"http://0xac1ffa01:18099/", ""},                                      // … as hex
+		{"http://172.31.250.01:18099/", ""},                                   // leading zero (octal in some resolvers)
+		{"http://172.31.64001:18099/", ""},                                    // shorthand
+		{"http://[::ffff:172.31.250.1]:18099/", "http://172.31.250.1:18099/"}, // IPv4-mapped IPv6 is the same address
+		{"http://[::1]:8080/", "http://[::1]:8080/"},
+		{"http://[0:0:0:0:0:0:0:1]:8080/x", "http://[::1]:8080/x"},
+		{"http://[fe80::1%25eth0]:8080/", ""}, // zone
+		{"ftp://juice-shop:3000/", ""},
+		{"javascript:alert(1)", ""},
+		{"//juice-shop:3000/", ""},
+		{"juice-shop:3000", ""},
+		{"http://juice-shop:0/", ""},
+		{"http://juice-shop:65536/", ""},
+		{"http://juice-shop:/", ""}, // empty port
+		{"", ""},
+		{"http://" + strings.Repeat("a", 2048) + "/", ""},
+	} {
+		got, err := CheckTarget(allowed, c.in)
+		if got != c.want || (c.want == "") != (err != nil) {
+			t.Errorf("%q: %q %v, want %q", c.in, got, err, c.want)
+		}
+	}
+	if _, err := CheckTarget(nil, "http://juice-shop:3000/"); err == nil || err.Error() != "DAST disabled" {
+		t.Errorf("empty list: %v, want DAST disabled", err)
+	}
+	for _, bad := range []string{"http://juice-shop:3000/app", "juice-shop:3000", "http://u@h:1", "http://h/?x", "http://2130706433"} {
+		if _, err := ParseTargets(bad); err == nil {
+			t.Errorf("ParseTargets(%q) accepted", bad)
+		}
+	}
+	if l, err := ParseTargets(" , "); err != nil || l != nil {
+		t.Errorf("blank list: %v %v", l, err)
+	}
+}
+
+// Parsers on recorded output: ZAP 2.17.0 baseline and Nuclei v3.11.1 (templates v10.5.1) against a Python
+// http.server fixture without security headers (docs/backend/decisions.md D38).
+func TestParseDAST(t *testing.T) {
+	zapReps := parseFile(t, "testdata/zap-baseline.json", parseZAP)
+	nucReps := parseFile(t, "testdata/nuclei.jsonl", parseNuclei)
+	if len(zapReps) != 26 || len(nucReps) != 12 {
+		t.Fatalf("zap %d reports, nuclei %d: want 26, 12", len(zapReps), len(nucReps))
+	}
+	csrf := zapReps[0]
+	if csrf.ruleID != "10202" || csrf.title != "Absence of Anti-CSRF Tokens" || csrf.severity != "medium" || csrf.method != "GET" ||
+		csrf.url != "http://172.31.250.1:18099/" || csrf.evidence != `<form action="/login" method="post">` ||
+		!strings.HasPrefix(csrf.description, "No Anti-CSRF tokens were found in a HTML submission form.\n") || strings.Contains(csrf.description, "<p>") ||
+		len(csrf.refs) < 2 || !strings.HasPrefix(csrf.refs[0], "https://cheatsheetseries.owasp.org/") || csrf.solution == "" {
+		t.Errorf("zap CSRF: %+v", csrf)
+	}
+	i := slices.IndexFunc(zapReps, func(r dastReport) bool { return r.ruleID == "10020-1" })
+	if i < 0 || zapReps[i].param != "x-frame-options" || zapReps[i].severity != "medium" {
+		t.Errorf("zap 10020-1: %+v", zapReps[i])
+	}
+	h := nucReps[0]
+	if h.ruleID != "http-missing-security-headers:x-content-type-options" || h.title != "HTTP Missing Security Headers (x-content-type-options)" ||
+		h.severity != "info" || h.method != "GET" || h.url != "http://172.31.250.1:18099/" || h.evidence != "" {
+		t.Errorf("nuclei header: %+v", h)
+	}
+	if tech := nucReps[11]; tech.ruleID != "tech-detect:python" || tech.severity != "info" {
+		t.Errorf("nuclei tech-detect: %+v", tech)
+	}
+	// A result without matcher, with a string reference, extracted results and an unknown severity.
+	var r []dastReport
+	err := parseNuclei(strings.NewReader(`{"template-id":"x-exposed","info":{"name":"X","severity":"unknown","reference":"https://a.test/x"},`+
+		`"matched-at":"http://h:1/a","extracted-results":["v1","v2"]}`+"\n"), func(d dastReport) { r = append(r, d) })
+	if err != nil || len(r) != 1 || r[0].ruleID != "x-exposed" || r[0].title != "X" || r[0].severity != "info" || r[0].evidence != "v1, v2" ||
+		!slices.Equal(r[0].refs, []string{"https://a.test/x"}) || r[0].method != "" {
+		t.Errorf("nuclei edge case: %+v %v", r, err)
+	}
+	if err := parseNuclei(strings.NewReader(`{"template-id":`), func(dastReport) {}); err == nil {
+		t.Error("truncated nuclei output accepted")
+	}
+}
+
+func parseFile(t *testing.T, name string, parse func(io.Reader, func(dastReport)) error) []dastReport {
+	t.Helper()
+	f, err := os.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var out []dastReport
+	if err := parse(f, func(r dastReport) { out = append(out, r) }); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return out
+}
+
+// Dedupe: ZAP and Nuclei reporting the same missing header on the same URL template are one finding with two
+// sources; ids in paths collapse to {id}; reports on another origin are dropped.
+func TestMergeDAST(t *testing.T) {
+	reps := append(parseFile(t, "testdata/zap-baseline.json", parseZAP), parseFile(t, "testdata/nuclei.jsonl", parseNuclei)...)
+	reps = append(reps, dastReport{scanner: "zap", ruleID: "10202", url: "http://evil.test/", severity: "high"}) // another origin
+	got, raw := mergeDAST("http://172.31.250.1:18099", reps)
+	if raw != 38 {
+		t.Errorf("raw %d, want 38 (26 zap + 12 nuclei, the other origin not counted)", raw)
+	}
+	both := map[string]bool{}
+	for _, f := range got {
+		if len(f.sources) == 2 {
+			if f.sources[0].scanner != "zap" || f.sources[1].scanner != "nuclei" || f.template != "*" || f.url != "http://172.31.250.1:18099/" {
+				t.Errorf("merged: %+v", f)
+			}
+			both[f.param] = true
+		}
+		if strings.Contains(f.url, "evil.test") {
+			t.Errorf("other origin kept: %+v", f)
+		}
+	}
+	// ZAP reports 10035 (HSTS) only over https, so 7 of Nuclei's 8 missing headers are shared.
+	if want := []string{"content-security-policy", "cross-origin-embedder-policy", "cross-origin-opener-policy", "cross-origin-resource-policy",
+		"permissions-policy", "x-content-type-options", "x-frame-options"}; !slices.Equal(sortedKeys(both), want) {
+		t.Errorf("shared headers %v, want %v", sortedKeys(both), want)
+	}
+	// A missing header is one finding per origin, whichever pages reported it (ZAP: 5 for CSP); url = the smallest.
+	if n := countFunc(got, func(f dastFinding) bool { return f.class == "missing-header:content-security-policy" }); n != 1 {
+		t.Errorf("%d CSP findings, want 1 per origin", n)
+	}
+	csp := got[slices.IndexFunc(got, func(f dastFinding) bool { return f.param == "content-security-policy" })]
+	if csp.ruleID != "missing-header:content-security-policy" || csp.severity != "medium" || csp.title != "Content Security Policy (CSP) Header Not Set" ||
+		csp.sources[0].id != "10038-1" || csp.sources[1].id != "http-missing-security-headers:content-security-policy" || !slices.IsSorted(csp.refs) {
+		t.Errorf("csp: %+v", csp)
+	}
+	// ZAP alerts are one finding per site and parameter (BUG-28: its 5 example pages rotate between runs).
+	var leak []string
+	for _, f := range got {
+		if f.class == "zap:10036-2" {
+			leak = append(leak, f.template)
+		}
+	}
+	if !slices.Equal(leak, []string{"*"}) {
+		t.Errorf("10036-2 templates %v", leak)
+	}
+	t.Logf("%d findings from %d reports", len(got), raw)
+
+	// Nuclei's other classes stay per URL template; the stable url pick.
+	got, _ = mergeDAST("http://h:80", []dastReport{
+		{scanner: "nuclei", ruleID: "x", url: "http://h/api/Users/13", severity: "low"},
+		{scanner: "nuclei", ruleID: "x", url: "http://H:80/api/Users/12", severity: "medium", method: "POST"},
+		{scanner: "nuclei", ruleID: "x", url: "http://h/api/Users/550e8400-e29b-41d4-a716-446655440000"},
+		{scanner: "nuclei", ruleID: "x", url: "http://h/api/Users/me"},
+		{scanner: "nuclei", ruleID: "x", url: "http://h/api/Users/12", param: "q"},
+		{scanner: "nuclei", ruleID: "x", url: "http://h/" + strings.Repeat("é", 2000)},
+	})
+	if len(got) != 4 || got[0].template != "/api/Users/{id}" || got[0].url != "http://H:80/api/Users/12" || got[0].method != "POST" ||
+		got[0].severity != "medium" || got[1].template != "/api/Users/me" || got[2].param != "q" ||
+		len(got[3].url) > maxURL || !utf8.ValidString(got[3].url) {
+		t.Errorf("templates: %+v", got)
+	}
+}
+
+func sortedKeys(m map[string]bool) []string {
+	var k []string
+	for s := range m {
+		k = append(k, s)
+	}
+	slices.Sort(k)
+	return k
+}
+
+func countFunc[T any](s []T, f func(T) bool) (n int) {
+	for _, v := range s {
+		if f(v) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestRedact(t *testing.T) {
+	jwt := "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxIn0." + "c2lnbmF0dXJl"
+	in := "Set-Cookie: token=" + jwt + "; Path=/\nAuthorization: Bearer abc.def\npassword=hunter2&x=1 " +
+		`"apiKey": "k-123" session_id=` + strings.Repeat("Ab9", 12) + " ok\x00"
+	got := redact(in)
+	for _, leak := range []string{jwt, "abc.def", "hunter2", "k-123", strings.Repeat("Ab9", 12), "\x00"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("redact left %q in %q", leak, got)
+		}
+	}
+	if !strings.Contains(got, "Set-Cookie: [redacted]") || !strings.Contains(got, "x=1") || !strings.Contains(got, " ok") {
+		t.Errorf("redact: %q", got)
+	}
+	if got := redact(`<form action="/login" method="post">`); got != `<form action="/login" method="post">` {
+		t.Errorf("harmless evidence changed: %q", got)
+	}
+	long := redact(strings.Repeat("é ", 400))
+	if utf8.RuneCountInString(long) != maxEvidence || !strings.HasSuffix(long, "…") || !utf8.ValidString(long) {
+		t.Errorf("long evidence: %d characters", utf8.RuneCountInString(long))
+	}
+}
+
+// The DAST guard (D37 manifest approach): stamp age, then dast/metadata.json naming this build's release, at least as
+// many templates as dbupdate counted and the add-on with its pinned sha256. Missing/empty/partial/stale all fail.
+func TestCheckDAST(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
+	os.WriteFile(filepath.Join(dir, "updated"), []byte(now.Format(time.RFC3339)), 0o600)
+	for _, c := range []struct {
+		name         string
+		setup        func()
+		class, cause string
+	}{
+		{"missing", func() {}, "vulndb_missing", "DAST data missing"},
+		{"ok", func() { fakeDAST(t, dir, minTemplates, minTemplates, nucleiTemplatesRelease, true) }, "ok", ""},
+		{"empty templates", func() { fakeDAST(t, dir, 0, 14104, nucleiTemplatesRelease, true) }, "vulndb_missing", "incomplete: 0 of 14104"},
+		{"partial templates", func() { fakeDAST(t, dir, 6000, 6001, nucleiTemplatesRelease, true) }, "vulndb_missing", "incomplete: 6000 of 6001"},
+		{"too few for any release", func() { fakeDAST(t, dir, 10, 10, nucleiTemplatesRelease, true) }, "vulndb_missing", "incomplete: 10 of 5000"},
+		{"no add-on", func() { fakeDAST(t, dir, minTemplates, 0, nucleiTemplatesRelease, false) }, "vulndb_missing", "missing"},
+		{"damaged add-on", func() {
+			fakeDAST(t, dir, minTemplates, 0, nucleiTemplatesRelease, true)
+			os.WriteFile(filepath.Join(dir, "dast", "zap-addons", zapAddon), []byte("x"), 0o644)
+		}, "vulndb_missing", "does not match its pinned sha256"},
+		{"older release", func() { fakeDAST(t, dir, minTemplates, 0, "v10.0.0", true) }, "vulndb_stale", "this build pins " + nucleiTemplatesRelease},
+		{"not pruned (dbupdate before D38-01)", func() {
+			fakeDAST(t, dir, minTemplates, 0, nucleiTemplatesRelease, true)
+			os.WriteFile(filepath.Join(dir, "dast", "metadata.json"), fmt.Appendf(nil, `{"Release":%q,"Digest":"sha256:%s","Templates":%d}`,
+				nucleiTemplatesRelease, nucleiTemplatesSHA256, minTemplates), 0o644)
+		}, "vulndb_stale", "pruning: false"},
+		{"template edited (D38-08)", func() {
+			fakeDAST(t, dir, minTemplates, 0, nucleiTemplatesRelease, true)
+			os.WriteFile(filepath.Join(dir, "dast", "nuclei-templates", "http", "t7.yaml"), []byte("method: POST"), 0o644)
+		}, "vulndb_missing", "do not match the digest"},
+		{"symlink added", func() {
+			fakeDAST(t, dir, minTemplates, 0, nucleiTemplatesRelease, true)
+			os.Symlink("/etc", filepath.Join(dir, "dast", "nuclei-templates", "x"))
+		}, "vulndb_missing", "not a regular file"},
+		{"no metadata", func() {
+			fakeDAST(t, dir, minTemplates, 0, nucleiTemplatesRelease, true)
+			os.Remove(filepath.Join(dir, "dast", "metadata.json"))
+		}, "vulndb_missing", "missing"},
+		{"stale stamp", func() {
+			fakeDAST(t, dir, minTemplates, 0, nucleiTemplatesRelease, true)
+			os.WriteFile(filepath.Join(dir, "updated"), []byte(now.Add(-49*time.Hour).Format(time.RFC3339)), 0o600)
+		}, "vulndb_stale", "old"},
+	} {
+		c.setup()
+		err := CheckDAST(dir, 48*time.Hour, now)
+		var ce *classErr
+		got := "ok"
+		if errors.As(err, &ce) {
+			got = ce.class
+		} else if err != nil {
+			got = "unclassified"
+		}
+		if got != c.class || (err != nil && !strings.Contains(err.Error(), c.cause)) {
+			t.Errorf("%s: %s %v, want %s %q", c.name, got, err, c.class, c.cause)
+		}
+	}
+}
+
+// fakeDAST replaces dir/dast with n template files (.yaml), metadata naming release and count (0 = no count) and,
+// with addon, an add-on file whose sha256 becomes the pin for this test.
+func fakeDAST(t *testing.T, dir string, n, count int, release string, addon bool) {
+	t.Helper()
+	dast := filepath.Join(dir, "dast")
+	os.RemoveAll(dast)
+	tpl := filepath.Join(dast, "nuclei-templates", "http")
+	if err := os.MkdirAll(tpl, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(dast, "zap-addons"), 0o755)
+	os.WriteFile(filepath.Join(tpl, "README.md"), nil, 0o644)
+	for i := range n {
+		os.WriteFile(filepath.Join(tpl, fmt.Sprintf("t%d.yaml", i)), nil, 0o644)
+	}
+	tree, err := treeDigest(filepath.Join(dast, "nuclei-templates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dast, "metadata.json"), fmt.Appendf(nil, `{"Release":%q,"Digest":"sha256:%s","Templates":%d,"Tree":%q}`,
+		release, nucleiTemplatesSHA256, count, tree), 0o644)
+	if addon {
+		b := []byte("PK fake add-on")
+		sum := sha256.Sum256(b)
+		pin := zapAddonSHA256
+		zapAddonSHA256 = hex.EncodeToString(sum[:])
+		t.Cleanup(func() { zapAddonSHA256 = pin })
+		os.WriteFile(filepath.Join(dast, "zap-addons", zapAddon), b, 0o644)
+	}
+}
+
+// Detection-only pruning (D38-01, BUG-29): what dbupdate deletes, and that text in info, matchers and extractors
+// (what to look for, never sent) keeps a template.
+func TestAttacks(t *testing.T) {
+	head := "id: x\ninfo:\n  name: X\n  description: finds /etc/passwd, password= and https://oast.me\n  tags: tech,exposure\n"
+	get := "http:\n  - method: GET\n    path:\n      - \"{{BaseURL}}/status\"\n"
+	for _, c := range []struct {
+		name, tpl string
+		want      bool
+	}{
+		{"plain detection", head + get, false},
+		{"matchers and extractors quote payloads", head + get + "    matchers:\n    - type: word\n      words:\n        - \"sleep(5)\"\n        - \"password=\"\n" +
+			"    extractors:\n      - type: regex\n        regex:\n          - \"https://interact.sh/[a-z]+\"\n", false},
+		{"HEAD and OPTIONS", head + "http:\n  - method: HEAD\n    path: [\"{{BaseURL}}\"]\n  - raw:\n      - |\n        OPTIONS / HTTP/1.1\n        Host: {{Hostname}}\n", false},
+		{"intrusive tag under metadata (BUG-29)", "id: CVE-2026-1890\ninfo:\n  name: X\n  metadata:\n    tags: cve,wordpress,intrusive\n" + get, true},
+		{"attack tag at the top", strings.Replace(head, "tech,exposure", "exposure,sqli", 1) + get, true},
+		{"POST", head + strings.Replace(get, "GET", "post", 1), true},
+		{"raw PUT", head + "http:\n  - raw:\n      - |+\n        PUT /x HTTP/1.1\n        Host: {{Hostname}}\n", true},
+		{"PURGE", head + strings.Replace(get, "GET", "PURGE", 1), true},
+		{"third-party API", head + strings.Replace(get, "{{BaseURL}}/status", "https://api.slack.com/api/auth.test", 1), true},
+		{"raw Host header", head + "http:\n  - raw:\n      - |\n        GET / HTTP/1.1\n        Host: login.microsoftonline.com\n", true},
+		{"traversal", head + strings.Replace(get, "/status", "/?f=../../../../etc/passwd", 1), true},
+		{"callback host", head + strings.Replace(get, "/status", "/render?url=oast.live", 1), true},
+		{"interactsh", head + strings.Replace(get, "/status", "/?u={{interactsh-url}}", 1), true},
+		{"command", head + strings.Replace(get, "/status", "/?c=$(id)", 1), true},
+		{"login", head + strings.Replace(get, "/status", "/login?user=admin&password=admin", 1), true},
+		{"payload file", head + get + "    payloads:\n      p: helpers/payloads/command-injection.txt\n", true},
+	} {
+		if got := attacks([]byte(c.tpl)); got != c.want {
+			t.Errorf("%s: attacks = %v\n%s", c.name, got, requestText(c.tpl))
+		}
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "keep.yaml"), []byte(head+get), 0o644)
+	os.WriteFile(filepath.Join(dir, "drop.yaml"), []byte(head+strings.Replace(get, "GET", "DELETE", 1)), 0o644)
+	os.WriteFile(filepath.Join(dir, "notes.md"), []byte("method: POST"), 0o644)
+	if n, err := pruneTemplates(dir); n != 1 || err != nil {
+		t.Errorf("pruned %d, %v", n, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 2 {
+		t.Errorf("left %v", left)
+	}
+}
+
+// BUG-27: a Nuclei run counts only with a final stats line at 100 %.
+func TestNucleiDone(t *testing.T) {
+	stats := func(p string) string {
+		return `{"duration":"0:04:21","errors":"3","hosts":"1","matched":"19","percent":"` + p + `","requests":"8718","templates":"4560","total":"15522"}`
+	}
+	for in, want := range map[string]string{
+		"WARNING: sonic/ast …\n" + stats("0") + "\n" + stats("100") + "\n": "",
+		stats("100") + "\n" + stats("56") + "\n":                           "scanner_incomplete",
+		"[WRN] host unresponsive\n":                                        "scanner_incomplete",
+	} {
+		err := nucleiDone(in)
+		var ce *classErr
+		if want == "" && err != nil || want != "" && (!errors.As(err, &ce) || ce.class != want) {
+			t.Errorf("%q: %v, want %q", in, err, want)
+		}
+	}
+}
+
+func TestZapHost(t *testing.T) {
+	for in, want := range map[string]string{"http://juice-shop:3000/rest": "^juice-shop$", "http://172.23.0.3:80/": "^172[.]23[.]0[.]3$"} {
+		if got := zapHost(in); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+}
+
+// D38-04: more than maxDASTOutput bytes from a scanner fail the scan; exactly that many parse.
+func TestCapped(t *testing.T) {
+	drain := func(r io.Reader, _ func(dastReport)) error { _, err := io.Copy(io.Discard, r); return err }
+	if err := capped(drain, nil)(bytes.NewReader(make([]byte, maxDASTOutput))); err != nil {
+		t.Errorf("at the cap: %v", err)
+	}
+	var ce *classErr
+	if err := capped(drain, nil)(bytes.NewReader(make([]byte, maxDASTOutput+1))); !errors.As(err, &ce) || ce.class != "scanner_failed" {
+		t.Errorf("over the cap: %v", err)
+	}
+}
+
+// TestStopAtFirstMatch (BUG-35): a stop-at-first-match template's report is one finding per site, whichever path
+// answered first, so swagger.json one scan and swagger.yaml the next is the same finding.
+func TestStopAtFirstMatch(t *testing.T) {
+	if !stopFirst.MatchString("http:\n  - method: GET\n    stop-at-first-match: true\n") || stopFirst.MatchString("stop-at-first-match: false\n") {
+		t.Fatal("stopFirst")
+	}
+	key := func(path string) string {
+		found, _ := mergeDAST("http://h:8000", []dastReport{{scanner: "nuclei", ruleID: "swagger-api", url: "http://h:8000" + path, site: true}})
+		return found[0].template
+	}
+	if a, b := key("/swagger.json"), key("/api/swagger.yaml"); a != "*" || a != b {
+		t.Errorf("templates %q, %q, want * for both", a, b)
+	}
+	var got []dastReport
+	parseNuclei(strings.NewReader(`{"template-id":"swagger-api","template-path":"/templates/x.yaml","matched-at":"http://h:8000//api-docs"}`),
+		func(r dastReport) { got = append(got, r) })
+	if len(got) != 1 || got[0].url != "http://h:8000/api-docs" || got[0].tpl != "/templates/x.yaml" {
+		t.Errorf("parseNuclei: %+v", got)
+	}
+}

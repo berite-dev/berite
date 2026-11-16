@@ -1,0 +1,4 @@
+setuptools==82.0.1
+wheel
+setuptools-scm[toml]
+pkgconfig

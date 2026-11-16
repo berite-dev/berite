@@ -1,0 +1,233 @@
+// Formatting shared by the views. Values stay in the API's shape; these only render them.
+
+export const SEVERITIES = ['critical', 'high', 'medium', 'low']
+export const sevRank = (s) => { const i = SEVERITIES.indexOf(s); return i < 0 ? SEVERITIES.length : i }
+export const sevClass = (s) => `sev-${SEVERITIES.includes(s) || s === 'info' ? s : 'low'}` // info: DAST (D38), below low
+
+/** "2026-10-27 07:06" in local time; a grey dash is the caller's job for null. */
+export function when(iso) {
+  if (!iso) return ''
+  const d = new Date(iso), p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+/** pkg:npm/%40scope/name@1.2.3?x=y -> @scope/name@1.2.3 */
+export function pkg(purl) {
+  const m = /^pkg:[^/]+\/([^?#]+)/.exec(purl ?? '')
+  return m ? decodeURIComponent(m[1]) : ''
+}
+
+/** "GET /login" for a DAST finding's URL (D38); the origin shows as its repository. */
+function urlPath(f) {
+  let p = f.url ?? ''
+  try { p = new URL(p).pathname } catch { /* not a URL: show as stored */ }
+  return [f.method, p].filter(Boolean).join(' ')
+}
+
+/** Where a finding lives: file:line for code, package@version for a dependency, method + URL path for DAST. */
+// D41: the UI word for kind `sast` is "Code"; every other kind shows as the API spells it
+export const kindName = (k) => ({ sast: 'Code', cloud: 'Cloud' }[k] ?? k)
+export const where = (f) => (f.kind === 'dast' ? urlPath(f) : f.kind === 'cloud' ? shortResource(f.resource) : f.purl ? pkg(f.purl) : f.line && f.file ? `${f.file}:${f.line}` : f.file || '')
+
+// D47 cloud providers as the UI names them, with what each calls its account, resource id and region
+export const CLOUDS = { aws: ['AWS', 'Account', 'Resource ARN', 'Region'], azure: ['Azure', 'Subscription', 'Resource ID', 'Location'], gcp: ['GCP', 'Project', 'Resource name', 'Region'] }
+export const cloudName = (p) => CLOUDS[p]?.[0] ?? p
+/** "AWS · 000000000000": a cloud finding's account, or a cloud scan's accounts (none before it finished) */
+export const cloudLabel = (p, accounts) => [cloudName(p), ...(accounts ?? [])].join(' · ')
+/**
+ * A cloud resource without what its row already says (account, region): arn:aws:ec2:us-east-1:123:instance/i-1 →
+ * instance/i-1, an Azure id → its last type/name pair, a GCP name as is.
+ */
+export function shortResource(r) {
+  if (!r) return ''
+  if (r.startsWith('arn:')) return r.split(':').slice(5).join(':') || r
+  const az = /\/providers\/.*?([^/]+\/[^/]+)$/.exec(r)
+  return az ? az[1] : r
+}
+
+/** owner/repo (GitLab: group/…/project) of a repo URL https://host/owner/repo, as the API's full_name. */
+export const fullName = (url) => url.replace(/^https:\/\/[^/]+\//, '')
+
+/**
+ * " · GitLab" when another of `urls` has the same owner/repo on another host, else '' (BUG-37: github.com/acme/app
+ * and its GitLab twin read as one repo); two GitLab hosts with the same path get the host instead. The nbsp keeps
+ * "· GitLab" together when a narrow cell wraps.
+ */
+export function twin(url, urls) {
+  const host = (u) => u.split('/')[2], prov = (u) => (host(u) === 'github.com' ? 'GitHub' : 'GitLab')
+  const twins = urls.filter((u) => u && u !== url && fullName(u) === fullName(url))
+  return twins.length ? ` ·\u00a0${twins.some((u) => prov(u) === prov(url)) ? host(url) : prov(url)}` : ''
+}
+export const repoName = (url, urls) => fullName(url) + twin(url, urls)
+
+/** A ref as people read it: a full commit sha (a PR head) cut to 7 characters, a branch as is. */
+export const shortRef = (ref) => (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref ?? '') ? ref.slice(0, 7) : ref ?? 'HEAD')
+
+/** An image ID as `docker images` shows it: sha256:1a2b… → 1a2b3c4d5e6f (D48 image_digest). */
+export const shortDigest = (d) => d.replace(/^sha256:/, '').slice(0, 12)
+
+/** A Go dependency finding's govulncheck verdict (D48); '' when unknown (null), which is every other finding too. */
+export const reachText = (f) => (f.reachable == null ? '' : f.reachable ? 'Reachable' : 'Not reachable')
+
+/** A pull request as its provider writes it: GitHub #12, GitLab merge request !12. */
+export const prTag = (url, n) => `${url.split('/')[2] === 'github.com' ? '#' : '!'}${n}`
+/** A repo scan's ref, + its PR: "0c5d8e1 #12" */
+export const refText = (s) => shortRef(s.ref) + (s.pr ? ` ${prTag(s.repo, s.pr)}` : '')
+
+/** What a scan looked at: the directory, a DAST scan's target URL (D38), an image ref (D48), or a repo scan's owner/repo@ref (D39), + its PR; `scans` tells twin repos apart. */
+export const scanLabel = (s, scans = []) => s.path ?? s.target ?? s.image ?? (s.cloud ? cloudLabel(s.cloud, s.cloud_accounts) : null) ?? (s.repo ? `${fullName(s.repo)}@${refText(s)}${twin(s.repo, scans.map((x) => x.repo))}` : '')
+
+/**
+ * Repository label for a finding's asset. Findings carry the absolute asset path, scans the path relative to the
+ * scan root, so a scan's relative path that ends the asset names it; a repo scan's asset is the repo URL (D39),
+ * shown as owner/repo, or for a PR or another branch `<url>#pr/12` / `<url>@<ref>` (D39-06), shown as owner/repo #12 /
+ * owner/repo@ref; anything else shows as stored.
+ */
+export function repoOf(asset, scans) {
+  for (const s of scans) {
+    const rest = s.repo && asset.startsWith(s.repo) ? asset.slice(s.repo.length) : null
+    const pr = /^#pr\/(\d+)$/.exec(rest)
+    if (rest === '' || pr || rest?.[0] === '@') {
+      return fullName(s.repo) + (pr ? ` ${prTag(s.repo, pr[1])}` : rest && `@${shortRef(rest.slice(1))}`) + twin(s.repo, scans.map((x) => x.repo))
+    }
+    if (s.path && !s.path.startsWith('/') && s.path !== '.' && asset.endsWith(`/${s.path}`)) return s.path
+  }
+  return asset
+}
+/** The Findings filter's label of a finding's asset: a cloud finding's asset is its provider, so its account goes with it (D47). */
+export const assetOf = (f, scans) => (f.kind === 'cloud' ? cloudLabel(f.asset, [f.account]) : repoOf(f.asset, scans))
+
+/** Prowler's remediation is Markdown (D47): its **bold** and `code` marks dropped, so it reads as plain text (never rendered as HTML). */
+export const plainMd = (t) => t.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/`([^`\n]+)`/g, '$1')
+
+/** Scanner text in blocks (BUG-33): a run of "* " lines is a list, the rest stays text. Rendered as text, never HTML. */
+export function blocks(text) {
+  const out = []
+  for (const line of text.split('\n')) {
+    const item = /^\s*\*\s+(.*)$/.exec(line)
+    const last = out.at(-1)
+    if (item) last?.items ? last.items.push(item[1]) : out.push({ items: [item[1]] })
+    else if (last && !last.items) last.text += `\n${line}`
+    else out.push({ text: line })
+  }
+  return out.map((b) => (b.items ? b : { text: b.text.trim() })).filter((b) => b.items || b.text)
+}
+
+export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`
+
+// D33 triage reasons, as the UI says them; D60 ignore_file is set by a .beriteignore pattern, never by the Ignore form
+export const REASONS = { false_positive: 'false positive', accepted_risk: 'accepted risk', ignore_file: '.beriteignore' }
+/** A finding's status as its row says it: "ignored by .beriteignore" (D60), else the status. */
+export const statusText = (f) => (f.ignored_reason === 'ignore_file' ? 'ignored by .beriteignore' : f.status)
+
+/** A license finding's license as the UI says it (D35: "unknown" means the lockfile gave none). */
+export const licenseText = (f) => (f.license === 'unknown' ? 'No license found' : f.license)
+
+/** Why a license finding exists; rule_id is license-unknown or license-denied (D35). The API doesn't expose the list in effect. */
+export const licenseWhy = (f) => (f.rule_id === 'license-denied'
+  ? `${f.license} is on the license deny list (BERITE_LICENSE_DENY on the worker; by default the source-available licenses BUSL-1.1, SSPL-1.0, Elastic-2.0 and Commons-Clause).`
+  : `${f.file || 'The lockfile'} lists this package without a license, so Berite can’t tell what it may be used under. Check the package’s own license.`)
+
+/** A finding's name. D47: Prowler's check title states the passing state ("S3 bucket is not publicly accessible…"), so a
+ * cloud finding is named by its own failure message (status_extended, the API's `description`). */
+export const findingTitle = (f) => (f.kind !== 'cloud' ? f.title : f.description?.trim() || `Failed: ${f.title}`)
+
+/** The row's extra fact: a dependency's lowest fix version (fixed_in is ascending), an IaC resource, a DAST parameter, a
+ * cloud finding's check (its title). A license title already names the license. */
+export function rowNote(f) {
+  if (f.kind === 'cloud') return `Check: ${f.title}`
+  if (f.kind === 'dependency') return f.fixed_in?.length ? `Fixed in ${f.fixed_in[0]}` : 'No fix known yet'
+  // a missing-header rule id already ends in its header
+  if (f.kind === 'dast') return f.parameter && !f.rule_id.endsWith(`:${f.parameter}`) ? `parameter ${f.parameter}` : ''
+  return f.kind === 'iac' ? f.resource ?? '' : ''
+}
+
+/** A scan's open findings per kind (D35 findings_by_kind), e.g. "2 secrets, 13 dependencies"; zero kinds are left out. */
+const KINDS = [['secret', 'secret'], ['dependency', 'dependency', 'dependencies'], ['iac', 'IaC', 'IaC'], ['license', 'license', 'licenses'], ['dast', 'DAST finding', 'DAST findings'], ['sast', 'code finding', 'code findings'], ['cloud', 'cloud finding', 'cloud findings']]
+// nbsp inside an item, so "29 IaC" never breaks across lines
+export const byKind = (s) => KINDS.filter(([k]) => s.findings_by_kind?.[k]).map(([k, one, many]) => plural(s.findings_by_kind[k], one, many).replace(' ', '\u00a0')).join(', ')
+
+// what closes a coverage gap (D35 `fix`); D33/D34 scans have no `fix`, and their gaps were all closed by pinning
+const GAP_FIX = { pin: 'pin exact versions', lockfile: 'add a lockfile' }
+export function gapHint(gaps) {
+  const fixes = Object.keys(GAP_FIX).filter((k) => gaps.some((g) => (g.fix ?? 'pin') === k)).map((k) => GAP_FIX[k])
+  return fixes.length ? `${fixes.join(' or ').replace(/^./, (c) => c.toUpperCase())}, then scan again.` : ''
+}
+
+/** "13 dependencies not checked" (D33 coverage gaps), '' when the scan checked them all or predates the count. */
+export const unchecked = (s) => (s.unchecked_dependencies ? `${plural(s.unchecked_dependencies, 'dependency', 'dependencies')} not checked` : '')
+
+/** "07:06" today, else the date; for "finished …" lines. */
+export const whenShort = (iso) => (new Date(iso).toDateString() === new Date().toDateString() ? when(iso).slice(11) : when(iso).slice(0, 10))
+
+/** 45 s, 1 m 19 s, 2 h 3 m */
+export function duration(a, b) {
+  if (!a || !b) return ''
+  const s = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 1000))
+  if (s < 60) return `${s} s`
+  if (s < 3600) return `${Math.floor(s / 60)} m ${s % 60} s`
+  return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} m`
+}
+
+// The scan's error is a class (internal/scan errClass + FailStale); these say what happened and what to do, so the UI
+// never shows the raw class. The age of a stale DB is not in the API yet (app-ui.md "For @backend" 5).
+const ERRORS = {
+  vulndb_stale: 'The vulnerability database is out of date. Run berite dbupdate, then scan again.',
+  vulndb_missing: 'The vulnerability database is missing. Run berite dbupdate, then scan again.',
+  path_rejected: 'That path is not a directory under the scan root. Check the folder name, then scan again.',
+  scanner_failed: 'A scanner exited with an error. The worker log names it; scan again once it is fixed.',
+  scanner_incomplete: 'Nuclei didn’t run all its checks, so nothing was marked fixed. The worker log has the details; scan again.',
+  scanner_oom: 'A scanner ran out of memory in its sandbox. The worker log names it; scan a smaller folder or repository.',
+  sandbox_error: 'A scanner sandbox could not start. Check that Docker is running, then scan again.',
+  timeout: 'The scan ran past its time limit (BERITE_SCAN_TIMEOUT). Raise the limit or scan a smaller folder.',
+  interrupted: 'The worker stopped before the scan finished, for example on a restart. Scan again.',
+  internal_error: 'Berite hit an internal error. The worker log has the details; scan again.',
+  git_unsupported: 'This folder is a git worktree or submodule checkout, or uses a git index Berite can’t read. Scan the main checkout, or start the scan through the API with include_untracked.',
+  git_copy_failed: 'A tracked file in this folder could not be read. Check the files’ permissions, then scan again.',
+  target_rejected: 'That URL is no longer on the worker’s allow-list (BERITE_DAST_TARGETS). Add it there, then scan again.',
+  dast_network: 'The DAST network (BERITE_DAST_NETWORK) is missing, not internal, or holds a container that is not an allow-listed target. The worker log names it; fix that, then scan again.',
+  request_cap: 'The web app scan hit its request limit (BERITE_DAST_MAX_REQUESTS). Raise the limit, then scan again.',
+  git_network: 'The clone sandbox network is missing or not internal (BERITE_GIT_NETWORK). The worker log names it.',
+  clone_failed: 'The repository could not be cloned. Check the branch or commit; a private repository also needs the provider token (BERITE_GITHUB_TOKEN or BERITE_GITLAB_TOKEN).',
+  clone_timeout: 'The clone took over 5 minutes, so Berite stopped it. Check that the Git host is reachable, or scan a smaller repository.',
+  repo_too_large: 'The repository is over the size or file limit at that ref (BERITE_REPO_MAX_BYTES, BERITE_REPO_MAX_FILES); nothing was checked out. Raise the limits or scan a smaller ref.',
+  repo_deleted: 'The repository was removed from Berite before the scan started. Add it again to scan it.',
+  repo_rejected: 'The worker refused this repository or ref. BERITE_GITLAB_URL may have changed since the repository was added.',
+  image_missing: 'The image was no longer in this host’s Docker when the scan started. Pull or build it again, then scan again.',
+  image_too_large: 'The image is over the size or file limit (BERITE_IMAGE_MAX_BYTES, BERITE_IMAGE_MAX_FILES; 8\u00a0GiB and 500,000 files by default), so it was not scanned. Raise the limits or scan a smaller image.',
+  image_unsupported: 'A layer of this image is compressed with zstd or is damaged, so Berite can’t read it and nothing was scanned. Rebuild the image with gzip layers, then scan again.',
+  cloud_not_configured: 'The worker has no credentials for this cloud provider, so nothing was checked. Set them on the worker (see “Cloud accounts” in the docs), restart it, then scan again.',
+  cloud_network: 'The cloud scan network (BERITE_CLOUD_NETWORK) is missing or not internal, so the scanner did not start. Fix that on the worker, then scan again.',
+  cloud_auth: 'The cloud provider rejected the worker’s credentials, or they have expired. Renew them on the worker, restart it, then scan again.',
+}
+export const errorText = (e) => ERRORS[e] ?? 'The scan failed. The worker log has the details; scan again.'
+
+// D39 providers as GET /v1/repos reports them: token_set comes from the worker (null = none has reported yet)
+const PROVIDERS = { github: ['GitHub', 'BERITE_GITHUB_TOKEN', 'BERITE_GITHUB_WEBHOOK_SECRET'], gitlab: ['GitLab', 'BERITE_GITLAB_TOKEN', 'BERITE_GITLAB_WEBHOOK_SECRET'] }
+export const providerName = (name) => PROVIDERS[name]?.[0] ?? name
+export function tokenText(p) {
+  const [name, env] = PROVIDERS[p.name] ?? [p.name, 'its token']
+  if (p.token_set) return `${name} connected: the worker has ${env}.`
+  if (p.token_set === false) return `${name} not connected: set ${env}.`
+  return `${name}: no worker has reported yet, so it is not known whether ${env} is set.`
+}
+export const webhookText = (p) => (p.webhook ? 'Webhooks on.' : `Webhooks off: set ${PROVIDERS[p.name]?.[2] ?? 'the webhook secret'}.`)
+
+/** "Import · semgrep" for a SARIF upload (D41: an import's scanner is its tool names, comma-separated), '' for a scan. */
+export const importText = (s) => (s.type === 'import' ? `Import · ${s.scanner === 'import' ? 'SARIF' : s.scanner.split(',').join(', ')}` : '')
+
+/** https://cwe.mitre.org/… for "CWE-78" (D41); null for anything else, so scanner data never becomes a link target. */
+export const cweUrl = (c) => (/^CWE-\d+$/.test(c) ? `https://cwe.mitre.org/data/definitions/${c.slice(4)}.html` : null)
+
+/** The flagged code without its common indent (D41 snippets keep the file's), so one line doesn't start mid-block. Text only. */
+export function dedent(code) {
+  const lines = code.replace(/\s+$/, '').split('\n')
+  const cut = Math.min(...lines.filter((l) => l.trim()).map((l) => /^[ \t]*/.exec(l)[0].length))
+  return lines.map((l) => l.slice(Math.min(cut, /^[ \t]*/.exec(l)[0].length))).join('\n')
+}
+
+/** "3.4 MiB" for a file picked for upload; the API's cap is 20 MiB. */
+export const bytes = (n) => (n < 1024 ? `${n}\u00a0B` : n < 1048576 ? `${(n / 1024).toFixed(1)}\u00a0KiB` : `${(n / 1048576).toFixed(1)}\u00a0MiB`) // nbsp: "9.4 KiB" never breaks
+
+/** berite-tow-on-demand-scan-89 */
+export const fileStem = (s) => `berite-${scanLabel(s).replace(/^(https?:)?\/+/, '').replace(/[^\w.-]+/g, '_') || 'root'}-scan-${s.id}`

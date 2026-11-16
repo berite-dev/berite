@@ -1,0 +1,21 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.mass-assignment-permit-all
+    message: >-
+      permit! marks every request parameter as allowed. Any attribute the model has (admin, role, owner id, a
+      balance) can then be set by whoever sends the request (mass assignment).
+    severity: HIGH
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-915"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        List the attributes a user may set: params.require(:user).permit(:name, :email). Set privileged attributes
+        (admin, role, account_id) in code from the signed-in user, never from params.
+    paths:
+      exclude: ["*_spec.rb", "*_test.rb", "spec/", "test/"]
+    pattern-either:
+      - pattern: $P.permit!
+      - pattern: ActionController::Parameters.permit_all_parameters = true

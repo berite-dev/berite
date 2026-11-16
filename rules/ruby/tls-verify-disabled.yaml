@@ -1,0 +1,41 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.tls-verify-disabled
+    message: >-
+      TLS certificate checking is turned off (VERIFY_NONE, verify_ssl / ssl_verifypeer / verify: false). Anyone on
+      the network path can pose as the server and read or change the traffic, including credentials sent with it.
+    severity: HIGH
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Keep the default (OpenSSL::SSL::VERIFY_PEER). For a private CA pass its certificate (ca_file / cert_store)
+        instead of turning checks off.
+    paths:
+      exclude: ["*_spec.rb", "*_test.rb", "spec/", "test/"]
+    patterns:
+      - pattern-either:
+          - pattern: OpenSSL::SSL::VERIFY_NONE
+          - pattern: '$F(..., verify_ssl: false, ...)'
+          - pattern: '$F(..., ssl_verifypeer: false, ...)'
+          - pattern: '$F(..., ssl_verifyhost: 0, ...)'
+          - pattern: '$F(..., ssl_verify_peer: false, ...)'
+          - pattern: '$F(..., verify_peer: false, ...)'
+          - pattern: '$F(..., ssl: {..., verify: false, ...}, ...)'
+          - pattern: '$O.$F(..., verify_ssl: false, ...)'
+          - pattern: '$O.$F(..., ssl_verifypeer: false, ...)'
+          - pattern: '$O.$F(..., ssl_verify_peer: false, ...)'
+          - pattern: '$O.$F(..., verify_peer: false, ...)'
+          - pattern: '$O.$F(..., ssl: {..., verify: false, ...}, ...)'
+          - pattern: $C.ssl.verify = false
+          - pattern: $C.ssl_verify_peer = false
+          - pattern: $C.verify_ssl = false
+      # only in a development run (a local endpoint with a self-signed certificate)
+      - pattern-not-inside: $S if $ENV.development?
+      - pattern-not-inside: |
+          if $ENV.development?
+            ...
+          end

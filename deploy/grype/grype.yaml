@@ -1,0 +1,7 @@
+# grype ignore list for berite-grype:0.121.0. Gate: grype -c deploy/grype/grype.yaml docker:berite-grype:0.121.0 --fail-on high
+# One rule per vulnerability + package version, so a docker/docker bump or any new CVE fails the gate again.
+# Drop this entry when Grype moves to a docker/docker (moby) release with a fix for GO-2026-4887 and we bump.
+ignore:
+  - vulnerability: GO-2026-4887
+    package: { name: github.com/docker/docker, version: v28.5.2+incompatible, type: go-module, location: /grype }
+    reason: "CVE-2026-34040; no fixed version; the bug is in the daemon's AuthZ code, Grype links only the client, runs --network none and gets no Docker socket"

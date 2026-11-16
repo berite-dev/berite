@@ -1,0 +1,28 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.xml-external-entities
+    message: >-
+      XML is parsed with external entities or DTD loading turned on (Nokogiri NOENT / DTDLOAD, LibXML NOENT). A
+      crafted document can read local files or make the server send requests (XXE).
+    severity: HIGH
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-611"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Parse with the default options (Nokogiri::XML(xml) keeps NONET and no entity substitution). Do not call
+        .noent / .dtdload, and keep ActiveSupport's XmlMini on its default (REXML) backend.
+    paths:
+      exclude: ["*_spec.rb", "*_test.rb", "spec/", "test/"]
+    pattern-either:
+      - pattern: Nokogiri::XML::ParseOptions::NOENT
+      - pattern: Nokogiri::XML::ParseOptions::DTDLOAD
+      - pattern: Nokogiri::XML::ParseOptions::HUGE
+      - pattern: LibXML::XML::Parser::Options::NOENT
+      - pattern: XML::Parser::Options::NOENT
+      - pattern: LibXML::XML.default_substitute_entities = true
+      # Nokogiri::XML(xml) { |config| config.noent }
+      - pattern: $C.noent
+      - pattern: $C.dtdload

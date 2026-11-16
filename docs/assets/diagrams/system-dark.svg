@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 680" width="1000" height="680" role="img" aria-labelledby="t d" font-family="system-ui, sans-serif" font-size="13">
+<title id="t">Berite system diagram</title>
+<desc id="d">Browsers and CI call the api, which serves the landing page, the app, the docs and /v1. The api writes scans and jobs to PostgreSQL; the worker takes the jobs and starts scanner sandboxes through the Docker socket. The api reaches Docker only through docker-proxy, to look up images. Code scanners run with no network; DAST scanners reach only the allow-listed targets on the internal dast network; clone sandboxes reach the Git host only through git-proxy; the cloud scanner reaches the provider APIs only through cloud-proxy. The worker writes SBOM and SARIF files to the blobs volume. dbupdate is the only part that downloads vulnerability data.</desc>
+<!-- colours: dark palette; docs/scripts/diagrams.sh writes the light file by swapping the hex values -->
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path fill="#93a4bd" d="M0 0L10 5L0 10z"/></marker></defs>
+<rect fill="#0a1020" width="1000" height="680"/>
+
+<!-- clients -->
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="20" y="40" width="180" height="56" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="110" y="64" text-anchor="middle">Browser</text>
+<text fill="#93a4bd" font-size="12" x="110" y="83" text-anchor="middle">people using the app</text>
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="20" y="116" width="180" height="56" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="110" y="140" text-anchor="middle">CI, scripts, webhooks</text>
+<text fill="#93a4bd" font-size="12" x="110" y="159" text-anchor="middle">bearer token or signature</text>
+
+<!-- api -->
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="270" y="40" width="250" height="132" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="395" y="64" text-anchor="middle">api</text>
+<text fill="#e6edf3" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" x="290" y="90">/</text><text fill="#93a4bd" font-size="12" x="370" y="90">landing page</text>
+<text fill="#e6edf3" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" x="290" y="110">/app/</text><text fill="#93a4bd" font-size="12" x="370" y="110">web app</text>
+<text fill="#e6edf3" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" x="290" y="130">/docs/</text><text fill="#93a4bd" font-size="12" x="370" y="130">these docs</text>
+<text fill="#e6edf3" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" x="290" y="150">/v1/</text><text fill="#93a4bd" font-size="12" x="370" y="150">API for CI and the app</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M200 68H268" marker-end="url(#a)"/>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M200 144H268" marker-end="url(#a)"/>
+
+<!-- postgres -->
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="270" y="232" width="250" height="64" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="395" y="257" text-anchor="middle">PostgreSQL</text>
+<text fill="#93a4bd" font-size="12" x="395" y="278" text-anchor="middle">scans, findings, repos + the job queue</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M395 172V230" marker-end="url(#a)"/>
+<text fill="#93a4bd" font-size="12" x="403" y="206">writes scans, jobs</text>
+
+<!-- worker -->
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="270" y="356" width="250" height="64" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="395" y="381" text-anchor="middle">worker</text>
+<text fill="#93a4bd" font-size="12" x="395" y="402" text-anchor="middle">takes jobs, stores findings</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M395 298V354" marker-start="url(#a)" marker-end="url(#a)"/>
+<text fill="#93a4bd" font-size="12" x="403" y="330">jobs in, findings out</text>
+
+<!-- blobs -->
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="20" y="356" width="180" height="64" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="110" y="381" text-anchor="middle">blobs volume</text>
+<text fill="#93a4bd" font-size="12" x="110" y="402" text-anchor="middle">SBOM + SARIF per scan</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M268 388H202" marker-end="url(#a)"/>
+<text fill="#93a4bd" font-size="12" x="210" y="380">writes</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M285 174L150 354" marker-end="url(#a)"/>
+<text fill="#93a4bd" font-size="12" x="140" y="262">api reads</text>
+<text fill="#93a4bd" font-size="12" x="140" y="278">(exports)</text>
+
+<!-- docker -->
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="600" y="40" width="190" height="64" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="695" y="65" text-anchor="middle">docker-proxy</text>
+<text fill="#93a4bd" font-size="12" x="695" y="86" text-anchor="middle">image lookups only</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M520 72H598" marker-end="url(#a)"/>
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="600" y="356" width="190" height="64" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="695" y="381" text-anchor="middle">Docker Engine</text>
+<text fill="#93a4bd" font-size="12" x="695" y="402" text-anchor="middle">on the host</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M695 104V354" marker-end="url(#a)"/>
+<text fill="#93a4bd" font-size="12" x="703" y="232">filtered socket</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M520 388H598" marker-end="url(#a)"/>
+<text fill="#93a4bd" font-size="12" x="530" y="380">socket</text>
+
+<!-- vuln data -->
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="830" y="40" width="150" height="64" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="905" y="65" text-anchor="middle">vuln-data hosts</text>
+<text fill="#93a4bd" font-size="12" x="905" y="86" text-anchor="middle">listed in /v1/outbound</text>
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="830" y="232" width="150" height="64" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="905" y="257" text-anchor="middle">dbupdate</text>
+<text fill="#93a4bd" font-size="12" x="905" y="278" text-anchor="middle">one-shot, daily</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M905 230V106" marker-end="url(#a)"/>
+<text fill="#93a4bd" font-size="12" x="913" y="172">downloads</text>
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="830" y="356" width="150" height="64" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="905" y="381" text-anchor="middle">vulndb volume</text>
+<text fill="#93a4bd" font-size="12" x="905" y="402" text-anchor="middle">read-only for scans</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M905 298V354" marker-end="url(#a)"/>
+
+<!-- sandboxes -->
+<rect fill="none" stroke="#93a4bd" stroke-dasharray="5 4" stroke-width="1.2" x="20" y="470" width="960" height="194" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="36" y="494">Scanner sandboxes</text>
+<text fill="#93a4bd" font-size="12" x="182" y="494">one container per scanner: read-only root, no capabilities, memory cap, no host ports</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M695 420V468" marker-end="url(#a)"/>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M905 420V468" marker-end="url(#a)"/>
+
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="36" y="512" width="220" height="56" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="146" y="536" text-anchor="middle">Code scanners</text>
+<text fill="#93a4bd" font-size="12" x="146" y="555" text-anchor="middle">secrets, deps, IaC, licences, code</text>
+<text fill="#6ea8ff" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" x="146" y="596" text-anchor="middle">network: none</text>
+<text fill="#93a4bd" font-size="12" x="146" y="616" text-anchor="middle">reach nothing</text>
+
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="272" y="512" width="220" height="56" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="382" y="536" text-anchor="middle">DAST scanners</text>
+<text fill="#93a4bd" font-size="12" x="382" y="555" text-anchor="middle">passive + detection-only</text>
+<text fill="#6ea8ff" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" x="382" y="596" text-anchor="middle">network: dast (internal)</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M382 604V626" marker-end="url(#a)"/>
+<text fill="#e6edf3" font-size="12" x="382" y="644" text-anchor="middle">allow-listed targets only</text>
+
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="508" y="512" width="220" height="56" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="618" y="536" text-anchor="middle">Clone sandbox</text>
+<text fill="#93a4bd" font-size="12" x="618" y="555" text-anchor="middle">shallow, read-only clone</text>
+<text fill="#6ea8ff" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" x="618" y="596" text-anchor="middle">network: git (internal)</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M618 604V626" marker-end="url(#a)"/>
+<text fill="#e6edf3" font-size="12" x="618" y="644" text-anchor="middle">git-proxy → GitHub, your GitLab</text>
+
+<rect fill="#111a2e" stroke="#93a4bd" stroke-width="1.2" x="744" y="512" width="220" height="56" rx="4"/>
+<text fill="#e6edf3" font-weight="600" font-size="14" x="854" y="536" text-anchor="middle">Cloud scanner</text>
+<text fill="#93a4bd" font-size="12" x="854" y="555" text-anchor="middle">read-only credentials</text>
+<text fill="#6ea8ff" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" x="854" y="596" text-anchor="middle">network: cloud (internal)</text>
+<path stroke="#93a4bd" fill="none" stroke-width="1.4" d="M854 604V626" marker-end="url(#a)"/>
+<text fill="#e6edf3" font-size="12" x="854" y="644" text-anchor="middle">cloud-proxy → provider APIs</text>
+</svg>

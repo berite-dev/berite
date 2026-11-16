@@ -1,0 +1,31 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.nosql-where
+    message: >-
+      A MongoDB $where clause is built from a non-constant string. $where runs JavaScript on the database server, so
+      a value spliced into it is code injection.
+    severity: HIGH
+    languages: [javascript, typescript]
+    options:
+      symbolic_propagation: true # `const n = Number(id)` then `'...' + n` is still a number
+    metadata:
+      cwe: ["CWE-943", "CWE-94"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Replace $where with ordinary query operators ($eq, $in, $expr). If $where is unavoidable, pass a constant
+        function and never splice values into its source.
+    patterns:
+      - pattern-either:
+          - pattern: '{..., $where: $X, ...}'
+          - pattern: $Q.$where($X)
+      - pattern-not: '{..., $where: "...", ...}'
+      - pattern-not: '{..., $where: function (...) { ... }, ...}'
+      - pattern-not: '{..., $where: (...) => $Y, ...}'
+      - pattern-not: $Q.$where("...")
+      - pattern-not: $Q.$where(function (...) { ... })
+      - pattern-not: '{..., $where: "..." + Number(...), ...}'
+      - pattern-not: '{..., $where: "..." + parseInt(...), ...}'
+      - pattern-not: '{..., $where: "..." + parseFloat(...), ...}'
+      - focus-metavariable: $X

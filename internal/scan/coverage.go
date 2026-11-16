@@ -1,0 +1,512 @@
+package scan
+
+import (
+	"bufio"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/berite-dev/berite/internal/jsonstream"
+)
+
+// coverageGap is one manifest whose declared dependencies the scan could not check (D33, D35), or one lockfile
+// whose package licenses it could not check (D36).
+type coverageGap struct {
+	File      string   `json:"file"`              // relative to the scanned dir; "" for cloud
+	Check     string   `json:"check"`             // "vulnerabilities", "licenses" (D36), "code" (D41: a file or package dir SAST could not fully check) or "cloud" (D47)
+	Service   string   `json:"service,omitempty"` // cloud: the provider's service (s3, ec2, …) whose checks could not read (all of) its data
+	Ecosystem string   `json:"ecosystem"`         // cloud: AWS, Azure or GCP
+	Count     int      `json:"count"`
+	Examples  []string `json:"examples"` // first ≤ 5 names, file order
+	Reason    string   `json:"reason"`
+	Fix       string   `json:"fix"` // "pin": exact versions would fix it; "lockfile": a lockfile would; "": nothing to pin (URLs, -e)
+	blind     bool     // code (D41): the scanner did not check File at all, so its earlier findings there stay open
+}
+
+const (
+	uncheckedReason = "not in the SBOM with an exact version (a plain == pin), so it was not matched against the vulnerability data"
+	urlReason       = "installed from a URL, a path or in editable mode (-e), so there is no version to match against the vulnerability data"
+	mavenReason     = "no resolved version (missing, set by a parent POM or BOM, an undefined property or a range), so it was not matched against the vulnerability data"
+)
+
+// lockManifests are manifests that declare ranges and leave the resolved versions to a lockfile (D35). Syft reads
+// only the lockfile, so a manifest without one is not checked at all. A lockfile in the same dir or any dir above it
+// (npm/Cargo workspaces) counts. shortcut: an unrelated lockfile higher up also counts; fine for one-project repos.
+var lockManifests = map[string]struct {
+	ecosystem string
+	locks     []string
+	deps      func(io.Reader) ([]string, error)
+}{
+	"package.json":     {"npm", []string{"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock"}, jsonDeps("dependencies", "devDependencies", "optionalDependencies")},
+	"composer.json":    {"Packagist", []string{"composer.lock"}, jsonDeps("require", "require-dev")},
+	"Gemfile":          {"RubyGems", []string{"Gemfile.lock"}, gemfileDeps},
+	"Cargo.toml":       {"crates.io", []string{"Cargo.lock"}, tomlDeps},
+	"Pipfile":          {"PyPI", []string{"Pipfile.lock"}, tomlDeps},
+	"pyproject.toml":   {"PyPI", []string{"poetry.lock", "uv.lock", "pdm.lock", "pylock.toml", "requirements.txt"}, tomlDeps},
+	"setup.cfg":        {"PyPI", []string{"poetry.lock", "uv.lock", "pdm.lock", "pylock.toml", "requirements.txt"}, setupCfgDeps},
+	"build.gradle":     {"Maven", []string{"gradle.lockfile"}, gradleDeps},
+	"build.gradle.kts": {"Maven", []string{"gradle.lockfile"}, gradleDeps},
+	".csproj":          {"NuGet", []string{"packages.lock.json"}, nugetDeps}, // by extension, like .fsproj / .vbproj
+}
+
+// maxManifest caps how much of one manifest is read; a bigger one is checked up to there (logged).
+const maxManifest = 4 << 20
+
+// coverageGaps walks the dir the scanners saw for manifests with dependencies they did not check: requirements
+// files against the SBOM (D33, D34), lockfile-less manifests of other ecosystems and pom.xml dependencies Syft
+// could not resolve (D35). One entry per file. A file that cannot be read is logged.
+func coverageGaps(root *os.Root, idx sbomIndex) []coverageGap {
+	gaps := []coverageGap{}
+	fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			slog.Warn("coverage walk", "path", p, "err", err)
+			return nil
+		case d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules"):
+			return fs.SkipDir
+		case !d.Type().IsRegular():
+			return nil
+		}
+		name := d.Name()
+		switch ext := path.Ext(name); {
+		case strings.Contains(name, "requirements") && ext == ".txt":
+			if g, ok := readGap(root, p, func(r io.Reader) (coverageGap, error) { return requirementsGap(r, idx.pypi[p]) }); ok {
+				gaps = append(gaps, g)
+			}
+		case name == "pom.xml" && len(idx.maven[p]) > 0:
+			ex := idx.maven[p][:min(5, len(idx.maven[p]))]
+			gaps = append(gaps, coverageGap{File: p, Ecosystem: "Maven", Count: len(idx.maven[p]), Examples: ex, Reason: mavenReason, Fix: "pin"})
+		default:
+			if ext == ".fsproj" || ext == ".vbproj" {
+				ext = ".csproj"
+			}
+			m, ok := lockManifests[name]
+			if !ok && ext == ".csproj" {
+				m, ok = lockManifests[ext]
+			}
+			if !ok || hasLock(root, path.Dir(p), m.locks) {
+				return nil
+			}
+			if g, ok := readGap(root, p, func(r io.Reader) (coverageGap, error) {
+				names, err := m.deps(r)
+				g := coverageGap{Ecosystem: m.ecosystem, Count: len(names), Examples: names[:min(5, len(names))], Fix: "lockfile",
+					Reason: fmt.Sprintf("no lockfile (%s) in this folder or above it, so the installed versions are unknown and were not matched against the vulnerability data",
+						strings.Join(m.locks, ", "))}
+				return g, err
+			}); ok {
+				gaps = append(gaps, g)
+			}
+		}
+		return nil
+	})
+	for i := range gaps {
+		gaps[i].Check = "vulnerabilities"
+	}
+	return gaps
+}
+
+// readGap opens p under root and runs read on its first maxManifest bytes; ok = a gap with a count > 0.
+func readGap(root *os.Root, p string, read func(io.Reader) (coverageGap, error)) (g coverageGap, ok bool) {
+	f, err := root.Open(p)
+	if err != nil {
+		slog.Warn("coverage open", "path", p, "err", err)
+		return g, false
+	}
+	defer f.Close()
+	g, err = read(io.LimitReader(f, maxManifest))
+	if err != nil {
+		slog.Warn("coverage read", "path", p, "err", err) // what was read up to the error is kept
+	}
+	g.File = p
+	return g, g.Count > 0
+}
+
+// hasLock reports whether one of locks exists in dir or a dir above it, up to the scanned root.
+func hasLock(root *os.Root, dir string, locks []string) bool {
+	for {
+		for _, l := range locks {
+			if _, err := root.Stat(path.Join(dir, l)); err == nil {
+				return true
+			}
+		}
+		if dir == "." {
+			return false
+		}
+		dir = path.Dir(dir)
+	}
+}
+
+// requirementsGap checks one pip requirements file against its SBOM entries (D33, D34). The fix hint is "pin"
+// unless every unchecked line is a URL, path or -e install (QA N-1: those have no version to pin).
+func requirementsGap(r io.Reader, inSBOM map[string]bool) (coverageGap, error) {
+	n, urls, ex, err := uncheckedRequirements(r, inSBOM)
+	g := coverageGap{Ecosystem: "PyPI", Count: n, Examples: ex, Reason: uncheckedReason, Fix: "pin"}
+	switch {
+	case urls == n:
+		g.Reason, g.Fix = urlReason, ""
+	case urls > 0:
+		g.Reason += fmt.Sprintf("; %d of them are URL, path or -e installs, which have no version to pin", urls)
+	}
+	return g, err
+}
+
+// sbomIndex is what coverage and the license adapter need from the scan's SBOM, read in one streamed pass.
+type sbomIndex struct {
+	pypi  map[string]map[string]bool // file → PEP 503 names of PyPI components recorded with a version (D34)
+	maven map[string][]string        // pom.xml → "group:artifact" of dependencies Syft could not resolve a version for
+	purls map[string]string          // Grant's package id "<syft type>:<name>@<version>" → the component's purl
+}
+
+// readSBOM stream-reads a CycloneDX SBOM. Syft leaves out of the PyPI set what it cannot pin: ranges, bare
+// names, URLs, "==1,!=2" (BUG-17). For pom.xml it records unresolved versions as "", "${…}" or a range.
+// shortcut: purls holds one entry per component (a few hundred bytes each); fine for repo SBOMs.
+func readSBOM(r io.Reader) (sbomIndex, error) {
+	idx := sbomIndex{pypi: map[string]map[string]bool{}, maven: map[string][]string{}, purls: map[string]string{}}
+	err := jsonstream.Each(r, func(dec *json.Decoder) error {
+		var c struct {
+			Name, Version string
+			PURL          string `json:"purl"`
+			Properties    []struct{ Name, Value string }
+		}
+		if err := dec.Decode(&c); err != nil {
+			return err
+		}
+		var files []string
+		for _, p := range c.Properties {
+			if strings.HasPrefix(p.Name, "syft:location:") && strings.HasSuffix(p.Name, ":path") {
+				files = append(files, strings.TrimPrefix(p.Value, "/"))
+			} else if p.Name == "syft:package:type" && c.PURL != "" {
+				idx.purls[p.Value+":"+c.Name+"@"+c.Version] = c.PURL
+			}
+		}
+		if rest, ok := strings.CutPrefix(c.PURL, "pkg:pypi/"); ok {
+			if name, version, _ := strings.Cut(rest, "@"); version != "" {
+				for _, f := range files {
+					if idx.pypi[f] == nil {
+						idx.pypi[f] = map[string]bool{}
+					}
+					idx.pypi[f][pep503(name)] = true
+				}
+			}
+		}
+		// Syft writes an unresolved version as "UNKNOWN" with a versionless purl, a range as the literal "[4.0,5.0)".
+		if rest, ok := strings.CutPrefix(c.PURL, "pkg:maven/"); ok {
+			ga, ver, _ := strings.Cut(rest, "@")
+			if ver == "" || strings.Contains(c.Version, "${") || strings.HasPrefix(c.Version, "[") || strings.HasPrefix(c.Version, "(") {
+				for _, f := range files {
+					if path.Base(f) == "pom.xml" {
+						idx.maven[f] = append(idx.maven[f], strings.Replace(ga, "/", ":", 1))
+					}
+				}
+			}
+		}
+		return nil
+	}, "components")
+	return idx, err
+}
+
+// pep503 normalizes a Python package name: lower case, each run of "-", "_", "." becomes one "-".
+func pep503(name string) string {
+	return strings.Join(strings.FieldsFunc(strings.ToLower(name), func(c rune) bool { return c == '-' || c == '_' || c == '.' }), "-")
+}
+
+// uncheckedRequirements stream-reads a pip requirements file and counts the requirements whose name is not in
+// inSBOM (PEP 503 names), with the first 5 names; urls = how many of them are URLs, paths or editable installs
+// (always counted, except "-e ." = the project itself, BUG-18). Comments, blank lines and the other option lines
+// (-r, -c, --hash, --index-url …) are skipped; extras and environment markers are allowed. A trailing backslash
+// continues the line.
+// shortcut: a line over 64 KiB ends the file with bufio.ErrTooLong; no real requirements file has one.
+func uncheckedRequirements(r io.Reader, inSBOM map[string]bool) (count, urls int, examples []string, err error) {
+	sc := bufio.NewScanner(r)
+	var line string
+	for sc.Scan() {
+		line += sc.Text()
+		if strings.HasSuffix(line, `\`) {
+			if len(line) > bufio.MaxScanTokenSize { // endless continuation: same cap as one line
+				return count, urls, examples, bufio.ErrTooLong
+			}
+			line = strings.TrimSuffix(line, `\`) + " "
+			continue
+		}
+		req := strings.TrimSpace(cutComment(line))
+		line = ""
+		var name string
+		if target, ok := editable(req); ok {
+			if base, _, _ := strings.Cut(target, "["); target == "" || strings.TrimSuffix(base, "/") == "." {
+				continue
+			}
+			name, _, _ = strings.Cut(target, " ")
+			urls++
+		} else {
+			if req == "" || req[0] == '-' {
+				continue
+			}
+			req, _, _ = strings.Cut(req, ";") // environment marker
+			i := strings.IndexFunc(req, func(c rune) bool {
+				return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.')
+			})
+			if i < 0 {
+				i = len(req)
+			}
+			var spec string
+			name, spec = req[:i], strings.TrimSpace(req[i:])
+			if strings.HasPrefix(spec, "[") { // extras
+				if j := strings.IndexByte(spec, ']'); j >= 0 {
+					spec = strings.TrimSpace(spec[j+1:])
+				}
+			}
+			if name == "" || spec != "" && !strings.ContainsAny(spec[:1], "<>=!~@(") { // a URL or path, not a name
+				name, _, _ = strings.Cut(req, " ")
+				urls++
+			} else if strings.HasPrefix(spec, "@") { // name @ url
+				urls++
+			} else if inSBOM[pep503(name)] {
+				continue
+			}
+		}
+		count++
+		if len(examples) < 5 {
+			examples = append(examples, name[:min(len(name), 100)])
+		}
+	}
+	return count, urls, examples, sc.Err()
+}
+
+// editable returns the target of an "-e <target>" / "--editable[=]<target>" line; ok = it is one.
+func editable(req string) (target string, ok bool) {
+	t, ok := strings.CutPrefix(req, "--editable")
+	if !ok {
+		t, ok = strings.CutPrefix(req, "-e")
+	}
+	return strings.TrimSpace(strings.TrimLeft(t, " \t=")), ok
+}
+
+// cutComment drops a "#" comment: at the start of the line or after whitespace (pip's rule; "#egg=" in a URL stays).
+func cutComment(s string) string {
+	for j := 0; j < len(s); j++ {
+		if s[j] == '#' && (j == 0 || s[j-1] == ' ' || s[j-1] == '\t') {
+			return s[:j]
+		}
+	}
+	return s
+}
+
+// addName appends name once.
+func addName(names []string, name string) []string {
+	if name == "" || slices.Contains(names, name) {
+		return names
+	}
+	return append(names, name)
+}
+
+// jsonDeps lists the member names of the given top-level objects (package.json "dependencies" …, composer.json
+// "require" …), in file order. Composer platform requirements (php, ext-json: no "/") are not packages.
+func jsonDeps(keys ...string) func(io.Reader) ([]string, error) {
+	return func(r io.Reader) ([]string, error) {
+		var names []string
+		dec := json.NewDecoder(r)
+		if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+			return nil, fmt.Errorf("not a JSON object: %v", err)
+		}
+		for dec.More() {
+			k, err := dec.Token()
+			if err != nil {
+				return names, err
+			}
+			var raw json.RawMessage
+			if !slices.Contains(keys, k.(string)) {
+				if err := dec.Decode(&raw); err != nil {
+					return names, err
+				}
+				continue
+			}
+			if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+				continue // not an object: nothing declared
+			}
+			for dec.More() {
+				n, err := dec.Token()
+				if err != nil {
+					return names, err
+				}
+				if err := dec.Decode(&raw); err != nil {
+					return names, err
+				}
+				if name := n.(string); keys[0] != "require" || strings.Contains(name, "/") {
+					names = addName(names, name)
+				}
+			}
+			if _, err := dec.Token(); err != nil { // '}'
+				return names, err
+			}
+		}
+		return names, nil
+	}
+}
+
+// tomlDeps lists dependencies of Cargo.toml, Pipfile and pyproject.toml with a line reader, no TOML parser:
+// keys of tables named dependencies / dev-dependencies / build-dependencies / packages / dev-packages
+// ([dependencies], [target.'cfg(unix)'.dependencies], [tool.poetry.group.dev.dependencies], Pipfile [packages]),
+// [dependencies.<name>] tables, and the PEP 508 strings of [project] dependencies, [project.optional-dependencies]
+// and [dependency-groups] arrays. "python" (Poetry's interpreter constraint) is not a package.
+// shortcut: multi-line inline tables (TOML 1.1) and keys with dots are not read; add a TOML parser if real files need it.
+func tomlDeps(r io.Reader) ([]string, error) {
+	var names []string
+	sc := bufio.NewScanner(r)
+	section, inArray := "", false
+	for sc.Scan() {
+		line := strings.TrimSpace(cutComment(sc.Text()))
+		if strings.HasPrefix(line, "[") && !inArray {
+			section = strings.Trim(line, "[] ")
+			segs := strings.Split(section, ".")
+			if len(segs) > 1 && depTable(segs[len(segs)-2]) { // [dependencies.rand]
+				names = addName(names, strings.Trim(segs[len(segs)-1], `"'`))
+			}
+			continue
+		}
+		key, val, isKV := strings.Cut(line, "=")
+		key = strings.Trim(strings.TrimSpace(key), `"'`)
+		segs := strings.Split(section, ".")
+		arrays := section == "project.optional-dependencies" || section == "dependency-groups" || section == "project" && isKV && key == "dependencies"
+		switch {
+		case inArray || arrays && isKV && strings.HasPrefix(strings.TrimSpace(val), "["):
+			if !inArray {
+				line = val
+			}
+			inArray = !strings.Contains(line, "]")
+			for _, s := range quoted(line) {
+				names = addName(names, pep508Name(s))
+			}
+		case isKV && depTable(segs[len(segs)-1]) && key != "python" && !strings.ContainsAny(key, " ."):
+			names = addName(names, key)
+		}
+	}
+	return names, sc.Err()
+}
+
+func depTable(s string) bool {
+	return slices.Contains([]string{"dependencies", "dev-dependencies", "build-dependencies", "packages", "dev-packages"}, s)
+}
+
+// quoted returns the "…" / '…' strings on a line.
+func quoted(line string) []string {
+	var out []string
+	for {
+		i := strings.IndexAny(line, `"'`)
+		if i < 0 {
+			return out
+		}
+		j := strings.IndexByte(line[i+1:], line[i])
+		if j < 0 {
+			return out
+		}
+		out = append(out, line[i+1:i+1+j])
+		line = line[i+2+j:]
+	}
+}
+
+// pep508Name is the distribution name at the start of a PEP 508 requirement ("requests[socks]>=2" → requests).
+func pep508Name(req string) string {
+	req = strings.TrimSpace(req)
+	i := strings.IndexFunc(req, func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.')
+	})
+	if i < 0 {
+		i = len(req)
+	}
+	return req[:i]
+}
+
+// setupCfgDeps lists [options] install_requires and [options.extras_require] requirements (one per indented line).
+func setupCfgDeps(r io.Reader) ([]string, error) {
+	var names []string
+	sc := bufio.NewScanner(r)
+	section, inList := "", false
+	for sc.Scan() {
+		raw := sc.Text()
+		line := strings.TrimSpace(cutComment(raw))
+		indented := raw != "" && (raw[0] == ' ' || raw[0] == '\t')
+		switch {
+		case strings.HasPrefix(line, "["):
+			section, inList = strings.Trim(line, "[] "), false
+		case indented && inList:
+			names = addName(names, pep508Name(line))
+		case !indented && line != "":
+			key, val, _ := strings.Cut(line, "=")
+			key = strings.TrimSpace(key)
+			inList = section == "options" && key == "install_requires" || section == "options.extras_require"
+			if inList {
+				names = addName(names, pep508Name(val)) // a value on the same line
+			}
+		}
+	}
+	return names, sc.Err()
+}
+
+// gemfileDeps lists `gem "name"` lines.
+func gemfileDeps(r io.Reader) ([]string, error) {
+	var names []string
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if rest, ok := strings.CutPrefix(line, "gem"); ok && rest != "" && (rest[0] == ' ' || rest[0] == '(') {
+			if q := quoted(rest); len(q) > 0 {
+				names = addName(names, q[0])
+			}
+		}
+	}
+	return names, sc.Err()
+}
+
+// gradleConfigs are the Gradle dependency configurations a build.gradle(.kts) declares packages in.
+var gradleConfigs = []string{"implementation", "api", "compileOnly", "runtimeOnly", "testImplementation", "testRuntimeOnly",
+	"testCompileOnly", "annotationProcessor", "kapt", "ksp", "compile", "runtime", "testCompile", "developmentOnly"}
+
+// gradleDeps lists "group:artifact" of `implementation 'g:a:v'` style lines. Project dependencies (':core') and
+// version-catalog references (libs.x, no quotes) are skipped.
+func gradleDeps(r io.Reader) ([]string, error) {
+	var names []string
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		for _, c := range gradleConfigs {
+			if rest, ok := strings.CutPrefix(line, c); ok && rest != "" && (rest[0] == ' ' || rest[0] == '(') {
+				if q := quoted(rest); len(q) > 0 && strings.Count(q[0], ":") >= 1 && !strings.HasPrefix(q[0], ":") {
+					g, a, _ := strings.Cut(q[0], ":")
+					a, _, _ = strings.Cut(a, ":")
+					names = addName(names, g+":"+a)
+				}
+				break
+			}
+		}
+	}
+	return names, sc.Err()
+}
+
+// nugetDeps lists the PackageReference Include names of a .csproj (streamed XML tokens).
+func nugetDeps(r io.Reader) ([]string, error) {
+	var names []string
+	dec := xml.NewDecoder(r)
+	for {
+		t, err := dec.Token()
+		if err == io.EOF {
+			return names, nil
+		}
+		if err != nil {
+			return names, err
+		}
+		if se, ok := t.(xml.StartElement); ok && se.Name.Local == "PackageReference" {
+			for _, a := range se.Attr {
+				if a.Name.Local == "Include" {
+					names = addName(names, a.Value)
+				}
+			}
+		}
+	}
+}

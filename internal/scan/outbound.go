@@ -1,0 +1,77 @@
+package scan
+
+import (
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/berite-dev/berite/internal/web"
+)
+
+// destination is one host this install can reach (D50), with the feature that needs it. internal = a host on the
+// operator's own network (DAST targets), not the internet.
+type destination struct {
+	Host     string `json:"host"`
+	Feature  string `json:"feature"`
+	Internal bool   `json:"internal"`
+}
+
+// outbound lists every destination for this config: dbupdate's hosts (always: it is how the vuln data arrives;
+// air-gapped installs copy the DB dir in instead), each Git provider's clone host (always: git-proxy's clone role lets
+// public clones through without a token, D47-03; the api can't see COMPOSE_PROFILES), its API host when the worker has
+// its token (feedback role, D39), the API hosts of each configured cloud provider (D47) and the DAST targets (D38).
+// Built from the same values the proxies are configured from, never a hand-kept list: vulnDBHosts is dbupdate's
+// redirect allow-list, Git hosts are BERITE_GITLAB_URL's, cloud hosts come from ParseClouds via the worker;
+// TestOutboundProxies checks them against deploy/git-proxy/entrypoint.sh.
+func outbound(gitTokens map[string]bool, gitHosts []GitHost, clouds map[string][]string, dast []string) []destination {
+	out := []destination{}
+	for _, h := range vulnDBHosts {
+		out = append(out, destination{Host: h, Feature: "vulnerability data update (berite dbupdate)"})
+	}
+	for _, g := range gitHosts {
+		name := map[string]string{"github": "GitHub", "gitlab": "GitLab"}[g.Name]
+		if !gitTokens[g.Name] {
+			out = append(out, destination{Host: g.Host, Feature: name + " repo scans (public clones, when COMPOSE_PROFILES has git)"})
+			continue
+		}
+		out = append(out, destination{Host: g.Host, Feature: name + " repo scans (clone, API, PR/MR feedback)"})
+		if u, err := url.Parse(g.API); err == nil && u.Host != g.Host {
+			out = append(out, destination{Host: u.Host, Feature: name + " repo scans (clone, API, PR/MR feedback)"})
+		}
+	}
+	for _, p := range cloudNames {
+		for _, h := range clouds[p] {
+			out = append(out, destination{Host: h, Feature: map[string]string{"aws": "AWS", "azure": "Azure", "gcp": "GCP"}[p] + " cloud scans (Prowler)"})
+		}
+	}
+	for _, t := range dast {
+		if u, err := url.Parse(t); err == nil {
+			out = append(out, destination{Host: u.Host, Feature: "DAST scans", Internal: true})
+		}
+	}
+	return out
+}
+
+// Outbound handles GET /v1/outbound (D50): {"destinations": [{"host", "feature", "internal"}]}, what this install can
+// reach right now. Git and cloud state is what the worker reported at its start (the api has no tokens or keys).
+func (s *Service) Outbound(w http.ResponseWriter, r *http.Request) {
+	tokens, clouds := map[string]bool{}, map[string][]string{}
+	var name string
+	var on bool
+	rows, _ := s.Pool.Query(r.Context(), "SELECT name, token_set FROM git_provider")
+	_, err := pgx.ForEachRow(rows, []any{&name, &on}, func() error { tokens[name] = on; return nil })
+	if err == nil {
+		var hosts []string
+		rows, _ = s.Pool.Query(r.Context(), "SELECT name, hosts FROM cloud_provider WHERE configured")
+		_, err = pgx.ForEachRow(rows, []any{&name, &hosts}, func() error { clouds[name] = slices.Clone(hosts); return nil })
+	}
+	if err != nil {
+		slog.Error("outbound", "err", err)
+		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return
+	}
+	web.JSON(w, http.StatusOK, map[string]any{"destinations": outbound(tokens, []GitHost{s.GitHub, s.GitLab}, clouds, s.DASTTargets)})
+}

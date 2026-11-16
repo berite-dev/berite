@@ -1,0 +1,110 @@
+import { ref, onUnmounted } from 'vue'
+
+// shortcut: token in sessionStorage, single-user PoC; replace with session auth (ADR-0008) before multi-user
+const KEY = 'berite.token'
+export const token = ref(sessionStorage.getItem(KEY) ?? '')
+export const authNote = ref('') // why the prompt is back (a 401), shown above it
+export const apiDown = ref(false)
+
+export function signIn(t) { sessionStorage.setItem(KEY, t); token.value = t; authNote.value = '' }
+export function signOut(note = '') { sessionStorage.removeItem(KEY); token.value = ''; authNote.value = note }
+
+export class ApiError extends Error {
+  constructor(status, message) { super(message); this.status = status }
+}
+
+/** GET /readyz; sets apiDown. */
+export async function checkReady() {
+  try { apiDown.value = !(await fetch('/readyz', { cache: 'no-store' })).ok } catch { apiDown.value = true }
+  return !apiDown.value
+}
+
+/** fetch() against /v1 with the bearer token. Throws ApiError; a 401 signs out so the prompt comes back. */
+export async function api(path, init = {}) {
+  let res
+  try {
+    res = await fetch(path, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token.value}` } })
+  } catch {
+    await checkReady()
+    throw new ApiError(0, 'Berite is not reachable')
+  }
+  if (res.status === 401) {
+    signOut('The token was not accepted. Paste it again.')
+    throw new ApiError(401, 'Signed out')
+  }
+  if (!res.ok) {
+    if (res.status >= 500) await checkReady()
+    const body = await res.json().catch(() => ({}))
+    throw new ApiError(res.status, body.error ?? `HTTP ${res.status}`)
+  }
+  apiDown.value = false
+  return res
+}
+
+/** Every row of a paged /v1 list (newest first, `before` = last id). */
+export async function all(path, field) {
+  const out = []
+  for (let before = ''; ;) {
+    const page = (await (await api(`${path}?limit=1000${before}`)).json())[field]
+    out.push(...page)
+    if (page.length < 1000) return out
+    before = `&before=${page.at(-1).id}`
+  }
+}
+
+/** POST /v1/scans with `{path}`, `{target}` (DAST, D38) or `{repo_id, ref}` (D39); never two of them. */
+export const startScan = async (body) => (await api('/v1/scans', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})).json()
+
+/** POST /v1/imports?path=… or ?repo_id=… (D41) with a SARIF file as the body: `{id, status, results}`. */
+export const importSarif = async (query, file) => (await api(`/v1/imports?${new URLSearchParams(query)}`, {
+  method: 'POST', headers: { 'Content-Type': 'application/sarif+json' }, body: file,
+})).json()
+
+/** POST /v1/repos (D39): the repo, new (201) or the one already registered (200). */
+export const addRepo = async (url) => (await api('/v1/repos', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
+})).json()
+/** DELETE /v1/repos/{id}: its scans and findings stay. */
+export const removeRepo = (id) => api(`/v1/repos/${id}`, { method: 'DELETE' })
+
+/** PATCH /v1/findings/{id} (D33): `{status: 'ignored', reason, note}` or `{status: 'open'}`; returns the finding. */
+export const triage = async (id, body) => (await api(`/v1/findings/${id}`, {
+  method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})).json()
+
+/** Saves an authenticated export (SBOM, SARIF) as a file; a plain link can't send the bearer header. */
+export async function download(path, name) {
+  const url = URL.createObjectURL(await (await api(path)).blob())
+  Object.assign(document.createElement('a'), { href: url, download: name }).click()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
+/** A scan the worker may still change. Older rows are orphans (a killed test run leaves one), so they don't poll. */
+export function isLive(s, now = Date.now()) {
+  if (s.status === 'queued') return now - Date.parse(s.created_at) < 3_600_000
+  return s.status === 'running' && now - Date.parse(s.started_at ?? s.created_at) < 1_200_000 // scan timeout 15 m + slack
+}
+export const stateWord = (s) => (['queued', 'running'].includes(s.status) && !isLive(s) ? `${s.status}, no update` : s.status)
+
+/**
+ * Calls fn every `ms` while active() holds and the tab is visible (D15: a hidden tab does no work).
+ * Returns kick(), which (re)starts the loop once new data may have made it active.
+ */
+export function usePoll(fn, active, ms = 2000) {
+  let t = 0, stopped = false
+  async function tick() {
+    t = -1 // a call is in flight; kick() leaves it alone
+    if (!stopped && !document.hidden && active()) {
+      try { await fn() } catch { /* the view shows its own error */ }
+      if (!stopped && !document.hidden && active()) { t = setTimeout(tick, ms); return }
+    }
+    t = 0
+  }
+  const kick = () => { if (!t) t = setTimeout(tick, ms) }
+  const onVis = () => { if (!document.hidden) kick() }
+  document.addEventListener('visibilitychange', onVis)
+  onUnmounted(() => { stopped = true; clearTimeout(t); document.removeEventListener('visibilitychange', onVis) })
+  return kick
+}

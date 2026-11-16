@@ -1,0 +1,11 @@
+Skipping built-in provider 'stackit' due to missing dependency: No module named 'stackit'. It will be unavailable in this invocation, but the CLI continues because you invoked a different provider.
+
+2026-11-05 02:18:37,559 [File: azure_provider.py:940] 	[Module: azure_provider]	 ERROR: ClientAuthenticationError[933] -- DefaultAzureCredential failed to retrieve a token from the included credentials.
+Attempted credentials:
+	EnvironmentCredential: Authentication failed: HTTPSConnection(host='login.microsoftonline.com', port=443): Failed to resolve 'login.microsoftonline.com' ([Errno -3] Try again)
+To mitigate this issue, please refer to the troubleshooting guidelines here at https://aka.ms/azsdk/python/identity/defaultazurecredential/troubleshoot.
+
+2026-11-05 02:18:37,559 [File: provider.py:715] 	[Module: provider]	 CRITICAL: AzureHTTPResponseError[404]: AzureHTTPResponseError[2010]: Error in HTTP response from Azure - DefaultAzureCredential failed to retrieve a token from the included credentials.
+Attempted credentials:
+	EnvironmentCredential: Authentication failed: HTTPSConnection(host='login.microsoftonline.com', port=443): Failed to resolve 'login.microsoftonline.com' ([Errno -3] Try again)
+To mitigate this issue, please refer to the troubleshooting guidelines here at https://aka.ms/azsdk/python/identity/defaultazurecredential/troubleshoot.

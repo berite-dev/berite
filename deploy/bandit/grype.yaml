@@ -1,0 +1,19 @@
+# grype ignore list for berite-bandit:1.9.4. Gate: grype -c deploy/bandit/grype.yaml docker:berite-bandit:1.9.4 --fail-on high
+# Each rule is one CVE in one package version, so it stops matching when the base image ships a newer sqlite-libs.
+# Drop this file when Alpine 3.24 has a fixed sqlite and the python:3.14-alpine base digest is bumped.
+ignore:
+  - vulnerability: CVE-2026-119373
+    package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
+    reason: &fts5 "FTS5/session-extension heap overflow; no Alpine fix yet; Bandit never imports sqlite3, it only parses Python source offline"
+  - vulnerability: CVE-2026-119374
+    package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
+    reason: *fts5
+  - vulnerability: CVE-2026-119379
+    package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
+    reason: *fts5
+  - vulnerability: CVE-2026-119586
+    package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
+    reason: "sqlite3 CLI .recover; no Alpine fix yet; the image ships no sqlite3 CLI"
+  - vulnerability: CVE-2026-119170
+    package: { name: python, version: 3.14.10, type: binary }
+    reason: "hashlib FIPS-enforcement regression, only with OpenSSL in FIPS mode (never here); 3.14.11 not released yet (2026-11-15)"

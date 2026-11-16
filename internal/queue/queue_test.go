@@ -1,0 +1,91 @@
+package queue
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/berite-dev/berite/internal/db"
+)
+
+// Needs a throwaway Postgres (docs/backend/run.md); skipped when DATABASE_URL is unset.
+func TestWorker(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	pool.Exec(ctx, "DELETE FROM job WHERE kind LIKE 'test.%'")
+
+	done := make(chan string, 4)
+	fail := func(ctx context.Context, _ []byte) error {
+		done <- fmt.Sprint("fail last=", LastAttempt(ctx))
+		return errors.New("boom")
+	}
+	w := &Worker{Pool: pool, Lease: time.Minute, Handlers: map[string]Handler{
+		"test.ok":   func(_ context.Context, p []byte) error { done <- string(p); return nil },
+		"test.fail": fail,
+		"test.last": fail,
+		"test.final": func(context.Context, []byte) error {
+			done <- "final"
+			return fmt.Errorf("%w: deterministic", ErrNoRetry)
+		},
+	}}
+	wctx, stop := context.WithCancel(ctx)
+	go w.Run(wctx)
+	defer stop()
+	time.Sleep(200 * time.Millisecond) // let it LISTEN and go idle; the jobs below must wake it via NOTIFY
+
+	for _, kind := range []string{"test.ok", "test.fail", "test.final"} {
+		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return Enqueue(ctx, tx, kind, map[string]int{"n": 1}) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `WITH j AS (INSERT INTO job (kind, payload, attempts) VALUES ('test.last', '{}', 2))
+		SELECT pg_notify($1, '')`, channel); err != nil { // one attempt left (max_attempts 3)
+		t.Fatal(err)
+	}
+	for _, want := range []string{`{"n": 1}`, "fail last=false", "final", "fail last=true"} {
+		select {
+		case got := <-done:
+			if got != want {
+				t.Fatalf("handler got %q, want %q", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatal("job not picked up: NOTIFY did not wake the worker")
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	var okLeft, failAttempts int
+	var lastErr string
+	var retryIn float64
+	pool.QueryRow(ctx, "SELECT count(*) FROM job WHERE kind = 'test.ok'").Scan(&okLeft)
+	pool.QueryRow(ctx, `SELECT attempts, last_error, EXTRACT(EPOCH FROM run_at - now()) FROM job WHERE kind = 'test.fail'`).
+		Scan(&failAttempts, &lastErr, &retryIn)
+	if okLeft != 0 {
+		t.Error("successful job not deleted")
+	}
+	if failAttempts != 1 || lastErr != "boom" || retryIn < 20 {
+		t.Errorf("failed job: attempts=%d err=%q retry in %.0fs", failAttempts, lastErr, retryIn)
+	}
+	finalLeft := -1
+	pool.QueryRow(ctx, "SELECT max_attempts - attempts FROM job WHERE kind = 'test.final'").Scan(&finalLeft)
+	if finalLeft != 0 {
+		t.Errorf("ErrNoRetry job: %d attempts left, want 0", finalLeft)
+	}
+	pool.Exec(ctx, "DELETE FROM job WHERE kind LIKE 'test.%'")
+}

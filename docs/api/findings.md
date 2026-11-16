@@ -1,0 +1,107 @@
+---
+revision_date: 2026-11-16
+---
+
+# Findings
+
+## List findings
+
+`GET /v1/findings` returns `{"findings":[…]}`, newest first. With no filter it returns every status.
+
+| Parameter | Values |
+|---|---|
+| `status` | `open`, `fixed`, `ignored` or `all` |
+| `kind` | `secret`, `dependency`, `iac`, `license`, `dast`, `sast`, `cloud` or `all` |
+| `reachable` | `true`, `false` or `unknown` (Go reachability; every non-Go finding is `unknown`) |
+| `limit`, `before` | Paging, see [Requests](index.md#requests) |
+
+```sh
+curl -s -H "$auth" 'http://127.0.0.1:8080/v1/findings?kind=dependency&status=open'
+```
+
+One finding from that list:
+
+```json
+{
+  "id": 2,
+  "asset": "/home/you/code/demo",
+  "kind": "dependency",
+  "scanner": "grype",
+  "rule_id": "CVE-2018-18074",
+  "title": "Insufficiently Protected Credentials in Requests",
+  "file": "requirements.txt",
+  "line": null,
+  "purl": "pkg:pypi/requests@2.19.0",
+  "severity": "high",
+  "status": "open",
+  "first_seen": "2026-11-05T04:44:35.094922Z",
+  "last_seen": "2026-11-05T04:57:22.672514Z",
+  "last_seen_scan_id": 8,
+  "fixed_at": null,
+  "reopened_at": null,
+  "reopen_count": 0,
+  "fixed_in": ["2.20.0"],
+  "ignored_reason": null,
+  "ignored_note": null,
+  "ignored_at": null,
+  "fingerprint": "h1:21119977fb98f012965b1be30ce313d3556c8e0427b2e81246181231be6c5671",
+  "sources": [
+    {"scanner": "grype", "rule_id": "GHSA-x84v-xcm2-53pg"},
+    {"scanner": "osv-scanner", "rule_id": "PYSEC-2018-28"}
+  ],
+  "description": null,
+  "resource": null,
+  "resolution": null,
+  "references": [],
+  "license": null,
+  "url": null,
+  "method": null,
+  "parameter": null,
+  "evidence": null,
+  "cwe": [],
+  "snippet": null,
+  "confidence": null,
+  "reachable": null,
+  "account": null,
+  "region": null,
+  "service": null,
+  "compliance": null
+}
+```
+
+Every finding has the same fields; the ones that don't apply to its kind are `null` or empty. `url`, `method`, `parameter` and `evidence` are for web app findings; `account`, `region`, `service` and `compliance` for cloud findings; `snippet`, `cwe` and `confidence` for code findings.
+
+An unknown filter value answers `400` and names the allowed ones:
+
+```json
+{"error":"kind must be secret, dependency, iac, license, dast, sast, cloud or all"}
+```
+
+## Ignore or restore a finding
+
+`PATCH /v1/findings/{id}` changes a finding's status and returns the updated finding.
+
+To ignore it, send `status`, a `reason` (`false_positive` or `accepted_risk`) and an optional `note` of up to 500 characters:
+
+```sh
+curl -s -X PATCH -H "$auth" -H 'Content-Type: application/json' \
+  -d '{"status":"ignored","reason":"false_positive","note":"test fixture"}' \
+  http://127.0.0.1:8080/v1/findings/1
+```
+
+```json
+{"id": 1, "kind": "secret", "rule_id": "github-pat", "status": "ignored", "ignored_reason": "false_positive", "ignored_note": "test fixture", "ignored_at": "2026-11-05T04:45:21.232376Z"}
+```
+
+(Shortened: the answer has every field shown above.)
+
+`ignored_reason` is `false_positive` or `accepted_risk` for findings ignored this way, and `ignore_file` for findings the repository's `.beriteignore` ignored; their `ignored_note` names the pattern and its line, such as `"rules/js/ (line 5)"`. `?status=ignored` lists both. You can't set `ignore_file` yourself, and restoring such a finding lasts only until the next scan; see [Triage](../use/triage.md#ignore-whole-folders-with-beriteignore).
+
+To restore it, send `{"status":"open"}`. It goes back to open, or to fixed if no scan has seen it since it was fixed.
+
+| Answer | Why |
+|---|---|
+| `400 {"error":"reason must be false_positive or accepted_risk"}` | Ignored without a valid reason |
+| `404 {"error":"not found"}` | No such finding |
+
+There is no route for a single finding; filter the list instead.

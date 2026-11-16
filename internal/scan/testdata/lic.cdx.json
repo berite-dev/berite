@@ -1,0 +1,12 @@
+{"$schema":"http://cyclonedx.org/schema/bom-1.6.schema.json","bomFormat":"CycloneDX","specVersion":"1.6","serialNumber":"urn:uuid:4f0a7c1e-0000-4000-8000-000000000001","version":1,
+"metadata":{"component":{"bom-ref":"root","type":"file","name":"lic"}},
+"components":[
+{"bom-ref":"a","type":"library","name":"left-pad","version":"1.3.0","purl":"pkg:npm/left-pad@1.3.0","licenses":[{"license":{"id":"WTFPL"}}],"properties":[{"name":"syft:package:type","value":"npm"},{"name":"syft:location:0:path","value":"/package-lock.json"}]},
+{"bom-ref":"b","type":"library","name":"@scope/thing","version":"2.0.0","purl":"pkg:npm/%40scope/thing@2.0.0","properties":[{"name":"syft:package:type","value":"npm"},{"name":"syft:location:0:path","value":"/package-lock.json"}]},
+{"bom-ref":"c","type":"library","name":"mydb","version":"1.0.0","purl":"pkg:pypi/mydb@1.0.0","licenses":[{"license":{"id":"BUSL-1.1"}}],"properties":[{"name":"syft:package:type","value":"python"},{"name":"syft:location:0:path","value":"/requirements.txt"}]},
+{"bom-ref":"d","type":"library","name":"dual","version":"3.0.0","purl":"pkg:npm/dual@3.0.0","licenses":[{"expression":"MIT OR Apache-2.0"}],"properties":[{"name":"syft:package:type","value":"npm"}]},
+{"bom-ref":"e","type":"library","name":"weird","version":"0.1.0","purl":"pkg:npm/weird@0.1.0","licenses":[{"license":{"name":"Some Custom License"}}],"properties":[{"name":"syft:package:type","value":"npm"}]},
+{"bom-ref":"f","type":"library","name":"es","version":"7.0.0","purl":"pkg:maven/org.elasticsearch/elasticsearch@7.0.0","licenses":[{"expression":"SSPL-1.0 OR Elastic-2.0"}],"properties":[{"name":"syft:package:type","value":"java-archive"}]},
+{"bom-ref":"g","type":"library","name":"cc","version":"1.0.0","purl":"pkg:npm/cc@1.0.0","licenses":[{"expression":"Apache-2.0 WITH Commons-Clause"}],"properties":[{"name":"syft:package:type","value":"npm"}]},
+{"bom-ref":"h","type":"library","name":"cc2","version":"1.0.0","purl":"pkg:npm/cc2@1.0.0","licenses":[{"license":{"name":"Commons Clause"}}],"properties":[{"name":"syft:package:type","value":"npm"}]}
+]}

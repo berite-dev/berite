@@ -1,0 +1,54 @@
+/* Berite colour and type tokens: the one shared file for the app and landing v4 (D31 "Vault blue").
+   Dark is the default and the best-tuned theme; light only through prefers-color-scheme (efe, 2026-10-27).
+   Brand blue is for actions and selection only, never a severity. Ratios are in docs/frontend/app-ui.md. */
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/mono.woff2") format("woff2"); /* the landing's subset (OFL), shared, not copied */
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #0a1020;
+  --surface: #111a2e;
+  --raised: #18233b;
+  --border: #2a3a5c;    /* decorative edges and row rules */
+  --control: #6a7c9f;   /* input and button edges: 3:1 or more on bg, surface and raised */
+  --text: #e6edf3;
+  --muted: #93a4bd;
+  --brand: #6ea8ff;
+  --on-brand: #08101f;
+  --focus: var(--brand);
+  --sev-critical: #ff7a7a;
+  --sev-high: #ff9f5a;
+  --sev-medium: #f2d04b;
+  --sev-low: #a9b4c2;
+  --fixed: #5bd68a;
+  --danger: var(--sev-critical);
+
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fs-title: 22px; --fs-section: 16px; --fs-kpi: 22px; --fs-body: 14px; --fs-small: 13px;
+  --radius: 6px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f3f6fb;
+    --surface: #ffffff;
+    --raised: #e8edf6;
+    --border: #d3dbe8;
+    --control: #6b7a93;
+    --text: #0a1020;
+    --muted: #4a5873;
+    --brand: #1f5fd1;
+    --on-brand: #ffffff;
+    --sev-critical: #b3261e;
+    --sev-high: #a3480a;
+    --sev-medium: #7a5f00;
+    --sev-low: #566173;
+    --fixed: #17733c;
+  }
+}

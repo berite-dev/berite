@@ -1,0 +1,29 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep has no ERB parser, so this rule reads templates as text (one ERB tag at a time).
+rules:
+  - id: berite.ruby.erb-unescaped-output
+    message: >-
+      A template prints a value without HTML escaping (<%== on request data or an instance variable, raw(...), or
+      .html_safe on a value that is not a fixed string). If the value holds user text, it runs as script in the
+      page (XSS).
+    severity: MEDIUM
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-79"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Print with <%= value %> (escaped). For rich text, sanitize first (Rails sanitize(...) / Loofah with an allow
+        list) and mark only the sanitized result as safe.
+    paths:
+      include: ["*.erb"]
+    pattern-either:
+      # <%== on request data or a controller's instance variable (helpers and *_html values build their own markup)
+      - pattern-regex: <%==\s*+(?![@\w.]*html\b)(?:@\w+|params|request|r\.(?:params|GET|POST)|typecast_params|flash|session|cookies)\b(?:(?!%>)[\s\S])*%>
+      # raw(x) on anything but a string literal without #{} or a *_html helper
+      - pattern-regex: <%=\s*+raw\b[\s(]*+(?!(['"])[^'"#]*\1\s*\)?\s*-?%>|[\w.]*html\b)(?:(?!%>)[\s\S])*%>
+      # .html_safe whose receiver is not a string literal without #{}, .inspect (a JS literal, e.g. of a route helper)
+      # or to_json
+      - pattern-regex: <%=(?:(?!%>)[\s\S])*?(?<!['"])(?<!\.inspect)(?<!to_json)\.html_safe\b(?:(?!%>)[\s\S])*%>
+      - pattern-regex: <%=(?:(?!%>)[\s\S])*?"[^"]*#\{(?:(?!%>)[\s\S])*?"\.html_safe\b(?:(?!%>)[\s\S])*%>

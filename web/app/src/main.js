@@ -1,0 +1,30 @@
+import { createApp, nextTick } from 'vue'
+import { createRouter, createWebHashHistory } from 'vue-router'
+import App from './App.vue'
+import Findings from './views/Findings.vue'
+import Scans from './views/Scans.vue'
+import Scan from './views/Scan.vue'
+import Repos from './views/Repos.vue'
+import Network from './views/Network.vue'
+import './tokens.css'
+import './app.css'
+
+const router = createRouter({
+  history: createWebHashHistory(), // hash mode: the Go server needs no SPA fallback route (ADR-0001)
+  routes: [
+    { path: '/', redirect: '/findings' },
+    { path: '/findings', component: Findings, meta: { title: 'Findings' } },
+    { path: '/scans', component: Scans, meta: { title: 'Scans' } },
+    { path: '/scans/:id(\\d+)', component: Scan, meta: { title: 'Scan' } },
+    { path: '/repos', component: Repos, meta: { title: 'Repositories' } },
+    { path: '/network', component: Network, meta: { title: 'Network' } },
+    { path: '/:rest(.*)*', redirect: '/findings' },
+  ],
+})
+router.afterEach((to, from) => {
+  document.title = `${to.meta.title === 'Scan' ? `Scan ${to.params.id}` : to.meta.title ?? 'Berite'} · Berite`
+  // a new screen moves keyboard focus to its main region, so Tab continues there, not in the old screen's place
+  if (from.matched.length && to.path !== from.path) nextTick(() => document.getElementById('main')?.focus({ preventScroll: true }))
+})
+
+createApp(App).use(router).mount('#app')

@@ -1,0 +1,124 @@
+---
+revision_date: 2026-11-16
+---
+
+# Triage
+
+Not every finding needs a fix. A test fixture with a fake key is a false positive. A vulnerable function you never call may be a risk you accept. Ignore those findings so the list shows only what you still have to do.
+
+## Ignore a finding
+
+1. Open the finding in **Findings**.
+2. Select **Ignore…**.
+3. Pick **False positive** or **Accepted risk**, and add a note of up to 500 characters if you like.
+4. Select **Ignore finding**.
+
+<a href="../assets/screens/triage-ignore-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/triage-ignore-mobile-light.webp 1.5x"><img src="../assets/screens/triage-ignore-light.webp#only-light" alt="The Ignore form on a secret finding: False positive selected, a note saying it is a test fixture, and the Ignore finding button"></picture></a>
+<a href="../assets/screens/triage-ignore-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/triage-ignore-mobile-dark.webp 1.5x"><img src="../assets/screens/triage-ignore-dark.webp#only-dark" alt="The Ignore form on a secret finding: False positive selected, a note saying it is a test fixture, and the Ignore finding button"></picture></a>
+
+An ignored finding stays ignored on every later scan, even if the scanners still report it. It is never counted in a scan's numbers.
+
+With the API (`$auth` is set as in [API → Authentication](../api/index.md#authentication)):
+
+```sh
+curl -s -X PATCH -H "$auth" -H 'Content-Type: application/json' \
+  -d '{"status":"ignored","reason":"false_positive","note":"test fixture"}' \
+  http://127.0.0.1:8080/v1/findings/1
+```
+
+## Undo it
+
+In **Findings**, set **Status** to **Ignored**, open the finding and select **Restore**.
+
+<a href="../assets/screens/triage-restore-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/triage-restore-mobile-light.webp 1.5x"><img src="../assets/screens/triage-restore-light.webp#only-light" alt="An ignored finding with its reason and note, and the Restore button"></picture></a>
+<a href="../assets/screens/triage-restore-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/triage-restore-mobile-dark.webp 1.5x"><img src="../assets/screens/triage-restore-dark.webp#only-dark" alt="An ignored finding with its reason and note, and the Restore button"></picture></a>
+
+With the API, send `{"status":"open"}`. The finding goes back to open, or to fixed if it was fixed and no scan has seen it since.
+
+## Ignore whole folders with .beriteignore
+
+When a folder is full of findings on purpose, such as test fixtures or deliberately vulnerable sample code, list it in a `.beriteignore` file instead of ignoring each finding. This is Berite's own file:
+
+```gitignore
+# Berite's own .beriteignore: Berite ignores sast, iac, dependency and license findings in these paths.
+# Secrets are never ignored by this file.
+
+# Rule-pack test fixtures: every `// ruleid:` line is vulnerable on purpose, so the rules have something to catch.
+rules/js/
+rules/ruby/
+
+# Scanner test data: deliberately vulnerable code, lockfiles and IaC that the Go tests feed to the scanners.
+internal/scan/testdata/
+```
+
+On a scan of Berite itself with default settings, these three lines ignore 310 findings and take the open findings from 363 to 53.
+
+Put the file at the root of the folder or repository you scan. Berite reads only that one file, not `.beriteignore` files in subfolders. In a Git work tree, a folder scan reads the file only once Git tracks it, like every other file it scans: `git add` it first, or scan with [`include_untracked`](scans.md#folders-and-git).
+
+The syntax is the same as `.gitignore`:
+
+| Line | Matches |
+|---|---|
+| `# text` | Nothing: a comment. Blank lines are skipped too |
+| `build/` | Every folder named `build`, at any depth, and everything in it |
+| `rules/js/` | Only `rules/js` at the root: a `/` at the start or in the middle anchors the pattern |
+| `*.ts` | Every `.ts` file, in any folder |
+| `internal/**/testdata/` | Every `testdata` folder anywhere under `internal` |
+| `!rules/js/keep.ts` | Takes a file back out of an earlier line |
+
+The last line that matches wins. Unlike Git, `!` also takes a file back out of an ignored folder.
+
+### What it ignores
+
+The file applies to code (`sast`), IaC, dependency and license findings whose file matches. They become ignored with the reason `ignore_file` and a note naming the pattern and its line, for example `rules/js/ (line 5)`. Like any ignored finding, they don't count in the scan's numbers. The scan reports how many the file ignored (`ignore_file` in [the scan's JSON](../api/scans.md#get-a-scan)), so a reviewer can spot a mass ignore.
+
+To see them, set **Status** to **Ignored** in **Findings** and open one. Its status reads **ignored by .beriteignore**, **Pattern** shows the line that matched, and a hint replaces the **Restore** button.
+
+<a href="../assets/screens/triage-ignore-file-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/triage-ignore-file-mobile-light.webp 1.5x"><img src="../assets/screens/triage-ignore-file-light.webp#only-light" alt="A code finding in tests/fixtures with status ignored by .beriteignore, pattern tests/fixtures/ (line 2), and the hint Edit .beriteignore to restore it instead of a Restore button"></picture></a>
+<a href="../assets/screens/triage-ignore-file-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/triage-ignore-file-mobile-dark.webp 1.5x"><img src="../assets/screens/triage-ignore-file-dark.webp#only-dark" alt="A code finding in tests/fixtures with status ignored by .beriteignore, pattern tests/fixtures/ (line 2), and the hint Edit .beriteignore to restore it instead of a Restore button"></picture></a>
+
+It never applies to secrets. A real key in a test folder still leaks once someone can read the repository, so check each one and ignore it by hand if it is fake.
+
+"Secrets" means what the secret scanner, Gitleaks, finds. Code rules that look for secrets, such as gosec G101 (hard-coded credentials), report code findings, so the file does ignore those.
+
+Image, web app and cloud scans have no repository, so the file doesn't apply to them either.
+
+### Pull requests use the target branch's file
+
+A pull request or merge request scan reads `.beriteignore` from the branch it targets, never from the pull request itself. So a pull request can't hide its own findings by adding or changing the file; the change takes effect once it is merged. If the target branch has no file, nothing is ignored. A branch scan reads that branch's own file.
+
+A pull request into a branch other than the default branch also reads the default branch's file, and ignores only what both files ignore: the stricter of the two. For example, if `release`'s file ignores `vendor/` and `main`'s doesn't, a pull request into `release` still reports its `vendor/` findings. If the default branch has no file, nothing is ignored. Coverage gaps from the default branch's file name `.beriteignore (default branch)` as their file.
+
+Berite reads the target branch itself, never a tag with the same name. If you change a pull request's target branch, Berite scans it again.
+
+New findings that the file ignores still show up in review. The commit status ends with their count, for example `2 new (1 critical/high), 10 open, 2 ignored by .beriteignore`, and the comment lists them under **New findings ignored by .beriteignore**. They don't fail the check.
+
+### Lines that are not applied
+
+A line that matches half or more of the scanned files, such as `*`, `*.*` or `??*`, is not applied. Neither is `/`, or a line Berite can't read, such as `[abc` with no closing `]`. If the remaining lines together still match half or more of the files, none of them are applied; `!` lines don't count here, so `!*.md` can't bring a too-broad set of lines under the limit. Each case shows up as one [coverage gap](coverage-gaps.md) with check `ignore_file` and the lines, for example `line 2: *.* (100 % of files)`; the other lines still apply.
+
+The share counts files, not findings: Berite's own three lines match 17 % of its files, though they ignore 85 % of its findings. Files in `.git` and `node_modules` don't count. In a pull request scan, the target branch's file is measured on the target branch's files and the default branch's file on the default branch's, never on the pull request's. In a small repository the limit comes fast: with 2 of 4 files in `fixtures/`, a `fixtures/` line is not applied.
+
+The whole file is not applied, with one gap, when it is over 64 KiB, binary (it has NUL bytes) or a symlink. A leading byte order mark (BOM) is fine.
+
+### Stop ignoring a folder
+
+Remove the line, or add a `!` line, and scan again. The findings it covered go back to open, or to fixed if the scan no longer reports them.
+
+The app has no **Restore** button for these findings. Restoring one with the API lasts only until the next scan, which ignores it again while the pattern is there. Findings you ignored by hand are never touched by the file.
+
+## In exports
+
+The next scan's SARIF export keeps ignored findings, marked as suppressed with your reason and note:
+
+```json
+"suppressions": [{"kind": "external", "status": "accepted", "justification": "false_positive: test fixture"}]
+```
+
+Findings ignored by `.beriteignore` have `"kind": "inSource"`, because the decision lives in the repository:
+
+```json
+"suppressions": [{"kind": "inSource", "status": "accepted", "justification": "ignore_file: rules/js/ (line 5)"}]
+```
+
+DefectDojo, for example, imports those as inactive false positives. The export reflects the state at the end of the scan, so ignore first, then scan again.

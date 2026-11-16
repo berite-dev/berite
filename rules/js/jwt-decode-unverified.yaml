@@ -1,0 +1,181 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.jwt-decode-unverified
+    message: >-
+      jsonwebtoken's jwt.decode() reads a token from the request without checking its signature. If the decoded
+      claims decide who the user is or what they may do, anyone can forge them. Low confidence: whether the claims
+      are trusted is not visible at the call (decoding only for display or logging is fine).
+    severity: MEDIUM
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-345", "CWE-347"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Use jwt.verify(token, key, { algorithms: [...] }) wherever the claims are trusted; keep decode() only for
+        display or logging, or to read the header before a verify.
+    mode: taint
+    # only tokens from the request: a token the server keeps itself (a session store) decoded for display was a
+    # benchmark FP, and forging needs the attacker to supply the token
+    pattern-sources:
+      # --- shared framework sources (D46-04, BUG-50): the same block in every taint rule ---
+      # plain Node http: the request URL (also parsed: new URL(req.url, base), url.parse(req.url, true).query)
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.url
+              - pattern: $REQ.originalUrl
+              - pattern: $REQ.path
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|context|context\.request)$
+      # NestJS: a handler parameter bound with @Query() / @Body() / @Param() / @Headers() / @Cookies()
+      - patterns:
+          - pattern-inside: |
+              function $M(..., @$D(...) $P: $T, ...) { ... }
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $D
+              regex: ^(Query|Body|Param|Headers|Cookies)$
+      # Next.js route handler: the dynamic segments, GET(request, { params })
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $F($R, {..., $P, ...}: $T, ...) { ... }
+              - pattern-inside: |
+                  function $F($R, {..., $P, ...}, ...) { ... }
+              - pattern-inside: |
+                  ($R, {..., $P, ...}: $T, ...) => { ... }
+              - pattern-inside: |
+                  ($R, {..., $P, ...}, ...) => { ... }
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^_?(req|request)$
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^params$
+      # Next.js page: Page({ searchParams })
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $F({..., $P, ...}: $T, ...) { ... }
+              - pattern-inside: |
+                  function $F({..., $P, ...}, ...) { ... }
+              - pattern-inside: |
+                  ({..., $P, ...}: $T, ...) => { ... }
+              - pattern-inside: |
+                  ({..., $P, ...}, ...) => { ... }
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^searchParams$
+      # Next.js Server Action: formData.get('field')
+      - pattern-either:
+          - pattern: formData.get(...)
+          - pattern: formData.getAll(...)
+      # --- end of the shared block ---
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          ({..., $P, ...}: $T, ...) => { ... }
+                      - pattern-inside: |
+                          function $F({..., $P, ...}: $T, ...) { ... }
+                  - metavariable-regex:
+                      metavariable: $T
+                      regex: ^(.*Request.*|Req)$
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          ({..., $P, ...}, $RES, ...) => { ... }
+                      - pattern-inside: |
+                          function $F({..., $P, ...}, $RES, ...) { ... }
+                  - metavariable-regex:
+                      metavariable: $RES
+                      regex: ^(res|response|resp|reply)$
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(query|body|params|cookies|headers)$
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+              - pattern: $REQ.params
+              - pattern: $REQ.cookies
+              - pattern: $REQ.signedCookies
+              - pattern: $REQ.headers
+              - pattern: $REQ.param(...)
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|context|context\.request)$
+      # a header read, req.get('Host') / ctx.request.header('X-Url'): only on a handler's request parameter, and only
+      # the result (exact), so an HTTP client called request (Playwright's request.get(path)) is not a source
+      - patterns:
+          - pattern-either:
+              - pattern-inside: function $F(..., $R, ...) { ... }
+              - pattern-inside: (..., $R, ...) => { ... }
+          - pattern-either:
+              - pattern: $R.get(...)
+              - pattern: $R.header(...)
+              - pattern: $R.request.get(...)
+              - pattern: $R.request.header(...)
+              # a helper handed the whole request: tokenFrom(req), getBearer(request)
+              - pattern: $FN(..., $R, ...)
+              - pattern: $FN(..., $R.request, ...)
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|ctx|context)$
+        exact: true
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          $JWT = require("jsonwebtoken");
+                          ...
+                      - pattern-inside: |
+                          const $JWT = require("jsonwebtoken");
+                          ...
+                      - pattern-inside: |
+                          import $JWT from "jsonwebtoken";
+                          ...
+                      - pattern-inside: |
+                          import * as $JWT from "jsonwebtoken";
+                          ...
+                  - pattern: $JWT.decode($TOK, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          const { ..., decode, ... } = require("jsonwebtoken");
+                          ...
+                      - pattern-inside: |
+                          import { ..., decode, ... } from "jsonwebtoken";
+                          ...
+                  - pattern: decode($TOK, ...)
+          # decoding a token that was verified just before is fine
+          - pattern-not-inside: |
+              $JWT.verify(...);
+              ...
+          - pattern-not-inside: |
+              $C = $JWT.verify(...);
+              ...
+          - pattern-not-inside: |
+              const $C = $JWT.verify(...);
+              ...
+          - pattern-not-inside: |
+              const $C = await $JWT.verify(...);
+              ...
+          # decoding to read the header or kid, then verifying the same token: the claims are checked
+          - pattern-not-inside: |
+              $D = <... $JWT.decode($TOK, ...) ...>;
+              ...
+              $JWT.verify($TOK, ...);
+          - pattern-not-inside: |
+              $D = <... $JWT.decode($TOK, ...) ...>;
+              ...
+              $V = <... $JWT.verify($TOK, ...) ...>;
+          - focus-metavariable: $TOK

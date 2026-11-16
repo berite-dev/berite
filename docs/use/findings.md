@@ -1,0 +1,86 @@
+---
+revision_date: 2026-11-05
+---
+
+# Findings
+
+A finding is one problem in one place: a vulnerable package in a lockfile, a secret on a line, a missing header on a web app. When several scanners report the same problem, Berite keeps one finding and lists every scanner under its sources.
+
+In the app, open **Findings** and select a finding. Its details open on the right, with the scanners it was merged from under **Merged from**.
+
+=== "Dependency"
+
+    <a href="../assets/screens/finding-dependency-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-dependency-mobile-light.webp 1.5x"><img src="../assets/screens/finding-dependency-light.webp#only-light" alt="A dependency finding in nodegoat: the package, the versions that fix it, the vulnerability ids, the package URL and two sources"></picture></a>
+    <a href="../assets/screens/finding-dependency-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-dependency-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-dependency-dark.webp#only-dark" alt="A dependency finding in nodegoat: the package, the versions that fix it, the vulnerability ids, the package URL and two sources"></picture></a>
+
+=== "Code"
+
+    <a href="../assets/screens/finding-code-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-code-mobile-light.webp 1.5x"><img src="../assets/screens/finding-code-light.webp#only-light" alt="A code finding: the rule, CWE, confidence and the flagged code"></picture></a>
+    <a href="../assets/screens/finding-code-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-code-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-code-dark.webp#only-dark" alt="A code finding: the rule, CWE, confidence and the flagged code"></picture></a>
+
+=== "Secret"
+
+    <a href="../assets/screens/finding-secret-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-secret-mobile-light.webp 1.5x"><img src="../assets/screens/finding-secret-light.webp#only-light" alt="A secret finding: the rule and the file and line, without the secret itself"></picture></a>
+    <a href="../assets/screens/finding-secret-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-secret-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-secret-dark.webp#only-dark" alt="A secret finding: the rule and the file and line, without the secret itself"></picture></a>
+
+=== "DAST"
+
+    <a href="../assets/screens/finding-dast-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-dast-mobile-light.webp 1.5x"><img src="../assets/screens/finding-dast-light.webp#only-light" alt="A web app finding on juice-shop: the URL, method and redacted evidence from the response"></picture></a>
+    <a href="../assets/screens/finding-dast-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-dast-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-dast-dark.webp#only-dark" alt="A web app finding on juice-shop: the URL, method and redacted evidence from the response"></picture></a>
+
+=== "Cloud"
+
+    <a href="../assets/screens/finding-cloud-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-cloud-mobile-light.webp 1.5x"><img src="../assets/screens/finding-cloud-light.webp#only-light" alt="A cloud finding: the public S3 bucket check, with the service, bucket ARN, account, region and remediation"></picture></a>
+    <a href="../assets/screens/finding-cloud-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-cloud-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-cloud-dark.webp#only-dark" alt="A cloud finding: the public S3 bucket check, with the service, bucket ARN, account, region and remediation"></picture></a>
+
+With the API, `GET /v1/findings`. For example, Grype reported the requests 2.19.0 problem as `GHSA-x84v-xcm2-53pg` and OSV-Scanner as `PYSEC-2018-28`. Both are the same CVE, so Berite shows one finding:
+
+```json
+{
+  "id": 2,
+  "kind": "dependency",
+  "rule_id": "CVE-2018-18074",
+  "title": "Insufficiently Protected Credentials in Requests",
+  "file": "requirements.txt",
+  "purl": "pkg:pypi/requests@2.19.0",
+  "severity": "high",
+  "status": "open",
+  "fixed_in": ["2.20.0"],
+  "sources": [
+    {"scanner": "grype", "rule_id": "GHSA-x84v-xcm2-53pg"},
+    {"scanner": "osv-scanner", "rule_id": "PYSEC-2018-28"}
+  ]
+}
+```
+
+`fixed_in` lists the versions that fix it. An empty list means no fix is known yet.
+
+## Status
+
+| Status | Meaning |
+|---|---|
+| `open` | The last scan that could see it reported it |
+| `fixed` | A later scan of the same thing didn't report it |
+| `ignored` | Someone marked it as a false positive or an accepted risk, see [Triage](triage.md) |
+
+A fixed finding that comes back is **reopened**: it is open again, and its `reopen_count` goes up. It counts under `reopened_findings` in that scan, not under `new_findings`.
+
+## Fixed means "could have seen it"
+
+A scan marks a finding fixed only if it could have seen it. Some examples:
+
+- A scan of tracked files never fixes a finding in an untracked file.
+- A scan of the `feature` branch never fixes a finding on `main`. Each branch, tag or pull request keeps its own findings.
+- A web app scan fixes findings only after Nuclei ran all its checks.
+- A cloud service the scanner couldn't read keeps its open findings open.
+
+## Filter the list
+
+In **Findings**, select a severity in the row of counts at the top, and filter by repository, kind, reachability and status above the list. When nothing matches, **Show all** clears the filters. The filters stay in the page's URL, so you can share a filtered list.
+
+<a href="../assets/screens/findings-list-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/findings-list-mobile-light.webp 1.5x"><img src="../assets/screens/findings-list-light.webp#only-light" alt="The Findings page: open findings counted by severity, the Repository, Kind, Reachability and Status filters above a list of open findings with severity, location and the scanners that reported them"></picture></a>
+<a href="../assets/screens/findings-list-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/findings-list-mobile-dark.webp 1.5x"><img src="../assets/screens/findings-list-dark.webp#only-dark" alt="The Findings page: open findings counted by severity, the Repository, Kind, Reachability and Status filters above a list of open findings with severity, location and the scanners that reported them"></picture></a>
+
+The API takes the same filters as query parameters, for example `GET /v1/findings?kind=dependency&status=open`. See [Findings](../api/findings.md).
+
+Secret findings never show the secret. Code snippets and web evidence are redacted before they are stored.

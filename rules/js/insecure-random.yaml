@@ -1,0 +1,32 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.insecure-random
+    message: >-
+      Math.random() makes a value that looks like a secret (token, password, key, nonce, code). Math.random is not
+      cryptographic: its output can be predicted from earlier outputs.
+    severity: MEDIUM
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use crypto.randomBytes(32).toString("hex"), crypto.randomUUID() or crypto.randomInt() on the server, and
+        crypto.getRandomValues() / crypto.randomUUID() in the browser.
+    patterns:
+      - pattern-either:
+          - pattern: $V = <... Math.random() ...>
+          - pattern: '{..., $V: <... Math.random() ...>, ...}'
+          - patterns:
+              - pattern-inside: |
+                  function $V(...) { ... }
+              - pattern: return <... Math.random() ...>;
+          - patterns:
+              - pattern-inside: |
+                  $V = (...) => { ... }
+              - pattern: return <... Math.random() ...>;
+          - pattern: $V = (...) => <... Math.random() ...>
+      - metavariable-regex:
+          metavariable: $V
+          regex: (?i)^.*(token|secret|passw|pwd|nonce|salt|otp|csrf|xsrf|session|apikey|api_key|resetcode|reset_code|verification|verify|invite|coupon|uuid|guid|challenge|(^|[._])key$|[a-z]Key$)

@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "CodeQL",
+          "organization": "GitHub",
+          "semanticVersion": "2.23.3",
+          "notifications": [{"id": "py/diagnostics/successfully-extracted-files", "name": "py/diagnostics/successfully-extracted-files"}],
+          "rules": []
+        },
+        "extensions": [
+          {
+            "name": "codeql/python-queries",
+            "semanticVersion": "1.6.4",
+            "rules": [
+              {
+                "id": "py/sql-injection",
+                "name": "py/sql-injection",
+                "shortDescription": {"text": "SQL query built from user-controlled sources"},
+                "fullDescription": {"text": "Building a SQL query from user-controlled sources is vulnerable to insertion of malicious SQL code by the user."},
+                "defaultConfiguration": {"enabled": true, "level": "error"},
+                "help": {"text": "# SQL query built from user-controlled sources\n...", "markdown": "# SQL query built from user-controlled sources\n<script>alert(1)</script>"},
+                "properties": {"tags": ["security", "external/cwe/cwe-089"], "kind": "path-problem", "precision": "high", "problem.severity": "error", "security-severity": "8.8"}
+              },
+              {
+                "id": "py/weak-sensitive-data-hashing",
+                "name": "py/weak-sensitive-data-hashing",
+                "shortDescription": {"text": "Use of a broken or weak cryptographic hashing algorithm on sensitive data"},
+                "defaultConfiguration": {"enabled": true, "level": "warning"},
+                "helpUri": "https://codeql.github.com/codeql-query-help/python/py-weak-sensitive-data-hashing/",
+                "properties": {"tags": ["security", "external/cwe/cwe-327", "external/cwe/cwe-328", "external/cwe/cwe-916"], "precision": "high", "security-severity": "7.5"}
+              },
+              {
+                "id": "py/clear-text-logging-sensitive-data",
+                "name": "py/clear-text-logging-sensitive-data",
+                "shortDescription": {"text": "Clear-text logging of sensitive information"},
+                "defaultConfiguration": {"enabled": true, "level": "error"},
+                "helpUri": "javascript:alert(1)",
+                "properties": {"tags": ["security", "external/cwe/cwe-312"], "precision": "high", "security-severity": "7.5"}
+              }
+            ]
+          }
+        ]
+      },
+      "invocations": [{"toolExecutionNotifications": [], "executionSuccessful": true}],
+      "artifacts": [{"location": {"uri": "app/db.py", "uriBaseId": "%SRCROOT%", "index": 0}}],
+      "results": [
+        {
+          "ruleId": "py/sql-injection",
+          "rule": {"id": "py/sql-injection", "index": 0, "toolComponent": {"index": 0}},
+          "message": {"text": "This SQL query depends on a [user-provided value](1)."},
+          "locations": [{"physicalLocation": {"artifactLocation": {"uri": "app/db.py", "uriBaseId": "%SRCROOT%", "index": 0}, "region": {"startLine": 12, "startColumn": 20, "endColumn": 45}}}],
+          "partialFingerprints": {"primaryLocationLineHash": "4d6a1c3f2b8e9a01:1", "primaryLocationStartColumnFingerprint": "15"},
+          "codeFlows": [{"threadFlows": [{"locations": [{"location": {"physicalLocation": {"artifactLocation": {"uri": "app/views.py", "uriBaseId": "%SRCROOT%", "index": 1}, "region": {"startLine": 5, "startColumn": 9, "endColumn": 16}}, "message": {"text": "ControlFlowNode for request"}}}]}]}],
+          "relatedLocations": [{"id": 1, "physicalLocation": {"artifactLocation": {"uri": "app/views.py", "uriBaseId": "%SRCROOT%", "index": 1}, "region": {"startLine": 5}}, "message": {"text": "user-provided value"}}]
+        },
+        {
+          "ruleId": "py/weak-sensitive-data-hashing",
+          "rule": {"id": "py/weak-sensitive-data-hashing", "index": 1, "toolComponent": {"index": 0}},
+          "message": {"text": "Sensitive data (password) is used in a hashing algorithm (MD5) that is insecure for password hashing, since it is not a computationally expensive hash function."},
+          "locations": [{"physicalLocation": {"artifactLocation": {"uri": "app/auth.py", "uriBaseId": "%SRCROOT%", "index": 2}, "region": {"startLine": 30, "startColumn": 12, "endColumn": 40}}}],
+          "partialFingerprints": {"primaryLocationLineHash": "9f00aa1c2b3d4e5f:1"}
+        },
+        {
+          "ruleId": "py/clear-text-logging-sensitive-data",
+          "message": {"text": "This expression logs <b>sensitive data</b> (password) as clear text."},
+          "locations": [{"physicalLocation": {"artifactLocation": {"uri": "app/auth.py", "uriBaseId": "%SRCROOT%", "index": 2}, "region": {"startLine": 41}}}],
+          "partialFingerprints": {"primaryLocationLineHash": "1234abcd5678ef90:1"}
+        }
+      ],
+      "columnKind": "utf16CodeUnits",
+      "properties": {"semmle.formatSpecifier": "sarif-latest"}
+    }
+  ]
+}

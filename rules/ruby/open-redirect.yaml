@@ -1,0 +1,157 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.open-redirect
+    message: >-
+      Request data picks where the response redirects (redirect_to, Roda's r.redirect, Sinatra's redirect, a
+      Location header). An attacker can send users from a trusted link to a phishing site.
+    severity: MEDIUM
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-601"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Redirect only to a path on this site or to a fixed list of hosts: keep the value if it starts with a single
+        "/" (not "//" or "/\"), else use a default. In Rails 7 use url_from(params[:return_to]) || root_path, or
+        redirect_to(..., allow_other_host: false).
+    # a value returned by a method call is not the request string: on ubicloud, models created or updated from
+    # request fields (pg.update(**params); r.redirect pg) were the only open-redirect hits, all false
+    options:
+      taint_assume_safe_functions: true
+    mode: taint
+    pattern-sources:
+      # --- shared Ruby request sources (D49): the same block in every Ruby taint rule ---
+      # Rails / Sinatra params (not a method's own parameter that happens to be called params)
+      - patterns:
+          - pattern-either:
+              - pattern: params
+              - pattern: cookies[...]
+          - pattern-not-inside: |
+              def $M(..., params, ...)
+                ...
+              end
+          - pattern-not-inside: |
+              def self.$M(..., params, ...)
+                ...
+              end
+      # the request object: Rails (request), Rack/Sinatra (request, req), Roda (request)
+      - patterns:
+          - pattern-either:
+              - pattern: $R.params
+              - pattern: $R.GET
+              - pattern: $R.POST
+              - pattern: $R.query_parameters
+              - pattern: $R.request_parameters
+              - pattern: $R.path_parameters
+              - pattern: $R.raw_post
+              - pattern: $R.body
+              - pattern: $R.headers
+              - pattern: $R.cookies
+              - pattern: $R.referer
+              - pattern: $R.referrer
+              - pattern: $R.url
+              - pattern: $R.original_url
+              - pattern: $R.fullpath
+              - pattern: $R.path
+              - pattern: $R.path_info
+              - pattern: $R.query_string
+              - pattern: $R.user_agent
+              # only env keys the client sets (headers, query, path); app keys like "app.user" are set by the app
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|rack_request)$
+      # Rack env: only the keys the client sets (headers, query, path); keys like "app.user" are set by the app
+      - patterns:
+          - pattern: $R.env[$K]
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|req|request|rack_request)$
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^["'](HTTP_|QUERY_STRING|PATH_INFO|REQUEST_URI|REQUEST_PATH|rack\.input)
+      # Roda: r is the request inside route / hash_branch blocks
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  route do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  route(...) do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  hash_branch(...) do |r|
+                    ...
+                  end
+          - pattern-either:
+              - pattern: r.params
+              - pattern: r.GET
+              - pattern: r.POST
+              - pattern: r.body
+              - pattern: r.cookies
+              - pattern: r.referrer
+              - pattern: r.url
+              - pattern: r.path
+              - pattern: r.query_string
+      # Roda typecast_params: the string and raw getters (int, pos_int, float, bool, date... are typed)
+      - patterns:
+          - pattern: typecast_params.$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(str|nonempty_str|str!|nonempty_str!|any|any!|array|array!|Hash|Hash!|file|file!)$
+      # Roda: a path segment captured with the String matcher, r.on "files", String do |name|
+      - patterns:
+          - pattern-inside: |
+              $R.$VERB(..., String, ...) do |..., $X, ...|
+                ...
+              end
+          - pattern: $X
+          # the routing tree's request (r), not OptionParser#on("--x", String) { |v| }
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|request)$
+      # --- end of the shared Ruby sources ---
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: url_from(...)
+          - pattern: URI($X).path
+          - pattern: URI.parse($X).path
+          - pattern: $X.to_i
+          # a record looked up by the value is the app's own object (it redirects to the record's path)
+          - pattern: |
+              $C.find { |$P| ... }
+          - pattern: |
+              $C.detect { |$P| ... }
+          - patterns:
+              - pattern-either:
+                  - pattern: $M[...]
+                  - pattern: $M.first(...)
+                  - pattern: $M.find(...)
+                  - pattern: $M.find_by(...)
+                  - pattern: $M.with_pk(...)
+              - metavariable-regex:
+                  metavariable: $M
+                  regex: ^[A-Z]\w*$
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: redirect_to($U, ...)
+              - pattern: redirect_to $U
+              - pattern: $R.redirect($U, ...)
+              - pattern: redirect($U, ...)
+              - pattern: $RESP.headers["Location"] = $U
+              - pattern: $RESP["Location"] = $U
+              - pattern: 'head($S, location: $U)'
+          - pattern-not: 'redirect_to($U, ..., allow_other_host: false, ...)'
+          # back to the path that was just routed here (post/redirect/get)
+          - pattern-not: $X.redirect($R.path)
+          - pattern-not: redirect_to($R.path)
+          - pattern-not: redirect_to($R.fullpath)
+          # a fixed path or origin in front of the value keeps the redirect on that site; so does a base URL built
+          # by the app ("#{endpoint_url}?#{query}") when request data only reaches the query string
+          - metavariable-regex:
+              metavariable: $U
+              regex: ^(?!"(https?://[^/"#]+/|/[^/\\"#]|#\{(?![^}]*\b(params|request|r\.\w+|typecast_params|cookies)\b)[^}]*\}\?))
+          - focus-metavariable: $U

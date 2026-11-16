@@ -1,0 +1,406 @@
+// Command berite is the single Berite binary. Roles (ADR-0001, docs/backend/decisions.md):
+//
+//	berite api          HTTP server: landing page, /v1 API
+//	berite worker       runs queued scan jobs in Docker sandboxes
+//	berite all          api + worker in one process (single-node dev)
+//	berite docker-guard the only process with the Docker socket (D61): serves the calls internal/docker makes on
+//	                    BERITE_GUARD_SOCKET and checks every container-create body. In compose, worker and dbupdate
+//	                    reach Docker only through it; pointing them at the real socket is for local dev only.
+//	berite healthcheck  exits 0 if the local /healthz answers 200 (for distroless HEALTHCHECK; with
+//	                    BERITE_GUARD_SOCKET set, the docker-guard's)
+//	berite migrate      applies the embedded migrations, then exits; run it as the owner role (SEC-06)
+//	berite dbupdate     downloads the vulnerability DBs, the Trivy checks bundle and the DAST data (Nuclei templates, a
+//	                    ZAP add-on) into BERITE_VULNDB_DIR, then exits; the only step with network
+//	                    (grype.anchore.io, osv-vulnerabilities.storage.googleapis.com, ghcr.io +
+//	                    pkg-containers.githubusercontent.com, github.com + codeload.github.com +
+//	                    release-assets.githubusercontent.com); no DATABASE_URL
+//
+// api, worker and all only check that the schema is current: they run as DML-only roles.
+// Config comes only from BERITE_* env vars and DATABASE_URL (docs/backend/run.md).
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/berite-dev/berite/internal/db"
+	"github.com/berite-dev/berite/internal/docker"
+	"github.com/berite-dev/berite/internal/dockerguard"
+	"github.com/berite-dev/berite/internal/queue"
+	"github.com/berite-dev/berite/internal/sarif"
+	"github.com/berite-dev/berite/internal/scan"
+	"github.com/berite-dev/berite/internal/web"
+)
+
+var version = "dev" // set with -ldflags "-X main.version=..."
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+// absEnv is env as an absolute path: the Docker daemon resolves bind-mount sources on the host.
+func absEnv(key, def string) string {
+	p, err := filepath.Abs(env(key, def))
+	if err != nil {
+		return env(key, def)
+	}
+	return p
+}
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	role := ""
+	if len(os.Args) > 1 {
+		role = os.Args[1]
+	}
+	if role == "healthcheck" {
+		os.Exit(healthcheck())
+	}
+	if !slices.Contains([]string{"api", "worker", "all", "migrate", "dbupdate", "docker-guard"}, role) {
+		fmt.Fprintln(os.Stderr, "usage: berite api|worker|all|migrate|dbupdate|docker-guard|healthcheck")
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var err error
+	if role == "docker-guard" {
+		err = dockerGuard(ctx)
+	} else if role == "dbupdate" {
+		err = scan.UpdateVulnDB(ctx, docker.New(env("BERITE_DOCKER_SOCKET", "/var/run/docker.sock")),
+			absEnv("BERITE_VULNDB_DIR", "/var/lib/berite/vulndb"), os.Getenv("BERITE_GRYPE_IMAGE"))
+	} else {
+		err = run(ctx, role)
+	}
+	if err != nil {
+		slog.Error("exit", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, role string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pool, err := db.Open(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if role == "migrate" {
+		return db.Migrate(ctx, pool)
+	}
+	if err := db.Check(ctx, pool); err != nil {
+		return err
+	}
+	svc := &scan.Service{Pool: pool, Root: os.Getenv("BERITE_SCAN_ROOT"), BlobDir: absEnv("BERITE_BLOB_DIR", "/var/lib/berite/blobs"),
+		Tool: sarif.Tool{Name: "Berite", Version: version, InformationURI: env("BERITE_SOURCE_URL", "https://github.com/berite-dev/berite")}}
+	// Both roles check targets: the api on POST /v1/scans, the worker again before it runs a dast scan (D38).
+	if svc.DASTTargets, err = scan.ParseTargets(os.Getenv("BERITE_DAST_TARGETS")); err != nil {
+		return err
+	}
+	for _, t := range svc.DASTTargets {
+		if h, _, _ := net.SplitHostPort(strings.SplitN(t, "://", 2)[1]); h == "localhost" || net.ParseIP(h).IsLoopback() {
+			slog.Warn("BERITE_DAST_TARGETS: a scan container cannot reach the host's loopback; use the target's address on BERITE_DAST_NETWORK", "target", t)
+		}
+	}
+	// D39: both roles check repo URLs against the hosts; tokens go to the worker, webhook secrets to the api.
+	if svc.GitHub, svc.GitLab, err = scan.NewGitHosts(os.Getenv("BERITE_GITLAB_URL")); err != nil {
+		return err
+	}
+	// D48: both roles read the rescan interval (the worker rescans, the api shows next_rescan_at); "" = off.
+	if svc.RescanInterval, err = rescanInterval(os.Getenv("BERITE_RESCAN_INTERVAL")); err != nil {
+		return err
+	}
+	// D47-02: the api starts no cloud scan within this long after the provider's last finished one; "" = 1h, 0 = none.
+	if svc.CloudMinInterval, err = time.ParseDuration(env("BERITE_CLOUD_MIN_INTERVAL", "1h")); err != nil || svc.CloudMinInterval < 0 {
+		return errors.New("BERITE_CLOUD_MIN_INTERVAL: want a Go duration >= 0 (default 1h; 0 = no minimum)")
+	}
+	// D48: the api looks image refs up in the host's Docker (read-only inspect); the worker also runs the sandboxes.
+	svc.Docker = docker.New(env("BERITE_DOCKER_SOCKET", "/var/run/docker.sock"))
+
+	var wg sync.WaitGroup
+	errc := make(chan error, 1)
+	if role == "worker" || role == "all" {
+		timeout, err := time.ParseDuration(env("BERITE_SCAN_TIMEOUT", "15m"))
+		if err != nil {
+			return fmt.Errorf("BERITE_SCAN_TIMEOUT: %w", err)
+		}
+		if svc.VulnDBMaxAge, err = time.ParseDuration(env("BERITE_VULNDB_MAX_AGE", "48h")); err != nil || svc.VulnDBMaxAge <= 0 {
+			return errors.New("BERITE_VULNDB_MAX_AGE: want a positive Go duration, e.g. 48h")
+		}
+		svc.VulnDB = absEnv("BERITE_VULNDB_DIR", "/var/lib/berite/vulndb")
+		if err := scan.CheckVulnDB(svc.VulnDB, svc.VulnDBMaxAge, time.Now()); err != nil {
+			slog.Warn("scans will fail until the vulnerability DB is updated", "err", err) // checked again per scan
+		}
+		svc.Images = images()
+		// D47: cloud credentials stay in the worker and go only into the Prowler sandbox's env.
+		if svc.Clouds, err = scan.ParseClouds(os.Getenv); err != nil {
+			return err
+		}
+		svc.CloudNetwork = env("BERITE_CLOUD_NETWORK", "berite_cloud")
+		if svc.CloudProxy = os.Getenv("BERITE_CLOUD_PROXY"); svc.CloudProxy != "" {
+			if u, err := url.Parse(svc.CloudProxy); err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" {
+				return errors.New("BERITE_CLOUD_PROXY: want http://<host>:<port> (a CONNECT proxy on BERITE_CLOUD_NETWORK)")
+			}
+		}
+		if os.Getenv("BERITE_OPENGREP_RULES") != "" {
+			svc.OpengrepRules = absEnv("BERITE_OPENGREP_RULES", "")
+		}
+		svc.DASTNetwork = env("BERITE_DAST_NETWORK", "berite_dast")
+		svc.GitHub.Token, svc.GitLab.Token = os.Getenv("BERITE_GITHUB_TOKEN"), os.Getenv("BERITE_GITLAB_TOKEN")
+		svc.GitNetwork, svc.CloneDir = env("BERITE_GIT_NETWORK", "berite_git"), absEnv("BERITE_CLONE_DIR", "/var/lib/berite/clones")
+		if svc.RepoMaxBytes, err = strconv.ParseInt(env("BERITE_REPO_MAX_BYTES", "2147483648"), 10, 64); err != nil || svc.RepoMaxBytes < 1 {
+			return errors.New("BERITE_REPO_MAX_BYTES: want the largest repo tree to scan in bytes, an integer >= 1 (default 2147483648 = 2 GiB)")
+		}
+		if svc.RepoMaxFiles, err = strconv.ParseInt(env("BERITE_REPO_MAX_FILES", "300000"), 10, 64); err != nil || svc.RepoMaxFiles < 1 {
+			return errors.New("BERITE_REPO_MAX_FILES: want the most files a scanned repo tree may have, an integer >= 1 (default 300000)")
+		}
+		if svc.ImageMaxBytes, err = strconv.ParseInt(env("BERITE_IMAGE_MAX_BYTES", "8589934592"), 10, 64); err != nil || svc.ImageMaxBytes < 1 {
+			return errors.New("BERITE_IMAGE_MAX_BYTES: want the largest image to scan in bytes, export and unpacked layers, an integer >= 1 (default 8589934592 = 8 GiB)")
+		}
+		if svc.ImageMaxFiles, err = strconv.ParseInt(env("BERITE_IMAGE_MAX_FILES", "500000"), 10, 64); err != nil || svc.ImageMaxFiles < 1 {
+			return errors.New("BERITE_IMAGE_MAX_FILES: want the most files an image's layers may hold together, an integer >= 1 (default 500000)")
+		}
+		if svc.GitProxy = os.Getenv("BERITE_GIT_PROXY"); svc.GitProxy != "" {
+			if u, err := url.Parse(svc.GitProxy); err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" {
+				return errors.New("BERITE_GIT_PROXY: want http://<host>:<port> (a CONNECT proxy on BERITE_GIT_NETWORK)")
+			}
+		}
+		if svc.PublicURL = strings.TrimSuffix(os.Getenv("BERITE_PUBLIC_URL"), "/"); svc.PublicURL != "" {
+			if u, err := url.Parse(svc.PublicURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+				return errors.New("BERITE_PUBLIC_URL: want the app's public http(s) URL, e.g. https://berite.example.com")
+			}
+		}
+		if root, err := filepath.EvalSymlinks(svc.Root); svc.Root != "" && err == nil {
+			if rel, err := filepath.Rel(root, svc.CloneDir); err == nil && !strings.HasPrefix(rel, "..") {
+				return errors.New("BERITE_CLONE_DIR must not be inside BERITE_SCAN_ROOT")
+			}
+		}
+		svc.DASTRate, err = strconv.Atoi(env("BERITE_DAST_RATE", "50"))
+		if err != nil || svc.DASTRate < 1 {
+			return errors.New("BERITE_DAST_RATE: want requests per second, an integer >= 1")
+		}
+		svc.DASTMaxRequests, err = strconv.Atoi(env("BERITE_DAST_MAX_REQUESTS", "30000"))
+		if err != nil || svc.DASTMaxRequests < svc.DASTRate {
+			return errors.New("BERITE_DAST_MAX_REQUESTS: want an integer >= BERITE_DAST_RATE")
+		}
+		svc.LicenseDeny = scan.ParseDeny(env("BERITE_LICENSE_DENY", scan.DefaultLicenseDeny))
+		svc.SASTMinSeverity = env("BERITE_SAST_MIN_SEVERITY", "medium")
+		if !slices.Contains(scan.SASTSeverities, svc.SASTMinSeverity) {
+			return errors.New("BERITE_SAST_MIN_SEVERITY: want low, medium or high (default medium); Bandit/gosec/Opengrep findings below it are not reported")
+		}
+		if k := os.Getenv("BERITE_FINGERPRINT_KEY"); k != "" {
+			if svc.FPKey, err = hex.DecodeString(k); err != nil || len(svc.FPKey) < 32 {
+				return errors.New("BERITE_FINGERPRINT_KEY: want >= 32 bytes as hex (openssl rand -hex 32)")
+			}
+		} else {
+			slog.Warn("BERITE_FINGERPRINT_KEY not set: secret fingerprints are unkeyed SHA-256 (guessable offline from a DB dump)")
+		}
+		if n, err := svc.Rekey(ctx); err != nil {
+			return fmt.Errorf("rekey findings: %w", err)
+		} else if n > 0 {
+			slog.Info("findings rekeyed with BERITE_FINGERPRINT_KEY", "n", n)
+		}
+		if n, err := svc.FailStale(ctx); err != nil {
+			slog.Error("fail stale scans", "err", err)
+		} else if n > 0 {
+			slog.Warn("stale scans marked failed", "n", n)
+		}
+		if err := svc.ReportProviders(ctx); err != nil {
+			return fmt.Errorf("report git providers: %w", err)
+		}
+		if err := svc.ReportClouds(ctx); err != nil {
+			return fmt.Errorf("report cloud providers: %w", err)
+		}
+		w := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.JobKind: svc.RunJob}, Lease: timeout}
+		wg.Go(func() { w.Run(ctx) })
+		wg.Go(func() { svc.RunRescans(ctx) }) // D48; returns at once when BERITE_RESCAN_INTERVAL is empty
+		// a worker killed on a job's last attempt leaves its scan and files until the lease ends: sweep them (D48-05)
+		wg.Go(func() {
+			for t := time.NewTicker(5 * time.Minute); ; {
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return
+				case <-t.C:
+					if _, err := svc.FailStale(ctx); err != nil && ctx.Err() == nil {
+						slog.Error("fail stale scans", "err", err)
+					}
+				}
+			}
+		})
+		slog.Info("worker started", "scan_root", svc.Root, "blob_dir", svc.BlobDir, "vulndb", svc.VulnDB, "rescan_interval", svc.RescanInterval)
+	}
+	if role == "api" || role == "all" {
+		svc.GitHubSecret, svc.GitLabSecret = os.Getenv("BERITE_GITHUB_WEBHOOK_SECRET"), os.Getenv("BERITE_GITLAB_WEBHOOK_SECRET")
+		wg.Go(func() {
+			if err := serve(ctx, pool, svc); err != nil {
+				errc <- err
+			}
+		})
+	}
+	select {
+	case err = <-errc:
+		cancel()
+	case <-ctx.Done():
+	}
+	wg.Wait()
+	return err
+}
+
+func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
+	addr := env("BERITE_HTTP_ADDR", "127.0.0.1:8080")
+	static, err := web.Static(env("BERITE_WEB_DIR", "./web/landing"))
+	if err != nil {
+		return fmt.Errorf("BERITE_WEB_DIR: %w", err)
+	}
+	token := os.Getenv("BERITE_API_TOKEN")
+	if token == "" { // fail closed (SEC-01): an open API can be driven by any web page the user visits
+		return errors.New("BERITE_API_TOKEN is required for the api role (generate: openssl rand -hex 32)")
+	}
+	hosts := strings.Split(env("BERITE_ALLOWED_HOSTS", "localhost,127.0.0.1,::1"), ",")
+	v1 := func(h http.HandlerFunc) http.HandlerFunc { return web.RequireHost(hosts, web.RequireToken(token, h)) }
+	meta := map[string]string{"name": "berite", "version": version, "license": "AGPL-3.0", "source": svc.Tool.InformationURI}
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /", static)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		c, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(c); err != nil {
+			http.Error(w, "db unreachable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte("ok\n"))
+	})
+	mux.HandleFunc("GET /v1/meta", func(w http.ResponseWriter, r *http.Request) { web.JSON(w, http.StatusOK, meta) })
+	routeV1(mux, svc, v1)
+	// Webhooks (D39) authenticate with their own secret (HMAC / token), not the API token; the Host check stays.
+	mux.HandleFunc("POST /v1/hooks/github", web.RequireHost(hosts, svc.GitHubHook))
+	mux.HandleFunc("POST /v1/hooks/gitlab", web.RequireHost(hosts, svc.GitLabHook))
+
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           web.Headers(mux),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	slog.Info("http listening", "addr", ln.Addr().String(), "version", version)
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		srv.Shutdown(sctx)
+	}()
+	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// routeV1 registers the token-guarded scan API; v1 wraps each handler with the Host + bearer checks.
+func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) http.HandlerFunc) {
+	mux.HandleFunc("POST /v1/scans", v1(svc.Create))
+	mux.HandleFunc("GET /v1/scans", v1(svc.List))
+	mux.HandleFunc("GET /v1/scans/{id}", v1(svc.Get))
+	mux.HandleFunc("GET /v1/scans/{id}/sbom", v1(svc.SBOM))
+	mux.HandleFunc("GET /v1/scans/{id}/spdx", v1(svc.SPDX))
+	mux.HandleFunc("GET /v1/scans/{id}/sarif", v1(svc.SARIF))
+	mux.HandleFunc("GET /v1/findings", v1(svc.Findings))
+	mux.HandleFunc("PATCH /v1/findings/{id}", v1(svc.Triage))
+	mux.HandleFunc("POST /v1/imports", v1(svc.Import))
+	mux.HandleFunc("POST /v1/repos", v1(svc.CreateRepo))
+	mux.HandleFunc("GET /v1/repos", v1(svc.ListRepos))
+	mux.HandleFunc("DELETE /v1/repos/{id}", v1(svc.DeleteRepo))
+	mux.HandleFunc("GET /v1/outbound", v1(svc.Outbound))
+}
+
+// images is BERITE_*_IMAGE by scanner name ("" = the scanner's default image).
+func images() map[string]string {
+	return map[string]string{"gitleaks": os.Getenv("BERITE_GITLEAKS_IMAGE"), "syft": os.Getenv("BERITE_SYFT_IMAGE"),
+		"grype": os.Getenv("BERITE_GRYPE_IMAGE"), "osv-scanner": os.Getenv("BERITE_OSV_IMAGE"),
+		"trivy": os.Getenv("BERITE_TRIVY_IMAGE"), "grant": os.Getenv("BERITE_GRANT_IMAGE"),
+		"zap": os.Getenv("BERITE_ZAP_IMAGE"), "nuclei": os.Getenv("BERITE_NUCLEI_IMAGE"), "git": os.Getenv("BERITE_GIT_IMAGE"),
+		"bandit": os.Getenv("BERITE_BANDIT_IMAGE"), "gosec": os.Getenv("BERITE_GOSEC_IMAGE"), "opengrep": os.Getenv("BERITE_OPENGREP_IMAGE"),
+		"govulncheck": os.Getenv("BERITE_GOVULNCHECK_IMAGE"), "prowler": os.Getenv("BERITE_PROWLER_IMAGE")}
+}
+
+// dockerGuard is the docker-guard role (D61): the only process with the Docker socket (BERITE_DOCKER_SOCKET here is
+// the real one). It reads the worker's image, network and dir settings, so give it the same values.
+func dockerGuard(ctx context.Context) error {
+	// The vuln DB is read-only for every sandbox but dbupdate's Grype import into <vulndb>/grype.new (vulndb.go):
+	// a worker that could write it could hide vulnerabilities.
+	vulndb := absEnv("BERITE_VULNDB_DIR", "/var/lib/berite/vulndb")
+	up := docker.Transport(env("BERITE_DOCKER_SOCKET", "/var/run/docker.sock"))
+	// DG-01: blobs (clones included) and vulndb reach sandboxes only as subpaths of the guard's own named volumes.
+	vols, err := dockerguard.OwnVolumes(ctx, up, absEnv("BERITE_BLOB_DIR", "/var/lib/berite/blobs"), vulndb)
+	if err != nil {
+		return fmt.Errorf("docker-guard: %w", err)
+	}
+	g := dockerguard.New(up, scan.SandboxImages(images()),
+		[]string{env("BERITE_DAST_NETWORK", "berite_dast"), env("BERITE_GIT_NETWORK", "berite_git"), env("BERITE_CLOUD_NETWORK", "berite_cloud")},
+		[]string{os.Getenv("BERITE_SCAN_ROOT"), os.Getenv("BERITE_OPENGREP_RULES"), os.Getenv("BERITE_GCP_CREDENTIALS_FILE"), "/dev/null"},
+		vols[0], vols[1], []string{filepath.Join(vulndb, "grype.new")})
+	return dockerguard.Serve(ctx, env("BERITE_GUARD_SOCKET", "/run/docker-guard/docker.sock"), g)
+}
+
+// rescanInterval parses BERITE_RESCAN_INTERVAL (D48): "" = off (0), else a Go duration of at least 1m.
+func rescanInterval(v string) (time.Duration, error) {
+	if v == "" {
+		return 0, nil
+	}
+	if d, err := time.ParseDuration(v); err == nil && d >= scan.MinRescanInterval {
+		return d, nil
+	}
+	return 0, errors.New("BERITE_RESCAN_INTERVAL: want a Go duration of at least 1m (e.g. 24h), or empty for no scheduled rescans")
+}
+
+func healthcheck() int {
+	host, port, err := net.SplitHostPort(env("BERITE_HTTP_ADDR", "127.0.0.1:8080"))
+	if err != nil {
+		return 1
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	c, u := &http.Client{Timeout: 3 * time.Second}, "http://"+net.JoinHostPort(host, port)+"/healthz"
+	if sock := os.Getenv("BERITE_GUARD_SOCKET"); sock != "" {
+		c.Transport, u = docker.Transport(sock), "http://docker-guard/healthz"
+	}
+	resp, err := c.Get(u)
+	if err != nil {
+		return 1
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
+}

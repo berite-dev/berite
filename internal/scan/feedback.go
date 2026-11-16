@@ -1,0 +1,319 @@
+package scan
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// summaryMarker starts Berite's PR/MR comment, so the next scan of that PR/MR edits it instead of adding one.
+const summaryMarker = "<!-- berite:scan-summary -->"
+
+var severities = []string{"critical", "high", "medium", "low", "info"}
+
+// gitHTTP calls the GitHub/GitLab REST APIs (stdlib: a status, a comment list and one edit, D39). No redirects: a
+// redirect to another host would carry PRIVATE-TOKEN along (Go drops only Authorization).
+var gitHTTP = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+// feedback posts a PR/MR scan's result if the provider's token is set: one commit status on the scanned commit and
+// one summary comment on the PR/MR, edited by later scans of it. A failure is logged and never fails the scan.
+func (s *Service) feedback(ctx context.Context, scanID int64) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if err := s.postFeedback(ctx, scanID); err != nil {
+		slog.Warn("PR/MR feedback not posted", "scan", scanID, "err", err)
+	}
+}
+
+func (s *Service) postFeedback(ctx context.Context, scanID int64) error {
+	var provider, repoURL, status string
+	var errClass, sha *string
+	var pr int
+	err := s.Pool.QueryRow(ctx, `SELECT r.provider, r.url, s.status, s.error, coalesce(s.commit_sha, s.ref), s.pr
+		FROM scan s JOIN repo r ON r.id = s.repo_id WHERE s.id = $1 AND s.pr IS NOT NULL`, scanID).Scan(&provider, &repoURL, &status, &errClass, &sha, &pr)
+	if errors.Is(err, pgx.ErrNoRows) { // not a PR/MR scan, or the repo was deleted
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	h := s.host(provider)
+	if h.Token == "" {
+		return nil
+	}
+	if sha == nil || !shaRe.MatchString(*sha) {
+		return errors.New("no commit sha to post a status on")
+	}
+	link := ""
+	if s.PublicURL != "" {
+		link = strings.TrimSuffix(s.PublicURL, "/") + "/app/#/scans/" + strconv.FormatInt(scanID, 10)
+	}
+	state, desc, body, err := s.summary(ctx, scanID, status, errClass, *sha, link)
+	if err != nil {
+		return err
+	}
+
+	repo, n := fullName(repoURL), strconv.Itoa(pr)
+	st := map[string]string{"state": state, "description": desc}
+	if link != "" {
+		st["target_url"] = link
+	}
+	// Paths are concatenated, not formatted: GitLab's project id is the path-escaped full name (g%2Fp).
+	var statusPath, listPath, editPath, editMethod, createPath string
+	if provider == "github" {
+		st["context"] = "berite"
+		statusPath = "/repos/" + repo + "/statuses/" + *sha
+		createPath = "/repos/" + repo + "/issues/" + n + "/comments"
+		listPath, editPath, editMethod = createPath+"?per_page=100", "/repos/"+repo+"/issues/comments/", http.MethodPatch
+	} else {
+		p := "/projects/" + url.PathEscape(repo)
+		st["name"], st["state"] = "berite", map[string]string{"success": "success", "failure": "failed", "error": "failed"}[state]
+		statusPath = p + "/statuses/" + *sha
+		createPath = p + "/merge_requests/" + n + "/notes"
+		listPath, editPath, editMethod = createPath+"?per_page=100&sort=asc", createPath+"/", http.MethodPut
+	}
+	if err := s.gitAPI(ctx, h, http.MethodPost, statusPath, st, nil); err != nil {
+		return err
+	}
+	// Our comment = the token owner's comment that starts with the marker; anyone can paste the marker.
+	var me struct{ Login, Username string }
+	if err := s.gitAPI(ctx, h, http.MethodGet, "/user", nil, &me); err != nil {
+		return err
+	}
+	who := cmp.Or(me.Login, me.Username)
+	if who == "" {
+		return errors.New("GET /user: no login")
+	}
+	var own int64
+	for page := 1; page <= 20 && own == 0; page++ { // ≤ 2,000 comments
+		var items []struct {
+			ID     int64
+			Body   string
+			User   struct{ Login string }    // GitHub
+			Author struct{ Username string } // GitLab
+		}
+		if err := s.gitAPI(ctx, h, http.MethodGet, listPath+"&page="+strconv.Itoa(page), nil, &items); err != nil {
+			return err
+		}
+		for _, it := range items {
+			if cmp.Or(it.User.Login, it.Author.Username) == who && strings.HasPrefix(it.Body, summaryMarker) {
+				own = it.ID
+				break
+			}
+		}
+		if len(items) < 100 {
+			break
+		}
+	}
+	msg := map[string]string{"body": body}
+	if own != 0 {
+		return s.gitAPI(ctx, h, editMethod, editPath+strconv.FormatInt(own, 10), msg, nil)
+	}
+	return s.gitAPI(ctx, h, http.MethodPost, createPath, msg, nil)
+}
+
+// summary is the status (success; failure when the PR/MR brings a new critical or high finding; error when the scan
+// failed), its ≤ 140-character description and the comment: counts by severity and kind, the top 5 new findings
+// (new = the base has no open or ignored finding with that key, see run's suffix, D39-06) and the app link.
+func (s *Service) summary(ctx context.Context, scanID int64, status string, errClass *string, sha, link string) (state, desc, body string, err error) {
+	var b strings.Builder
+	b.WriteString(summaryMarker + "\n")
+	if status != "done" {
+		class := cmp.Or(deref(errClass), status)
+		fmt.Fprintf(&b, "**Berite** could not scan `%s`: %s.\n", sha[:12], mdText(class, 40))
+		if link != "" {
+			fmt.Fprintf(&b, "\n[Scan %d in Berite](%s)\n", scanID, link)
+		}
+		return "error", "Berite scan failed: " + class, b.String(), nil
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT severity, kind, count(*), count(*) FILTER (WHERE `+notOnBase+`)
+		FROM finding f WHERE last_seen_scan_id = $1 AND status = 'open' GROUP BY 1, 2 ORDER BY 2`, scanID)
+	if err != nil {
+		return "", "", "", err
+	}
+	open, fresh := map[string]int{}, map[string]int{}
+	var kinds []string
+	var perKind []int
+	var sev, kind string
+	var nOpen, nNew int
+	if _, err := pgx.ForEachRow(rows, []any{&sev, &kind, &nOpen, &nNew}, func() error {
+		open[sev] += nOpen
+		fresh[sev] += nNew
+		open[""] += nOpen
+		fresh[""] += nNew
+		if len(kinds) == 0 || kinds[len(kinds)-1] != kind { // rows come sorted by kind
+			kinds, perKind = append(kinds, kind), append(perKind, 0)
+		}
+		perKind[len(perKind)-1] += nOpen
+		return nil
+	}); err != nil {
+		return "", "", "", err
+	}
+	state = "success"
+	if fresh["critical"]+fresh["high"] > 0 {
+		state = "failure"
+	}
+	// D60-01: new findings the target branch's .beriteignore hid are named too, so code added under an ignored folder
+	// is seen in review (they do not change the state: the file is the repo's own decision).
+	var hidden int
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM finding f WHERE last_seen_scan_id = $1 AND status = 'ignored'
+		AND ignored_reason = 'ignore_file' AND `+notOnBase, scanID).Scan(&hidden); err != nil {
+		return "", "", "", err
+	}
+	desc = fmt.Sprintf("%d new (%d critical/high), %d open", fresh[""], fresh["critical"]+fresh["high"], open[""])
+	fmt.Fprintf(&b, "**Berite** scanned `%s`: **%d open findings, %d new.**", sha[:12], open[""], fresh[""])
+	if hidden > 0 {
+		desc += fmt.Sprintf(", %d ignored by .beriteignore", hidden)
+		fmt.Fprintf(&b, " **%d new ignored by .beriteignore.**", hidden)
+	}
+	b.WriteString("\n\n| | Critical | High | Medium | Low | Info |\n|---|---|---|---|---|---|\n")
+	for _, row := range []struct {
+		name string
+		m    map[string]int
+	}{{"Open", open}, {"New", fresh}} {
+		b.WriteString("| " + row.name)
+		for _, sv := range severities {
+			b.WriteString(" | " + strconv.Itoa(row.m[sv]))
+		}
+		b.WriteString(" |\n")
+	}
+	if len(kinds) > 0 {
+		b.WriteString("\nBy kind:")
+		for i, k := range kinds {
+			fmt.Fprintf(&b, " %s %d", k, perKind[i])
+			if i < len(kinds)-1 {
+				b.WriteString(" ·")
+			}
+		}
+		b.WriteString("\n")
+	}
+	// The top 5 new findings: open ones, then (D60-01) those .beriteignore ignored.
+	for _, l := range []struct {
+		status, heading string
+		n               int
+	}{{"open", "New findings", fresh[""]}, {"ignored", "New findings ignored by .beriteignore", hidden}} {
+		if l.n == 0 {
+			continue
+		}
+		rows, err := s.Pool.Query(ctx, `SELECT severity, kind, title, CASE WHEN kind = 'dast' THEN coalesce(url, '') ELSE file END,
+			coalesce(line, 0), coalesce(purl, '') FROM finding f
+			WHERE last_seen_scan_id = $1 AND status = $3 AND (status = 'open' OR ignored_reason = 'ignore_file') AND `+notOnBase+`
+			ORDER BY array_position($2::text[], severity), id LIMIT 5`, scanID, severities, l.status)
+		if err != nil {
+			return "", "", "", err
+		}
+		fmt.Fprintf(&b, "\n**%s** (top %d of %d)\n\n| Severity | Kind | Finding | Where |\n|---|---|---|---|\n", l.heading, min(5, l.n), l.n)
+		var title, where, purl string
+		var line int
+		if _, err := pgx.ForEachRow(rows, []any{&sev, &kind, &title, &where, &line, &purl}, func() error {
+			if purl != "" {
+				title += " (" + purl + ")"
+			}
+			if line > 0 {
+				where += ":" + strconv.Itoa(line)
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", sev, kind, mdText(title, 120), mdText(where, 80))
+			return nil
+		}); err != nil {
+			return "", "", "", err
+		}
+	}
+	if link != "" {
+		fmt.Fprintf(&b, "\n[Scan %d in Berite](%s)\n", scanID, link)
+	}
+	return state, desc, b.String(), nil
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// notOnBase (SQL, finding f of a PR/MR scan): the repo's own findings have no open or ignored one with f's key
+// minus its "#pr/<n>" suffix, so the PR/MR brings it.
+const notOnBase = `NOT EXISTS (SELECT 1 FROM finding b WHERE b.key = split_part(f.key, '#pr/', 1) AND b.status <> 'fixed')`
+
+// mdText makes repo-controlled text (titles, file names) inert in a Markdown table cell: a code span, so no links,
+// HTML, @mentions or #references (GitHub and GitLab skip code); backticks become ', '|' stays escaped for the table,
+// control and bidi characters become spaces (no spoofed names, D39-03); at most n runes.
+func mdText(s string, n int) string {
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteByte('`')
+	for i, r := range []rune(s) {
+		if i == n {
+			b.WriteString("…")
+			break
+		}
+		switch {
+		case unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r):
+			b.WriteByte(' ')
+		case r == '`':
+			b.WriteByte('\'')
+		case r == '|':
+			b.WriteString(`\|`)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('`')
+	return b.String()
+}
+
+// gitAPI sends one REST call with the provider's token (GitHub: Bearer; GitLab: PRIVATE-TOKEN) and decodes a 2xx
+// reply into out. Errors name the method, path and status, never the token.
+func (s *Service) gitAPI(ctx context.Context, h *GitHost, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, h.API+path, body)
+	if err != nil {
+		return err
+	}
+	if h.Name == "github" {
+		req.Header.Set("Authorization", "Bearer "+h.Token)
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	} else {
+		req.Header.Set("PRIVATE-TOKEN", h.Token)
+	}
+	req.Header.Set("User-Agent", "berite")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := gitHTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		return fmt.Errorf("%s %s: %s %s", method, path, resp.Status, redact(hide(string(msg), h.Token)))
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(out)
+}

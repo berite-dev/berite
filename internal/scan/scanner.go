@@ -1,0 +1,246 @@
+package scan
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/berite-dev/berite/internal/docker"
+	"github.com/berite-dev/berite/internal/sarif"
+)
+
+// scanner describes one sandboxed scanner adapter. Adding a scanner = one more value like gitleaks.
+type scanner struct {
+	name     string
+	image    string // default; Service.Image (BERITE_GITLEAKS_IMAGE) overrides it
+	cmd      []string
+	env      []string
+	mask     []string                   // repo-root files hidden from the scanner (bound to /dev/null) if present
+	kind     string                     // finding kind (scanning.md §4)
+	severity string                     // used when a SARIF result has no level
+	version  string                     // of the default image; SARIF properties.sources[].version (an image override keeps this value)
+	exits    []int                      // non-zero exit codes that still mean a complete scan
+	done     func(stderr string) error  // if set, checks a successful run's stderr tail (Nuclei: all templates ran)
+	failed   func(stderr string) string // if set, classes a failed run on its raw stderr tail ("" = scanner_failed)
+	memory   int64                      // sandbox memory cap in bytes, 0 = docker's default (1 GiB); tests lower it
+}
+
+// Round 1 dependency scanners (D23): Syft builds the CycloneDX SBOM of the dir, Grype and OSV-Scanner match that
+// SBOM against the read-only vuln DB from `berite dbupdate`. Upstream images pinned by digest, never pulled by
+// Berite (D47-12: `docker pull` them, or compose builds berite-*). None of them gets a network: update checks are
+// switched off.
+var (
+	syft = scanner{
+		name:    "syft",
+		image:   "docker.io/anchore/syft:v1.55.0@sha256:4cc92b64ca74ffca4c94d4c8fcc01f217731375300be14d0b6eeb2e82eaa110a",
+		cmd:     []string{"scan", "dir:/src", "-o", "cyclonedx-json", "-q"},
+		env:     []string{"SYFT_CHECK_FOR_APP_UPDATE=false", "TMPDIR=/tmp"},
+		version: "1.55.0",
+	}
+	// GRYPE_DB_VALIDATE_AGE=false: BERITE_VULNDB_MAX_AGE (vulndb_stale) is the only age rule; Grype's own 120h
+	// build-age check failed every scan, silently under -q, once an install raised it past 5 days (BUG-D59-01).
+	grype = scanner{
+		name:    "grype",
+		image:   "docker.io/anchore/grype:v0.121.0@sha256:621d56d1d68106b787022c81546f7e0a36202a25d1239f0c20195fab8c16f7ea",
+		cmd:     []string{"sbom:/in/sbom.cdx.json", "-o", "json", "-q"},
+		env:     []string{"GRYPE_DB_CACHE_DIR=/db", "GRYPE_DB_AUTO_UPDATE=false", "GRYPE_DB_VALIDATE_AGE=false", "GRYPE_CHECK_FOR_APP_UPDATE=false", "TMPDIR=/tmp"},
+		kind:    "dependency",
+		version: "0.121.0",
+	}
+	// Exit 1 = vulns found, 128 = no packages in the SBOM; both are successful scans.
+	osv = scanner{
+		name:    "osv-scanner",
+		image:   "ghcr.io/google/osv-scanner:v2.7.0@sha256:4f3b7e2c64b9d38a5febc5a7e4a3dfef1d1362f726dea7a2ef4762b46469fcd0",
+		cmd:     []string{"scan", "source", "--offline", "--verbosity", "error", "--format", "json", "-L", "/in/sbom.cdx.json"},
+		env:     []string{"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/db", "TMPDIR=/tmp"},
+		kind:    "dependency",
+		version: "2.7.0",
+		exits:   []int{1, 128},
+	}
+)
+
+// stdlibFix rewrites the Go stdlib component's CycloneDX version from Syft's "go1.27.3" to "1.27.3" (its purl's
+// version) while the SBOM streams to disk. OSV-Scanner matches on the component version, and "go1.27.3" is no
+// Go semver, so it matched every stdlib advisory (163 on berite); Grype and SBOM consumers get the purl form too.
+// shortcut: a byte match on Syft's compact encoder output ("name" right before "version"; stdlib has no group);
+// TestStdlibSBOM runs the pinned Syft to catch a format change. Upgrade to a token rewrite if Syft's output varies.
+type stdlibFix struct {
+	w    io.Writer
+	tail []byte // last len(stdlibFrom)-1 bytes, which may start a match split across writes
+}
+
+var stdlibFrom, stdlibTo = []byte(`"name":"stdlib","version":"go`), []byte(`"name":"stdlib","version":"`)
+
+func (f *stdlibFix) Write(p []byte) (int, error) {
+	buf := bytes.ReplaceAll(append(f.tail, p...), stdlibFrom, stdlibTo) // always a fresh copy
+	keep := min(len(buf), len(stdlibFrom)-1)
+	if _, err := f.w.Write(buf[:len(buf)-keep]); err != nil {
+		return 0, err
+	}
+	f.tail = append(f.tail[:0], buf[len(buf)-keep:]...)
+	return len(p), nil
+}
+
+// flush writes the held-back tail; call once after the last Write.
+func (f *stdlibFix) flush() error {
+	_, err := f.w.Write(f.tail)
+	return err
+}
+
+// sarifTools is every scanner that produces findings, in the order of a SARIF result's properties.sources.
+var sarifTools = []*scanner{&gitleaks, &grype, &osv, &trivy, &grant, &zap, &nuclei, &bandit, &gosec, &opengrep, &prowler}
+
+// SandboxImages is every image a sandbox can run: per scanner name the override in images (BERITE_*_IMAGE, as the
+// worker and dbupdate read them) or else the default. docker-guard creates containers from these only (D61, A1).
+func SandboxImages(images map[string]string) []string {
+	out := []string{cmp.Or(images["git"], gitImage)}
+	for _, sc := range slices.Concat(sarifTools, []*scanner{&syft, &govulncheck}) {
+		out = append(out, cmp.Or(images[sc.name], sc.image))
+	}
+	return out
+}
+
+// Gitleaks v8.30.1 (MIT, ADR-0007), our own build (deploy/gitleaks, SEC-05). No registry in the name on
+// purpose; a missing image fails the scan, it is never pulled (D47-12). --redact keeps secret values out of the
+// report and the container log;
+// --exit-code 0 so any non-zero exit means the scan itself failed.
+// The scanned repo must not be able to switch the scan off (SEC-03): GITLEAKS_CONFIG_TOML beats
+// (repo)/.gitleaks.toml, the ignore-file path points at /dev/null, a repo .gitleaksignore is masked,
+// and inline gitleaks:allow comments are ignored.
+var gitleaks = scanner{
+	name:  "gitleaks",
+	image: "berite-gitleaks:8.30.1",
+	cmd: []string{"dir", "/src", "--no-banner", "--redact", "--exit-code", "0", "--log-level", "warn",
+		"--report-format", "sarif", "--report-path", "/dev/stdout",
+		"--ignore-gitleaks-allow", "--gitleaks-ignore-path", "/dev/null"},
+	env:      []string{"GITLEAKS_CONFIG_TOML=[extend]\nuseDefault = true\n"},
+	mask:     []string{".gitleaksignore"},
+	kind:     "secret",
+	severity: "high",
+	version:  "8.30.1",
+}
+
+// sandbox is the container spec for one scan of path (root = path opened with os.OpenRoot).
+func sandbox(sc *scanner, path, user string, root *os.Root) docker.Spec {
+	mounts := []docker.Mount{{Type: "bind", Source: path, Target: "/src", ReadOnly: true}}
+	for _, name := range sc.mask {
+		// Lstat: a symlinked ignore file is masked too (the runtime mounts over its target inside /src).
+		if fi, err := root.Lstat(name); err == nil && !fi.IsDir() {
+			mounts = append(mounts, docker.Mount{Type: "bind", Source: "/dev/null", Target: "/src/" + name, ReadOnly: true})
+		}
+	}
+	return docker.Spec{Image: sc.image, Cmd: sc.cmd, Env: sc.env, User: user, Mounts: mounts}
+}
+
+// finding is one normalized result, ready for the finding upsert.
+type finding struct {
+	key, ruleID, title, file, severity string
+	line                               int
+}
+
+// normalize maps a SARIF result to a finding. root is the scanned directory opened with os.OpenRoot,
+// so a hostile report cannot make us read outside it.
+func normalize(sc *scanner, asset string, root *os.Root, r *sarif.Result) finding {
+	uri, reg := r.Location()
+	file := strings.TrimPrefix(uri, "/src/")
+	f := finding{ruleID: r.RuleID, title: r.RuleID, file: file, line: reg.StartLine, severity: severity(r.Level, sc.severity)}
+	if sc.kind == "secret" {
+		if span := readSpan(root, file, reg); span != nil {
+			h := sha256.Sum256(span)
+			clear(span) // don't leave the raw secret in memory longer than needed
+			f.key = key(sc.kind, asset, file, hex.EncodeToString(h[:]))
+			return f
+		}
+	}
+	// shortcut: without a readable secret span (or for non-secret kinds) the key is rule+file+line, so moving
+	// the finding reopens it; add per-kind fingerprints (scanning.md §5) with the next adapter.
+	f.key = key(sc.kind, asset, file, r.RuleID, strconv.Itoa(reg.StartLine))
+	return f
+}
+
+// key is the fingerprint: SHA-256 over NUL-separated parts.
+func key(parts ...string) string {
+	h := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(h[:])
+}
+
+// fingerprint is the stored key: HMAC-SHA256 of the plain key under BERITE_FINGERPRINT_KEY, so neither the
+// API nor a DB dump lets anyone confirm a guessed secret offline (SEC-02). "h1:" marks keyed values.
+// shortcut: without the key the plain SHA-256 is stored (logged at start); make the key required once
+// compose/.env provide it.
+func (s *Service) fingerprint(plain string) string {
+	if s.FPKey == nil {
+		return plain
+	}
+	m := hmac.New(sha256.New, s.FPKey)
+	m.Write([]byte(plain))
+	return "h1:" + hex.EncodeToString(m.Sum(nil))
+}
+
+func severity(level, def string) string {
+	switch level {
+	case "error":
+		return "high"
+	case "warning":
+		return "medium"
+	case "note":
+		return "low"
+	}
+	return def
+}
+
+// readSpan returns the bytes gitleaks located (the secret), reading only lines up to reg.EndLine.
+// Returns nil if the file or span cannot be read.
+func readSpan(root *os.Root, file string, reg sarif.Region) []byte {
+	if reg.StartLine < 1 || reg.EndLine < reg.StartLine {
+		return nil
+	}
+	fh, err := root.Open(file)
+	if err != nil {
+		return nil
+	}
+	defer fh.Close()
+	sc := bufio.NewScanner(fh)
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20) // lines > 1 MiB (minified files) fall back to the line key
+	var buf []byte
+	var last int // length of the last line in buf
+	for n := 1; n <= reg.EndLine && sc.Scan(); n++ {
+		if n < reg.StartLine {
+			continue
+		}
+		if n > reg.StartLine {
+			buf = append(buf, '\n')
+		}
+		buf = append(buf, sc.Bytes()...)
+		last = len(sc.Bytes())
+	}
+	start, _ := spanCols(reg.StartLine, reg.StartColumn, reg.EndColumn)
+	_, end := spanCols(reg.EndLine, reg.StartColumn, reg.EndColumn)
+	end += len(buf) - last
+	if sc.Err() != nil || start < 0 || end > len(buf) || start >= end || len(buf) == 0 {
+		clear(buf)
+		return nil
+	}
+	span := bytes.Clone(buf[start:end])
+	clear(buf)
+	return span
+}
+
+// spanCols converts gitleaks SARIF columns to 0-based [start, end) byte offsets within a line.
+// Gitleaks counts columns from the preceding '\n' byte, so after line 1 both are one too high
+// (gitleaks detect/location.go); its endColumn is inclusive on line 1. Same in v8.28.0 and v8.30.1 (real runs
+// on line-1, line-2 and multi-line spans, docs/backend/decisions.md).
+func spanCols(line, startCol, endCol int) (int, int) {
+	if line > 1 {
+		return startCol - 2, endCol - 1
+	}
+	return startCol - 1, endCol
+}

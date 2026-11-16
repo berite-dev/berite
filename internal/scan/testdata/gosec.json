@@ -1,0 +1,121 @@
+{
+	"Golang errors": {
+		"/src/gofx/main.go": [
+			{
+				"line": 10,
+				"column": 2,
+				"error": "could not import gopkg.in/yaml.v3 (invalid package name: \"\")"
+			},
+			{
+				"line": 14,
+				"column": 12,
+				"error": "undefined: yaml"
+			}
+		]
+	},
+	"Issues": [
+		{
+			"severity": "MEDIUM",
+			"confidence": "HIGH",
+			"cwe": {
+				"id": "328",
+				"url": "https://cwe.mitre.org/data/definitions/328.html"
+			},
+			"rule_id": "G401",
+			"details": "Use of weak cryptographic primitive",
+			"file": "/src/gofx/main.go",
+			"code": "14: \tout, _ := yaml.Marshal(map[string]int{\"a\": 1})\n15: \tfmt.Println(md5.Sum(out))\n16: \texec.Command(os.Args[1]).Run() // #nosec G204\n",
+			"line": "15",
+			"column": "14",
+			"nosec": false,
+			"suppressions": null
+		},
+		{
+			"severity": "MEDIUM",
+			"confidence": "HIGH",
+			"cwe": {
+				"id": "78",
+				"url": "https://cwe.mitre.org/data/definitions/78.html"
+			},
+			"rule_id": "G204",
+			"details": "Subprocess launched with a potential tainted input or cmd arguments",
+			"file": "/src/gofx/main.go",
+			"code": "15: \tfmt.Println(md5.Sum(out))\n16: \texec.Command(os.Args[1]).Run() // #nosec G204\n17: \tos.WriteFile(\"out.txt\", out, 0o644)\n",
+			"line": "16",
+			"column": "2",
+			"nosec": false,
+			"suppressions": null
+		},
+		{
+			"severity": "MEDIUM",
+			"confidence": "HIGH",
+			"cwe": {
+				"id": "276",
+				"url": "https://cwe.mitre.org/data/definitions/276.html"
+			},
+			"rule_id": "G306",
+			"details": "Expect WriteFile permissions to be 0600 or less",
+			"file": "/src/gofx/main.go",
+			"code": "16: \texec.Command(os.Args[1]).Run() // #nosec G204\n17: \tos.WriteFile(\"out.txt\", out, 0o644)\n18: }\n",
+			"line": "17",
+			"column": "2",
+			"nosec": false,
+			"suppressions": null
+		},
+		{
+			"severity": "MEDIUM",
+			"confidence": "HIGH",
+			"cwe": {
+				"id": "327",
+				"url": "https://cwe.mitre.org/data/definitions/327.html"
+			},
+			"rule_id": "G501",
+			"details": "Blocklisted import crypto/md5: weak cryptographic primitive",
+			"file": "/src/gofx/main.go",
+			"code": "4: import (\n5: \t\"crypto/md5\"\n6: \t\"fmt\"\n",
+			"line": "5",
+			"column": "2",
+			"nosec": false,
+			"suppressions": null
+		},
+		{
+			"severity": "LOW",
+			"confidence": "HIGH",
+			"cwe": {
+				"id": "703",
+				"url": "https://cwe.mitre.org/data/definitions/703.html"
+			},
+			"rule_id": "G104",
+			"details": "Errors unhandled",
+			"file": "/src/gofx/main.go",
+			"code": "16: \texec.Command(os.Args[1]).Run() // #nosec G204\n17: \tos.WriteFile(\"out.txt\", out, 0o644)\n18: }\n",
+			"line": "17",
+			"column": "2",
+			"nosec": false,
+			"suppressions": null
+		},
+		{
+			"severity": "LOW",
+			"confidence": "HIGH",
+			"cwe": {
+				"id": "703",
+				"url": "https://cwe.mitre.org/data/definitions/703.html"
+			},
+			"rule_id": "G104",
+			"details": "Errors unhandled",
+			"file": "/src/gofx/main.go",
+			"code": "15: \tfmt.Println(md5.Sum(out))\n16: \texec.Command(os.Args[1]).Run() // #nosec G204\n17: \tos.WriteFile(\"out.txt\", out, 0o644)\n",
+			"line": "16",
+			"column": "2",
+			"nosec": false,
+			"suppressions": null
+		}
+	],
+	"Stats": {
+		"files": 1,
+		"lines": 18,
+		"nosec": 0,
+		"found": 6
+	},
+	"GosecVersion": "dev"
+}

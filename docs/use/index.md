@@ -1,0 +1,34 @@
+---
+revision_date: 2026-11-05
+---
+
+# Use Berite
+
+Berite's web app lives at `/app/` on your install, for example <http://127.0.0.1:8080/app/>. Sign in with the API token your administrator gave you (`BERITE_API_TOKEN`). The token stays in that browser tab and is gone when you close it.
+
+The app has four pages:
+
+- **Scans:** start a scan and see every past one.
+- **Findings:** the merged list of problems, with filters for kind, severity, status and reachability.
+- **Repositories:** the GitHub and GitLab repositories Berite may clone.
+- **Network:** every host your install can reach outside your network, and why.
+
+<a href="../assets/screens/hero-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/hero-mobile-light.webp 1.5x"><img src="../assets/screens/hero-light.webp#only-light" alt="The Findings page of the app: the page menu, open findings counted by severity, the filters, the list and the details of the selected finding"></picture></a>
+<a href="../assets/screens/hero-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/hero-mobile-dark.webp 1.5x"><img src="../assets/screens/hero-dark.webp#only-dark" alt="The Findings page of the app: the page menu, open findings counted by severity, the filters, the list and the details of the selected finding"></picture></a>
+
+## Your first scan
+
+1. Ask your administrator where the scan root is. That is the only folder Berite may read code from.
+2. Put your project in a folder under it, for example `myrepo`.
+3. In **Scans**, pick **Directory**, type `myrepo` and select **Start scan**.
+4. A small project is done in under a minute. Open the scan to see what it found, what it couldn't check and its exports.
+
+Everything you can do in the app, you can also do with the [API](../api/index.md).
+
+## Pages in this section
+
+- [Scans](scans.md): what you can scan and what a scan reports.
+- [What Berite checks](checks.md): the scanners and what each one looks for.
+- [Findings](findings.md), [Triage](triage.md) and [Coverage gaps](coverage-gaps.md): reading and working through the results.
+- [Exports](exports.md): SBOM and SARIF files.
+- [Repositories and pull requests](repositories.md), [Web apps](web-apps.md), [Cloud accounts](cloud-accounts.md), [Container images](container-images.md) and [Scheduled rescans](rescans.md).

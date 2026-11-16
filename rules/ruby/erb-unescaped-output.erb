@@ -1,0 +1,31 @@
+<%# Test cases for berite.ruby.erb-unescaped-output (opengrep --test). AGPL-3.0, see LICENSE. %>
+<div class="profile">
+  <!-- ruleid: berite.ruby.erb-unescaped-output -->
+  <h2><%== @profile.display_name %></h2>
+  <!-- ruleid: berite.ruby.erb-unescaped-output -->
+  <p><%= @profile.bio.html_safe %></p>
+  <!-- ruleid: berite.ruby.erb-unescaped-output -->
+  <p><%= raw params[:note] %></p>
+  <!-- ruleid: berite.ruby.erb-unescaped-output -->
+  <span><%== typecast_params.str("q") %></span>
+  <!-- ok: berite.ruby.erb-unescaped-output -->
+  <h2><%= @profile.display_name %></h2>
+  <!-- ok: berite.ruby.erb-unescaped-output -->
+  <%== part("components/button", text: "Save") %>
+  <!-- ok: berite.ruby.erb-unescaped-output -->
+  <%== @summary_html %>
+  <!-- ok: berite.ruby.erb-unescaped-output -->
+  <%= @profile.verified ? '<b>verified</b>'.html_safe : '' %>
+  <!-- ok: berite.ruby.erb-unescaped-output -->
+  <script>var feed = <%= profile_feed_path(format: "json").inspect.html_safe %>;</script>
+  <!-- ruleid: berite.ruby.erb-unescaped-output -->
+  <p><%= raw "<b>#{params[:a]}</b>" %></p>
+  <!-- ruleid: berite.ruby.erb-unescaped-output -->
+  <p><%= "<b>#{params[:b]}</b>".html_safe %></p>
+  <!-- ruleid: berite.ruby.erb-unescaped-output -->
+  <p><%= raw(format('%s', params[:c])) %></p>
+  <!-- ok: berite.ruby.erb-unescaped-output -->
+  <p><%= raw "<b>static</b>" %></p>
+  <!-- ok: berite.ruby.erb-unescaped-output -->
+  <%%= raw params[:d] %>
+</div>

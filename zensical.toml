@@ -1,0 +1,110 @@
+# Berite's public documentation, built with Zensical (https://zensical.org).
+# Build: see docs/contribute/docs.md. Output: web/landing/docs/, which the Go server serves at /docs/.
+[project]
+site_name = "Berite documentation"
+site_description = "Run open-source security scanners on your own server and get one list of findings."
+docs_dir = "docs"
+site_dir = "web/landing/docs"
+# The build files and template overrides live next to the pages but are not pages.
+exclude_docs = """
+requirements.txt
+overrides/
+scripts/
+"""
+# TODO: set repo_url (and turn on content.action.edit) once the repository is public.
+copyright = "Berite is free software under the GNU AGPL v3.0."
+
+nav = [
+  { "What is Berite?" = "index.md" },
+  { "Run Berite" = [
+    "run/index.md",
+    "run/prerequisites.md",
+    "run/install.md",
+    "run/configuration.md",
+    "run/vulnerability-data.md",
+    "run/upgrading.md",
+    "run/backups.md",
+    "run/outbound.md",
+    "run/security.md",
+    "run/troubleshooting.md",
+  ] },
+  { "Use Berite" = [
+    "use/index.md",
+    "use/scans.md",
+    "use/checks.md",
+    "use/findings.md",
+    "use/triage.md",
+    "use/coverage-gaps.md",
+    "use/exports.md",
+    "use/repositories.md",
+    "use/web-apps.md",
+    "use/cloud-accounts.md",
+    "use/container-images.md",
+    "use/rescans.md",
+  ] },
+  { "API" = [
+    "api/index.md",
+    "api/scans.md",
+    "api/findings.md",
+    "api/imports.md",
+    "api/repos.md",
+    "api/webhooks.md",
+    "api/meta.md",
+  ] },
+  { "Contribute" = [
+    "contribute/index.md",
+    "contribute/architecture.md",
+    "contribute/scanners.md",
+    "contribute/rules.md",
+    "contribute/docs.md",
+    "contribute/code-of-conduct.md",
+  ] },
+]
+
+extra_css = ["assets/stylesheets/modern/icons.css", "stylesheets/berite.css"]
+extra_javascript = ["javascripts/a11y-fixes.js"]
+
+[project.theme]
+custom_dir = "docs/overrides"
+language = "en"
+# No web fonts from Google: text uses the system font, code the landing's self-hosted JetBrains Mono (berite.css).
+font = false
+favicon = "assets/favicon.svg"
+# D62 kit. The light-scheme symbol (assets/symbol-light.svg) is added in overrides/partials/logo.html.
+logo = "assets/symbol-dark.svg"
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "search.highlight",
+]
+
+# Dark is the default; light follows the system setting. The toggle cycles system → light → dark.
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true

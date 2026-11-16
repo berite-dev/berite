@@ -1,0 +1,239 @@
+package scan
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/berite-dev/berite/internal/jsonstream"
+)
+
+// Grant v0.6.8 (Apache-2.0, Anchore), D35: lists the licenses of every package in the scan's own Syft SBOM (no
+// second catalog). Grant's allow-list policy is not used: Berite applies its own deny-list policy (licensePolicy).
+var grant = scanner{
+	name:    "grant",
+	image:   "docker.io/anchore/grant:v0.6.8@sha256:172463611795f43b77302cdfbd7b3f81295492a7330e0820cfe41c3674920237",
+	cmd:     []string{"list", "/in/sbom.cdx.json", "-o", "json"}, // no -q: with it Grant prints only a count
+	env:     []string{"TMPDIR=/tmp", "HOME=/tmp"},
+	kind:    "license",
+	version: "0.6.8",
+}
+
+// DefaultLicenseDeny is BERITE_LICENSE_DENY's default (D35): source-available licenses, not open source.
+const DefaultLicenseDeny = "BUSL-1.1,SSPL-1.0,Elastic-2.0,Commons-Clause"
+
+// licReport is one package × one license Grant listed for it ("" = Grant found none).
+type licReport struct {
+	typ, name, version, license, file string
+}
+
+// parseGrant streams `grant list -o json`: one report per package and license, one with license "" for a package
+// without any. Grant splits SPDX expressions ("MIT OR Apache-2.0" → MIT, Apache-2.0) and may list a package twice.
+func parseGrant(r io.Reader, add func(licReport)) error {
+	return jsonstream.Each(r, func(dec *json.Decoder) error {
+		var p struct {
+			Name, Type, Version string
+			Licenses            []struct{ ID, Name string }
+			Locations           []string
+		}
+		if err := dec.Decode(&p); err != nil {
+			return err
+		}
+		rp := licReport{typ: p.Type, name: p.Name, version: p.Version}
+		if len(p.Locations) > 0 {
+			rp.file = strings.TrimPrefix(p.Locations[0], "/")
+		}
+		if len(p.Licenses) == 0 {
+			add(rp)
+		}
+		for _, l := range p.Licenses {
+			rp.license = strings.TrimSpace(l.ID)
+			if rp.license == "" {
+				rp.license = strings.TrimSpace(l.Name)
+			}
+			add(rp)
+		}
+		return nil
+	}, "run{}", "targets", "evaluation{}", "findings{}", "packages")
+}
+
+// licHit is one license finding the policy keeps.
+type licHit struct {
+	licReport
+	rule, severity string
+}
+
+const noLicenseDataReason = "this file has no license data, so the licenses of its packages were not checked"
+
+// licEcosystems names Grant's (Syft's) package types like the other coverage gaps do (OSV names); others stay as is.
+var licEcosystems = map[string]string{"npm": "npm", "python": "PyPI", "go-module": "Go", "rust-crate": "crates.io",
+	"github-action": "GitHub Actions", "github-action-workflow": "GitHub Actions", "gem": "RubyGems",
+	"php-composer": "Packagist", "java-archive": "Maven", "dotnet": "NuGet"}
+
+// licenseFindings applies the license policy (D36) to Grant's reports, file by file. A file where no package has a
+// license carries no license data (bun.lock, requirements.txt, go.mod, Cargo.lock, workflows …): no findings, one
+// "licenses" coverage gap with its package count. Elsewhere licensePolicy decides (deny list → medium, no license
+// → low). own holds file + "\x00" + name of the project's own packages, never a finding or a gap entry.
+func licenseFindings(reps []licReport, deny []string, own map[string]bool) (hits []licHit, gaps []coverageGap) {
+	// Grant's order varies between runs; sorted, the gap order and examples stay the same across rescans.
+	slices.SortStableFunc(reps, func(a, b licReport) int {
+		return cmp.Or(cmp.Compare(a.file, b.file), cmp.Compare(a.name, b.name), cmp.Compare(a.version, b.version))
+	})
+	hasData := map[string]bool{}
+	for _, l := range reps {
+		if !unknownLicense(l.license) {
+			hasData[l.file] = true
+		}
+	}
+	gapAt, seen := map[string]int{}, map[string]bool{}
+	for _, l := range reps {
+		if own[l.file+"\x00"+l.name] {
+			continue
+		}
+		if hasData[l.file] {
+			if rule, sev, ok := licensePolicy(l.license, deny); ok {
+				hits = append(hits, licHit{l, rule, sev})
+			}
+			continue
+		}
+		id := l.file + "\x00" + l.typ + ":" + l.name + "@" + l.version
+		if seen[id] {
+			continue // Grant may list a package twice
+		}
+		seen[id] = true
+		i, ok := gapAt[l.file]
+		if !ok {
+			i, gapAt[l.file] = len(gaps), len(gaps)
+			gaps = append(gaps, coverageGap{File: l.file, Check: "licenses", Ecosystem: cmp.Or(licEcosystems[l.typ], l.typ),
+				Examples: []string{}, Reason: noLicenseDataReason})
+		}
+		gaps[i].Count++
+		if len(gaps[i].Examples) < 5 {
+			gaps[i].Examples = addName(gaps[i].Examples, l.name)
+		}
+	}
+	return hits, gaps
+}
+
+// ownPackages reads the project's own packages from the npm lockfiles Grant reported on (D36): the lock root,
+// workspace members and their links, as file + "\x00" + name. Other lockfiles with license data (composer.lock)
+// don't list the project; Cargo.lock and friends have no license data, so their members are only counted in a gap.
+func ownPackages(root *os.Root, reps []licReport) map[string]bool {
+	own, done := map[string]bool{}, map[string]bool{}
+	for _, l := range reps {
+		if b := path.Base(l.file); done[l.file] || b != "package-lock.json" && b != "npm-shrinkwrap.json" {
+			continue
+		}
+		done[l.file] = true
+		f, err := root.Open(l.file)
+		if err != nil {
+			slog.Warn("license: open npm lockfile", "path", l.file, "err", err)
+			continue
+		}
+		names, err := npmLocalNames(f)
+		f.Close()
+		if err != nil { // what was read is kept
+			slog.Warn("license: read npm lockfile", "path", l.file, "err", err)
+		}
+		for _, n := range names {
+			own[l.file+"\x00"+n] = true
+		}
+	}
+	return own
+}
+
+// npmLocalNames lists the packages of a package-lock.json that are not from a registry: the top-level "name", the
+// "packages" entries outside node_modules ("" = the root, "packages/w" = a workspace) and node_modules links to
+// them. It stops after "packages", so the legacy "dependencies" tree that follows is never read.
+func npmLocalNames(r io.Reader) ([]string, error) {
+	var names []string
+	dec := json.NewDecoder(r)
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, fmt.Errorf("not a JSON object: %v", err)
+	}
+	for dec.More() {
+		k, err := dec.Token()
+		if err != nil {
+			return names, err
+		}
+		switch k {
+		case "name":
+			var n string
+			if err := dec.Decode(&n); err != nil {
+				return names, err
+			}
+			names = addName(names, n)
+		case "packages":
+			if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+				return names, fmt.Errorf("packages: not an object: %v", err)
+			}
+			for dec.More() {
+				k, err := dec.Token()
+				if err != nil {
+					return names, err
+				}
+				var e struct {
+					Name string
+					Link bool
+				}
+				if err := dec.Decode(&e); err != nil {
+					return names, err
+				}
+				key := k.(string)
+				if i := strings.LastIndex(key, "node_modules/"); i < 0 {
+					names = addName(names, cmp.Or(e.Name, path.Base(key)))
+				} else if e.Link {
+					names = addName(names, key[i+len("node_modules/"):])
+				}
+			}
+			return names, nil
+		default:
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				return names, err
+			}
+		}
+	}
+	return names, nil
+}
+
+func unknownLicense(l string) bool {
+	return l == "" || strings.EqualFold(l, "unknown") || strings.EqualFold(l, "NOASSERTION")
+}
+
+// licensePolicy decides one package license (D35): none → "unknown", low; on the deny list → medium; anything
+// else → no finding (ok = false). A deny entry matches the whole license or one word of an expression
+// ("Apache-2.0 WITH Commons-Clause"), case-insensitively, with spaces read as "-" ("Commons Clause").
+// shortcut: Grant splits "BUSL-1.1 OR MIT" into two licenses, so a dual license with an open option is still
+// flagged for its denied half; fine while deny hits are rare, keep the expression if they turn out noisy.
+func licensePolicy(license string, deny []string) (rule, severity string, ok bool) {
+	if unknownLicense(license) {
+		return "license-unknown", "low", true
+	}
+	norm := strings.ReplaceAll(strings.ToLower(license), " ", "-")
+	words := strings.FieldsFunc(strings.ToLower(license), func(c rune) bool { return c == ' ' || c == '(' || c == ')' })
+	for _, d := range deny {
+		d = strings.ToLower(d)
+		if d != "" && (norm == d || slices.Contains(words, d)) {
+			return "license-denied", "medium", true
+		}
+	}
+	return "", "", false
+}
+
+// ParseDeny reads BERITE_LICENSE_DENY: a comma list, blanks dropped.
+func ParseDeny(s string) []string {
+	var out []string
+	for _, d := range strings.Split(s, ",") {
+		if d = strings.TrimSpace(d); d != "" {
+			out = append(out, d)
+		}
+	}
+	return out
+}

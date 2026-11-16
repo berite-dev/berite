@@ -1,0 +1,83 @@
+package db
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Needs the throwaway Postgres with the berite_api/berite_worker roles (docs/backend/run.md §1).
+// Pins the SEC-06 grant list: a migration that widens or narrows it must update this test and decisions.md.
+func TestRuntimeGrants(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, err := Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := pool.Query(ctx, `SELECT grantee || ' ' || table_name || ' ' || privilege_type FROM information_schema.role_table_grants
+		WHERE grantee IN ('berite_api', 'berite_worker') ORDER BY 1`)
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"berite_api cloud_provider SELECT", "berite_api finding SELECT", "berite_api finding_source SELECT", "berite_api git_provider SELECT",
+		"berite_api hook_delivery DELETE", "berite_api hook_delivery INSERT", "berite_api hook_delivery SELECT", "berite_api import_result INSERT", "berite_api job INSERT",
+		"berite_api repo DELETE", "berite_api repo INSERT", "berite_api repo SELECT", "berite_api scan INSERT", "berite_api scan SELECT",
+		"berite_api schema_migrations SELECT",
+		"berite_worker cloud_provider INSERT", "berite_worker cloud_provider SELECT", "berite_worker cloud_provider UPDATE",
+		"berite_worker finding DELETE", "berite_worker finding INSERT", "berite_worker finding SELECT", "berite_worker finding UPDATE",
+		"berite_worker finding_source INSERT", "berite_worker finding_source SELECT", "berite_worker finding_source UPDATE",
+		"berite_worker git_provider INSERT", "berite_worker git_provider SELECT", "berite_worker git_provider UPDATE",
+		"berite_worker import_result DELETE", "berite_worker import_result SELECT",
+		"berite_worker job DELETE", "berite_worker job INSERT", "berite_worker job SELECT", "berite_worker job UPDATE", "berite_worker repo SELECT",
+		"berite_worker scan INSERT", "berite_worker scan SELECT", "berite_worker scan UPDATE", "berite_worker schema_migrations SELECT",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("grants:\n got %s\nwant %s", strings.Join(got, ", "), strings.Join(want, ", "))
+	}
+	// Rekey deletes duplicate findings as the worker: their finding_source rows cascade without a DELETE grant.
+	rollback := errors.New("rollback")
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		var sid, fid int64
+		if err := tx.QueryRow(ctx, "INSERT INTO scan (path, scanner) VALUES ('/grants-test', 'x') RETURNING id").Scan(&sid); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, severity, last_seen_scan_id)
+			VALUES ($2, '/grants-test', 'secret', 'x', 'r', 't', 'f', 'high', $1) RETURNING id`, sid, fmt.Sprint("grants-test-", sid)).Scan(&fid); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO finding_source (finding_id, scanner, rule_id, last_seen_scan_id) VALUES ($1, 'x', 'r', $2)", fid, sid); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "SET LOCAL ROLE berite_worker"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM finding WHERE id = $1", fid); err != nil {
+			return err
+		}
+		return rollback
+	})
+	if err != rollback {
+		t.Errorf("worker deleting a finding with a source row: %v", err)
+	}
+}

@@ -1,0 +1,169 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.sql-injection
+    message: >-
+      Request data reaches the text of an SQL query (Sequel or ActiveRecord). An attacker can change the query: read
+      or change any row, or log in without a password.
+    severity: HIGH
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Bind values instead of building SQL text: Sequel DB["... WHERE id = ?", id] or where(id: id), ActiveRecord
+        where("name = ?", name) or where(name: name). For an ORDER BY column, map the input to a fixed list of columns.
+    mode: taint
+    pattern-sources:
+      # --- shared Ruby request sources (D49): the same block in every Ruby taint rule ---
+      # Rails / Sinatra params (not a method's own parameter that happens to be called params)
+      - patterns:
+          - pattern-either:
+              - pattern: params
+              - pattern: cookies[...]
+          - pattern-not-inside: |
+              def $M(..., params, ...)
+                ...
+              end
+          - pattern-not-inside: |
+              def self.$M(..., params, ...)
+                ...
+              end
+      # the request object: Rails (request), Rack/Sinatra (request, req), Roda (request)
+      - patterns:
+          - pattern-either:
+              - pattern: $R.params
+              - pattern: $R.GET
+              - pattern: $R.POST
+              - pattern: $R.query_parameters
+              - pattern: $R.request_parameters
+              - pattern: $R.path_parameters
+              - pattern: $R.raw_post
+              - pattern: $R.body
+              - pattern: $R.headers
+              - pattern: $R.cookies
+              - pattern: $R.referer
+              - pattern: $R.referrer
+              - pattern: $R.url
+              - pattern: $R.original_url
+              - pattern: $R.fullpath
+              - pattern: $R.path
+              - pattern: $R.path_info
+              - pattern: $R.query_string
+              - pattern: $R.user_agent
+              # only env keys the client sets (headers, query, path); app keys like "app.user" are set by the app
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|rack_request)$
+      # Rack env: only the keys the client sets (headers, query, path); keys like "app.user" are set by the app
+      - patterns:
+          - pattern: $R.env[$K]
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|req|request|rack_request)$
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^["'](HTTP_|QUERY_STRING|PATH_INFO|REQUEST_URI|REQUEST_PATH|rack\.input)
+      # Roda: r is the request inside route / hash_branch blocks
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  route do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  route(...) do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  hash_branch(...) do |r|
+                    ...
+                  end
+          - pattern-either:
+              - pattern: r.params
+              - pattern: r.GET
+              - pattern: r.POST
+              - pattern: r.body
+              - pattern: r.cookies
+              - pattern: r.referrer
+              - pattern: r.url
+              - pattern: r.path
+              - pattern: r.query_string
+      # Roda typecast_params: the string and raw getters (int, pos_int, float, bool, date... are typed)
+      - patterns:
+          - pattern: typecast_params.$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(str|nonempty_str|str!|nonempty_str!|any|any!|array|array!|Hash|Hash!|file|file!)$
+      # Roda: a path segment captured with the String matcher, r.on "files", String do |name|
+      - patterns:
+          - pattern-inside: |
+              $R.$VERB(..., String, ...) do |..., $X, ...|
+                ...
+              end
+          - pattern: $X
+          # the routing tree's request (r), not OptionParser#on("--x", String) { |v| }
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|request)$
+      # --- end of the shared Ruby sources ---
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: $X.to_i
+          - pattern: $X.to_f
+          - pattern: Integer(...)
+          - pattern: Float(...)
+          - pattern: $DB.literal(...)
+          - pattern: $C.quote(...)
+          - pattern: $C.quote_string(...)
+          - pattern: $M.sanitize_sql(...)
+          - pattern: $M.sanitize_sql_array(...)
+          - pattern: $M.sanitize_sql_like(...)
+          - pattern: sanitize_sql(...)
+          - pattern: sanitize_sql_array(...)
+          - pattern: Sequel.identifier(...)
+          # fixed SQL text with the values bound to placeholders: Sequel.lit("id = ?", id)
+          - pattern: Sequel.lit("...", ...)
+    pattern-sinks:
+      # raw SQL in any receiver: find_by_sql, Sequel's with_sql / lit, ActiveRecord's select_* / exec_query
+      - patterns:
+          - pattern-either:
+              - pattern: $M.$RAW($Q, ...)
+              - pattern: Sequel.lit($Q, ...)
+              - pattern: Sequel::LiteralString.new($Q)
+              - pattern: Arel.sql($Q)
+          - metavariable-regex:
+              metavariable: $RAW
+              regex: ^(find_by_sql|count_by_sql|with_sql|exec_query|exec_update|exec_delete|exec_insert|select_all|select_one|select_value|select_values|select_rows|execute_ddl|execute_dui|execute_insert|lit)$
+          - focus-metavariable: $Q
+      # a database handle: DB["..."], DB.run / fetch / execute, connection.execute
+      - patterns:
+          - pattern-either:
+              - pattern: $DB[$Q, ...]
+              - patterns:
+                  - pattern: $DB.$RUN($Q, ...)
+                  - metavariable-regex:
+                      metavariable: $RUN
+                      regex: ^(run|fetch|execute|exec|query)$
+          - metavariable-regex:
+              metavariable: $DB
+              regex: (?i)^(.*\b|.*_)?(db|database|connection|conn)$
+          - focus-metavariable: $Q
+      # query builders given a whole SQL fragment as a string: where("name = '#{x}'"), order(params[:sort])
+      - patterns:
+          - pattern: $M.$F($Q, ...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(where|or|exclude|exclude_where|filter|having|exclude_having|order|order_by|order_more|reorder|group|group_by|select|select_append|select_more|joins|from|pluck|lock|find_by|exists\?|delete_by|destroy_by|update_all|delete_all|calculate|lit)$
+          # values bound to placeholders, hashes and symbols are not SQL text
+          - pattern-not: $M.$F("...", ...)
+          - pattern-not: $M.$F(["...", ...], ...)
+          - pattern-not: $M.$F({...}, ...)
+          - pattern-not: $M.$F(:$S, ...)
+          # only a string can be SQL text: a literal, a concatenation, a local name or a request value; Sequel
+          # expressions (Sequel[:a] => x, Sequel.like, ds.contains(...)) and brace-less hashes are not
+          - metavariable-regex:
+              metavariable: $Q
+              regex: ^("|'|%[qQ]?\W|[a-z_]\w*$|@\w+$|(params|request|cookies|r\.params|typecast_params)\b(?!.*=>)|[^=]*\s\+\s)
+          - focus-metavariable: $Q

@@ -1,0 +1,51 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.vm-run-code
+    message: >-
+      node:vm runs code here. vm is not a security boundary: code in a vm context can reach the host process (for
+      example through this.constructor.constructor), so any input that shapes that code or its context is a risk.
+    severity: MEDIUM
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-94", "CWE-265"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Do not run untrusted code in node:vm. Use a real isolation boundary (a separate process or container with no
+        privileges, or isolated-vm), or stop running dynamic code at all.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      $VM = require("$MOD");
+                      ...
+                  - pattern-inside: |
+                      const $VM = require("$MOD");
+                      ...
+                  - pattern-inside: |
+                      import * as $VM from "$MOD";
+                      ...
+                  - pattern-inside: |
+                      import $VM from "$MOD";
+                      ...
+              - pattern-either:
+                  - pattern: $VM.$RUN(...)
+                  - pattern: new $VM.$RUN(...)
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      const { ..., $RUN, ... } = require("$MOD");
+                      ...
+                  - pattern-inside: |
+                      import { ..., $RUN, ... } from "$MOD";
+                      ...
+              - pattern: $RUN(...)
+          - pattern: require("$MOD").$RUN(...)
+      - metavariable-regex:
+          metavariable: $MOD
+          regex: ^(node:)?vm$
+      - metavariable-regex:
+          metavariable: $RUN
+          regex: ^(runInContext|runInNewContext|runInThisContext|compileFunction|Script|SourceTextModule)$

@@ -1,0 +1,80 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.sql-string-built
+    message: >-
+      SQL text is built by interpolating a value (Sequel.lit, DB[...], DB.run, find_by_sql, connection.execute,
+      where("...#{x}")). If the value can come from a user, the query can be changed (SQL injection).
+    severity: HIGH
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Bind the value to a placeholder (DB["... WHERE id = ?", id], where("name = ?", name), Sequel.lit("a = ?", x))
+        or use the query DSL (where(name: name)). For identifiers use Sequel.identifier / a fixed allow-list.
+    paths:
+      # migrations and tests run with the developer's own values, not request data
+      # bin/ and script/ hold the operator's own command-line tools: their input is the operator's, not a user's
+      exclude: ["*_spec.rb", "*_test.rb", "spec/", "test/", "bin/", "script/", "migrate/", "db/migrate/"]
+    patterns:
+      - pattern-either:
+          - pattern: Sequel.lit($Q, ...)
+          - pattern: Sequel::LiteralString.new($Q)
+          - pattern: Arel.sql($Q)
+          - patterns:
+              - pattern: $M.$RAW($Q, ...)
+              - metavariable-regex:
+                  metavariable: $RAW
+                  regex: ^(find_by_sql|count_by_sql|with_sql|exec_query|exec_update|exec_delete|exec_insert|select_all|select_one|select_value|select_values|select_rows|execute_ddl|execute_dui|execute_insert)$
+          - patterns:
+              - pattern-either:
+                  - pattern: $DB[$Q, ...]
+                  - patterns:
+                      - pattern: $DB.$RUN($Q, ...)
+                      - metavariable-regex:
+                          metavariable: $RUN
+                          regex: ^(run|fetch|execute|exec|query)$
+              - metavariable-regex:
+                  metavariable: $DB
+                  regex: (?i)^(.*\b|.*_)?(db|database|connection|conn)$
+          - patterns:
+              - pattern: $M.$F($Q, ...)
+              - metavariable-regex:
+                  metavariable: $F
+                  regex: ^(where|or|exclude|having|order|reorder|group|select|joins|from|pluck|find_by|exists\?|update_all|delete_all)$
+      - metavariable-pattern:
+          metavariable: $Q
+          patterns:
+            - pattern: '"...#{$X}..."'
+            # values that can't carry SQL: numbers, constants, quoted / literal-escaped values, table names
+            - metavariable-pattern:
+                metavariable: $X
+                patterns:
+                  - pattern-not: $V.to_i
+                  - pattern-not: $V.to_f
+                  - pattern-not: Integer(...)
+                  - pattern-not: Float(...)
+                  - pattern-not: $V.size
+                  - pattern-not: $V.length
+                  - pattern-not: $V.count
+                  - pattern-not: $D.literal(...)
+                  - pattern-not: $D.quote(...)
+                  - pattern-not: $D.quote_string(...)
+                  - pattern-not: $D.quote_identifier(...)
+                  - pattern-not: $D.quote_table_name(...)
+                  - pattern-not: $D.quote_column_name(...)
+                  - pattern-not: $D.sanitize_sql(...)
+                  - pattern-not: sanitize_sql(...)
+                  - pattern-not: $D.escape_like(...)
+                  - pattern-not: $D.table_name
+                  - pattern-not: $D.quoted_table_name
+                  - pattern-not: table_name
+                  - pattern-not: quoted_table_name
+                  - pattern-not-regex: ^[A-Z][A-Z0-9_]*$
+                  - pattern-not-regex: ^([A-Z]\w*::)+[A-Z][A-Z0-9_]*$
+                  - pattern-not-regex: ^-?\d+$
+      - focus-metavariable: $Q
+      # a symbol, DB[:"log_#{kind}"], names a table (Sequel quotes it as an identifier), not SQL text
+      - pattern-not-regex: ':"[^"]*#\{[^"]*"'

@@ -1,0 +1,64 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.prototype-pollution-merge
+    message: >-
+      A hand-written deep merge or deep copy walks the keys of an object and recurses (or writes a nested key) without
+      skipping __proto__, constructor and prototype. Given parsed JSON, it can change Object.prototype.
+    severity: MEDIUM
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-1321"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Skip the keys __proto__, constructor and prototype in the loop (if (k === "__proto__" || k === "constructor"
+        || k === "prototype") continue), or merge into Object.create(null) / a Map; hasOwnProperty alone does not help.
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              for (const $K in $SRC) { ... }
+          - pattern-inside: |
+              for (let $K in $SRC) { ... }
+          - pattern-inside: |
+              for (var $K in $SRC) { ... }
+          - pattern-inside: |
+              for ($K in $SRC) { ... }
+          - pattern-inside: |
+              for (const $K of Object.keys($SRC)) { ... }
+          - pattern-inside: |
+              Object.keys($SRC).forEach(($K) => { ... })
+          - pattern-inside: |
+              Object.keys($SRC).forEach(function ($K) { ... })
+          - pattern-inside: |
+              for (const [$K, $VAL] of Object.entries($SRC)) { ... }
+      - pattern-either:
+          # recursion into the same key of target and source: merge(target[k], source[k])
+          - patterns:
+              - pattern-inside: |
+                  function $F(...) { ... }
+              - pattern: $F(<... $DST[$K] ...>, <... $SRC[$K] ...>, ...)
+          - patterns:
+              - pattern-inside: |
+                  $F = function (...) { ... }
+              - pattern: $F(<... $DST[$K] ...>, <... $SRC[$K] ...>, ...)
+          - patterns:
+              - pattern-inside: |
+                  $F = (...) => { ... }
+              - pattern: $F(<... $DST[$K] ...>, <... $SRC[$K] ...>, ...)
+          # a nested write whose value comes from the source at that key
+          - pattern: $DST[$K][$K2] = <... $SRC[$K] ...>
+      - pattern-not-inside: |
+          if (<... "__proto__" ...>) $STMT;
+          ...
+      - pattern-not-inside: |
+          if (<... "__proto__" ...>) { ... }
+          ...
+      - pattern-not-inside: |
+          if (<... "constructor" ...>) $STMT;
+          ...
+      - pattern-not-inside: |
+          if (<... $DANGER.includes($K) ...>) $STMT;
+          ...
+      - pattern-not-inside: |
+          if (<... "__proto__" ...>) { ... } else { ... }

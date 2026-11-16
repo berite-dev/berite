@@ -1,0 +1,317 @@
+package scan
+
+import (
+	"archive/zip"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/berite-dev/berite/internal/docker"
+)
+
+// Vulnerability DB layout under BERITE_VULNDB_DIR, written only by `berite dbupdate`, mounted read-only into scans:
+//
+//	grype/                               Grype's DB cache dir (GRYPE_DB_CACHE_DIR)
+//	osv/osv-scalibr/<ecosystem>/all.zip  OSV-Scanner's offline DBs (OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=osv)
+//	trivy/policy/content/                Trivy's checks bundle (its --cache-dir layout), world-readable (D35)
+//	govulndb/                            the Go vuln DB for govulncheck (index/, ID/), world-readable (D48)
+//	updated                              RFC 3339 time of the last complete update (the age guard reads it)
+const (
+	grypeDBBase = "https://grype.anchore.io/databases/v6/"
+	osvDBBase   = "https://osv-vulnerabilities.storage.googleapis.com/"
+)
+
+// vulnDBHosts are the only hosts dbupdate talks to, redirects included. ghcr.io serves the Trivy checks bundle and
+// redirects its blob to pkg-containers.githubusercontent.com; github.com serves the DAST data (D38) through
+// codeload.github.com (the templates tarball) and release-assets/objects.githubusercontent.com (the ZAP add-on);
+// vuln.go.dev the Go vuln DB (D48).
+var vulnDBHosts = []string{"grype.anchore.io", "osv-vulnerabilities.storage.googleapis.com", "ghcr.io", "pkg-containers.githubusercontent.com",
+	"github.com", "codeload.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "vuln.go.dev"}
+
+// osvEcosystems are the OSV DBs downloaded: the language ecosystems Syft finds in a source dir (~310 MB).
+// shortcut: no OS-distro DBs (Debian, Ubuntu, Alpine … are GBs), so OS packages stay out of OSV-Scanner's SBOM
+// (osvTypes) and only Grype matches them. Add the DBs and their osvTypes with container scanning.
+var osvEcosystems = []string{"npm", "PyPI", "Go", "Maven", "crates.io", "RubyGems", "Packagist", "NuGet", "Pub",
+	"Hex", "Hackage", "CRAN", "SwiftURL", "GitHub Actions", "Julia", "opam"}
+
+// CheckVulnDB fails unless a complete update exists in dir and is at most maxAge old, so a scan never passes
+// silently without vulnerability data.
+func CheckVulnDB(dir string, maxAge time.Duration, now time.Time) error {
+	if err := checkStamp(dir, maxAge, now); err != nil {
+		return err
+	}
+	// The stamp outlives a half-swapped or deleted Grype DB, which Grype only reports as empty output (BUG-08).
+	if _, err := os.Stat(filepath.Join(dir, "grype", "6", "vulnerability.db")); err != nil { // 6 = grypeDBBase schema
+		return &classErr{"vulndb_missing", fmt.Errorf("grype DB missing (run `berite dbupdate`): %w", err)}
+	}
+	// Without its bundle Trivy silently falls back to the checks built into the image (D35: no silent fallback), and
+	// with an empty one it runs no check at all and every iac finding would turn fixed (BUG-21).
+	if err := checkBundle(filepath.Join(dir, "trivy", "policy")); err != nil {
+		return &classErr{"vulndb_missing", fmt.Errorf("trivy checks bundle %w (run `berite dbupdate`)", err)}
+	}
+	return nil
+}
+
+// checkStamp fails unless dir/updated (written by the last complete dbupdate) is at most maxAge old.
+func checkStamp(dir string, maxAge time.Duration, now time.Time) error {
+	b, err := os.ReadFile(filepath.Join(dir, "updated"))
+	if err != nil {
+		return &classErr{"vulndb_missing", fmt.Errorf("vulnerability DB missing (run `berite dbupdate`): %w", err)}
+	}
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(b)))
+	if err != nil {
+		return &classErr{"vulndb_missing", fmt.Errorf("vulnerability DB stamp unreadable (run `berite dbupdate`): %w", err)}
+	}
+	age := now.Sub(t)
+	if age < -5*time.Minute { // a future stamp would keep an old DB "fresh" for as long as the skew lasts (BUG-09)
+		return &classErr{"vulndb_stale", fmt.Errorf("vulnerability DB stamp %s is in the future (run `berite dbupdate`)", t.Format(time.RFC3339))}
+	}
+	if age > maxAge {
+		return &classErr{"vulndb_stale", fmt.Errorf("vulnerability DB is %s old, BERITE_VULNDB_MAX_AGE is %s (run `berite dbupdate`)",
+			age.Round(time.Minute), maxAge)}
+	}
+	return nil
+}
+
+// minRegoFiles is the fewest .rego files a checks bundle may have: bundle 2.x has ~580, so far fewer is damage.
+const minRegoFiles = 200
+
+// checkBundle verifies the checks bundle dbupdate unpacked under policy: its metadata.json names a digest, and
+// content/ holds at least as many .rego files as dbupdate counted (RegoFiles). A bundle from before D37 has no count
+// and fails (BUG-25: a partial one would pass the minimum and turn its missing checks' findings fixed).
+func checkBundle(policy string) error {
+	var meta struct {
+		Digest    string
+		RegoFiles int
+	}
+	b, err := os.ReadFile(filepath.Join(policy, "metadata.json"))
+	if err == nil {
+		err = json.Unmarshal(b, &meta)
+	}
+	if err == nil && meta.Digest == "" {
+		err = errors.New("metadata.json has no digest")
+	}
+	if err == nil && meta.RegoFiles == 0 {
+		err = errors.New("metadata.json has no RegoFiles count (written before D37)")
+	}
+	if err != nil {
+		return fmt.Errorf("missing: %w", err)
+	}
+	n, err := regoFiles(filepath.Join(policy, "content"))
+	if err != nil {
+		return fmt.Errorf("missing: %w", err)
+	}
+	if want := max(meta.RegoFiles, minRegoFiles); n < want {
+		return fmt.Errorf("incomplete: %d of %d check files", n, want)
+	}
+	return nil
+}
+
+// regoFiles counts the .rego files under dir (~600 files: a few ms per scan).
+func regoFiles(dir string) (int, error) {
+	n := 0
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() && strings.HasSuffix(p, ".rego") {
+			n++
+		}
+		return err
+	})
+	return n, err
+}
+
+// owner returns "uid:gid" of dir. Grype writes its DB dirs 0700, so the DB is read and written as its owner;
+// root is refused because no scanner may run as root.
+func owner(dir string) (string, error) {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return "", err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid == 0 {
+		return "", fmt.Errorf("%s must be owned by a non-root user", dir)
+	}
+	return fmt.Sprintf("%d:%d", st.Uid, st.Gid), nil
+}
+
+// UpdateVulnDB downloads the Grype DB and the OSV offline DBs into dir (BERITE_VULNDB_DIR). It is the only step
+// that uses the network, and only to vulnDBHosts. The Grype archive is checksum-verified, then imported by the
+// pinned Grype image (grypeImage, "" = the default) in a sandbox without network; each OSV zip is checked to be
+// a readable zip. Run it daily (BERITE_VULNDB_MAX_AGE defaults to 48 h).
+func UpdateVulnDB(ctx context.Context, d *docker.Client, dir, grypeImage string) error {
+	user, err := owner(dir)
+	if err != nil {
+		return err
+	}
+	hc := &http.Client{Timeout: 30 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" || !slices.Contains(vulnDBHosts, r.URL.Hostname()) || len(via) > 5 {
+			return fmt.Errorf("redirect to %s not allowed", r.URL.Host)
+		}
+		return nil
+	}}
+
+	// Grype: latest.json names one archive + its sha256.
+	var latest struct{ Path, Checksum string }
+	err = getJSON(ctx, hc, grypeDBBase+"latest.json", nil, &latest)
+	sum, ok := strings.CutPrefix(latest.Checksum, "sha256:")
+	if err != nil || !ok || latest.Path == "" || latest.Path != filepath.Base(latest.Path) || strings.HasPrefix(latest.Path, ".") {
+		return fmt.Errorf("grype latest.json: unexpected content (%v)", err)
+	}
+	tmp := filepath.Join(dir, "tmp")
+	os.RemoveAll(tmp)
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if err := download(ctx, hc, grypeDBBase+url.PathEscape(latest.Path), filepath.Join(tmp, latest.Path), sum); err != nil {
+		return err
+	}
+	next, cur, old := filepath.Join(dir, "grype.new"), filepath.Join(dir, "grype"), filepath.Join(dir, "grype.old")
+	os.RemoveAll(next)
+	if err := os.Mkdir(next, 0o700); err != nil {
+		return err
+	}
+	spec := docker.Spec{Image: cmp.Or(grypeImage, grype.image), Cmd: []string{"db", "import", "/in/" + latest.Path}, User: user,
+		Env: grype.env, Mounts: []docker.Mount{
+			{Type: "bind", Source: tmp, Target: "/in", ReadOnly: true},
+			{Type: "bind", Source: next, Target: "/db"}, // the only writable bind mount any Berite container gets
+			docker.Tmp,
+		}}
+	exit, stderr, err := d.Run(ctx, spec, func(r io.Reader) error { _, err := io.Copy(io.Discard, r); return err })
+	if err == nil && exit != 0 {
+		err = fmt.Errorf("grype db import exited %d: %s", exit, stderr)
+	}
+	if err != nil {
+		return err
+	}
+	// Swap in the new DB. A scan starting between the two renames fails as vulndb_missing (not retried): rerun it.
+	os.RemoveAll(old)
+	if err := os.Rename(cur, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(next, cur); err != nil {
+		return err
+	}
+	os.RemoveAll(old)
+	slog.Info("grype DB updated", "archive", latest.Path)
+
+	for _, eco := range osvEcosystems {
+		dst := filepath.Join(dir, "osv", "osv-scalibr", eco, "all.zip")
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return err
+		}
+		if err := download(ctx, hc, osvDBBase+url.PathEscape(eco)+"/all.zip", dst, ""); err != nil {
+			return fmt.Errorf("osv %s: %w", eco, err)
+		}
+	}
+	slog.Info("osv DBs updated", "ecosystems", len(osvEcosystems))
+	if err := updateChecks(ctx, hc, dir); err != nil {
+		return err
+	}
+	slog.Info("trivy checks bundle updated")
+	if err := updateDAST(ctx, hc, dir); err != nil {
+		return err
+	}
+	slog.Info("DAST data updated", "nuclei_templates", nucleiTemplatesRelease, "zap_addon", zapAddon)
+	if err := updateGoVulnDB(ctx, hc, dir); err != nil {
+		return err
+	}
+	slog.Info("Go vuln DB updated")
+	return writeFile(filepath.Join(dir, "updated"), func(w io.Writer) error {
+		_, err := io.WriteString(w, time.Now().UTC().Format(time.RFC3339)+"\n")
+		return err
+	})
+}
+
+func do(hc *http.Client, req *http.Request) (*http.Response, error) {
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("GET %s: %s", req.URL.Redacted(), resp.Status)
+	}
+	return resp, nil
+}
+
+// getJSON decodes a small JSON document (≤ 1 MiB) from src, sent with header h.
+func getJSON(ctx context.Context, hc *http.Client, src string, h http.Header, v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, nil)
+	if err != nil {
+		return err
+	}
+	if h != nil {
+		req.Header = h
+	}
+	resp, err := do(hc, req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(v)
+}
+
+// download streams src to dst (via a temp file + rename), verifying sha256 when sum is set and that a .zip opens.
+func download(ctx context.Context, hc *http.Client, src, dst, sum string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, nil)
+	if err != nil {
+		return err
+	}
+	return downloadReq(hc, req, dst, sum)
+}
+
+func downloadReq(hc *http.Client, req *http.Request, dst, sum string) error {
+	resp, err := do(hc, req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return writeFile(dst, func(w io.Writer) error {
+		h := sha256.New()
+		if _, err := io.Copy(io.MultiWriter(w, h), resp.Body); err != nil {
+			return err
+		}
+		if got := hex.EncodeToString(h.Sum(nil)); sum != "" && got != sum {
+			return fmt.Errorf("%s: sha256 %s, want %s", req.URL.Redacted(), got, sum)
+		}
+		return nil
+	})
+}
+
+// writeFile writes dst atomically: a temp file in the same dir, checked and renamed over dst only on success.
+func writeFile(dst string, fill func(io.Writer) error) error {
+	f, err := os.CreateTemp(filepath.Dir(dst), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) // no-op after the rename
+	err = fill(f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && strings.HasSuffix(dst, ".zip") {
+		var z *zip.ReadCloser
+		if z, err = zip.OpenReader(f.Name()); err == nil {
+			z.Close()
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), dst)
+}

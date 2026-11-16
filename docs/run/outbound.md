@@ -1,0 +1,63 @@
+---
+revision_date: 2026-11-05
+---
+
+# What leaves your network
+
+Berite is built so that your code, your findings and your credentials stay on your servers. This page lists every destination outside the host that Berite can reach, what turns each one on, and its default. There is no telemetry and no update check.
+
+Nothing else has a route out. The `api`, `worker`, database and every scanner container sit on Docker networks marked `internal`: no outbound NAT and no outside DNS. The `api`'s published port is on a network with outbound NAT turned off. Only `dbupdate` and the three allow-list proxies are on a network with internet access.
+
+## Every destination
+
+All of them are HTTPS on port 443 unless a port is named.
+
+| Destination | Who connects | Turned on by | Default |
+|---|---|---|---|
+| `grype.anchore.io`, `osv-vulnerabilities.storage.googleapis.com`, `vuln.go.dev`, `ghcr.io`, `pkg-containers.githubusercontent.com`, `github.com`, `codeload.github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | `dbupdate`; redirects to other hosts are refused | running `docker compose run --rm dbupdate`, by hand or from your cron | Only when you run it |
+| `github.com`, and your GitLab host (`gitlab.com` unless `BERITE_GITLAB_URL` says otherwise) | Clone containers, through `git-proxy` | `COMPOSE_PROFILES=git` | Off |
+| `api.github.com`, and your GitLab host | The `worker`'s pull request feedback, through `git-api-proxy` | `COMPOSE_PROFILES=git` and a provider token | Off |
+| AWS API hosts: `<service>[.<region>].amazonaws.com` for the services the cloud scanner reads, `<bucket>.s3[.<region>].amazonaws.com`, `<account>.s3-control.<region>.amazonaws.com` and `<account>.ddb.<region>.amazonaws.com` | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and AWS keys | Off |
+| Your web app targets (`BERITE_DAST_TARGETS`) | The web app scanners (ZAP, Nuclei) | the allow-list | Off. Targets must be containers on the internal DAST network, so this traffic never leaves the host. |
+| The sources the Dockerfiles pin: Docker Hub, `gcr.io`, `ghcr.io`, `pypi.org` and `files.pythonhosted.org`, `dl-cdn.alpinelinux.org`, `proxy.golang.org`, `registry.npmjs.org`, GitHub release downloads | Your Docker daemon and the build steps | `docker compose build` or `up --build` | Only when you build |
+
+Coming soon: Azure (`login.microsoftonline.com`, `management.azure.com`, `graph.microsoft.com`, `api.loganalytics.io`, `<vault>.vault.azure.net`) and GCP (`<name>.googleapis.com`), through the same `cloud-proxy`, when their credentials are set.
+
+The proxies refuse everything not on their list with `403` before they connect anywhere: other host names (also look-alikes such as `github.com.evil` or a trailing dot), IP addresses, other ports and plain HTTP. They log one line per request (client, method, host and port), never headers, so never a token.
+
+The worker never pulls an image from a registry. Every scanner image must already be on the host; a missing one fails the scan with `sandbox_error` and makes no network call.
+
+## Ask your install
+
+In the app, open **Network**. It lists the hosts your running configuration can reach and the feature that needs each one.
+
+<a href="../assets/screens/network-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/network-mobile-light.webp 1.5x"><img src="../assets/screens/network-light.webp#only-light" alt="The Network page: the vulnerability data hosts, the GitHub and GitLab clone hosts, the cloud API endpoint and the DAST target, each with the feature that needs it"></picture></a>
+<a href="../assets/screens/network-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/network-mobile-dark.webp 1.5x"><img src="../assets/screens/network-dark.webp#only-dark" alt="The Network page: the vulnerability data hosts, the GitHub and GitLab clone hosts, the cloud API endpoint and the DAST target, each with the feature that needs it"></picture></a>
+
+With the API, `GET /v1/outbound` returns the same list:
+
+```sh
+curl -s -H "Authorization: Bearer $BERITE_API_TOKEN" http://127.0.0.1:8080/v1/outbound | jq -c '.destinations[]'
+```
+
+On a fresh install with nothing turned on:
+
+```json
+{"host":"grype.anchore.io","feature":"vulnerability data update (berite dbupdate)","internal":false}
+{"host":"osv-vulnerabilities.storage.googleapis.com","feature":"vulnerability data update (berite dbupdate)","internal":false}
+{"host":"ghcr.io","feature":"vulnerability data update (berite dbupdate)","internal":false}
+{"host":"pkg-containers.githubusercontent.com","feature":"vulnerability data update (berite dbupdate)","internal":false}
+{"host":"github.com","feature":"vulnerability data update (berite dbupdate)","internal":false}
+{"host":"codeload.github.com","feature":"vulnerability data update (berite dbupdate)","internal":false}
+{"host":"release-assets.githubusercontent.com","feature":"vulnerability data update (berite dbupdate)","internal":false}
+{"host":"objects.githubusercontent.com","feature":"vulnerability data update (berite dbupdate)","internal":false}
+{"host":"vuln.go.dev","feature":"vulnerability data update (berite dbupdate)","internal":false}
+{"host":"github.com","feature":"GitHub repo scans (public clones, when COMPOSE_PROFILES has git)","internal":false}
+{"host":"gitlab.com","feature":"GitLab repo scans (public clones, when COMPOSE_PROFILES has git)","internal":false}
+```
+
+The API can't see which Compose profiles are on, so it always lists the public clone hosts. They are reachable only when the `git` profile runs `git-proxy`.
+
+## No internet at all
+
+With no Git or cloud settings, the only outbound traffic is `dbupdate`. You can stop running it and copy the vulnerability data in instead; see [Air-gapped installs](vulnerability-data.md#air-gapped-installs).

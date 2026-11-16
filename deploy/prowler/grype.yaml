@@ -1,0 +1,16 @@
+# grype ignore list for berite-prowler (D47-13). Gate: grype -c deploy/prowler/grype.yaml docker:berite-prowler:5.47.0-b2 --fail-on high
+# Each rule is one CVE in one package version, so it stops matching when the base image ships a newer sqlite-libs.
+# Drop this file when Alpine 3.24 has sqlite >= 3.54 and the base digest is bumped.
+ignore:
+  - vulnerability: CVE-2026-119373
+    package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
+    reason: &fts5 "FTS5/session-extension heap overflow; no Alpine fix yet; Prowler and its deps use neither FTS5 nor sessions (d47-cloud.md D47-13)"
+  - vulnerability: CVE-2026-119374
+    package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
+    reason: *fts5
+  - vulnerability: CVE-2026-119379
+    package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
+    reason: *fts5
+  - vulnerability: CVE-2026-119586
+    package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
+    reason: "sqlite3 CLI .recover; no Alpine fix yet; the image ships no sqlite3 CLI (d47-cloud.md D47-13)"

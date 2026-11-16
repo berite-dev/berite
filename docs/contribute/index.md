@@ -1,0 +1,98 @@
+---
+revision_date: 2026-11-16
+---
+
+# Contribute
+
+Berite is free software under the GNU AGPL v3.0, and contributions are welcome: code, scanner integrations, code rules, docs and bug reports.
+
+!!! info "The repository is private for now"
+    The source opens with the first release. Until then these pages describe how the code works, for people who already have access.
+    <!-- TODO: link the public GitHub repository and its issue tracker once it is public. -->
+
+## Development setup
+
+You need:
+
+- Go 1.27.4
+- PostgreSQL 18, for the database tests
+- Docker, for scans and the scanner images
+- Node.js 26.13 or newer 26.x (see `.nvmrc`) and npm, only for the web app, the end-to-end tests and the commit check
+
+Build, check and test:
+
+```sh
+go build ./... && go vet ./... && go test ./...
+```
+
+Tests that need a database are skipped unless `DATABASE_URL` points at one. They run some queries as the roles `api` and `worker` use, so create those once, as a superuser: `CREATE ROLE berite_api; CREATE ROLE berite_worker;`.
+
+```sh
+export DATABASE_URL='postgres://user:password@127.0.0.1:5432/berite?sslmode=disable'
+go test -race ./...
+```
+
+Run Berite from source, with the API and the worker in one process. It needs `DATABASE_URL` from above, pointing at a database that `bin/berite migrate` has set up, and a token to sign in with:
+
+```sh
+CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o bin/berite ./cmd/berite
+bin/berite migrate
+export BERITE_API_TOKEN=$(openssl rand -hex 32); echo "$BERITE_API_TOKEN"
+BERITE_SCAN_ROOT=$HOME/code bin/berite all
+```
+
+It listens on <http://127.0.0.1:8080>. Scans need the scanner images, which `docker compose build` makes.
+
+## The web app
+
+The app is Vue 3 in `web/app/`. Its build goes to `web/landing/app/`, which the Go server serves at `/app/`:
+
+```sh
+cd web/app && npm ci && npm run build
+```
+
+## End-to-end tests
+
+The Playwright tests in `tests/e2e/` run against a stack on `127.0.0.1:8080`:
+
+```sh
+docker compose up -d --build --wait
+cd tests/e2e && npm ci && npx playwright install chromium
+set -a; . ../../.env; set +a   # BERITE_API_TOKEN and BERITE_SCAN_ROOT; without the token the API tests get 401
+BERITE_CONTAINER=berite-api-1 npx playwright test
+```
+
+## Commit messages and releases
+
+Every commit on `main` is one short sentence in the [Conventional Commits](https://www.conventionalcommits.org/) form:
+
+```text
+type(scope): what changed, in one sentence
+```
+
+- **type** is one of `feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `ci`, `build`, `perf`, `revert`.
+- **scope** is optional: the area you touched, such as `scan`, `api`, `app` or `docs`.
+- The whole line is at most 72 characters, starts in lower case after the colon and has no full stop.
+- No body. The one exception is a breaking change: add `!` after the type and a `BREAKING CHANGE:` line that says what users must do.
+
+```text
+fix(scan): keep a scan running when Syft runs out of memory
+feat(api): add a CSV export for findings
+docs: explain how to rotate the API token
+```
+
+Pull requests are squash-merged and the **PR title becomes the commit**, so the title must follow the same rule. A check on every PR tests the title and each commit with commitlint (`commitlint.config.mjs`). Check a message locally:
+
+```sh
+npm ci --ignore-scripts
+echo "fix(scan): keep a scan running when Syft runs out of memory" | npx commitlint
+```
+
+Releases come from these messages. On every push to `main`, [semantic-release](https://github.com/semantic-release/semantic-release) reads the commits since the last tag. A `fix` makes a patch release (0.1.0 → 0.1.1), a `feat` a minor release (0.1.0 → 0.2.0) and a breaking change a major one. It creates the tag and a GitHub Release with the notes. Other types don't make a release.
+
+## Next
+
+- [Architecture](architecture.md): how the pieces fit.
+- [Adding a scanner](scanners.md) and [Code rules](rules.md).
+- [These docs](docs.md): build and preview them.
+- [Code of conduct](code-of-conduct.md).

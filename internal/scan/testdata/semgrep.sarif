@@ -1,0 +1,50 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json",
+  "runs": [
+    {
+      "invocations": [{"executionSuccessful": true, "toolExecutionNotifications": []}],
+      "results": [
+        {
+          "fingerprints": {"matchBasedId/v1": "0f3b5d9e1a"},
+          "locations": [{"physicalLocation": {"artifactLocation": {"uri": "app/run.py", "uriBaseId": "%SRCROOT%"}, "region": {"endColumn": 52, "endLine": 9, "snippet": {"text": "    subprocess.call(cmd,   shell=True)"}, "startColumn": 5, "startLine": 9}}}],
+          "message": {"text": "Found 'subprocess' function 'call' with 'shell=True'. This is dangerous because this call will spawn the command using a shell process."},
+          "properties": {},
+          "ruleId": "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true"
+        },
+        {
+          "fingerprints": {"matchBasedId/v1": "77aa"},
+          "locations": [{"physicalLocation": {"artifactLocation": {"uri": "app/settings.py", "uriBaseId": "%SRCROOT%"}, "region": {"endColumn": 40, "endLine": 3, "snippet": {"text": "API_TOKEN = \"changeme\""}, "startColumn": 1, "startLine": 3}}}],
+          "message": {"text": "Hardcoded token."},
+          "properties": {},
+          "ruleId": "generic.secrets.hardcoded-token"
+        }
+      ],
+      "tool": {
+        "driver": {
+          "name": "Semgrep OSS",
+          "rules": [
+            {
+              "defaultConfiguration": {"level": "error"},
+              "fullDescription": {"text": "Found 'subprocess' function with 'shell=True'."},
+              "help": {"markdown": "Found 'subprocess' ...\n\n<b>References:</b>\n - [Semgrep Rule](https://semgrep.dev/r/python.lang.security.audit.subprocess-shell-true.subprocess-shell-true)", "text": "Found 'subprocess' ..."},
+              "helpUri": "https://semgrep.dev/r/python.lang.security.audit.subprocess-shell-true.subprocess-shell-true",
+              "id": "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true",
+              "name": "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true",
+              "properties": {"precision": "very-high", "tags": ["CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')", "HIGH CONFIDENCE", "OWASP-A01:2017 - Injection", "security"]},
+              "shortDescription": {"text": "Semgrep Finding: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true"}
+            },
+            {
+              "defaultConfiguration": {"level": "warning"},
+              "id": "generic.secrets.hardcoded-token",
+              "name": "generic.secrets.hardcoded-token",
+              "properties": {"precision": "medium", "tags": ["CWE-798: Use of Hard-coded Credentials"]},
+              "shortDescription": {"text": "Semgrep Finding: generic.secrets.hardcoded-token"}
+            }
+          ],
+          "semanticVersion": "1.140.0"
+        }
+      }
+    }
+  ],
+  "version": "2.1.0"
+}

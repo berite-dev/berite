@@ -1,0 +1,29 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.jwt-none-algorithm
+    message: >-
+      JWTs are accepted or issued with the "none" algorithm, or verified without a key. Anyone can then forge a token
+      for any user: an unsigned token passes the check.
+    severity: HIGH
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-347", "CWE-327"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Verify with a real key and pin the algorithm: jwt.verify(token, key, { algorithms: ["RS256"] }) (or HS256 with
+        a strong secret); never list "none", never pass an empty key.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: '{..., algorithms: [..., "$NONE", ...], ...}'
+                  - pattern: '{..., algorithm: "$NONE", ...}'
+              - metavariable-regex:
+                  metavariable: $NONE
+                  regex: (?i)^none$
+          - pattern: $JWT.verify($T, null, ...)
+          - pattern: $JWT.verify($T, undefined, ...)
+          - pattern: $JWT.verify($T, "", ...)
+          - pattern: $JWT.verify($T, false, ...)

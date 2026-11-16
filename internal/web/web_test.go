@@ -1,0 +1,96 @@
+package web
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestStatic(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "index.html"), []byte("home"), 0o600)
+	os.WriteFile(filepath.Join(dir, "404.html"), []byte("custom 404"), 0o600)
+	os.Mkdir(filepath.Join(dir, "nolist"), 0o700)
+	os.WriteFile(filepath.Join(dir, "nolist", "x.txt"), []byte("x"), 0o600)
+	os.Symlink("/etc/hostname", filepath.Join(dir, "leak"))
+	// SEC-10: dotfiles that end up in the web dir by mistake.
+	os.WriteFile(filepath.Join(dir, ".env"), []byte("SECRET"), 0o600)
+	os.MkdirAll(filepath.Join(dir, ".git"), 0o700)
+	os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("SECRET"), 0o600)
+	os.WriteFile(filepath.Join(dir, "nolist", ".x.swp"), []byte("SECRET"), 0o600)
+	os.MkdirAll(filepath.Join(dir, ".well-known"), 0o700)
+	os.WriteFile(filepath.Join(dir, ".well-known", "security.txt"), []byte("contact"), 0o600)
+	h, err := Static(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = Headers(h)
+	for path, want := range map[string]struct {
+		code int
+		body string
+	}{
+		"/": {200, "home"}, "/nolist/x.txt": {200, "x"},
+		"/missing": {404, "custom 404"}, "/nolist/": {404, "custom 404"}, "/../etc/passwd": {404, "custom 404"},
+		"/leak": {404, "custom 404"},
+		"/.env": {404, "custom 404"}, "/.git/config": {404, "custom 404"}, "/nolist/.x.swp": {404, "custom 404"},
+		"/%2e%65nv": {404, "custom 404"}, "/.well-known/security.txt": {200, "contact"},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != want.code || w.Body.String() != want.body {
+			t.Errorf("%s: %d %q", path, w.Code, w.Body.String())
+		}
+		hd := w.Header()
+		for _, k := range []string{"X-Content-Type-Options", "Content-Security-Policy", "Permissions-Policy",
+			"Cross-Origin-Opener-Policy", "Cross-Origin-Resource-Policy"} {
+			if hd.Get(k) == "" {
+				t.Errorf("%s: %s missing", path, k)
+			}
+		}
+		if hd.Get("Cache-Control") == "no-store" {
+			t.Errorf("%s: static files must stay cacheable", path)
+		}
+	}
+	w := httptest.NewRecorder()
+	Headers(http.NotFoundHandler()).ServeHTTP(w, httptest.NewRequest("GET", "/v1/findings", nil))
+	if w.Header().Get("Cache-Control") != "no-store" {
+		t.Error("/v1/*: Cache-Control no-store missing")
+	}
+}
+
+func TestDecodeJSON(t *testing.T) {
+	for body, ok := range map[string]bool{
+		`{"path":"a"}`:              true,
+		"{\"path\":\"a\"}\n \t":     true,
+		`{"path":"a"} {"path":"b"}`: false, // BUG-02
+		`{"path":"a"}x`:             false,
+		`{"path":"a"`:               false,
+		``:                          false,
+		`{"path":"` + strings.Repeat("a", 5000) + `"}`: false, // > 4 KiB
+	} {
+		var v struct{ Path string }
+		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		if err := DecodeJSON(httptest.NewRecorder(), r, &v, 4<<10); (err == nil) != ok {
+			t.Errorf("DecodeJSON(%.40q) err = %v, want ok=%v", body, err, ok)
+		}
+	}
+}
+
+func TestRequireHost(t *testing.T) {
+	h := RequireHost([]string{"localhost", "127.0.0.1", " ::1"}, func(w http.ResponseWriter, r *http.Request) {})
+	for host, want := range map[string]int{
+		"127.0.0.1:8080": 200, "localhost": 200, "LOCALHOST:9": 200, "[::1]:8080": 200, "[::1]": 200,
+		"rebind.attacker.example": 421, "rebind.attacker.example:8080": 421, "127.0.0.1.nip.io:8080": 421, "": 421,
+	} {
+		r := httptest.NewRequest("GET", "/v1/findings", nil)
+		r.Host = host
+		w := httptest.NewRecorder()
+		h(w, r)
+		if w.Code != want {
+			t.Errorf("Host %q: %d, want %d", host, w.Code, want)
+		}
+	}
+}

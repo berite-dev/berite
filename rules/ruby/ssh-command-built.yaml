@@ -1,0 +1,46 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.ssh-command-built
+    message: >-
+      A command run over SSH is built by interpolating a value that is not shell-escaped (ssh.exec!, channel.exec,
+      an Sshable-style cmd / run). The remote shell parses the string, so a value with ; | $( ) runs extra commands
+      on the remote host.
+    severity: HIGH
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Escape every interpolated value with Shellwords.escape / value.shellescape, or use a command builder that
+        takes placeholders and escapes them (cmd("rm -f :path", path: p)). Keep the command text a frozen literal.
+    paths:
+      exclude: ["*_spec.rb", "*_test.rb", "spec/", "test/"]
+    patterns:
+      - pattern-either:
+          - pattern: $S.exec!($C, ...)
+          - pattern: $S.exec($C, ...)
+          - pattern: $S.cmd($C, ...)
+          - pattern: $S.run($C, ...)
+          - pattern: $S.execute($C, ...)
+      - metavariable-regex:
+          metavariable: $S
+          regex: (?i)^.*(ssh|session|sshable|channel|remote)\w*$
+      - metavariable-pattern:
+          metavariable: $C
+          patterns:
+            - pattern: '"...#{$X}..."'
+            - metavariable-pattern:
+                metavariable: $X
+                patterns:
+                  - pattern-not: $V.shellescape
+                  - pattern-not: Shellwords.escape(...)
+                  - pattern-not: Shellwords.shellescape(...)
+                  - pattern-not: $V.shelljoin
+                  - pattern-not: Shellwords.join(...)
+                  - pattern-not: $V.to_i
+                  - pattern-not: Integer(...)
+                  - pattern-not-regex: ^[A-Z][A-Z0-9_]*$
+                  - pattern-not-regex: ^([A-Z]\w*::)+[A-Z][A-Z0-9_]*$
+      - focus-metavariable: $C

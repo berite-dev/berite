@@ -1,0 +1,63 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-header-dark.svg">
+  <img alt="Berite" src="docs/assets/readme-header-light.svg" height="96">
+</picture>
+
+# Berite
+
+Open-source security scanners in one self-hosted install
+
+Berite runs open-source security scanners on your own server and merges their reports into one list. For teams that keep code in-house.
+
+- **One list:** every scanner's report goes into one list. Duplicates become one finding that names each source.
+- **Secrets and dependencies:** keys and tokens in code; known vulnerabilities and licences in dependencies, with the versions that fix them.
+- **Code and infrastructure:** static checks for source code and infrastructure-as-code files.
+- **Web apps and container images:** checks against web apps you own (off by default) and images already on your Docker host.
+- **Cloud accounts:** read-only checks of AWS accounts. Azure and GCP are coming soon.
+- **Pull requests, triage and exports:** checks on GitHub and GitLab pull requests; mark findings as false positive or accepted risk; export SBOMs (CycloneDX, SPDX) and SARIF.
+
+Every scanner runs in a locked-down container on your machine. The scanners and their versions are listed in [lawyers.txt](web/landing/lawyers.txt).
+
+Status: early development, not released yet.
+
+## Quick start
+
+Needs Docker Engine 26+ with Compose v2, and about 7 GB of free disk for the vulnerability data. Use rootless Docker or a server or VM that does nothing else: the worker reaches Docker only through `docker-guard`, but the guard itself holds the Docker socket.
+
+```sh
+cp .env.example .env && chmod 600 .env
+# fill in .env: the four POSTGRES_*PASSWORD values (openssl rand -hex 24 each),
+#   BERITE_API_TOKEN and BERITE_FINGERPRINT_KEY (openssl rand -hex 32 each; back up the fingerprint key),
+#   BERITE_SCAN_ROOT, SCAN_UID/SCAN_GID, DOCKER_GID, BERITE_VULNDB_DIR, BERITE_BLOB_DIR
+set -a; . ./.env; set +a
+mkdir -p "$BERITE_VULNDB_DIR" "$BERITE_BLOB_DIR" && chmod 750 "$BERITE_VULNDB_DIR" "$BERITE_BLOB_DIR"
+docker compose up -d --build --wait
+docker compose run --rm dbupdate   # vulnerability data, needed before the first scan
+```
+
+Open http://127.0.0.1:8080/app/ and sign in with `BERITE_API_TOKEN` from `.env`.
+
+Then scan a folder under `BERITE_SCAN_ROOT` and read the results:
+
+```sh
+auth="Authorization: Bearer $BERITE_API_TOKEN"
+curl -s -H "$auth" -H 'Content-Type: application/json' -d '{"path":"myrepo"}' http://127.0.0.1:8080/v1/scans   # {"id":1,"status":"queued"}
+curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1   # status, findings, sources
+curl -s -H "$auth" http://127.0.0.1:8080/v1/findings   # one list, duplicates merged
+curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1/sbom -o sbom.cdx.json
+curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1/sarif -o findings.sarif
+```
+
+## Documentation
+
+Every install serves the documentation at `/docs/`. Its source is in [docs/](docs/).
+
+## Contributing
+
+- Set up a development environment with the [Contribute section](docs/contribute/index.md) of the documentation.
+- Read the [Code of conduct](CODE_OF_CONDUCT.md).
+- Report security issues to security@berite.dev, not in public issues.
+
+## License
+
+Berite is distributed under [AGPL-3.0-only](LICENSE).

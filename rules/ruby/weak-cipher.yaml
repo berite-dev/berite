@@ -1,0 +1,30 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.weak-cipher
+    message: >-
+      Data is encrypted with a broken cipher or mode (DES, 3DES, RC4, RC2, Blowfish, or ECB). Its contents can be
+      recovered or patterns in it seen without the key.
+    severity: MEDIUM
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-327"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use an authenticated cipher: OpenSSL::Cipher.new("aes-256-gcm") with a random IV per message, or
+        ActiveRecord encryption / ActiveSupport::MessageEncryptor / RbNaCl.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: OpenSSL::Cipher.new($C)
+              - pattern: OpenSSL::Cipher::Cipher.new($C)
+              - pattern: OpenSSL::Cipher::AES.new($B, $C)
+          - metavariable-regex:
+              metavariable: $C
+              regex: (?i)^[:"'].*(\bdes|des-|des3|3des|rc4|rc2|\bbf\b|bf-|blowfish|idea|cast5|-ecb|\becb\b)
+      - patterns:
+          - pattern: OpenSSL::Cipher::$X.new(...)
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(DES|RC4|RC2|BF|CAST5|IDEA)$

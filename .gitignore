@@ -1,0 +1,30 @@
+# Local only (D11): internal notes, reports, screenshots never go to GitHub (repo docs/ = public docs, D54)
+/notes
+
+# Secrets
+.env
+.env.*
+!.env.example
+**/.credentials
+
+# Build output and deps
+/bin/
+/dist/
+node_modules/
+tests/e2e/test-results/
+tests/e2e/playwright-report/
+
+# taste-skill working folder (symlink into notes/frontend/taste/)
+/.taste-skill
+/web/app/.taste-skill
+
+# App build output (npm run build in web/app/; the Dockerfile builds it)
+/web/landing/app/
+/web/landing/docs/
+
+# DB dumps never belong in the repo (a stray roles.sql with password hashes appeared once)
+/*.sql
+*.dump
+
+# Local compose overrides (ports, DAST targets): per install, never committed
+/compose.override.yaml

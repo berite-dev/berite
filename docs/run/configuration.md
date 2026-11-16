@@ -1,0 +1,132 @@
+---
+revision_date: 2026-11-16
+---
+
+# Configuration
+
+Berite takes all its settings from environment variables. With Docker Compose you set them in `.env` next to `compose.yaml`, then run `docker compose up -d` so the services pick up the change.
+
+Compose passes each setting only to the services that use it. The **Service** column says which one reads it. A few settings are not passed through by `compose.yaml` yet; they are marked "not passed by Compose" and keep their default in a Compose install.
+
+This reference lists every `BERITE_*` variable in the code that you can set. Values that hold secrets (tokens, keys, passwords) belong only in `.env`, which should stay `chmod 600`.
+
+## Required
+
+You set these once during the [install](install.md).
+
+| Setting | Service | Default | What it does |
+|---|---|---|---|
+| `BERITE_API_TOKEN` | api | none, required | The bearer token for the `/v1` API and the web app sign-in. Make it with `openssl rand -hex 32`. The api refuses to start without it. |
+| `BERITE_FINGERPRINT_KEY` | worker | none, required by Compose | The key for finding fingerprints, at least 32 bytes as hex (`openssl rand -hex 32`). Keep it stable and back it up: a new key makes every finding new. |
+| `BERITE_SCAN_ROOT` | api, worker, docker-guard | none, required by Compose | Absolute path of the folder whose subfolders you can scan. Mounted read-only at the same path. Without it, folder scans are off. |
+| `BERITE_VULNDB_DIR` | worker, dbupdate, docker-guard | none, required by Compose | Absolute path for the vulnerability data (3.6 GB, up to 7 GB during an update). Must belong to `SCAN_UID`. |
+| `BERITE_BLOB_DIR` | api, worker, docker-guard | none, required by Compose | Absolute path for each scan's SBOM and SARIF files and for repository clones. Must belong to `SCAN_UID`. |
+
+`.env` also holds settings that only Compose reads:
+
+| Setting | What it does |
+|---|---|
+| `POSTGRES_PASSWORD` | Password of the database superuser. Only the `db-init` job uses it. |
+| `POSTGRES_APP_PASSWORD` | Password of `berite_app`, the role that owns the tables. Only the `migrate` job uses it. |
+| `POSTGRES_API_PASSWORD`, `POSTGRES_WORKER_PASSWORD` | Passwords of the roles `api` and `worker` connect as. They can read and write rows but not change the schema. |
+| `SCAN_UID`, `SCAN_GID` | The user and group the `worker`, `dbupdate` and `docker-guard` run as: the owner of `BERITE_SCAN_ROOT`. Never root. |
+| `DOCKER_GID` | The group that owns the Docker socket (`stat -c %g /var/run/docker.sock`). Only `docker-guard` and `docker-proxy` get it. |
+| `DOCKER_SOCKET` | Host path of the Docker socket. Default `/var/run/docker.sock`; for rootless Docker, `$XDG_RUNTIME_DIR/docker.sock`. |
+| `COMPOSE_PROFILES` | Turns on optional proxies: `git` for [repository scans](../use/repositories.md), `cloud` for [cloud accounts](../use/cloud-accounts.md), `git,cloud` for both. |
+
+## Server
+
+| Setting | Service | Default | What it does |
+|---|---|---|---|
+| `BERITE_ALLOWED_HOSTS` | api | `localhost,127.0.0.1,::1` | `Host` header values the `/v1` routes accept; others get `421`. Add your public host name when you run behind a reverse proxy. |
+| `BERITE_SOURCE_URL` | api | `https://github.com/berite-dev/berite` | The source-code link `/v1/meta` returns, as the AGPL asks. Change it if you run a modified version. |
+| `BERITE_HTTP_ADDR` | api | `0.0.0.0:8080` in the image, `127.0.0.1:8080` outside it | Address the HTTP server listens on. Compose publishes it on `127.0.0.1:8080` only. Not passed by Compose. |
+| `BERITE_WEB_DIR` | api | `/web` in the image, `./web/landing` outside it | Folder of static files served at `/`. Not passed by Compose. |
+| `BERITE_DOCKER_SOCKET` | api, worker, dbupdate, docker-guard | `/var/run/docker.sock` | Docker Engine API socket. Compose gives the real socket only to `docker-guard`. It points the worker and `dbupdate` at the guard's socket, and the api at the `docker-proxy` socket, so the api can only look up images. |
+| `BERITE_GUARD_SOCKET` | docker-guard | `/run/docker-guard/docker.sock` | Where `docker-guard` serves its filtered Docker API. Compose sets it. |
+
+## Scans
+
+| Setting | Service | Default | What it does |
+|---|---|---|---|
+| `BERITE_SCAN_TIMEOUT` | worker | `15m` | Longest a scan may run (a Go duration such as `30m`). A longer scan fails with `timeout`. |
+| `BERITE_VULNDB_MAX_AGE` | worker | `48h` | Scans fail with `vulndb_stale` when the last vulnerability data update is older than this. |
+| `BERITE_RESCAN_INTERVAL` | api, worker | empty (off) | Rescan every asset whose last finished scan is older than this, for example `24h`. At least `1m`. See [Scheduled rescans](../use/rescans.md). |
+| `BERITE_SAST_MIN_SEVERITY` | worker | `medium` | Lowest severity a code finding from Bandit, gosec or Opengrep needs to be stored: `low`, `medium` or `high`. Lower results are only counted. Doesn't apply to SARIF imports. |
+| `BERITE_LICENSE_DENY` | worker | `BUSL-1.1,SSPL-1.0,Elastic-2.0,Commons-Clause` | Licences that make a medium finding, comma-separated SPDX ids. Empty means the default; a single `,` denies nothing. |
+| `BERITE_IMAGE_MAX_BYTES` | worker | `8589934592` (8 GiB) | Largest container image an image scan takes, checked on the export and on the unpacked layers. Bigger fails with `image_too_large`. Not passed by Compose. |
+| `BERITE_IMAGE_MAX_FILES` | worker | `500000` | Most files an image's layers may hold together. More fails with `image_too_large`. Not passed by Compose. |
+
+## Web apps (DAST)
+
+Off by default. Read [Web apps](../use/web-apps.md) before you turn it on.
+
+| Setting | Service | Default | What it does |
+|---|---|---|---|
+| `BERITE_DAST_TARGETS` | api, worker | empty (off) | Origins (`scheme://host[:port]`) a web app scan may target, comma-separated. Set the same value for both services. |
+| `BERITE_DAST_NETWORK` | worker, docker-guard | `berite_dast` | The internal Docker network the web app scanners and their targets join. Compose creates it. |
+| `BERITE_DAST_RATE` | worker | `50` | Nuclei requests per second. |
+| `BERITE_DAST_MAX_REQUESTS` | worker | `30000` | Nuclei requests per scan. Over it, the scan fails with `request_cap`. |
+
+## Repositories and pull requests
+
+Dormant until you set them. Read [Repositories and pull requests](../use/repositories.md) first.
+
+| Setting | Service | Default | What it does |
+|---|---|---|---|
+| `BERITE_GITHUB_TOKEN` | worker | empty | Fine-grained GitHub token for private clones and pull request feedback. Empty: public repositories only, no feedback. |
+| `BERITE_GITLAB_TOKEN` | worker | empty | GitLab project or group access token, for private clones and merge request feedback. |
+| `BERITE_GITLAB_URL` | api, worker, proxies | `https://gitlab.com` | Your GitLab, `https://host[:port]` with no path. |
+| `BERITE_GITHUB_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the GitHub webhook. Empty: `/v1/hooks/github` answers `404`. |
+| `BERITE_GITLAB_WEBHOOK_SECRET` | api | empty (webhook off) | Secret token of the GitLab webhook. Empty: `/v1/hooks/gitlab` answers `404`. |
+| `BERITE_PUBLIC_URL` | worker | empty | The URL your team opens Berite at. Pull request statuses and comments link to `<url>/app/#/scans/<id>`. |
+| `BERITE_REPO_MAX_BYTES` | worker | `2147483648` (2 GiB) | Largest repository tree a scan checks out. Bigger fails with `repo_too_large`. |
+| `BERITE_REPO_MAX_FILES` | worker | `300000` | Most files a scanned repository may have. More fails with `repo_too_large`. |
+| `BERITE_GIT_NETWORK` | worker, docker-guard | `berite_git` | The internal Docker network clone containers join. Compose creates it. |
+| `BERITE_GIT_PROXY` | worker | `http://git-proxy:3128` in Compose | The allow-list proxy clones go through. Compose sets it. |
+| `BERITE_CLONE_DIR` | worker | `$BERITE_BLOB_DIR/clones` in Compose | Where clones live while a scan runs. Must be inside `BERITE_BLOB_DIR` (`docker-guard` refuses clones anywhere else) and not inside `BERITE_SCAN_ROOT`. |
+
+## Cloud accounts
+
+Off until you set credentials. Read [Cloud accounts](../use/cloud-accounts.md) first.
+
+| Setting | Service | Default | What it does |
+|---|---|---|---|
+| `BERITE_AWS_ACCESS_KEY_ID`, `BERITE_AWS_SECRET_ACCESS_KEY` | worker | empty (off) | Keys of a read-only IAM user. Set both or neither; half set, the worker refuses to start. |
+| `BERITE_AWS_SESSION_TOKEN` | worker | empty | For temporary keys. When they expire, scans fail with `cloud_auth`. |
+| `BERITE_AWS_ROLE_ARN` | worker | empty | A role (`arn:aws:iam::<account>:role/<name>`) the scanner assumes with the keys above. |
+| `BERITE_AWS_ENDPOINT_URL` | worker | empty (real AWS) | An AWS-compatible API, for tests against an emulator. |
+| `BERITE_CLOUD_MIN_INTERVAL` | api | `1h` | No new cloud scan of a provider within this long after its last one finished; `0` turns it off. Not passed by Compose. |
+| `BERITE_CLOUD_NETWORK` | worker, docker-guard | `berite_cloud` | The internal Docker network the cloud scanner joins. Compose creates it. |
+| `BERITE_CLOUD_PROXY` | worker | `http://cloud-proxy:3128` in Compose | The allow-list proxy the cloud scanner goes through. Set it empty only for an emulator on the cloud network. |
+
+Coming soon: Azure and GCP. The worker already reads `BERITE_AZURE_TENANT_ID`, `BERITE_AZURE_CLIENT_ID`, `BERITE_AZURE_CLIENT_SECRET` and `BERITE_GCP_CREDENTIALS_FILE`, but they have not been tested against a live account yet.
+
+## Scanner images
+
+The worker starts these images for each scan, and `docker-guard` starts no others. Compose builds them and sets each variable for both, so you only change them when you build your own image. Each must match the image of the Compose service with the same scanner name. The worker never pulls an image: a missing one fails the scan with `sandbox_error`.
+
+| Setting | Compose default |
+|---|---|
+| `BERITE_GITLEAKS_IMAGE` | `berite-gitleaks:8.30.1` |
+| `BERITE_SYFT_IMAGE` | `berite-syft:1.55.0` |
+| `BERITE_GRYPE_IMAGE` | `berite-grype:0.121.0` (also used by `dbupdate`) |
+| `BERITE_OSV_IMAGE` | `berite-osv-scanner:2.7.0` |
+| `BERITE_TRIVY_IMAGE` | `berite-trivy:0.76.1` |
+| `BERITE_GRANT_IMAGE` | `berite-grant:0.6.8` |
+| `BERITE_BANDIT_IMAGE` | `berite-bandit:1.9.4` |
+| `BERITE_GOSEC_IMAGE` | `berite-gosec:2.30.0` |
+| `BERITE_OPENGREP_IMAGE` | `berite-opengrep:1.33.1` |
+| `BERITE_GOVULNCHECK_IMAGE` | `berite-govulncheck:1.9.0` |
+| `BERITE_ZAP_IMAGE` | `berite-zap:2.17.0` |
+| `BERITE_NUCLEI_IMAGE` | `berite-nuclei:3.11.1` |
+| `BERITE_GIT_IMAGE` | `berite-git:2.54.0` |
+| `BERITE_PROWLER_IMAGE` | `berite-prowler:5.47.0-b2` |
+
+`BERITE_OPENGREP_RULES` (worker, not passed by Compose) mounts a folder of code rules over the image's own, for rule development; see [Adding a code rule](../contribute/rules.md).
+
+## Database
+
+`DATABASE_URL` is the PostgreSQL connection string. Compose builds one per service from the passwords above, so you don't set it yourself in a Compose install.
+
+Compose also sets `BERITE_PROXY_ROLE` and `BERITE_CLOUD_PROVIDERS` on the proxy containers itself. Leave them alone.

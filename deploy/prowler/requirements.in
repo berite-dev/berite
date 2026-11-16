@@ -1,0 +1,88 @@
+# Prowler 5.47.0's runtime dependencies (its pyproject.toml), minus the SDKs only other providers or the dashboard
+# use: cloudflare, dash, dash-bootstrap-components, dulwich, huaweicloudsdk*, linode-api4, numpy, oci, okta,
+# openstacksdk, pandas, pygithub, scaleway, stackit-*. Kept for AWS/Azure/GCP and for prowler's own imports:
+# alibabacloud_* and kubernetes (prowler/__main__.py imports every provider's models.py; those two import their SDK).
+# lz4 + zstd (Alibaba SLS only, C, no musllinux cp312 wheel) are not emitted: nothing we run imports them.
+# Regenerate (versions held to upstream's uv.lock, exported as constraints.txt from the upstream image's venv):
+#   uv pip compile requirements.in -c constraints.txt --generate-hashes --no-emit-package lz4 --no-emit-package zstd \
+#     --python-version 3.12 --python-platform x86_64-unknown-linux-musl -o requirements.txt
+# Off upstream's lock in constraints.txt (keep on a re-export): pyasn1 0.6.4 -> 0.6.5 (D47-13: 4 High BER/DER DoS;
+#   pyasn1-modules 0.4.2 wants >=0.6.1,<0.7.0); oauthlib 4.0.0 -> 4.0.1 (GHSA-3jp2-3mrg-2vxc High, device-flow server
+#   code Prowler never runs; the compile above resolves with every other pin unchanged); 2026-11-15 advisories:
+#   PyJWT 2.14.0 -> 2.15.0, dnspython 2.9.0 -> 2.9.2 (High), filelock 3.20.3 -> 4.2.1, hpack 4.1.0 -> 4.2.0,
+#   h2 4.3.0 -> 4.4.1 (also below: Prowler's pyproject pins h2==4.3.0, harmless as prowler installs --no-deps),
+#   multidict 6.7.1 -> 6.9.1, opentelemetry-api 1.41.1 -> 1.45.2 (Medium; sdk 1.45.2 + semantic-conventions 0.66b2
+#   follow, they pin api exactly; api 1.45 no longer needs importlib-metadata/zipp, so those two drop out).
+alive-progress==3.3.0
+azure-identity==1.21.0
+azure-keyvault-keys==4.10.0
+azure-mgmt-applicationinsights==4.1.0
+azure-mgmt-authorization==4.0.0
+azure-mgmt-cognitiveservices==14.1.0
+azure-mgmt-compute==34.0.0
+azure-mgmt-containerregistry==12.0.0
+azure-mgmt-containerservice==34.1.0
+azure-mgmt-cosmosdb==9.7.0
+azure-mgmt-databricks==2.0.0
+azure-mgmt-keyvault==10.3.1
+azure-mgmt-monitor==6.0.2
+azure-mgmt-network==28.1.0
+azure-mgmt-rdbms==10.1.0
+azure-mgmt-postgresqlflexibleservers==1.1.0
+azure-mgmt-recoveryservices==3.1.0
+azure-mgmt-recoveryservicesbackup==9.2.0
+azure-mgmt-resource==24.0.0
+azure-mgmt-search==9.1.0
+azure-mgmt-security==7.0.0
+azure-mgmt-sql==3.0.1
+azure-mgmt-storage==22.1.1
+azure-mgmt-subscription==3.1.1
+azure-mgmt-web==8.0.0
+azure-mgmt-apimanagement==5.0.0
+azure-mgmt-loganalytics==12.0.0
+azure-monitor-query==2.0.0
+azure-storage-blob==12.24.1
+boto3==1.40.61
+botocore==1.40.61
+colorama==0.4.6
+cryptography==50.0.0
+defusedxml==0.7.1
+google-api-python-client==2.163.0
+google-auth-httplib2==0.2.0
+jsonschema==4.23.0
+kingfisher-bin==1.104.0
+kubernetes==32.0.1
+markdown==3.10.2
+microsoft-kiota-abstractions==1.9.10
+msgraph-sdk==1.55.0
+py-ocsf-models==0.10.0
+pydantic==2.12.5
+python-dateutil==2.9.0.post0
+pytz==2025.1
+schema==0.7.5
+shodan==1.31.0
+slack-sdk==3.39.0
+tabulate==0.9.0
+truststore==0.10.4
+tzlocal==5.3.1
+uuid6==2024.7.10
+py-iam-expand==0.3.0
+h2==4.4.1
+alibabacloud_credentials==1.0.3
+alibabacloud_ram20150501==1.2.0
+alibabacloud_tea_openapi==0.4.6
+alibabacloud_sts20150401==1.1.6
+alibabacloud_vpc20160428==6.13.0
+alibabacloud_ecs20140526==7.2.5
+alibabacloud_sas20181203==6.1.0
+alibabacloud_oss20190517==1.0.6
+alibabacloud-gateway-oss-util==0.0.3
+alibabacloud_actiontrail20200706==2.4.1
+alibabacloud_cs20151215==6.1.0
+alibabacloud-rds20140815==12.0.0
+alibabacloud-sls20201230==5.9.0
+zstandard==0.25.0
+# imported by prowler but not declared in its pyproject (upstream gets them through the dropped SDKs / dev deps)
+packaging==26.2
+markupsafe==3.0.3
+markdown-it-py==4.2.0

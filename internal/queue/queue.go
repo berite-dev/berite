@@ -1,0 +1,172 @@
+// Package queue is a Postgres job queue: FOR UPDATE SKIP LOCKED to claim, LISTEN/NOTIFY to wake.
+// The worker sleeps until a NOTIFY or the next due retry/lease expiry; it never polls an idle table.
+package queue
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const channel = "berite_job"
+
+// Handler runs one job. Delivery is at-least-once, so handlers must be idempotent.
+type Handler func(ctx context.Context, payload []byte) error
+
+// ErrNoRetry in a handler error's chain dead-letters the job at once: a deterministic failure a retry cannot fix.
+var ErrNoRetry = errors.New("not retried")
+
+type lastAttemptKey struct{}
+
+// LastAttempt reports whether a failure of the handler run under ctx is final (no retry follows).
+func LastAttempt(ctx context.Context) bool {
+	last, _ := ctx.Value(lastAttemptKey{}).(bool)
+	return last
+}
+
+// Enqueue inserts a job inside tx; the NOTIFY is delivered only if tx commits (transactional outbox).
+func Enqueue(ctx context.Context, tx pgx.Tx, kind string, payload any) error {
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "INSERT INTO job (kind, payload) VALUES ($1, $2)", kind, b)
+	if err == nil {
+		_, err = tx.Exec(ctx, "SELECT pg_notify($1, '')", channel)
+	}
+	return err
+}
+
+// Worker claims and runs jobs one at a time.
+// shortcut: one job at a time per process, scale by running more worker processes.
+type Worker struct {
+	Pool     *pgxpool.Pool
+	Handlers map[string]Handler
+	Lease    time.Duration // how long a claimed job stays invisible to other workers; > handler timeout
+}
+
+// Run blocks until ctx is cancelled.
+func (w *Worker) Run(ctx context.Context) {
+	for {
+		err := w.listen(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		slog.Error("worker: listen failed, retrying in 5s", "err", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+func (w *Worker) listen(ctx context.Context) error {
+	conn, err := w.Pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "LISTEN "+channel); err != nil {
+		return err
+	}
+	for {
+		for {
+			ran, err := w.runOne(ctx)
+			if err != nil {
+				return err
+			}
+			if !ran {
+				break
+			}
+		}
+		wait, err := w.nextWake(ctx)
+		if err != nil {
+			return err
+		}
+		wctx, cancel := ctx, context.CancelFunc(func() {})
+		if wait >= 0 {
+			wctx, cancel = context.WithTimeout(ctx, wait)
+		}
+		_, err = conn.Conn().WaitForNotification(wctx)
+		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) && !pgconnTimeout(err) {
+			return err
+		}
+	}
+}
+
+// nextWake returns how long until the earliest pending job becomes claimable, or -1 if there is none.
+func (w *Worker) nextWake(ctx context.Context) (time.Duration, error) {
+	var secs *float64
+	err := w.Pool.QueryRow(ctx, `SELECT EXTRACT(EPOCH FROM min(greatest(run_at, coalesce(locked_until, run_at))) - now())
+		FROM job WHERE attempts < max_attempts`).Scan(&secs)
+	if err != nil || secs == nil {
+		return -1, err
+	}
+	return max(time.Duration(*secs*float64(time.Second)), 0) + 100*time.Millisecond, nil
+}
+
+// runOne claims one due job, runs it and records the outcome. ran=false means nothing was due.
+func (w *Worker) runOne(ctx context.Context) (ran bool, err error) {
+	var (
+		id                 int64
+		kind               string
+		payload            []byte
+		attempts, maxTries int
+	)
+	err = w.Pool.QueryRow(ctx, `UPDATE job SET attempts = attempts + 1, locked_until = now() + make_interval(secs => $1)
+		WHERE id = (SELECT id FROM job
+			WHERE attempts < max_attempts AND run_at <= now() AND (locked_until IS NULL OR locked_until < now())
+			ORDER BY run_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
+		RETURNING id, kind, payload, attempts, max_attempts`, w.Lease.Seconds()).Scan(&id, &kind, &payload, &attempts, &maxTries)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	h := w.Handlers[kind]
+	if h == nil {
+		err = fmt.Errorf("no handler for job kind %q", kind)
+	} else {
+		hctx, cancel := context.WithTimeout(context.WithValue(ctx, lastAttemptKey{}, attempts >= maxTries), w.Lease)
+		err = h(hctx, payload)
+		cancel()
+	}
+	// Record the outcome even if ctx is being cancelled, so the lease is not left dangling.
+	octx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err == nil {
+		_, err = w.Pool.Exec(octx, "DELETE FROM job WHERE id = $1", id)
+		return true, err
+	}
+	slog.Error("job failed", "id", id, "kind", kind, "attempt", attempts, "max", maxTries, "err", err)
+	backoff := time.Duration(30<<(attempts-1)) * time.Second // 30s, 60s, 120s...
+	_, uerr := w.Pool.Exec(octx, `UPDATE job SET locked_until = NULL, last_error = $2, run_at = now() + make_interval(secs => $3),
+		attempts = CASE WHEN $4 THEN max_attempts ELSE attempts END
+		WHERE id = $1`, id, truncate(err.Error(), 1000), backoff.Seconds(), errors.Is(err, ErrNoRetry))
+	return true, uerr
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return strings.ToValidUTF8(s[:n], "") // don't hand Postgres a split rune
+	}
+	return s
+}
+
+func pgconnTimeout(err error) bool {
+	var t interface{ Timeout() bool }
+	return errors.As(err, &t) && t.Timeout()
+}

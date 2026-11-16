@@ -1,0 +1,24 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.angular-bypass-sanitizer
+    message: >-
+      DomSanitizer.bypassSecurityTrust* marks a non-constant value as safe, so Angular stops sanitizing it. If the
+      value holds user data, it can inject scripts (XSS) or javascript: URLs.
+    severity: MEDIUM
+    languages: [typescript, javascript]
+    metadata:
+      cwe: ["CWE-79"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Bind the value normally ([innerHTML] and [href] are sanitized by Angular) and drop the bypass; if trusted
+        markup is really needed, sanitize it first (DOMPurify) and bypass only that result.
+    patterns:
+      - pattern: $S.$BYPASS($V)
+      - metavariable-regex:
+          metavariable: $BYPASS
+          regex: ^bypassSecurityTrust(Html|Script|Style|Url|ResourceUrl)$
+      - pattern-not: $S.$BYPASS("...")
+      - pattern-not: $S.$BYPASS($P.sanitize(...))
+      - focus-metavariable: $V

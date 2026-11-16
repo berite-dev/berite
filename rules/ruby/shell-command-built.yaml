@@ -1,0 +1,49 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.shell-command-built
+    message: >-
+      A shell command string is built by interpolating a value that is not shell-escaped (system, exec, spawn,
+      backticks, %x, Open3, IO.popen with one string). If the value can come from a user, it can add its own commands.
+    severity: HIGH
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Pass the program and each argument separately (system("tar", "czf", out, dir)), so no shell runs. If a
+        shell is needed, escape each value with Shellwords.escape / value.shellescape.
+    paths:
+      # bin/ and script/ hold the operator's own command-line tools: their input is the operator's, not a user's
+      exclude: ["*_spec.rb", "*_test.rb", "spec/", "test/", "bin/", "script/"]
+    patterns:
+      - pattern-either:
+          - pattern: system($C)
+          - pattern: exec($C)
+          - pattern: spawn($C, ...)
+          - pattern: Kernel.system($C)
+          - pattern: Process.spawn($C, ...)
+          - pattern: IO.popen($C, ...)
+          - pattern: Open3.$F($C)
+          - pattern: 'Open3.$F($C, stdin_data: $D, ...)'
+          - pattern: 'Open3.$F($C, chdir: $D, ...)'
+      # backticks / %x with an interpolated value: berite.ruby.command-injection (taint) covers request data there
+      - metavariable-pattern:
+          metavariable: $C
+          patterns:
+            - pattern: '"...#{$X}..."'
+            - metavariable-pattern:
+                metavariable: $X
+                patterns:
+                  - pattern-not: $V.shellescape
+                  - pattern-not: Shellwords.escape(...)
+                  - pattern-not: Shellwords.shellescape(...)
+                  - pattern-not: $V.shelljoin
+                  - pattern-not: Shellwords.join(...)
+                  - pattern-not: $V.to_i
+                  - pattern-not: Integer(...)
+                  - pattern-not: $V.size
+                  - pattern-not-regex: ^[A-Z][A-Z0-9_]*$
+                  - pattern-not-regex: ^([A-Z]\w*::)+[A-Z][A-Z0-9_]*$
+      - focus-metavariable: $C

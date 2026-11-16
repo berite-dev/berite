@@ -1,0 +1,48 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.mass-assignment-raw-params
+    message: >-
+      The whole request parameter hash is assigned to a model or inserted into a table (Sequel set / update / new,
+      insert, ActiveRecord with to_unsafe_h). Every column the request names is written, including ones the form
+      never showed (admin, account_id, a price).
+    severity: HIGH
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-915"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Pass only the fields a user may set: Sequel set_fields(params, %w[name email]) / set_only, or build the hash
+        yourself from typecast_params / params.require(...).permit(...). Never pass the raw request hash.
+    paths:
+      exclude: ["*_spec.rb", "*_test.rb", "spec/", "test/"]
+    patterns:
+      - pattern-either:
+          - pattern: $M.$F($P, ...)
+          - pattern: $M.$F = $P
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(new|create|create!|update|update!|update_attributes|update_attributes!|assign_attributes|attributes|set|set_all|insert|insert_all|upsert|upsert_all|find_or_create|find_or_create_by|first_or_create|update_all|import)$
+      # core classes take one value, not attributes
+      - metavariable-regex:
+          metavariable: $M
+          regex: ^(?!(Regexp|String|Integer|Float|URI|Pathname|Set|Time|Date|DateTime|BigDecimal|IPAddr|File|IO|StringIO|Hash|Array|Rational|Complex|Logger)$)
+      - metavariable-pattern:
+          metavariable: $P
+          patterns:
+            - pattern-either:
+                - pattern: params.to_unsafe_h
+                - pattern: params.to_unsafe_hash
+                - pattern: params[$K].to_unsafe_h
+                - pattern: params.require($K).to_unsafe_h
+                # Roda / Rack / Sinatra: a plain Hash, nothing filters it (Rails' own params raise unless permitted)
+                - patterns:
+                    - pattern-either:
+                        - pattern: $R.params
+                        - pattern: $R.params[$K]
+                        - pattern: $R.POST
+                        - pattern: $R.GET
+                    - metavariable-regex:
+                        metavariable: $R
+                        regex: ^(r|req|request|@r|@request)$

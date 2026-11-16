@@ -1,0 +1,31 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.cookie-insecure
+    message: >-
+      A session or cookie is set with httponly: false or secure: false. Script on the page (any XSS) can read it, or
+      it is sent over plain HTTP, so the session can be stolen.
+    severity: MEDIUM
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-1004", "CWE-614"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Leave httponly on and set secure: true (Rails: config.force_ssl; Roda: plugin :sessions keeps both on by
+        default). Only a cookie that page script must read may drop httponly, and it must hold no secret.
+    paths:
+      exclude: ["*_spec.rb", "*_test.rb", "spec/", "test/"]
+    pattern-either:
+      - pattern: '$F(..., httponly: false, ...)'
+      - pattern: '$O.$F(..., httponly: false, ...)'
+      - pattern: '$O.$F(..., http_only: false, ...)'
+      - pattern: '{..., httponly: false, ...}'
+      - pattern: '{..., http_only: false, ...}'
+      - patterns:
+          - pattern-either:
+              - pattern: '$O.session_store(..., secure: false, ...)'
+              - pattern: '$O.set_cookie(..., {..., secure: false, ...})'
+              - pattern: 'cookies[$K] = {..., secure: false, ...}'
+              - pattern: 'plugin(:sessions, ..., secure: false, ...)'
+              - pattern: 'use(Rack::Session::Cookie, ..., secure: false, ...)'

@@ -1,0 +1,23 @@
+# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.js.react-dangerously-set-html
+    message: >-
+      dangerouslySetInnerHTML renders a non-constant value as raw HTML, past React's escaping. If it holds user data,
+      scripts in it run in the page (XSS).
+    severity: MEDIUM
+    languages: [javascript, typescript]
+    metadata:
+      cwe: ["CWE-79"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Render the value as a normal child ({value}), which React escapes; if it must be HTML (CMS, markdown output),
+        pass it through DOMPurify.sanitize first.
+    patterns:
+      - pattern: '{__html: $H}'
+      - pattern-not: '{__html: "..."}'
+      - pattern-not: '{__html: $P.sanitize(...)}'
+      - pattern-not: '{__html: sanitize(...)}'
+      - pattern-not: '{__html: sanitizeHtml(...)}'
+      - focus-metavariable: $H

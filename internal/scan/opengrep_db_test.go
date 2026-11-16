@@ -1,0 +1,258 @@
+package scan
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/berite-dev/berite/internal/docker"
+)
+
+// TestOpengrepRules (D46, D49): every rule in rules/ passes its own ruleid:/ok: tests (`opengrep scan --test --strict`)
+// in the Opengrep image (BERITE_OPENGREP_IMAGE or the default), sandboxed like a scan; 20 to 30 rules per language
+// pack (js, ruby), one test file each. Needs the Docker socket.
+func TestOpengrepRules(t *testing.T) {
+	rules, _ := filepath.Abs("../../rules")
+	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*"} // test file glob after the rule name (.rb, .erb)
+	var yamls []string
+	for p := range packs {
+		y, _ := filepath.Glob(filepath.Join(rules, p, "*.yaml"))
+		if len(y) < 20 || len(y) > 30 {
+			t.Errorf("%s: %d rules", p, len(y))
+		}
+		yamls = append(yamls, y...)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	s := &Service{Docker: docker.New("/var/run/docker.sock"), Images: map[string]string{"opengrep": os.Getenv("BERITE_OPENGREP_IMAGE")}}
+	sc := opengrep
+	sc.cmd = []string{"scan", "--test", "--strict", "--disable-version-check", "/rules"}
+	var out []byte
+	err := s.sandboxed(ctx, &sc, docker.Spec{User: fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), Mounts: []docker.Mount{
+		{Type: "bind", Source: rules, Target: "/rules", ReadOnly: true}, docker.Tmp}}, func(r io.Reader) (err error) {
+		out, err = io.ReadAll(io.LimitReader(r, 1<<20))
+		return err
+	})
+	m := regexp.MustCompile(`(\d+)/(\d+): ✓ All tests passed`).FindSubmatch(out)
+	if err != nil || m == nil || string(m[1]) != string(m[2]) || string(m[1]) != fmt.Sprint(len(yamls)) {
+		t.Fatalf("%d rule files, opengrep --test: %v\n%s", len(yamls), err, out)
+	}
+	for _, y := range yamls { // each rule: id berite.<pack>.<file name>, the fields the adapter reads, a test file, the licence header
+		b, _ := os.ReadFile(y)
+		name, pack := strings.TrimSuffix(filepath.Base(y), ".yaml"), filepath.Base(filepath.Dir(y))
+		tests, _ := filepath.Glob(strings.TrimSuffix(y, ".yaml") + packs[pack])
+		for _, want := range []string{"id: berite." + pack + "." + name + "\n", "message:", "severity:", "cwe:", "confidence:", "fix_hint:", "Licensed AGPL-3.0"} {
+			if !strings.Contains(string(b), want) || len(tests) != 1 {
+				t.Errorf("%s: %q missing or test files %v", name, want, tests)
+			}
+		}
+	}
+}
+
+// TestOpengrepRubyScanE2E (D49): a tree with only Ruby files runs Opengrep with the Ruby pack: the .rb file is parsed
+// (command injection found); the ERB template gets only the template rule and is one non-blind Ruby code gap for its
+// directory, never a silent skip. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the image.
+func TestOpengrepRubyScanE2E(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := e2eService(t, root)
+	s.Images["opengrep"] = os.Getenv("BERITE_OPENGREP_IMAGE")
+	s.OpengrepRules, _ = filepath.Abs("../../rules")
+	s.SASTMinSeverity = "low"
+	app := filepath.Join(root, "app")
+	os.MkdirAll(filepath.Join(app, "views"), 0o700)
+	os.WriteFile(filepath.Join(app, "tools.rb"), []byte("class Tools < ApplicationController\n  def ping\n    system(\"ping -c 1 #{params[:host]}\")\n  end\nend\n"), 0o600)
+	os.WriteFile(filepath.Join(app, "views", "show.html.erb"), []byte("<% x = params[:x] %>\n<p><%== params[:q] %></p>\n"), 0o600)
+	sc := runScan(t, ctx, s, app, true)
+	var out struct {
+		Findings []struct {
+			Asset, Scanner, File string
+			RuleID               string `json:"rule_id"`
+		}
+	}
+	json.Unmarshal(call(t, s.Findings, "/v1/findings?limit=1000&kind=sast&status=all").Body.Bytes(), &out)
+	got := []string{}
+	for _, f := range out.Findings {
+		if f.Asset == app && f.Scanner == "opengrep" {
+			got = append(got, f.RuleID+" "+f.File)
+		}
+	}
+	slices.Sort(got)
+	var gaps []coverageGap
+	json.Unmarshal(sc.CoverageGaps, &gaps)
+	var code []string
+	for _, g := range gaps {
+		if g.Check == "code" {
+			code = append(code, fmt.Sprintf("%s %s %d %v %v", g.File, g.Ecosystem, g.Count, g.Reason == erbGapReason, strings.HasSuffix(g.Reason, "stay open")))
+		}
+	}
+	if sc.Status != "done" || fmt.Sprint(got) != "[berite.ruby.command-injection tools.rb berite.ruby.erb-unescaped-output views/show.html.erb berite.ruby.shell-command-built tools.rb]" ||
+		fmt.Sprint(code) != "[views Ruby 1 true false]" {
+		t.Fatalf("scan %+v: findings %v, code gaps %v (%s)", sc, got, code, sc.CoverageGaps)
+	}
+	blindGaps := func(sc scanRow) []string {
+		var gaps []coverageGap
+		json.Unmarshal(sc.CoverageGaps, &gaps)
+		var b []string
+		for _, g := range gaps {
+			if g.Check == "code" && strings.HasSuffix(g.Reason, "stay open") {
+				b = append(b, g.File)
+			}
+		}
+		return b
+	}
+	// D49-01: a Latin-1 byte in each file silences the regex-backed rules there (the ERB rule, shell-command-built):
+	// a blind gap per file, so all 3 findings stay open
+	for _, f := range []string{"tools.rb", "views/show.html.erb"} {
+		b, _ := os.ReadFile(filepath.Join(app, f))
+		os.WriteFile(filepath.Join(app, f), append(b, "# caf\xe9\n"...), 0o600) // a Ruby comment, plain text in ERB
+	}
+	sc2 := runScan(t, ctx, s, app, true)
+	if sc2.Status != "done" || *sc2.FixedFindings != 0 || fmt.Sprint(blindGaps(sc2)) != "[tools.rb views/show.html.erb]" {
+		t.Errorf("latin-1: %+v gaps %s", sc2, sc2.CoverageGaps)
+	}
+	// BUG-53: a heavy taint file (QA's gen.py taint 1500). Whether 700 MiB per file or the 1 GiB sandbox trips first
+	// depends on the host, so each path is forced on its own. Opengrep's per-file limit (100 MiB here, measured to trip
+	// in ~12 s): a blind gap for that file only. opengrep-core killed (sandbox capped at 256 MiB, per-file limit off,
+	// measured killed in ~11 s): one blind "." gap. Either way the scan ends done with nothing fixed.
+	lines := []string{"class HeavyController < ApplicationController", "  def run", "    v0 = params[:a]"}
+	for i := 1; i < 1500; i++ {
+		lines = append(lines, fmt.Sprintf("    v%d = (v%d + params[:a%d]).to_s if v%d.size > %d", i, i-1, i%7, (i*7)%i, i%13),
+			fmt.Sprintf("    system(\"echo #{v%d} #{v%d}\")", i, (i*3)%i))
+	}
+	os.WriteFile(filepath.Join(app, "taint.rb"), []byte(strings.Join(append(lines, "  end", "end"), "\n")+"\n"), 0o600)
+	defer func(c []string) { opengrep.cmd, opengrep.memory = c, 0 }(opengrep.cmd)
+	opengrep.cmd = slices.Clone(opengrep.cmd)
+	maxMem := slices.Index(opengrep.cmd, "--max-memory") + 1
+	opengrep.cmd[maxMem] = "100"
+	sc3 := runScan(t, ctx, s, app, true)
+	if b := blindGaps(sc3); sc3.Status != "done" || *sc3.FixedFindings != 0 || !slices.Contains(b, "taint.rb") || slices.Contains(b, ".") ||
+		!strings.Contains(string(sc3.CoverageGaps), "Out of memory") {
+		t.Errorf("heavy file, per-file limit: %+v gaps %s", sc3, sc3.CoverageGaps)
+	}
+	opengrep.cmd[maxMem], opengrep.memory = "0", 256<<20
+	sc4 := runScan(t, ctx, s, app, true)
+	if sc4.Status != "done" || *sc4.FixedFindings != 0 || !slices.Contains(blindGaps(sc4), ".") || !strings.Contains(string(sc4.CoverageGaps), "killed at its memory limit") {
+		t.Errorf("heavy file, engine killed: %+v gaps %s", sc4, sc4.CoverageGaps)
+	}
+}
+
+// TestOpengrepScanE2E (D46): the real pipeline on testdata/opengrep with the repo's rules (BERITE_OPENGREP_RULES
+// style mount): 9 opengrep sast findings, the hard-coded session secret redacted, the partly parsed file a non-blind
+// code gap and a file over 1 MB a blind one (its findings stay open); a rescan is 0 new / 0 fixed; every finding moved
+// 10 lines down keeps its id (fingerprint stability); a removed line fixes exactly its finding; at high the medium
+// ones are only counted (D42). Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the image.
+func TestOpengrepScanE2E(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := e2eService(t, root)
+	s.Images["opengrep"] = os.Getenv("BERITE_OPENGREP_IMAGE")
+	s.OpengrepRules, _ = filepath.Abs("../../rules")
+	app := filepath.Join(root, "app")
+	if err := os.CopyFS(app, os.DirFS("testdata/opengrep")); err != nil {
+		t.Fatal(err)
+	}
+	type item struct {
+		ID                int64
+		Asset, Scanner    string
+		File, Status      string
+		RuleID            string `json:"rule_id"`
+		Line              *int
+		Snippet, Severity *string
+	}
+	og := func() map[string]item {
+		var out struct{ Findings []item }
+		json.Unmarshal(call(t, s.Findings, "/v1/findings?limit=1000&kind=sast&status=all").Body.Bytes(), &out)
+		m := map[string]item{}
+		for _, f := range out.Findings {
+			if f.Asset == app && f.Scanner == "opengrep" {
+				m[strings.TrimPrefix(f.RuleID, "berite.js.")+" "+f.File] = f
+			}
+		}
+		return m
+	}
+	gaps := func(sc scanRow) map[string]bool { // code gap file → blind (reason says so)
+		var gs []coverageGap
+		json.Unmarshal(sc.CoverageGaps, &gs)
+		m := map[string]bool{}
+		for _, g := range gs {
+			if g.Check == "code" {
+				m[g.File] = strings.HasSuffix(g.Reason, "stay open")
+			}
+		}
+		return m
+	}
+	s.SASTMinSeverity = "low"
+	sc := runScan(t, ctx, s, app, true)
+	first := og()
+	if sc.Status != "done" || len(first) != 9 || !strings.Contains(string(sc.ByKind), `"sast":9`) || first["sql-injection app.js"].ID == 0 ||
+		*first["hardcoded-session-secret app.js"].Snippet != `app.use(session({ secret: '[redacted]' + '[redacted]', resave: [redacted]` ||
+		fmt.Sprint(gaps(sc)) != "map[broken.js:true]" {
+		t.Fatalf("scan: %+v %s gaps %v, findings %v", sc, sc.ByKind, gaps(sc), first)
+	}
+	if sc2 := runScan(t, ctx, s, app, true); *sc2.NewFindings != 0 || *sc2.FixedFindings != 0 {
+		t.Errorf("rescan: %+v", sc2)
+	}
+	for _, f := range []string{"app.js", "lib/token.ts"} {
+		b, _ := os.ReadFile(filepath.Join(app, f))
+		os.WriteFile(filepath.Join(app, f), append([]byte(strings.Repeat("//\n", 10)), b...), 0o600)
+	}
+	// and a 1.1 MB file: skipped by Opengrep, so a blind gap
+	os.WriteFile(filepath.Join(app, "bundle.js"), []byte("var x = '"+strings.Repeat("a", 1_100_000)+"'\n"), 0o600)
+	sc3 := runScan(t, ctx, s, app, true)
+	moved := og()
+	for k, f := range first {
+		if moved[k].ID != f.ID || (k != "sql-injection broken.js" && k != "eval-dynamic broken.js" && *moved[k].Line != *f.Line+10) {
+			t.Errorf("%s: %d line %d → %d line %v", k, f.ID, *f.Line, moved[k].ID, moved[k].Line)
+		}
+	}
+	if *sc3.NewFindings != 0 || *sc3.FixedFindings != 0 || fmt.Sprint(gaps(sc3)) != "map[broken.js:true bundle.js:true]" {
+		t.Errorf("moved: %+v gaps %v", sc3, gaps(sc3))
+	}
+	// the redirect removed: exactly that finding is fixed
+	b, _ := os.ReadFile(filepath.Join(app, "app.js"))
+	os.WriteFile(filepath.Join(app, "app.js"), []byte(strings.Replace(string(b), "res.redirect(req.query.to)", "res.redirect('/')", 1)), 0o600)
+	if sc4 := runScan(t, ctx, s, app, true); *sc4.FixedFindings != 1 || og()["open-redirect app.js"].Status != "fixed" || og()["sql-injection app.js"].Status != "open" {
+		t.Errorf("redirect removed: %+v", sc4)
+	}
+	// D42 at high: the 5 medium opengrep reports left (and no gitleaks hit on the split fixture secret) (session secret, weak hash, random, decode, eval) are only counted
+	s.SASTMinSeverity = "high"
+	sc5 := runScan(t, ctx, s, app, true)
+	var nr sastNotReported
+	json.Unmarshal(sc5.NotReported, &nr)
+	open := 0
+	for _, f := range og() {
+		if f.Status == "open" {
+			open++
+		}
+	}
+	// 4 = the 3 high ones + broken.js's medium eval, kept open (and counted) as broken.js is blind (D46-02)
+	if nr.ByTool["opengrep"] != 5 || *sc5.FixedFindings != 0 || open != 8 || *sc5.Findings != 4 {
+		t.Errorf("high: %+v %+v, %d open", sc5, nr, open)
+	}
+	// D46-02: the eval line removed from the partly parsed file: blind, so its finding stays open. D46-01: lib/token.ts
+	// turned into one minified line without its 2 findings: skipped as minified, a blind gap, both stay open.
+	s.SASTMinSeverity = "low"
+	b, _ = os.ReadFile(filepath.Join(app, "broken.js"))
+	os.WriteFile(filepath.Join(app, "broken.js"), []byte(strings.Replace(string(b), "eval(a)\n", "", 1)), 0o600)
+	os.WriteFile(filepath.Join(app, "lib/token.ts"), []byte(strings.Repeat("var a=1,b=2;function f(c){return c+a+b};", 500)+"\n"), 0o600)
+	sc6 := runScan(t, ctx, s, app, true)
+	if *sc6.FixedFindings != 0 || fmt.Sprint(gaps(sc6)) != "map[broken.js:true bundle.js:true lib/token.ts:true]" ||
+		og()["eval-dynamic broken.js"].Status != "open" || og()["insecure-random lib/token.ts"].Status != "open" ||
+		og()["jwt-decode-unverified lib/token.ts"].Status != "open" {
+		t.Errorf("minified/partial: %+v gaps %v %v", sc6, gaps(sc6), og())
+	}
+	// D46-03: Opengrep still running at its deadline: one blind "." gap, the scan ends done, nothing fixed
+	defer func(d time.Duration) { opengrepTimeout = d }(opengrepTimeout)
+	opengrepTimeout = 2 * time.Second
+	sc7 := runScan(t, ctx, s, app, true)
+	if sc7.Status != "done" || *sc7.FixedFindings != 0 || fmt.Sprint(gaps(sc7)) != "map[.:true]" {
+		t.Errorf("deadline: %+v gaps %v", sc7, gaps(sc7))
+	}
+}

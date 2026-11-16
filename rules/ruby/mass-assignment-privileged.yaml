@@ -1,0 +1,27 @@
+# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.mass-assignment-privileged
+    message: >-
+      A privilege attribute (admin, role, permissions, owner/account id) is in the list of parameters a request may
+      set. A user can give themselves more rights or move a record to another account.
+    severity: HIGH
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-915"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Remove it from permit(...). Set it in code after an authorization check (only an admin may change roles),
+        or in a separate admin-only action with its own permit list.
+    paths:
+      exclude: ["*_spec.rb", "*_test.rb", "spec/", "test/"]
+    patterns:
+      - pattern-either:
+          - pattern: $P.permit(..., $A, ...)
+          - pattern: '$P.permit(..., $A => $V, ...)'
+          - pattern: '$P.permit(..., $A: $V, ...)'
+          - pattern: $P.expect(..., $A, ...)
+      - metavariable-regex:
+          metavariable: $A
+          regex: ^:?"?(admin|is_admin|superuser|super_admin|staff|role|roles|role_id|role_ids|permissions|permission_ids|account_id|owner_id|organization_id|tenant_id|project_id|approved|verified|confirmed|balance|credits)"?:?$
