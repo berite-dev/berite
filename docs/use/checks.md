@@ -12,7 +12,7 @@ Berite doesn't write its own scanners. It runs well-known open-source ones, each
 | `dependency` | Dependencies | Syft 1.55.0, then Grype 0.121.0 and OSV-Scanner 2.7.0 | Known vulnerabilities in the packages you use. Syft lists the packages, the other two match them against vulnerability data. |
 | `license` | Licenses | Grant 0.6.8 | Packages under a license you don't allow |
 | `iac` | IaC | Trivy 0.76.1 | Risky settings in Terraform, Kubernetes, Dockerfiles and similar files |
-| `sast` | Code | Bandit 1.9.4 (Python), gosec 2.30.0 (Go), Opengrep 1.33.1 (JavaScript, TypeScript, Ruby) | Risky code: injection, weak crypto, unsafe deserialization |
+| `sast` | Code | Bandit 1.9.4 (Python), gosec 2.30.0 (Go), Opengrep 1.33.1 (JavaScript, TypeScript, Ruby, Rust) | Risky code: injection, weak crypto, unsafe deserialization |
 | `dast` | DAST | ZAP 2.17.0, Nuclei 3.11.1 | Problems a running web app shows from the outside. Off by default, see [Web apps](web-apps.md). |
 | `cloud` | Cloud | Prowler 5.47.0 | Risky settings in a cloud account, see [Cloud accounts](cloud-accounts.md) |
 
@@ -33,4 +33,4 @@ Grant needs license data in your lockfile. npm's `package-lock.json` (version 2 
 
 ## Code rules
 
-Opengrep runs only Berite's own rules, written from scratch for JavaScript, TypeScript, Ruby and ERB templates. Bandit and gosec run their default rules. Code findings below medium severity are counted but not stored; your administrator can lower the threshold with `BERITE_SAST_MIN_SEVERITY`.
+Opengrep runs only Berite's own rules, written from scratch for JavaScript, TypeScript, Ruby, ERB templates and Rust. Bandit and gosec run their default rules. Code findings below medium severity are counted but not stored; your administrator can lower the threshold with `BERITE_SAST_MIN_SEVERITY`.

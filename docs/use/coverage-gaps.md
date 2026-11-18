@@ -38,6 +38,8 @@ Here `flask` had no exact version, so nobody could say which flask is installed 
 | `ignore_file` | `.beriteignore` lines that were not applied: a pattern that matches half or more of the scanned files (`*`, `*.*`, `/`), a line Berite can't read, or the whole file when it is over 64 KiB, binary or a symlink | Name the folders or files to ignore, see [Triage](triage.md#lines-that-are-not-applied) |
 | `cloud` | A cloud service the scanner couldn't read, with the error, such as `AccessDeniedException` | Grant the read-only policies in [Cloud accounts](cloud-accounts.md) |
 
+For Rust, an `.rs` file that Opengrep can parse only in part gets a `code` gap, and its earlier findings stay open. Berite leaves Cargo's build output and vendored crates out of the code check: `target/` and `vendor/` next to a `Cargo.toml`, and `.cargo/`. One Rust `code` gap names these folders, and findings already in them stay open.
+
 `unchecked_dependencies` on the scan counts only the `vulnerabilities` gaps.
 
 Findings in a file or service with a gap stay as they were. Berite won't mark them fixed just because nothing was checked.
