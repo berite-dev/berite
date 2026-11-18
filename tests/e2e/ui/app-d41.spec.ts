@@ -22,7 +22,7 @@ type Finding = { id: number; asset: string; kind: string; status: string; severi
   description: string | null; references: string[]; sources: { scanner: string }[] };
 type Gap = { file: string; ecosystem: string; count: number; examples: string[]; reason: string; check?: string };
 type Scan = { id: number; path: string | null; status: string; type: string; scanner: string; coverage_gaps: Gap[] | null;
-  sast_not_reported: { count: number; by_tool: Record<string, number>; min_severity: string } | null };
+  sast_not_reported: { count: number; by_tool: Record<string, number | null>; min_severity: string } | null };
 
 test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN || !ROOT, 'BERITE_API_TOKEN / BERITE_SCAN_ROOT not set');

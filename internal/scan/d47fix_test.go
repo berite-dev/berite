@@ -106,8 +106,8 @@ func TestParseProwlerCaps(t *testing.T) {
 		e      *endless
 		limit  int
 	}{
-		"string": {`[{"status_detail":"`, &endless{pat: "a"}, maxProwlerField},
-		"result": {`[{"x":[`, &endless{pat: "1,"}, maxProwlerResult},
+		"string": {`[{"status_detail":"`, &endless{pat: "a"}, maxJSONString},
+		"result": {`[{"x":[`, &endless{pat: "1,"}, maxJSONValue},
 	} {
 		_, err := parseProwler(io.MultiReader(strings.NewReader(c.prefix), c.e), func(cloudReport) error { return nil }, func(_, _, _ string) {})
 		var ce *classErr

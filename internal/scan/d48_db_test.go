@@ -251,6 +251,23 @@ func TestReachabilityE2E(t *testing.T) {
 		!bytes.Contains(b, []byte("golang.org/x/text")) {
 		t.Errorf("dir scan spdx: %.300s", b)
 	}
+	// D66: govulncheck's JSON over its cap (lowered to 100 bytes): vend/go.mod is a reachability gap naming the cap, its
+	// findings' reachability unknown (a cut stream is never read as complete), the scan done
+	defer func(n int64) { maxGovulncheckBytes = n }(maxGovulncheckBytes)
+	maxGovulncheckBytes = 100
+	sc2 := runScan(t, ctx, s, app, true)
+	gaps = nil
+	json.Unmarshal(sc2.CoverageGaps, &gaps)
+	capGap := ""
+	for _, g := range gaps {
+		if g.Check == "reachability" && g.File == "vend/go.mod" {
+			capGap = g.Reason
+		}
+	}
+	if sc2.Status != "done" || capGap != "govulncheck's report was over 0 MB, so whether this module's vulnerable code is called is unknown" ||
+		get("")["CVE-2021-38561"].Reachable != nil {
+		t.Errorf("over the cap: %s, vend gap %q, CVE-2021-38561 reachable %s", sc2.Status, capGap, str(get("")["CVE-2021-38561"].Reachable))
+	}
 }
 
 // TestRescanDB (D48): Rescan enqueues one copy of the last scan per due asset (dir, repo+ref, image, allowed DAST

@@ -82,7 +82,7 @@ const GAP_GROUPS = [
   { check: 'ignore_file', id: 'gaps-ignore-h', title: '.beriteignore not fully applied', one: 'problem', many: 'problems' },
 ]
 const gapGroups = computed(() => GAP_GROUPS.map((grp) => {
-  const gaps = (scan.value?.coverage_gaps ?? []).filter((g) => (g.check ?? 'vulnerabilities') === grp.check).sort((a, b) => b.count - a.count)
+  const gaps = (scan.value?.coverage_gaps ?? []).filter((g) => (g.check ?? 'vulnerabilities') === grp.check).sort((a, b) => (b.file === '.') - (a.file === '.') || b.count - a.count) // D66: a whole-scan gap (a tool that didn't run) first
   const total = grp.check === 'cloud' ? new Set(gaps.map((g) => g.service)).size : grp.head ? gaps.length : gaps.reduce((n, g) => n + g.count, 0)
   return { ...grp, gaps, total }
 }).filter((grp) => grp.gaps.length))
@@ -112,9 +112,15 @@ const commitText = (s) => {
 const SAST_SEVS = ['info', 'low', 'medium', 'high']
 function notReported(n) {
   const below = SAST_SEVS.slice(1, Math.max(1, SAST_SEVS.indexOf(n.min_severity))).join(' or ') // info is left out of the words
-  const tools = Object.entries(n.by_tool ?? {}).filter(([, c]) => c).map(([t, c]) => `${t} ${c.toLocaleString('en')}`).join(', ')
-  return `${plural(n.count, `${below} code finding`.trim())} not reported${tools ? ` (${tools})` : ''}${below ? ' · set BERITE_SAST_MIN_SEVERITY=low to include them' : ''}.`
+  const name = (t) => ({ bandit: 'Bandit', opengrep: 'Opengrep' })[t] ?? t // as the coverage gaps write them
+  const tools = Object.entries(n.by_tool ?? {}).filter(([, c]) => c).map(([t, c]) => `${name(t)} ${c.toLocaleString('en')}`).join(', ')
+  const missing = Object.entries(n.by_tool ?? {}).filter(([, c]) => c === null).map(([t]) => name(t)).join(', ') // D66: over a cap, so not counted
+  return [
+    n.count ? `${plural(n.count, `${below} code finding`.trim())} not reported${tools ? ` (${tools})` : ''}${below ? ' · set BERITE_SAST_MIN_SEVERITY=low to include them' : ''}.` : '',
+    missing ? `Not counted: ${missing}, whose results are missing from this scan (see coverage gaps).` : '',
+  ].filter(Boolean).join(' ')
 }
+const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? {}).includes(null))
 </script>
 
 <template>
@@ -173,7 +179,8 @@ function notReported(n) {
         </template>
         <ul v-else>
           <li v-for="g in grp.gaps" :key="g.file + g.reason">
-            <span><span class="mono">{{ g.file }}</span> <span class="muted">· {{ plural(g.count, `${g.ecosystem ?? ''} ${grp.one}`.trim(), `${g.ecosystem ?? ''} ${grp.many}`.trim()) }}</span></span>
+            <span v-if="g.file === '.'">Whole scan <span class="muted">· {{ g.ecosystem }}</span></span>
+            <span v-else><span class="mono">{{ g.file }}</span> <span class="muted">· {{ plural(g.count, `${g.ecosystem ?? ''} ${grp.one}`.trim(), `${g.ecosystem ?? ''} ${grp.many}`.trim()) }}</span></span>
             <span>{{ g.reason[0].toUpperCase() + g.reason.slice(1) }}.</span>
             <span class="muted">{{ g.examples.join(', ') }}{{ more(g, grp) }}</span>
           </li>
@@ -183,7 +190,7 @@ function notReported(n) {
       <!-- D60: null = no .beriteignore; a PR scan whose default branch has none gets {patterns: 0} -->
       <p v-if="scan?.ignore_file && (scan.ignore_file.patterns || scan.ignore_file.gaps)" class="panel unreported">{{ plural(scan.ignore_file.ignored, 'finding') }} ignored by .beriteignore ({{ plural(scan.ignore_file.patterns, 'pattern') }}).</p>
       <!-- D42: Bandit/gosec results under BERITE_SAST_MIN_SEVERITY are not stored; say how many, never hide it -->
-      <p v-if="scan?.sast_not_reported?.count" class="panel unreported">{{ notReported(scan.sast_not_reported) }}</p>
+      <p v-if="hasNotReported(scan?.sast_not_reported)" class="panel unreported">{{ notReported(scan.sast_not_reported) }}</p>
 
       <div class="pair">
         <section class="panel pad" aria-labelledby="exports-h">

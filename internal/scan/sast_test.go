@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -24,8 +26,13 @@ func TestParseBandit(t *testing.T) {
 	defer f.Close()
 	var reps []sastReport
 	var gaps []coverageGap
-	if err := parseBandit(f, func(r sastReport) { reps = append(reps, r) }, func(g coverageGap) { gaps = append(gaps, g) }); err != nil {
+	totals := map[string]int{}
+	if err := parseBandit(f, func(r sastReport) { reps = append(reps, r) }, func(g coverageGap) { gaps = append(gaps, g) },
+		func(sev string, n int) { totals[sev] += n }); err != nil {
 		t.Fatal(err)
+	}
+	if fmt.Sprint(totals) != "map[high:3 info:0 low:3 medium:0]" { // metrics._totals only, not the per-file metrics
+		t.Errorf("totals %v", totals)
 	}
 	var ids []string
 	for _, r := range reps {
@@ -95,6 +102,36 @@ func TestParseGosec(t *testing.T) {
 	if !slices.Equal(dirs, []string{"a", "b/sub", "c"}) || gaps[0].blind || gaps[1].blind || !gaps[2].blind || gaps[2].Reason != gosecLoadGap ||
 		!strings.Contains(gaps[2].Examples[0], "go.mod requires go >= 1.99") || gaps[1].Count != 4 {
 		t.Errorf("gaps %+v", gaps)
+	}
+
+	// D66-08: an error under "" alone (no package path) is a blind gap on the whole tree
+	gaps = nil
+	err := parseGosec(strings.NewReader(`{"Golang errors": {"": [{"line": 0, "column": 0, "error": "/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed"}]}, "Issues": []}`),
+		func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) })
+	if err != nil || len(gaps) != 1 || gaps[0].File != "." || !gaps[0].blind || gaps[0].Reason != gosecTreeGap || gaps[0].Examples[0] != "/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed" {
+		t.Errorf("%v: gaps %+v", err, gaps)
+	}
+
+	// D66-10: a blind "" error still blinds the tree when other keys came (a sub-package's offline type error, a root
+	// package's types gap folds in); "" holding only "# command-line-arguments" repeats is dropped
+	for _, c := range []struct{ name, golangErrors, want string }{
+		{"killed+sub", `"": [{"line": 0, "error": "/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed"}, {"line": 0, "error": "# command-line-arguments\nsub/x.go:3:9: undefined: Nope"}], "/src/sub/x.go": [{"line": 3, "error": "undefined: Nope"}]`,
+			`.:true:1:[/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed] sub:false:1:[undefined: Nope]`},
+		{"repeat-first+root", `"": [{"line": 0, "error": "# command-line-arguments\nx"}, {"line": 0, "error": "/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed"}], "/src/main.go": [{"line": 7, "error": "could not import github.com/pkg/errors (invalid package name: \"\")"}]`,
+			`.:true:2:[/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed could not import github.com/pkg/errors (invalid package name: "")]`},
+		{"repeats only", `"": [{"line": 0, "error": "# command-line-arguments\nsub/x.go:3:9: undefined: Nope"}], "/src/sub/x.go": [{"line": 3, "error": "undefined: Nope"}]`,
+			`sub:false:1:[undefined: Nope]`},
+	} {
+		var got []string
+		err := parseGosec(strings.NewReader(`{"Golang errors": {`+c.golangErrors+`}, "Issues": []}`), func(sastReport) {}, func(g coverageGap) {
+			if g.blind && g.Reason != gosecTreeGap {
+				t.Errorf("%s: reason %q", c.name, g.Reason)
+			}
+			got = append(got, fmt.Sprintf("%s:%v:%d:%v", g.File, g.blind, g.Count, g.Examples))
+		})
+		if err != nil || strings.Join(got, " ") != c.want {
+			t.Errorf("%s: %v\n got %s\nwant %s", c.name, err, strings.Join(got, " "), c.want)
+		}
 	}
 }
 
@@ -552,4 +589,170 @@ func TestSASTBelow(t *testing.T) {
 	if (&Service{}).sastMin() != "low" || !slices.Equal(SASTSeverities, []string{"low", "medium", "high"}) {
 		t.Error("a Service built in code reports everything; the env var takes low|medium|high")
 	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+// TestCapRead (D66): output up to the cap is parsed as is; one byte over is an *overCap naming the cap, whatever the
+// parser said, and reading stops there (an endless stream ends). A govulncheck stream cut right after a whole object
+// parses without error, so only the cap tells it is incomplete.
+func TestCapRead(t *testing.T) {
+	var oc *overCap
+	n := int64(0)
+	err := capRead(zeros{}, maxSASTOutput, 3, func(r io.Reader) (err error) { n, err = io.Copy(io.Discard, r); return err })
+	if !errors.As(err, &oc) || err.Error() != "report was over 32 MB" || n != maxSASTOutput+1 {
+		t.Errorf("endless: %v after %d bytes", err, n)
+	}
+	first := `{"osv":{"id":"GO-2021-0001","aliases":["CVE-2021-1"]}}` + "\n"
+	stream := first + `{"finding":{"osv":"GO-2021-0001","trace":[{"module":"m","function":"F"}]}}` + "\n"
+	var res map[string]bool
+	parse := func(r io.Reader) (err error) { res, err = parseGovulncheck(r); return err }
+	if err := capRead(strings.NewReader(stream), int64(len(stream)), 0, parse); err != nil || !res["m\x00CVE-2021-1"] {
+		t.Errorf("at the cap: %v %v", err, res)
+	}
+	if res, err := parseGovulncheck(strings.NewReader(first)); err != nil || len(res) != 0 {
+		t.Fatalf("a cut stream should parse silently: %v %v", err, res)
+	}
+	if err := capRead(strings.NewReader(stream), int64(len(first)), 0, parse); !errors.As(err, &oc) {
+		t.Errorf("cut after the first object: %v", err)
+	}
+}
+
+// TestCapReadValues (D66-02): one endless string or one endless value in a Bandit, gosec, Opengrep or govulncheck
+// report is an *overCap after about the cap plus one read buffer, so the decoder never holds it and the scanner gets
+// a blind gap instead of the worker an OOM. Opengrep's paths.scanned (one long list of short strings) is not cut.
+func TestCapReadValues(t *testing.T) {
+	parse := map[string]func(io.Reader) error{
+		"bandit": func(r io.Reader) error {
+			return parseBandit(r, func(sastReport) {}, func(coverageGap) {}, func(string, int) {})
+		},
+		"gosec":    func(r io.Reader) error { return parseGosec(r, func(sastReport) {}, func(coverageGap) {}) },
+		"opengrep": func(r io.Reader) error { return parseOpengrep(r, func(sastReport) {}, func(coverageGap) {}) },
+		"govulncheck": func(r io.Reader) error {
+			_, err := parseGovulncheck(r)
+			return err
+		},
+	}
+	str, val := "report had a string over 1 MB", "report had a value over 4 MB"
+	for _, c := range []struct{ tool, prefix, pat, what string }{
+		{"bandit", `{"results": [{"code": "1 `, "a", str},
+		{"bandit", `{"results": [{"line_range": [`, "1,", val},
+		{"gosec", `{"Issues": [{"code": "`, "a", str},
+		{"gosec", `{"Issues": [{"cwe": {"id": [`, `"1",`, val},
+		{"opengrep", `{"results": [{"extra": {"lines": "`, "a", str},
+		{"opengrep", `{"results": [{"extra": {"dataflow_trace": [`, `"x",`, val},
+		{"govulncheck", `{"finding": {"osv": "GO-1", "trace": [{"function": "`, "a", str},
+		{"govulncheck", `{"finding": {"trace": [`, `{"module": "m"},`, val},
+	} {
+		base := map[bool]int{true: 0, false: 3}[c.tool == "govulncheck"]
+		e := &endless{pat: c.pat}
+		err := capRead(io.MultiReader(strings.NewReader(c.prefix), e), maxSASTOutput, base, parse[c.tool])
+		var oc *overCap
+		if !errors.As(err, &oc) || oc.what != c.what || e.n > maxJSONValue+1<<20 {
+			t.Errorf("%s %q: %v after %d bytes", c.tool, c.prefix, err, e.n)
+		}
+	}
+	var b strings.Builder
+	b.WriteString(`{"results": [], "errors": [], "paths": {"scanned": [`)
+	for i := range 300_000 { // ~ 6.5 MB, one value at depth 2
+		fmt.Fprintf(&b, `"/src/dir/file%06d.js",`, i)
+	}
+	b.WriteString(`"/src/last.js"]}}`)
+	if err := capRead(strings.NewReader(b.String()), maxSASTOutput, 3, parse["opengrep"]); err != nil {
+		t.Errorf("long paths.scanned: %v", err)
+	}
+}
+
+// TestSASTRetained (D66-02): a Bandit report at maxSASTOutput with 20,000 reports leaves at most about the report's
+// size on the heap once runSAST's add has kept them, so it fits the worker's GOMEMLIMIT (48 MiB) next to its other
+// memory. Worst case: a report keeps its path whole, but its flagged code (snippet) only up to 500 characters and its
+// title up to 120, so the path takes the rest of each report's share.
+func TestSASTRetained(t *testing.T) {
+	code, title := strings.Repeat("c", 500), strings.Repeat("t", 120)
+	path := int(maxSASTOutput)/(maxSASTReports+1) - 1080 // the rest: keys, short values, code and title
+	var b strings.Builder
+	b.Grow(int(maxSASTOutput))
+	b.WriteString(`{"results": [`)
+	for i := range maxSASTReports {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		dir := fmt.Sprintf("/src/%07d/", i)
+		fmt.Fprintf(&b, `{"code": "%d eval(x) # %s\n", "filename": "%s%s.py", "issue_confidence": "HIGH", "issue_cwe": {"id": 78, "link": "https://cwe.mitre.org/data/definitions/78.html"}, `+
+			`"issue_severity": "MEDIUM", "issue_text": "Use of possibly insecure function %s", "line_number": %d, "line_range": [%d], `+
+			`"more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_calls.html#b307-eval", "test_id": "B307"}`,
+			i+1, code, dir, strings.Repeat("p", max(0, path-len(dir))), title, i+1, i+1)
+	}
+	b.WriteString(`], "errors": []}`)
+	if int64(b.Len()) > maxSASTOutput {
+		t.Fatalf("report %d bytes, over the cap", b.Len())
+	}
+	var reps []sastReport
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	err := capRead(strings.NewReader(b.String()), maxSASTOutput, 3, func(r io.Reader) error {
+		return parseBandit(r, func(r sastReport) { // as runSAST's add
+			r.norm = sastBase("/a", "bandit", &r)
+			reps = append(reps, r)
+		}, func(coverageGap) {}, func(string, int) {})
+	})
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	kept := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	t.Logf("report %.1f MiB, %d reports kept, heap %+.1f MiB", float64(b.Len())/(1<<20), len(reps), float64(kept)/(1<<20))
+	if err != nil || len(reps) != maxSASTReports || kept > 24<<20 { // half the worker's GOMEMLIMIT; 64 MiB of output kept 51.9 MiB
+		t.Errorf("%v: %d reports, %d bytes kept", err, len(reps), kept)
+	}
+	runtime.KeepAlive(reps)
+}
+
+// TestGosecErrorsRetained (D66-07): a gosec report just under maxSASTOutput that is nearly all "Golang errors" (3,000
+// files × a 10 KB type error each; the old whole-map decode rose ~96 MiB) stays a few MiB over the report itself
+// while it streams in: live heap sampled after a GC every 1 MiB read.
+func TestGosecErrorsRetained(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"Golang errors": {`)
+	n := 0
+	for ; int64(b.Len()) < maxSASTOutput-(11<<10)-100; n++ {
+		if n > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `"/src/e%d.go": [{"line": 3, "column": 9, "error": "undefined: U%d%s"}]`, n, n, strings.Repeat("u", 10<<10))
+	}
+	b.WriteString(`}, "Issues": [], "Stats": {}}`)
+	rep := b.String()
+	b = strings.Builder{}
+	var m runtime.MemStats
+	live := func() int64 { runtime.GC(); runtime.ReadMemStats(&m); return int64(m.HeapAlloc) }
+	before := live()
+	peak, samples := before, 0
+	var gaps []coverageGap
+	err := capRead(&sampled{r: strings.NewReader(rep), fn: func() { peak, samples = max(peak, live()), samples+1 }}, maxSASTOutput, 3, func(r io.Reader) error {
+		return parseGosec(r, func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) })
+	})
+	rise := peak - before
+	t.Logf("report %.1f MiB, %d errors, live heap peak %+.1f MiB over %d samples", float64(len(rep))/(1<<20), n, float64(rise)/(1<<20), samples)
+	if err != nil || len(gaps) != 1 || gaps[0].File != "." || gaps[0].Count != n || len(gaps[0].Examples) != maxGapExamples || samples < 30 || rise > 8<<20 {
+		t.Errorf("%v: %d gaps, rise %d bytes", err, len(gaps), rise)
+	}
+	runtime.KeepAlive(rep)
+}
+
+// sampled calls fn after every 1 MiB read from r.
+type sampled struct {
+	r     io.Reader
+	n, at int
+	fn    func()
+}
+
+func (s *sampled) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if s.n += n; s.n-s.at >= 1<<20 {
+		s.at = s.n
+		s.fn()
+	}
+	return n, err
 }

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-16
+revision_date: 2026-11-17
 ---
 
 # Scans
@@ -95,7 +95,7 @@ With the API, `GET /v1/scans/{id}`. The main numbers:
 | `reopened_findings` | Fixed before, back now |
 | `raw_findings`, `dup_ratio` | What the scanners reported before merging, and how many reports became one finding |
 | `coverage_gaps` | What the scan couldn't check: see [Coverage gaps](coverage-gaps.md) |
-| `sast_not_reported` | Code findings below the severity threshold, counted but not stored |
+| `sast_not_reported` | Code findings below the severity threshold, counted but not stored. A tool set to `null` in `by_tool` wasn't counted: its results are missing from the scan, and a coverage gap says why |
 | `ignore_file` | What the repository's `.beriteignore` did: `patterns` applied, findings it `ignored`, lines not applied (`gaps`). `null` without the file: see [Triage](triage.md#ignore-whole-folders-with-beriteignore) |
 
 Ignored findings are never counted. On our test project, the first scan merged 20 scanner reports into 10 findings (`dup_ratio` 2).

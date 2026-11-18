@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,10 +35,13 @@ func (f *fakeDocker) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Body != nil {
 		b, _ = io.ReadAll(r.Body)
 	}
-	if !strings.HasPrefix(r.URL.Path, "/v1.45/containers/") || !strings.HasSuffix(r.URL.Path, "/json") { // not the guard's own inspects
+	if !strings.HasPrefix(r.URL.Path, "/v1.45/containers/") || !strings.HasSuffix(r.URL.Path, "/json") || r.URL.Path == "/v1.45/containers/json" { // not the guard's own inspects
 		f.method, f.path, f.body = r.Method, r.URL.RequestURI(), string(b)
 	}
 	switch {
+	case r.URL.Path == "/v1.45/containers/json":
+		w.Write([]byte(`[{"Id":"` + ownID + `","Names":["/s"],"Command":"bandit -r /src","Labels":{"io.berite.guard":"1"},"Mounts":[{"Source":"/home"}]},{"Id":"../x"}]`))
+		return
 	case r.URL.Path == "/v1.45/networks/berite_dast":
 		w.Write([]byte(`{"Name":"berite_dast","Internal":true}`))
 		return
@@ -364,5 +368,37 @@ func TestInspectOther(t *testing.T) {
 	}
 	if own := do(g, "GET", "/v1.45/containers/own/json", "").Body.String(); !strings.Contains(own, "K=v") {
 		t.Fatalf("own container's inspect is not passed through: %s", own)
+	}
+}
+
+// TestList (D66-02): the worker's leftover sweep may list sandboxes by its own worker label only; Docker gets that
+// filter plus the guard's label, and the reply carries only well-formed IDs, nothing else of any container.
+func TestList(t *testing.T) {
+	g, f, _, _, _ := setup(t)
+	q := func(filters string) string { return "/v1.45/containers/json?all=1&filters=" + url.QueryEscape(filters) }
+	ok := `{"label":["io.berite.sandbox=1","io.berite.worker=0123456789ab"]}`
+	f.path = ""
+	w := do(g, "GET", q(ok), "")
+	want, _ := url.QueryUnescape(strings.TrimPrefix(f.path, "/v1.45/containers/json?all=1&filters="))
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `[{"Id":"`+ownID+`"}]` ||
+		want != `{"label":["io.berite.sandbox=1","io.berite.worker=0123456789ab","io.berite.guard=1"]}` {
+		t.Fatalf("list: %d %s; forwarded %s", w.Code, w.Body, f.path)
+	}
+	for _, target := range []string{
+		q(`{"label":["io.berite.sandbox=1"]}`),
+		q(`{"label":["io.berite.sandbox=1","io.berite.worker=x","io.berite.guard=1"]}`),
+		q(`{"label":["io.berite.sandbox=1","com.docker.compose.project=berite"]}`),
+		q(`{"label":["io.berite.sandbox=1","io.berite.worker=../x"]}`),
+		q(`{"label":["io.berite.sandbox=1","io.berite.worker=x"],"status":["running"]}`),
+		q(ok) + "&size=1",
+		q(ok) + "&all=1",
+		"/v1.45/containers/json?filters=" + url.QueryEscape(ok),
+		"/v1.45/containers/json?all=1",
+		"/v1.45/containers/json?all=1&filters=%7B",
+	} {
+		f.path = ""
+		if w := do(g, "GET", target, ""); w.Code != 403 || f.path != "" {
+			t.Errorf("%s: %d %s, reached Docker: %q", target, w.Code, w.Body, f.path)
+		}
 	}
 }
