@@ -126,7 +126,7 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64) error {
 }
 
 // summary is the status (success; failure when the PR/MR brings a new critical or high finding; error when the scan
-// failed), its ≤ 140-character description and the comment: counts by severity and kind, the top 5 new findings
+// failed or a SAST tool's results are missing from it, D66-01), its ≤ 140-character description and the comment: counts by severity and kind, the top 5 new findings
 // (new = the base has no open or ignored finding with that key, see run's suffix, D39-06) and the app link.
 func (s *Service) summary(ctx context.Context, scanID int64, status string, errClass *string, sha, link string) (state, desc, body string, err error) {
 	var b strings.Builder
@@ -178,6 +178,37 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 	if hidden > 0 {
 		desc += fmt.Sprintf(", %d ignored by .beriteignore", hidden)
 		fmt.Fprintf(&b, " **%d new ignored by .beriteignore.**", hidden)
+	}
+	// D66-01: a SAST tool whose results are missing (by_tool null: over a cap, or Opengrep unfinished) can't vouch for
+	// the PR/MR, so the status is error (as when the scan fails, it blocks a required check) and names the tool; its
+	// blind "." gap (the last one of its ecosystem: drop adds it after the parse's own) says why.
+	rows, err = s.Pool.Query(ctx, `SELECT t.k, coalesce(g.r, ''), coalesce(g.e, '') FROM scan s
+		CROSS JOIN jsonb_each(s.sast_not_reported->'by_tool') t(k, v)
+		LEFT JOIN LATERAL (SELECT x->>'reason' r, x->'examples'->>0 e FROM jsonb_array_elements(coalesce(s.coverage_gaps, '[]')) WITH ORDINALITY a(x, n)
+			WHERE x->>'check' = 'code' AND x->>'file' = '.' AND x->>'ecosystem' = CASE t.k WHEN 'bandit' THEN 'Python' WHEN 'gosec' THEN 'Go' ELSE 'Code' END
+			ORDER BY n DESC LIMIT 1) g ON true
+		WHERE s.id = $1 AND t.v = 'null' ORDER BY t.k`, scanID)
+	if err != nil {
+		return "", "", "", err
+	}
+	var tool, reason, example string
+	var blinded []string
+	if _, err := pgx.ForEachRow(rows, []any{&tool, &reason, &example}, func() error {
+		tool = cmp.Or(map[string]string{"bandit": "Bandit", "opengrep": "Opengrep"}[tool], tool)
+		if len(blinded) == 0 {
+			b.WriteString("\n\n**Not checked**, so this status is an error:")
+		}
+		blinded = append(blinded, fmt.Sprintf("%s's results are missing (%s)", tool, cmp.Or(example, "over Berite's limit")))
+		fmt.Fprintf(&b, "\n- %s", cmp.Or(reason, blinded[len(blinded)-1]))
+		return nil
+	}); err != nil {
+		return "", "", "", err
+	}
+	if len(blinded) > 0 {
+		state, desc = "error", strings.Join(blinded, "; ")+"; "+desc
+		if r := []rune(desc); len(r) > 140 { // GitHub's limit for a status description
+			desc = string(r[:139]) + "…"
+		}
 	}
 	b.WriteString("\n\n| | Critical | High | Medium | Low | Info |\n|---|---|---|---|---|---|\n")
 	for _, row := range []struct {

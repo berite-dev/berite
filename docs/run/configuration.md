@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-16
+revision_date: 2026-11-17
 ---
 
 # Configuration
@@ -49,7 +49,7 @@ You set these once during the [install](install.md).
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
-| `BERITE_SCAN_TIMEOUT` | worker | `15m` | Longest a scan may run (a Go duration such as `30m`). A longer scan fails with `timeout`. |
+| `BERITE_SCAN_TIMEOUT` | worker | `15m` | Longest a scan may run (a Go duration such as `30m`). A longer scan fails with `timeout`. A large repository can need more: one with 12,000 Python files took about 21 minutes. |
 | `BERITE_VULNDB_MAX_AGE` | worker | `48h` | Scans fail with `vulndb_stale` when the last vulnerability data update is older than this. |
 | `BERITE_RESCAN_INTERVAL` | api, worker | empty (off) | Rescan every asset whose last finished scan is older than this, for example `24h`. At least `1m`. See [Scheduled rescans](../use/rescans.md). |
 | `BERITE_SAST_MIN_SEVERITY` | worker | `medium` | Lowest severity a code finding from Bandit, gosec or Opengrep needs to be stored: `low`, `medium` or `high`. Lower results are only counted. Doesn't apply to SARIF imports. |

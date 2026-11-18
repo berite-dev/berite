@@ -56,8 +56,8 @@ const prowlerPids = 1024
 const (
 	maxProwlerOutput  = 1 << 30
 	maxProwlerResults = 200_000
-	maxProwlerField   = 1 << 20 // one JSON string
-	maxProwlerResult  = 4 << 20 // one result object (real ones: a few KiB)
+	maxJSONString     = 1 << 20 // one JSON string (jsonCaps: Prowler, SAST and govulncheck output, D66-02)
+	maxJSONValue      = 4 << 20 // one result object or field (real ones: a few KiB)
 	maxProwlerLog     = 64 << 20
 	maxProwlerLogLine = 1 << 20
 	maxProwlerLogMsg  = 64 << 10 // kept of one record's message; only its start is matched
@@ -226,18 +226,20 @@ type cloudCounts struct {
 	Muted  int `json:"muted"`
 }
 
-// jsonCaps fails a JSON stream as soon as one string runs over maxProwlerField bytes or one element of the top-level
-// array over maxProwlerResult, so json.Decoder never buffers a hostile value whole (D47-04).
+// jsonCaps fails a JSON stream as soon as one string runs over maxJSONString bytes or one value at depth base (an
+// element or member of the array or object open at that depth; base 0: each top-level value) over maxJSONValue, so
+// json.Decoder never buffers a hostile value whole (D47-04, D66-02). The error is an *overCap (in a scanner_failed
+// classErr: Prowler fails on it, SAST and govulncheck make it a gap).
 type jsonCaps struct {
-	r                io.Reader
-	depth, str, elem int
-	inStr, esc       bool
+	r                      io.Reader
+	base, depth, str, elem int
+	inStr, esc             bool
 }
 
 func (j *jsonCaps) Read(p []byte) (int, error) {
 	n, err := j.r.Read(p[:min(len(p), 64<<10)]) // small reads: the check runs before the decoder's buffer grows much past a cap
 	for _, c := range p[:n] {
-		if j.depth > 0 {
+		if j.depth >= j.base {
 			j.elem++
 		}
 		switch {
@@ -256,12 +258,17 @@ func (j *jsonCaps) Read(p []byte) (int, error) {
 		case c == '{' || c == '[':
 			j.depth++
 		case c == '}' || c == ']':
-			j.depth--
-		case c == ',' && j.depth == 1:
+			if j.depth--; j.depth <= j.base {
+				j.elem = 0
+			}
+		case c == ',' && j.depth == j.base:
 			j.elem = 0
 		}
-		if j.str > maxProwlerField || j.elem > maxProwlerResult {
-			return 0, &classErr{"scanner_failed", fmt.Errorf("prowler output: a value over %d bytes or a result over %d bytes", maxProwlerField, maxProwlerResult)}
+		if j.str > maxJSONString {
+			return 0, &classErr{"scanner_failed", &overCap{fmt.Sprintf("report had a string over %d MB", maxJSONString>>20)}}
+		}
+		if j.elem > maxJSONValue {
+			return 0, &classErr{"scanner_failed", &overCap{fmt.Sprintf("report had a value over %d MB", maxJSONValue>>20)}}
 		}
 	}
 	return n, err
@@ -270,7 +277,7 @@ func (j *jsonCaps) Read(p []byte) (int, error) {
 // parseProwler streams Prowler's JSON-OCSF array: FAIL results go to add, every result's check + region to seen (so
 // the scan knows which checks ran where), the accounts to accounts.
 func parseProwler(r io.Reader, add func(cloudReport) error, seen func(check, region, account string)) (n cloudCounts, err error) {
-	dec := json.NewDecoder(&jsonCaps{r: r})
+	dec := json.NewDecoder(&jsonCaps{r: r, base: 1})
 	if t, err := dec.Token(); err != nil || t != json.Delim('[') {
 		return n, fmt.Errorf("prowler output: want a JSON array (%v)", err)
 	}

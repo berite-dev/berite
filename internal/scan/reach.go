@@ -37,17 +37,21 @@ var govulncheck = scanner{
 }
 
 const (
-	maxGoModules        = 20       // govulncheck runs per scan; the rest are one gap
-	maxGovulncheckBytes = 64 << 20 // its JSON stream (the DB entries of every required module)
-	reachGapReason      = "govulncheck could not load this Go module offline (its dependencies are not vendored, or it needs a newer Go), so whether its vulnerable code is called is unknown"
-	reachDBGapReason    = "The Go vulnerability DB is missing, empty or out of date (run `berite dbupdate`), so reachability was not checked"
-	reachCapGapReason   = "More Go modules than Berite checks per scan (20): reachability was not checked for these"
+	maxGoModules       = 20 // govulncheck runs per scan; the rest are one gap
+	reachGapReason     = "govulncheck could not load this Go module offline (its dependencies are not vendored, or it needs a newer Go), so whether its vulnerable code is called is unknown"
+	reachOverCapReason = "govulncheck's %s, so whether this module's vulnerable code is called is unknown"
+	reachDBGapReason   = "The Go vulnerability DB is missing, empty or out of date (run `berite dbupdate`), so reachability was not checked"
+	reachCapGapReason  = "More Go modules than Berite checks per scan (20): reachability was not checked for these"
 	// A usable Go vuln DB (D48-04): index/modules.json lists at least this many modules (1,443 on 2026-10-27), and
 	// index/db.json's modified is at most goVulnDBMaxAge old. dbupdate's stamp already says the copy was fetched
 	// recently; this says upstream itself was not stuck or truncated. vuln.go.dev changes several times a week.
 	minGoVulnModules = 1000
 	goVulnDBMaxAge   = 30 * 24 * time.Hour
 )
+
+// maxGovulncheckBytes caps its JSON stream (the DB entries of every required module); over it, that module is a
+// reachability gap (D66). A var for the test.
+var maxGovulncheckBytes int64 = 32 << 20 // D66-02: 32, not 64: the worker has 64 MiB
 
 // checkGoVulnDB fails, naming the problem, unless db is a non-empty Go vuln DB modified within goVulnDBMaxAge.
 func checkGoVulnDB(db string, now time.Time) error {
@@ -122,15 +126,20 @@ func (s *Service) reachability(ctx context.Context, dir string, droot *os.Root, 
 			if err := checkDir(); err != nil {
 				return err
 			}
-			var err error
-			res, err = parseGovulncheck(io.LimitReader(r, maxGovulncheckBytes))
-			return err
+			return capRead(r, maxGovulncheckBytes, 0, func(r io.Reader) (err error) { // base 0: one message
+				res, err = parseGovulncheck(r)
+				return err
+			})
 		})
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
 		if ce := (*classErr)(nil); errors.As(err, &ce) && ce.class == "path_rejected" {
 			return nil, nil, err
+		}
+		if oc := (*overCap)(nil); errors.As(err, &oc) { // D66; a cut stream could end on a whole object and pass as complete
+			gap(m, oc.what, fmt.Sprintf(reachOverCapReason, oc.what), 1)
+			continue
 		}
 		if err != nil {
 			gap(m, reachExample(err.Error()), reachGapReason, 1)

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-16
+revision_date: 2026-11-17
 ---
 
 # Coverage gaps
@@ -33,8 +33,8 @@ Here `flask` had no exact version, so nobody could say which flask is installed 
 |---|---|---|
 | `vulnerabilities` | Declared dependencies without an exact version, for example a `package.json` without a lockfile or a `requirements.txt` line without `==` | Pin the version (`fix: "pin"`) or commit a lockfile (`fix: "lockfile"`) |
 | `licenses` | A lockfile with no license data, such as `yarn.lock`, `go.mod` or `requirements.txt` | None in Berite; the file format doesn't carry licenses |
-| `code` | A Python file Bandit couldn't parse, a Go package gosec couldn't load, or Ruby inside templates and `Rakefile`s | Fix the syntax error, or vendor Go dependencies |
-| `reachability` | A Go module govulncheck couldn't load offline | Vendor its dependencies (`go mod vendor`) |
+| `code` | A Python file Bandit couldn't parse, a Go package gosec couldn't load (if it couldn't load any of the Go code, the gap is "Whole scan" and gosec's results are missing), Ruby inside templates and `Rakefile`s, or a code scanner whose report went over Berite's limit (32 MB or 20,000 findings), or whose report had one very long flagged line ("Bandit's report had a string over 1 MB" or "a value over 4 MB"): all its results are missing from that scan, and its earlier findings stay open | Fix the syntax error, or vendor Go dependencies. For a report over the limit, keep `BERITE_SAST_MIN_SEVERITY` at `medium` or higher |
+| `reachability` | A Go module govulncheck couldn't load offline, or whose govulncheck report went over 32 MB, or had a string over 1 MB or a value over 4 MB | Vendor its dependencies (`go mod vendor`) |
 | `ignore_file` | `.beriteignore` lines that were not applied: a pattern that matches half or more of the scanned files (`*`, `*.*`, `/`), a line Berite can't read, or the whole file when it is over 64 KiB, binary or a symlink | Name the folders or files to ignore, see [Triage](triage.md#lines-that-are-not-applied) |
 | `cloud` | A cloud service the scanner couldn't read, with the error, such as `AccessDeniedException` | Grant the read-only policies in [Cloud accounts](cloud-accounts.md) |
 

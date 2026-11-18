@@ -101,3 +101,34 @@ func TestRunOOM(t *testing.T) {
 		t.Errorf("plain exit 137: exit %d, %v", exit, err)
 	}
 }
+
+// TestRemoveLeftovers (D66-02): the sweep lists only this Client's sandboxes (all states) and force-removes each.
+func TestRemoveLeftovers(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex // the race detector sees no happens-before through the socket
+	var calls []string
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path+"?"+r.URL.Query().Encode())
+		mu.Unlock()
+		if r.Method == http.MethodGet {
+			w.Write([]byte(`[{"Id":"` + strings.Repeat("a", 64) + `"},{"Id":"` + strings.Repeat("b", 64) + `"}]`))
+		}
+	})}
+	go srv.Serve(ln)
+	defer srv.Close()
+	c := New(sock)
+	c.id = "0123456789ab"
+	n, err := c.RemoveLeftovers(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{`GET /v1.45/containers/json?all=1&filters=%7B%22label%22%3A%5B%22io.berite.sandbox%3D1%22%2C%22io.berite.worker%3D0123456789ab%22%5D%7D`,
+		"DELETE /v1.45/containers/" + strings.Repeat("a", 64) + "?force=1", "DELETE /v1.45/containers/" + strings.Repeat("b", 64) + "?force=1"}
+	if n != 2 || err != nil || !slices.Equal(calls, want) {
+		t.Fatalf("%d %v: %q", n, err, calls)
+	}
+}

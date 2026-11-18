@@ -195,7 +195,11 @@ func runDASTScan(t *testing.T, ctx context.Context, s *Service, target string) (
 func dastNetwork(t *testing.T, ctx context.Context) (name, gateway string) {
 	t.Helper()
 	name = fmt.Sprintf("berite-dast-e2e-%d", os.Getpid())
-	dockerAPI(t, ctx, "POST", "/networks/create", map[string]any{"Name": name, "Internal": true, "Labels": map[string]string{"io.berite.test": "1"}}, nil)
+	body := map[string]any{"Name": name, "Internal": true, "Labels": map[string]string{"io.berite.test": "1"}}
+	if sn := os.Getenv("BERITE_TEST_SUBNET"); sn != "" { // a busy host can have Docker's default address pools full
+		body["IPAM"] = map[string]any{"Config": []map[string]string{{"Subnet": sn}}}
+	}
+	dockerAPI(t, ctx, "POST", "/networks/create", body, nil)
 	t.Cleanup(func() { dockerAPI(t, context.Background(), "DELETE", "/networks/"+name, nil, nil) })
 	var n struct {
 		IPAM struct{ Config []struct{ Gateway string } }

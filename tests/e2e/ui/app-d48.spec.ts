@@ -136,6 +136,7 @@ test('D48-02 image scan detail: Image + Image ID, image note, Download SPDX = th
 });
 
 test('D48-03 Reachability filter: Any by default = every finding; Reachable / Not reachable / Unknown = the API; badges on rows and detail', async ({ page }) => {
+  test.setTimeout(180_000); // QA D66: with a big DB (hermes-agent, ~5,000 findings) the 7 axe runs alone take ~90 s
   const all = await allFindings(page, 'status=all');
   const dep = all.filter((f) => f.kind === 'dependency');
   const want = { true: dep.filter((f) => f.reachable === true), false: dep.filter((f) => f.reachable === false),

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -459,7 +460,7 @@ func TestSASTScanE2E(t *testing.T) {
 	}
 
 	// D42 threshold. Open now: Bandit B404 B105 B101 (low), B324 ×2 (high); gosec G401 G204 G306 G501 (medium), G104 ×2 (low).
-	notReported := func(sc scanRow) (n sastNotReported) {
+	notReported := func(sc scanRow) (n nrCounts) {
 		if err := json.Unmarshal(sc.NotReported, &n); err != nil {
 			t.Fatalf("sast_not_reported %s: %v", sc.NotReported, err)
 		}
@@ -506,5 +507,137 @@ func TestSASTScanE2E(t *testing.T) {
 	os.WriteFile(filepath.Join(gm, "go.mod"), []byte("module example.test/x\n\ngo 1.22\n"), 0o600)
 	if sc9 := runScan(t, ctx, s, gm, false); sc9.Status != "done" || !slices.Equal(codeGaps(sc9), []string{"Go:."}) {
 		t.Errorf("go.mod only: %+v gaps %v", sc9, codeGaps(sc9))
+	}
+}
+
+// nrCounts reads sast_not_reported with a null tool entry (D66: its results are missing) as 0.
+type nrCounts struct {
+	Count  int            `json:"count"`
+	ByTool map[string]int `json:"by_tool"`
+	Min    string         `json:"min_severity"`
+}
+
+// TestSASTCapE2E (D66): a SAST scanner over its report cap, then all three over the output cap, each becomes one blind
+// "." code gap naming the tool and the cap; the scan ends done, the other scanners' findings are stored, the dropped
+// tool's earlier findings stay open (a line removed meanwhile is not fixed) and its not-reported count is null. With the
+// caps back, that line is fixed. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the Bandit, gosec and Opengrep images.
+func TestSASTCapE2E(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := e2eService(t, root)
+	s.Images["bandit"], s.Images["gosec"], s.Images["opengrep"] = os.Getenv("BERITE_BANDIT_IMAGE"), os.Getenv("BERITE_GOSEC_IMAGE"), os.Getenv("BERITE_OPENGREP_IMAGE")
+	s.OpengrepRules, _ = filepath.Abs("../../rules")
+	s.SASTMinSeverity = "low"
+	app := filepath.Join(root, "app")
+	os.MkdirAll(filepath.Join(app, "gox"), 0o700)
+	// deliberately vulnerable fixture text for the scanners; never run
+	py := "import hashlib\nimport subprocess\n\n\ndef run(cmd):\n    subprocess.call(cmd, shell=True)\n\n\ndef h(b):\n    return hashlib.md5(b).hexdigest()\n\n\ndef e(s):\n    return eval(s)\n"
+	for f, body := range map[string]string{"app.py": py, "Dockerfile": "FROM alpine:3.20\nRUN echo hi\n",
+		"web.js": "module.exports = (req) => eval(req.query.x)\n", "gox/go.mod": "module example.test/gox\n\ngo 1.22\n",
+		"gox/main.go": "package main\n\nimport (\n	\"os\"\n	\"os/exec\"\n)\n\nfunc main() { _ = exec.Command(os.Args[1]).Run() }\n"} {
+		if err := os.WriteFile(filepath.Join(app, f), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type item struct {
+		Asset, Scanner, Status string
+		RuleID                 string `json:"rule_id"`
+	}
+	open := func() map[string]int { // scanner → its open findings; "B307" → 1 while B307 is open
+		var out struct{ Findings []item }
+		json.Unmarshal(call(t, s.Findings, "/v1/findings?limit=1000&status=all").Body.Bytes(), &out)
+		m := map[string]int{}
+		for _, f := range out.Findings {
+			if f.Asset == app && f.Status == "open" {
+				m[f.Scanner]++
+			}
+			if f.Asset == app && (f.RuleID == "B307" || f.RuleID == "G702") && f.Status == "open" {
+				m[f.RuleID]++
+			}
+		}
+		return m
+	}
+	codeGaps := func(sc scanRow) map[string]string { // ecosystem:file → reason
+		var gaps []coverageGap
+		json.Unmarshal(sc.CoverageGaps, &gaps)
+		m := map[string]string{}
+		for _, g := range gaps {
+			if g.Check == "code" {
+				m[g.Ecosystem+":"+g.File] = g.Reason
+			}
+		}
+		return m
+	}
+	sc1 := runScan(t, ctx, s, app, true)
+	first := open()
+	t.Logf("open %v, by kind %s, gaps %v", first, sc1.ByKind, codeGaps(sc1))
+	if sc1.Status != "done" || first["bandit"] != 4 || first["B307"] != 1 || first["gosec"] < 1 || first["gosec"] > 2 ||
+		first["opengrep"] < 1 || first["opengrep"] > 2 || first["trivy"] < 1 || len(codeGaps(sc1)) != 0 {
+		t.Fatalf("scan 1: %+v %s, open %v, gaps %v", sc1, sc1.ByKind, first, codeGaps(sc1))
+	}
+	// the eval line removed (a normal scan fixes B307), and Bandit's 3 reports over a report cap of 2
+	os.WriteFile(filepath.Join(app, "app.py"), []byte(strings.Replace(py, "    return eval(s)\n", "    return s\n", 1)), 0o600)
+	defer func(o int64, r int) { maxSASTOutput, maxSASTReports = o, r }(maxSASTOutput, maxSASTReports)
+	maxSASTReports = 2
+	sc2 := runScan(t, ctx, s, app, true)
+	want := map[string]string{"Python:.": "Bandit's report had over 2 findings, so Bandit's results are missing from this scan and its earlier findings stay open"}
+	if sc2.Status != "done" || *sc2.FixedFindings != 0 || fmt.Sprint(codeGaps(sc2)) != fmt.Sprint(want) || !maps.Equal(open(), first) ||
+		!strings.Contains(string(sc2.NotReported), `"bandit":null`) || strings.Contains(string(sc2.NotReported), `"gosec":null`) {
+		t.Errorf("report cap: %+v %s, open %v, gaps %v, not reported %s", sc2, sc2.ByKind, open(), codeGaps(sc2), sc2.NotReported)
+	}
+	// every SAST scanner over an output cap of 100 bytes: three gaps, still done, trivy's and gitleaks' results stored
+	maxSASTReports, maxSASTOutput = 20000, 100
+	sc3 := runScan(t, ctx, s, app, true)
+	g3 := codeGaps(sc3)
+	if sc3.Status != "done" || *sc3.FixedFindings != 0 || len(g3) != 3 || !maps.Equal(open(), first) ||
+		g3["Go:."] != "gosec's report was over 0 MB, so gosec's results are missing from this scan and its earlier findings stay open" ||
+		!strings.HasPrefix(g3["Code:."], "Opengrep's report was over") || !strings.HasPrefix(g3["Python:."], "Bandit's report was over") ||
+		strings.Contains(string(sc3.ByKind), `"iac":0`) || !strings.Contains(string(sc3.NotReported), `{"gosec":null,"bandit":null,"opengrep":null}`) {
+		t.Errorf("output cap: %+v %s, open %v, gaps %v", sc3, sc3.ByKind, open(), g3)
+	}
+	// caps back: B307 is fixed now
+	maxSASTOutput = 64 << 20
+	sc4 := runScan(t, ctx, s, app, true)
+	if sc4.Status != "done" || *sc4.FixedFindings != 1 || open()["B307"] != 0 || open()["bandit"] != 3 || len(codeGaps(sc4)) != 0 {
+		t.Errorf("caps back: %+v, open %v, gaps %v", sc4, open(), codeGaps(sc4))
+	}
+	// D66-08: gosec loads nothing of the tree (its root go.mod wants Go 1.99): a blind "." gap, gosec's results missing
+	// (by_tool null, so a PR/MR gets error), its findings kept open
+	os.WriteFile(filepath.Join(app, "go.mod"), []byte("module example.test/app\n\ngo 1.99\n"), 0o600)
+	os.WriteFile(filepath.Join(app, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o600)
+	sc5 := runScan(t, ctx, s, app, true)
+	if sc5.Status != "done" || *sc5.FixedFindings != 0 || codeGaps(sc5)["Go:."] != gosecLoadGap || open()["gosec"] != first["gosec"] ||
+		!strings.Contains(string(sc5.NotReported), `"gosec":null`) {
+		t.Errorf("gosec blind: %+v, open %v, gaps %v, not reported %s", sc5, open(), codeGaps(sc5), sc5.NotReported)
+	}
+	// D66-10: a normal non-vendored module (sub/ imports a required module: offline, a non-blind types gap) reports
+	// G702; then a 70 MB identifier gets gosec's compile killed (its "" error next to the sub/ key): still blind, G702
+	// stays open
+	for f, body := range map[string]string{"go.mod": "module example.test/app\n\ngo 1.22\n\nrequire github.com/pkg/errors v0.9.1\n",
+		"go.sum":   "github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=\ngithub.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=\n",
+		"main.go":  "package main\n\nimport (\n	\"os\"\n	\"os/exec\"\n)\n\nfunc main() { exec.Command(os.Args[1]).Run() }\n",
+		"sub/x.go": "package sub\n\nimport \"github.com/pkg/errors\"\n\nfunc W(e error) error { return errors.Wrap(e, \"w\") }\n"} {
+		os.MkdirAll(filepath.Join(app, "sub"), 0o700)
+		if err := os.WriteFile(filepath.Join(app, f), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sc6 := runScan(t, ctx, s, app, true)
+	six := open()
+	if sc6.Status != "done" || six["G702"] < 1 || codeGaps(sc6)["Go:sub"] != gosecTypesGap || codeGaps(sc6)["Go:."] != "" ||
+		strings.Contains(string(sc6.NotReported), `"gosec":null`) {
+		t.Errorf("goom9 a: %+v, open %v, gaps %v, not reported %s", sc6, six, codeGaps(sc6), sc6.NotReported)
+	}
+	n := "F" + strings.Repeat("a", 70<<20) // a param-less function does not kill compile; this one does
+	if err := os.WriteFile(filepath.Join(app, "big.go"), []byte("package main\n\nimport \"strings\"\n\nfunc init() { "+n+"(\"x\") }\n\nfunc "+n+"(s string) { strings.ToUpper(s) }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// at 1 GiB compile survives when the host lends swap (measured: docker's default memory-swap is 2x); at 512 MiB it
+	// is killed every time and gosec itself still writes its report
+	defer func(m int64) { gosec.memory = m }(gosec.memory)
+	gosec.memory = 512 << 20
+	sc7 := runScan(t, ctx, s, app, true)
+	if sc7.Status != "done" || *sc7.FixedFindings != 0 || codeGaps(sc7)["Go:."] != gosecTreeGap || !maps.Equal(open(), six) ||
+		!strings.Contains(string(sc7.NotReported), `"gosec":null`) {
+		t.Errorf("goom9 b: %+v, open %v, gaps %v, not reported %s", sc7, open(), codeGaps(sc7), sc7.NotReported)
 	}
 }

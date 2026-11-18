@@ -657,3 +657,66 @@ func TestFeedbackIgnoreFile(t *testing.T) {
 		t.Errorf("comment lists the base's finding or puts the ignored ones first:\n%s", body)
 	}
 }
+
+// TestFeedbackBlinded (D66-01): a PR/MR scan where a SAST tool's results are missing (by_tool null, its blind "." gap)
+// gets an error status naming the tool and one comment line per blinded tool, even with no new finding; the same PR
+// with all tools' results fails on its new high; a clean one passes.
+func TestFeedbackBlinded(t *testing.T) {
+	s, ctx, owner := gitDBService(t)
+	asset := "https://github.com/" + owner + "/app"
+	high := up{key: randHex(8), kind: "sast", scanner: "bandit", ruleID: "B602", title: "shell=True", file: "deploy.py", line: 5, severity: "high"}
+	gap := func(eco, what, reason string) string {
+		return fmt.Sprintf(`{"file": ".", "check": "code", "ecosystem": %q, "count": 1, "examples": [%q], "reason": %q}`, eco, what, reason)
+	}
+	banditGap, ogGap := fmt.Sprintf(capGapReason, "Bandit", "report had over 20000 findings"), fmt.Sprintf(opengrepUnfinished, "still running after 10m0s")
+	for _, c := range []struct {
+		name, byTool, gaps string
+		findings           []up
+		state, desc        string
+		body               []string
+	}{
+		{"control", `{"bandit": 0, "gosec": 0, "opengrep": 0}`, `[]`, []up{high}, "failure", "1 new (1 critical/high), 1 open", nil},
+		{"clean", `{"bandit": 0, "gosec": 0, "opengrep": 0}`, `[]`, nil, "success", "0 new (0 critical/high), 0 open", nil},
+		// a parse gap of the same ecosystem comes first: the reason is drop's, the last one
+		{"bomb", `{"bandit": null, "gosec": 0, "opengrep": null}`,
+			`[{"file": ".", "check": "code", "ecosystem": "Python", "count": 1, "examples": ["x"], "reason": "parse"}, ` + gap("Python", "report had over 20000 findings", banditGap) + `, ` + gap("Code", "still running after 10m0s", ogGap) + `]`,
+			nil, "error", "Bandit's results are missing (report had over 20000 findings); Opengrep's results are missing (still running after 10m0s); 0 new (0 critica…",
+			[]string{"**Not checked**", "- " + banditGap + "\n", "- " + ogGap + "\n"}},
+		// D66-08: gosec loaded nothing (an error without a package); its blind "." gap is the parse's own
+		{"gosec", `{"bandit": 0, "gosec": null, "opengrep": 0}`,
+			`[{"file": ".", "check": "code", "ecosystem": "Go", "count": 1, "examples": ["/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed"], "reason": "` + gosecTreeGap + `"}]`,
+			nil, "error", "gosec's results are missing (/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed); 0 new (0 critical/high), 0 open",
+			[]string{"**Not checked**", "- " + gosecTreeGap + "\n"}},
+		// D66-10: the same next to a sub-package's non-blind types gap (a non-vendored module, offline)
+		{"gosec-sub", `{"bandit": 0, "gosec": null, "opengrep": 0}`,
+			`[{"file": ".", "check": "code", "ecosystem": "Go", "count": 1, "examples": ["/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed"], "reason": "` + gosecTreeGap + `"}, ` +
+				`{"file": "sub", "check": "code", "ecosystem": "Go", "count": 1, "examples": ["could not import github.com/pkg/errors (invalid package name: \"\")"], "reason": "` + gosecTypesGap + `"}]`,
+			nil, "error", "gosec's results are missing (/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed); 0 new (0 critical/high), 0 open",
+			[]string{"**Not checked**", "- " + gosecTreeGap + "\n"}},
+	} {
+		var id int64
+		if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, ref, pr, status, sast_not_reported, coverage_gaps)
+			VALUES ($1, $2, $3, 5, 'done', jsonb_build_object('count', 0, 'by_tool', $4::jsonb, 'min_severity', 'medium'), $5::jsonb) RETURNING id`,
+			asset, scanners, randHex(20), c.byTool, c.gaps).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range c.findings {
+			u.key += "#pr/5"
+			if _, err := s.Pool.Exec(ctx, upsertFinding, upArgs(u, asset+"#pr/5", id)...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		state, desc, body, err := s.summary(ctx, id, "done", nil, randHex(20), "")
+		if err != nil || state != c.state || desc != c.desc {
+			t.Errorf("%s: %v %s %q", c.name, err, state, desc)
+		}
+		for _, want := range c.body {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: comment lacks %q:\n%s", c.name, want, body)
+			}
+		}
+		if (c.state == "error") != strings.Contains(body, "Not checked") || strings.Contains(body, "parse") {
+			t.Errorf("%s: comment:\n%s", c.name, body)
+		}
+	}
+}

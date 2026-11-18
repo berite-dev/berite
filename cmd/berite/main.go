@@ -225,6 +225,12 @@ func run(ctx context.Context, role string) error {
 		} else if n > 0 {
 			slog.Warn("stale scans marked failed", "n", n)
 		}
+		// D66-02: sandboxes an earlier run of this worker left when it died mid-scan (no job of this run has started yet)
+		if n, err := svc.Docker.RemoveLeftovers(ctx); err != nil {
+			slog.Warn("sandboxes left by an earlier run not removed", "err", err)
+		} else if n > 0 {
+			slog.Warn("removed sandboxes left by an earlier run of this worker", "n", n)
+		}
 		if err := svc.ReportProviders(ctx); err != nil {
 			return fmt.Errorf("report git providers: %w", err)
 		}

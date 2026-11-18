@@ -95,18 +95,40 @@ func (s *Service) sastMin() string { return cmp.Or(s.SASTMinSeverity, "low") }
 // low everything is reported, info (Bandit's UNDEFINED) too.
 func sastBelow(sev, min string) bool { return min != "low" && rank(sev) < rank(min) }
 
-// sastNotReported is a scan's sast_not_reported (D42): the Bandit/gosec reports under the threshold.
+// sastNotReported is a scan's sast_not_reported (D42): the Bandit/gosec/Opengrep reports under the threshold. A tool's
+// by_tool entry is null when its results are missing from the scan (D66: over a cap, or Opengrep unfinished; a blind
+// code gap says why): not counted, never a 0.
 type sastNotReported struct {
-	Count  int            `json:"count"`
-	ByTool map[string]int `json:"by_tool"`
-	Min    string         `json:"min_severity"`
+	Count  int             `json:"count"`
+	ByTool map[string]*int `json:"by_tool"`
+	Min    string          `json:"min_severity"`
 }
 
-// Caps between a SAST scanner and the worker: stdout bytes and reports per scanner; over either the scan fails.
-const (
-	maxSASTOutput  = 64 << 20
-	maxSASTReports = 20000
+// Caps between a SAST scanner and the worker: stdout bytes and reports per scanner. Over either, that scanner's results
+// are dropped for this scan and it becomes a blind code gap (D66). Vars for the tests.
+var (
+	maxSASTOutput  int64 = 32 << 20 // D66-02: 20,000 reports keep up to about this much (TestSASTRetained); 64 MiB did not fit the worker
+	maxSASTReports       = 20000
 )
+
+// overCap: a scanner's output went over a cap (D66); what says which, e.g. "report was over 32 MB".
+type overCap struct{ what string }
+
+func (e *overCap) Error() string { return e.what }
+
+// capRead runs parse on at most max bytes of r. Over that it stops reading (the sandbox then removes the container)
+// and returns an *overCap, whatever parse returned. It also caps one string and one value at depth base (jsonCaps,
+// D66-02), so one long token can't make the decoder hold it whole.
+func capRead(r io.Reader, max int64, base int, parse func(io.Reader) error) error {
+	lr := &io.LimitedReader{R: r, N: max + 1}
+	err := parse(&jsonCaps{r: lr, base: base})
+	if lr.N <= 0 {
+		return &overCap{fmt.Sprintf("report was over %d MB", max>>20)}
+	}
+	return err
+}
+
+const capGapReason = "%[1]s's %[2]s, so %[1]s's results are missing from this scan and its earlier findings stay open"
 
 // sastReport is one Bandit/gosec issue or one imported SARIF result, normalised.
 type sastReport struct {
@@ -142,10 +164,14 @@ func excerpt(code, sep string, from, to int) string {
 // collapsed, the fingerprint part; the title when there is no code) from the raw flagged code. Title and description
 // are scrubbed too: Bandit's B105 title quotes the password it found.
 func newSAST(r sastReport, code string) sastReport {
-	r.norm = strings.Join(strings.Fields(code), " ")
-	if r.norm == "" {
-		r.norm = r.title
+	var norm strings.Builder // = strings.Join(strings.Fields(code), " ") without a slice of every word (D66-02)
+	for w := range strings.FieldsSeq(code) {
+		if norm.Len() > 0 {
+			norm.WriteByte(' ')
+		}
+		norm.WriteString(w)
 	}
+	r.norm = cmp.Or(norm.String(), r.title)
 	if len(code) > maxCode { // D41-05; the partial last word goes too, so no cut-off secret is left unredacted
 		code = strings.TrimRightFunc(code[:maxCode], func(c rune) bool { return !unicode.IsSpace(c) })
 	}
@@ -174,11 +200,29 @@ func shortTitle(s string) string {
 	return s
 }
 
-// parseBandit streams Bandit's JSON report: results become reports, errors (files it could not parse) gaps.
-func parseBandit(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
+// parseBandit streams Bandit's JSON report: results become reports, errors (files it could not parse) gaps, and
+// metrics._totals' SEVERITY.* counts go to total (severity as toolSeverity maps it). Those count every issue found, also
+// the ones --severity-level keeps out of results (measured on Bandit 1.9.4: decisions.md D66).
+func parseBandit(r io.Reader, add func(sastReport), gap func(coverageGap), total func(sev string, n int)) error {
 	dec := json.NewDecoder(r)
 	return jsonstream.Object(dec, func(k string) error {
 		switch k {
+		case "metrics":
+			return jsonstream.Object(dec, func(k string) error {
+				if k != "_totals" {
+					return jsonstream.Skip(dec)
+				}
+				var t map[string]float64
+				if err := dec.Decode(&t); err != nil {
+					return err
+				}
+				for k, n := range t {
+					if sev, ok := strings.CutPrefix(k, "SEVERITY."); ok {
+						total(toolSeverity(sev), int(n))
+					}
+				}
+				return nil
+			})
 		case "results":
 			return jsonstream.Array(dec, func() error {
 				var b struct {
@@ -228,6 +272,7 @@ func parseBandit(r io.Reader, add func(sastReport), gap func(coverageGap)) error
 const (
 	banditReason    = "Bandit could not parse this file, so it was not checked"
 	gosecLoadGap    = "gosec could not load this package (offline: a module or Go version it needs is not available), so none of its files was checked"
+	gosecTreeGap    = "gosec could not load the Go code (an error without a package, e.g. its compiler was killed), so none of its files was checked"
 	gosecTypesGap   = "gosec could not type-check this package offline (module dependencies are not downloaded): its AST rules ran, its SSA-based checks did not, and type-based rules may miss findings"
 	gosecNoPackages = "gosec found a go.mod but no Go package it could load (no .go files, or none for this platform), so no Go code was checked"
 	maxGapExamples  = 5
@@ -242,7 +287,8 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 		Line  int
 		Error string
 	}
-	errs := map[string][]goErr{}
+	byDir := map[string]*coverageGap{}
+	var whole *coverageGap // the "" key (no package path), kept aside: blind "." if it holds any non-repeat error
 	err := jsonstream.Object(dec, func(k string) error {
 		switch k {
 		case "Issues":
@@ -270,37 +316,60 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 				return nil
 			})
 		case "Golang errors":
-			return dec.Decode(&errs) // shortcut: held whole; one entry per broken file, small next to the 64 MiB cap
+			// D66-07: streamed one error at a time; a dir keeps its count and a few examples, never the errors
+			return jsonstream.Object(dec, func(k string) error {
+				p := strings.TrimPrefix(strings.TrimPrefix(k, "/src"), "/")
+				dir, file := p, strings.HasSuffix(p, ".go")
+				if file {
+					dir = path.Dir(p)
+				}
+				if dir == "" {
+					dir = "." // D66-08: "" has no package path (e.g. gosec's compiler was killed): the whole tree
+				}
+				g := byDir[dir]
+				if k == "" {
+					g = whole
+				}
+				if g == nil {
+					g = &coverageGap{File: dir, Check: "code", Ecosystem: "Go", Reason: gosecTypesGap}
+					if k == "" {
+						whole = g
+					} else {
+						byDir[dir] = g
+					}
+				}
+				return jsonstream.Array(dec, func() error {
+					var e goErr
+					if err := dec.Decode(&e); err != nil {
+						return err
+					}
+					if k == "" && strings.HasPrefix(e.Error, "# ") {
+						return nil // D66-10: "# command-line-arguments\n…" repeats a file error that has its own key
+					}
+					g.Count++
+					if msg := shortTitle(strings.TrimSpace(e.Error)); len(g.Examples) < maxGapExamples && !slices.Contains(g.Examples, msg) {
+						g.Examples = append(g.Examples, msg)
+					}
+					if !file && e.Line == 0 {
+						g.Reason, g.blind = gosecLoadGap, true
+					}
+					return nil
+				})
+			})
 		}
 		return jsonstream.Skip(dec)
 	})
-	if len(errs) > 1 {
-		delete(errs, "") // gosec's "# command-line-arguments" repeat of a file error listed under its own key
-	}
-	byDir := map[string]*coverageGap{}
-	for _, k := range slices.Sorted(maps.Keys(errs)) {
-		p := strings.TrimPrefix(strings.TrimPrefix(k, "/src"), "/")
-		dir, file := p, strings.HasSuffix(p, ".go")
-		if file {
-			dir = path.Dir(p)
-		}
-		if k != "" && dir == "" {
-			dir = "."
-		}
-		g := byDir[dir]
-		if g == nil {
-			g = &coverageGap{File: dir, Check: "code", Ecosystem: "Go", Reason: gosecTypesGap}
-			byDir[dir] = g
-		}
-		for _, e := range errs[k] {
-			g.Count++
-			if msg := shortTitle(strings.TrimSpace(e.Error)); len(g.Examples) < maxGapExamples && !slices.Contains(g.Examples, msg) {
-				g.Examples = append(g.Examples, msg)
-			}
-			if !file && e.Line == 0 {
-				g.Reason, g.blind = gosecLoadGap, true
+	if whole != nil && whole.Count > 0 { // D66-10: any non-repeat error under "" blinds the whole tree, whatever other keys came
+		whole.Reason, whole.blind = gosecTreeGap, true
+		if g := byDir["."]; g != nil { // a root-package types gap folds into it; blind wins
+			whole.Count += g.Count
+			for _, x := range g.Examples {
+				if len(whole.Examples) < maxGapExamples && !slices.Contains(whole.Examples, x) {
+					whole.Examples = append(whole.Examples, x)
+				}
 			}
 		}
+		byDir["."] = whole
 	}
 	for _, d := range slices.Sorted(maps.Keys(byDir)) {
 		gap(*byDir[d])
@@ -598,12 +667,27 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 	upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, nr *sastNotReported, err error) {
 	py, gomod, og, unparsed, invalid := sastTargets(droot)
 	blind = map[string][]string{}
-	nr = &sastNotReported{ByTool: map[string]int{"bandit": 0, "gosec": 0, "opengrep": 0}, Min: s.sastMin()}
+	nr = &sastNotReported{ByTool: map[string]*int{"bandit": new(int), "gosec": new(int), "opengrep": new(int)}, Min: s.sastMin()}
+	// D66: above low, Bandit doesn't print the reports under the threshold (on hermes-agent 156 MB, nearly all low);
+	// its metrics still count them, so Bandit's share of nr comes from there
+	bd := bandit
+	if nr.Min != "low" {
+		bd.cmd = append(slices.Clip(bandit.cmd), "--severity-level", nr.Min)
+	}
+	banditTotal := func(sev string, n int) {
+		if sastBelow(sev, nr.Min) {
+			nr.Count += n
+			*nr.ByTool["bandit"] += n
+		}
+	}
 	for _, t := range []struct {
-		sc    *scanner
-		on    bool
-		parse func(io.Reader, func(sastReport), func(coverageGap)) error
-	}{{&bandit, py, parseBandit}, {&gosec, gomod, parseGosec}, {&opengrep, og, parseOpengrep}} {
+		sc         *scanner
+		on         bool
+		title, eco string // the tool as it names itself; its gaps' ecosystem
+		parse      func(io.Reader, func(sastReport), func(coverageGap)) error
+	}{{&bd, py, "Bandit", "Python", func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
+		return parseBandit(r, add, gap, banditTotal)
+	}}, {&gosec, gomod, "gosec", "Go", parseGosec}, {&opengrep, og, "Opengrep", "Code", parseOpengrep}} {
 		if !t.on {
 			continue
 		}
@@ -611,8 +695,9 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 		add := func(r sastReport) {
 			if sastBelow(r.severity, nr.Min) {
 				nr.Count++
-				nr.ByTool[t.sc.name]++
+				*nr.ByTool[t.sc.name]++
 			} else if len(reps) <= maxSASTReports { // one over marks the overflow
+				r.norm = sastBase(asset, t.sc.name, &r) // D66-02: only the 64-character base is kept, not the code
 				reps = append(reps, r)
 			}
 		}
@@ -647,13 +732,12 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 			if err := checkDir(); err != nil {
 				return err
 			}
-			lr := &io.LimitedReader{R: r, N: maxSASTOutput + 1}
-			err := t.parse(lr, add, parseGap)
-			if lr.N <= 0 {
-				return &classErr{"scanner_failed", fmt.Errorf("%s output over %d bytes", t.sc.name, maxSASTOutput)}
-			}
-			return err
+			// base 3: one field of one result (Opengrep's paths.scanned list, one value at depth 2, can be long)
+			return capRead(r, maxSASTOutput, 3, func(r io.Reader) error { return t.parse(r, add, parseGap) })
 		})
+		if err == nil && len(reps) > maxSASTReports {
+			err = &overCap{fmt.Sprintf("report had over %d findings", maxSASTReports)}
+		}
 		unfinished := ""
 		if ce := (*classErr)(nil); t.sc == &opengrep && ctx.Err() == nil {
 			if sctx.Err() != nil {
@@ -663,16 +747,25 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 			}
 		}
 		cancel()
+		// One scanner must not fail the whole scan, and a rerun would end the same way: drop its results, keep every
+		// open finding of it open (blind ".") and let the other scanners' results through.
+		lose := func() {
+			reps = nil
+			nr.Count -= *nr.ByTool[t.sc.name]
+			nr.ByTool[t.sc.name] = nil
+		}
+		drop := func(reason, example string) {
+			lose()
+			addGap(coverageGap{File: ".", Check: "code", Ecosystem: t.eco, Count: 1, Examples: []string{example}, Reason: reason, blind: true})
+		}
+		var oc *overCap
 		switch {
 		case unfinished != "":
-			// one file must not fail the whole scan, and a rerun would hang the same way: keep every opengrep
-			// finding open (blind ".") and let the other scanners' results through. shortcut: the gap can't name
-			// the file that hung, as Opengrep reports nothing before it ends; a per-file run would.
-			reps = nil
-			nr.Count -= nr.ByTool[t.sc.name]
-			nr.ByTool[t.sc.name] = 0
-			addGap(coverageGap{File: ".", Check: "code", Ecosystem: "Code", Count: 1, Examples: []string{unfinished},
-				Reason: fmt.Sprintf(opengrepUnfinished, unfinished), blind: true})
+			// shortcut: the gap can't name the file that hung, as Opengrep reports nothing before it ends; a per-file
+			// run would.
+			drop(fmt.Sprintf(opengrepUnfinished, unfinished), unfinished)
+		case errors.As(err, &oc): // D66
+			drop(fmt.Sprintf(capGapReason, t.title, oc.what), oc.what)
 		case t.sc == &gosec && err != nil && strings.Contains(err.Error(), "No packages found"):
 			// BUG-40: a go.mod without a Go package gosec can load (no .go file, or none for this platform) makes gosec
 			// exit 1; nothing was checked, so say so instead of failing the scan
@@ -680,31 +773,23 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 			addGap(coverageGap{File: ".", Check: "code", Ecosystem: "Go", Count: 1, Examples: []string{"No packages found"}, Reason: gosecNoPackages})
 		case err != nil:
 			return 0, nil, nil, nil, err
+		case t.sc == &gosec && slices.Contains(blind["gosec"], "."):
+			// D66-08: gosec could not load the whole tree (its blind "." gap from the parse says why): its results are
+			// missing, as with drop, so a PR/MR gets error
+			lose()
 		default:
 			for _, g := range ogGaps {
 				addGap(g)
 			}
 		}
-		if len(reps) > maxSASTReports {
-			return 0, nil, nil, nil, &classErr{"scanner_failed", fmt.Errorf("over %d %s reports", maxSASTReports, t.sc.name)}
-		}
 		raw += len(reps)
-		bases := make([]string, len(reps))
-		for i := range reps {
-			bases[i] = sastBase(asset, t.sc.name, &reps[i])
-		}
-		idx := make([]int, len(reps))
-		for i := range idx {
-			idx[i] = i
-		}
-		slices.SortFunc(idx, func(a, b int) int { return cmp.Or(strings.Compare(bases[a], bases[b]), reps[a].line-reps[b].line) })
+		slices.SortFunc(reps, func(a, b sastReport) int { return cmp.Or(strings.Compare(a.norm, b.norm), a.line-b.line) }) // norm = base (add)
 		var o occ
-		for _, i := range idx {
-			k, dup := o.next(bases[i], reps[i].line)
+		for _, r := range reps {
+			k, dup := o.next(r.norm, r.line)
 			if dup {
 				continue
 			}
-			r := reps[i]
 			if err := upsert(up{key: s.fingerprint(k), kind: "sast", scanner: t.sc.name, ruleID: r.ruleID, title: r.title, file: r.file,
 				line: r.line, severity: r.severity, description: r.description, refs: r.refs, cwe: r.cwe, snippet: r.snippet,
 				confidence: r.confidence}); err != nil {

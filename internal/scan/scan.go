@@ -215,7 +215,7 @@ type scanRow struct {
 	DupRatio      *float64        `json:"dup_ratio"`              // raw_findings / findings reported (open + ignored; open only before 0013) (ADR-0004 revisit trigger: > 1.2 within one scanner)
 	Unchecked     *int            `json:"unchecked_dependencies"` // declared dependencies the scan could not check (D33)
 	CoverageGaps  json.RawMessage `json:"coverage_gaps"`          // [coverageGap]; null until done
-	NotReported   json.RawMessage `json:"sast_not_reported"`      // D42 {"count", "by_tool": {"bandit", "gosec"}, "min_severity"}; null: no Bandit/gosec run (dast, import)
+	NotReported   json.RawMessage `json:"sast_not_reported"`      // D42 {"count", "by_tool": {"bandit", "gosec", "opengrep"} (a tool null: its results are missing, D66), "min_severity"}; null: no Bandit/gosec run (dast, import)
 	IgnoreFile    json.RawMessage `json:"ignore_file"`            // D60 {"patterns", "ignored", "gaps"}: .beriteignore's applied patterns, findings it ignored, lines not applied; null: none
 	CreatedAt     time.Time       `json:"created_at"`
 	StartedAt     *time.Time      `json:"started_at"`

@@ -229,7 +229,7 @@ func TestOpengrepScanE2E(t *testing.T) {
 	// D42 at high: the 5 medium opengrep reports left (and no gitleaks hit on the split fixture secret) (session secret, weak hash, random, decode, eval) are only counted
 	s.SASTMinSeverity = "high"
 	sc5 := runScan(t, ctx, s, app, true)
-	var nr sastNotReported
+	var nr nrCounts
 	json.Unmarshal(sc5.NotReported, &nr)
 	open := 0
 	for _, f := range og() {
@@ -257,7 +257,7 @@ func TestOpengrepScanE2E(t *testing.T) {
 	defer func(d time.Duration) { opengrepTimeout = d }(opengrepTimeout)
 	opengrepTimeout = 2 * time.Second
 	sc7 := runScan(t, ctx, s, app, true)
-	if sc7.Status != "done" || *sc7.FixedFindings != 0 || fmt.Sprint(gaps(sc7)) != "map[.:true]" {
+	if sc7.Status != "done" || *sc7.FixedFindings != 0 || fmt.Sprint(gaps(sc7)) != "map[.:true]" || !strings.Contains(string(sc7.NotReported), `"opengrep":null`) {
 		t.Errorf("deadline: %+v gaps %v", sc7, gaps(sc7))
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -245,8 +246,9 @@ func (notFound) Error() string { return "no such container" }
 
 // serve forwards an allowed request (or answers it) and returns nil, or returns why it is refused.
 func (g *Guard) serve(w http.ResponseWriter, r *http.Request) error {
-	// Docker's router unescapes and cleans paths; ours must have nothing to unescape or clean, so both see one path.
-	if !strings.HasPrefix(r.RequestURI, api) || strings.ContainsAny(r.RequestURI, "%\\") || r.URL.RawPath != "" {
+	// Docker's router unescapes and cleans paths; ours must have nothing to unescape or clean, so both see one path. A
+	// query is matched exactly per endpoint, or parsed (the container list).
+	if path, _, _ := strings.Cut(r.RequestURI, "?"); !strings.HasPrefix(path, api) || strings.ContainsAny(path, "%\\") || r.URL.RawPath != "" {
 		return errors.New("path must start with " + api + " and have no escapes")
 	}
 	seg := strings.Split(strings.TrimPrefix(r.URL.Path, api), "/")
@@ -280,6 +282,8 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request) error {
 				return errors.New("bad image reference")
 			}
 		}
+	case r.Method == http.MethodGet && n == 2 && seg[0] == "containers" && seg[1] == "json":
+		return g.list(w, r)
 	case seg[0] == "containers" && (n == 2 || n == 3) && idRe.MatchString(seg[1]):
 		op := r.Method + " " + strings.Join(seg[2:], "")
 		want, ok := map[string]string{"GET json": "", "POST start": "", "POST wait": "",
@@ -357,6 +361,41 @@ func (g *Guard) container(w http.ResponseWriter, r *http.Request, id, rest strin
 	r.URL.Path = api + "containers/" + ct.Id + rest // by full ID: a name or prefix can't switch targets
 	g.proxy.ServeHTTP(w, r)
 	return nil
+}
+
+// list serves the worker's sweep of sandboxes left by an earlier run of it (D66-02): GET /containers/json?all=1 with
+// filters {"label": ["io.berite.sandbox=1", "io.berite.worker=<id>"]} and nothing else. Docker gets that filter plus
+// the guard's own label, and the client gets only the IDs (no mounts, commands or labels of any container).
+func (g *Guard) list(w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	var f map[string][]string
+	if len(q) != 2 || q.Get("all") != "1" || len(q["all"]) != 1 || len(q["filters"]) != 1 || json.Unmarshal([]byte(q.Get("filters")), &f) != nil ||
+		len(f) != 1 || len(f["label"]) != 2 || f["label"][0] != "io.berite.sandbox=1" ||
+		!strings.HasPrefix(f["label"][1], "io.berite.worker=") || !idRe.MatchString(strings.TrimPrefix(f["label"][1], "io.berite.worker=")) {
+		return errors.New(`container list takes only all=1&filters={"label":["io.berite.sandbox=1","io.berite.worker=<id>"]}`)
+	}
+	f["label"] = append(f["label"], Label+"=1")
+	fb, _ := json.Marshal(f)
+	resp, err := g.up.Get("http://docker" + api + "containers/json?all=1&filters=" + url.QueryEscape(string(fb)))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	var cs []struct{ Id string }
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("list: %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&cs); err != nil { // ~2,000 summaries
+		return fmt.Errorf("list: %w", err)
+	}
+	out := make([]map[string]string, 0, len(cs))
+	for _, c := range cs {
+		if fullID.MatchString(c.Id) {
+			out = append(out, map[string]string{"Id": c.Id})
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	return json.NewEncoder(w).Encode(out)
 }
 
 func (g *Guard) create(w http.ResponseWriter, r *http.Request) error {

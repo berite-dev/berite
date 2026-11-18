@@ -16,6 +16,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -24,14 +26,38 @@ import (
 const api = "http://docker/v1.45" // API 1.45 = Docker Engine 26+ (volume Subpath, D61); host part is ignored for unix sockets
 
 // Client talks to one Docker Engine. id labels every sandbox it starts (io.berite.worker), so the DAST member check
-// exempts only this process's own sandboxes, not any container that carries io.berite.sandbox=1 (D44-02).
+// exempts only this process's own sandboxes, not any container that carries io.berite.sandbox=1 (D44-02). In a
+// container with Docker's default hostname (its short ID), id is that hostname: the same after a restart of that
+// container, so RemoveLeftovers finds the sandboxes an earlier run of it left (D66-02); elsewhere it is random.
 type Client struct {
 	hc *http.Client
 	id string
 }
 
+var shortID = regexp.MustCompile(`^[0-9a-f]{12}$`)
+
 func New(socket string) *Client {
-	return &Client{id: rand.Text(), hc: &http.Client{Transport: Transport(socket)}}
+	id := rand.Text()
+	if h, err := os.Hostname(); err == nil && shortID.MatchString(h) {
+		id = h
+	}
+	return &Client{id: id, hc: &http.Client{Transport: Transport(socket)}}
+}
+
+// RemoveLeftovers force-removes every sandbox labelled with this Client's id: at start, those are left by an earlier
+// run of this worker that died mid-scan (OOM-killed, D66-02), which Run never removed. It returns how many it removed.
+func (c *Client) RemoveLeftovers(ctx context.Context) (int, error) {
+	f, _ := json.Marshal(map[string][]string{"label": {"io.berite.sandbox=1", "io.berite.worker=" + c.id}})
+	var cs []struct{ Id string }
+	if err := c.do(ctx, http.MethodGet, "/containers/json?all=1&filters="+url.QueryEscape(string(f)), nil, &cs); err != nil {
+		return 0, err
+	}
+	for i, ct := range cs {
+		if err := c.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(ct.Id)+"?force=1", nil, nil); err != nil {
+			return i, err
+		}
+	}
+	return len(cs), nil
 }
 
 // Transport sends every request to the Docker Engine on the unix socket (the URL's host is ignored).
