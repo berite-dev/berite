@@ -1,0 +1,33 @@
+# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.rust.jwt-expiry-disabled
+    message: >-
+      JWT expiry checking is switched off (validate_exp = false). A token that leaked once stays valid for ever,
+      including after logout or a password change.
+    severity: MEDIUM
+    languages: [rust]
+    metadata:
+      cwe: ["CWE-613"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep validate_exp = true (the default) and issue short-lived tokens; allow clock skew with leeway, not by
+        turning the check off. Refresh tokens get their own expiry.
+    paths:
+      exclude: ["tests/", "benches/"]
+    patterns:
+      - pattern-either:
+          - pattern: $V.validate_exp = false
+          # a Validation struct literal (struct literals can't be Opengrep Rust patterns, measured)
+          - pattern-regex: \bvalidate_exp\s*:\s*false\b
+          - pattern: $V.required_spec_claims.remove("exp")
+      # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+      - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+      - pattern-not-inside: |
+          #[test]
+          fn $TESTFN(...) { ... }
+      - pattern-not-inside: |
+          #[$TESTATTR::test]
+          async fn $TESTFN(...) { ... }
+      # <<< Rust test code

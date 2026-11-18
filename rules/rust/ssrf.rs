@@ -1,0 +1,30 @@
+// Test cases for berite.rust.ssrf (opengrep --test). AGPL-3.0, see LICENSE.
+
+async fn axum_preview(Query(p): Query<Preview>, State(st): State<AppState>) -> String {
+    // ruleid: berite.rust.ssrf
+    let body = reqwest::get(&p.url).await.unwrap().text().await.unwrap();
+    // ruleid: berite.rust.ssrf
+    let r = st.client.get(&p.url).send().await.unwrap();
+    // ok: berite.rust.ssrf
+    let r = st.client.get(format!("https://api.example.org/items/{}", p.id)).send().await.unwrap();
+    body
+}
+
+async fn actix_hook(body: web::Json<Hook>, client: web::Data<reqwest::Client>) -> HttpResponse {
+    let target = body.callback.clone();
+    // ruleid: berite.rust.ssrf
+    client.post(target).json(&body.payload).send().await.unwrap();
+    HttpResponse::Ok().finish()
+}
+
+#[get("/fetch?<url>")]
+fn rocket_fetch(url: String) -> String {
+    // ruleid: berite.rust.ssrf
+    ureq::get(&url).call().unwrap().into_string().unwrap()
+}
+
+#[get("/item/<id>")]
+async fn rocket_item(id: String, map: &State<HashMap<String, String>>) -> Option<String> {
+    // ok: berite.rust.ssrf
+    map.get(&id).cloned()
+}

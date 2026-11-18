@@ -545,7 +545,10 @@ func blankLiterals(s string) string {
 	if i := block.FindStringIndex(s); i != nil {
 		s = s[:i[1]] + " [redacted]"
 	}
-	s = shortFlag.ReplaceAllString(literals.ReplaceAllStringFunc(s, blank), "${1}[redacted]")
+	s = literals.ReplaceAllStringFunc(s, blank)
+	// D67-04: a comment on the line can hold the secret too (// was <old one>); after literals, so "http://" is gone
+	s = comment.ReplaceAllString(s, "${1}${2}[redacted]${3}")
+	s = shortFlag.ReplaceAllString(s, "${1}[redacted]")
 	var b strings.Builder
 	last := 0
 	for _, m := range anyKeyValue.FindAllStringSubmatchIndex(s, -1) {
@@ -576,6 +579,7 @@ var (
 	// a heredoc start, or a YAML block scalar (key: | / key: >-): everything after it is the value
 	block     = regexp.MustCompile(`<<[-~]?["']?[A-Za-z_]\w*["']?|(?m::[ 	]*[|>][-+1-9]*[ 	]*$)`)
 	shortFlag = regexp.MustCompile(`((?:^|\s)-p[ 	]+)\S+`)
+	comment   = regexp.MustCompile(`(//)[^\n]*|(/\*)[\s\S]*?(\*/|\z)`) // a // comment to the end of its line; /* … */, or to the end if unclosed
 )
 
 const maxEvidence = 500 // characters (finding.evidence CHECK)

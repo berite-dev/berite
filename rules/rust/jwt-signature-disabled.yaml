@@ -1,0 +1,42 @@
+# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.rust.jwt-signature-disabled
+    message: >-
+      A JWT is decoded without checking its signature (jsonwebtoken with a Validation whose signature check is switched
+      off, or dangerous_insecure_decode). Anyone can write a token with any claims, so claims read from it can't be trusted.
+    severity: HIGH
+    languages: [rust]
+    metadata:
+      cwe: ["CWE-347"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Decode with decode(token, &DecodingKey, &Validation::new(alg)) and the issuer's real key. Reading the header
+        to pick a key is fine with decode_header; don't use unverified claims for access decisions.
+    paths:
+      exclude: ["tests/", "benches/"]
+    patterns:
+      - pattern-either:
+          - pattern: $V.insecure_disable_signature_validation()
+          - pattern: jsonwebtoken::dangerous_insecure_decode(...)
+          - pattern: dangerous_insecure_decode(...)
+          - pattern: jsonwebtoken::dangerous_insecure_decode_with_validation(...)
+          - pattern: dangerous_insecure_decode_with_validation(...)
+          - pattern: jsonwebtoken::dangerous_unsafe_decode(...)
+          - pattern: dangerous_unsafe_decode(...)
+          - pattern: jsonwebtoken::insecure_decode(...)
+          - pattern: jsonwebtoken::dangerous_insecure_decode::<$T>(...)
+          - pattern: dangerous_insecure_decode::<$T>(...)
+          - pattern: jsonwebtoken::insecure_decode::<$T>(...)
+          - pattern: insecure_decode::<$T>(...)
+          - pattern: insecure_decode(...)
+      # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+      - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+      - pattern-not-inside: |
+          #[test]
+          fn $TESTFN(...) { ... }
+      - pattern-not-inside: |
+          #[$TESTATTR::test]
+          async fn $TESTFN(...) { ... }
+      # <<< Rust test code

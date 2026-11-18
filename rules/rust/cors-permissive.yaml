@@ -1,0 +1,43 @@
+# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.rust.cors-permissive
+    message: >-
+      CORS lets any web site call this API (tower-http CorsLayer::permissive/very_permissive, actix Cors::permissive,
+      any origin echoed back, or any origin together with credentials). A page on another site can read responses
+      with the user's cookies or tokens.
+    severity: MEDIUM
+    languages: [rust]
+    metadata:
+      cwe: ["CWE-942"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        List the origins that may call the API (CorsLayer::new().allow_origin([...]), Cors::default()
+        .allowed_origin(...)), and allow credentials only for those. A fully public API without cookies or auth
+        headers may allow any origin.
+    paths:
+      exclude: ["tests/", "benches/", "examples/"]
+    patterns:
+      - pattern-either:
+          - pattern: CorsLayer::permissive()
+          - pattern: CorsLayer::very_permissive()
+          - pattern: tower_http::cors::CorsLayer::permissive()
+          - pattern: tower_http::cors::CorsLayer::very_permissive()
+          - pattern: Cors::permissive()
+          - pattern: actix_cors::Cors::permissive()
+          - pattern: $C.allow_origin(AllowOrigin::mirror_request())
+          - pattern: $C.allow_any_origin().$F(...).supports_credentials()
+          - pattern: $C.allow_any_origin().supports_credentials()
+          - pattern: $C.supports_credentials().allow_any_origin()
+          # rocket_cors CorsOptions literal (struct literals can't be Opengrep Rust patterns, measured): any origin + credentials
+          - pattern-regex: (?s)AllowedOrigins::all\(\)[^;]{0,400}?allow_credentials\s*:\s*true|allow_credentials\s*:\s*true[^;]{0,400}?AllowedOrigins::all\(\)
+      # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+      - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+      - pattern-not-inside: |
+          #[test]
+          fn $TESTFN(...) { ... }
+      - pattern-not-inside: |
+          #[$TESTATTR::test]
+          async fn $TESTFN(...) { ... }
+      # <<< Rust test code

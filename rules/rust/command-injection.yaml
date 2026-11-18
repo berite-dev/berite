@@ -1,0 +1,157 @@
+# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.rust.command-injection
+    message: >-
+      Request data reaches a process launch: it names the program, or it is the script a shell (sh -c, cmd /C) runs.
+      An attacker can run any command on the server.
+    severity: HIGH
+    languages: [rust]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Run a fixed program with Command::new("program") and pass each value as its own .arg(), never through a
+        shell. Check the value against an allow-list first, and put "--" before it when it could start with "-".
+    mode: taint
+    # >>> shared Rust request sources (D67, rules/rust/README.md); edit in gen.py, not here
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: 'fn $FN(..., $W($P): $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $W($P): $M::$E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $M::$E<$X>, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $E
+              regex: ^(Query|Path|Json|Form|Multipart|TypedHeader|Request)$
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?!([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid|uuid::Uuid)$)
+          - pattern: $P
+      - patterns:
+          - pattern-either:
+              - pattern-inside: 'fn $FN(..., $W($P): $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $W($P): $M::$E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $M::$E<$X>, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $E
+              regex: ^(Query|Path|Json|Form|Multipart|TypedHeader|Request)$
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?!([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid|uuid::Uuid)$)
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
+          - pattern: $P
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  #[$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+              - pattern-inside: |
+                  #[$RM::$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(get|post|put|delete|patch|head|route)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|&str|&'\\w+ str|Option<(String|&str|&'\\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
+          - pattern: $P
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  #[$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+              - pattern-inside: |
+                  #[$RM::$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(get|post|put|delete|patch|head|route)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|&str|&'\\w+ str|Option<(String|&str|&'\\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(body|payload|raw_body)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|(axum::body::|bytes::)?Bytes)$
+          - pattern: $P
+      - patterns:
+          - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(body|payload|raw_body)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|(axum::body::|bytes::)?Bytes)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+    # with --taint-intrafile (the adapter's flag) taint is lost through a closure argument, e.g.
+    # req.headers().get(h).and_then(|v| v.to_str().ok()) (measured; opengrep --test runs without the flag)
+    pattern-propagators:
+      - pattern: let $TO = <... $FROM.$PM(|$PV| $PBODY) ...>;
+        from: $FROM
+        to: $TO
+    # <<< shared Rust request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Command::new($X)
+              - pattern: std::process::Command::new($X)
+              - pattern: tokio::process::Command::new($X)
+              - pattern: process::Command::new($X)
+          - focus-metavariable: $X
+      - patterns:
+          - pattern-either:
+              - pattern: $CMD::new($SH).arg($FLAG).arg($X)
+              - pattern: $CMD::new($SH).args([$FLAG, $X])
+              - pattern: $CMD::new($SH).args(&[$FLAG, $X])
+              - pattern: $CMD::new($SH).args(vec![$FLAG, $X])
+              - patterns:
+                  - pattern-inside: |
+                      let mut $C = $CMD::new($SH);
+                      ...
+                  - pattern-either:
+                      - pattern: $C.arg($FLAG).arg($X)
+                      - pattern: $C.args([$FLAG, $X])
+                      - pattern: $C.args(&[$FLAG, $X])
+          - metavariable-regex:
+              metavariable: $SH
+              regex: ^"(/bin/|/usr/bin/)?(sh|bash|zsh|dash|ksh|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)"$
+          - metavariable-regex:
+              metavariable: $FLAG
+              regex: ^"(-c|/C|/c|-Command|-lc)"$
+          - focus-metavariable: $X

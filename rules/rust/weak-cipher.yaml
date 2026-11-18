@@ -1,0 +1,51 @@
+# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.rust.weak-cipher
+    message: >-
+      A broken cipher or mode is used (DES, 3DES, RC4, RC2, Blowfish, or ECB mode). Its output can be read or
+      forged by an attacker with modest effort; ECB also shows which blocks repeat.
+    severity: MEDIUM
+    languages: [rust]
+    metadata:
+      cwe: ["CWE-327"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use an authenticated cipher: AES-GCM (aes-gcm crate) or ChaCha20-Poly1305 (chacha20poly1305), with a fresh
+        random nonce per message, or a ready box from a vetted crate (age, ring's AEAD).
+    paths:
+      exclude: ["tests/", "benches/"]
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: Cipher::$F()
+                  - pattern: symm::Cipher::$F()
+                  - pattern: openssl::symm::Cipher::$F()
+              - metavariable-regex:
+                  metavariable: $F
+                  regex: ^(des_\w+|rc4|rc2_\w+|bf_\w+|aes_\d+_ecb|camellia_\d+_ecb|cast5_\w+|idea_\w+|seed_\w+)$
+          - patterns:
+              - pattern-either:
+                  - pattern: $T::new(...)
+                  - pattern: $T::new_from_slice(...)
+                  - pattern: $T::new_from_slices(...)
+                  - pattern: $M::$T::new(...)
+                  - pattern: $M::$T::new_from_slice(...)
+              - metavariable-regex:
+                  metavariable: $T
+                  regex: ^(Des|TdesEde2|TdesEde3|TdesEee2|TdesEee3|Rc4|Rc2|Blowfish|BlowfishLE)$
+          - pattern: ecb::Encryptor::<$C>::new(...)
+          - pattern: ecb::Decryptor::<$C>::new(...)
+          - pattern: ecb::Encryptor::<$C>::new_from_slice(...)
+          - pattern: ecb::Decryptor::<$C>::new_from_slice(...)
+      # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+      - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+      - pattern-not-inside: |
+          #[test]
+          fn $TESTFN(...) { ... }
+      - pattern-not-inside: |
+          #[$TESTATTR::test]
+          async fn $TESTFN(...) { ... }
+      # <<< Rust test code

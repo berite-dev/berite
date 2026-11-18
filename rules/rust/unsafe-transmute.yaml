@@ -1,0 +1,40 @@
+# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.rust.unsafe-transmute
+    message: >-
+      mem::transmute reinterprets bits as another type with no checks. A wrong size, alignment, lifetime or invalid
+      value (a bool that is not 0/1, a bad enum tag, a null reference) is undefined behaviour. This is a spot to
+      review, not a proven bug.
+    severity: LOW
+    languages: [rust]
+    metadata:
+      cwe: ["CWE-843"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Prefer safe conversions: from_ne_bytes/to_ne_bytes, as casts, pointer .cast(), bytemuck::cast for plain data,
+        or TryFrom for enums. If transmute stays, give both types explicitly (transmute::<A, B>) and write a SAFETY
+        comment.
+    paths:
+      exclude: ["tests/", "benches/"]
+    patterns:
+      - pattern-either:
+          - pattern: transmute(...)
+          - pattern: transmute::<$A, $B>(...)
+          - pattern: mem::transmute(...)
+          - pattern: mem::transmute::<$A, $B>(...)
+          - pattern: std::mem::transmute(...)
+          - pattern: std::mem::transmute::<$A, $B>(...)
+          - pattern: core::mem::transmute(...)
+          - pattern: std::mem::transmute_copy(...)
+          - pattern: mem::transmute_copy(...)
+      # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+      - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+      - pattern-not-inside: |
+          #[test]
+          fn $TESTFN(...) { ... }
+      - pattern-not-inside: |
+          #[$TESTATTR::test]
+          async fn $TESTFN(...) { ... }
+      # <<< Rust test code

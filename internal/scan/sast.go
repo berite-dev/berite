@@ -377,40 +377,81 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 	return err
 }
 
-// sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod (gosec runs) and a JavaScript/TypeScript
-// or Ruby file outside node_modules (Opengrep runs), lists the Ruby files the Ruby rules can't read (ERB templates:
+// sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod (gosec runs) and a JavaScript/TypeScript,
+// Ruby or Rust file outside node_modules (Opengrep runs), lists the Ruby files the Ruby rules can't read (ERB templates:
 // template rules only; .rake/.ru/Rakefile, HAML/Slim, non-executable ruby scripts: not read at all) and the code
-// files that are not valid UTF-8 (D49-01: Opengrep's regex-backed rules silently skip those). .git is skipped.
-func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid []string) {
-	fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return nil
-		case d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules"):
-			return fs.SkipDir
-		case !d.Type().IsRegular():
-		case strings.HasSuffix(p, ".py"):
-			py = true
-		case d.Name() == "go.mod":
-			gomod = true
-		case unparsedRuby(p), path.Ext(p) == "" && rubyScript(root, p, d):
-			og, unparsed = true, append(unparsed, p)
-		}
-		if err == nil && d.Type().IsRegular() && codeEcosystem(p) != "" {
-			og = true
-			if strings.HasSuffix(p, ".erb") {
-				unparsed = append(unparsed, p)
+// files that are not valid UTF-8 (D49-01: Opengrep's regex-backed rules silently skip those). .git is skipped. skip
+// lists the Rust build output and vendored crates Opengrep leaves out on purpose (D67, rustSkipDir), each safe to pass
+// as an --exclude pattern.
+func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []string) {
+	var others []string // entries named like a skip dir but not skipped: an --exclude pattern matching them would hide them
+	walk := func(dir string, skipping bool) {
+		fs.WalkDir(root.FS(), dir, func(p string, d fs.DirEntry, err error) error {
+			switch {
+			case err != nil:
+				return nil
+			case d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules"):
+				return fs.SkipDir
+			case skipping && p != dir && rustSkipNames[d.Name()]:
+				if d.IsDir() && rustSkipDir(root, p) {
+					skip = append(skip, p)
+					return fs.SkipDir
+				}
+				others = append(others, p)
 			}
-			// shortcut: executable extension-less scripts (also read by Opengrep) are not checked for UTF-8
-			if fi, err := d.Info(); err == nil && fi.Size() <= opengrepMaxBytes {
-				if b, err := root.ReadFile(p); err == nil && !utf8.Valid(b) {
-					invalid = append(invalid, p)
+			switch {
+			case !d.Type().IsRegular():
+			case strings.HasSuffix(p, ".py"):
+				py = true
+			case d.Name() == "go.mod":
+				gomod = true
+			case unparsedRuby(p), path.Ext(p) == "" && rubyScript(root, p, d):
+				og, unparsed = true, append(unparsed, p)
+			}
+			if d.Type().IsRegular() && codeEcosystem(p) != "" {
+				og = true
+				if strings.HasSuffix(p, ".erb") {
+					unparsed = append(unparsed, p)
+				}
+				// shortcut: executable extension-less scripts (also read by Opengrep) are not checked for UTF-8
+				if fi, err := d.Info(); err == nil && fi.Size() <= opengrepMaxBytes {
+					if b, err := root.ReadFile(p); err == nil && !utf8.Valid(b) {
+						invalid = append(invalid, p)
+					}
 				}
 			}
+			return nil
+		})
+	}
+	walk(".", true)
+	// Opengrep's --exclude matches a pattern against the end of any path (measured: "target" also hides a/target), so
+	// a skip dir is left out only when its pattern hits nothing else; otherwise it is scanned like the rest.
+	kept := skip[:0:0]
+	for _, p := range skip {
+		if len(kept) < maxRustSkips && !strings.ContainsAny(p, "*?[]{}!\\") &&
+			!slices.ContainsFunc(others, func(q string) bool { return q == p || strings.HasSuffix(q, "/"+p) }) {
+			kept = append(kept, p)
+		} else {
+			walk(p, false)
 		}
-		return nil
-	})
-	return py, gomod, og, unparsed, invalid
+	}
+	return py, gomod, og, unparsed, invalid, kept
+}
+
+// rustSkipNames are the directory names rustSkipDir may skip; maxRustSkips bounds the --exclude flags of one run.
+var rustSkipNames = map[string]bool{"target": true, "vendor": true, ".cargo": true}
+
+const maxRustSkips = 200
+
+// rustSkipDir (D67): Cargo's build output (target/ next to a Cargo.toml: generated code, copies of dependencies),
+// vendored crates (`cargo vendor` puts them in vendor/ next to Cargo.toml) and a CARGO_HOME inside the tree (.cargo:
+// registry and git checkouts) are third-party or generated code, skipped on purpose like node_modules, not a gap.
+func rustSkipDir(root *os.Root, p string) bool {
+	if path.Base(p) == ".cargo" {
+		return true
+	}
+	fi, err := root.Stat(path.Join(path.Dir(p), "Cargo.toml"))
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // opengrepMaxBytes is Opengrep's --max-target-bytes default: bigger files are skipped (a blind gap of their own).
@@ -434,7 +475,8 @@ func rubyScript(root *os.Root, p string, d fs.DirEntry) bool {
 	return bytes.HasPrefix(line, []byte("#!")) && bytes.Contains(line, []byte("ruby"))
 }
 
-// codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby), "" for any other file.
+// codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust), "" for any other
+// file.
 func codeEcosystem(p string) string {
 	switch path.Ext(p) {
 	case ".js", ".jsx", ".mjs", ".cjs":
@@ -443,6 +485,8 @@ func codeEcosystem(p string) string {
 		return "TypeScript"
 	case ".rb", ".erb":
 		return "Ruby"
+	case ".rs":
+		return "Rust"
 	}
 	return ""
 }
@@ -489,6 +533,7 @@ const (
 	opengrepBlind      = "Opengrep could not check this file (%s), so its earlier findings stay open"
 	opengrepPartial    = "Opengrep checked this file only in part (%s): findings in the rest may be missing, so its earlier findings stay open"
 	opengrepUnfinished = "Opengrep did not finish (%s), so no file was checked by it and earlier findings stay open"
+	rustSkipGapReason  = "Rust build output and vendored crates (target/ or vendor/ next to a Cargo.toml, .cargo) are left out of the code check on purpose, so their earlier findings stay open"
 	notUTF8GapReason   = "Not valid UTF-8: some rules can't run on this file, so its earlier findings stay open"
 	erbGapReason       = "Opengrep has no ERB parser: only Berite's template rules (unescaped <%== output, raw, html_safe) ran on these files; the Ruby code inside <% %> was not checked"
 	templateGapReason  = "Opengrep has no HAML or Slim parser: these templates (and the Ruby inside them) were not checked"
@@ -665,9 +710,20 @@ func sastBase(asset, tool string, r *sastReport) string {
 // are kept (keepOpen), never fixed by this scan.
 func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *os.Root, checkDir func() error,
 	upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, nr *sastNotReported, err error) {
-	py, gomod, og, unparsed, invalid := sastTargets(droot)
+	py, gomod, og, unparsed, invalid, rustSkip := sastTargets(droot)
 	blind = map[string][]string{}
 	nr = &sastNotReported{ByTool: map[string]*int{"bandit": new(int), "gosec": new(int), "opengrep": new(int)}, Min: s.sastMin()}
+	// D67: Rust build output and vendored crates are left out on purpose (rustSkipDir). D67-01: unseen, so their
+	// earlier findings stay open, and one non-blind gap shows the skip. D67-02: "=" so a dir named -x is no option.
+	ogs := opengrep
+	for _, d := range rustSkip {
+		ogs.cmd = append(slices.Clip(ogs.cmd), "--exclude="+d)
+	}
+	if len(rustSkip) > 0 {
+		blind["opengrep"] = slices.Clone(rustSkip)
+		gaps = append(gaps, coverageGap{File: ".", Check: "code", Ecosystem: "Rust", Count: len(rustSkip),
+			Examples: rustSkip[:min(len(rustSkip), maxGapExamples)], Reason: rustSkipGapReason})
+	}
 	// D66: above low, Bandit doesn't print the reports under the threshold (on hermes-agent 156 MB, nearly all low);
 	// its metrics still count them, so Bandit's share of nr comes from there
 	bd := bandit
@@ -687,7 +743,7 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 		parse      func(io.Reader, func(sastReport), func(coverageGap)) error
 	}{{&bd, py, "Bandit", "Python", func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
 		return parseBandit(r, add, gap, banditTotal)
-	}}, {&gosec, gomod, "gosec", "Go", parseGosec}, {&opengrep, og, "Opengrep", "Code", parseOpengrep}} {
+	}}, {&gosec, gomod, "gosec", "Go", parseGosec}, {&ogs, og, "Opengrep", "Code", parseOpengrep}} {
 		if !t.on {
 			continue
 		}
@@ -709,7 +765,7 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 		}
 		spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true}, docker.Tmp}}
 		sctx, cancel := ctx, context.CancelFunc(func() {})
-		if t.sc == &opengrep {
+		if t.sc == &ogs {
 			if s.OpengrepRules != "" {
 				spec.Mounts = append(spec.Mounts, docker.Mount{Type: "bind", Source: s.OpengrepRules, Target: "/rules", ReadOnly: true})
 			}
@@ -725,7 +781,7 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 		}
 		var ogGaps []coverageGap // opengrep's own, kept back until it finished
 		parseGap := addGap
-		if t.sc == &opengrep {
+		if t.sc == &ogs {
 			parseGap = func(g coverageGap) { ogGaps = append(ogGaps, g) }
 		}
 		err := s.sandboxed(sctx, t.sc, spec, func(r io.Reader) error {
@@ -739,7 +795,7 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 			err = &overCap{fmt.Sprintf("report had over %d findings", maxSASTReports)}
 		}
 		unfinished := ""
-		if ce := (*classErr)(nil); t.sc == &opengrep && ctx.Err() == nil {
+		if ce := (*classErr)(nil); t.sc == &ogs && ctx.Err() == nil {
 			if sctx.Err() != nil {
 				unfinished = fmt.Sprintf("still running after %s", opengrepTimeout)
 			} else if errors.As(err, &ce) && ce.class == "scanner_oom" {

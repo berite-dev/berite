@@ -1,0 +1,37 @@
+# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.rust.cookie-insecure
+    message: >-
+      A cookie is built with secure(false) or http_only(false). It is sent over plain HTTP, or page script (any XSS)
+      can read it, so a session or token in it can be stolen.
+    severity: MEDIUM
+    languages: [rust]
+    metadata:
+      cwe: ["CWE-614", "CWE-1004"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Set .secure(true) and .http_only(true) (and SameSite Lax or Strict) on session and auth cookies. Only a cookie
+        that page script must read may skip http_only, and it must hold no secret.
+    paths:
+      exclude: ["tests/", "benches/"]
+    patterns:
+      - pattern-either:
+          - pattern: $C.secure(false)
+          - pattern: $C.http_only(false)
+          - pattern: $C.set_secure(false)
+          - pattern: $C.set_http_only(false)
+          - pattern: $C.set_secure(Some(false))
+          - pattern: $C.set_http_only(Some(false))
+          - pattern: $C.with_secure(false)
+          - pattern: $C.with_http_only(false)
+      # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+      - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+      - pattern-not-inside: |
+          #[test]
+          fn $TESTFN(...) { ... }
+      - pattern-not-inside: |
+          #[$TESTATTR::test]
+          async fn $TESTFN(...) { ... }
+      # <<< Rust test code

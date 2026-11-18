@@ -1,0 +1,53 @@
+# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.rust.shell-command-variable
+    message: >-
+      A shell (sh -c, cmd /C) runs a command string held in a variable or field. Whoever can set that value (a
+      tenant setting, a request handled in another file, a config file) can run any command; check where it comes from.
+    severity: MEDIUM
+    languages: [rust]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Run a fixed program with Command::new("program") and pass values as separate .arg()s. If operators must
+        configure a whole command, keep it in a file only they can write and never let users or tenants set it.
+    paths:
+      exclude: ["tests/", "benches/", "build.rs", "examples/"]
+    patterns:
+      - pattern-either:
+          - pattern: $CMD::new($SH).arg($FLAG).arg($X)
+          - pattern: $CMD::new($SH).args([$FLAG, $X])
+          - pattern: $CMD::new($SH).args(&[$FLAG, $X])
+          - patterns:
+              - pattern-inside: |
+                  let mut $C = $CMD::new($SH);
+                  ...
+              - pattern-either:
+                  - pattern: $C.arg($FLAG).arg($X)
+                  - pattern: $C.args([$FLAG, $X])
+                  - pattern: $C.args(&[$FLAG, $X])
+      - metavariable-regex:
+          metavariable: $SH
+          regex: ^"(/bin/|/usr/bin/)?(sh|bash|zsh|dash|ksh|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)"$
+      - metavariable-regex:
+          metavariable: $FLAG
+          regex: ^"(-c|/C|/c|-Command|-lc)"$
+      # a variable or a field, plain or borrowed; built strings are shell-command-built's, literals are fine
+      - metavariable-regex:
+          metavariable: $X
+          regex: ^&?(\w+\.)*\w+$
+      - metavariable-regex:
+          metavariable: $X
+          regex: ^(?![A-Z][A-Z0-9_]*$)
+      # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+      - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+      - pattern-not-inside: |
+          #[test]
+          fn $TESTFN(...) { ... }
+      - pattern-not-inside: |
+          #[$TESTATTR::test]
+          async fn $TESTFN(...) { ... }
+      # <<< Rust test code

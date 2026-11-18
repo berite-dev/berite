@@ -371,7 +371,7 @@ func TestCredentialRule(t *testing.T) {
 	for in, want := range map[string]string{
 		`x := "` + sec + `"`:                         `x := "[redacted]"`,
 		`connect("db", "u", "` + sec + `")`:          `connect("[redacted]", "[redacted]", "[redacted]")`,
-		"k := `" + sec + "` // don't log it":         "k := `[redacted]` // don't log it",
+		"k := `" + sec + "` // don't log it":         "k := `[redacted]` //[redacted]",
 		`hash = rb'` + sec + `' + f"{x}"`:            `hash = rb'[redacted]' + f"[redacted]"`,
 		"v = '''\n" + sec + "\n'''":                  "v = '''[redacted]'''",
 		`s = "ab\"` + sec + `"; t = 'it''s'`:         `s = "[redacted]"; t = [redacted]`, // two literals in a row: one value
@@ -393,6 +393,12 @@ func TestCredentialRule(t *testing.T) {
 		"cat <<EOF > .env\nPW=" + sec + "\nEOF":         "cat <<EOF [redacted]",
 		`docker login -u ci --password ` + sec + ` reg`: `docker login -u ci --password [redacted] reg`,
 		`run -p ` + sec + ` db`:                         `run -p [redacted] db`,
+		// D67: Rust byte and raw strings (a `"` inside a raw string too): each cut to the end of the line
+		`EncodingKey::from_secret(b"` + sec + `")`: `EncodingKey:[redacted]`,
+		`const API_KEY: &str = r#"` + sec + `"#;`:  `const API_KEY: &str = [redacted]`,
+		`const K: &str = r#"a"` + sec + `"#;`:      `const K: &str = [redacted]`,
+		// D67-04: a comment on the flagged line, // to the end of its line, /* … */ (or to the end if unclosed)
+		`let pw = "x"; // was ` + sec + "\nf(\"http://a\") /* " + sec + ` */ g() /* ` + sec: "let pw = \"[redacted]\"; //[redacted]\nf(\"[redacted]\") /*[redacted]*/ g() /*[redacted]",
 	} {
 		for _, rule := range []sastReport{{ruleID: "B105"}, {ruleID: "G101"}, {ruleID: "g101"}, {cwe: []string{"CWE-259"}}, {cwe: []string{"CWE-321"}}} {
 			rule.title, rule.description = in, in
@@ -528,22 +534,22 @@ func TestSASTTargets(t *testing.T) {
 	os.MkdirAll(filepath.Join(dir, "node_modules", "x"), 0o700)
 	os.WriteFile(filepath.Join(dir, "node_modules", "x", "index.js"), nil, 0o600)
 	os.WriteFile(filepath.Join(dir, "main.py"), nil, 0o600)
-	if py, gomod, og, _, _ := sastTargets(open()); !py || gomod || og {
+	if py, gomod, og, _, _, _ := sastTargets(open()); !py || gomod || og {
 		t.Errorf("py + node_modules only: %v %v %v", py, gomod, og)
 	}
 	os.WriteFile(filepath.Join(dir, "app.tsx"), nil, 0o600)
-	if _, _, og, _, _ := sastTargets(open()); !og {
+	if _, _, og, _, _, _ := sastTargets(open()); !og {
 		t.Error("app.tsx not seen")
 	}
 	os.Remove(filepath.Join(dir, "app.tsx"))
 	os.WriteFile(filepath.Join(dir, "user.rb"), nil, 0o600)
-	if _, _, og, unparsed, _ := sastTargets(open()); !og || len(unparsed) != 0 {
+	if _, _, og, unparsed, _, _ := sastTargets(open()); !og || len(unparsed) != 0 {
 		t.Errorf("user.rb: %v %v", og, unparsed)
 	}
 	os.Remove(filepath.Join(dir, "user.rb"))
 	os.WriteFile(filepath.Join(dir, "show.html.erb"), nil, 0o600)
 	os.WriteFile(filepath.Join(dir, "Rakefile"), nil, 0o600)
-	if _, _, og, unparsed, _ := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Rakefile show.html.erb]" {
+	if _, _, og, unparsed, _, _ := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Rakefile show.html.erb]" {
 		t.Errorf("erb + Rakefile: %v %v", og, unparsed)
 	}
 	// D49-05: HAML, Gemfile and a non-executable ruby script are listed (an executable one is read by Opengrep, a
@@ -557,9 +563,55 @@ func TestSASTTargets(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "show.html.erb"), []byte("<p>caf\xe9</p>"), 0o600)
 	os.WriteFile(filepath.Join(dir, "ok.js"), []byte("// café\n"), 0o600)
 	os.WriteFile(filepath.Join(dir, "x.py"), []byte("# caf\xe9\n"), 0o600)
-	if _, _, og, unparsed, invalid := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Gemfile Rakefile a.html.haml plain show.html.erb]" ||
+	if _, _, og, unparsed, invalid, _ := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Gemfile Rakefile a.html.haml plain show.html.erb]" ||
 		fmt.Sprint(invalid) != "[l1.rb show.html.erb]" {
 		t.Errorf("D49-05/01: %v %v %v", og, unparsed, invalid)
+	}
+}
+
+// TestSASTTargetsRust (D67): a .rs file runs Opengrep (ecosystem Rust). target/ and vendor/ next to a Cargo.toml and
+// any .cargo dir are skipped and listed for --exclude; their files make no UTF-8 gap. A target/ without a Cargo.toml
+// is scanned, and so is a skip dir whose pattern would also hide it (Opengrep's --exclude matches path ends).
+func TestSASTTargetsRust(t *testing.T) {
+	dir := t.TempDir()
+	put := func(p, s string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte(s), 0o600)
+	}
+	run := func() (bool, []string, []string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, _, invalid, skip := sastTargets(r)
+		return og, invalid, skip
+	}
+	put("vendor/x/lib.rs", "fn x() {}\n") // no Cargo.toml yet: scanned
+	if og, _, skip := run(); !og || len(skip) != 0 || codeEcosystem("a/b.rs") != "Rust" {
+		t.Errorf("plain vendor/: %v %v", og, skip)
+	}
+	put("Cargo.toml", "[package]\n")
+	put("src/main.rs", "fn main() {}\n")
+	put("target/debug/build/out.rs", "caf\xe9")
+	put("crates/a/Cargo.toml", "[package]\n")
+	put("crates/a/vendor/y/lib.rs", "caf\xe9")
+	put(".cargo/registry/z/lib.rs", "fn z() {}\n")
+	put("tools/target/keep.rs", "caf\xe9") // no Cargo.toml in tools/: real code
+	og, invalid, skip := run()
+	if !og || fmt.Sprint(skip) != "[.cargo crates/a/vendor vendor]" || fmt.Sprint(invalid) != "[tools/target/keep.rs target/debug/build/out.rs]" {
+		// "target" would also hide tools/target, so the top-level target/ is scanned (and its bad file is a gap)
+		t.Errorf("skip %v invalid %v", skip, invalid)
+	}
+	os.RemoveAll(filepath.Join(dir, "tools"))
+	if _, invalid, skip := run(); fmt.Sprint(skip) != "[.cargo crates/a/vendor target vendor]" || len(invalid) != 0 {
+		t.Errorf("without tools/target: skip %v invalid %v", skip, invalid)
+	}
+	// D67-02: a crate dir named like an option is skipped like any other (runSAST passes --exclude=-x/target)
+	put("-x/Cargo.toml", "[package]\n")
+	put("-x/target/out.rs", "fn o() {}\n")
+	if _, _, skip := run(); fmt.Sprint(skip) != "[-x/target .cargo crates/a/vendor target vendor]" {
+		t.Errorf("-x crate: skip %v", skip)
 	}
 }
 

@@ -183,7 +183,8 @@ test('D41-04 scan detail: "Code not checked" gap group with reasons, D42 not-rep
   await page.goto(`/app/#/scans/${o!.id}`);
   await ready(page);
   await expect(page.locator('.unreported')).toContainText(`${nr.count.toLocaleString('en')} low code findings not reported`);
-  for (const [t, c] of Object.entries(nr.by_tool)) if (c) await expect(page.locator('.unreported')).toContainText(`${t} ${c.toLocaleString('en')}`);
+  // the line names tools as the gaps do (D66-03: "Bandit", "Opengrep", "gosec"), so the case is not checked
+  for (const [t, c] of Object.entries(nr.by_tool)) if (c) await expect(page.locator('.unreported')).toContainText(new RegExp(`${t} ${c.toLocaleString('en')}`, 'i'));
   const imp = (await scans(page)).find((s) => s.type === 'import' && s.status === 'done');
   test.skip(!imp, 'no import');
   await page.goto('/app/#/scans');
