@@ -1,0 +1,142 @@
+# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.rust.template-injection
+    message: >-
+      Request data is used as template source (Tera one_off, render_str or add_raw_template; Handlebars
+      render_template or register_template_string; MiniJinja render_str or add_template). Template code from a user can
+      read server data and, with helpers, do more.
+    severity: HIGH
+    languages: [rust]
+    metadata:
+      cwe: ["CWE-1336"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep templates in files or constants the app ships, and pass user values only as context variables
+        (tera.render("page.html", &ctx)).
+    mode: taint
+    # >>> shared Rust request sources (D67, rules/rust/README.md); edit in gen.py, not here
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: 'fn $FN(..., $W($P): $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $W($P): $M::$E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $M::$E<$X>, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $E
+              regex: ^(Query|Path|Json|Form|Multipart|TypedHeader|Request)$
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?!([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid|uuid::Uuid)$)
+          - pattern: $P
+      - patterns:
+          - pattern-either:
+              - pattern-inside: 'fn $FN(..., $W($P): $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $W($P): $M::$E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $M::$E<$X>, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $E
+              regex: ^(Query|Path|Json|Form|Multipart|TypedHeader|Request)$
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?!([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid|uuid::Uuid)$)
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
+          - pattern: $P
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  #[$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+              - pattern-inside: |
+                  #[$RM::$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(get|post|put|delete|patch|head|route)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|&str|&'\\w+ str|Option<(String|&str|&'\\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
+          - pattern: $P
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  #[$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+              - pattern-inside: |
+                  #[$RM::$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(get|post|put|delete|patch|head|route)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|&str|&'\\w+ str|Option<(String|&str|&'\\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(body|payload|raw_body)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|(axum::body::|bytes::)?Bytes)$
+          - pattern: $P
+      - patterns:
+          - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(body|payload|raw_body)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|(axum::body::|bytes::)?Bytes)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+    # with --taint-intrafile (the adapter's flag) taint is lost through a closure argument, e.g.
+    # req.headers().get(h).and_then(|v| v.to_str().ok()) (measured; opengrep --test runs without the flag)
+    pattern-propagators:
+      - pattern: let $TO = <... $FROM.$PM(|$PV| $PBODY) ...>;
+        from: $FROM
+        to: $TO
+    # <<< shared Rust request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Tera::one_off($X, ...)
+              - pattern: tera::Tera::one_off($X, ...)
+              - pattern: $T.render_str($X, ...)
+              - pattern: $T.add_raw_template($N, $X)
+              - pattern: $T.render_template($X, ...)
+              - pattern: $T.register_template_string($N, $X)
+              - pattern: $T.add_template($N, $X)
+              - pattern: $T.add_template_owned($N, $X)
+              - pattern: $T.template_from_str($X)
+          - focus-metavariable: $X

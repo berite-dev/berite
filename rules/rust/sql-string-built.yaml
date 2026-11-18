@@ -1,0 +1,99 @@
+# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.rust.sql-string-built
+    message: >-
+      SQL text is built at run time (format!, + or concat) and run as raw SQL. If any spliced value can come from a
+      user, the query can be changed (SQL injection); even a trusted value breaks on quotes.
+    severity: HIGH
+    languages: [rust]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep the SQL constant and bind values ($1/?1 with .bind() or params![]), or use Diesel's query builder or
+        the checked sqlx::query! macro. Table or column names that must vary come from a fixed allow-list.
+    paths:
+      exclude: ["tests/", "benches/", "build.rs"]
+    mode: taint
+    # BUILT: any string built at run time, for the known raw-SQL APIs. SQL: a built string whose text starts like a
+    # statement, for an app's own query/execute wrapper (any receiver).
+    pattern-sources:
+      - label: BUILT
+        pattern-either:
+          - pattern: format!($S, $A, ...)
+          # QA-D67-01: a method-call argument (x.trim()) keeps format!'s arguments raw tokens, so $S, $A don't match
+          - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"\s*,[^;{}]*'
+          - patterns:
+              - pattern: format!($S)
+              - metavariable-regex:
+                  metavariable: $S
+                  regex: .*\{[A-Za-z_]
+          - patterns:
+              - pattern: $A + $B
+              - pattern-not: '"..." + "..."'
+          - pattern: '[...].concat()'
+      - label: SQL
+        pattern-regex: '(?i)format!\(\s*"\s*(?:select|insert|update|delete|replace|merge|with)\s(?:[^"\\]|\\.)*"\s*,[^;{}]*'
+      - label: SQL
+        patterns:
+          - pattern-either:
+              - pattern: format!($S, $A, ...)
+              - pattern: format!($S)
+              - pattern: $S.to_string() + $B
+              - pattern: $S.to_owned() + $B
+              - pattern: String::from($S) + $B
+          - metavariable-regex:
+              metavariable: $S
+              regex: (?i)^r?#*"\s*(select|insert|update|delete|replace|merge|with)\s(.|\n)*(\{|'$)
+    pattern-sinks:
+      - requires: BUILT
+        patterns:
+          - pattern-either:
+              - pattern: diesel::sql_query($Q)
+              - pattern: sql_query($Q)
+              - pattern: diesel::dsl::sql::<$T>($Q)
+              - pattern: sql::<$T>($Q)
+              - pattern: sqlx::query($Q)
+              - pattern: sqlx::query_as($Q)
+              - pattern: sqlx::query_as::<$X, $Y>($Q)
+              - pattern: sqlx::query_scalar($Q)
+              - pattern: sqlx::query_scalar::<$X, $Y>($Q)
+              - pattern: sqlx::raw_sql($Q)
+              - pattern: $C.batch_execute($Q)
+              - pattern: $C.execute_batch($Q)
+              - pattern: $C.simple_query($Q)
+              - pattern: $C.prepare($Q)
+              - pattern: $C.prepare_cached($Q)
+              - pattern: $C.query_row($Q, ...)
+              - pattern: $C.execute($Q, $ARGS)
+              - pattern: $C.query($Q, $ARGS)
+              - pattern: $C.query_one($Q, $ARGS)
+              - pattern: $C.query_opt($Q, $ARGS)
+          - focus-metavariable: $Q
+          # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+          - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+          - pattern-not-inside: |
+              #[test]
+              fn $TESTFN(...) { ... }
+          - pattern-not-inside: |
+              #[$TESTATTR::test]
+              async fn $TESTFN(...) { ... }
+          # <<< Rust test code
+      - requires: SQL
+        patterns:
+          - pattern: $C.$F($Q, ...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(query|query_\w+|execute|execute_\w+|exec|exec_\w+|raw_query|run_query|run_sql|sql)$
+          - focus-metavariable: $Q
+          # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+          - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+          - pattern-not-inside: |
+              #[test]
+              fn $TESTFN(...) { ... }
+          - pattern-not-inside: |
+              #[$TESTATTR::test]
+              async fn $TESTFN(...) { ... }
+          # <<< Rust test code

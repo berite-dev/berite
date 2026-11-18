@@ -1,0 +1,64 @@
+# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.rust.unsafe-raw-parts
+    message: >-
+      A slice, Vec or String is built from a raw pointer and a length that is not the length of a live buffer
+      (from_raw_parts), or a Vec's length is set by hand (set_len). If the length is larger than what was written,
+      the code reads uninitialised or foreign memory. This is a spot to review, not a proven bug.
+    severity: LOW
+    languages: [rust]
+    metadata:
+      cwe: ["CWE-125", "CWE-787"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Take the length from the buffer itself (v.len(), v.capacity() after writing), check it against the
+        allocation first, or use safe APIs (Vec::with_capacity + extend, read_exact, spare_capacity_mut). Write a
+        SAFETY comment for what makes the length valid.
+    paths:
+      exclude: ["tests/", "benches/"]
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: $M::from_raw_parts($P, $N)
+                  - pattern: $M::from_raw_parts_mut($P, $N)
+                  - pattern: std::slice::from_raw_parts($P, $N)
+                  - pattern: std::slice::from_raw_parts_mut($P, $N)
+                  - pattern: core::slice::from_raw_parts($P, $N)
+                  - pattern: $M::from_raw_parts($P, $N, $CAP)
+              # the length of a live buffer is the usual safe shape
+              - pattern-not: $M::from_raw_parts($P, $V.len())
+              - pattern-not: $M::from_raw_parts_mut($P, $V.len())
+              - pattern-not: $M::from_raw_parts($P, $V.len(), $CAP)
+              - pattern-not: std::slice::from_raw_parts($P, $V.len())
+              - pattern-not: std::slice::from_raw_parts_mut($P, $V.len())
+              - pattern-not: $M::from_raw_parts($P, 0)
+              # a length taken from a live buffer or clamped to one first
+              - pattern-not-inside: |
+                  let $N = <... $V.len() ...>;
+                  ...
+              - pattern-not-inside: |
+                  let $N = $A.min($B);
+                  ...
+          - patterns:
+              - pattern: $V.set_len($N)
+              - pattern-not: $V.set_len(0)
+              # shrinking never exposes unwritten memory
+              - pattern-not: $V.set_len($A - $B)
+              - pattern-not-inside: |
+                  $V.reserve($N);
+                  ...
+              - pattern-not-inside: |
+                  let mut $V = Vec::with_capacity($N);
+                  ...
+      # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+      - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+      - pattern-not-inside: |
+          #[test]
+          fn $TESTFN(...) { ... }
+      - pattern-not-inside: |
+          #[$TESTATTR::test]
+          async fn $TESTFN(...) { ... }
+      # <<< Rust test code

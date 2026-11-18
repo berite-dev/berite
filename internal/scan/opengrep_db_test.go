@@ -21,7 +21,7 @@ import (
 // pack (js, ruby), one test file each. Needs the Docker socket.
 func TestOpengrepRules(t *testing.T) {
 	rules, _ := filepath.Abs("../../rules")
-	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*"} // test file glob after the rule name (.rb, .erb)
+	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*", "rust": ".rs"} // test file glob after the rule name (.rb, .erb, .rs)
 	var yamls []string
 	for p := range packs {
 		y, _ := filepath.Glob(filepath.Join(rules, p, "*.yaml"))
@@ -57,6 +57,22 @@ func TestOpengrepRules(t *testing.T) {
 		for _, want := range []string{"id: berite." + pack + "." + name + "\n", "message:", "severity:", "cwe:", "confidence:", "fix_hint:", "Licensed AGPL-3.0"} {
 			if !strings.Contains(string(b), want) || len(tests) != 1 {
 				t.Errorf("%s: %q missing or test files %v", name, want, tests)
+			}
+		}
+		// QA-D67-04: the redactor leaves message and fix hint alone (a 32-character name like
+		// danger_accept_invalid_certs/hostnames reads as a token)
+		key := -1 // indent of the message:/fix_hint: key whose folded text this is
+		for _, l := range strings.Split(string(b), "\n") {
+			in := len(l) - len(strings.TrimLeft(l, " "))
+			switch k := strings.TrimSpace(l); {
+			case k == "message: >-" || k == "fix_hint: >-":
+				key = in
+			case key >= 0 && in > key:
+				if got := scrub(l); got != l {
+					t.Errorf("%s: rule text redacted: %q", name, got)
+				}
+			default:
+				key = -1
 			}
 		}
 	}

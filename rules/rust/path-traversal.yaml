@@ -1,0 +1,195 @@
+# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.rust.path-traversal
+    message: >-
+      Request data is used as a file path (Path::join, PathBuf::push, File::open, fs::read*, NamedFile, ServeFile)
+      without a check that it stays inside the intended folder. "../" or an absolute path reads or writes any file
+      the server can reach.
+    severity: HIGH
+    languages: [rust]
+    metadata:
+      cwe: ["CWE-22"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep only the last component (Path::new(x).file_name()), or reject any component that is not
+        Component::Normal, or canonicalize the joined path and check it starts_with the canonical base folder.
+        Rocket's PathBuf segment guard already refuses "..".
+    mode: taint
+    # >>> shared Rust request sources (D67, rules/rust/README.md); edit in gen.py, not here
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: 'fn $FN(..., $W($P): $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $W($P): $M::$E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $M::$E<$X>, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $E
+              regex: ^(Query|Path|Json|Form|Multipart|TypedHeader|Request)$
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?!([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid|uuid::Uuid)$)
+          - pattern: $P
+      - patterns:
+          - pattern-either:
+              - pattern-inside: 'fn $FN(..., $W($P): $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $W($P): $M::$E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $M::$E<$X>, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $E
+              regex: ^(Query|Path|Json|Form|Multipart|TypedHeader|Request)$
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?!([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid|uuid::Uuid)$)
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
+          - pattern: $P
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  #[$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+              - pattern-inside: |
+                  #[$RM::$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(get|post|put|delete|patch|head|route)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|&str|&'\\w+ str|Option<(String|&str|&'\\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
+          - pattern: $P
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  #[$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+              - pattern-inside: |
+                  #[$RM::$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(get|post|put|delete|patch|head|route)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|&str|&'\\w+ str|Option<(String|&str|&'\\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(body|payload|raw_body)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|(axum::body::|bytes::)?Bytes)$
+          - pattern: $P
+      - patterns:
+          - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(body|payload|raw_body)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|(axum::body::|bytes::)?Bytes)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+    # with --taint-intrafile (the adapter's flag) taint is lost through a closure argument, e.g.
+    # req.headers().get(h).and_then(|v| v.to_str().ok()) (measured; opengrep --test runs without the flag)
+    pattern-propagators:
+      - pattern: let $TO = <... $FROM.$PM(|$PV| $PBODY) ...>;
+        from: $FROM
+        to: $TO
+    # <<< shared Rust request sources
+    pattern-sanitizers:
+      - pattern: $X.file_name()
+      - pattern: sanitize_filename::sanitize(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $X.contains("..")
+              - pattern: $X.starts_with(...)
+              - pattern: $X.components()
+          - focus-metavariable: $X
+        by-side-effect: true
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $B.join($X)
+              - patterns:
+                  # PathBuf::push only: Vec::push has the same name, so the buffer must be a known PathBuf
+                  - pattern-either:
+                      - pattern-inside: |
+                          let mut $B = PathBuf::$CTOR(...);
+                          ...
+                      - pattern-inside: |
+                          let mut $B: PathBuf = $V;
+                          ...
+                      - pattern-inside: |
+                          let mut $B = $P.to_path_buf();
+                          ...
+                      - pattern-inside: |
+                          let mut $B = $P.join(...);
+                          ...
+                      - pattern-inside: 'fn $FN(..., $B: &mut PathBuf, ...) { ... }'
+                  - pattern: $B.push($X)
+              - pattern: File::open($X)
+              - pattern: File::create($X)
+              - pattern: $FS::File::open($X)
+              - pattern: $FS::File::create($X)
+              - pattern: $O.read(true).open($X)
+              - pattern: $O.write(true).open($X)
+              - pattern: $O.create(true).open($X)
+              - pattern: $O.append(true).open($X)
+              - pattern: NamedFile::open($X)
+              - pattern: NamedFile::open_async($X)
+              - pattern: actix_files::NamedFile::open($X)
+              - pattern: rocket::fs::NamedFile::open($X)
+              - pattern: tower_http::services::ServeFile::new($X)
+              - pattern: tower_http::services::ServeDir::new($X)
+              - pattern: ServeFile::new($X)
+              - pattern: ServeDir::new($X)
+              - patterns:
+                  - pattern-either:
+                      - pattern: fs::$F($X, ...)
+                      - pattern: std::fs::$F($X, ...)
+                      - pattern: tokio::fs::$F($X, ...)
+                  - metavariable-regex:
+                      metavariable: $F
+                      regex: ^(read|read_to_string|read_dir|write|remove_file|remove_dir|remove_dir_all|create_dir|create_dir_all|copy|rename|metadata|canonicalize|hard_link|set_permissions)$
+          # any component check stored in a variable or tested in an if before the sink (the by-side-effect sanitizer
+          # above misses a check inside a longer || / && expression, measured). shortcut: the checked value is not
+          # tied to the sink's value; upgrade if a benchmark shows a check on one name hiding a flow of another
+          - pattern-not-inside: |
+              let $R = <... $CHK.components() ...>;
+              ...
+          - pattern-not-inside: |
+              if <... $CHK.components() ...> { ... }
+              ...
+          - focus-metavariable: $X

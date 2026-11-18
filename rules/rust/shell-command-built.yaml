@@ -1,0 +1,62 @@
+# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.rust.shell-command-built
+    message: >-
+      A shell (sh -c, bash -c, cmd /C) runs a command string built at run time with format!, + or concat. Any value
+      spliced in that holds quotes, ; or $( ) runs as extra commands.
+    severity: HIGH
+    languages: [rust]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Drop the shell: Command::new("program").arg(value) passes each value as one argument. If a shell is really
+        needed, keep the script constant and pass values as positional parameters (sh -c 'cmd "$1"' sh value).
+    paths:
+      exclude: ["tests/", "benches/", "build.rs"]
+    patterns:
+      - pattern-either:
+          - pattern: $CMD::new($SH).arg($FLAG).arg($X)
+          - pattern: $CMD::new($SH).args([$FLAG, $X])
+          - pattern: $CMD::new($SH).args(&[$FLAG, $X])
+          - patterns:
+              - pattern-inside: |
+                  let mut $C = $CMD::new($SH);
+                  ...
+              - pattern-either:
+                  - pattern: $C.arg($FLAG).arg($X)
+                  - pattern: $C.args([$FLAG, $X])
+                  - pattern: $C.args(&[$FLAG, $X])
+      - metavariable-regex:
+          metavariable: $SH
+          regex: ^"(/bin/|/usr/bin/)?(sh|bash|zsh|dash|ksh|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)"$
+      - metavariable-regex:
+          metavariable: $FLAG
+          regex: ^"(-c|/C|/c|-Command|-lc)"$
+      - metavariable-pattern:
+          metavariable: $X
+          pattern-either:
+            - pattern: format!($S, $A, ...)
+            - pattern: '&format!($S, $A, ...)'
+            - patterns:
+                - pattern-either:
+                    - pattern: format!($S)
+                    - pattern: '&format!($S)'
+                - metavariable-regex:
+                    metavariable: $S
+                    regex: .*\{[A-Za-z_]
+            - pattern: $A + $B
+            - pattern: '&($A + $B)'
+            - pattern: '[...].concat()'
+            - pattern: '&[...].concat()'
+      # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+      - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+      - pattern-not-inside: |
+          #[test]
+          fn $TESTFN(...) { ... }
+      - pattern-not-inside: |
+          #[$TESTATTR::test]
+          async fn $TESTFN(...) { ... }
+      # <<< Rust test code
