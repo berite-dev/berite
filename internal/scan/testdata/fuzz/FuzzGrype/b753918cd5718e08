@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"alertsByPackage\":[{\"pACkAge\":{\"tYpe\":\"deb\"},\"Alerts\":[{\"tYpe\":\"distro-eol\"}]}0")

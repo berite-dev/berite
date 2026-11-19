@@ -367,6 +367,13 @@ func parseProwler(r io.Reader, add func(cloudReport) error, seen func(check, reg
 			return n, err
 		}
 	}
+	// More() is false at "}" too, so "[}", "[…]]" and "[…]x" end here: only "]" then EOF is a whole report (QA-FZ-01).
+	if t, err := dec.Token(); err != nil || t != json.Delim(']') {
+		return n, fmt.Errorf("prowler output: want the array's closing ] (%v)", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return n, fmt.Errorf("prowler output: data after the array (%v)", err)
+	}
 	return n, nil
 }
 

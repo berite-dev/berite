@@ -37,11 +37,18 @@ type ignoreRule struct {
 	neg     bool   // "!pattern": a match keeps the file in
 	dirOnly bool   // "pattern/": matches folders only
 	re      *regexp.Regexp
+	lits    []string // the pattern's literal runs: a path that lacks one cannot match, so re never runs on it (QA-FZ-02)
+	// shortcut: 1,000 lines whose literals are in every path still run 1M regexes (~0.3 s; ~5 s under -race); a regexp-free glob matcher if that ever matters.
 }
 
 // hits reports whether r matches file (a slash path relative to the root) or one of its folders; a dirOnly rule only
 // its folders. So "rules/js/" ignores every file under it. One match per rule: re itself ends in "(/.*)?$" (D60-02).
 func (r *ignoreRule) hits(file string) bool {
+	for _, l := range r.lits {
+		if !strings.Contains(file, l) {
+			return false
+		}
+	}
 	return r.re.MatchString(file)
 }
 
@@ -77,7 +84,13 @@ func compileIgnore(s string) (ignoreRule, error) {
 	if p = strings.TrimPrefix(p, "/"); p == "" {
 		return r, nil
 	}
-	var b strings.Builder
+	var b, run strings.Builder
+	flush := func() {
+		if run.Len() > 0 && !slices.Contains(r.lits, run.String()) {
+			r.lits = append(r.lits, run.String())
+		}
+		run.Reset()
+	}
 	b.WriteString("^")
 	if !anchored {
 		b.WriteString("(?:.*/)?")
@@ -86,7 +99,8 @@ func compileIgnore(s string) (ignoreRule, error) {
 		switch {
 		case strings.HasPrefix(p[i:], "**/") && (i == 0 || p[i-1] == '/'):
 			b.WriteString("(?:.*/)?")
-			i += 3
+			for i += 3; strings.HasPrefix(p[i:], "**/"); i += 3 { // "**/**/" = "**/", as in git; one group per run (QA-FZ-02)
+			}
 		case p[i:] == "/**":
 			b.WriteString("/.*")
 			i += 3
@@ -133,13 +147,19 @@ func compileIgnore(s string) (ignoreRule, error) {
 			}
 			c, n := utf8.DecodeRuneInString(p[i+1:])
 			b.WriteString(regexp.QuoteMeta(string(c)))
+			run.WriteRune(c)
 			i += 1 + n
+			continue
 		default:
 			c, n := utf8.DecodeRuneInString(p[i:])
 			b.WriteString(regexp.QuoteMeta(string(c)))
+			run.WriteRune(c)
 			i += n
+			continue
 		}
+		flush() // a wildcard ends the literal run
 	}
+	flush()
 	// The path itself or a path under it (a folder): one regex, not one per ancestor folder (D60-02).
 	if r.dirOnly {
 		b.WriteString("/.*$")
@@ -217,26 +237,39 @@ func parseIgnore(data string, files []string) (rules []ignoreRule, gaps []covera
 	// Breadth by the tree, not by probe names (D60-03): first each line on its own, then what is left together.
 	if len(files) > 0 && len(rules) > 0 {
 		hits := make([]int, len(rules))
-		for _, f := range files {
-			for j := range rules {
-				if !rules[j].neg && rules[j].hits(f) {
+		hit := make([]bool, len(files)*len(rules)) // [file*len(rules)+rule]: "together" reuses it, no second regex pass (QA-FZ-02)
+		same := map[string]int{}                   // a repeated pattern is matched once
+		for j := range rules {
+			if rules[j].neg {
+				continue
+			}
+			k, dup := same[rules[j].re.String()]
+			if !dup {
+				same[rules[j].re.String()] = j
+			}
+			for i, f := range files {
+				if dup && hit[i*len(rules)+k] || !dup && rules[j].hits(f) {
 					hits[j]++
+					hit[i*len(rules)+j] = true
 				}
 			}
 		}
 		kept := rules[:0:0]
+		pos := make([]bool, len(rules)) // kept and not "!": "!" lines never lower the share (D60-11)
 		for j, r := range rules {
 			if 2*hits[j] >= len(files) {
 				add(&broad, r.line, fmt.Sprintf("%s (%d %% of files)", r.text, 100*hits[j]/len(files)))
 			} else {
-				kept = append(kept, r)
+				kept, pos[j] = append(kept, r), !r.neg
 			}
 		}
-		pos := slices.DeleteFunc(slices.Clone(kept), func(r ignoreRule) bool { return r.neg }) // "!" lines never lower the share (D60-11)
 		n := 0
-		for _, f := range files {
-			if matchIgnore(pos, f) != nil {
-				n++
+		for i := range files {
+			for j := range rules {
+				if pos[j] && hit[i*len(rules)+j] {
+					n++
+					break
+				}
 			}
 		}
 		if rules = kept; 2*n >= len(files) {
