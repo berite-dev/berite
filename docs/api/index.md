@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-05
+revision_date: 2026-11-19
 ---
 
 # API
@@ -64,3 +64,5 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 | [`POST /v1/hooks/gitlab`](webhooks.md) | GitLab webhook |
 | [`GET /v1/outbound`](meta.md#outbound) | Hosts this install can reach |
 | [`GET /v1/meta`](meta.md#meta) | Name, version, license, source |
+
+Coding agents use the same token at `POST /mcp`, which is off by default. See [Connect a coding agent (MCP)](../use/mcp.md).

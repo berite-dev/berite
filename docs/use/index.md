@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-05
+revision_date: 2026-11-19
 ---
 
 # Use Berite
@@ -32,3 +32,4 @@ Everything you can do in the app, you can also do with the [API](../api/index.md
 - [Findings](findings.md), [Triage](triage.md) and [Coverage gaps](coverage-gaps.md): reading and working through the results.
 - [Exports](exports.md): SBOM and SARIF files.
 - [Repositories and pull requests](repositories.md), [Web apps](web-apps.md), [Cloud accounts](cloud-accounts.md), [Container images](container-images.md) and [Scheduled rescans](rescans.md).
+- [Connect a coding agent (MCP)](mcp.md): let Claude Code, Codex or another agent read and fix your findings.

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-17
+revision_date: 2026-11-19
 ---
 
 # Configuration
@@ -38,7 +38,8 @@ You set these once during the [install](install.md).
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
-| `BERITE_ALLOWED_HOSTS` | api | `localhost,127.0.0.1,::1` | `Host` header values the `/v1` routes accept; others get `421`. Add your public host name when you run behind a reverse proxy. |
+| `BERITE_ALLOWED_HOSTS` | api | `localhost,127.0.0.1,::1` | `Host` header values the `/v1` routes and `/mcp` accept; others get `421`. Add your public host name when you run behind a reverse proxy. |
+| `BERITE_MCP` | api | `off` | The MCP endpoint `/mcp` for coding agents: `off` (answers `404`), `read` (read tools only) or `on` (read tools plus starting and cancelling scans and ignoring findings). Any other value stops the api from starting. See [Connect a coding agent](../use/mcp.md). |
 | `BERITE_SOURCE_URL` | api | `https://github.com/berite-dev/berite` | The source-code link `/v1/meta` returns, as the AGPL asks. Change it if you run a modified version. |
 | `BERITE_HTTP_ADDR` | api | `0.0.0.0:8080` in the image, `127.0.0.1:8080` outside it | Address the HTTP server listens on. Compose publishes it on `127.0.0.1:8080` only. Not passed by Compose. |
 | `BERITE_WEB_DIR` | api | `/web` in the image, `./web/landing` outside it | Folder of static files served at `/`. Not passed by Compose. |
