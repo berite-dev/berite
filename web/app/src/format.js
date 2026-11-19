@@ -136,6 +136,10 @@ export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en')} $
 export const REASONS = { false_positive: 'false positive', accepted_risk: 'accepted risk', ignore_file: '.beriteignore' }
 /** A finding's status as its row says it: "ignored by .beriteignore" (D60), else the status. */
 export const statusText = (f) => (f.ignored_reason === 'ignore_file' ? 'ignored by .beriteignore' : f.status)
+/** D70-04: triage an agent made over MCP, from the note's mark: 'ignored' ("[via MCP] <note>"), 'restored' (the trace
+ * "[via MCP] restored (was ignored as …)" an MCP restore leaves on an open or fixed finding; a REST restore clears it), else ''. */
+export const viaMcp = (f) => (!f.ignored_note?.startsWith('[via MCP] ') || f.ignored_reason === 'ignore_file' ? ''
+  : f.status === 'ignored' ? 'ignored' : 'restored')
 
 /** A license finding's license as the UI says it (D35: "unknown" means the lockfile gave none). */
 export const licenseText = (f) => (f.license === 'unknown' ? 'No license found' : f.license)

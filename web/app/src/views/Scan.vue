@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, all, download, isLive, stateWord, usePoll } from '../api.js'
-import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText } from '../format.js'
+import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 
 const route = useRoute()
@@ -43,6 +43,7 @@ watch(() => scan.value?.status === 'done' && scan.value.id, loadFound)
 watch(() => route.params.id, (id) => { if (id) load() }, { immediate: true })
 
 const done = computed(() => scan.value?.status === 'done')
+const mcpIgnored = computed(() => found.value?.filter((f) => viaMcp(f) === 'ignored').length ?? 0) // D70-04
 const exports = [
   { key: 'sbom', label: 'Download SBOM', what: 'CycloneDX JSON: every component the scan found.', ext: 'cdx.json' },
   // D48: converted from the CycloneDX SBOM when the scan finishes; older scans have none (404)
@@ -194,6 +195,8 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
 
       <!-- D60: null = no .beriteignore; a PR scan whose default branch has none gets {patterns: 0} -->
       <p v-if="scan?.ignore_file && (scan.ignore_file.patterns || scan.ignore_file.gaps)" class="panel unreported">{{ plural(scan.ignore_file.ignored, 'finding') }} ignored by .beriteignore ({{ plural(scan.ignore_file.patterns, 'pattern') }}).</p>
+      <!-- D70-04: of the findings last seen in this scan, the ones an agent ignored over MCP -->
+      <p v-if="mcpIgnored" class="panel unreported">{{ plural(mcpIgnored, 'finding') }} last seen in this scan {{ mcpIgnored === 1 ? 'was' : 'were' }} ignored over MCP by an agent. <RouterLink :to="{ path: '/findings', query: { repo, via: 'mcp', status: 'ignored' } }">Show {{ mcpIgnored === 1 ? 'it' : 'them' }}</RouterLink></p>
       <!-- D42: Bandit/gosec results under BERITE_SAST_MIN_SEVERITY are not stored; say how many, never hide it -->
       <p v-if="hasNotReported(scan?.sast_not_reported)" class="panel unreported">{{ notReported(scan.sast_not_reported) }}</p>
 

@@ -289,25 +289,27 @@ func mdText(s string, n int) string {
 	if s == "" {
 		return ""
 	}
+	return "`" + mdEscape.Replace(Inert(s, n)) + "`"
+}
+
+var mdEscape = strings.NewReplacer("`", "'", "|", `\|`, "\n", " ", "\t", " ")
+
+// Inert makes scanned text safe to hand on as data (PR comments via mdText, MCP results D70): control characters
+// other than newline and tab, bidi controls, and invisible format characters (Cf: tag chars, zero-width ones, BOM, soft
+// hyphen; and U+2028/2029) become spaces (no spoofed names, D39-03; no hidden text for an agent, D70-02); at most n
+// runes, then "…".
+func Inert(s string, n int) string {
 	var b strings.Builder
-	b.WriteByte('`')
 	for i, r := range []rune(s) {
 		if i == n {
 			b.WriteString("…")
 			break
 		}
-		switch {
-		case unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r):
-			b.WriteByte(' ')
-		case r == '`':
-			b.WriteByte('\'')
-		case r == '|':
-			b.WriteString(`\|`)
-		default:
-			b.WriteRune(r)
+		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			r = ' '
 		}
+		b.WriteRune(r)
 	}
-	b.WriteByte('`')
 	return b.String()
 }
 

@@ -1,6 +1,6 @@
 // Command berite is the single Berite binary. Roles (ADR-0001, docs/backend/decisions.md):
 //
-//	berite api          HTTP server: landing page, /v1 API
+//	berite api          HTTP server: landing page, /v1 API, /mcp (D70, BERITE_MCP)
 //	berite worker       runs queued scan jobs in Docker sandboxes
 //	berite all          api + worker in one process (single-node dev)
 //	berite docker-guard the only process with the Docker socket (D61): serves the calls internal/docker makes on
@@ -43,6 +43,7 @@ import (
 	"github.com/berite-dev/berite/internal/db"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/dockerguard"
+	"github.com/berite-dev/berite/internal/mcp"
 	"github.com/berite-dev/berite/internal/queue"
 	"github.com/berite-dev/berite/internal/sarif"
 	"github.com/berite-dev/berite/internal/scan"
@@ -284,6 +285,10 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 		return errors.New("BERITE_API_TOKEN is required for the api role (generate: openssl rand -hex 32)")
 	}
 	hosts := strings.Split(env("BERITE_ALLOWED_HOSTS", "localhost,127.0.0.1,::1"), ",")
+	mcpMode, err := mcp.Mode(os.Getenv("BERITE_MCP")) // D70
+	if err != nil {
+		return err
+	}
 	v1 := func(h http.HandlerFunc) http.HandlerFunc { return web.RequireHost(hosts, web.RequireToken(token, h)) }
 	meta := map[string]string{"name": "berite", "version": version, "license": "AGPL-3.0", "source": svc.Tool.InformationURI}
 
@@ -301,6 +306,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 	})
 	mux.HandleFunc("GET /v1/meta", func(w http.ResponseWriter, r *http.Request) { web.JSON(w, http.StatusOK, meta) })
 	routeV1(mux, svc, v1)
+	routeMCP(mux, mcpMode, mcp.New(svc, mcpMode, version, token), hosts, token)
 	// Webhooks (D39) authenticate with their own secret (HMAC / token), not the API token; the Host check stays.
 	mux.HandleFunc("POST /v1/hooks/github", web.RequireHost(hosts, svc.GitHubHook))
 	mux.HandleFunc("POST /v1/hooks/gitlab", web.RequireHost(hosts, svc.GitLabHook))
@@ -318,7 +324,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 	if err != nil {
 		return err
 	}
-	slog.Info("http listening", "addr", ln.Addr().String(), "version", version)
+	slog.Info("http listening", "addr", ln.Addr().String(), "version", version, "mcp", mcpMode)
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -410,4 +416,18 @@ func healthcheck() int {
 		return 1
 	}
 	return 0
+}
+
+// routeMCP registers /mcp (D70) for every method. off: 404 before any check, as if there were no endpoint. read, on:
+// the API's Host and token checks plus the Origin check (MCP's DNS-rebinding rule), then the MCP server.
+func routeMCP(mux *http.ServeMux, mode string, srv http.Handler, hosts []string, token string) {
+	h := web.RequireHost(hosts, web.RequireOrigin(hosts, web.RequireToken(token, srv.ServeHTTP)))
+	if mode == "off" {
+		h = func(w http.ResponseWriter, r *http.Request) {
+			web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		}
+	}
+	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} { // a bare "/mcp" would clash with "GET /"
+		mux.HandleFunc(m+" /mcp", h)
+	}
 }

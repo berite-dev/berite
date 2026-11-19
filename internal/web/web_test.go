@@ -79,6 +79,32 @@ func TestDecodeJSON(t *testing.T) {
 	}
 }
 
+// D70: a browser page on another origin (DNS rebinding, a plain cross-site fetch) is refused before anything else;
+// no Origin (CLI agents, curl) passes.
+func TestRequireOrigin(t *testing.T) {
+	h := RequireOrigin([]string{"localhost", "127.0.0.1", " ::1"}, func(w http.ResponseWriter, r *http.Request) {})
+	for origin, want := range map[string]int{
+		"": 200, "http://127.0.0.1:8080": 200, "http://LOCALHOST:5173": 200, "https://[::1]:8443": 200,
+		"http://evil.example": 403, "http://127.0.0.1.nip.io:8080": 403, "null": 403, "file://": 403, "not a url": 403,
+		"http://user@evil.example": 403,
+	} {
+		r := httptest.NewRequest("POST", "/mcp", nil)
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		h(w, r)
+		if w.Code != want || (want == 403 && w.Header().Get("Access-Control-Allow-Origin") != "") {
+			t.Errorf("Origin %q: %d, want %d", origin, w.Code, want)
+		}
+	}
+	w := httptest.NewRecorder()
+	Headers(http.NotFoundHandler()).ServeHTTP(w, httptest.NewRequest("POST", "/mcp", nil))
+	if w.Header().Get("Cache-Control") != "no-store" {
+		t.Error("/mcp: Cache-Control no-store missing")
+	}
+}
+
 func TestRequireHost(t *testing.T) {
 	h := RequireHost([]string{"localhost", "127.0.0.1", " ::1"}, func(w http.ResponseWriter, r *http.Request) {})
 	for host, want := range map[string]int{

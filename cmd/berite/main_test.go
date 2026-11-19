@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/berite-dev/berite/internal/db"
+	"github.com/berite-dev/berite/internal/mcp"
 	"github.com/berite-dev/berite/internal/scan"
 	"github.com/berite-dev/berite/internal/web"
 )
@@ -229,6 +230,59 @@ func TestRescanInterval(t *testing.T) {
 	for _, v := range []string{"1d", "30s", "0", "-1h", "abc", "24"} {
 		if _, err := rescanInterval(v); err == nil || !strings.Contains(err.Error(), "BERITE_RESCAN_INTERVAL") {
 			t.Errorf("%q accepted: %v", v, err)
+		}
+	}
+}
+
+// D70: BERITE_MCP off (or empty) → /mcp is 404 for every method before any check; read/on → Host, Origin, token, then
+// the MCP server (POST only). The static site's GET / keeps working next to it.
+func TestMCPRoutes(t *testing.T) {
+	for v, want := range map[string]string{"": "off", "off": "off", "read": "read", "on": "on"} {
+		if got, err := mcp.Mode(v); err != nil || got != want {
+			t.Errorf("BERITE_MCP=%q: %q %v", v, got, err)
+		}
+	}
+	for _, v := range []string{"ON", "true", "1", "write"} {
+		if _, err := mcp.Mode(v); err == nil {
+			t.Errorf("BERITE_MCP=%q accepted", v)
+		}
+	}
+	list := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	type c struct {
+		method, host, origin, auth string
+		code                       int
+	}
+	for mode, cases := range map[string][]c{
+		"off": {{"POST", "localhost", "", "Bearer tok", 404}, {"GET", "localhost", "", "", 404}, {"DELETE", "evil.example", "", "", 404}},
+		"on": {
+			{"POST", "localhost", "", "", 401}, {"POST", "localhost", "", "Bearer wrong", 401}, {"POST", "localhost", "", "tok", 401},
+			{"POST", "localhost", "http://evil.example", "Bearer tok", 403}, {"POST", "localhost", "http://evil.example", "", 403},
+			{"POST", "evil.example", "", "Bearer tok", 421}, {"GET", "localhost", "", "Bearer tok", 405},
+			{"DELETE", "localhost", "", "Bearer tok", 405}, {"POST", "localhost", "", "Bearer tok", 200},
+			{"POST", "localhost:8080", "http://localhost:8080", "Bearer tok", 200},
+		},
+	} {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("site")) })
+		routeMCP(mux, mode, mcp.New(&scan.Service{}, mode, "test", "tok"), []string{"localhost"}, "tok")
+		for _, x := range cases {
+			r := httptest.NewRequest(x.method, "http://"+x.host+"/mcp", strings.NewReader(list))
+			r.Header.Set("Content-Type", "application/json")
+			for k, v := range map[string]string{"Origin": x.origin, "Authorization": x.auth} {
+				if v != "" {
+					r.Header.Set(k, v)
+				}
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			if w.Code != x.code || w.Header().Get("Access-Control-Allow-Origin") != "" {
+				t.Errorf("%s %+v: %d %s", mode, x, w.Code, w.Body)
+			}
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+		if w.Body.String() != "site" {
+			t.Errorf("%s: GET / %d", mode, w.Code)
 		}
 	}
 }

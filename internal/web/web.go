@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"slices"
@@ -48,10 +49,28 @@ func RequireHost(allowed []string, h http.HandlerFunc) http.HandlerFunc {
 		if hn, _, err := net.SplitHostPort(host); err == nil {
 			host = hn
 		}
-		host = strings.Trim(host, "[]")
-		if !slices.ContainsFunc(allowed, func(a string) bool { return strings.EqualFold(strings.TrimSpace(a), host) }) {
+		if !hostAllowed(allowed, strings.Trim(host, "[]")) {
 			JSON(w, http.StatusMisdirectedRequest, map[string]string{"error": "host not allowed"})
 			return
+		}
+		h(w, r)
+	}
+}
+
+func hostAllowed(allowed []string, host string) bool {
+	return slices.ContainsFunc(allowed, func(a string) bool { return strings.EqualFold(strings.TrimSpace(a), host) })
+}
+
+// RequireOrigin answers 403 when an Origin header is present and its host is not in allowed (MCP Streamable HTTP's
+// DNS-rebinding rule, D70). No Origin passes: CLI agents send none. No CORS headers are ever set.
+func RequireOrigin(allowed []string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if o := r.Header.Values("Origin"); len(o) > 0 {
+			u, err := url.Parse(o[0])
+			if len(o) > 1 || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || !hostAllowed(allowed, u.Hostname()) {
+				JSON(w, http.StatusForbidden, map[string]string{"error": "origin not allowed"})
+				return
+			}
 		}
 		h(w, r)
 	}
@@ -68,7 +87,7 @@ func Headers(h http.Handler) http.Handler {
 		hd.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 		hd.Set("Cross-Origin-Opener-Policy", "same-origin")
 		hd.Set("Cross-Origin-Resource-Policy", "same-origin")
-		if strings.HasPrefix(r.URL.Path, "/v1/") {
+		if strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == "/mcp" {
 			hd.Set("Cache-Control", "no-store")
 		}
 		h.ServeHTTP(w, r)

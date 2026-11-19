@@ -41,6 +41,7 @@ nav = [
     "use/cloud-accounts.md",
     "use/container-images.md",
     "use/rescans.md",
+    "use/mcp.md",
   ] },
   { "API" = [
     "api/index.md",

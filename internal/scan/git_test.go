@@ -231,6 +231,19 @@ func TestMDText(t *testing.T) {
 	if got := mdText("", 3); got != "" {
 		t.Errorf("empty: %q", got)
 	}
+	// D70: the same cleaning for JSON data (MCP), minus the Markdown escapes: newlines and tabs stay.
+	got = Inert("a\u202eb\u0085c\r\n\td\x00e\u2066`|\x7f", 200)
+	if want := "a b c \n\td e `| "; got != want {
+		t.Errorf("Inert = %q, want %q", got, want)
+	}
+	if got := Inert("abcdef", 3); got != "abc…" {
+		t.Errorf("Inert cap: %q", got)
+	}
+	// D70-02: invisible format characters (tag chars spelling "hi", ZWSP/ZWNJ/ZWJ, WJ, BOM, soft hyphen, MVS, LS, PS)
+	got = Inert("a\U000E0068\U000E0069b\u200b\u200c\u200d\u2060\ufeff\u00ad\u180e\u2028\u2029c é", 200)
+	if want := "a  b         c é"; got != want {
+		t.Errorf("Inert Cf = %q, want %q", got, want)
+	}
 }
 
 // TestHookAuth: the checks before any DB access. 404 while the secret is unset; 401 for a missing, wrong or
