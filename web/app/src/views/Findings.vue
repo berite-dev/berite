@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { all, triage } from '../api.js'
-import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText } from '../format.js'
+import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy } from '../format.js'
 
 // the severity cards (BUG-32): DAST's info findings get one too, so the cards add up to the list
 const LEDGER = [...SEVERITIES, 'info']
@@ -34,14 +34,14 @@ onUnmounted(() => mq.removeEventListener('change', onMq))
 
 // filters live in the URL, so a scan can link to its repository's findings
 const q = computed(() => {
-  const v = { repo: '', kind: '', sev: '', status: 'open', reachable: '', ...route.query }
+  const v = { repo: '', kind: '', sev: '', status: 'open', reachable: '', kev: '', sort: '', ...route.query }
   if (v.kind === 'all') v.kind = '' // the API's word for every kind (D35)
   return v
 })
 function setQ(patch) {
   const next = { ...route.query, ...patch }
   for (const k of Object.keys(next)) if (next[k] === '' || next[k] == null) delete next[k]
-  if ('repo' in patch || 'kind' in patch || 'sev' in patch || 'status' in patch || 'reachable' in patch) limit.value = 100
+  if (Object.keys(patch).some((k) => k !== 'f')) limit.value = 100 // a new filter or order starts at the first page
   return router.replace({ query: next })
 }
 
@@ -56,11 +56,13 @@ const repos = computed(() => {
 const reachKey = (r) => (r.kind !== 'dependency' ? '' : r.reachable == null ? 'unknown' : String(r.reachable))
 const scoped = computed(() => rows.value.filter((r) =>
   (!q.value.repo || r.repo === q.value.repo) && (!q.value.kind || r.kind === q.value.kind) &&
-  (!q.value.reachable || reachKey(r) === q.value.reachable) &&
+  (!q.value.reachable || reachKey(r) === q.value.reachable) && (q.value.kev !== 'true' || r.kev === true) &&
   (q.value.status === 'all' || r.status === q.value.status)))
 const counts = computed(() => Object.fromEntries(LEDGER.map((s) => [s, scoped.value.filter((r) => r.severity === s).length])))
+// D72 sort=risk: Grype's risk first, not rated (null) last, then the default order
+const byRisk = (a, b) => (q.value.sort === 'risk' ? (b.risk ?? -1) - (a.risk ?? -1) : 0)
 const shown = computed(() => scoped.value.filter((r) => !q.value.sev || r.severity === q.value.sev)
-  .sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || b.last_seen.localeCompare(a.last_seen) || b.id - a.id))
+  .sort((a, b) => byRisk(a, b) || sevRank(a.severity) - sevRank(b.severity) || b.last_seen.localeCompare(a.last_seen) || b.id - a.id))
 const visible = computed(() => shown.value.slice(0, limit.value))
 const selected = computed(() => (q.value.f ? rows.value.find((r) => String(r.id) === q.value.f) : wide.value ? shown.value[0] : null) ?? null)
 
@@ -96,7 +98,7 @@ const sourcesText = (f) => (f.sources.length > 1 ? `${f.sources.length} sources`
 // differ only by text, so they get the detail's short fingerprint)
 const rowName = (f) => [findingTitle(f), f.title !== f.rule_id && f.kind !== 'license' && f.rule_id,
   (f.loc || `no location, fingerprint ${f.fingerprint?.replace(/^h1:/, '').slice(0, 8)}`) + (q.value.repo ? '' : ` in ${f.repo}`),
-  f.kind === 'cloud' ? f.region : f.resource, f.parameter, reachText(f), sourcesText(f), f.status !== 'open' ? statusText(f) : f.reopen_count && 'reopened'].filter(Boolean).join(', ')
+  f.kind === 'cloud' ? f.region : f.resource, f.parameter, reachText(f), kevText(f), epssText(f), sourcesText(f), f.status !== 'open' ? statusText(f) : f.reopen_count && 'reopened'].filter(Boolean).join(', ')
   .replace(/\s+/g, ' ').trim() // as the AX tree reads it (an imported tool name may hold newlines)
 // BUG-58: two findings can still read alike (2 keys on one line of one file); those get the short fingerprint
 const rowNames = computed(() => {
@@ -224,12 +226,26 @@ async function back() {
             <option value="unknown">Unknown</option>
           </select>
         </label>
+        <!-- D72: CISA KEV entries only; the API's ?kev=true -->
+        <label class="filter">Exploits
+          <select class="select" :value="q.kev" @change="setQ({ kev: $event.target.value, f: '' })">
+            <option value="">Any</option>
+            <option value="true">Known exploited</option>
+          </select>
+        </label>
         <label class="filter">Status
           <select class="select" :value="q.status" @change="setQ({ status: $event.target.value, f: '' })">
             <option value="open">Open</option>
             <option value="fixed">Fixed</option>
             <option value="ignored">Ignored</option>
             <option value="all">Any status</option>
+          </select>
+        </label>
+        <!-- D72: the default stays most severe first; ?sort=risk as the API spells it -->
+        <label class="filter">Order
+          <select class="select" :value="q.sort" @change="setQ({ sort: $event.target.value })">
+            <option value="">Most severe first</option>
+            <option value="risk">Most urgent first</option>
           </select>
         </label>
         <p class="count" aria-live="polite">
@@ -240,7 +256,7 @@ async function back() {
       <div class="work">
         <div class="list panel">
           <table>
-            <caption class="sr-only">Findings, most severe first. Choose one to see its details.</caption>
+            <caption class="sr-only">Findings, {{ q.sort === 'risk' ? 'most urgent' : 'most severe' }} first. Choose one to see its details.</caption>
             <thead>
               <tr>
                 <th scope="col">Severity</th>
@@ -259,7 +275,7 @@ async function back() {
                 <td><span class="sev" :class="sevClass(f.severity)">{{ f.severity }}</span></td>
                 <td>
                   <button class="rowbtn" type="button" :aria-label="rowNames.get(f.id)" :aria-current="selected?.id === f.id ? 'true' : null" @click.stop="pick(f)">{{ findingTitle(f) }}</button>
-                  <span class="sub mono">{{ kindName(f.kind) }}<template v-if="f.title !== f.rule_id && f.kind !== 'license'"> · <span v-if="f.kind === 'cloud'"><!-- D47: check ids run to 60 characters; break after _ --><template v-for="(p, i) in f.rule_id.split(/(?<=_)/)" :key="i"><wbr v-if="i">{{ p }}</template></span><span v-else :class="{ nobr: f.kind !== 'dast' }">{{ f.rule_id }}</span></template><template v-if="rowNote(f)"> · <span :class="{ nobr: !['iac', 'cloud'].includes(f.kind) }"><!-- N-5: an IaC resource breaks after . or _ before mid-word --><template v-for="(p, i) in rowNote(f).split(/(?<=[._])/)" :key="i"><wbr v-if="i">{{ p }}</template></span></template><template v-if="reachText(f)"> · <span v-if="f.reachable" class="tag">Reachable</span><span v-else class="nobr">Not reachable</span></template><template v-if="f.status === 'open' && f.reopen_count"> · <span class="tag">Reopened</span></template></span>
+                  <span class="sub mono">{{ kindName(f.kind) }}<template v-if="f.kev"> · <span class="tag kev">Known exploited</span><template v-if="f.kev_ransomware"> · <span class="nobr">ransomware</span></template></template><template v-if="epssText(f)"> · <span class="nobr">{{ epssText(f) }}</span></template><template v-if="f.title !== f.rule_id && f.kind !== 'license'"> · <span v-if="f.kind === 'cloud'"><!-- D47: check ids run to 60 characters; break after _ --><template v-for="(p, i) in f.rule_id.split(/(?<=_)/)" :key="i"><wbr v-if="i">{{ p }}</template></span><span v-else :class="{ nobr: f.kind !== 'dast' }">{{ f.rule_id }}</span></template><template v-if="rowNote(f)"> · <span :class="{ nobr: !['iac', 'cloud'].includes(f.kind) }"><!-- N-5: an IaC resource breaks after . or _ before mid-word --><template v-for="(p, i) in ['iac', 'cloud'].includes(f.kind) ? rowNote(f).split(/(?<=[._])/) : [rowNote(f)]" :key="i"><wbr v-if="i">{{ p }}</template></span></template><template v-if="reachText(f)"> · <span v-if="f.reachable" class="tag">Reachable</span><span v-else class="nobr">Not reachable</span></template><template v-if="f.status === 'open' && f.reopen_count"> · <span class="tag">Reopened</span></template></span>
                   <span class="sub mono phone">{{ f.loc || '—' }} · <template v-if="f.kind === 'cloud'">{{ f.repo }} · {{ f.region }}</template><template v-else>{{ sourcesText(f) }}</template><template v-if="f.status !== 'open'"> · {{ statusText(f) }}</template></span>
                 </td>
                 <td class="c-loc">
@@ -284,7 +300,7 @@ async function back() {
               </tr>
               <tr v-if="!shown.length">
                 <td colspan="6" class="empty">No findings match these filters.
-                  <button class="link" type="button" @click="setQ({ repo: '', kind: '', sev: '', reachable: '', status: 'all' })">Show all</button>
+                  <button class="link" type="button" @click="setQ({ repo: '', kind: '', sev: '', reachable: '', kev: '', status: 'all' })">Show all</button>
                 </td>
               </tr>
             </tbody>
@@ -313,6 +329,9 @@ async function back() {
               <dd v-if="selected.fixed_in?.length" class="mono">{{ selected.fixed_in.join(', ') }}</dd>
               <dd v-else>No fix known yet</dd>
               <dt>Vulnerability</dt><dd class="mono">{{ vulnIds(selected).join(', ') }}</dd>
+              <template v-if="selected.kind === 'dependency'">
+                <dt>Risk</dt><dd class="risk">{{ riskText(selected) }}<span v-if="riskWhy(selected)" class="why">{{ riskWhy(selected) }}</span></dd>
+              </template>
               <template v-if="reachText(selected)">
                 <dt>Reachability</dt>
                 <dd>{{ reachText(selected) }}: {{ selected.reachable ? 'govulncheck found a call path from this module to the vulnerable code.' : 'govulncheck found no call from this module to the vulnerable code. It stays listed, since a later change can call it.' }}</dd>

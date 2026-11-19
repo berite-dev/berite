@@ -121,7 +121,7 @@ func TestParseReports(t *testing.T) {
 		]}],"experimental_config":{"licenses":{"summary":false}}}`
 	var rs []report
 	add := func(r report) { rs = append(rs, r) }
-	if err := parseGrype(strings.NewReader(grypeJSON), add); err != nil {
+	if _, err := parseGrype(strings.NewReader(grypeJSON), add); err != nil {
 		t.Fatal(err)
 	}
 	if err := parseOSV(strings.NewReader(osvJSON), add); err != nil {
@@ -144,10 +144,10 @@ func TestParseReports(t *testing.T) {
 	if err := parseOSV(strings.NewReader(""), add); err != nil {
 		t.Error("empty osv output:", err)
 	}
-	if err := parseGrype(strings.NewReader(`{"matches":null}`), add); err != nil || len(rs) != 4 {
+	if _, err := parseGrype(strings.NewReader(`{"matches":null}`), add); err != nil || len(rs) != 4 {
 		t.Error("null matches:", err)
 	}
-	if err := parseGrype(strings.NewReader(`{"matches":[{"vulnerability":`), add); err == nil {
+	if _, err := parseGrype(strings.NewReader(`{"matches":[{"vulnerability":`), add); err == nil {
 		t.Error("truncated report accepted")
 	}
 }
@@ -171,7 +171,7 @@ func TestOSVSBOM(t *testing.T) {
 		`{"name":"stdlib","purl":"pkg:golang/stdlib@1.27.3"},{"name":"x","purl":"npm/x@1"}],` +
 		`"dependencies":[{"ref":"pkg:github/actions/download-artifact@v3"}],"x":[1,{"y":null}]}`
 	var out strings.Builder
-	gaps, err := osvSBOM(strings.NewReader(in), &out)
+	gaps, _, err := osvSBOM(strings.NewReader(in), &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,10 +206,10 @@ func TestOSVSBOM(t *testing.T) {
 	}
 	// An empty SBOM stays valid; a truncated one is an error.
 	out.Reset()
-	if gaps, err := osvSBOM(strings.NewReader(`{"components":[]}`), &out); err != nil || len(gaps) != 0 || out.String() != `{"components":[]}` {
+	if gaps, _, err := osvSBOM(strings.NewReader(`{"components":[]}`), &out); err != nil || len(gaps) != 0 || out.String() != `{"components":[]}` {
 		t.Errorf("empty: %v %v %s", gaps, err, out.String())
 	}
-	if _, err := osvSBOM(strings.NewReader(`{"components":[{"purl":"pkg:npm/a@1"}`), io.Discard); err == nil {
+	if _, _, err := osvSBOM(strings.NewReader(`{"components":[{"purl":"pkg:npm/a@1"}`), io.Discard); err == nil {
 		t.Error("truncated SBOM accepted")
 	}
 }
@@ -240,7 +240,7 @@ func TestFixVersions(t *testing.T) {
 	} {
 		var rs []report
 		add := func(r report) { rs = append(rs, r) }
-		if err := parseGrype(strings.NewReader(c.grype), add); err != nil {
+		if _, err := parseGrype(strings.NewReader(c.grype), add); err != nil {
 			t.Fatal(c.name, err)
 		}
 		if err := parseOSV(strings.NewReader(c.osv), add); err != nil {

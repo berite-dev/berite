@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"maps"
 	"strings"
 
 	"github.com/berite-dev/berite/internal/jsonstream"
@@ -82,7 +83,8 @@ type Out struct {
 	FixedIn     []string // versions that fix a dependency finding (properties.fixed_in); empty = none known
 	Suppressed  string   // the finding is ignored (D34): suppressions[0].justification "<reason>: <note>"; "" = not
 	Sources     []Source
-	Resource    string // a cloud finding's resource ARN/id (D47): logicalLocations kind "resource"; "" = none
+	Resource    string         // a cloud finding's resource ARN/id (D47): logicalLocations kind "resource"; "" = none
+	Props       map[string]any // more result properties (D72: kev, kev_ransomware, kev_added, epss, epss_percentile, risk); nil = none
 }
 
 // FingerprintKey names Berite's value in partialFingerprints (SARIF 3.27.17 recommends "name/vN").
@@ -92,7 +94,8 @@ const schemaURI = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/sc
 
 // Write writes a SARIF 2.1.0 log with one run for tool, encoding each result as it arrives. One run, not one per
 // scanner (D32): importers such as DefectDojo take each run's results separately, so a shared finding doubled.
-func Write(w io.Writer, tool Tool, results iter.Seq[Out]) error {
+// props (nil = none) become the run's properties (D69 c0: coverage_gaps).
+func Write(w io.Writer, tool Tool, props map[string]any, results iter.Seq[Out]) error {
 	bw := bufio.NewWriter(w)
 	enc := json.NewEncoder(bw)
 	enc.SetEscapeHTML(false)
@@ -108,7 +111,14 @@ func Write(w io.Writer, tool Tool, results iter.Seq[Out]) error {
 			return err
 		}
 	}
-	bw.WriteString("]}]}\n")
+	bw.WriteString("]")
+	if props != nil {
+		bw.WriteString(`,"properties":`)
+		if err := enc.Encode(props); err != nil {
+			return err
+		}
+	}
+	bw.WriteString("}]}\n")
 	return bw.Flush()
 }
 
@@ -183,5 +193,6 @@ func result(o Out) any {
 	if len(o.FixedIn) > 0 {
 		r.Properties["fixed_in"] = o.FixedIn
 	}
+	maps.Copy(r.Properties, o.Props)
 	return r
 }

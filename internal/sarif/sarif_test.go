@@ -2,6 +2,7 @@ package sarif
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"slices"
 	"strings"
@@ -24,7 +25,7 @@ func TestWrite(t *testing.T) {
 	secret := Out{RuleID: "aws-access-token", Level: "error", Message: "aws-access-token", URI: "cfg/app.yaml", Line: 2,
 		Suppressed: "false_positive: test fixture, not a real key", Sources: []Source{{"gitleaks", "8.30.1", "aws-access-token"}}}
 	var buf bytes.Buffer
-	if err := Write(&buf, tool, slices.Values([]Out{secret, dep, mal})); err != nil {
+	if err := Write(&buf, tool, nil, slices.Values([]Out{secret, dep, mal})); err != nil {
 		t.Fatal(err)
 	}
 	if os.Getenv("UPDATE_GOLDEN") == "1" {
@@ -60,7 +61,7 @@ func TestWrite(t *testing.T) {
 
 	// No results: still the one (empty) run, valid.
 	buf.Reset()
-	if err := Write(&buf, tool, slices.Values([]Out(nil))); err != nil {
+	if err := Write(&buf, tool, nil, slices.Values([]Out(nil))); err != nil {
 		t.Fatal(err)
 	}
 	if err := validate(t, buf.Bytes()); err != nil {
@@ -68,6 +69,28 @@ func TestWrite(t *testing.T) {
 	}
 	if n := strings.Count(buf.String(), `"tool"`); n != 1 {
 		t.Errorf("empty export: %d runs", n)
+	}
+
+	// D69 c0: run properties (an EOL distro's coverage gap) stay schema-valid; nil writes none (checked above).
+	buf.Reset()
+	gaps := []map[string]any{{"check": "vulnerabilities", "ecosystem": "ubuntu 18.04", "count": 89}}
+	if err := Write(&buf, tool, map[string]any{"coverage_gaps": gaps}, slices.Values([]Out{dep})); err != nil {
+		t.Fatal(err)
+	}
+	var log struct {
+		Runs []struct {
+			Results    []any
+			Properties struct {
+				CoverageGaps []struct{ Ecosystem string } `json:"coverage_gaps"`
+			}
+		}
+	}
+	if err := validate(t, buf.Bytes()); err != nil {
+		t.Errorf("SARIF 2.1.0 schema, run properties: %v", err)
+	}
+	if err := json.Unmarshal(buf.Bytes(), &log); err != nil || len(log.Runs) != 1 || len(log.Runs[0].Results) != 1 ||
+		len(log.Runs[0].Properties.CoverageGaps) != 1 || log.Runs[0].Properties.CoverageGaps[0].Ecosystem != "ubuntu 18.04" {
+		t.Errorf("run properties: %v %s", err, buf.String())
 	}
 }
 

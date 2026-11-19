@@ -109,6 +109,9 @@ td .sub.phone { display: none; }
 .detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
 .detail dt { color: var(--muted); font-size: var(--fs-small); line-height: 20px; }
 .detail dd { overflow-wrap: anywhere; }
+/* D72: the risk's why on its own line, in the text colour; the KEV badge in text colour, never a severity's */
+.detail .risk .why { display: block; margin-top: 2px; font-size: var(--fs-small); }
+.tag.kev { color: var(--text); font-weight: 500; }
 .detail h3 { margin: 20px 0 8px; }
 .sources li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--rule); }
 .refs li { padding: 2px 0; } /* 24 px per link: WCAG 2.5.8 target spacing */
@@ -159,9 +162,9 @@ td .sub.phone { display: none; }
   .ledger button:nth-child(5) { grid-column: span 2; }
   .filters { display: grid; grid-template-columns: 1fr 1fr; }
   .filter { display: grid; gap: 4px; }
-  .filter:first-child, .filters .count { grid-column: 1 / -1; }
+  .filter:first-child { grid-column: 1 / -1; }
   .select { max-width: none; width: 100%; height: 44px; }
-  .filters .count { margin: 0; }
+  .filters .count { margin: 0; align-self: end; line-height: 44px; text-align: right; } /* D72: beside Order, so the list starts a row higher */
   .c-loc, .c-src, .c-seen, .c-status { display: none; }
   td .sub.phone { display: block; }
   .has-detail .list { display: none; }

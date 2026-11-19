@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/berite-dev/berite/internal/jsonstream"
 )
@@ -25,6 +26,33 @@ type report struct {
 	title    string
 	severity string
 	fixedIn  []string // fix versions above the reported version (D33)
+	exploit  exploit  // Grype only (D72); OSV-Scanner's stay null
+}
+
+// exploit is a dependency finding's exploit data from Grype's DB (D72): CISA KEV, FIRST EPSS and Grype's 0–100 risk.
+// nil = not rated (only a scanner without this data reported it), never 0 or false.
+type exploit struct {
+	kev, ransomware *bool
+	added           string // KEV dateAdded, YYYY-MM-DD; "" = none
+	epss, pct, risk *float64
+}
+
+// max keeps, field by field, the higher of e and o (true over false over nil, the larger number, the first date).
+func (e *exploit) max(o exploit) {
+	anyTrue := func(a, b *bool) *bool {
+		if a == nil || b != nil && *b {
+			return b
+		}
+		return a
+	}
+	higher := func(a, b *float64) *float64 {
+		if a == nil || b != nil && *b > *a {
+			return b
+		}
+		return a
+	}
+	e.kev, e.ransomware, e.added = anyTrue(e.kev, o.kev), anyTrue(e.ransomware, o.ransomware), cmp.Or(e.added, o.added)
+	e.epss, e.pct, e.risk = higher(e.epss, o.epss), higher(e.pct, o.pct), higher(e.risk, o.risk)
 }
 
 // depFinding is one deduped dependency finding (ADR-0004): same versionless purl and overlapping vuln ids.
@@ -36,6 +64,7 @@ type depFinding struct {
 	sources               []report // at most one per scanner
 	ids                   []string // every id and alias of its reports (D48: matched against govulncheck's)
 	files                 []string // every location of its reports, sorted (BUG-59: each Go module's verdict counts)
+	exploit               exploit  // the max over its reports (D72)
 }
 
 // merge dedupes reports: two reports are the same finding when their versionless purls are equal and their
@@ -86,6 +115,7 @@ func merge(reports []report) []depFinding {
 		f.file = cmp.Or(f.file, r.file)
 		f.files = append(f.files, r.files...)
 		f.fixedIn = append(f.fixedIn, r.fixedIn...)
+		f.exploit.max(r.exploit)
 		if !slices.ContainsFunc(f.sources, func(s report) bool { return s.scanner == r.scanner }) {
 			f.sources = append(f.sources, r)
 		}
@@ -183,49 +213,143 @@ func wordSeverity(s string) string {
 	return "medium"
 }
 
-// parseGrype streams Grype's JSON report (`-o json`) and returns one report per match.
-func parseGrype(r io.Reader, add func(report)) error {
-	return jsonstream.Each(r, func(dec *json.Decoder) error {
-		var m struct {
-			Vulnerability struct {
-				ID          string `json:"id"`
-				Severity    string `json:"severity"`
-				Description string `json:"description"`
-				Fix         struct {
-					Versions []string `json:"versions"`
-				} `json:"fix"`
-			} `json:"vulnerability"`
-			Related []struct {
-				ID string `json:"id"`
-			} `json:"relatedVulnerabilities"`
-			Artifact struct {
-				Name      string `json:"name"`
-				Version   string `json:"version"`
-				Type      string `json:"type"`
-				PURL      string `json:"purl"`
-				Locations []struct {
-					Path string `json:"path"`
-				} `json:"locations"`
-			} `json:"artifact"`
+// eolReason is the reason of an EOL distro's vulnerabilities gap (D69 c0); "%s" = the distro, %d = its packages.
+const eolReason = "%s is end-of-life, so vulnerability data for its %d packages is incomplete"
+
+// maxEOLDistros caps the EOL gaps one report can add; one image or tree has one distro.
+const maxEOLDistros = 8
+
+// osPackageTypes are the Syft package types whose vulnerability data comes from the distro's feed (QA-D69-01).
+var osPackageTypes = map[string]bool{"apk": true, "deb": true, "rpm": true, "alpm": true, "portage": true}
+
+// eolRelease names the release an EOL gap is about: Alpine supports per minor branch, so "3.18.3" → "3.18"
+// (QA-D69-02); other distros' versions are already what Grype's EOL table keys on.
+func eolRelease(distro, version string) string {
+	if parts := strings.SplitN(version, ".", 3); distro == "alpine" && len(parts) == 3 {
+		return parts[0] + "." + parts[1]
+	}
+	return version
+}
+
+// parseGrype streams Grype's JSON report (`-o json`) and returns one report per match, plus one vulnerabilities
+// coverage gap per distro its distro-eol alerts name (D69 c0), with that distro's package count. Alerts are counted,
+// never held: memory stays one alert entry plus ≤ maxEOLDistros gaps.
+func parseGrype(r io.Reader, add func(report)) ([]coverageGap, error) {
+	var gaps []coverageGap
+	dec := json.NewDecoder(r)
+	err := jsonstream.Object(dec, func(key string) error {
+		switch key {
+		case "matches":
+			return jsonstream.Array(dec, func() error { return grypeMatch(dec, add) })
+		case "alertsByPackage":
+			return jsonstream.Array(dec, func() error {
+				var p struct {
+					Package struct{ Name, Type string }
+					Alerts  []struct {
+						Type     string
+						Metadata struct{ Name, Version string }
+					}
+				}
+				if err := dec.Decode(&p); err != nil {
+					return err
+				}
+				// Grype alerts every package on an EOL distro; npm/PyPI/binary data comes from GHSA/OSV, not the distro.
+				if !osPackageTypes[p.Package.Type] {
+					return nil
+				}
+				for _, a := range p.Alerts {
+					if a.Type != "distro-eol" {
+						continue
+					}
+					distro := strings.TrimSpace(a.Metadata.Name + " " + eolRelease(a.Metadata.Name, a.Metadata.Version))
+					i := slices.IndexFunc(gaps, func(g coverageGap) bool { return g.Ecosystem == distro })
+					if i < 0 && len(gaps) < maxEOLDistros {
+						gaps, i = append(gaps, coverageGap{File: ".", Check: "vulnerabilities", Ecosystem: distro, Examples: []string{}}), len(gaps)
+					}
+					if i >= 0 {
+						if gaps[i].Count++; len(gaps[i].Examples) < 5 {
+							gaps[i].Examples = append(gaps[i].Examples, p.Package.Name)
+						}
+					}
+					break // one count per package
+				}
+				return nil
+			})
 		}
-		if err := dec.Decode(&m); err != nil {
-			return err
+		return jsonstream.Skip(dec)
+	})
+	for i := range gaps {
+		gaps[i].Reason = fmt.Sprintf(eolReason, gaps[i].Ecosystem, gaps[i].Count)
+	}
+	return gaps, err
+}
+
+// grypeMatch decodes one element of Grype's matches[] into a report.
+func grypeMatch(dec *json.Decoder, add func(report)) error {
+	var m struct {
+		Vulnerability struct {
+			ID          string `json:"id"`
+			Severity    string `json:"severity"`
+			Description string `json:"description"`
+			Fix         struct {
+				Versions []string `json:"versions"`
+			} `json:"fix"`
+			KnownExploited []struct { // CISA KEV entries (D72); the other fields are skipped
+				DateAdded  string `json:"dateAdded"`
+				Ransomware string `json:"knownRansomwareCampaignUse"`
+			} `json:"knownExploited"`
+			EPSS []struct {
+				EPSS       float64 `json:"epss"`
+				Percentile float64 `json:"percentile"`
+			} `json:"epss"`
+			Risk *float64 `json:"risk"`
+		} `json:"vulnerability"`
+		Related []struct {
+			ID string `json:"id"`
+		} `json:"relatedVulnerabilities"`
+		Artifact struct {
+			Name      string `json:"name"`
+			Version   string `json:"version"`
+			Type      string `json:"type"`
+			PURL      string `json:"purl"`
+			Locations []struct {
+				Path string `json:"path"`
+			} `json:"locations"`
+		} `json:"artifact"`
+	}
+	if err := dec.Decode(&m); err != nil {
+		return err
+	}
+	rp := report{scanner: grype.name, id: m.Vulnerability.ID, title: m.Vulnerability.Description,
+		severity: wordSeverity(m.Vulnerability.Severity), fixedIn: fixesAbove(m.Artifact.Version, m.Vulnerability.Fix.Versions),
+		purl: cmp.Or(m.Artifact.PURL, "pkg:"+m.Artifact.Type+"/"+m.Artifact.Name)}
+	for _, v := range m.Related {
+		rp.aliases = append(rp.aliases, v.ID)
+	}
+	for _, l := range m.Artifact.Locations {
+		rp.files = append(rp.files, strings.TrimPrefix(l.Path, "/"))
+	}
+	if len(rp.files) > 0 {
+		rp.file = rp.files[0]
+	}
+	v := m.Vulnerability
+	kev := len(v.KnownExploited) > 0 // Grype rated it: false = not in KEV, never null
+	rp.exploit.kev = &kev
+	if kev {
+		ransom := false
+		for _, k := range v.KnownExploited {
+			ransom = ransom || strings.EqualFold(k.Ransomware, "known")
 		}
-		rp := report{scanner: grype.name, id: m.Vulnerability.ID, title: m.Vulnerability.Description,
-			severity: wordSeverity(m.Vulnerability.Severity), fixedIn: fixesAbove(m.Artifact.Version, m.Vulnerability.Fix.Versions),
-			purl: cmp.Or(m.Artifact.PURL, "pkg:"+m.Artifact.Type+"/"+m.Artifact.Name)}
-		for _, v := range m.Related {
-			rp.aliases = append(rp.aliases, v.ID)
+		rp.exploit.ransomware = &ransom
+		if _, err := time.Parse(time.DateOnly, v.KnownExploited[0].DateAdded); err == nil {
+			rp.exploit.added = v.KnownExploited[0].DateAdded
 		}
-		for _, l := range m.Artifact.Locations {
-			rp.files = append(rp.files, strings.TrimPrefix(l.Path, "/"))
-		}
-		if len(rp.files) > 0 {
-			rp.file = rp.files[0]
-		}
-		add(rp)
-		return nil
-	}, "matches")
+	}
+	if len(v.EPSS) > 0 { // no EPSS: Grype's risk is 0, which reads as "low", so it stays null ("not rated") too
+		rp.exploit.epss, rp.exploit.pct, rp.exploit.risk = &v.EPSS[0].EPSS, &v.EPSS[0].Percentile, v.Risk
+	}
+	add(rp)
+	return nil
 }
 
 // parseOSV streams OSV-Scanner's JSON report (`--format json`) and returns one report per package × vuln.
@@ -311,26 +435,40 @@ var osvTypes = map[string]string{"npm": "npm", "pypi": "PyPI", "golang": "Go", "
 
 const osvFailedReason = "OSV-Scanner failed on this scan, so these packages were matched against Grype's vulnerability data only"
 
+// grypeDistro is the --distro Grype gets for the SBOM's OS (osvSBOM's "name:version"), "" = none. Grype 0.122 looks up
+// a distro's EOL date by its exact release while its DB keeps Debian by major version only, so Syft's "debian 10.13"
+// never read as end-of-life; Grype matches Debian by major version anyway, so the matches stay the same (D69 c0 spike).
+func grypeDistro(osID string) string {
+	name, ver, _ := strings.Cut(osID, ":")
+	major, _, dotted := strings.Cut(ver, ".")
+	if name != "debian" || !dotted || major == "" || strings.Trim(major, "0123456789") != "" {
+		return ""
+	}
+	return "debian:" + major
+}
+
 // osvSBOM copies the CycloneDX SBOM r to w with only the components of osvTypes and without the dependency graph
 // (it would name the dropped ones). It returns one vulnerabilities gap per file and ecosystem of what it kept: what
-// is left unchecked by OSV-Scanner if it fails (D33).
-func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, error) {
+// is left unchecked by OSV-Scanner if it fails (D33), and the first operating-system component as "name:version" ("" =
+// none), for grypeDistro.
+func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, string, error) {
 	dec := json.NewDecoder(r)
 	bw := bufio.NewWriter(w)
 	gaps := map[[2]string]*coverageGap{}
+	distro := ""
 	if err := expect(dec, json.Delim('{')); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	bw.WriteByte('{')
 	for n := 0; dec.More(); {
 		t, err := dec.Token()
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		var v json.RawMessage
 		if t == "dependencies" {
 			if err := dec.Decode(&v); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			continue
 		}
@@ -342,25 +480,28 @@ func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, error) {
 		bw.WriteByte(':')
 		if t != "components" {
 			if err := dec.Decode(&v); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			bw.Write(v)
 			continue
 		}
 		if err := expect(dec, json.Delim('[')); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		bw.WriteByte('[')
 		for kept := 0; dec.More(); {
 			if err := dec.Decode(&v); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			var c struct {
-				Name       string
-				PURL       string `json:"purl"`
-				Properties []struct{ Name, Value string }
+				Type, Name, Version string
+				PURL                string `json:"purl"`
+				Properties          []struct{ Name, Value string }
 			}
 			json.Unmarshal(v, &c) // a component that isn't an object has no purl: dropped
+			if c.Type == "operating-system" && distro == "" {
+				distro = c.Name + ":" + c.Version
+			}
 			rest, _ := strings.CutPrefix(c.PURL, "pkg:")
 			typ, _, _ := strings.Cut(rest, "/")
 			eco, ok := osvTypes[typ]
@@ -393,12 +534,12 @@ func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, error) {
 			}
 		}
 		if err := expect(dec, json.Delim(']')); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		bw.WriteByte(']')
 	}
 	if err := expect(dec, json.Delim('}')); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	bw.WriteByte('}')
 	out := make([]coverageGap, 0, len(gaps))
@@ -408,7 +549,7 @@ func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, error) {
 	slices.SortFunc(out, func(a, b coverageGap) int {
 		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Ecosystem, b.Ecosystem))
 	})
-	return out, bw.Flush()
+	return out, distro, bw.Flush()
 }
 
 func expect(dec *json.Decoder, d json.Delim) error {

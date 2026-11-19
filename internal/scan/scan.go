@@ -391,6 +391,14 @@ type findingRow struct {
 	Region     *string         `json:"region"`     // the resource's region / location ("global" for global services)
 	Service    *string         `json:"service"`    // the provider's service (s3, ec2, iam, …)
 	Compliance json.RawMessage `json:"compliance"` // {"<framework>": ["<requirement id>", …]}, as Prowler maps the check; null = none
+	// D72 dependency fields from Grype's DB, refreshed every scan; null = not rated (only OSV-Scanner reported it, or
+	// another kind), never 0 or false. kev_ransomware/kev_added are null unless kev; risk is null without an EPSS.
+	KEV            *bool    `json:"kev"`             // in CISA's Known Exploited Vulnerabilities catalog
+	KEVRansomware  *bool    `json:"kev_ransomware"`  // KEV: known to be used in ransomware campaigns
+	KEVAdded       *string  `json:"kev_added"`       // KEV: date added, YYYY-MM-DD
+	EPSS           *float64 `json:"epss"`            // FIRST EPSS probability of exploitation in 30 days, 0–1
+	EPSSPercentile *float64 `json:"epss_percentile"` // 0–1
+	Risk           *float64 `json:"risk"`            // Grype's 0–100 risk (EPSS × severity, KEV raises it)
 }
 
 const findingCols = `f.id, f.asset, f.kind, f.scanner, f.rule_id, f.title, f.file, f.line, f.purl,
@@ -398,24 +406,29 @@ const findingCols = `f.id, f.asset, f.kind, f.scanner, f.rule_id, f.title, f.fil
 	f.ignored_reason, f.ignored_note, f.ignored_at, ` + fingerprintCol + `,
 	(SELECT coalesce(json_agg(json_build_object('scanner', s.scanner, 'rule_id', s.rule_id) ORDER BY s.scanner), '[]')
 		FROM finding_source s WHERE s.finding_id = f.id), f.description, f.resource, f.resolution, f.refs, f.license,
-	f.url, f.method, f.parameter, f.evidence, f.cwe, f.snippet, f.confidence, f.reachable, f.account, f.region, f.service, f.compliance`
+	f.url, f.method, f.parameter, f.evidence, f.cwe, f.snippet, f.confidence, f.reachable, f.account, f.region, f.service, f.compliance,
+	f.kev, f.kev_ransomware, to_char(f.kev_added, 'YYYY-MM-DD'), f.epss, f.epss_percentile, f.risk`
 
 func (f *findingRow) scan(row pgx.Row) error {
 	return row.Scan(&f.ID, &f.Asset, &f.Kind, &f.Scanner, &f.RuleID, &f.Title, &f.File, &f.Line, &f.PURL, &f.Severity, &f.Status,
 		&f.FirstSeen, &f.LastSeen, &f.LastScanID, &f.FixedAt, &f.ReopenedAt, &f.Reopens, &f.FixedIn,
 		&f.IgnoredReason, &f.IgnoredNote, &f.IgnoredAt, &f.FP, &f.Sources, &f.Description, &f.Resource, &f.Resolution, &f.References, &f.License,
-		&f.URL, &f.Method, &f.Parameter, &f.Evidence, &f.CWE, &f.Snippet, &f.Confidence, &f.Reachable, &f.Account, &f.Region, &f.Service, &f.Compliance)
+		&f.URL, &f.Method, &f.Parameter, &f.Evidence, &f.CWE, &f.Snippet, &f.Confidence, &f.Reachable, &f.Account, &f.Region, &f.Service, &f.Compliance,
+		&f.KEV, &f.KEVRansomware, &f.KEVAdded, &f.EPSS, &f.EPSSPercentile, &f.Risk)
 }
 
 // Findings handles GET /v1/findings?limit=100&before=<id>&status=open|fixed|ignored|all&kind=secret|dependency|iac|license|dast|sast|all
-// &reachable=true|false|unknown, newest first, each with the scanners that reported it. No status/kind or "all" = every
-// one (D34, D35); no reachable = every one, unreachable included (D33: nothing is hidden by default).
+// &reachable=true|false|unknown&kev=true&sort=risk, newest first, each with the scanners that reported it. No status/kind
+// or "all" = every one (D34, D35); no reachable = every one, unreachable included (D33: nothing is hidden by default).
+// D72: kev=true keeps findings in CISA KEV; sort=risk orders by risk (highest first, not rated last), then newest
+// first, and before is then the last row's id (the cursor is that row's risk + id).
 func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
 	limit, before, ok := page(w, r)
 	if !ok {
 		return
 	}
 	status, kind, reach := r.URL.Query().Get("status"), r.URL.Query().Get("kind"), r.URL.Query().Get("reachable")
+	kev, sort := r.URL.Query().Get("kev"), r.URL.Query().Get("sort")
 	if !slices.Contains([]string{"", "all", "open", "fixed", "ignored"}, status) {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "status must be open, fixed, ignored or all"})
 		return
@@ -428,7 +441,23 @@ func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "reachable must be true, false or unknown"})
 		return
 	}
-	q, args := `SELECT `+findingCols+` FROM finding f WHERE f.id < $1 AND ($3 IN ('', 'all') OR f.status = $3)`, []any{before, limit, status}
+	if kev != "" && kev != "true" {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "kev must be true"})
+		return
+	}
+	if sort != "" && sort != "risk" {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "sort must be risk"})
+		return
+	}
+	q, args := `SELECT `+findingCols+` FROM finding f WHERE ($3 IN ('', 'all') OR f.status = $3)`, []any{before, limit, status}
+	order := ` ORDER BY f.id DESC`
+	if sort == "risk" { // nulls last via -1 (risk is 0–100); a cursor row that is gone ends the list
+		// shortcut: no index, so a seq scan + top-N sort (26 ms on 50k findings, D72); index (coalesce(risk, -1) DESC, id DESC) past ~1M
+		q += ` AND ($1::bigint = 9223372036854775807 OR (coalesce(f.risk, -1), f.id) < (SELECT coalesce(b.risk, -1), b.id FROM finding b WHERE b.id = $1))`
+		order = ` ORDER BY coalesce(f.risk, -1) DESC, f.id DESC`
+	} else {
+		q += ` AND f.id < $1`
+	}
 	if kind != "" && kind != "all" { // a plain predicate, so even a generic plan walks finding_kind_id for one kind
 		q, args = q+` AND f.kind = $4`, append(args, kind)
 	}
@@ -438,7 +467,10 @@ func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
 	case "unknown":
 		q += ` AND f.reachable IS NULL`
 	}
-	rows, err := s.Pool.Query(r.Context(), q+` ORDER BY f.id DESC LIMIT $2`, args...)
+	if kev == "true" {
+		q += ` AND f.kev`
+	}
+	rows, err := s.Pool.Query(r.Context(), q+order+` LIMIT $2`, args...)
 	if err != nil {
 		slog.Error("list findings", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
@@ -730,11 +762,12 @@ func (s *Service) Rekey(ctx context.Context) (int, error) {
 const upsertFinding = `WITH f AS (
 	INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, line, severity, purl, first_seen_scan_id, last_seen_scan_id, fixed_in,
 		description, resource, resolution, refs, license, url, method, parameter, evidence, cwe, snippet, confidence, reachable,
-		account, region, service, compliance)
+		account, region, service, compliance, kev, kev_ransomware, kev_added, epss, epss_percentile, risk)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8::int, 0), $9, NULLIF($10, ''), $11, $11, coalesce($13::text[], '{}'),
 		NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''), coalesce($17::text[], '{}'), NULLIF($18, ''),
 		NULLIF($19, ''), NULLIF($20, ''), NULLIF($21, ''), NULLIF($22, ''), coalesce($23::text[], '{}'), NULLIF($24, ''), NULLIF($25, ''), $26::boolean,
-		NULLIF($27, ''), NULLIF($28, ''), NULLIF($29, ''), NULLIF($30, '')::jsonb)
+		NULLIF($27, ''), NULLIF($28, ''), NULLIF($29, ''), NULLIF($30, '')::jsonb,
+		$31::boolean, $32::boolean, NULLIF($33, '')::date, $34::float8, $35::float8, $36::float8)
 	ON CONFLICT (key) DO UPDATE SET last_seen = now(), last_seen_scan_id = EXCLUDED.last_seen_scan_id,
 		line = EXCLUDED.line, title = EXCLUDED.title, severity = EXCLUDED.severity, file = EXCLUDED.file, purl = EXCLUDED.purl,
 		fixed_in = EXCLUDED.fixed_in, description = EXCLUDED.description, resource = EXCLUDED.resource,
@@ -742,6 +775,9 @@ const upsertFinding = `WITH f AS (
 		url = EXCLUDED.url, method = EXCLUDED.method, parameter = EXCLUDED.parameter, evidence = EXCLUDED.evidence,
 		cwe = EXCLUDED.cwe, snippet = EXCLUDED.snippet, confidence = EXCLUDED.confidence, reachable = EXCLUDED.reachable,
 		account = EXCLUDED.account, region = EXCLUDED.region, service = EXCLUDED.service, compliance = EXCLUDED.compliance,
+		-- D72: refreshed on every scan (EPSS changes daily)
+		kev = EXCLUDED.kev, kev_ransomware = EXCLUDED.kev_ransomware, kev_added = EXCLUDED.kev_added,
+		epss = EXCLUDED.epss, epss_percentile = EXCLUDED.epss_percentile, risk = EXCLUDED.risk,
 		status = CASE WHEN finding.status = 'fixed' THEN 'open' ELSE finding.status END,
 		fixed_at = NULL,
 		-- BUG-12: a fixed finding that comes back is reopened, not silently open again
@@ -910,7 +946,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	} else if err != nil {
 		return err
 	}
-	var reachGaps, osvGaps []coverageGap
+	var reachGaps, osvGaps, eolGaps []coverageGap
 	if !depOOM {
 		// The matchers run as the DB owner, maybe not the worker's uid; the file alone is bind-mounted, the dir stays 0750.
 		if err := os.Chmod(sbom, 0o644); err != nil {
@@ -926,12 +962,12 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		if err != nil {
 			return err
 		}
-		depRaw, og, err := s.matchDeps(ctx, sbom, dbUser, asset, queueUpsert, reach)
+		depRaw, og, eg, err := s.matchDeps(ctx, sbom, dbUser, asset, queueUpsert, reach)
 		if err != nil {
 			return err
 		}
 		raw += depRaw
-		reachGaps, osvGaps = rg, og
+		reachGaps, osvGaps, eolGaps = rg, og, eg
 	}
 
 	// 4. IaC misconfigurations: Trivy config on the dir, offline, with the checks bundle from dbupdate (D35).
@@ -1045,13 +1081,13 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	if err := s.keepOSVOpen(ctx, scanID, asset+suffix, osvGaps); err != nil {
 		return err
 	}
-	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif")); err != nil {
+	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif"), eolGaps...); err != nil {
 		return err
 	}
 	if asset != src {
 		tracked = nil // a clone (D39) has no untracked files: the scan saw the whole repo at that commit
 	}
-	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(depGaps, osvGaps, licGaps, codeGaps, reachGaps, ignoreGaps))
+	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, ignoreGaps))
 }
 
 // upserter batches finding upserts of scan scanID on asset (keys get suffix, D39-06); flush sends the rest.
@@ -1077,12 +1113,12 @@ func (s *Service) upserter(ctx context.Context, scanID int64, suffix, asset stri
 }
 
 // matchDeps matches the SBOM (Grype + OSV-Scanner, match) and queues one dependency finding per merged match on asset;
-// reach (nil = none) gives a finding's Go reachability (D48).
+// reach (nil = none) gives a finding's Go reachability (D48). osvGaps and eolGaps are match's.
 func (s *Service) matchDeps(ctx context.Context, sbom, dbUser, asset string, queueUpsert func(up) error,
-	reach func(depFinding) *bool) (raw int, osvGaps []coverageGap, err error) {
-	reports, osvGaps, err := s.match(ctx, sbom, dbUser)
+	reach func(depFinding) *bool) (raw int, osvGaps, eolGaps []coverageGap, err error) {
+	reports, osvGaps, eolGaps, err := s.match(ctx, sbom, dbUser)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	for _, f := range merge(reports) {
 		k := s.fingerprint(key("dependency", asset, f.pkg, f.vulnID))
@@ -1096,12 +1132,13 @@ func (s *Service) matchDeps(ctx context.Context, sbom, dbUser, asset string, que
 		}
 		for _, src := range f.sources {
 			if err := queueUpsert(up{key: k, kind: "dependency", scanner: src.scanner, ruleID: f.vulnID, title: f.title, file: f.file,
-				severity: f.severity, purl: f.purl, sourceID: src.id, fixedIn: f.fixedIn, reachable: r, confidence: conf, description: desc}); err != nil {
-				return 0, nil, err
+				severity: f.severity, purl: f.purl, sourceID: src.id, fixedIn: f.fixedIn, reachable: r, confidence: conf, description: desc,
+				exploit: f.exploit}); err != nil {
+				return 0, nil, nil, err
 			}
 		}
 	}
-	return len(reports), osvGaps, nil
+	return len(reports), osvGaps, eolGaps, nil
 }
 
 // bundledNote explains a low-confidence malware match on a package.json that was not installed from the registry.
@@ -1148,16 +1185,18 @@ type up struct {
 	description, resource, resolution, license                        string
 	url, method, parameter, evidence                                  string // dast (D38)
 	cwe                                                               []string
-	snippet, confidence                                               string // sast (D41)
-	reachable                                                         *bool  // Go dependency (D48): govulncheck's verdict, nil = unknown
-	account, region, service, compliance                              string // cloud (D47); compliance = JSON object
+	snippet, confidence                                               string  // sast (D41)
+	reachable                                                         *bool   // Go dependency (D48): govulncheck's verdict, nil = unknown
+	account, region, service, compliance                              string  // cloud (D47); compliance = JSON object
+	exploit                                                           exploit // dependency (D72): Grype's KEV/EPSS/risk; zero = null
 }
 
 // upArgs are upsertFinding's arguments for u, reported on asset by scan scanID.
 func upArgs(u up, asset string, scanID int64) []any {
 	return []any{u.key, asset, u.kind, u.scanner, u.ruleID, u.title, u.file, u.line, u.severity, u.purl, scanID,
 		cmp.Or(u.sourceID, u.ruleID), u.fixedIn, u.description, u.resource, u.resolution, u.refs, u.license,
-		u.url, u.method, u.parameter, u.evidence, u.cwe, u.snippet, u.confidence, u.reachable, u.account, u.region, u.service, u.compliance}
+		u.url, u.method, u.parameter, u.evidence, u.cwe, u.snippet, u.confidence, u.reachable, u.account, u.region, u.service, u.compliance,
+		u.exploit.kev, u.exploit.ransomware, u.exploit.added, u.exploit.epss, u.exploit.pct, u.exploit.risk}
 }
 
 // finish closes a successful scan of path. Anything open that the scan could have seen but no longer reports is
@@ -1229,49 +1268,55 @@ func (s *Service) iacBlind(ctx context.Context, path string, root *os.Root) erro
 }
 
 // match runs Grype on the SBOM file and OSV-Scanner on its osvSBOM copy, offline, against the read-only vuln DB, as
-// dbUser. If OSV-Scanner itself fails (exit code, memory cap), Grype's reports are kept and gaps lists what OSV-Scanner
-// could not check (D33); a retry would fail the same way, so the scan goes on. Any other error fails the scan.
+// dbUser. If OSV-Scanner itself fails (exit code, memory cap), Grype's reports are kept and osvGaps lists what
+// OSV-Scanner could not check (D33); a retry would fail the same way, so the scan goes on. Any other error fails the
+// scan. eolGaps: one per end-of-life distro Grype names (D69 c0).
 // shortcut: every raw dependency match is held for the alias merge (a few hundred bytes each); fine for repo
 // SBOMs, switch to a per-package merge if container images with 100k+ matches arrive.
-func (s *Service) match(ctx context.Context, sbom, dbUser string) (reports []report, gaps []coverageGap, err error) {
+func (s *Service) match(ctx context.Context, sbom, dbUser string) (reports []report, osvGaps, eolGaps []coverageGap, err error) {
 	osvIn := filepath.Join(filepath.Dir(sbom), "osv.cdx.json")
-	var osvGaps []coverageGap
+	var distro string
 	if err := writeFile(osvIn, func(w io.Writer) error {
 		f, err := os.Open(sbom)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		osvGaps, err = osvSBOM(f, w)
+		osvGaps, distro, err = osvSBOM(f, w)
 		return err
 	}); err != nil {
-		return nil, nil, &classErr{"scanner_failed", fmt.Errorf("osv-scanner SBOM: %w", err)}
+		return nil, nil, nil, &classErr{"scanner_failed", fmt.Errorf("osv-scanner SBOM: %w", err)}
 	}
 	defer os.Remove(osvIn)
 	if err := os.Chmod(osvIn, 0o644); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	gr := grype
+	if d := grypeDistro(distro); d != "" {
+		gr.cmd = append(slices.Clip(grype.cmd), "--distro", d)
 	}
 	add := func(r report) { reports = append(reports, r) }
 	for _, m := range []struct {
 		sc    *scanner
 		db    string
 		in    string
-		parse func(io.Reader, func(report)) error
-	}{{&grype, "grype", sbom, parseGrype}, {&osv, "osv", osvIn, parseOSV}} {
+		parse func(io.Reader) error
+	}{{&gr, "grype", sbom, func(r io.Reader) (err error) { eolGaps, err = parseGrype(r, add); return err }},
+		{&osv, "osv", osvIn, func(r io.Reader) error { return parseOSV(r, add) }}} {
 		spec := docker.Spec{User: dbUser, Mounts: []docker.Mount{
 			{Type: "bind", Source: m.in, Target: "/in/sbom.cdx.json", ReadOnly: true},
 			{Type: "bind", Source: filepath.Join(s.VulnDB, m.db), Target: "/db", ReadOnly: true}, docker.Tmp}}
 		n := len(reports)
-		err := s.sandboxed(ctx, m.sc, spec, func(r io.Reader) error { return m.parse(r, add) })
+		err := s.sandboxed(ctx, m.sc, spec, m.parse)
 		if c := errClass(ctx, err); m.sc == &osv && (c == "scanner_failed" || c == "scanner_oom") {
 			slog.Warn("osv-scanner failed, Grype's matches kept, its packages are coverage gaps", "err", err)
-			return reports[:n], osvGaps, nil
+			return reports[:n], osvGaps, eolGaps, nil
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
-	return reports, nil, nil
+	return reports, nil, eolGaps, nil
 }
 
 // fingerprintCol is the fingerprint clients may see (SARIF partialFingerprints, /v1/findings): the stored key,
@@ -1281,8 +1326,9 @@ const fingerprintCol = `CASE WHEN f.kind <> 'secret' OR f.key LIKE 'h1:%' THEN f
 // writeSARIF exports what this scan reported: one result per finding it touched (D32), listing every scanner
 // that reported it in this scan in properties.sources (sarifTools order). An ignored finding stays in, with a
 // SARIF suppression (D34). shortcut: the file is the scan's snapshot, so triage done after the scan shows only in
-// the next scan's export; build it at request time if users export old scans after triaging them.
-func (s *Service) writeSARIF(ctx context.Context, scanID int64, dst string) error {
+// the next scan's export; build it at request time if users export old scans after triaging them. eolGaps (D69 c0)
+// go to the run's properties.coverage_gaps; the scan's other gaps are not exported (yet), so a scan without one is unchanged.
+func (s *Service) writeSARIF(ctx context.Context, scanID int64, dst string, eolGaps ...coverageGap) error {
 	names := make([]string, len(sarifTools))
 	versions := map[string]string{}
 	for i, t := range sarifTools {
@@ -1292,7 +1338,9 @@ func (s *Service) writeSARIF(ctx context.Context, scanID int64, dst string) erro
 		coalesce(`+fingerprintCol+`, ''), f.fixed_in,
 		CASE WHEN f.status = 'ignored' THEN f.ignored_reason || coalesce(': ' || f.ignored_note, '') ELSE '' END,
 		json_agg(json_build_object('scanner', fs.scanner, 'ruleId', fs.rule_id) ORDER BY array_position($2::text[], fs.scanner)),
-		coalesce(f.resource, f.parameter, ''), f.kind, coalesce(f.description, '')
+		coalesce(f.resource, f.parameter, ''), f.kind, coalesce(f.description, ''),
+		jsonb_strip_nulls(jsonb_build_object('kev', f.kev, 'kev_ransomware', f.kev_ransomware, 'kev_added', f.kev_added,
+			'epss', f.epss, 'epss_percentile', f.epss_percentile, 'risk', f.risk)) -- D72; {} for other findings
 		FROM finding_source fs JOIN finding f ON f.id = fs.finding_id
 		WHERE fs.last_seen_scan_id = $1 GROUP BY f.id ORDER BY f.id`, scanID, names)
 	if err != nil {
@@ -1304,7 +1352,7 @@ func (s *Service) writeSARIF(ctx context.Context, scanID int64, dst string) erro
 		for rows.Next() {
 			var o sarif.Out
 			var sev, resource, kind, desc string
-			if serr = rows.Scan(&o.RuleID, &o.Message, &o.URI, &o.Line, &sev, &o.Package, &o.Fingerprint, &o.FixedIn, &o.Suppressed, &o.Sources, &resource, &kind, &desc); serr != nil {
+			if serr = rows.Scan(&o.RuleID, &o.Message, &o.URI, &o.Line, &sev, &o.Package, &o.Fingerprint, &o.FixedIn, &o.Suppressed, &o.Sources, &resource, &kind, &desc, &o.Props); serr != nil {
 				return
 			}
 			for i := range o.Sources {
@@ -1325,7 +1373,11 @@ func (s *Service) writeSARIF(ctx context.Context, scanID int64, dst string) erro
 		}
 	}
 	if err := writeFile(dst, func(w io.Writer) error {
-		return cmp.Or(sarif.Write(w, s.Tool, results), serr, rows.Err())
+		var props map[string]any
+		if len(eolGaps) > 0 {
+			props = map[string]any{"coverage_gaps": eolGaps}
+		}
+		return cmp.Or(sarif.Write(w, s.Tool, props, results), serr, rows.Err())
 	}); err != nil {
 		return err
 	}
