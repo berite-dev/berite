@@ -57,7 +57,7 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 		// interval ago.
 		rows, err := tx.Query(ctx, `WITH last AS (
 			SELECT DISTINCT ON (path, coalesce(ref, '')) id, path, scanner, include_untracked, target, repo_id, ref, image, image_digest, cloud, status, error, finished_at
-			FROM scan WHERE type = 'scan' AND pr IS NULL ORDER BY path, coalesce(ref, ''), id DESC
+			FROM scan WHERE type = 'scan' AND pr IS NULL AND status <> 'canceled' ORDER BY path, coalesce(ref, ''), id DESC -- D73: a canceled scan is no last scan
 		), cur AS (
 			SELECT DISTINCT ON (unit) * FROM (SELECT *, CASE
 				WHEN image IS NOT NULL THEN 'image ' || coalesce(image_digest, -- a queued or failed scan has no ID yet: the asset's last known one

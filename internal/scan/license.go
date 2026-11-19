@@ -18,6 +18,7 @@ import (
 // second catalog). Grant's allow-list policy is not used: Berite applies its own deny-list policy (licensePolicy).
 var grant = scanner{
 	name:    "grant",
+	title:   "Grant",
 	image:   "docker.io/anchore/grant:v0.8.0@sha256:b1496c1b94608176e6c515108dbc54851b8e6cda5cf7f97b4a4f2a4792e93714",
 	cmd:     []string{"list", "/in/sbom.cdx.json", "-o", "json"}, // no -q: with it Grant prints only a count
 	env:     []string{"TMPDIR=/tmp", "HOME=/tmp"},

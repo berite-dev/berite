@@ -336,6 +336,7 @@ func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) ht
 	mux.HandleFunc("POST /v1/scans", v1(svc.Create))
 	mux.HandleFunc("GET /v1/scans", v1(svc.List))
 	mux.HandleFunc("GET /v1/scans/{id}", v1(svc.Get))
+	mux.HandleFunc("POST /v1/scans/{id}/cancel", v1(svc.Cancel)) // D73
 	mux.HandleFunc("GET /v1/scans/{id}/sbom", v1(svc.SBOM))
 	mux.HandleFunc("GET /v1/scans/{id}/spdx", v1(svc.SPDX))
 	mux.HandleFunc("GET /v1/scans/{id}/sarif", v1(svc.SARIF))

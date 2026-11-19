@@ -3,6 +3,7 @@ import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, all, download, isLive, stateWord, usePoll } from '../api.js'
 import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText } from '../format.js'
+import ScanProgress from '../components/ScanProgress.vue'
 
 const route = useRoute()
 const scan = ref(null) // null = loading
@@ -64,6 +65,8 @@ const statusLine = computed(() => {
   if (!s) return ''
   if (s.status === 'done') return `Finished ${when(s.finished_at)} after ${duration(s.started_at, s.finished_at)}.`
   if (s.status === 'failed') return `Failed ${when(s.finished_at)}.`
+  // D73: progress is the last value at the cancel, null when it never started
+  if (s.status === 'canceled') return s.progress ? `Canceled at ${s.progress.done} of ${s.progress.total} checks, ${when(s.finished_at)}.` : `Canceled before it started, ${when(s.finished_at)}.`
   if (s.status === 'running') return isLive(s) ? `Running since ${when(s.started_at)}.` : `Marked running since ${when(s.started_at)}, with no update since.`
   return isLive(s) ? `Queued at ${when(s.created_at)}; it starts when the worker is free.` : `Queued at ${when(s.created_at)}, with no update since.`
 })
@@ -129,10 +132,12 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
     <div class="title-row">
       <div>
         <h1>Scan {{ route.params.id }}<template v-if="scan"> of {{ scanLabel(scan, scans) }}</template></h1>
-        <p class="sub">
+        <!-- tabindex -1: a cancel moves focus here, to the state that says what happened (D73) -->
+        <p id="scan-state" class="sub" tabindex="-1">
           <template v-if="scan"><span class="state" :class="`st-${scan.status}`">{{ stateWord(scan) }}</span> · <template v-if="importText(scan)">{{ importText(scan) }} · </template><span aria-live="polite">{{ statusLine }}</span></template>
           <span v-else-if="!error" class="skel" />
         </p>
+        <ScanProgress v-if="scan" :scan="scan" return-focus="scan-state" @update="(s) => { scan = s; kick() }" @refresh="() => fetchScan().then(kick, () => {})" />
       </div>
     </div>
 
@@ -202,7 +207,7 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
               <span :id="`${x.key}-what`" class="muted">{{ x.what }}</span>
             </li>
           </ul>
-          <p v-if="scan && !done" class="muted note">{{ scan.status === 'failed' ? 'A failed scan has nothing to export.' : 'The exports are ready when the scan is done.' }}</p>
+          <p v-if="scan && !done" class="muted note">{{ ['failed', 'canceled'].includes(scan.status) ? `A ${scan.status} scan has nothing to export.` : 'The exports are ready when the scan is done.' }}</p>
           <p v-else-if="scan?.target" class="muted note">No SBOM: a web app scan tests the running app, not the components it is built from.</p>
           <p v-else-if="scan?.cloud" class="muted note">No SBOM: a cloud scan checks the account’s settings, not the components of any software.</p>
           <p v-else-if="scan?.type === 'import'" class="muted note">No SBOM: an import brings in another tool’s findings, not the components of the code.</p>

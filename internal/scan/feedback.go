@@ -137,6 +137,9 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 		if link != "" {
 			fmt.Fprintf(&b, "\n[Scan %d in Berite](%s)\n", scanID, link)
 		}
+		if status == "canceled" { // D73
+			return "error", "Berite scan canceled", b.String(), nil
+		}
 		return "error", "Berite scan failed: " + class, b.String(), nil
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT severity, kind, count(*), count(*) FILTER (WHERE `+notOnBase+`)

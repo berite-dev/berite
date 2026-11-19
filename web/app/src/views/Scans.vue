@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { all, api, startScan, importSarif, isLive, stateWord, usePoll } from '../api.js'
 import { when, whenShort, duration, plural, errorText, unchecked, scanLabel, providerName, tokenText, twin, importText, bytes, shortDigest, CLOUDS, cloudName } from '../format.js'
+import ScanProgress from '../components/ScanProgress.vue'
 
 const router = useRouter()
 const scans = ref(null) // null = loading
@@ -38,7 +39,17 @@ function line(s) {
   const of = `${s.type === 'import' ? 'Import' : 'Scan'} ${s.id} of ${label(s)}`
   if (s.status === 'done') return `${of} finished in ${duration(s.started_at, s.finished_at)}: ${plural(s.findings ?? 0, 'open finding')}, ${(s.new_findings ?? 0).toLocaleString('en')} new${s.reopened_findings ? `, ${s.reopened_findings.toLocaleString('en')} reopened` : ''}.${unchecked(s) ? ` ${unchecked(s)}.` : ''}`
   if (s.status === 'failed') return `${of} failed. ${errorText(s.error)}`
+  if (s.status === 'canceled') return `${of} was canceled${s.progress ? ` at ${s.progress.done} of ${s.progress.total} checks` : ''}.`
+  // D71: this is the polite live line, so it names `done` only; it changes when a check ends, never every poll
+  if (s.status === 'running' && s.progress && isLive(s)) return `${of} is running: ${s.progress.done} of ${s.progress.total} checks done.`
   return `${of} is ${stateWord(s)}.`
+}
+// D73: the 202's scan replaces its row; it becomes this screen's scan, so the live line follows it to `canceled`
+function patch(n) {
+  scans.value = scans.value.map((s) => (s.id === n.id ? n : s))
+  mine.value = n.id
+  live.value = line(n)
+  kick()
 }
 
 async function load() {
@@ -114,6 +125,7 @@ const summary = computed(() => {
   if (!s) return 'No scans yet.'
   if (s.status === 'done') return `The latest ${s.type === 'import' ? 'import' : 'scan'}, ${s.id} of ${label(s)}, finished at ${whenShort(s.finished_at)} with ${plural(s.findings ?? 0, 'open finding')}${unchecked(s) ? `; ${unchecked(s)}` : ''}.`
   if (s.status === 'failed') return `The latest ${s.type === 'import' ? 'import' : 'scan'}, ${s.id} of ${label(s)}, failed.`
+  if (s.status === 'canceled') return `The latest scan, ${s.id} of ${label(s)}, was canceled.`
   return `Scan ${s.id} of ${label(s)} is ${stateWord(s)}.`
 })
 const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
@@ -224,12 +236,12 @@ const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
         <tbody v-else>
           <tr v-for="s in scans" :key="s.id" :class="{ 'is-selected': s.id === mine }" @click="router.push(`/scans/${s.id}`)">
             <td>
-              <RouterLink class="rowlink mono" :to="`/scans/${s.id}`" @click.stop>Scan {{ s.id }}</RouterLink>
+              <RouterLink :id="`scan-link-${s.id}`" class="rowlink mono" :to="`/scans/${s.id}`" @click.stop>Scan {{ s.id }}</RouterLink>
               <span v-if="importText(s)" class="sub">{{ importText(s) }}</span>
               <span class="sub mono phone path">{{ label(s) }}<template v-if="s.image_digest"> · {{ shortDigest(s.image_digest) }}</template></span><span v-if="s.finished_at" class="sub mono phone">{{ when(s.finished_at) }}</span>
             </td>
             <td class="c-dir"><span class="mono path" :title="label(s)">{{ label(s) }}</span><span v-if="s.image_digest" class="sub mono" :title="s.image_digest">image {{ shortDigest(s.image_digest) }}</span></td>
-            <td><span class="state" :class="`st-${s.status}`">{{ stateWord(s) }}</span></td>
+            <td class="c-state"><span class="state" :class="`st-${s.status}`">{{ stateWord(s) }}</span><ScanProgress :scan="s" compact :return-focus="`scan-link-${s.id}`" @update="patch" @refresh="() => refresh().then(kick, () => {})" /></td>
             <td class="n mono">{{ dash(s.findings) }}</td>
             <td class="n mono c-wide">{{ dash(s.new_findings) }}</td>
             <td class="n mono c-wide">{{ dash(s.fixed_findings) }}</td>

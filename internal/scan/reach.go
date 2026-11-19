@@ -29,6 +29,7 @@ import (
 // "reachability" coverage gap: never a guess.
 var govulncheck = scanner{
 	name:  "govulncheck",
+	title: "govulncheck",
 	image: "berite-govulncheck:1.10.0",
 	cmd:   []string{"-db", "file:///db", "-format", "json"}, // + -C /src/<module dir> ./...
 	env: []string{"HOME=/tmp", "TMPDIR=/tmp", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOTELEMETRY=off",
@@ -100,8 +101,10 @@ func goModules(root *os.Root) []string {
 func (s *Service) reachability(ctx context.Context, dir string, droot *os.Root, user string, checkDir func() error) (func(depFinding) *bool, []coverageGap, error) {
 	mods := goModules(droot)
 	if len(mods) == 0 {
+		steps(ctx).skip(govulncheck.title)
 		return nil, nil, nil
 	}
+	steps(ctx).start(govulncheck.title) // one check, however many modules
 	var gaps []coverageGap
 	gap := func(mod, example, reason string, n int) {
 		gaps = append(gaps, coverageGap{File: path.Join(mod, "go.mod"), Check: "reachability", Ecosystem: "Go", Count: n, Examples: []string{example}, Reason: reason})
@@ -109,6 +112,7 @@ func (s *Service) reachability(ctx context.Context, dir string, droot *os.Root, 
 	db := filepath.Join(s.VulnDB, "govulndb")
 	if err := checkGoVulnDB(db, time.Now()); err != nil { // D48-04: an empty or stale DB is a gap, not silent nulls
 		gap(".", err.Error(), reachDBGapReason, len(mods))
+		steps(ctx).end(govulncheck.title)
 		return nil, gaps, nil
 	}
 	if len(mods) > maxGoModules {
@@ -147,6 +151,7 @@ func (s *Service) reachability(ctx context.Context, dir string, droot *os.Root, 
 		}
 		byMod[m] = res
 	}
+	steps(ctx).end(govulncheck.title)
 	return func(f depFinding) *bool { return verdict(byMod, f) }, gaps, nil
 }
 
