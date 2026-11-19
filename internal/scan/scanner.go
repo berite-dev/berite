@@ -20,6 +20,7 @@ import (
 // scanner describes one sandboxed scanner adapter. Adding a scanner = one more value like gitleaks.
 type scanner struct {
 	name     string
+	title    string // the tool as it names itself: gap reasons, progress labels (D71)
 	image    string // default; Service.Image (BERITE_GITLEAKS_IMAGE) overrides it
 	cmd      []string
 	env      []string
@@ -40,6 +41,7 @@ type scanner struct {
 var (
 	syft = scanner{
 		name:    "syft",
+		title:   "Syft",
 		image:   "docker.io/anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a",
 		cmd:     []string{"scan", "dir:/src", "-o", "cyclonedx-json", "-q"},
 		env:     []string{"SYFT_CHECK_FOR_APP_UPDATE=false", "TMPDIR=/tmp"},
@@ -49,6 +51,7 @@ var (
 	// build-age check failed every scan, silently under -q, once an install raised it past 5 days (BUG-D59-01).
 	grype = scanner{
 		name:    "grype",
+		title:   "Grype",
 		image:   "docker.io/anchore/grype:v0.122.0@sha256:013e16ae96bd64108973e3e9fecec63f7ff276358d34c46c25d33e2aac96539f",
 		cmd:     []string{"sbom:/in/sbom.cdx.json", "-o", "json", "-q"},
 		env:     []string{"GRYPE_DB_CACHE_DIR=/db", "GRYPE_DB_AUTO_UPDATE=false", "GRYPE_DB_VALIDATE_AGE=false", "GRYPE_CHECK_FOR_APP_UPDATE=false", "TMPDIR=/tmp"},
@@ -58,6 +61,7 @@ var (
 	// Exit 1 = vulns found, 128 = no packages in the SBOM; both are successful scans.
 	osv = scanner{
 		name:    "osv-scanner",
+		title:   "OSV-Scanner",
 		image:   "ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde",
 		cmd:     []string{"scan", "source", "--offline", "--verbosity", "error", "--format", "json", "-L", "/in/sbom.cdx.json"},
 		env:     []string{"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/db", "TMPDIR=/tmp"},
@@ -117,6 +121,7 @@ func SandboxImages(images map[string]string) []string {
 // and inline gitleaks:allow comments are ignored.
 var gitleaks = scanner{
 	name:  "gitleaks",
+	title: "Gitleaks",
 	image: "berite-gitleaks:8.30.1",
 	cmd: []string{"dir", "/src", "--no-banner", "--redact", "--exit-code", "0", "--log-level", "warn",
 		"--report-format", "sarif", "--report-path", "/dev/stdout",

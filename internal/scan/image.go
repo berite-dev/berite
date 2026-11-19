@@ -121,6 +121,7 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	defer os.RemoveAll(tmp)
 	defer os.Remove(tar)
 	maxBytes, maxFiles := cmp.Or(s.ImageMaxBytes, maxImageBytes), cmp.Or(s.ImageMaxFiles, maxImageFiles)
+	steps(ctx).start(imageExport)
 	if err := writeFile(tar, func(w io.Writer) error { return s.Docker.ExportImage(ctx, id, w, maxBytes) }); err != nil {
 		if strings.Contains(err.Error(), "image export over") {
 			return &classErr{"image_too_large", err}
@@ -130,6 +131,7 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	if err := imageSize(tar, maxBytes, maxFiles); err != nil { // before Syft writes a single layer to disk
 		return err
 	}
+	steps(ctx).end(imageExport)
 	// Syft runs as the worker (it owns the tarball, 0600) and unpacks the layers into tmp on disk: a tmpfs /tmp would
 	// count against the sandbox's 1 GiB. A root worker runs it as nobody instead (never root).
 	user := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
@@ -147,6 +149,7 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	sy.cmd = []string{"scan", "docker-archive:/in/image.tar", "-o", "cyclonedx-json", "-q", "--source-name=" + ref}
 	spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: tar, Target: "/in/image.tar", ReadOnly: true},
 		{Type: "bind", Source: tmp, Target: "/tmp"}}}
+	steps(ctx).start(sy.title)
 	if err := writeFile(sbom, func(w io.Writer) error {
 		return s.sandboxed(ctx, &sy, spec, func(r io.Reader) error {
 			fix := &stdlibFix{w: w}
@@ -165,9 +168,13 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	if err := s.spdx(ctx, blob); err != nil {
 		return err
 	}
+	steps(ctx).end(sy.title)
 	queueUpsert, flush := s.upserter(ctx, scanID, "", ref)
 	raw, osvGaps, eolGaps, err := s.matchDeps(ctx, sbom, dbUser, ref, queueUpsert, nil)
 	if err != nil {
+		return err
+	}
+	if err := s.saving(ctx, scanID); err != nil {
 		return err
 	}
 	if err := flush(); err != nil {

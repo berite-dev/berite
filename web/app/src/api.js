@@ -81,10 +81,19 @@ export async function download(path, name) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
-/** A scan the worker may still change. Older rows are orphans (a killed test run leaves one), so they don't poll. */
+/** POST /v1/scans/{id}/cancel (D73): 202 with the scan JSON; 409 once it has ended or is saving. */
+export const cancelScan = async (id) => (await api(`/v1/scans/${id}/cancel`, { method: 'POST' })).json()
+
+/**
+ * A scan the worker may still change. Older rows are orphans (a killed test run leaves one), so they don't poll.
+ * D71: a running scan is live while its progress heartbeat (≤ 30 s, 5 s in practice) is under 2 min old. A queued
+ * scan has no heartbeat (a pending retry keeps the failed attempt's), and a scan without progress predates D71.
+ */
 export function isLive(s, now = Date.now()) {
   if (s.status === 'queued') return now - Date.parse(s.created_at) < 3_600_000
-  return s.status === 'running' && now - Date.parse(s.started_at ?? s.created_at) < 1_200_000 // scan timeout 15 m + slack
+  if (s.status !== 'running') return false
+  if (s.progress) return now - Date.parse(s.progress.updated_at) < 120_000
+  return now - Date.parse(s.started_at ?? s.created_at) < 1_200_000 // scan timeout 15 m + slack
 }
 export const stateWord = (s) => (['queued', 'running'].includes(s.status) && !isLive(s) ? `${s.status}, no update` : s.status)
 

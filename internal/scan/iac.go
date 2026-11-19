@@ -27,6 +27,7 @@ import (
 // Trivy from fetching it. Pinned by digest (the 2026 trivy release-tag incident is why a tag alone is not enough).
 var trivy = scanner{
 	name:  "trivy",
+	title: "Trivy",
 	image: "docker.io/aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb",
 	cmd: []string{"config", "--skip-check-update", "--skip-version-check", "--disable-telemetry", "--cache-dir", "/cache",
 		"--format", "json", "--quiet", "--exit-code", "0", "/src"},

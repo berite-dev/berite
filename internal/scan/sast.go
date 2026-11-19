@@ -41,6 +41,7 @@ import (
 var (
 	bandit = scanner{
 		name:    "bandit",
+		title:   "Bandit",
 		image:   "berite-bandit:1.9.4",
 		cmd:     []string{"--recursive", "/src", "--format", "json", "--quiet", "--exit-zero", "--ini", "/dev/null", "--ignore-nosec"},
 		env:     []string{"HOME=/tmp", "TMPDIR=/tmp", "PYTHONDONTWRITEBYTECODE=1"},
@@ -53,6 +54,7 @@ var (
 	// coverage gaps (gosecGaps).
 	gosec = scanner{
 		name:  "gosec",
+		title: "gosec",
 		image: "berite-gosec:2.30.0",
 		cmd:   []string{"-fmt", "json", "-no-fail", "-nosec", "/src/..."},
 		env: []string{"HOME=/tmp", "TMPDIR=/tmp", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOTELEMETRY=off",
@@ -68,6 +70,7 @@ var (
 	// the wrapper room in the 1 GiB sandbox with two jobs (D46-03: 900 got the container OOM-killed).
 	opengrep = scanner{
 		name:  "opengrep",
+		title: "Opengrep",
 		image: "berite-opengrep:2.0.0",
 		cmd: []string{"scan", "--config", "/rules", "--json", "--verbose", "--no-rewrite-rule-ids",
 			"--disable-nosem", "--x-ignore-semgrepignore-files", "--no-git-ignore", "--taint-intrafile",
@@ -796,16 +799,18 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 		}
 	}
 	for _, t := range []struct {
-		sc         *scanner
-		on         bool
-		title, eco string // the tool as it names itself; its gaps' ecosystem
-		parse      func(io.Reader, func(sastReport), func(coverageGap)) error
-	}{{&bd, py, "Bandit", "Python", func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
+		sc    *scanner
+		on    bool
+		eco   string // its gaps' ecosystem
+		parse func(io.Reader, func(sastReport), func(coverageGap)) error
+	}{{&bd, py, "Python", func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
 		return parseBandit(r, add, gap, banditTotal)
-	}}, {&gosec, gomod, "gosec", "Go", parseGosec}, {&ogs, og, "Opengrep", "Code", parseOG}} {
+	}}, {&gosec, gomod, "Go", parseGosec}, {&ogs, og, "Code", parseOG}} {
 		if !t.on {
+			steps(ctx).skip(t.sc.title)
 			continue
 		}
+		steps(ctx).start(t.sc.title)
 		var reps []sastReport
 		add := func(r sastReport) {
 			if sastBelow(r.severity, nr.Min) {
@@ -880,7 +885,7 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 			// run would.
 			drop(fmt.Sprintf(opengrepUnfinished, unfinished), unfinished)
 		case errors.As(err, &oc): // D66
-			drop(fmt.Sprintf(capGapReason, t.title, oc.what), oc.what)
+			drop(fmt.Sprintf(capGapReason, t.sc.title, oc.what), oc.what)
 		case t.sc == &gosec && err != nil && strings.Contains(err.Error(), "No packages found"):
 			// BUG-40: a go.mod without a Go package gosec can load (no .go file, or none for this platform) makes gosec
 			// exit 1; nothing was checked, so say so instead of failing the scan
@@ -904,6 +909,7 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 				}
 			}
 		}
+		steps(ctx).end(t.sc.title) // a gap or over-cap run is done too
 		raw += len(reps)
 		slices.SortFunc(reps, func(a, b sastReport) int { return cmp.Or(strings.Compare(a.norm, b.norm), a.line-b.line) }) // norm = base (add)
 		var o occ
@@ -1221,6 +1227,10 @@ func (s *Service) runImport(ctx context.Context, scanID int64, asset string, too
 		tools[i] = importTool(t)
 	}
 	raw := 0
+	if err := s.saving(ctx, scanID); err != nil { // an import only writes: a cancel stops it before it starts
+		return err
+	}
+	steps(ctx).start(importStep)
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "UPDATE scan SET scanner = $2 WHERE id = $1", scanID, strings.Join(tools, ",")); err != nil {
 			return err
@@ -1262,6 +1272,7 @@ func (s *Service) runImport(ctx context.Context, scanID int64, asset string, too
 	if err != nil {
 		return err
 	}
+	steps(ctx).end(importStep)
 	blob := filepath.Join(s.BlobDir, "scans", strconv.FormatInt(scanID, 10))
 	if err := os.MkdirAll(blob, 0o750); err != nil {
 		return err

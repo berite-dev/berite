@@ -369,3 +369,45 @@ textarea.input { display: block; width: 100%; height: auto; padding: 8px 10px; f
 .unreported { margin-bottom: var(--gap); padding: 12px 16px; color: var(--muted); overflow-wrap: anywhere; }
 @media (max-width: 700px) { .file::file-selector-button { height: 44px; } }
 .network tbody tr:last-child th { border-bottom: 0; }
+
+/* ---------- D71 scan progress + D73 cancel (ScanProgress.vue): the scan page under the title, compact in a scans row ---------- */
+/* the track's edge is --control (3:1+ on the ground) and the fill is --text, so done vs left reads at 3:1+ in both themes */
+.prog { width: 640px; max-width: 100%; margin-top: 12px; } /* a set width: the title column is only as wide as its h1, and the bar must not follow the name's length */
+.title-row > div:has(> .prog) { flex: 1 1 auto; } /* the title column takes the row, so the bar can use it (phone: the full width) */
+.prog.gone { visibility: hidden; } /* the scan ended: its last bar keeps its place, unseen and out of the a11y tree, so nothing below moves */
+.prog-label { color: var(--text); overflow-wrap: anywhere; }
+.prog-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
+progress { appearance: none; flex: 1 1 200px; height: 10px; border: 1px solid var(--control); border-radius: 5px; background: var(--bg); color: var(--text); overflow: hidden; }
+progress::-webkit-progress-bar { background: var(--bg); }
+progress::-webkit-progress-value { background: var(--text); transition: width 300ms ease-out; }
+progress::-moz-progress-bar { background: var(--text); }
+/* queued: no ratio yet, so the whole track breathes; still under reduced motion */
+progress:indeterminate, progress:indeterminate::-webkit-progress-bar { background: var(--muted); }
+progress:indeterminate { animation: prog-wait 1.2s ease-in-out infinite alternate; }
+@keyframes prog-wait { to { opacity: 0.35; } }
+.confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.prog .field-error { margin-top: 4px; }
+/* compact: bar, count and the cancel link on the state's line */
+.prog.compact { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; width: auto; margin: 0 0 0 10px; vertical-align: top; }
+.prog.compact .prog-row { display: contents; }
+.prog.compact progress { flex: none; width: 72px; height: 8px; margin: 6px 0; }
+.prog.compact .prog-label { order: 1; color: var(--muted); font-size: var(--fs-small); white-space: nowrap; }
+.prog.compact .link, .prog.compact .confirm { order: 2; }
+.prog.compact .field-error { order: 3; flex-basis: 100%; margin: 0; }
+.prog.compact .btn { height: 28px; }
+.c-state { white-space: nowrap; }
+.c-state .state { min-width: 76px; } /* "running" and "queued" end at one x, so the row bars line up */
+.prog.compact .prog-label { min-width: 4.5em; } /* "10 of 11"; an empty one for queued keeps the cancel links in one column */
+.link:disabled { color: var(--muted); text-decoration: none; cursor: default; }
+.st-canceled::before { border-color: var(--muted); background: var(--muted); } /* D73: neutral, never the danger colour */
+@media (prefers-reduced-motion: reduce) {
+  progress:indeterminate { animation: none; }
+  progress::-webkit-progress-value { transition: none; }
+}
+@media (max-width: 700px) {
+  .prog { width: 100%; }
+  .c-state { white-space: normal; }
+  .prog.compact { display: flex; margin: 4px 0 0; }
+  .prog.compact .btn { height: 44px; }
+  .prog.compact .link { display: inline-flex; align-items: center; min-height: 44px; } /* a thumb-sized target on the phone */
+}

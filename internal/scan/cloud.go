@@ -36,6 +36,7 @@ var cloudNames = []string{"aws", "azure", "gcp"}
 // → "can't start new thread").
 var prowler = scanner{
 	name:  "prowler",
+	title: "Prowler",
 	image: "berite-prowler:5.50.0",
 	cmd: []string{"-M", "json-ocsf", "-o", "/out", "-F", "prowler", "--no-banner", "--no-color", "-z",
 		"--log-level", "ERROR", "--log-file", "/out/prowler.log"},
@@ -634,10 +635,15 @@ func (s *Service) runCloud(ctx context.Context, scanID int64, provider string) e
 	}
 	spec := docker.Spec{User: user, Network: s.CloudNetwork, Pids: prowlerPids,
 		Mounts: slices.Concat([]docker.Mount{{Type: "bind", Source: out, Target: "/out"}, docker.Tmp}, c.Mounts)}
+	steps(ctx).start(pr.title)
 	err := s.sandboxed(ctx, &pr, spec, func(r io.Reader) error { _, err := io.Copy(io.Discard, r); return err })
 	clear(pr.env)
 	if err != nil {
 		return &classErr{errClass(ctx, err), errors.New(secretsOut(err.Error(), c))}
+	}
+	steps(ctx).end(pr.title)
+	if err := s.saving(ctx, scanID); err != nil {
+		return err
 	}
 	return s.cloudResults(ctx, scanID, provider, out)
 }

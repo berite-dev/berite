@@ -177,13 +177,13 @@ export const unchecked = (s) => (s.unchecked_dependencies ? `${plural(s.unchecke
 /** "07:06" today, else the date; for "finished …" lines. */
 export const whenShort = (iso) => (new Date(iso).toDateString() === new Date().toDateString() ? when(iso).slice(11) : when(iso).slice(0, 10))
 
-/** 45 s, 1 m 19 s, 2 h 3 m */
+/** 45 s, 1 min 19 s, 2 h 3 min (D71 writes "3 min 12 s"; nbsp keeps a number with its unit); `b` may be a Date.now() number */
 export function duration(a, b) {
   if (!a || !b) return ''
-  const s = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 1000))
-  if (s < 60) return `${s} s`
-  if (s < 3600) return `${Math.floor(s / 60)} m ${s % 60} s`
-  return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} m`
+  const s = Math.max(0, Math.round(((typeof b === 'number' ? b : Date.parse(b)) - Date.parse(a)) / 1000))
+  if (s < 60) return `${s}\u00a0s`
+  if (s < 3600) return `${Math.floor(s / 60)}\u00a0min ${s % 60}\u00a0s`
+  return `${Math.floor(s / 3600)}\u00a0h ${Math.floor((s % 3600) / 60)}\u00a0min`
 }
 
 // The scan's error is a class (internal/scan errClass + FailStale); these say what happened and what to do, so the UI

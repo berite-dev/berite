@@ -217,6 +217,7 @@ type scanRow struct {
 	CoverageGaps  json.RawMessage `json:"coverage_gaps"`          // [coverageGap]; null until done
 	NotReported   json.RawMessage `json:"sast_not_reported"`      // D42 {"count", "by_tool": {"bandit", "gosec", "opengrep"} (a tool null: its results are missing, D66), "min_severity"}; null: no Bandit/gosec run (dast, import)
 	IgnoreFile    json.RawMessage `json:"ignore_file"`            // D60 {"patterns", "ignored", "gaps"}: .beriteignore's applied patterns, findings it ignored, lines not applied; null: none
+	Progress      json.RawMessage `json:"progress"`               // D71 Progress of the last attempt, kept after it ends; null: no attempt yet, or before 0019
 	CreatedAt     time.Time       `json:"created_at"`
 	StartedAt     *time.Time      `json:"started_at"`
 	FinishedAt    *time.Time      `json:"finished_at"`
@@ -227,16 +228,16 @@ type scanRow struct {
 
 const scanCols = `id, CASE WHEN target IS NULL AND ref IS NULL AND image IS NULL AND cloud IS NULL THEN path END, target, CASE WHEN ref IS NOT NULL THEN path END, repo_id, ref, commit_sha, pr,
 	image, image_digest, cloud, cloud_accounts, cloud_results, scanner, type, include_untracked, status, error, findings, findings_by_kind, new_findings, fixed_findings, reopened_findings, raw_findings,
-	round(raw_findings::numeric / NULLIF(COALESCE(reported_findings, findings), 0), 2)::float8, unchecked_dependencies, coverage_gaps, sast_not_reported, ignore_file, created_at, started_at, finished_at,
+	round(raw_findings::numeric / NULLIF(COALESCE(reported_findings, findings), 0), 2)::float8, unchecked_dependencies, coverage_gaps, sast_not_reported, ignore_file, progress, created_at, started_at, finished_at,
 	CASE WHEN type = 'scan' AND pr IS NULL AND (ref IS NULL OR repo_id IS NOT NULL) AND (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (` + permanentFailures + `))
-		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type = 'scan' AND n.pr IS NULL AND n.id > scan.id) THEN finished_at END`
+		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type = 'scan' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled') THEN finished_at END`
 
 // scan reads one row of scanCols; interval is BERITE_RESCAN_INTERVAL (0 = off).
 func (sc *scanRow) scan(row pgx.Row, root string, interval time.Duration) error {
 	var last *time.Time // finished_at of the asset's last scan, if this is it
 	err := row.Scan(&sc.ID, &sc.Path, &sc.Target, &sc.Repo, &sc.RepoID, &sc.Ref, &sc.Commit, &sc.PR, &sc.Image, &sc.ImageDigest, &sc.Cloud, &sc.CloudAccounts, &sc.CloudResults, &sc.Scanner, &sc.Type, &sc.Untracked, &sc.Status, &sc.Error,
 		&sc.Findings, &sc.ByKind, &sc.NewFindings, &sc.FixedFindings,
-		&sc.Reopened, &sc.RawFindings, &sc.DupRatio, &sc.Unchecked, &sc.CoverageGaps, &sc.NotReported, &sc.IgnoreFile, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt, &last)
+		&sc.Reopened, &sc.RawFindings, &sc.DupRatio, &sc.Unchecked, &sc.CoverageGaps, &sc.NotReported, &sc.IgnoreFile, &sc.Progress, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt, &last)
 	if sc.NextRescanAt = nil; last != nil && interval > 0 {
 		sc.NextRescanAt = new(last.Add(interval))
 	}
@@ -278,6 +279,39 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	web.JSON(w, http.StatusOK, sc)
+}
+
+// Cancel handles POST /v1/scans/{id}/cancel (D73): 202 + the scan for a queued scan (canceled at once; the worker
+// drops its job) or a running one (cancel_requested_at: the worker stops it within its next progress write); 409 once
+// it has ended or is saving its results; 404 unknown id. No body: the bearer token already forces a CORS preflight.
+func (s *Service) Cancel(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	var sc scanRow
+	err = sc.scan(s.Pool.QueryRow(r.Context(), `UPDATE scan SET cancel_requested_at = now(),
+		status = CASE WHEN status = 'queued' THEN 'canceled' ELSE status END,
+		error = CASE WHEN status = 'queued' THEN 'canceled' ELSE error END,
+		finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
+		WHERE id = $1 AND status IN ('queued', 'running') AND saving_at IS NULL RETURNING `+scanCols, id), s.realRoot(), s.RescanInterval)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var found bool
+		if err = s.Pool.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM scan WHERE id = $1)`, id).Scan(&found); err == nil && !found {
+			web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+			return
+		} else if err == nil {
+			web.JSON(w, http.StatusConflict, map[string]string{"error": "the scan has ended or is saving its results"})
+			return
+		}
+	}
+	if err != nil {
+		slog.Error("cancel scan", "id", id, "err", err)
+		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return
+	}
+	web.JSON(w, http.StatusAccepted, sc)
 }
 
 // page reads limit (1-1000, default 100) and before (id ≥ 1); invalid → 400 already written, ok = false.
@@ -324,13 +358,18 @@ func stream(w http.ResponseWriter, rows pgx.Rows, name string, next func() (any,
 	io.WriteString(w, "]}\n")
 }
 
-// List handles GET /v1/scans?limit=100&before=<id>, newest first.
+// List handles GET /v1/scans?limit=100&before=<id>&status=queued|running|done|failed|canceled, newest first.
 func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 	limit, before, ok := page(w, r)
 	if !ok {
 		return
 	}
-	rows, err := s.Pool.Query(r.Context(), `SELECT `+scanCols+` FROM scan WHERE id < $1 ORDER BY id DESC LIMIT $2`, before, limit)
+	status := r.URL.Query().Get("status")
+	if status != "" && !slices.Contains([]string{"queued", "running", "done", "failed", "canceled"}, status) {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "status must be queued, running, done, failed or canceled"})
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `SELECT `+scanCols+` FROM scan WHERE id < $1 AND ($3 = '' OR status = $3) ORDER BY id DESC LIMIT $2`, before, limit, status)
 	if err != nil {
 		slog.Error("list scans", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
@@ -617,11 +656,36 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	var repoID *int64
 	var pr *int
 	var untracked bool
-	err := s.Pool.QueryRow(ctx, `UPDATE scan SET status = 'running', started_at = now(), finished_at = NULL, error = NULL
-		WHERE id = $1 RETURNING path, include_untracked, target, ref, repo_id, pr, type, image, cloud`, p.ScanID).Scan(&path, &untracked, &target, &ref, &repoID, &pr, &typ, &image, &cloud)
+	err := s.Pool.QueryRow(ctx, `UPDATE scan SET status = 'running', started_at = now(), finished_at = NULL, error = NULL, saving_at = NULL
+		WHERE id = $1 AND status <> 'canceled' RETURNING path, include_untracked, target, ref, repo_id, pr, type, image, cloud`, p.ScanID).Scan(&path, &untracked, &target, &ref, &repoID, &pr, &typ, &image, &cloud)
+	if errors.Is(err, pgx.ErrNoRows) { // D73: canceled while queued; its job ends here, never run
+		var isPR bool
+		if s.Pool.QueryRow(ctx, `SELECT pr IS NOT NULL FROM scan WHERE id = $1 AND status = 'canceled'`, p.ScanID).Scan(&isPR) == nil {
+			slog.Info("scan canceled before it ran", "id", p.ScanID)
+			if isPR {
+				s.feedback(ctx, p.ScanID)
+			}
+			return nil
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("scan %d: %w", p.ScanID, err)
 	}
+	// D71: every attempt starts its progress at 0 of the type's checks; the ticker is the heartbeat. D73: each write
+	// also reads the cancel flag and stops the attempt (its sandbox is removed as docker.Run returns).
+	actx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	tick := time.NewTicker(heartbeat)
+	tr := newTracker(planned(typ, cloud, image, target, ref), func(c context.Context, b []byte) error {
+		var cancel bool
+		err := s.Pool.QueryRow(c, "UPDATE scan SET progress = $2 WHERE id = $1 RETURNING cancel_requested_at IS NOT NULL", p.ScanID, b).Scan(&cancel)
+		if cancel {
+			stop(errCanceled)
+		}
+		return err
+	}, time.Now, tick.C)
+	ctx = context.WithValue(actx, trackerKey{}, tr)
+	job := context.WithoutCancel(ctx) // feedback and the final status after a cancel
 	switch {
 	case typ == "import":
 		err = s.runImport(ctx, p.ScanID, importAsset(path, ref), p.Tools)
@@ -641,6 +705,8 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 			err = s.run(ctx, p.ScanID, path, path, untracked, "", nil)
 		}
 	}
+	tr.close()
+	tick.Stop()
 	if err != nil {
 		// failed is final (BUG-06): while a retry is pending the scan is queued again, with error saying why.
 		// The queue logs err.
@@ -657,15 +723,24 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 		} else if queue.LastAttempt(ctx) {
 			status = "failed"
 		}
-		if _, uerr := s.Pool.Exec(context.Background(), `UPDATE scan SET status = $3, error = $2,
-			finished_at = CASE WHEN $3 = 'failed' THEN now() END WHERE id = $1`, p.ScanID, class, status); uerr != nil {
+		var final string
+		if uerr := s.Pool.QueryRow(context.Background(), `UPDATE scan SET saving_at = NULL,
+			status = CASE WHEN cancel_requested_at IS NOT NULL THEN 'canceled' ELSE $3 END,
+			error = CASE WHEN cancel_requested_at IS NOT NULL THEN 'canceled' ELSE $2 END,
+			finished_at = CASE WHEN cancel_requested_at IS NOT NULL OR $3 = 'failed' THEN now() END
+			WHERE id = $1 RETURNING status`, p.ScanID, class, status).Scan(&final); uerr != nil {
 			slog.Error("mark scan failed", "id", p.ScanID, "err", uerr) // FailStale fixes it on the next worker start
+		}
+		if final == "canceled" { // D73: nothing was saved (saving refuses a cancel), its files go, no retry
+			slog.Info("scan canceled", "id", p.ScanID, "err", err)
+			os.RemoveAll(filepath.Join(s.BlobDir, "scans", strconv.FormatInt(p.ScanID, 10)))
+			status, err = "failed", nil
 		}
 		if status == "failed" && typ == "import" {
 			s.dropStaged(p.ScanID) // D41-07
 		}
 		if status == "failed" && pr != nil {
-			s.feedback(ctx, p.ScanID)
+			s.feedback(job, p.ScanID)
 		}
 		return err
 	}
@@ -903,6 +978,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 
 	// 1. Secrets: Gitleaks on the dir.
 	sc := gitleaks
+	steps(ctx).start(sc.title)
 	if err := s.sandboxed(ctx, &sc, sandbox(&sc, dir, user, droot), func(r io.Reader) error {
 		if err := checkDir(); err != nil {
 			return err
@@ -916,11 +992,13 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	}); err != nil {
 		return err
 	}
+	steps(ctx).end(sc.title)
 
 	// 2. SBOM: Syft on the dir, streamed to the blob dir with the stdlib version fixed for the matchers.
 	sbom := filepath.Join(blob, "sbom.cdx.json")
 	tmpfs := docker.Tmp
 	sy := syft
+	steps(ctx).start(sy.title)
 	sy.cmd = append(slices.Clip(syft.cmd), "--source-name="+filepath.Base(asset)) // the asset, not the /src mount (BUG-10); "=" so a dir named "-x" stays a value
 	var depGaps []coverageGap
 	depOOM := false // Syft ran out of memory (SEC-FA-04)
@@ -940,6 +1018,8 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		// SEC-FA-04, like D46-03: one crafted file (a jar bomb, a 100k-package lockfile) must not fail the whole scan,
 		// and a rerun would OOM the same way. No SBOM: skip the matchers and Grant, keep their findings open.
 		depOOM = true
+		steps(ctx).end(sy.title)
+		steps(ctx).skip(govulncheck.title, grype.title, osv.title, grant.title)
 		depGaps = []coverageGap{
 			{File: ".", Check: "vulnerabilities", Count: 1, Examples: []string{"killed at its memory limit"}, Reason: syftOOMReason},
 			{File: ".", Check: "licenses", Count: 1, Examples: []string{"killed at its memory limit"}, Reason: syftOOMReason}}
@@ -955,6 +1035,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		if err := s.spdx(ctx, blob); err != nil {
 			return err
 		}
+		steps(ctx).end(sy.title)
 
 		// 3. Vulnerabilities: Grype and OSV-Scanner (on the packages it can match) both match that SBOM, offline, against the
 		// read-only DB. An OSV-Scanner failure leaves osvGaps (D33). D48: Go findings get govulncheck's reachability.
@@ -977,6 +1058,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		{Type: "bind", Source: filepath.Join(s.VulnDB, "trivy"), Target: "/cache", ReadOnly: true}, tmpfs}}
 	var iacs []iacReport // shortcut: held for the per-fingerprint merge; a few hundred per repo
 	checks := 0
+	steps(ctx).start(tv.title)
 	if err := s.sandboxed(ctx, &tv, spec, func(r io.Reader) error {
 		if err := checkDir(); err != nil {
 			return err
@@ -992,6 +1074,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 			return err
 		}
 	}
+	steps(ctx).end(tv.title)
 	raw += len(iacs)
 	for _, m := range mergeIaC(iacs) {
 		if err := queueUpsert(up{key: s.fingerprint(key("iac", asset, m.ruleID, m.file, m.resource)), kind: "iac", scanner: tv.name,
@@ -1018,11 +1101,13 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		spec = docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: sbom, Target: "/in/sbom.cdx.json", ReadOnly: true}, tmpfs}}
 		// shortcut: all reports are held until the per-file policy (D36) can decide; one small struct per package.
 		var reps []licReport
+		steps(ctx).start(gr.title)
 		if err := s.sandboxed(ctx, &gr, spec, func(r io.Reader) error {
 			return parseGrant(r, func(l licReport) { reps = append(reps, l) })
 		}); err != nil {
 			return err
 		}
+		steps(ctx).end(gr.title)
 		var hits []licHit
 		hits, licGaps = licenseFindings(reps, idx.licensed, s.LicenseDeny, ownPackages(droot, reps))
 		for _, l := range hits {
@@ -1049,6 +1134,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		return err
 	}
 	raw += sastRaw
+	if err := s.saving(ctx, scanID); err != nil {
+		return err
+	}
 	if err := flush(); err != nil {
 		return err
 	}
@@ -1090,7 +1178,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, ignoreGaps))
 }
 
-// upserter batches finding upserts of scan scanID on asset (keys get suffix, D39-06); flush sends the rest.
+// upserter batches finding upserts of scan scanID on asset (keys get suffix, D39-06); flush sends them. Nothing is
+// sent before flush, which runs after saving (D73: a canceled scan wrote no finding). shortcut: every upsert of a scan
+// is held until then (a few hundred bytes each, next to the reports already held); send in parts if that grows.
 func (s *Service) upserter(ctx context.Context, scanID int64, suffix, asset string) (queue func(up) error, flush func() error) {
 	batch := &pgx.Batch{}
 	flush = func() error {
@@ -1104,9 +1194,6 @@ func (s *Service) upserter(ctx context.Context, scanID int64, suffix, asset stri
 	queue = func(u up) error {
 		u.key += suffix
 		batch.Queue(upsertFinding, upArgs(u, asset, scanID)...)
-		if batch.Len() >= 500 {
-			return flush()
-		}
 		return nil
 	}
 	return queue, flush
@@ -1307,14 +1394,17 @@ func (s *Service) match(ctx context.Context, sbom, dbUser string) (reports []rep
 			{Type: "bind", Source: m.in, Target: "/in/sbom.cdx.json", ReadOnly: true},
 			{Type: "bind", Source: filepath.Join(s.VulnDB, m.db), Target: "/db", ReadOnly: true}, docker.Tmp}}
 		n := len(reports)
+		steps(ctx).start(m.sc.title)
 		err := s.sandboxed(ctx, m.sc, spec, m.parse)
 		if c := errClass(ctx, err); m.sc == &osv && (c == "scanner_failed" || c == "scanner_oom") {
 			slog.Warn("osv-scanner failed, Grype's matches kept, its packages are coverage gaps", "err", err)
+			steps(ctx).end(m.sc.title)
 			return reports[:n], osvGaps, eolGaps, nil
 		}
 		if err != nil {
 			return nil, nil, nil, err
 		}
+		steps(ctx).end(m.sc.title)
 	}
 	return reports, nil, eolGaps, nil
 }

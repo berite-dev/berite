@@ -170,6 +170,7 @@ func originOf(raw string) (origin, path string) {
 // The image has no registry, like gitleaks: compose builds it (deploy/zap), never pulled (D47-12).
 var zap = scanner{
 	name:  "zap",
+	title: "ZAP",
 	image: "berite-zap:2.17.0",
 	cmd: []string{"sh", "-c", `set -e
 mkdir -p /home/zap/.ZAP/plugin
@@ -218,6 +219,7 @@ const (
 // appended per scan.
 var nuclei = scanner{
 	name:  "nuclei",
+	title: "Nuclei",
 	image: "berite-nuclei:3.11.1",
 	cmd: []string{"-t", "/templates", "-ud", "/templates", "-duc", "-ni", "-dr", "-nmhe", "-pt", "http,ssl", "-tags", nucleiTags, "-etags", nucleiETags,
 		"-jsonl", "-or", "-ot", "-rsr", "1048576", "-silent", "-nc", "-timeout", "10", "-retries", "0", "-stats", "-sj", "-si", "3600"},
@@ -943,9 +945,11 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target string) erro
 		{Type: "bind", Source: filepath.Join(dast, "zap-addons"), Target: "/addons", ReadOnly: true}, docker.Tmp,
 		{Type: "tmpfs", Target: "/home/zap", TmpfsOptions: &docker.Tmpfs{Mode: 0o1777}},
 		{Type: "tmpfs", Target: "/zap/wrk", TmpfsOptions: &docker.Tmpfs{Mode: 0o1777}}}}
+	steps(ctx).start(zp.title)
 	if err := s.sandboxed(ctx, &zp, spec, capped(parseZAP, add)); err != nil {
 		return err
 	}
+	steps(ctx).end(zp.title)
 
 	// Nuclei sends at most DASTRate requests a second; stopping it after DASTMaxRequests/DASTRate seconds caps the
 	// requests per scan. A scan cut short there fails (request_cap): a partial run must not mark anything fixed.
@@ -956,6 +960,7 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target string) erro
 	nu.cmd = append(slices.Clip(nuclei.cmd), "-rl", strconv.Itoa(s.DASTRate), "-u", target)
 	spec = docker.Spec{User: user, Network: s.DASTNetwork, Mounts: []docker.Mount{
 		{Type: "bind", Source: filepath.Join(dast, "nuclei-templates"), Target: "/templates", ReadOnly: true}, docker.Tmp}}
+	steps(ctx).start(nu.title)
 	if err := s.sandboxed(nctx, &nu, spec, capped(parseNuclei, add)); err != nil {
 		if ctx.Err() == nil && errors.Is(nctx.Err(), context.DeadlineExceeded) {
 			return &classErr{"request_cap", fmt.Errorf("nuclei still running after %s = BERITE_DAST_MAX_REQUESTS %d / BERITE_DAST_RATE %d",
@@ -963,6 +968,7 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target string) erro
 		}
 		return err
 	}
+	steps(ctx).end(nu.title)
 	if len(reps) > maxDASTReports {
 		return &classErr{"scanner_failed", fmt.Errorf("over %d reports from ZAP + Nuclei", maxDASTReports)}
 	}
@@ -992,6 +998,9 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target string) erro
 				severity: f.severity, sourceID: src.id, description: f.description, resolution: f.solution, refs: f.refs,
 				url: f.url, method: f.method, parameter: f.param, evidence: f.evidence}, target, scanID)...)
 		}
+	}
+	if err := s.saving(ctx, scanID); err != nil {
+		return err
 	}
 	if err := s.Pool.SendBatch(ctx, batch).Close(); err != nil {
 		return err

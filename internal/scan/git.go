@@ -383,10 +383,12 @@ func (s *Service) runRepo(ctx context.Context, scanID int64, asset string, repoI
 		// PR greener than the default branch's own rules (a retarget, one head in two PRs).
 		ignoreRefs = []string{cmp.Or(base, "HEAD"), "HEAD"}
 	}
+	steps(ctx).start(cloneStep)
 	dir, commit, isBase, ignore, err := s.clone(ctx, scanID, h, repoURL, ref, ignoreRefs...)
 	if err != nil {
 		return err
 	}
+	steps(ctx).end(cloneStep)
 	if _, err := s.Pool.Exec(ctx, `UPDATE scan SET commit_sha = $2 WHERE id = $1`, scanID, commit); err != nil {
 		return err
 	}
