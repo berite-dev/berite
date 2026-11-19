@@ -580,7 +580,7 @@ const (
 	opengrepPartial    = "Opengrep checked this file only in part (%s): findings in the rest may be missing, so its earlier findings stay open"
 	opengrepUnfinished = "Opengrep did not finish (%s), so no file was checked by it and earlier findings stay open"
 	rustSkipGapReason  = "Rust build output and vendored crates (target/ or vendor/ next to a Cargo.toml, .cargo) are left out of the code check on purpose, so their earlier findings stay open"
-	unreadScriptReason = "Opengrep did not recognise the #! line of these executable scripts, so it did not check them and their earlier findings stay open"
+	unreadScriptReason = "Opengrep did not check these extension-less scripts (a #! line it does not recognise, or not executable), so their earlier findings stay open"
 	notUTF8GapReason   = "Not valid UTF-8: some rules can't run on this file, so its earlier findings stay open"
 	erbGapReason       = "Opengrep has no ERB parser: only Berite's template rules (unescaped <%== output, raw, html_safe) ran on these files; the Ruby code inside <% %> was not checked"
 	templateGapReason  = "Opengrep has no HAML or Slim parser: these templates (and the Ruby inside them) were not checked"
@@ -680,7 +680,12 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 				}
 				switch {
 				case e.Path != "":
-					addGap(e.Path, shortTitle(scrub(cmp.Or(typ, "error")+": "+strings.TrimPrefix(e.Message, "Syntax error at line "+e.Path+":"))),
+					// QA-D68-03: the file's own path is shown, not scrubbed (the long-token rule ate long paths)
+					parts := strings.Split(cmp.Or(typ, "error")+": "+strings.TrimPrefix(e.Message, "Syntax error at line "+e.Path+":"), e.Path)
+					for i := range parts {
+						parts[i] = scrub(parts[i])
+					}
+					addGap(e.Path, shortTitle(strings.Join(parts, strings.TrimPrefix(e.Path, "/src/"))),
 						!slices.Contains([]string{"PartialParsing", "Timeout", "Fixpoint timeout"}, typ))
 				case e.Level == "error" && strings.Contains(e.Message, "engine was killed"):
 					// BUG-53: opengrep-core OOM-killed in the sandbox while the wrapper lived on (exit 2, no path): the
@@ -765,13 +770,14 @@ func sastBase(asset, tool string, r *sastReport) string {
 
 // runSAST runs Bandit, gosec and/or Opengrep on dir and queues their findings at or above the threshold (D42); the rest
 // are only counted (nr). blind maps a scanner to the files/package dirs it could not check at all; their open findings
-// are kept (keepOpen), never fixed by this scan.
-func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *os.Root, checkDir func() error,
+// are kept (keepOpen), never fixed by this scan. The scan's findings live on asset+suffix (a PR head: "#pr/<n>").
+func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, droot *os.Root, checkDir func() error,
 	upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, nr *sastNotReported, err error) {
 	py, gomod, og, unparsed, invalid, rustSkip, scripts := sastTargets(droot)
 	unread := maps.Clone(scripts) // D68: executable scripts until Opengrep lists them as scanned
+	listed := map[string]bool{}
 	parseOG := func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
-		return parseOpengrep(r, add, gap, func(p string) { delete(unread, p) })
+		return parseOpengrep(r, add, gap, func(p string) { delete(unread, p); listed[p] = true })
 	}
 	blind = map[string][]string{}
 	nr = &sastNotReported{ByTool: map[string]*int{"bandit": new(int), "gosec": new(int), "opengrep": new(int)}, Min: s.sastMin()}
@@ -798,6 +804,19 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 			*nr.ByTool["bandit"] += n
 		}
 	}
+	// D68: executable scripts Opengrep did not list; D68-07: also any extension-less file it did not list (or no file
+	// made it run) that still has open Opengrep findings. Blind, so those findings stay open.
+	unreadGaps := func() error {
+		if err := s.unlistedFindings(ctx, asset+suffix, droot, listed, unread); err != nil {
+			return err
+		}
+		g, files := unreadScripts(unread)
+		gaps = append(gaps, g...)
+		if len(files) > 0 {
+			blind["opengrep"] = append(blind["opengrep"], files...)
+		}
+		return nil
+	}
 	for _, t := range []struct {
 		sc    *scanner
 		on    bool
@@ -807,6 +826,11 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 		return parseBandit(r, add, gap, banditTotal)
 	}}, {&gosec, gomod, "Go", parseGosec}, {&ogs, og, "Code", parseOG}} {
 		if !t.on {
+			if t.sc == &ogs {
+				if err := unreadGaps(); err != nil {
+					return 0, nil, nil, nil, err
+				}
+			}
 			steps(ctx).skip(t.sc.title)
 			continue
 		}
@@ -902,10 +926,8 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 				addGap(g)
 			}
 			if t.sc == &ogs {
-				g, files := unreadScripts(unread)
-				gaps = append(gaps, g...)
-				if len(files) > 0 {
-					blind["opengrep"] = append(blind["opengrep"], files...)
+				if err := unreadGaps(); err != nil {
+					return 0, nil, nil, nil, err
 				}
 			}
 		}
@@ -926,6 +948,33 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 		}
 	}
 	return raw, gaps, blind, nr, nil
+}
+
+// unlistedFindings (D68-07) adds to unread every extension-less file of asset with open Opengrep findings that still
+// exists and that Opengrep did not list as scanned (not executable, or a #! line no version reads: tsx, zx), so its
+// findings stay open whatever the engine or the #! form. Its ecosystem is the rules' language.
+func (s *Service) unlistedFindings(ctx context.Context, asset string, root *os.Root, listed map[string]bool, unread map[string]string) error {
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT ON (file) file, rule_id FROM finding
+		WHERE asset = $1 AND scanner = 'opengrep' AND status = 'open'`, asset)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var f, rule string
+		if err := rows.Scan(&f, &rule); err != nil {
+			return err
+		}
+		if path.Ext(f) != "" || listed[f] || unread[f] != "" {
+			continue
+		}
+		if fi, err := root.Stat(f); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		lang := strings.Split(rule, ".") // berite.<lang>.<name>
+		unread[f] = cmp.Or(map[string]string{"js": "JavaScript", "ruby": "Ruby", "rust": "Rust"}[lang[min(1, len(lang)-1)]], "Code")
+	}
+	return rows.Err()
 }
 
 // keepOpen marks the open findings of scanner in blind paths (files, or package dirs; "." = all) as seen by this

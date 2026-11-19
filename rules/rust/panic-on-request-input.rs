@@ -56,3 +56,15 @@ fn rocket_checked(n: &str) -> String {
     let v: u64 = n.parse().unwrap();
     v.to_string()
 }
+
+// QA-D68-02: test code is not a sink
+#[cfg(test)]
+mod tests {
+    fn page_of(req: HttpRequest) -> u32 {
+        // ok: berite.rust.panic-on-request-input
+        req.match_info().get("page").unwrap_or("").parse().unwrap()
+    }
+
+    #[test]
+    fn parses() {}
+}

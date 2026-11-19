@@ -284,6 +284,8 @@ func TestOpengrepScanE2E(t *testing.T) {
 // TestOpengrepJSScriptE2E (D68-01/02): an executable node script read by the pinned Opengrep gets its findings; once
 // its #! line is one Opengrep does not read (`#!/bin/env node`: 2.0.0, bun: no version), it is one blind JavaScript
 // gap for its directory and its findings stay open (fixed 0). Back on a read #! line: no gap, nothing new or fixed.
+// D68-07: the same for a #! line no version reads (tsx, zx) and for a non-executable script, with or without other
+// code next to it; a removed script still fixes its findings.
 // Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the image.
 func TestOpengrepJSScriptE2E(t *testing.T) {
 	root := t.TempDir()
@@ -294,8 +296,12 @@ func TestOpengrepJSScriptE2E(t *testing.T) {
 	app := filepath.Join(root, "app")
 	os.MkdirAll(filepath.Join(app, "bin"), 0o700)
 	body, _ := os.ReadFile("../../rules/js/eval-dynamic.js")
-	open := func(sheb string) (sc scanRow, n int, gaps []string) {
-		os.WriteFile(filepath.Join(app, "bin", "tool"), append([]byte(sheb+"\n"), body...), 0o700)
+	open := func(sheb string, mode ...os.FileMode) (sc scanRow, n int, gaps []string) {
+		p := filepath.Join(app, "bin", "tool")
+		if sheb != "" {
+			os.WriteFile(p, append([]byte(sheb+"\n"), body...), 0o700)
+			os.Chmod(p, append(mode, 0o700)[0])
+		}
 		sc = runScan(t, ctx, s, app, true)
 		var out struct {
 			Findings []struct{ Asset, Scanner, File, Status string }
@@ -324,7 +330,27 @@ func TestOpengrepJSScriptE2E(t *testing.T) {
 			t.Errorf("%s: %+v open %d of %d gaps %v", sheb, sc2, n2, n, gaps)
 		}
 	}
+	// D68-07: a #! line no version reads (tsx, zx) or a script that is not executable: Opengrep skips it and no #! rule
+	// tracks it, but the open findings of an extension-less file it didn't list keep it a blind gap
+	for _, c := range []struct {
+		sheb string
+		mode os.FileMode
+	}{{"#!/usr/bin/env tsx", 0o700}, {"#!/usr/bin/env -S npx tsx", 0o700}, {"#!/usr/bin/env zx", 0o700}, {"#!/usr/bin/env node", 0o600}} {
+		if sc2, n2, gaps := open(c.sheb, c.mode); sc2.Status != "done" || *sc2.FixedFindings != 0 || n2 != n || fmt.Sprint(gaps) != "[bin JavaScript 1 true]" {
+			t.Errorf("%s %o: %+v open %d of %d gaps %v", c.sheb, c.mode, sc2, n2, n, gaps)
+		}
+	}
+	// the same while Opengrep runs on another file and doesn't list bin/tool
+	os.WriteFile(filepath.Join(app, "lib.js"), []byte("module.exports = 1\n"), 0o600)
+	if sc2, n2, gaps := open("#!/usr/bin/env tsx"); *sc2.FixedFindings != 0 || n2 != n || fmt.Sprint(gaps) != "[bin JavaScript 1 true]" {
+		t.Errorf("tsx next to lib.js: %+v open %d of %d gaps %v", sc2, n2, n, gaps)
+	}
 	if sc4, n4, gaps := open("#!/usr/bin/env node"); *sc4.NewFindings != 0 || *sc4.FixedFindings != 0 || n4 != n || gaps != nil {
 		t.Errorf("read again: %+v open %d gaps %v", sc4, n4, gaps)
+	}
+	// a file that is really gone still closes its findings
+	os.Remove(filepath.Join(app, "bin", "tool"))
+	if sc5, n5, gaps := open(""); *sc5.FixedFindings != n || n5 != 0 || gaps != nil {
+		t.Errorf("removed: %+v open %d gaps %v", sc5, n5, gaps)
 	}
 }

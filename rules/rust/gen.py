@@ -6,6 +6,14 @@ import glob, re, sys
 # Each source family: the lines of a `patterns` list (8-space indent + "- ") that bind $P, the request value.
 # D68: a type regex allows any `a::b::` path before the name. Opengrep 1.x bound a path type's last segment
 # (`web::Bytes` → `Bytes`), 2.x binds the type as written (`web::Bytes`); with the prefix both read the same.
+# QA-D68-02: a body (Bytes, or the raw-body names below) in a method (a self receiver) is the caller's data, e.g. an
+# HTTP client's send(&self, body: Bytes); handlers are free fns. Request-typed parameters stay sources in methods
+# (Tower/actix middleware: call(&mut self, req: Request)).
+NOT_METHOD = '''          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&mut self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(mut self, ...) { ... }'
+'''
 FAMILIES = [
     '''          - pattern-either:
               - pattern-inside: 'fn $FN(..., $W($P): $E<$X>, ...) { ... }'
@@ -22,7 +30,12 @@ FAMILIES = [
     '''          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
           - metavariable-regex:
               metavariable: $T
-              regex: ^&?(\\w+::)*(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
+              regex: ^&?(\\w+::)*(HttpRequest|HeaderMap|Request|Uri|RawQuery)$
+''',
+    '''          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+''' + NOT_METHOD + '''          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(\\w+::)*Bytes$
 ''',
     # QA-D67-03: #[rocket::get(...)] too
     '''          - pattern-either:
@@ -40,9 +53,10 @@ FAMILIES = [
               regex: ^(\\w+::)*(String|&str|&'\\w+ str|Option<(String|&str|&'\\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
 ''',
     # QA-D67-02: Axum's raw-body extractors (String, Bytes) have no attribute or wrapper type, so the parameter name
-    # decides. shortcut: a body named otherwise is missed; a non-handler async fn with such a parameter is a source.
+    # decides. shortcut: a body named otherwise is missed; a non-handler free async fn with such a parameter is a
+    # source.
     '''          - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
-          - metavariable-regex:
+''' + NOT_METHOD + '''          - metavariable-regex:
               metavariable: $P
               regex: ^(body|payload|raw_body)$
           - metavariable-regex:

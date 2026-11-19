@@ -5,7 +5,7 @@ Each `<name>.yaml` has its test file `<name>.rb` (or `.erb`) with `ruleid:` / `o
 Licence: AGPL-3.0, see LICENSE. Never copy from semgrep-rules, opengrep-rules, the Semgrep Registry or Brakeman.
 
 Taint rules share one source block (Rails `params`/`cookies`/`request.*`, Rack `env["HTTP_*"]`, Roda `r.params`,
-`typecast_params.str`, `r.on String` captures). Pattern rules flag a risky shape with no source needed; they have a
+`typecast_params.str`, `r.on String` captures; a local `params = …` assigned in the method is not the request's params). Pattern rules flag a risky shape with no source needed; they have a
 taint twin where one exists (TP from the taint rule, wider recall from the pattern rule).
 
 | id (`berite.ruby.…`) | mode | sev / conf | flags |

@@ -96,6 +96,27 @@ func TestCancelE2E(t *testing.T) {
 		t.Errorf("?status=canceled: %+v", list.Scans)
 	}
 
+	// QA-D73-01: canceled while its retry is pending (a worker restart failed the attempt, back to queued with error,
+	// its files left): the dropped job removes the scan dir like a running cancel does
+	id = enqueue()
+	dir := filepath.Join(s.BlobDir, "scans", strconv.FormatInt(id, 10))
+	os.MkdirAll(dir, 0o700)
+	os.WriteFile(filepath.Join(dir, "sbom.cdx.json"), []byte("{}"), 0o600)
+	owner.Exec(ctx, "UPDATE scan SET error = 'worker restarted' WHERE id = $1", id)
+	owner.Exec(ctx, `INSERT INTO import_result VALUES ($1, 't', 'r', 't', 'd', 'f', 1, 's', 'p', 'low', 'low', '{}', '{}')`, id)
+	if code, _ := cancel(id); code != http.StatusAccepted {
+		t.Errorf("cancel pending retry: %d", code)
+	}
+	if err := ws.RunJob(ctx, job(id)); err != nil {
+		t.Errorf("job of a canceled retry: %v", err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("canceled retry's scan dir kept: %v", err)
+	}
+	if n := -1; owner.QueryRow(ctx, "SELECT count(*) FROM import_result WHERE scan_id = $1", id).Scan(&n) != nil || n != 0 {
+		t.Errorf("canceled retry's staged rows kept: %d", n)
+	}
+
 	// A cancel racing the worker's claim: 202 always ends canceled (here the scan fails at once: no vuln DB).
 	vulndb := s.VulnDB
 	ws.VulnDB = t.TempDir()

@@ -29,3 +29,22 @@ class Files < Roda
     end
   end
 end
+
+# QA-D68-02: a local variable named params, read from a host-side file, is not request params
+class HostSetup
+  def bind_devices(vp)
+    params = JSON.parse(File.read(vp.prep_json))
+    params.fetch("devices", []).each do |_dev|
+      # ok: berite.ruby.path-traversal
+      File.write("/sys/bus/pci/devices/#{params["gpu"]}/driver_override", "vfio-pci")
+    end
+  end
+end
+
+class ExportsController < ApplicationController
+  def show
+    params = request.params
+    # ruleid: berite.ruby.path-traversal
+    send_file params["file"]
+  end
+end

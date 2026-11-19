@@ -52,13 +52,37 @@ rules:
           - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
           - metavariable-regex:
               metavariable: $T
-              regex: ^&?(\w+::)*(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
+              regex: ^&?(\w+::)*(HttpRequest|HeaderMap|Request|Uri|RawQuery)$
           - pattern: $P
       - patterns:
           - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
           - metavariable-regex:
               metavariable: $T
-              regex: ^&?(\w+::)*(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
+              regex: ^&?(\w+::)*(HttpRequest|HeaderMap|Request|Uri|RawQuery)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&mut self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(mut self, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(\w+::)*Bytes$
+          - pattern: $P
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&mut self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(mut self, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(\w+::)*Bytes$
           - pattern-either:
               - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
               - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
@@ -100,6 +124,10 @@ rules:
               comparison: str($A) == str($P)
       - patterns:
           - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&mut self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(mut self, ...) { ... }'
           - metavariable-regex:
               metavariable: $P
               regex: ^(body|payload|raw_body)$
@@ -109,6 +137,10 @@ rules:
           - pattern: $P
       - patterns:
           - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&mut self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(mut self, ...) { ... }'
           - metavariable-regex:
               metavariable: $P
               regex: ^(body|payload|raw_body)$
@@ -140,3 +172,12 @@ rules:
               - pattern: $T.add_template_owned($N, $X)
               - pattern: $T.template_from_str($X)
           - focus-metavariable: $X
+          # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+          - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+          - pattern-not-inside: |
+              #[test]
+              fn $TESTFN(...) { ... }
+          - pattern-not-inside: |
+              #[$TESTATTR::test]
+              async fn $TESTFN(...) { ... }
+          # <<< Rust test code

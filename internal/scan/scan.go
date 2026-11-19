@@ -662,6 +662,9 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 		var isPR bool
 		if s.Pool.QueryRow(ctx, `SELECT pr IS NOT NULL FROM scan WHERE id = $1 AND status = 'canceled'`, p.ScanID).Scan(&isPR) == nil {
 			slog.Info("scan canceled before it ran", "id", p.ScanID)
+			// QA-D73-01: a retry pending after a failed attempt (worker restart) may have left files and staged rows
+			os.RemoveAll(filepath.Join(s.BlobDir, "scans", strconv.FormatInt(p.ScanID, 10)))
+			s.dropStaged(p.ScanID)
 			if isPR {
 				s.feedback(ctx, p.ScanID)
 			}
@@ -1126,7 +1129,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		depGaps = coverageGaps(droot, idx)
 	}
 	// 6. SAST (D41): Bandit on Python files, gosec on Go modules; what they could not check at all stays open.
-	sastRaw, codeGaps, blind, notReported, err := s.runSAST(ctx, asset, dir, user, droot, checkDir, queueUpsert)
+	sastRaw, codeGaps, blind, notReported, err := s.runSAST(ctx, asset, suffix, dir, user, droot, checkDir, queueUpsert)
 	if err != nil {
 		return err
 	}

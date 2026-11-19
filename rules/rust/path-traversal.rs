@@ -75,3 +75,10 @@ async fn actix_index(name: web::Path<String>) -> HttpResponse {
     let data = std::fs::read(format!("{}/static/index.html", ROOT)).map(|b| audit(b, name.trim())).unwrap();
     HttpResponse::Ok().body(data)
 }
+
+// QA-D68-02: an HTTP client resolving a response's Location against a Url is not a file path
+fn next_hop(base: &Url, headers: &HeaderMap) -> Option<Url> {
+    let loc = headers.get(LOCATION)?.to_str().ok()?.trim();
+    // ok: berite.rust.path-traversal
+    base.join(loc).ok()
+}

@@ -10,11 +10,11 @@ Taint rules share one source block, written by `gen.py` between its marker comme
 `TypedHeader`, `Request`, plain or as `web::…`, destructured or not; a numeric, bool or UUID type argument is not a
 source), Actix `HttpRequest`, `HeaderMap`, `Uri`, `Bytes`, and the `String`/`&str`/`Option<String>`/`Form`/`Json`
 parameters of a Rocket route (`#[get]`, `#[rocket::get]`, `#[post]`, …), and an `async fn`'s `String`/`Bytes` parameter
-named `body`, `payload` or `raw_body` (Axum's raw-body extractors; the name decides). Rocket's `PathBuf` segment guard is not a source: it refuses `..`.
+named `body`, `payload` or `raw_body` (Axum's raw-body extractors; the name decides). Rocket's `PathBuf` segment guard is not a source: it refuses `..`. A `Bytes` or raw-body parameter of a method (a `self` receiver, e.g. an HTTP client's `send(&self, body: Bytes)`) is not a source: handlers are free functions (D68 lows).
 A type may be written with its path (`web::Bytes`, `&actix_web::HttpRequest`, `uuid::Uuid`): Opengrep 2 binds a type
 as written, 1.x bound its last segment, so every type regex allows a `a::b::` prefix (D68).
-`gen.py` also writes the test-code exclusion of the pattern rules (`#[cfg(test)]` modules, `#[test]`/`#[tokio::test]`
-functions).
+`gen.py` also writes the test-code exclusion of the pattern rules and of every taint rule's sinks (`#[cfg(test)]` modules,
+`#[test]`/`#[tokio::test]` functions). `path-traversal`: `.join` on a `Url` parameter or a `Url::parse` local is a URL, not a path.
 
 | id (`berite.rust.…`) | mode | sev / conf | flags |
 |---|---|---|---|
