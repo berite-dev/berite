@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -165,7 +166,7 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 		return err
 	}
 	queueUpsert, flush := s.upserter(ctx, scanID, "", ref)
-	raw, osvGaps, err := s.matchDeps(ctx, sbom, dbUser, ref, queueUpsert, nil)
+	raw, osvGaps, eolGaps, err := s.matchDeps(ctx, sbom, dbUser, ref, queueUpsert, nil)
 	if err != nil {
 		return err
 	}
@@ -175,10 +176,10 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	if err := s.keepOSVOpen(ctx, scanID, ref, osvGaps); err != nil {
 		return err
 	}
-	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif")); err != nil {
+	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif"), eolGaps...); err != nil {
 		return err
 	}
-	return s.finish(ctx, scanID, ref, raw, nil, osvGaps)
+	return s.finish(ctx, scanID, ref, raw, nil, slices.Concat(osvGaps, eolGaps))
 }
 
 // imageSize reads the exported image tarball and fails image_too_large if its layers would unpack to more than

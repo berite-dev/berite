@@ -261,7 +261,7 @@ func TestStdlibMatch(t *testing.T) {
 		t.Fatalf("stdlibFix: %s", got)
 	}
 	s := &Service{Docker: docker.New("/var/run/docker.sock"), VulnDB: vulndb}
-	reports, gaps, err := s.match(ctx, sbom, dbUser)
+	reports, gaps, _, err := s.match(ctx, sbom, dbUser)
 	if err != nil || gaps != nil { // gaps: OSV-Scanner failed
 		t.Fatal(err, gaps)
 	}
@@ -338,7 +338,7 @@ func TestEmptyGrypeDB(t *testing.T) {
 	os.WriteFile(sbom, []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[]}`), 0o644)
 	dbUser, _ := owner(vdb)
 	s := &Service{Docker: docker.New("/var/run/docker.sock"), VulnDB: vdb}
-	_, _, err := s.match(ctx, sbom, dbUser)
+	_, _, _, err := s.match(ctx, sbom, dbUser)
 	if errClass(ctx, err) != "scanner_failed" || !strings.Contains(err.Error(), "grype exited") {
 		t.Errorf("empty grype DB: %s %v, want scanner_failed (grype exited …)", errClass(ctx, err), err)
 	}
@@ -365,7 +365,7 @@ func TestOldGrypeDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Service{Docker: docker.New("/var/run/docker.sock"), VulnDB: vdb}
-	reports, _, err := s.match(ctx, sbom, dbUser)
+	reports, _, _, err := s.match(ctx, sbom, dbUser)
 	if err != nil || !slices.ContainsFunc(reports, func(r report) bool { return r.scanner == grype.name }) {
 		t.Errorf("match on a DB past Grype's max built age: %v, %d reports, want Grype's lodash findings", err, len(reports))
 	}

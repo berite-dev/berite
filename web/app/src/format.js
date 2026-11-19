@@ -69,6 +69,23 @@ export const shortDigest = (d) => d.replace(/^sha256:/, '').slice(0, 12)
 /** A Go dependency finding's govulncheck verdict (D48); '' when unknown (null), which is every other finding too. */
 export const reachText = (f) => (f.reachable == null ? '' : f.reachable ? 'Reachable' : 'Not reachable')
 
+// D72: null = not rated (an OSV-only finding, or no EPSS yet), never shown as 0
+/** "Known exploited · ransomware" for a CISA KEV entry; '' otherwise. */
+export const kevText = (f) => (f.kev ? `Known exploited${f.kev_ransomware ? ' · ransomware' : ''}` : '')
+/** "EPSS 97%"; '' for null. Under 1% and over 99% say so, so a 0.0004 never reads 0% and 0.99999 never 100%. */
+export function epssText(f) {
+  if (f.epss == null) return ''
+  const p = f.epss * 100
+  return `EPSS ${p < 1 ? '<1' : p > 99 && f.epss < 1 ? '>99' : Math.round(p)}%`
+}
+/** The detail's risk: "100 / 100" (Grype's 0–100, rounded), or why it has none. */
+export const riskText = (f) => (f.risk != null ? `${f.risk > 0 && f.risk < 1 ? '<1' : Math.round(f.risk)} / 100`
+  : `Not rated (${f.kev == null ? 'only reported by a scanner without exploit data' : 'no EPSS score for it yet'})`)
+/** The risk's one-line why from the inputs present; the CVSS score isn't stored, so the severity stands in for it. */
+export const riskWhy = (f) => (f.kev == null && f.epss == null ? ''
+  : [f.kev && 'Known exploited (CISA KEV)', f.kev && f.kev_ransomware && 'ransomware', epssText(f), f.severity && `${f.severity[0].toUpperCase()}${f.severity.slice(1)} severity`].filter(Boolean)
+    .map((p) => p.replace(/ /g, '\u00a0')).join(' · ')) // nbsp: a narrow rail breaks between the parts, never inside one
+
 /** A pull request as its provider writes it: GitHub #12, GitLab merge request !12. */
 export const prTag = (url, n) => `${url.split('/')[2] === 'github.com' ? '#' : '!'}${n}`
 /** A repo scan's ref, + its PR: "0c5d8e1 #12" */
