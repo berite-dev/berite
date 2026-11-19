@@ -261,7 +261,7 @@ func parseGrype(r io.Reader, add func(report)) ([]coverageGap, error) {
 					if a.Type != "distro-eol" {
 						continue
 					}
-					distro := strings.TrimSpace(a.Metadata.Name + " " + eolRelease(a.Metadata.Name, a.Metadata.Version))
+					distro := cmp.Or(strings.TrimSpace(a.Metadata.Name+" "+eolRelease(a.Metadata.Name, a.Metadata.Version)), "unknown distro") // QA-FZ-03
 					i := slices.IndexFunc(gaps, func(g coverageGap) bool { return g.Ecosystem == distro })
 					if i < 0 && len(gaps) < maxEOLDistros {
 						gaps, i = append(gaps, coverageGap{File: ".", Check: "vulnerabilities", Ecosystem: distro, Examples: []string{}}), len(gaps)

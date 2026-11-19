@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"alertsByPackage\":[{\"package\":{\"name\":\"libc6\",\"type\":\"deb\"},\"alerts\":[{\"type\":\"distro-eol\"}]}]}")
