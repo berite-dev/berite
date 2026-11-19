@@ -129,8 +129,8 @@ func TestKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(dst)
-	for _, want := range []string{`"ruleId":"AWS-0107"`, `(aws_security_group.ssh)`, `"scanner":"trivy","version":"0.76.1"`,
-		`"ruleId":"license-unknown"`, `No license found for y (pkg:npm/y@2)`, `"scanner":"grant","version":"0.6.8"`} {
+	for _, want := range []string{`"ruleId":"AWS-0107"`, `(aws_security_group.ssh)`, `"scanner":"trivy","version":"0.76.2"`,
+		`"ruleId":"license-unknown"`, `No license found for y (pkg:npm/y@2)`, `"scanner":"grant","version":"0.8.0"`} {
 		if !bytes.Contains(raw, []byte(want)) {
 			t.Errorf("SARIF lacks %s:\n%s", want, raw)
 		}

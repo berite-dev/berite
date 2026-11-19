@@ -50,3 +50,19 @@ async fn spawn_helper(cfg: &Config, name: String) {
     // ok: berite.rust.command-injection
     Command::new(name).status().unwrap();
 }
+
+// D67-09: a fixed program from a constant format!, the request value only as an argument
+#[get("/i/{user}")]
+async fn actix_report(user: web::Path<String>) -> HttpResponse {
+    // ok: berite.rust.command-injection
+    let out = Command::new(format!("{}/bin/report", ROOT)).args(["--user", user.trim()]).output().unwrap();
+    HttpResponse::Ok().body(out.stdout)
+}
+
+// D67-10: a Rocket parameter with a lifetime
+#[get("/run/<name>")]
+fn rocket_run<'r>(name: &'r str) -> String {
+    // ruleid: berite.rust.command-injection
+    let o = Command::new(name).output().unwrap();
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}

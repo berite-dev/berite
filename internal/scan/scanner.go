@@ -40,29 +40,29 @@ type scanner struct {
 var (
 	syft = scanner{
 		name:    "syft",
-		image:   "docker.io/anchore/syft:v1.55.0@sha256:4cc92b64ca74ffca4c94d4c8fcc01f217731375300be14d0b6eeb2e82eaa110a",
+		image:   "docker.io/anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a",
 		cmd:     []string{"scan", "dir:/src", "-o", "cyclonedx-json", "-q"},
 		env:     []string{"SYFT_CHECK_FOR_APP_UPDATE=false", "TMPDIR=/tmp"},
-		version: "1.55.0",
+		version: "1.57.2",
 	}
 	// GRYPE_DB_VALIDATE_AGE=false: BERITE_VULNDB_MAX_AGE (vulndb_stale) is the only age rule; Grype's own 120h
 	// build-age check failed every scan, silently under -q, once an install raised it past 5 days (BUG-D59-01).
 	grype = scanner{
 		name:    "grype",
-		image:   "docker.io/anchore/grype:v0.121.0@sha256:621d56d1d68106b787022c81546f7e0a36202a25d1239f0c20195fab8c16f7ea",
+		image:   "docker.io/anchore/grype:v0.122.0@sha256:013e16ae96bd64108973e3e9fecec63f7ff276358d34c46c25d33e2aac96539f",
 		cmd:     []string{"sbom:/in/sbom.cdx.json", "-o", "json", "-q"},
 		env:     []string{"GRYPE_DB_CACHE_DIR=/db", "GRYPE_DB_AUTO_UPDATE=false", "GRYPE_DB_VALIDATE_AGE=false", "GRYPE_CHECK_FOR_APP_UPDATE=false", "TMPDIR=/tmp"},
 		kind:    "dependency",
-		version: "0.121.0",
+		version: "0.122.0",
 	}
 	// Exit 1 = vulns found, 128 = no packages in the SBOM; both are successful scans.
 	osv = scanner{
 		name:    "osv-scanner",
-		image:   "ghcr.io/google/osv-scanner:v2.7.0@sha256:4f3b7e2c64b9d38a5febc5a7e4a3dfef1d1362f726dea7a2ef4762b46469fcd0",
+		image:   "ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde",
 		cmd:     []string{"scan", "source", "--offline", "--verbosity", "error", "--format", "json", "-L", "/in/sbom.cdx.json"},
 		env:     []string{"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/db", "TMPDIR=/tmp"},
 		kind:    "dependency",
-		version: "2.7.0",
+		version: "2.7.1",
 		exits:   []int{1, 128},
 	}
 )

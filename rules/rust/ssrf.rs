@@ -28,3 +28,11 @@ async fn rocket_item(id: String, map: &State<HashMap<String, String>>) -> Option
     // ok: berite.rust.ssrf
     map.get(&id).cloned()
 }
+
+// D67-09: the request value only in a header after a constant format! URL
+#[get("/h/{id}")]
+async fn actix_item_header(id: web::Path<String>, client: web::Data<reqwest::Client>) -> HttpResponse {
+    // ok: berite.rust.ssrf
+    let r = client.get(format!("{}/v1/items", BASE)).header("X-Item", id.as_str()).send().await;
+    HttpResponse::Ok().finish()
+}

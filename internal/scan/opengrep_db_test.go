@@ -39,7 +39,7 @@ func TestOpengrepRules(t *testing.T) {
 	} else {
 		needImage(t, sc.image)
 	}
-	sc.cmd = []string{"scan", "--test", "--strict", "--disable-version-check", "/rules"}
+	sc.cmd = []string{"scan", "--test", "--strict", "/rules"}
 	var out []byte
 	err := s.sandboxed(ctx, &sc, docker.Spec{User: fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), Mounts: []docker.Mount{
 		{Type: "bind", Source: rules, Target: "/rules", ReadOnly: true}, docker.Tmp}}, func(r io.Reader) (err error) {
@@ -91,6 +91,9 @@ func TestOpengrepRubyScanE2E(t *testing.T) {
 	os.MkdirAll(filepath.Join(app, "views"), 0o700)
 	os.WriteFile(filepath.Join(app, "tools.rb"), []byte("class Tools < ApplicationController\n  def ping\n    system(\"ping -c 1 #{params[:host]}\")\n  end\nend\n"), 0o600)
 	os.WriteFile(filepath.Join(app, "views", "show.html.erb"), []byte("<% x = params[:x] %>\n<p><%== params[:q] %></p>\n"), 0o600)
+	// D68: an executable ruby script whose #! line neither 1.33.1 nor 2.0.0 recognises (measured): a blind gap
+	os.MkdirAll(filepath.Join(app, "bin"), 0o700)
+	os.WriteFile(filepath.Join(app, "bin", "setup"), []byte("#!/usr/bin/env ruby -w\nsystem(\"ls #{ARGV[0]}\")\n"), 0o700)
 	sc := runScan(t, ctx, s, app, true)
 	var out struct {
 		Findings []struct {
@@ -115,7 +118,7 @@ func TestOpengrepRubyScanE2E(t *testing.T) {
 		}
 	}
 	if sc.Status != "done" || fmt.Sprint(got) != "[berite.ruby.command-injection tools.rb berite.ruby.erb-unescaped-output views/show.html.erb berite.ruby.shell-command-built tools.rb]" ||
-		fmt.Sprint(code) != "[views Ruby 1 true false]" {
+		fmt.Sprint(code) != "[views Ruby 1 true false bin Ruby 1 false true]" {
 		t.Fatalf("scan %+v: findings %v, code gaps %v (%s)", sc, got, code, sc.CoverageGaps)
 	}
 	blindGaps := func(sc scanRow) []string {
@@ -136,7 +139,7 @@ func TestOpengrepRubyScanE2E(t *testing.T) {
 		os.WriteFile(filepath.Join(app, f), append(b, "# caf\xe9\n"...), 0o600) // a Ruby comment, plain text in ERB
 	}
 	sc2 := runScan(t, ctx, s, app, true)
-	if sc2.Status != "done" || *sc2.FixedFindings != 0 || fmt.Sprint(blindGaps(sc2)) != "[tools.rb views/show.html.erb]" {
+	if sc2.Status != "done" || *sc2.FixedFindings != 0 || fmt.Sprint(blindGaps(sc2)) != "[tools.rb views/show.html.erb bin]" {
 		t.Errorf("latin-1: %+v gaps %s", sc2, sc2.CoverageGaps)
 	}
 	// BUG-53: a heavy taint file (QA's gen.py taint 1500). Whether 700 MiB per file or the 1 GiB sandbox trips first
@@ -271,9 +274,57 @@ func TestOpengrepScanE2E(t *testing.T) {
 	}
 	// D46-03: Opengrep still running at its deadline: one blind "." gap, the scan ends done, nothing fixed
 	defer func(d time.Duration) { opengrepTimeout = d }(opengrepTimeout)
-	opengrepTimeout = 2 * time.Second
+	opengrepTimeout = 100 * time.Millisecond // D68: 2.0.0 finishes this tree in under 2 s
 	sc7 := runScan(t, ctx, s, app, true)
 	if sc7.Status != "done" || *sc7.FixedFindings != 0 || fmt.Sprint(gaps(sc7)) != "map[.:true]" || !strings.Contains(string(sc7.NotReported), `"opengrep":null`) {
 		t.Errorf("deadline: %+v gaps %v", sc7, gaps(sc7))
+	}
+}
+
+// TestOpengrepJSScriptE2E (D68-01/02): an executable node script read by the pinned Opengrep gets its findings; once
+// its #! line is one Opengrep does not read (`#!/bin/env node`: 2.0.0, bun: no version), it is one blind JavaScript
+// gap for its directory and its findings stay open (fixed 0). Back on a read #! line: no gap, nothing new or fixed.
+// Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the image.
+func TestOpengrepJSScriptE2E(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := e2eService(t, root)
+	s.Images["opengrep"] = os.Getenv("BERITE_OPENGREP_IMAGE")
+	s.OpengrepRules, _ = filepath.Abs("../../rules")
+	s.SASTMinSeverity = "low"
+	app := filepath.Join(root, "app")
+	os.MkdirAll(filepath.Join(app, "bin"), 0o700)
+	body, _ := os.ReadFile("../../rules/js/eval-dynamic.js")
+	open := func(sheb string) (sc scanRow, n int, gaps []string) {
+		os.WriteFile(filepath.Join(app, "bin", "tool"), append([]byte(sheb+"\n"), body...), 0o700)
+		sc = runScan(t, ctx, s, app, true)
+		var out struct {
+			Findings []struct{ Asset, Scanner, File, Status string }
+		}
+		json.Unmarshal(call(t, s.Findings, "/v1/findings?limit=1000&kind=sast&status=all").Body.Bytes(), &out)
+		for _, f := range out.Findings {
+			if f.Asset == app && f.Scanner == "opengrep" && f.File == "bin/tool" && f.Status == "open" {
+				n++
+			}
+		}
+		var gs []coverageGap
+		json.Unmarshal(sc.CoverageGaps, &gs)
+		for _, g := range gs {
+			if g.Check == "code" {
+				gaps = append(gaps, fmt.Sprintf("%s %s %d %v", g.File, g.Ecosystem, g.Count, g.Reason == unreadScriptReason))
+			}
+		}
+		return sc, n, gaps
+	}
+	sc, n, gaps := open("#!/usr/bin/env node")
+	if sc.Status != "done" || n == 0 || gaps != nil {
+		t.Fatalf("read: %+v open %d gaps %v", sc, n, gaps)
+	}
+	for _, sheb := range []string{"#!/bin/env node", "#!/usr/bin/env bun"} {
+		if sc2, n2, gaps := open(sheb); sc2.Status != "done" || *sc2.FixedFindings != 0 || n2 != n || fmt.Sprint(gaps) != "[bin JavaScript 1 true]" {
+			t.Errorf("%s: %+v open %d of %d gaps %v", sheb, sc2, n2, n, gaps)
+		}
+	}
+	if sc4, n4, gaps := open("#!/usr/bin/env node"); *sc4.NewFindings != 0 || *sc4.FixedFindings != 0 || n4 != n || gaps != nil {
+		t.Errorf("read again: %+v open %d gaps %v", sc4, n4, gaps)
 	}
 }

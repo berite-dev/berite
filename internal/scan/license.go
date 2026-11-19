@@ -14,15 +14,15 @@ import (
 	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
-// Grant v0.6.8 (Apache-2.0, Anchore), D35: lists the licenses of every package in the scan's own Syft SBOM (no
+// Grant v0.8.0 (Apache-2.0, Anchore), D35: lists the licenses of every package in the scan's own Syft SBOM (no
 // second catalog). Grant's allow-list policy is not used: Berite applies its own deny-list policy (licensePolicy).
 var grant = scanner{
 	name:    "grant",
-	image:   "docker.io/anchore/grant:v0.6.8@sha256:172463611795f43b77302cdfbd7b3f81295492a7330e0820cfe41c3674920237",
+	image:   "docker.io/anchore/grant:v0.8.0@sha256:b1496c1b94608176e6c515108dbc54851b8e6cda5cf7f97b4a4f2a4792e93714",
 	cmd:     []string{"list", "/in/sbom.cdx.json", "-o", "json"}, // no -q: with it Grant prints only a count
 	env:     []string{"TMPDIR=/tmp", "HOME=/tmp"},
 	kind:    "license",
-	version: "0.6.8",
+	version: "0.8.0",
 }
 
 // DefaultLicenseDeny is BERITE_LICENSE_DENY's default (D35): source-available licenses, not open source.
@@ -33,8 +33,10 @@ type licReport struct {
 	typ, name, version, license, file string
 }
 
-// parseGrant streams `grant list -o json`: one report per package and license, one with license "" for a package
-// without any. Grant splits SPDX expressions ("MIT OR Apache-2.0" → MIT, Apache-2.0) and may list a package twice.
+// parseGrant streams `grant list -o json`: one report per package, location and license, one with license "" for a
+// package without any. Grant splits SPDX expressions ("MIT OR Apache-2.0" → MIT, Apache-2.0). Since 0.7 it lists a
+// package once with every location (0.6.8: once per location); one report per location keeps the per-file findings
+// and licenses gaps the same (D68).
 func parseGrant(r io.Reader, add func(licReport)) error {
 	return jsonstream.Each(r, func(dec *json.Decoder) error {
 		var p struct {
@@ -45,19 +47,22 @@ func parseGrant(r io.Reader, add func(licReport)) error {
 		if err := dec.Decode(&p); err != nil {
 			return err
 		}
-		rp := licReport{typ: p.Type, name: p.Name, version: p.Version}
-		if len(p.Locations) > 0 {
-			rp.file = strings.TrimPrefix(p.Locations[0], "/")
+		files := p.Locations
+		if len(files) == 0 {
+			files = []string{""}
 		}
-		if len(p.Licenses) == 0 {
-			add(rp)
-		}
-		for _, l := range p.Licenses {
-			rp.license = strings.TrimSpace(l.ID)
-			if rp.license == "" {
-				rp.license = strings.TrimSpace(l.Name)
+		for _, f := range files {
+			rp := licReport{typ: p.Type, name: p.Name, version: p.Version, file: strings.TrimPrefix(f, "/")}
+			if len(p.Licenses) == 0 {
+				add(rp)
 			}
-			add(rp)
+			for _, l := range p.Licenses {
+				rp.license = strings.TrimSpace(l.ID)
+				if rp.license == "" {
+					rp.license = strings.TrimSpace(l.Name)
+				}
+				add(rp)
+			}
 		}
 		return nil
 	}, "run{}", "targets", "evaluation{}", "findings{}", "packages")
@@ -76,21 +81,17 @@ var licEcosystems = map[string]string{"npm": "npm", "python": "PyPI", "go-module
 	"github-action": "GitHub Actions", "github-action-workflow": "GitHub Actions", "gem": "RubyGems",
 	"php-composer": "Packagist", "java-archive": "Maven", "dotnet": "NuGet"}
 
-// licenseFindings applies the license policy (D36) to Grant's reports, file by file. A file where no package has a
-// license carries no license data (bun.lock, requirements.txt, go.mod, Cargo.lock, workflows …): no findings, one
-// "licenses" coverage gap with its package count. Elsewhere licensePolicy decides (deny list → medium, no license
-// → low). own holds file + "\x00" + name of the project's own packages, never a finding or a gap entry.
-func licenseFindings(reps []licReport, deny []string, own map[string]bool) (hits []licHit, gaps []coverageGap) {
+// licenseFindings applies the license policy (D36) to Grant's reports, file by file. A file not in hasData (the
+// SBOM's sbomIndex.licensed: no component of its own has a license) carries no license data (bun.lock,
+// pnpm-lock.yaml, requirements.txt, go.mod, Cargo.lock, workflows …): no findings, one "licenses" coverage gap with
+// its package count, even when Grant merged a package with another file's licensed copy. Elsewhere licensePolicy
+// decides (deny list → medium, no license → low). own holds file + "\x00" + name of the project's own packages,
+// never a finding or a gap entry.
+func licenseFindings(reps []licReport, hasData map[string]bool, deny []string, own map[string]bool) (hits []licHit, gaps []coverageGap) {
 	// Grant's order varies between runs; sorted, the gap order and examples stay the same across rescans.
 	slices.SortStableFunc(reps, func(a, b licReport) int {
 		return cmp.Or(cmp.Compare(a.file, b.file), cmp.Compare(a.name, b.name), cmp.Compare(a.version, b.version))
 	})
-	hasData := map[string]bool{}
-	for _, l := range reps {
-		if !unknownLicense(l.license) {
-			hasData[l.file] = true
-		}
-	}
 	gapAt, seen := map[string]int{}, map[string]bool{}
 	for _, l := range reps {
 		if own[l.file+"\x00"+l.name] {

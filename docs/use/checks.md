@@ -9,16 +9,16 @@ Berite doesn't write its own scanners. It runs well-known open-source ones, each
 | Kind | In the app | Scanners | What it finds |
 |---|---|---|---|
 | `secret` | Secrets | Gitleaks 8.30.1 | Passwords, API keys and tokens in your files |
-| `dependency` | Dependencies | Syft 1.55.0, then Grype 0.121.0 and OSV-Scanner 2.7.0 | Known vulnerabilities in the packages you use. Syft lists the packages, the other two match them against vulnerability data. |
-| `license` | Licenses | Grant 0.6.8 | Packages under a license you don't allow |
-| `iac` | IaC | Trivy 0.76.1 | Risky settings in Terraform, Kubernetes, Dockerfiles and similar files |
-| `sast` | Code | Bandit 1.9.4 (Python), gosec 2.30.0 (Go), Opengrep 1.33.1 (JavaScript, TypeScript, Ruby, Rust) | Risky code: injection, weak crypto, unsafe deserialization |
+| `dependency` | Dependencies | Syft 1.57.2, then Grype 0.122.0 and OSV-Scanner 2.7.1 | Known vulnerabilities in the packages you use. Syft lists the packages, the other two match them against vulnerability data. |
+| `license` | Licenses | Grant 0.8.0 | Packages under a license you don't allow |
+| `iac` | IaC | Trivy 0.76.2 | Risky settings in Terraform, Kubernetes, Dockerfiles and similar files |
+| `sast` | Code | Bandit 1.9.4 (Python), gosec 2.30.0 (Go), Opengrep 2.0.0 (JavaScript, TypeScript, Ruby, Rust) | Risky code: injection, weak crypto, unsafe deserialization |
 | `dast` | DAST | ZAP 2.17.0, Nuclei 3.11.1 | Problems a running web app shows from the outside. Off by default, see [Web apps](web-apps.md). |
-| `cloud` | Cloud | Prowler 5.47.0 | Risky settings in a cloud account, see [Cloud accounts](cloud-accounts.md) |
+| `cloud` | Cloud | Prowler 5.50.0 | Risky settings in a cloud account, see [Cloud accounts](cloud-accounts.md) |
 
 ## Reachability for Go
 
-For Go modules, govulncheck 1.9.0 checks whether your code calls the vulnerable function of a dependency. The finding then says **Reachable** or **Not reachable**. Other findings have no verdict. In **Findings**, the **Reachability** filter shows only one verdict; the finding's details say what govulncheck found.
+For Go modules, govulncheck 1.10.0 checks whether your code calls the vulnerable function of a dependency. The finding then says **Reachable** or **Not reachable**. Other findings have no verdict. In **Findings**, the **Reachability** filter shows only one verdict; the finding's details say what govulncheck found.
 
 <a href="../assets/screens/reachability-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/reachability-mobile-light.webp 1.5x"><img src="../assets/screens/reachability-light.webp#only-light" alt="The Findings page filtered to reachable dependency findings: a golang.org/x/text finding in go-demo tagged Reachable, with its details saying govulncheck found a call path"></picture></a>
 <a href="../assets/screens/reachability-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/reachability-mobile-dark.webp 1.5x"><img src="../assets/screens/reachability-dark.webp#only-dark" alt="The Findings page filtered to reachable dependency findings: a golang.org/x/text finding in go-demo tagged Reachable, with its details saying govulncheck found a call path"></picture></a>

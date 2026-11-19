@@ -67,3 +67,11 @@ async fn actix_static(name: web::Path<String>) -> actix_files::NamedFile {
     // ruleid: berite.rust.path-traversal
     actix_files::NamedFile::open(format!("./static/{}", name.as_str())).unwrap()
 }
+
+// D67-09: a fixed file from a constant format!, the request value only in a later closure
+#[get("/j/{name}")]
+async fn actix_index(name: web::Path<String>) -> HttpResponse {
+    // ok: berite.rust.path-traversal
+    let data = std::fs::read(format!("{}/static/index.html", ROOT)).map(|b| audit(b, name.trim())).unwrap();
+    HttpResponse::Ok().body(data)
+}

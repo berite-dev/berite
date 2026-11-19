@@ -27,19 +27,19 @@ x-scanner: &scanner
 # docker-guard creates containers from these only (D61, A1).
 x-images: &images
   BERITE_GITLEAKS_IMAGE: ${BERITE_GITLEAKS_IMAGE:-berite-gitleaks:8.30.1}
-  BERITE_SYFT_IMAGE: ${BERITE_SYFT_IMAGE:-berite-syft:1.55.0}
-  BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-berite-grype:0.121.0}
-  BERITE_OSV_IMAGE: ${BERITE_OSV_IMAGE:-berite-osv-scanner:2.7.0}
-  BERITE_TRIVY_IMAGE: ${BERITE_TRIVY_IMAGE:-berite-trivy:0.76.1}
-  BERITE_GRANT_IMAGE: ${BERITE_GRANT_IMAGE:-berite-grant:0.6.8}
+  BERITE_SYFT_IMAGE: ${BERITE_SYFT_IMAGE:-berite-syft:1.57.2}
+  BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-berite-grype:0.122.0}
+  BERITE_OSV_IMAGE: ${BERITE_OSV_IMAGE:-berite-osv-scanner:2.7.1}
+  BERITE_TRIVY_IMAGE: ${BERITE_TRIVY_IMAGE:-berite-trivy:0.76.2}
+  BERITE_GRANT_IMAGE: ${BERITE_GRANT_IMAGE:-berite-grant:0.8.0}
   BERITE_ZAP_IMAGE: ${BERITE_ZAP_IMAGE:-berite-zap:2.17.0}
   BERITE_NUCLEI_IMAGE: ${BERITE_NUCLEI_IMAGE:-berite-nuclei:3.11.1}
   BERITE_BANDIT_IMAGE: ${BERITE_BANDIT_IMAGE:-berite-bandit:1.9.4}
   BERITE_GOSEC_IMAGE: ${BERITE_GOSEC_IMAGE:-berite-gosec:2.30.0}
-  BERITE_OPENGREP_IMAGE: ${BERITE_OPENGREP_IMAGE:-berite-opengrep:1.33.1}
-  BERITE_GOVULNCHECK_IMAGE: ${BERITE_GOVULNCHECK_IMAGE:-berite-govulncheck:1.9.0}
+  BERITE_OPENGREP_IMAGE: ${BERITE_OPENGREP_IMAGE:-berite-opengrep:2.0.0}
+  BERITE_GOVULNCHECK_IMAGE: ${BERITE_GOVULNCHECK_IMAGE:-berite-govulncheck:1.10.0}
   BERITE_GIT_IMAGE: ${BERITE_GIT_IMAGE:-berite-git:2.54.0}
-  BERITE_PROWLER_IMAGE: ${BERITE_PROWLER_IMAGE:-berite-prowler:5.47.0-b2}
+  BERITE_PROWLER_IMAGE: ${BERITE_PROWLER_IMAGE:-berite-prowler:5.50.0}
 
 x-app: &app
   <<: *hardening
@@ -136,27 +136,27 @@ services:
   syft:
     <<: *scanner
     build: deploy/syft
-    image: berite-syft:1.55.0
+    image: berite-syft:1.57.2
   grype:
     <<: *scanner
     build: deploy/grype
-    image: berite-grype:0.121.0
+    image: berite-grype:0.122.0
   osv-scanner:
     <<: *scanner
     build: deploy/osv-scanner
-    image: berite-osv-scanner:2.7.0
+    image: berite-osv-scanner:2.7.1
     command: [--version]
   # D35 round 2: Trivy config (iac, offline on dbupdate's checks bundle) + Grant (license, on the scan's SBOM).
   # Trivy: upstream static binary on distroless (upstream is Alpine: OS-package CVEs); Grant: own build, bumped deps.
   trivy:
     <<: *scanner
     build: deploy/trivy
-    image: berite-trivy:0.76.1
+    image: berite-trivy:0.76.2
     command: [--version]
   grant:
     <<: *scanner
     build: deploy/grant
-    image: berite-grant:0.6.8
+    image: berite-grant:0.8.0
   # D38 DAST: ZAP baseline + Nuclei. Own builds (upstream: 3.75 GB / 1.3 GB with browsers, hundreds of high CVEs).
   # The worker starts them on the `dast` network with its usual 1 GiB sandbox; ZAP peaks at ~760 MiB on Juice Shop.
   zap:
@@ -192,7 +192,7 @@ services:
   govulncheck:
     <<: *scanner
     build: deploy/govulncheck
-    image: berite-govulncheck:1.9.0
+    image: berite-govulncheck:1.10.0
     command: [-version]
   # D46: Opengrep (LGPL-2.1, sigstore-verified release) on distroless + Berite's rule pack baked in at /rules (last
   # layer): rebuild after every rules/ change. The check runs the pack's own tests in the image, offline.
@@ -201,8 +201,8 @@ services:
     build:
       context: deploy/opengrep
       additional_contexts: { rules: ./rules }
-    image: berite-opengrep:1.33.1
-    command: [scan, --test, --strict, --disable-version-check, /rules]
+    image: berite-opengrep:2.0.0
+    command: [scan, --test, --strict, /rules]
     tmpfs: [/tmp]
     mem_limit: 512m
     cpus: 1
@@ -214,13 +214,13 @@ services:
     image: berite-git:2.54.0
     command: [git, --version]
     networks: [git] # joins only so `up` creates the network; exits at once
-  # D47 cloud posture: Prowler 5.47.0 (Apache-2.0) on Alpine with only the AWS/Azure/GCP SDKs (upstream: 4.5 GB, 7
+  # D47 cloud posture: Prowler 5.50.0 (Apache-2.0) on Alpine with only the AWS/Azure/GCP SDKs (upstream: 4.5 GB, 7
   # critical + 76 high in grype; this: 1.5 GB, 0 with deploy/prowler/grype.yaml). The worker starts it on `cloud` with
   # 4 GiB / 1024 pids. Bump the -b<n> on every rebuild (and BERITE_PROWLER_IMAGE below with it).
   prowler:
     <<: *oneshot
     build: deploy/prowler
-    image: berite-prowler:5.47.0-b2
+    image: berite-prowler:5.50.0
     # D47-07: --help, not --version (that one asks api.github.com for the latest tag): loads every module, no socket.
     command: [--help]
     tmpfs: [/tmp]
@@ -237,7 +237,7 @@ services:
     <<: *hardening
     build: deploy/git-proxy
     # Tinyproxy version + -b<n>, bumped on every entrypoint.sh change: `up` without --build then can't reuse an old image.
-    image: berite-git-proxy:1.11.3-b2
+    image: berite-git-proxy:1.11.3-b3
     profiles: [git]
     environment:
       BERITE_PROXY_ROLE: clone
@@ -349,7 +349,7 @@ services:
     pids_limit: 64
     environment:
       BERITE_VULNDB_DIR: ${BERITE_VULNDB_DIR}
-      BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-berite-grype:0.121.0}
+      BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-berite-grype:0.122.0}
       BERITE_DOCKER_SOCKET: /run/docker-guard/docker.sock # D61: Docker only through docker-guard
     volumes:
       - vulndb:${BERITE_VULNDB_DIR}

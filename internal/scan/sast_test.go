@@ -438,7 +438,7 @@ func TestParseOpengrep(t *testing.T) {
 	defer f.Close()
 	var reps []sastReport
 	var gaps []coverageGap
-	if err := parseOpengrep(f, func(r sastReport) { reps = append(reps, r) }, func(g coverageGap) { gaps = append(gaps, g) }); err != nil {
+	if err := parseOpengrep(f, func(r sastReport) { reps = append(reps, r) }, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
 		t.Fatal(err)
 	}
 	got := map[string]sastReport{}
@@ -465,9 +465,10 @@ func TestParseOpengrep(t *testing.T) {
 		t.Errorf("gaps %+v", gaps)
 	}
 
+	var scanned []string
 	parse := func(doc string) ([]coverageGap, error) {
 		var gaps []coverageGap
-		err := parseOpengrep(strings.NewReader(doc), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) })
+		err := parseOpengrep(strings.NewReader(doc), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, func(p string) { scanned = append(scanned, p) })
 		return gaps, err
 	}
 	// D46-01: a file skipped as minified is a blind gap, not a silent skip (its findings would close as fixed). D49:
@@ -482,6 +483,9 @@ func TestParseOpengrep(t *testing.T) {
 		gaps[1].File != "bin/tool" || !gaps[1].blind ||
 		gaps[2].File != "dist/app.js" || !gaps[2].blind || !strings.HasPrefix(gaps[2].Reason, "Opengrep could not check this file (skipped: exceeded_size_limit)") {
 		t.Errorf("skipped: %+v %v", gaps, err)
+	}
+	if fmt.Sprint(scanned) != "[a.ts]" { // D68: paths.scanned, /src/ cut
+		t.Errorf("scanned %v", scanned)
 	}
 	if _, err := parse(`{"results": [], "errors": [{"code": 7, "level": "error", "type": "Rule parse error", "message": "Invalid rule schema"}]}`); err == nil ||
 		!strings.Contains(err.Error(), "opengrep: Invalid rule schema") {
@@ -534,26 +538,27 @@ func TestSASTTargets(t *testing.T) {
 	os.MkdirAll(filepath.Join(dir, "node_modules", "x"), 0o700)
 	os.WriteFile(filepath.Join(dir, "node_modules", "x", "index.js"), nil, 0o600)
 	os.WriteFile(filepath.Join(dir, "main.py"), nil, 0o600)
-	if py, gomod, og, _, _, _ := sastTargets(open()); !py || gomod || og {
+	if py, gomod, og, _, _, _, _ := sastTargets(open()); !py || gomod || og {
 		t.Errorf("py + node_modules only: %v %v %v", py, gomod, og)
 	}
 	os.WriteFile(filepath.Join(dir, "app.tsx"), nil, 0o600)
-	if _, _, og, _, _, _ := sastTargets(open()); !og {
+	if _, _, og, _, _, _, _ := sastTargets(open()); !og {
 		t.Error("app.tsx not seen")
 	}
 	os.Remove(filepath.Join(dir, "app.tsx"))
 	os.WriteFile(filepath.Join(dir, "user.rb"), nil, 0o600)
-	if _, _, og, unparsed, _, _ := sastTargets(open()); !og || len(unparsed) != 0 {
+	if _, _, og, unparsed, _, _, _ := sastTargets(open()); !og || len(unparsed) != 0 {
 		t.Errorf("user.rb: %v %v", og, unparsed)
 	}
 	os.Remove(filepath.Join(dir, "user.rb"))
 	os.WriteFile(filepath.Join(dir, "show.html.erb"), nil, 0o600)
 	os.WriteFile(filepath.Join(dir, "Rakefile"), nil, 0o600)
-	if _, _, og, unparsed, _, _ := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Rakefile show.html.erb]" {
+	if _, _, og, unparsed, _, _, _ := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Rakefile show.html.erb]" {
 		t.Errorf("erb + Rakefile: %v %v", og, unparsed)
 	}
-	// D49-05: HAML, Gemfile and a non-executable ruby script are listed (an executable one is read by Opengrep, a
-	// non-ruby one is no Ruby); D49-01: a Latin-1 byte in a code file (.rb, .erb, .js) makes it invalid
+	// D49-05: HAML, Gemfile and a non-executable ruby script are listed (an executable one is a script: a gap only if
+	// Opengrep doesn't list it as scanned, D68), a non-ruby one is no Ruby; D49-01: a Latin-1 byte in a code file
+	// (.rb, .erb, .js) makes it invalid
 	os.WriteFile(filepath.Join(dir, "a.html.haml"), nil, 0o600)
 	os.WriteFile(filepath.Join(dir, "Gemfile"), nil, 0o600)
 	os.WriteFile(filepath.Join(dir, "plain"), []byte("#!/usr/bin/env ruby\nputs 1\n"), 0o600)
@@ -563,9 +568,59 @@ func TestSASTTargets(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "show.html.erb"), []byte("<p>caf\xe9</p>"), 0o600)
 	os.WriteFile(filepath.Join(dir, "ok.js"), []byte("// café\n"), 0o600)
 	os.WriteFile(filepath.Join(dir, "x.py"), []byte("# caf\xe9\n"), 0o600)
-	if _, _, og, unparsed, invalid, _ := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Gemfile Rakefile a.html.haml plain show.html.erb]" ||
-		fmt.Sprint(invalid) != "[l1.rb show.html.erb]" {
-		t.Errorf("D49-05/01: %v %v %v", og, unparsed, invalid)
+	if _, _, og, unparsed, invalid, _, scripts := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Gemfile Rakefile a.html.haml plain show.html.erb]" ||
+		fmt.Sprint(invalid) != "[l1.rb show.html.erb]" || fmt.Sprint(scripts) != "map[tool:Ruby]" {
+		t.Errorf("D49-05/01: %v %v %v %v", og, unparsed, invalid, scripts)
+	}
+}
+
+// TestUnreadScripts (D68): an executable ruby script Opengrep did not list as scanned is a gap per directory, and
+// blind per file (not per directory: "." would keep every finding open).
+func TestUnreadScripts(t *testing.T) {
+	gaps, files := unreadScripts(map[string]string{"tool": "Ruby", "bin/a": "Ruby", "bin/c": "Ruby"})
+	if got := gapLines(gaps); got != "[. code Ruby 1 [tool] true bin code Ruby 2 [a c] true]" || fmt.Sprint(files) != "[bin/a bin/c tool]" {
+		t.Errorf("gaps %v files %v", got, files)
+	}
+	if gaps, files := unreadScripts(map[string]string{}); gaps != nil || files != nil {
+		t.Errorf("all read: %v %v", gaps, files)
+	}
+}
+
+func gapLines(gaps []coverageGap) string {
+	got := []string{}
+	for _, g := range gaps {
+		got = append(got, fmt.Sprintf("%s %s %s %d %v %v", g.File, g.Check, g.Ecosystem, g.Count, g.Examples, g.Reason == unreadScriptReason))
+	}
+	return fmt.Sprint(got)
+}
+
+// TestUnreadJSScripts (D68-01/02): executable extension-less scripts whose #! line names node (`#!/bin/env node`,
+// which Opengrep 2.0.0 does not read) or bun (read by no version) are scripts of ecosystem JavaScript; unread, they
+// make one blind JavaScript gap per directory, next to a Ruby one in the same directory. A non-executable node script
+// and a sh script running node are no scripts.
+func TestUnreadJSScripts(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "bin"), 0o700)
+	put := func(p, s string, mode os.FileMode) { os.WriteFile(filepath.Join(dir, p), []byte(s), mode) }
+	put("bin/node2", "#!/bin/env node\neval(process.argv[2])\n", 0o700)
+	put("bin/b", "#!/usr/bin/env bun\neval(process.argv[2])\n", 0o700)
+	put("bin/r", "#!/bin/env ruby\nputs 1\n", 0o700)
+	put("bin/plain", "#!/bin/env node\n", 0o600)
+	put("bin/sh", "#!/bin/sh\nexec node x\n", 0o700)
+	put("d", "#!/usr/bin/env -S deno run\n", 0o700)
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	_, _, og, unparsed, _, _, scripts := sastTargets(r)
+	if !og || unparsed != nil || fmt.Sprint(scripts) != "map[bin/b:JavaScript bin/node2:JavaScript bin/r:Ruby d:JavaScript]" {
+		t.Fatalf("og %v unparsed %v scripts %v", og, unparsed, scripts)
+	}
+	delete(scripts, "d") // read by Opengrep
+	gaps, files := unreadScripts(scripts)
+	if got := gapLines(gaps); got != "[bin code JavaScript 2 [b node2] true bin code Ruby 1 [r] true]" || fmt.Sprint(files) != "[bin/b bin/node2 bin/r]" {
+		t.Errorf("gaps %v files %v", got, files)
 	}
 }
 
@@ -584,7 +639,7 @@ func TestSASTTargetsRust(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer r.Close()
-		_, _, og, _, invalid, skip := sastTargets(r)
+		_, _, og, _, invalid, skip, _ := sastTargets(r)
 		return og, invalid, skip
 	}
 	put("vendor/x/lib.rs", "fn x() {}\n") // no Cargo.toml yet: scanned
@@ -681,7 +736,7 @@ func TestCapReadValues(t *testing.T) {
 			return parseBandit(r, func(sastReport) {}, func(coverageGap) {}, func(string, int) {})
 		},
 		"gosec":    func(r io.Reader) error { return parseGosec(r, func(sastReport) {}, func(coverageGap) {}) },
-		"opengrep": func(r io.Reader) error { return parseOpengrep(r, func(sastReport) {}, func(coverageGap) {}) },
+		"opengrep": func(r io.Reader) error { return parseOpengrep(r, func(sastReport) {}, func(coverageGap) {}, nil) },
 		"govulncheck": func(r io.Reader) error {
 			_, err := parseGovulncheck(r)
 			return err

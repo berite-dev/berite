@@ -4,7 +4,7 @@ revision_date: 2026-11-05
 
 # Cloud accounts
 
-A cloud scan checks how an account is set up: public buckets, open ports, users without MFA, logging that is off. Berite runs [Prowler](https://github.com/prowler-cloud/prowler) 5.47.0 against the account with **read-only** credentials, in every region, with all its checks.
+A cloud scan checks how an account is set up: public buckets, open ports, users without MFA, logging that is off. Berite runs [Prowler](https://github.com/prowler-cloud/prowler) 5.50.0 against the account with **read-only** credentials, in every region, with all its checks.
 
 Each failed check on a resource becomes a `cloud` finding with the resource, account, region, service, a fix and the compliance controls it maps to (for example CIS). Passed checks and checks Prowler can't decide on its own are only counted.
 

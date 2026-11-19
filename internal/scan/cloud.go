@@ -28,7 +28,7 @@ import (
 // cloudNames are the providers POST /v1/scans {"cloud": …} takes (D47).
 var cloudNames = []string{"aws", "azure", "gcp"}
 
-// prowler is the cloud posture scanner (D47): Prowler 5.47.0 (Apache-2.0), our own build (deploy/prowler, D47-09);
+// prowler is the cloud posture scanner (D47): Prowler 5.50.0 (Apache-2.0), our own build (deploy/prowler, D47-09);
 // BERITE_PROWLER_IMAGE overrides it. No registry in the name on purpose, as gitleaks: a missing image fails the scan
 // (never pulled, D47-12) instead of running upstream's image. It writes JSON-OCSF and its ERROR log to /out (a
 // per-scan dir, the only writable bind); stdout is
@@ -36,14 +36,14 @@ var cloudNames = []string{"aws", "azure", "gcp"}
 // → "can't start new thread").
 var prowler = scanner{
 	name:  "prowler",
-	image: "berite-prowler:5.47.0",
+	image: "berite-prowler:5.50.0",
 	cmd: []string{"-M", "json-ocsf", "-o", "/out", "-F", "prowler", "--no-banner", "--no-color", "-z",
 		"--log-level", "ERROR", "--log-file", "/out/prowler.log"},
 	// AWS_DEFAULT_REGION: a few Prowler clients are built without a region (config: NoRegionError in the D47 run);
 	// shortcut: us-east-1 suits the commercial partition only, add a BERITE_AWS_REGION when GovCloud/China accounts come.
 	env:     []string{"HOME=/tmp", "TMPDIR=/tmp", "AWS_EC2_METADATA_DISABLED=true", "AWS_DEFAULT_REGION=us-east-1"},
 	kind:    "cloud",
-	version: "5.47.0",
+	version: "5.50.0",
 	memory:  4 << 30,
 	failed:  cloudFailed,
 }
