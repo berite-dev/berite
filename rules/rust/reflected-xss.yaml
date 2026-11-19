@@ -29,7 +29,7 @@ rules:
               regex: ^(Query|Path|Json|Form|Multipart|TypedHeader|Request)$
           - metavariable-regex:
               metavariable: $X
-              regex: ^(?!([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid|uuid::Uuid)$)
+              regex: ^(?!(\w+::)*([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid)$)
           - pattern: $P
       - patterns:
           - pattern-either:
@@ -42,26 +42,26 @@ rules:
               regex: ^(Query|Path|Json|Form|Multipart|TypedHeader|Request)$
           - metavariable-regex:
               metavariable: $X
-              regex: ^(?!([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid|uuid::Uuid)$)
+              regex: ^(?!(\w+::)*([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid)$)
           - pattern-either:
-              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
-              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
           - metavariable-comparison:
               comparison: str($A) == str($P)
       - patterns:
           - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
           - metavariable-regex:
               metavariable: $T
-              regex: ^&?(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
+              regex: ^&?(\w+::)*(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
           - pattern: $P
       - patterns:
           - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
           - metavariable-regex:
               metavariable: $T
-              regex: ^&?(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
+              regex: ^&?(\w+::)*(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
           - pattern-either:
-              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
-              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
           - metavariable-comparison:
               comparison: str($A) == str($P)
       - patterns:
@@ -77,7 +77,7 @@ rules:
               regex: ^(get|post|put|delete|patch|head|route)$
           - metavariable-regex:
               metavariable: $T
-              regex: ^(String|&str|&'\\w+ str|Option<(String|&str|&'\\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
+              regex: ^(\w+::)*(String|&str|&'\w+ str|Option<(String|&str|&'\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
           - pattern: $P
       - patterns:
           - pattern-either:
@@ -92,10 +92,10 @@ rules:
               regex: ^(get|post|put|delete|patch|head|route)$
           - metavariable-regex:
               metavariable: $T
-              regex: ^(String|&str|&'\\w+ str|Option<(String|&str|&'\\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
+              regex: ^(\w+::)*(String|&str|&'\w+ str|Option<(String|&str|&'\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
           - pattern-either:
-              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
-              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
           - metavariable-comparison:
               comparison: str($A) == str($P)
       - patterns:
@@ -105,7 +105,7 @@ rules:
               regex: ^(body|payload|raw_body)$
           - metavariable-regex:
               metavariable: $T
-              regex: ^(String|(axum::body::|bytes::)?Bytes)$
+              regex: ^(\w+::)*(String|Bytes)$
           - pattern: $P
       - patterns:
           - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
@@ -114,10 +114,10 @@ rules:
               regex: ^(body|payload|raw_body)$
           - metavariable-regex:
               metavariable: $T
-              regex: ^(String|(axum::body::|bytes::)?Bytes)$
+              regex: ^(\w+::)*(String|Bytes)$
           - pattern-either:
-              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
-              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
           - metavariable-comparison:
               comparison: str($A) == str($P)
     # with --taint-intrafile (the adapter's flag) taint is lost through a closure argument, e.g.

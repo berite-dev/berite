@@ -68,14 +68,14 @@ var (
 	// the wrapper room in the 1 GiB sandbox with two jobs (D46-03: 900 got the container OOM-killed).
 	opengrep = scanner{
 		name:  "opengrep",
-		image: "berite-opengrep:1.33.1",
-		cmd: []string{"scan", "--config", "/rules", "--json", "--verbose", "--no-rewrite-rule-ids", "--disable-version-check",
+		image: "berite-opengrep:2.0.0",
+		cmd: []string{"scan", "--config", "/rules", "--json", "--verbose", "--no-rewrite-rule-ids",
 			"--disable-nosem", "--x-ignore-semgrepignore-files", "--no-git-ignore", "--taint-intrafile",
 			"--exclude", "node_modules", "--exclude", ".git", "--exclude-minified-files",
 			"--jobs", "2", "--timeout", "10", "--max-memory", "700", "/src"},
 		env:     []string{"HOME=/tmp", "TMPDIR=/tmp"},
 		kind:    "sast",
-		version: "1.33.1",
+		version: "2.0.0",
 	}
 )
 
@@ -382,8 +382,10 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 // template rules only; .rake/.ru/Rakefile, HAML/Slim, non-executable ruby scripts: not read at all) and the code
 // files that are not valid UTF-8 (D49-01: Opengrep's regex-backed rules silently skip those). .git is skipped. skip
 // lists the Rust build output and vendored crates Opengrep leaves out on purpose (D67, rustSkipDir), each safe to pass
-// as an --exclude pattern.
-func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []string) {
+// as an --exclude pattern. scripts maps the executable extension-less Ruby and JavaScript scripts to their ecosystem;
+// Opengrep reads them only if it knows their #! line (D68, unreadScripts).
+func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []string, scripts map[string]string) {
+	scripts = map[string]string{}
 	var others []string // entries named like a skip dir but not skipped: an --exclude pattern matching them would hide them
 	walk := func(dir string, skipping bool) {
 		fs.WalkDir(root.FS(), dir, func(p string, d fs.DirEntry, err error) error {
@@ -405,8 +407,16 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 				py = true
 			case d.Name() == "go.mod":
 				gomod = true
-			case unparsedRuby(p), path.Ext(p) == "" && rubyScript(root, p, d):
+			case unparsedRuby(p):
 				og, unparsed = true, append(unparsed, p)
+			case path.Ext(p) == "":
+				eco := scriptEcosystem(root, p)
+				// D49-05: Opengrep reads such a script only when it is executable
+				if fi, err := d.Info(); eco != "" && err == nil && fi.Mode()&0o111 != 0 {
+					og, scripts[p] = true, eco
+				} else if eco == "Ruby" {
+					og, unparsed = true, append(unparsed, p)
+				}
 			}
 			if d.Type().IsRegular() && codeEcosystem(p) != "" {
 				og = true
@@ -435,7 +445,7 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 			walk(p, false)
 		}
 	}
-	return py, gomod, og, unparsed, invalid, kept
+	return py, gomod, og, unparsed, invalid, kept, scripts
 }
 
 // rustSkipNames are the directory names rustSkipDir may skip; maxRustSkips bounds the --exclude flags of one run.
@@ -457,22 +467,30 @@ func rustSkipDir(root *os.Root, p string) bool {
 // opengrepMaxBytes is Opengrep's --max-target-bytes default: bigger files are skipped (a blind gap of their own).
 const opengrepMaxBytes = 1_000_000
 
-// rubyScript reports whether an extension-less, non-executable file starts with a ruby shebang: Opengrep reads such a
-// script only when it is executable (D49-05).
-func rubyScript(root *os.Root, p string, d fs.DirEntry) bool {
-	fi, err := d.Info()
-	if err != nil || fi.Mode()&0o111 != 0 {
-		return false
-	}
+// scriptEcosystem is the ecosystem a file's #! line names: Ruby (any word containing ruby), JavaScript (D68-01/02:
+// node, nodejs, ts-node, bun or deno as a word, also after env -S), "" for anything else.
+func scriptEcosystem(root *os.Root, p string) string {
 	f, err := root.Open(p)
 	if err != nil {
-		return false
+		return ""
 	}
 	defer f.Close()
 	b := make([]byte, 128)
 	n, _ := io.ReadFull(f, b)
 	line, _, _ := bytes.Cut(b[:n], []byte("\n"))
-	return bytes.HasPrefix(line, []byte("#!")) && bytes.Contains(line, []byte("ruby"))
+	line, ok := bytes.CutPrefix(line, []byte("#!"))
+	if !ok {
+		return ""
+	}
+	if bytes.Contains(line, []byte("ruby")) {
+		return "Ruby"
+	}
+	for _, w := range strings.Fields(string(line)) {
+		if slices.Contains([]string{"node", "nodejs", "ts-node", "bun", "deno"}, path.Base(w)) {
+			return "JavaScript"
+		}
+	}
+	return ""
 }
 
 // codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust), "" for any other
@@ -496,6 +514,31 @@ func codeEcosystem(p string) string {
 func unparsedRuby(p string) bool {
 	return slices.Contains([]string{".rake", ".ru", ".thor", ".jbuilder", ".builder", ".rabl", ".gemspec", ".haml", ".slim"}, path.Ext(p)) ||
 		slices.Contains([]string{"Rakefile", "Gemfile", "Capfile", "Guardfile", "Vagrantfile"}, path.Base(p))
+}
+
+// unreadScripts (D68): the executable scripts (path -> ecosystem) Opengrep did not list as scanned. Which #! lines it
+// knows depends on its version (measured: 2.0.0 skips `#!/bin/env ruby`, `#!/usr/bin/env ruby -w` and `#!/bin/env
+// node`, 1.33.1 `#!/usr/bin/env ruby -w`, `#!/usr/bin/env -S ruby …` and `-S node …`; neither reads bun or deno), so
+// its own list decides. One gap per directory and ecosystem; files are blind (an earlier version or #! line may have
+// been read, so their findings stay open).
+func unreadScripts(unread map[string]string) (gaps []coverageGap, files []string) {
+	byDir := map[[2]string]*coverageGap{}
+	for _, f := range slices.Sorted(maps.Keys(unread)) {
+		files = append(files, f)
+		k := [2]string{path.Dir(f), unread[f]}
+		if byDir[k] == nil {
+			byDir[k] = &coverageGap{File: k[0], Check: "code", Ecosystem: k[1], Reason: unreadScriptReason}
+		}
+		g := byDir[k]
+		g.Count++
+		if len(g.Examples) < maxGapExamples {
+			g.Examples = append(g.Examples, path.Base(f))
+		}
+	}
+	for _, k := range slices.SortedFunc(maps.Keys(byDir), func(a, b [2]string) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) }) {
+		gaps = append(gaps, *byDir[k])
+	}
+	return gaps, files
 }
 
 // unparsedGaps: one non-blind code gap per directory and kind (ERB templates, HAML/Slim templates, other Ruby files)
@@ -534,6 +577,7 @@ const (
 	opengrepPartial    = "Opengrep checked this file only in part (%s): findings in the rest may be missing, so its earlier findings stay open"
 	opengrepUnfinished = "Opengrep did not finish (%s), so no file was checked by it and earlier findings stay open"
 	rustSkipGapReason  = "Rust build output and vendored crates (target/ or vendor/ next to a Cargo.toml, .cargo) are left out of the code check on purpose, so their earlier findings stay open"
+	unreadScriptReason = "Opengrep did not recognise the #! line of these executable scripts, so it did not check them and their earlier findings stay open"
 	notUTF8GapReason   = "Not valid UTF-8: some rules can't run on this file, so its earlier findings stay open"
 	erbGapReason       = "Opengrep has no ERB parser: only Berite's template rules (unescaped <%== output, raw, html_safe) ran on these files; the Ruby code inside <% %> was not checked"
 	templateGapReason  = "Opengrep has no HAML or Slim parser: these templates (and the Ruby inside them) were not checked"
@@ -551,8 +595,9 @@ func opengrepSeverity(s string) string {
 // could not parse, a rule timeout) and skipped files (over the size limit, minified, too many matches) become one code
 // gap per file. Every such gap is blind (D46-01/02): after a timeout Opengrep drops the file's remaining rules, and a
 // partly parsed file may hide a finding in the unparsed span, so a gap never fixes that file's earlier findings. An
-// error without a path at level "error" (a broken rule) fails the scan.
-func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
+// error without a path at level "error" (a broken rule) fails the scan. scanned (if not nil) gets each file Opengrep
+// lists as scanned (paths.scanned, --verbose).
+func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), scanned func(string)) error {
 	dec := json.NewDecoder(r)
 	gaps := map[string]*coverageGap{}
 	skipped := map[string]bool{} // not checked at all, else only in part
@@ -645,6 +690,16 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap)) err
 			})
 		case "paths":
 			return jsonstream.Object(dec, func(k string) error {
+				if k == "scanned" && scanned != nil {
+					return jsonstream.Array(dec, func() error {
+						var p string
+						if err := dec.Decode(&p); err != nil {
+							return err
+						}
+						scanned(strings.TrimPrefix(p, "/src/"))
+						return nil
+					})
+				}
 				if k != "skipped" {
 					return jsonstream.Skip(dec)
 				}
@@ -710,7 +765,11 @@ func sastBase(asset, tool string, r *sastReport) string {
 // are kept (keepOpen), never fixed by this scan.
 func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *os.Root, checkDir func() error,
 	upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, nr *sastNotReported, err error) {
-	py, gomod, og, unparsed, invalid, rustSkip := sastTargets(droot)
+	py, gomod, og, unparsed, invalid, rustSkip, scripts := sastTargets(droot)
+	unread := maps.Clone(scripts) // D68: executable scripts until Opengrep lists them as scanned
+	parseOG := func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
+		return parseOpengrep(r, add, gap, func(p string) { delete(unread, p) })
+	}
 	blind = map[string][]string{}
 	nr = &sastNotReported{ByTool: map[string]*int{"bandit": new(int), "gosec": new(int), "opengrep": new(int)}, Min: s.sastMin()}
 	// D67: Rust build output and vendored crates are left out on purpose (rustSkipDir). D67-01: unseen, so their
@@ -743,7 +802,7 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 		parse      func(io.Reader, func(sastReport), func(coverageGap)) error
 	}{{&bd, py, "Bandit", "Python", func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
 		return parseBandit(r, add, gap, banditTotal)
-	}}, {&gosec, gomod, "gosec", "Go", parseGosec}, {&ogs, og, "Opengrep", "Code", parseOpengrep}} {
+	}}, {&gosec, gomod, "gosec", "Go", parseGosec}, {&ogs, og, "Opengrep", "Code", parseOG}} {
 		if !t.on {
 			continue
 		}
@@ -836,6 +895,13 @@ func (s *Service) runSAST(ctx context.Context, asset, dir, user string, droot *o
 		default:
 			for _, g := range ogGaps {
 				addGap(g)
+			}
+			if t.sc == &ogs {
+				g, files := unreadScripts(unread)
+				gaps = append(gaps, g...)
+				if len(files) > 0 {
+					blind["opengrep"] = append(blind["opengrep"], files...)
+				}
 			}
 		}
 		raw += len(reps)

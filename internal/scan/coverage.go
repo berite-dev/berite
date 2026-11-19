@@ -2,6 +2,7 @@ package scan
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -162,18 +163,26 @@ type sbomIndex struct {
 	pypi  map[string]map[string]bool // file → PEP 503 names of PyPI components recorded with a version (D34)
 	maven map[string][]string        // pom.xml → "group:artifact" of dependencies Syft could not resolve a version for
 	purls map[string]string          // Grant's package id "<syft type>:<name>@<version>" → the component's purl
+	// files where at least one component has a license (D36); Syft keeps one component per location, Grant 0.7+
+	// merges them, so only the SBOM tells pnpm-lock.yaml's own data from a package-lock.json's (QA-D68-04).
+	licensed map[string]bool
 }
 
 // readSBOM stream-reads a CycloneDX SBOM. Syft leaves out of the PyPI set what it cannot pin: ranges, bare
 // names, URLs, "==1,!=2" (BUG-17). For pom.xml it records unresolved versions as "", "${…}" or a range.
 // shortcut: purls holds one entry per component (a few hundred bytes each); fine for repo SBOMs.
 func readSBOM(r io.Reader) (sbomIndex, error) {
-	idx := sbomIndex{pypi: map[string]map[string]bool{}, maven: map[string][]string{}, purls: map[string]string{}}
+	idx := sbomIndex{pypi: map[string]map[string]bool{}, maven: map[string][]string{}, purls: map[string]string{},
+		licensed: map[string]bool{}}
 	err := jsonstream.Each(r, func(dec *json.Decoder) error {
 		var c struct {
 			Name, Version string
 			PURL          string `json:"purl"`
 			Properties    []struct{ Name, Value string }
+			Licenses      []struct {
+				License    struct{ ID, Name string }
+				Expression string
+			}
 		}
 		if err := dec.Decode(&c); err != nil {
 			return err
@@ -184,6 +193,13 @@ func readSBOM(r io.Reader) (sbomIndex, error) {
 				files = append(files, strings.TrimPrefix(p.Value, "/"))
 			} else if p.Name == "syft:package:type" && c.PURL != "" {
 				idx.purls[p.Value+":"+c.Name+"@"+c.Version] = c.PURL
+			}
+		}
+		for _, l := range c.Licenses {
+			if !unknownLicense(strings.TrimSpace(cmp.Or(l.License.ID, l.License.Name, l.Expression))) {
+				for _, f := range files {
+					idx.licensed[f] = true
+				}
 			}
 		}
 		if rest, ok := strings.CutPrefix(c.PURL, "pkg:pypi/"); ok {

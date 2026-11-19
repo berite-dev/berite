@@ -5,7 +5,7 @@
 #   feedback = the provider APIs: api.github.com:443 + <GitLab host>:<port> (GitLab serves git and API on one host)
 #   cloud    = Prowler's cloud APIs (D47), on 443, for each provider in BERITE_CLOUD_PROVIDERS (compose derives it from
 #              which provider's credentials are set; the proxy never sees the credentials). None = deny everything.
-#              aws   <svc>[.<region>].amazonaws.com for the API hosts Prowler 5.47.0's AWS services use (aws_svc below,
+#              aws   <svc>[.<region>].amazonaws.com for the API hosts Prowler 5.50.0's AWS services use (aws_svc below,
 #                    from botocore's endpoints for every service Prowler creates a client for), <bucket>.s3[.<region>],
 #                    <account>.s3-control|ddb.<region> (D47-05: no EC2 public DNS, ELB, API Gateway, S3 website)
 #              azure login.microsoftonline.com, management.azure.com, graph.microsoft.com, api.loganalytics.io (logs
@@ -28,11 +28,12 @@ if [ "$role" = cloud ]; then
   r='[a-z]{2}(-[a-z]+)+-[0-9]+' # an AWS region
   # Regenerate on a Prowler bump: docs/devops/cloud.md "AWS allow-list". One filter line each (Tinyproxy's line cap).
   aws_svc='access-analyzer account acm acm-pca amplify api.ecr api.sagemaker apigateway application-autoscaling
-    appstream2 appsync athena autoscaling backup batch bedrock bedrock-agent cloudformation cloudfront cloudtrail
+    appstream2 appsync athena autoscaling backup batch bedrock bedrock-agent bedrock-agentcore-control cloudformation
+    cloudfront cloudtrail
     codeartifact codebuild codecommit codepipeline cognito-identity cognito-idp config datapipeline datasync dax
     directconnect dlm dms drs ds dynamodb ec2 ecs eks elasticache elasticbeanstalk elasticfilesystem
     elasticloadbalancing elasticmapreduce email es events firehose fms fsx glacier globalaccelerator glue guardduty iam
-    inspector2 ip-ranges kafka kafkaconnect kinesis kms lambda lightsail logs macie2 memory-db monitoring mq
+    inspector2 ip-ranges kafka kafkaconnect kinesis kms lambda lightsail logs macie2 memory-db monitoring mq oam
     network-firewall organizations rds redshift resource-explorer-2 rolesanywhere route53 route53domains s3 s3-control
     schemas secretsmanager securityhub servicecatalog shield sns sqs ssm ssm-incidents states storagegateway sts support
     tagging transfer waf waf-regional wafv2 wellarchitected workspaces'

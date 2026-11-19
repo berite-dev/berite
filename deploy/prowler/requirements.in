@@ -1,4 +1,4 @@
-# Prowler 5.47.0's runtime dependencies (its pyproject.toml), minus the SDKs only other providers or the dashboard
+# Prowler 5.50.0's runtime dependencies (its pyproject.toml), minus the SDKs only other providers or the dashboard
 # use: cloudflare, dash, dash-bootstrap-components, dulwich, huaweicloudsdk*, linode-api4, numpy, oci, okta,
 # openstacksdk, pandas, pygithub, scaleway, stackit-*. Kept for AWS/Azure/GCP and for prowler's own imports:
 # alibabacloud_* and kubernetes (prowler/__main__.py imports every provider's models.py; those two import their SDK).
@@ -10,7 +10,7 @@
 #   pyasn1-modules 0.4.2 wants >=0.6.1,<0.7.0); oauthlib 4.0.0 -> 4.0.1 (GHSA-3jp2-3mrg-2vxc High, device-flow server
 #   code Prowler never runs; the compile above resolves with every other pin unchanged); 2026-11-15 advisories:
 #   PyJWT 2.14.0 -> 2.15.0, dnspython 2.9.0 -> 2.9.2 (High), filelock 3.20.3 -> 4.2.1, hpack 4.1.0 -> 4.2.0,
-#   h2 4.3.0 -> 4.4.1 (also below: Prowler's pyproject pins h2==4.3.0, harmless as prowler installs --no-deps),
+#   h2 4.3.0 -> 4.4.1 (Prowler 5.50.0 pins the same),
 #   multidict 6.7.1 -> 6.9.1, opentelemetry-api 1.41.1 -> 1.45.2 (Medium; sdk 1.45.2 + semantic-conventions 0.66b2
 #   follow, they pin api exactly; api 1.45 no longer needs importlib-metadata/zipp, so those two drop out).
 alive-progress==3.3.0
@@ -49,7 +49,7 @@ cryptography==50.0.0
 defusedxml==0.7.1
 google-api-python-client==2.163.0
 google-auth-httplib2==0.2.0
-jsonschema==4.23.0
+jsonschema==4.26.0
 kingfisher-bin==1.104.0
 kubernetes==32.0.1
 markdown==3.10.2
@@ -59,6 +59,7 @@ py-ocsf-models==0.10.0
 pydantic==2.12.5
 python-dateutil==2.9.0.post0
 pytz==2025.1
+regex==2026.5.9
 schema==0.7.5
 shodan==1.31.0
 slack-sdk==3.39.0

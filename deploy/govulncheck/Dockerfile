@@ -3,12 +3,12 @@
 # govulncheck loads the module through go/packages (`go list -deps`) and type-checks std + deps from source: it needs
 # the go command, the std sources and, for the tool IDs `go list` computes, compile, asm and link (each one missing
 # fails the load; checked on the reach fixtures). So: the gosec image's slimmed GOROOT, on distroless static.
-# Build: docker compose build govulncheck (or: docker build -t berite-govulncheck:1.9.0 deploy/govulncheck)
-# Gate:  grype docker:berite-govulncheck:1.9.0 --fail-on high
+# Build: docker compose build govulncheck (or: docker build -t berite-govulncheck:1.10.0 deploy/govulncheck)
+# Gate:  grype docker:berite-govulncheck:1.10.0 --fail-on high
 # Pins: base images by digest; govulncheck + its deps by version, verified by the go command against go.sum / sum.golang.org.
 
 FROM golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d AS build
-ARG GOVULNCHECK_VERSION=v1.9.0
+ARG GOVULNCHECK_VERSION=v1.10.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \

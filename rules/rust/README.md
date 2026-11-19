@@ -11,6 +11,8 @@ Taint rules share one source block, written by `gen.py` between its marker comme
 source), Actix `HttpRequest`, `HeaderMap`, `Uri`, `Bytes`, and the `String`/`&str`/`Option<String>`/`Form`/`Json`
 parameters of a Rocket route (`#[get]`, `#[rocket::get]`, `#[post]`, …), and an `async fn`'s `String`/`Bytes` parameter
 named `body`, `payload` or `raw_body` (Axum's raw-body extractors; the name decides). Rocket's `PathBuf` segment guard is not a source: it refuses `..`.
+A type may be written with its path (`web::Bytes`, `&actix_web::HttpRequest`, `uuid::Uuid`): Opengrep 2 binds a type
+as written, 1.x bound its last segment, so every type regex allows a `a::b::` prefix (D68).
 `gen.py` also writes the test-code exclusion of the pattern rules (`#[cfg(test)]` modules, `#[test]`/`#[tokio::test]`
 functions).
 
@@ -38,13 +40,15 @@ functions).
 | unsafe-transmute | pattern | LOW / LOW | `mem::transmute`, `transmute_copy`: a review spot |
 | unsafe-raw-parts | pattern | LOW / LOW | `from_raw_parts` with a length not taken from a live buffer, `set_len` that grows |
 
-Measured on the pinned Opengrep 1.33.1 (notes: backend decisions D67): expression patterns don't match inside macro
+Measured on Opengrep 1.33.1 and again on the pinned 2.0.0 (notes: backend decisions D67, D68): expression patterns don't match inside macro
 arguments (`danger(x)` in `println!`, `json!`, `vec!` or `format!` is not seen), but taint flows through `format!` into
 its result and a pattern may name `format!`'s own arguments; `sqlx::query!` is a different node from `sqlx::query` and is
 never flagged. Struct literals can't be patterns (two rules use a regex for them). Taint stays inside one file.
 
 A `format!` argument with a method call or an index (`owner.into_inner()`, `p["o"]`) leaves all its arguments as raw
 tokens: no pattern sees them, so taint stops there (QA-D67-01). The shared sources add a `pattern-regex` for it: the
-`format!` call (to the end of its statement) is a source when its first or last such argument starts with a source
-parameter's name (`metavariable-comparison: str($A) == str($P)`; a capture of `metavariable-regex` can't be compared,
-one of `pattern-regex` can). sql-string-built has the same regex for its BUILT and SQL labels.
+`format!` call (up to its own `)`, two paren levels deep) is a source when its first or last such argument starts with a
+source parameter's name (`metavariable-comparison: str($A) == str($P)`; a capture of `metavariable-regex` can't be
+compared, one of `pattern-regex` can). Stopping at the macro's `)` keeps a later argument of the enclosing call out
+(D67-09) and the regex linear (D67-08); `rules/rust/timing.sh` checks the latter (a 200 KB file of `format!` calls in
+under 30 s, planted finding reported). sql-string-built has a similar regex for its BUILT and SQL labels.

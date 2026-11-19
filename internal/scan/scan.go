@@ -988,7 +988,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 			return err
 		}
 		var hits []licHit
-		hits, licGaps = licenseFindings(reps, s.LicenseDeny, ownPackages(droot, reps))
+		hits, licGaps = licenseFindings(reps, idx.licensed, s.LicenseDeny, ownPackages(droot, reps))
 		for _, l := range hits {
 			raw++
 			lic, title := cmp.Or(l.license, "unknown"), "No license found for "+l.name

@@ -79,3 +79,11 @@ async fn axum_by_owner(Path(owner): Path<String>, State(pool): State<PgPool>) ->
     sqlx::query!("DELETE FROM notes WHERE owner = $1", owner.trim()).execute(&pool).await.ok();
     String::new()
 }
+
+// D67-09: a constant format! with the request value bound later in the same call is no source
+#[get("/a/{id}")]
+async fn actix_rename(id: web::Path<String>, conn: web::Data<Connection>) -> HttpResponse {
+    // ok: berite.rust.sql-injection
+    conn.execute(&format!("UPDATE t SET {} = ?1 WHERE id = ?2", "name"), params!["x", id.trim()]).unwrap();
+    HttpResponse::Ok().finish()
+}

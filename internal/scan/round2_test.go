@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -103,6 +104,56 @@ func TestParseGrantAndPolicy(t *testing.T) {
 	}
 }
 
+// TestParseGrantLocations (D68): one report per location, so Grant 0.7+'s merged entries keep 0.6.8's per-file results.
+func TestParseGrantLocations(t *testing.T) {
+	// Grant 0.8.0's shape: a package found in two files is listed once with both locations (0.6.8: twice).
+	const out = `{"tool":"grant","run":{"targets":[{"evaluation":{"findings":{"packages":[
+		{"name":"actions/checkout","type":"github-action","version":"v7","licenses":[],"locations":["/a.yml","/b.yml"]},
+		{"name":"x","type":"npm","version":"1","licenses":[{"id":"MIT"},{"id":"BUSL-1.1"}],"locations":["/l.json","/m.json"]},
+		{"name":"y","type":"npm","version":"2","licenses":[{"id":"MIT"}]}]}}}]}}`
+	var got []string
+	if err := parseGrant(strings.NewReader(out), func(l licReport) { got = append(got, l.name+"@"+l.file+":"+l.license) }); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"actions/checkout@a.yml:", "actions/checkout@b.yml:", "x@l.json:MIT", "x@l.json:BUSL-1.1",
+		"x@m.json:MIT", "x@m.json:BUSL-1.1", "y@:MIT"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// QA-D68-04: Grant 0.8 merges pnpm-lock.yaml's copy of a package with a licensed package-lock.json copy; the SBOM
+// (one component per location) still says pnpm-lock.yaml has no license data → a gap, no license-unknown findings.
+func TestLicenseMergedLocations(t *testing.T) {
+	const sbom = `{"components":[
+		{"name":"a","version":"1","licenses":[{"license":{"id":"MIT"}}],"properties":[{"name":"syft:location:0:path","value":"/a/package-lock.json"}]},
+		{"name":"a","version":"1","properties":[{"name":"syft:location:0:path","value":"/pnpm-lock.yaml"}]},
+		{"name":"b","version":"2","properties":[{"name":"syft:location:0:path","value":"/pnpm-lock.yaml"}]},
+		{"name":"c","version":"3","licenses":[{"expression":"MIT OR Apache-2.0"}],"properties":[{"name":"syft:location:0:path","value":"/c/package-lock.json"}]},
+		{"name":"d","version":"4","licenses":[{"license":{"name":"UNKNOWN"}}],"properties":[{"name":"syft:location:0:path","value":"/d/package-lock.json"}]}]}`
+	idx, err := readSBOM(strings.NewReader(sbom))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]bool{"a/package-lock.json": true, "c/package-lock.json": true}; !maps.Equal(idx.licensed, want) {
+		t.Errorf("licensed %v, want %v", idx.licensed, want)
+	}
+	const out = `{"run":{"targets":[{"evaluation":{"findings":{"packages":[
+		{"name":"a","type":"npm","version":"1","licenses":[{"id":"MIT"}],"locations":["/pnpm-lock.yaml","/a/package-lock.json"]},
+		{"name":"b","type":"npm","version":"2","licenses":[],"locations":["/pnpm-lock.yaml"]}]}}}]}}`
+	var reps []licReport
+	if err := parseGrant(strings.NewReader(out), func(l licReport) { reps = append(reps, l) }); err != nil {
+		t.Fatal(err)
+	}
+	hits, gaps := licenseFindings(reps, idx.licensed, ParseDeny(DefaultLicenseDeny), nil)
+	if len(hits) != 0 {
+		t.Errorf("hits %+v", hits)
+	}
+	if len(gaps) != 1 || gaps[0].File != "pnpm-lock.yaml" || gaps[0].Count != 2 || !slices.Equal(gaps[0].Examples, []string{"a", "b"}) {
+		t.Errorf("gaps %+v", gaps)
+	}
+}
+
 // Policy table (D36): per file, license data decides between findings and a "licenses" gap; own packages never count.
 func TestLicenseFindings(t *testing.T) {
 	r := func(file, typ, name, version, license string) licReport {
@@ -131,7 +182,8 @@ func TestLicenseFindings(t *testing.T) {
 		r("requirements.txt", "python", "mydb", "1.0.0", "BUSL-1.1"),
 	}
 	own := map[string]bool{"js/package-lock.json\x00js": true, "js/package-lock.json\x00w": true}
-	hits, gaps := licenseFindings(reps, ParseDeny(DefaultLicenseDeny), own)
+	hasData := map[string]bool{"js/package-lock.json": true, "requirements.txt": true} // from the SBOM
+	hits, gaps := licenseFindings(reps, hasData, ParseDeny(DefaultLicenseDeny), own)
 	var got []string
 	for _, h := range hits {
 		got = append(got, h.file+" "+h.name+" "+h.license+" "+h.rule+"/"+h.severity)
@@ -158,7 +210,7 @@ func TestLicenseFindings(t *testing.T) {
 		t.Errorf("gaps\n%q\nwant\n%q", got, want)
 	}
 	// own packages without license data: no gap entry for them either
-	if _, gaps := licenseFindings([]licReport{r("package-lock.json", "npm", "js", "1.0.0", "")}, nil,
+	if _, gaps := licenseFindings([]licReport{r("package-lock.json", "npm", "js", "1.0.0", "")}, nil, nil,
 		map[string]bool{"package-lock.json\x00js": true}); len(gaps) != 0 {
 		t.Errorf("own package made a gap: %+v", gaps)
 	}

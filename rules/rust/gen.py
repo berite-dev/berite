@@ -4,6 +4,8 @@
 import glob, re, sys
 
 # Each source family: the lines of a `patterns` list (8-space indent + "- ") that bind $P, the request value.
+# D68: a type regex allows any `a::b::` path before the name. Opengrep 1.x bound a path type's last segment
+# (`web::Bytes` → `Bytes`), 2.x binds the type as written (`web::Bytes`); with the prefix both read the same.
 FAMILIES = [
     '''          - pattern-either:
               - pattern-inside: 'fn $FN(..., $W($P): $E<$X>, ...) { ... }'
@@ -15,12 +17,12 @@ FAMILIES = [
               regex: ^(Query|Path|Json|Form|Multipart|TypedHeader|Request)$
           - metavariable-regex:
               metavariable: $X
-              regex: ^(?!([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid|uuid::Uuid)$)
+              regex: ^(?!(\\w+::)*([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid)$)
 ''',
     '''          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
           - metavariable-regex:
               metavariable: $T
-              regex: ^&?(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
+              regex: ^&?(\\w+::)*(HttpRequest|HeaderMap|Request|Uri|RawQuery|Bytes)$
 ''',
     # QA-D67-03: #[rocket::get(...)] too
     '''          - pattern-either:
@@ -35,7 +37,7 @@ FAMILIES = [
               regex: ^(get|post|put|delete|patch|head|route)$
           - metavariable-regex:
               metavariable: $T
-              regex: ^(String|&str|&'\\\\w+ str|Option<(String|&str|&'\\\\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
+              regex: ^(\\w+::)*(String|&str|&'\\w+ str|Option<(String|&str|&'\\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
 ''',
     # QA-D67-02: Axum's raw-body extractors (String, Bytes) have no attribute or wrapper type, so the parameter name
     # decides. shortcut: a body named otherwise is missed; a non-handler async fn with such a parameter is a source.
@@ -45,17 +47,21 @@ FAMILIES = [
               regex: ^(body|payload|raw_body)$
           - metavariable-regex:
               metavariable: $T
-              regex: ^(String|(axum::body::|bytes::)?Bytes)$
+              regex: ^(\\w+::)*(String|Bytes)$
 ''',
 ]
 
 # QA-D67-01: the parser keeps a format! argument with a method call or an index (owner.into_inner(), p["o"]) as raw
-# tokens, so `pattern: $P` never sees it there. The format! call (to the end of its statement) is then a source when
-# its first or last such argument starts with $P. shortcut: a middle one of 3+ such arguments, a raw-string format
-# string and a closure argument are missed.
-FORMAT = r'''          - pattern-either:
-              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
-              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"[^;{}]*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[][^;{}]*'
+# tokens, so `pattern: $P` never sees it there. The format! call (up to its own `)`) is then a source when its first or
+# last such argument starts with $P. ARG keeps the match inside the macro's parentheses (D67-09: no taint from a later
+# argument of the enclosing call) and makes a failed start stop at the first unbalanced `)` (D67-08: not quadratic).
+# shortcut: a middle one of 3+ such arguments, a raw-string format string, a closure argument, a 3rd paren level in an
+# argument (`a.f(g(h(x)))`) and a `(` or `)` inside a string argument are missed; upgrade if QA's sets show misses.
+ARG = r'(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))'
+FMT = r'''format!\(\s*"(?:[^"\\]|\\.)*"''' + ARG + '%s' + r''',\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[]''' + ARG + r'*\)'
+FORMAT = f'''          - pattern-either:
+              - pattern-regex: '{FMT % '*?'}'
+              - pattern-regex: '{FMT % '*'}'
           - metavariable-comparison:
               comparison: str($A) == str($P)
 '''

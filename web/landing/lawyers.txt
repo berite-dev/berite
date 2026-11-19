@@ -151,42 +151,42 @@ Gitleaks 8.30.1
   URL:       https://github.com/gitleaks/gitleaks
   Used for:  finding secrets; we build it from source into our own image
 
-Syft 1.55.0
+Syft 1.57.2
   Copyright: Anchore, Inc.
   Licence:   Apache-2.0
-             https://github.com/anchore/syft/blob/v1.55.0/LICENSE
+             https://github.com/anchore/syft/blob/v1.57.2/LICENSE
   URL:       https://github.com/anchore/syft
   Used for:  one SBOM per scanned repository; we build it from source
 
-Grype 0.121.0
+Grype 0.122.0
   Copyright: Anchore, Inc.
   Licence:   Apache-2.0
-             https://github.com/anchore/grype/blob/v0.121.0/LICENSE
+             https://github.com/anchore/grype/blob/v0.122.0/LICENSE
   URL:       https://github.com/anchore/grype
   Used for:  matching that SBOM against known vulnerabilities; we build it
              from source. We also use it to check our own images.
 
-OSV-Scanner 2.7.0
+OSV-Scanner 2.7.1
   Copyright: Google LLC
   Licence:   Apache-2.0
-             https://github.com/google/osv-scanner/blob/v2.7.0/LICENSE
+             https://github.com/google/osv-scanner/blob/v2.7.1/LICENSE
   URL:       https://github.com/google/osv-scanner
   Used for:  matching the same SBOM against OSV.dev data; we build it from
              source
 
-Trivy 0.76.1
+Trivy 0.76.2
   Copyright: Copyright 2019-2020 Aqua Security Software Ltd.
   Licence:   Apache-2.0
-             https://github.com/aquasecurity/trivy/blob/v0.76.1/LICENSE
+             https://github.com/aquasecurity/trivy/blob/v0.76.2/LICENSE
   URL:       https://github.com/aquasecurity/trivy
   Used for:  finding misconfigurations in infrastructure code; we copy the
              upstream release binary into our own image
   See section 6 for its NOTICE.
 
-Grant 0.6.8
+Grant 0.8.0
   Copyright: Anchore, Inc.
   Licence:   Apache-2.0
-             https://github.com/anchore/grant/blob/v0.6.8/LICENSE
+             https://github.com/anchore/grant/blob/v0.8.0/LICENSE
   URL:       https://github.com/anchore/grant
   Used for:  reading the licences of dependencies from the SBOM; we build
              it from source
@@ -219,36 +219,38 @@ gosec 2.30.0
              rules; we build it from source into our own image, with the
              Go toolchain it needs to read Go code
 
-govulncheck 1.9.0 (golang.org/x/vuln)
+govulncheck 1.10.0 (golang.org/x/vuln)
   Copyright: Copyright 2009 The Go Authors
   Licence:   BSD-3-Clause
-             https://github.com/golang/vuln/blob/v1.9.0/LICENSE
+             https://github.com/golang/vuln/blob/v1.10.0/LICENSE
   URL:       https://go.dev/security/vuln/
   Used for:  telling whether your Go code calls the vulnerable function
              of a dependency (reachability), offline; we build it from
              source into our own image, with the Go toolchain it needs.
-             Built in: golang.org/x/tools 0.52.0, x/mod 0.42.0, x/sync
-             0.24.0 and x/telemetry (2026-10-10), all BSD-3-Clause by The
+             Built in: golang.org/x/tools 0.53.0, x/mod 0.43.0, x/sync
+             0.25.0 and x/telemetry (2026-11-16), all BSD-3-Clause by The
              Go Authors (the LICENSE file in each repository, e.g.
-             https://github.com/golang/tools/blob/v0.52.0/LICENSE)
+             https://github.com/golang/tools/blob/v0.53.0/LICENSE)
 
-Opengrep 1.33.1
+Opengrep 2.0.0
   Copyright: Semgrep, Inc. and the Opengrep contributors (Opengrep is a
              fork of Semgrep)
-  Licence:   LGPL-2.1 (checked 2026-10-30)
-             https://github.com/opengrep/opengrep/blob/v1.33.1/LICENSE
-  Source:    https://github.com/opengrep/opengrep/tree/v1.33.1
+  Licence:   LGPL-2.1 (checked 2026-11-18)
+             https://github.com/opengrep/opengrep/blob/v2.0.0/LICENSE
+  Source:    https://github.com/opengrep/opengrep/tree/v2.0.0
   URL:       https://github.com/opengrep/opengrep
-  Used for:  finding security problems in JavaScript and TypeScript
-             code, only with Berite's own rules (written for Berite,
-             AGPL-3.0, in rules/ of Berite's source). We ship upstream's
-             signed release binary unmodified and run it as a separate
-             program. That binary bundles CPython 3.12.16 (PSF-2.0), the
-             Python packages pinned in
-             https://github.com/opengrep/opengrep/blob/v1.33.1/cli/setup.py
-             and the C libraries CPython uses (among them OpenSSL 3.5.9,
-             SQLite, expat 2.9.0, libffi, bzip2, xz, mpdecimal, ncurses
-             and GNU readline), each under its own licence.
+  Used for:  finding security problems in JavaScript, TypeScript, Ruby
+             and Rust code, only with Berite's own rules (written for
+             Berite, AGPL-3.0, in rules/ of Berite's source). We ship
+             upstream's signed release binary unmodified and run it as a
+             separate program. That binary is statically linked and
+             bundles the OCaml runtime and libraries, tree-sitter
+             grammars, the musl C library (MIT), libstdc++ (GPL-3.0 with
+             the GCC Runtime Library Exception), GNU MP (LGPL-3.0-or-later
+             or GPL-2.0-or-later), libev (BSD-2-Clause or GPL-2.0), PCRE
+             and PCRE2 (BSD-3-Clause) and libyaml (MIT), each under its
+             own licence; their sources are linked from upstream's source
+             tree above.
 
 ZAP 2.17.0
   Copyright: Copyright 2010 The ZAP Development Team
@@ -303,10 +305,10 @@ Nuclei 3.11.1
   URL:       https://github.com/projectdiscovery/nuclei
   Used for:  template checks of web apps you own; we build it from source
 
-Prowler 5.47.0
+Prowler 5.50.0
   Copyright: Prowler (prowler-cloud) and contributors
-  Licence:   Apache-2.0 (checked 2026-10-30)
-             https://github.com/prowler-cloud/prowler/blob/5.47.0/LICENSE
+  Licence:   Apache-2.0 (checked 2026-11-18)
+             https://github.com/prowler-cloud/prowler/blob/5.50.0/LICENSE
   URL:       https://github.com/prowler-cloud/prowler
   Used for:  read-only checks of the AWS, Azure and GCP accounts you
              connect. Our image installs the published release
@@ -314,7 +316,7 @@ Prowler 5.47.0
              three providers need; Prowler is not modified.
 
 Python packages in the Prowler image
-  175 packages besides Prowler: the 173 pinned with their hashes in
+  174 packages besides Prowler: the 172 pinned with their hashes in
   deploy/prowler/requirements.txt of Berite's source, plus lz4 4.4.5 and
   zstd 1.5.7.2 (BSD-3-Clause), which we compile from their published
   source because no Alpine build exists. The large ones: boto3, botocore
@@ -329,7 +331,8 @@ Python packages in the Prowler image
   (aiohappyeyeballs, contextlib2, defusedxml, typing-extensions), 4 under
   Apache-2.0 or BSD at your choice (cryptography, packaging,
   python-dateutil, uritemplate), 2 ISC (dnspython, requests-oauthlib),
-  2 Unlicense (email-validator, filelock), aiohttp (Apache-2.0 AND MIT)
+  2 Unlicense (email-validator, filelock), aiohttp (Apache-2.0 AND MIT),
+  regex 2026.5.9 (Apache-2.0 AND CNRI-Python, checked 2026-11-18)
   and certifi 2026.10.19 (MPL-2.0; source:
   https://pypi.org/project/certifi/).
   Each package's own licence file ships with it in the image
@@ -426,9 +429,7 @@ Alpine Linux 3.24
              LGPL-3.0-or-later); PostgreSQL 18 also carries brotli, c-ares,
              libpsl and nghttp2 (MIT) and liburing (LGPL-2.1-or-later OR
              MIT), Git also PCRE2 (BSD-3-Clause). HAProxy also
-             carries PCRE2 and Lua 5.4 (MIT). The Opengrep
-             image takes only two files from Alpine: musl 1.2.6's loader
-             and zlib 1.3.2's library.
+             carries PCRE2 and Lua 5.4 (MIT).
 
 Docker Official Image "golang"
   Copyright: Copyright (c) 2014 Docker, Inc.
@@ -455,7 +456,7 @@ Docker Official Image "postgres"
              upgrade from 16)
 
 Upstream release images we take files from
-  aquasec/trivy 0.76.1 (the Trivy binary) and zaproxy/zaproxy 2.17.0
+  aquasec/trivy 0.76.2 (the Trivy binary) and zaproxy/zaproxy 2.17.0
   (the /zap folder and the Python API client). Their licences are listed
   in section 2 under Trivy and ZAP.
 

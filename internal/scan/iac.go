@@ -22,17 +22,17 @@ import (
 	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
-// Trivy v0.76.1 (Apache-2.0), config (misconfiguration) scanner only, D35. Offline: the checks bundle comes from
+// Trivy v0.76.2 (Apache-2.0), config (misconfiguration) scanner only, D35. Offline: the checks bundle comes from
 // `berite dbupdate` (BERITE_VULNDB_DIR/trivy, mounted read-only as Trivy's cache dir) and --skip-check-update keeps
 // Trivy from fetching it. Pinned by digest (the 2026 trivy release-tag incident is why a tag alone is not enough).
 var trivy = scanner{
 	name:  "trivy",
-	image: "docker.io/aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c",
+	image: "docker.io/aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb",
 	cmd: []string{"config", "--skip-check-update", "--skip-version-check", "--disable-telemetry", "--cache-dir", "/cache",
 		"--format", "json", "--quiet", "--exit-code", "0", "/src"},
 	env:     []string{"TMPDIR=/tmp", "HOME=/tmp"},
 	kind:    "iac",
-	version: "0.76.1",
+	version: "0.76.2",
 }
 
 // iacReport is one failed Trivy check at one resource.
