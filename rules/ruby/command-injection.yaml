@@ -32,6 +32,10 @@ rules:
               def self.$M(..., params, ...)
                 ...
               end
+          # QA-D68-02: a local variable assigned in the method (params = JSON.parse(...)) is not the request's params
+          - pattern-not-inside: |
+              params = $X
+              ...
       # the request object: Rails (request), Rack/Sinatra (request, req), Roda (request)
       - patterns:
           - pattern-either:

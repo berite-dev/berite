@@ -36,3 +36,19 @@ async fn actix_item_header(id: web::Path<String>, client: web::Data<reqwest::Cli
     let r = client.get(format!("{}/v1/items", BASE)).header("X-Item", id.as_str()).send().await;
     HttpResponse::Ok().finish()
 }
+
+// QA-D67-02 shape: a raw-body handler (no wrapper type, the name decides)
+async fn axum_raw(body: String) -> String {
+    // ruleid: berite.rust.ssrf
+    reqwest::get(body.trim()).await.unwrap().text().await.unwrap()
+}
+
+// QA-D68-02: a client method's (&self) body is the caller's data, not a raw request body
+impl Upstream {
+    async fn send(&self, body: Bytes) -> Result<u16, Error> {
+        let target = String::from_utf8(body.to_vec())?;
+        // ok: berite.rust.ssrf
+        let resp = self.http.post(target).send().await?;
+        Ok(resp.status().as_u16())
+    }
+}

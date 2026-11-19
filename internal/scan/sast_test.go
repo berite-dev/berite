@@ -506,6 +506,12 @@ func TestParseOpengrep(t *testing.T) {
 		len(gaps) != 1 || !gaps[0].blind || gaps[0].Ecosystem != "Ruby" || !strings.HasPrefix(gaps[0].Reason, "Opengrep checked this file only in part (Timeout") {
 		t.Errorf("timeout: %+v %v", gaps, err)
 	}
+	// QA-D68-03: the file's own path in the message is shown (the long-token redaction ate it), the rest still scrubbed
+	if gaps, err := parse(`{"errors": [{"level": "warn", "type": "Timeout", "path": "/src/crates/crawlx-worker/src/frontier/url_plane.rs",
+		"message": "Timeout when running r on /src/crates/crawlx-worker/src/frontier/url_plane.rs: token=abcdefghijklmnopqrstuvwxyz0123456789"}]}`); err != nil ||
+		len(gaps) != 1 || fmt.Sprint(gaps[0].Examples) != "[Timeout: Timeout when running r on crates/crawlx-worker/src/frontier/url_plane.rs: token=[redacted]]" {
+		t.Errorf("timeout text: %+v %v", gaps, err)
+	}
 }
 
 // TestUnparsedGaps (D49): ERB templates and Ruby files Opengrep doesn't read (.rake, .ru, Rakefile) are one non-blind
