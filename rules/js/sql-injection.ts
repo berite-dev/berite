@@ -43,7 +43,7 @@ export async function GET(request) {
   return client.query(`SELECT * FROM items WHERE title LIKE '%${q}%'`)
 }
 
-// --- D46-04 / BUG-50 shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
+// --- framework shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
 @Controller('users')
 export class UsersController {
   constructor(private readonly dataSource: DataSource) {}
@@ -74,7 +74,7 @@ http.createServer(async (req, res) => {
   res.end(JSON.stringify(rows))
 })
 
-// D46-07 sinks
+// a TypeORM QueryRunner
 app.get('/runner', async (req, res) => {
   const queryRunner = dataSource.createQueryRunner()
   // ruleid: berite.js.sql-injection

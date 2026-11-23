@@ -16,7 +16,7 @@ CREATE TABLE scan (
     finished_at timestamptz
 );
 
--- Job queue (Go replacement for pg-boss, docs/backend/decisions.md): FOR UPDATE SKIP LOCKED + LISTEN/NOTIFY.
+-- Job queue: FOR UPDATE SKIP LOCKED + LISTEN/NOTIFY.
 -- Done jobs are deleted; rows with attempts >= max_attempts stay as the dead-letter list.
 CREATE TABLE job (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -31,8 +31,7 @@ CREATE TABLE job (
 );
 CREATE INDEX job_due ON job (run_at) WHERE attempts < max_attempts;
 
--- ADR-0004, simplified: asset = scanned path, finding_source folded into scanner + rule_id.
--- key = fingerprint per kind (docs/architecture/scanning.md §5); raw secret values are never stored.
+-- asset = scanned path; key = fingerprint per kind; raw secret values are never stored.
 CREATE TABLE finding (
     id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     key               text NOT NULL UNIQUE,

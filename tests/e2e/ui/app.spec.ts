@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { TOKEN, signIn } from './app-helpers';
 
-// The app UI at /app/ (task t_72c4ea6c): sign-in, start scan → live status → findings → SBOM/SARIF, states.
+// The app UI at /app/: sign-in, start scan → live status → findings → SBOM/SARIF, states.
 // Needs BERITE_API_TOKEN (the server's). The start-scan flow also needs BERITE_E2E_SCAN_PATH, a directory under the
 // server's BERITE_SCAN_ROOT (e.g. `berite` with the root at ~/Projects); without it that test is skipped.
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:8090 npx playwright test ui/app --project chromium --no-deps
@@ -42,7 +42,7 @@ test('APP-02 start a scan → live status → scan detail → SBOM + SARIF → f
   await expect(live).toContainText(/is (queued|running)/);
   const id = Number(/Scan (\d+)/.exec(await live.innerText())![1]);
 
-  // D15: no polling while the tab is hidden, and it resumes when the tab is back
+  // no polling while the tab is hidden, and it resumes when the tab is back
   const polls: string[] = [];
   page.on('request', (r) => { if (r.url().includes('/v1/scans')) polls.push(r.url()); });
   const setHidden = (hidden: boolean) => page.evaluate((h) => {
@@ -61,7 +61,7 @@ test('APP-02 start a scan → live status → scan detail → SBOM + SARIF → f
   await page.waitForTimeout(5000);
   // the dev DB is shared: another client's queued/running scan rightly keeps the list polling
   const others = (await (await page.request.get('/v1/scans?limit=100', { headers: { Authorization: `Bearer ${TOKEN}` } })).json())
-    .scans.filter((s: { status: string; created_at: string; started_at: string | null; progress: { updated_at: string } | null }) => // the app's isLive() (D71: the heartbeat)
+    .scans.filter((s: { status: string; created_at: string; started_at: string | null; progress: { updated_at: string } | null }) => // the app's isLive() (progress heartbeat)
       (s.status === 'queued' && Date.now() - Date.parse(s.created_at) < 3_600_000) ||
       (s.status === 'running' && (s.progress ? Date.now() - Date.parse(s.progress.updated_at) < 120_000 : Date.now() - Date.parse(s.started_at ?? s.created_at) < 1_200_000)));
   if (!others.length) expect(polls.length, 'polling stops once nothing is queued or running').toBe(settled);
@@ -86,7 +86,7 @@ test('APP-02 start a scan → live status → scan detail → SBOM + SARIF → f
     await expect(page.getByLabel('Repository')).toHaveValue(SCAN_PATH);
     await page.locator('tbody .rowbtn').first().click();
     await expect(page.locator('.detail dd.fp .mono')).toHaveText(/^[0-9a-f]{8}…$/);
-    await expect(page.locator('.detail h3').first()).toHaveText(/^(Source|Merged from \d+ sources)$/); // D40: "AI assist" is the second h3
+    await expect(page.locator('.detail h3').first()).toHaveText(/^(Source|Merged from \d+ sources)$/); // "AI assist" is the second h3
   }
 });
 

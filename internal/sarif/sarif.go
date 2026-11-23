@@ -1,5 +1,5 @@
 // Package sarif stream-parses SARIF 2.1.0 results one at a time, so report size does not drive memory use,
-// and writes Berite's SARIF export (D28) the same way: one result at a time.
+// and writes Berite's SARIF export the same way: one result at a time.
 package sarif
 
 import (
@@ -59,7 +59,7 @@ func Each(r io.Reader, fn func(*Result) error) error {
 	}, "runs", "results")
 }
 
-// Tool is the tool.driver of the export's single run: Berite (D32).
+// Tool is the tool.driver of the export's single run: Berite.
 type Tool struct {
 	Name, Version, InformationURI string
 }
@@ -76,15 +76,15 @@ type Out struct {
 	RuleID      string // canonical vuln id, or the secret rule id
 	Level       string // error | warning | note
 	Message     string
-	URI         string   // file relative to the scanned dir, or the URL of a dast finding (D38); "" = none
+	URI         string   // file relative to the scanned dir, or the URL of a dast finding; "" = none
 	Line        int      // 0 = none
 	Package     string   // purl of a dependency finding; "" = none
 	Fingerprint string   // Berite's finding fingerprint; "" = none
 	FixedIn     []string // versions that fix a dependency finding (properties.fixed_in); empty = none known
-	Suppressed  string   // the finding is ignored (D34): suppressions[0].justification "<reason>: <note>"; "" = not
+	Suppressed  string   // the finding is ignored: suppressions[0].justification "<reason>: <note>"; "" = not
 	Sources     []Source
-	Resource    string         // a cloud finding's resource ARN/id (D47): logicalLocations kind "resource"; "" = none
-	Props       map[string]any // more result properties (D72: kev, kev_ransomware, kev_added, epss, epss_percentile, risk); nil = none
+	Resource    string         // a cloud finding's resource ARN/id: logicalLocations kind "resource"; "" = none
+	Props       map[string]any // more result properties (kev, epss, risk, …); nil = none
 }
 
 // FingerprintKey names Berite's value in partialFingerprints (SARIF 3.27.17 recommends "name/vN").
@@ -93,8 +93,8 @@ const FingerprintKey = "beriteFingerprint/v1"
 const schemaURI = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
 
 // Write writes a SARIF 2.1.0 log with one run for tool, encoding each result as it arrives. One run, not one per
-// scanner (D32): importers such as DefectDojo take each run's results separately, so a shared finding doubled.
-// props (nil = none) become the run's properties (D69 c0: coverage_gaps).
+// scanner: importers such as DefectDojo take each run's results separately, so a shared finding would double.
+// props (nil = none) become the run's properties (coverage_gaps).
 func Write(w io.Writer, tool Tool, props map[string]any, results iter.Seq[Out]) error {
 	bw := bufio.NewWriter(w)
 	enc := json.NewEncoder(bw)
@@ -181,7 +181,7 @@ func result(o Out) any {
 	}
 	if o.Suppressed != "" { // external: decided in Berite, not in the source; accepted: importers dismiss it
 		kind := "external"
-		if strings.HasPrefix(o.Suppressed, "ignore_file") { // D60: the repo's .beriteignore, which is in the source
+		if strings.HasPrefix(o.Suppressed, "ignore_file") { // the repo's .beriteignore, which is in the source
 			kind = "inSource"
 		}
 		r.Suppressions = []suppression{{kind, "accepted", o.Suppressed}}

@@ -32,60 +32,59 @@ import (
 
 const JobKind = "scan.run"
 
-// scanners is stored in scan.scanner: every scan runs all of them on the asset (D23 round 1, D35 round 2, D41 SAST:
-// bandit/gosec only when the tree has Python files / a go.mod; D46: opengrep only with JavaScript/TypeScript files; D48:
-// govulncheck only with a go.mod).
+// scanners is stored in scan.scanner: every scan runs all of them on the asset (bandit/gosec only when the tree has
+// Python files / a go.mod, opengrep only with JavaScript/TypeScript files, govulncheck only with a go.mod).
 const scanners = "gitleaks,syft,grype,osv-scanner,trivy,grant,bandit,gosec,opengrep,govulncheck"
 
-// Kinds are the finding kinds a scan produces, the values GET /v1/findings?kind= accepts (D35, D38, D41).
+// Kinds are the finding kinds a scan produces, the values GET /v1/findings?kind= accepts.
 var Kinds = []string{"secret", "dependency", "iac", "license", "dast", "sast", "cloud"}
 
 type Service struct {
 	Pool         *pgxpool.Pool
 	Root         string            // BERITE_SCAN_ROOT
-	BlobDir      string            // BERITE_BLOB_DIR (absolute): scans/<id>/sbom.cdx.json + findings.sarif (ADR-0001 fs blob store)
+	BlobDir      string            // BERITE_BLOB_DIR (absolute): scans/<id>/sbom.cdx.json + findings.sarif
 	Docker       *docker.Client    // nil in the api role
 	FPKey        []byte            // BERITE_FINGERPRINT_KEY (worker); nil = legacy unkeyed fingerprints
 	Images       map[string]string // scanner name → image (BERITE_<NAME>_IMAGE, worker); missing = the pinned default
 	VulnDB       string            // BERITE_VULNDB_DIR (absolute, worker)
 	VulnDBMaxAge time.Duration     // BERITE_VULNDB_MAX_AGE (worker)
-	LicenseDeny  []string          // BERITE_LICENSE_DENY (worker): licenses that make a medium finding (D35)
-	// BERITE_SAST_MIN_SEVERITY (worker, D42): low | medium | high; Bandit/gosec/Opengrep reports under it are only counted. "" = low.
+	LicenseDeny  []string          // BERITE_LICENSE_DENY (worker): licenses that make a medium finding
+	// BERITE_SAST_MIN_SEVERITY (worker): low | medium | high; Bandit/gosec/Opengrep reports under it are only counted. "" = low.
 	SASTMinSeverity string
-	// BERITE_OPENGREP_RULES (worker, D46): a host dir mounted read-only over the image's /rules; "" = the image's rule pack.
+	// BERITE_OPENGREP_RULES (worker): a host dir mounted read-only over the image's /rules; "" = the image's rule pack.
 	OpengrepRules string
 	Tool          sarif.Tool // tool.driver of the SARIF export: Berite's name, version, source URL (as /v1/meta)
-	// D38 DAST. DASTTargets (api + worker): canonical origins from BERITE_DAST_TARGETS, empty = DAST off. Worker only:
+	// DAST. DASTTargets (api + worker): canonical origins from BERITE_DAST_TARGETS, empty = DAST off. Worker only:
 	// the internal docker network the scanners join, Nuclei's requests per second and requests per scan.
 	DASTTargets               []string
 	DASTNetwork               string
 	DASTRate, DASTMaxRequests int
-	// D39 git providers (git.go). GitHub, GitLab: both roles (Host checks repo URLs); tokens in the worker only.
+	// Git providers (git.go). GitHub, GitLab: both roles (Host checks repo URLs); tokens in the worker only.
 	// Worker: the clone sandbox's network and optional proxy, the clone dir, the app link in PR/MR feedback.
 	// Api: the webhook secrets ("" = that webhook answers 404).
 	GitHub, GitLab                 GitHost
 	GitNetwork, GitProxy, CloneDir string
 	RepoMaxBytes                   int64 // BERITE_REPO_MAX_BYTES (worker): a clone's tree over this fails repo_too_large
 	RepoMaxFiles                   int64 // BERITE_REPO_MAX_FILES (worker): a clone's tree with more entries fails repo_too_large
-	ImageMaxBytes, ImageMaxFiles   int64 // BERITE_IMAGE_MAX_BYTES/_FILES (worker, D48-01): an image whose layers unpack over either fails image_too_large; 0 = default
+	ImageMaxBytes, ImageMaxFiles   int64 // BERITE_IMAGE_MAX_BYTES/_FILES (worker): an image whose layers unpack over either fails image_too_large; 0 = default
 	PublicURL                      string
 	GitHubSecret, GitLabSecret     string
-	// BERITE_RESCAN_INTERVAL (D48, both roles): the worker rescans every asset whose last finished scan is older; 0 = off.
+	// BERITE_RESCAN_INTERVAL (both roles): the worker rescans every asset whose last finished scan is older; 0 = off.
 	RescanInterval time.Duration
-	// D47 cloud posture (cloud.go), worker only: per provider the credentials (ParseClouds; absent = off), the internal
+	// Cloud posture (cloud.go), worker only: per provider the credentials (ParseClouds; absent = off), the internal
 	// docker network the Prowler sandbox joins and the allow-list proxy on it ("" = none: an emulator on the network).
 	Clouds                   map[string]*CloudAccount
 	CloudNetwork, CloudProxy string
-	// BERITE_CLOUD_MIN_INTERVAL (api, D47-02): no new cloud scan of a provider within this long after its last done one.
+	// BERITE_CLOUD_MIN_INTERVAL (api): no new cloud scan of a provider within this long after its last done one.
 	CloudMinInterval time.Duration
 }
 
-// Create handles POST /v1/scans {"path": "...", "include_untracked": false}, {"target": "http(s)://…"} (D38),
-// {"repo_id": n, "ref": "…"} (D39) or {"image": "<ref>"} (D48: an image already in the host's Docker, never pulled). In a
+// Create handles POST /v1/scans {"path": "...", "include_untracked": false}, {"target": "http(s)://…"},
+// {"repo_id": n, "ref": "…"} or {"image": "<ref>"} (an image already in the host's Docker, never pulled). In a
 // git work tree the scanners see only tracked files unless include_untracked is true. A target must have its origin
 // in BERITE_DAST_TARGETS.
 func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
-	// A non-JSON type is a CORS "simple" request any web page can send without a preflight (BUG-04, SEC-01).
+	// A non-JSON type is a CORS "simple" request any web page can send without a preflight.
 	if !web.IsJSON(r) {
 		web.JSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 		return
@@ -105,7 +104,7 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	path, names, target := "", scanners, (*string)(nil)
 	var err error
-	if in.Cloud != nil { // D47
+	if in.Cloud != nil {
 		s.createCloud(w, r, *in.Cloud, in.Path != "" || in.IncludeUntracked || in.Target != nil || in.RepoID != nil || in.Ref != nil || in.Image != nil)
 		return
 	}
@@ -113,7 +112,7 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 		s.createImage(w, r, *in.Image, in.Path != "" || in.IncludeUntracked || in.Target != nil || in.RepoID != nil || in.Ref != nil)
 		return
 	}
-	if in.RepoID != nil || in.Ref != nil { // D39: a registered repo at a branch, sha or HEAD (the default branch)
+	if in.RepoID != nil || in.Ref != nil { // a registered repo at a branch, sha or HEAD (the default branch)
 		ref := cmp.Or(in.Ref, new("HEAD"))
 		if in.RepoID == nil || in.Path != "" || in.IncludeUntracked || in.Target != nil {
 			web.JSON(w, http.StatusBadRequest, map[string]string{"error": "give either path, target or repo_id (+ ref)"})
@@ -174,7 +173,7 @@ func (s *Service) enqueue(ctx context.Context, db interface {
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`, path, names, untracked, target, repoID, ref, pr, image, cloud).Scan(&id); err != nil {
 			return err
 		}
-		if base != "" { // a PR/MR's target branch (D60)
+		if base != "" { // a PR/MR's target branch
 			return queue.Enqueue(ctx, tx, JobKind, map[string]any{"scan_id": id, "base": base})
 		}
 		return queue.Enqueue(ctx, tx, JobKind, map[string]int64{"scan_id": id})
@@ -183,45 +182,45 @@ func (s *Service) enqueue(ctx context.Context, db interface {
 }
 
 // scanRow is a scan as the API returns it. Path is relative to BERITE_SCAN_ROOT ("." = the root itself); a dast scan
-// (D38) has path null and target set.
+// has path null and target set.
 type scanRow struct {
 	ID          int64   `json:"id"`
 	Path        *string `json:"path"`
 	Target      *string `json:"target"` // dast: the scanned URL, canonical (scheme://host:port/path)
-	Repo        *string `json:"repo"`   // repo scan (D39): the repo URL, https://host/owner/repo; path and target are null
+	Repo        *string `json:"repo"`   // repo scan: the repo URL, https://host/owner/repo; path and target are null
 	RepoID      *int64  `json:"repo_id"`
 	Ref         *string `json:"ref"`          // what was asked for: branch, sha or HEAD (the default branch)
 	Commit      *string `json:"commit"`       // the commit sha the scan cloned; null until the clone is done
 	PR          *int    `json:"pr"`           // PR/MR number of a webhook scan of a PR/MR head; feedback goes there
-	Image       *string `json:"image"`        // image scan (D48): the ref asked for (name:tag or an ID); path, target, repo are null
+	Image       *string `json:"image"`        // image scan: the ref asked for (name:tag or an ID); path, target, repo are null
 	ImageDigest *string `json:"image_digest"` // the image ID (sha256:…) the worker exported; null until it did
-	// D47 cloud scan: the provider (aws | azure | gcp; path, target, repo, image are null), the accounts (AWS account
+	// Cloud scan: the provider (aws | azure | gcp; path, target, repo, image are null), the accounts (AWS account
 	// ids, Azure subscriptions, GCP projects) its results came from, Prowler's results by outcome {"pass", "fail",
 	// "manual", "muted"} (only fail become findings). null until done / for other scans.
 	Cloud         *string         `json:"cloud"`
 	CloudAccounts []string        `json:"cloud_accounts"`
 	CloudResults  json.RawMessage `json:"cloud_results"`
 	Scanner       string          `json:"scanner"`
-	Type          string          `json:"type"`              // scan | import (D41: a SARIF upload; scanner = its tool names)
+	Type          string          `json:"type"`              // scan | import (a SARIF upload; scanner = its tool names)
 	Untracked     bool            `json:"include_untracked"` // false: a git work tree was scanned as tracked files only
 	Status        string          `json:"status"`
 	Error         *string         `json:"error"`
-	Findings      *int            `json:"findings"`               // deduped findings this scan reported that are open (ignored ones not counted, D33)
-	ByKind        json.RawMessage `json:"findings_by_kind"`       // findings split by kind, {"secret": n, "dependency": n, "iac": n, "license": n, "dast": n}; null until done (D35, D38)
+	Findings      *int            `json:"findings"`               // deduped findings this scan reported that are open (ignored ones not counted)
+	ByKind        json.RawMessage `json:"findings_by_kind"`       // findings split by kind, {"secret": n, "dependency": n, …}; null until done
 	NewFindings   *int            `json:"new_findings"`           // of those, first seen in this scan
-	FixedFindings *int            `json:"fixed_findings"`         // open findings this scan could see and no longer reported (BUG-13)
-	Reopened      *int            `json:"reopened_findings"`      // findings this scan reported that were fixed before it (BUG-12); not in new_findings
+	FixedFindings *int            `json:"fixed_findings"`         // open findings this scan could see and no longer reported
+	Reopened      *int            `json:"reopened_findings"`      // findings this scan reported that were fixed before it; not in new_findings
 	RawFindings   *int            `json:"raw_findings"`           // scanner reports before dedupe
-	DupRatio      *float64        `json:"dup_ratio"`              // raw_findings / findings reported (open + ignored; open only before 0013) (ADR-0004 revisit trigger: > 1.2 within one scanner)
-	Unchecked     *int            `json:"unchecked_dependencies"` // declared dependencies the scan could not check (D33)
+	DupRatio      *float64        `json:"dup_ratio"`              // raw_findings / findings reported (open + ignored; open only before 0013)
+	Unchecked     *int            `json:"unchecked_dependencies"` // declared dependencies the scan could not check
 	CoverageGaps  json.RawMessage `json:"coverage_gaps"`          // [coverageGap]; null until done
-	NotReported   json.RawMessage `json:"sast_not_reported"`      // D42 {"count", "by_tool": {"bandit", "gosec", "opengrep"} (a tool null: its results are missing, D66), "min_severity"}; null: no Bandit/gosec run (dast, import)
-	IgnoreFile    json.RawMessage `json:"ignore_file"`            // D60 {"patterns", "ignored", "gaps"}: .beriteignore's applied patterns, findings it ignored, lines not applied; null: none
-	Progress      json.RawMessage `json:"progress"`               // D71 Progress of the last attempt, kept after it ends; null: no attempt yet, or before 0019
+	NotReported   json.RawMessage `json:"sast_not_reported"`      // {"count", "by_tool": {"bandit", "gosec", "opengrep"} (a tool null: its results are missing), "min_severity"}; null: no Bandit/gosec run (dast, import)
+	IgnoreFile    json.RawMessage `json:"ignore_file"`            // {"patterns", "ignored", "gaps"}: .beriteignore's applied patterns, findings it ignored, lines not applied; null: none
+	Progress      json.RawMessage `json:"progress"`               // Progress of the last attempt, kept after it ends; null: no attempt yet, or before 0019
 	CreatedAt     time.Time       `json:"created_at"`
 	StartedAt     *time.Time      `json:"started_at"`
 	FinishedAt    *time.Time      `json:"finished_at"`
-	// D48: when BERITE_RESCAN_INTERVAL is set, the time the worker rescans this scan's asset (its last finished scan
+	// When BERITE_RESCAN_INTERVAL is set, the time the worker rescans this scan's asset (its last finished scan
 	// + the interval, picked up within a minute); null when off, or when a newer scan of the asset exists.
 	NextRescanAt *time.Time `json:"next_rescan_at"`
 }
@@ -281,7 +280,7 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request) {
 	web.JSON(w, http.StatusOK, sc)
 }
 
-// Cancel handles POST /v1/scans/{id}/cancel (D73): 202 + the scan for a queued scan (canceled at once; the worker
+// Cancel handles POST /v1/scans/{id}/cancel: 202 + the scan for a queued scan (canceled at once; the worker
 // drops its job) or a running one (cancel_requested_at: the worker stops it within its next progress write); 409 once
 // it has ended or is saving its results; 404 unknown id. No body: the bearer token already forces a CORS preflight.
 func (s *Service) Cancel(w http.ResponseWriter, r *http.Request) {
@@ -317,7 +316,7 @@ func (s *Service) Cancel(w http.ResponseWriter, r *http.Request) {
 // page reads limit (1-1000, default 100) and before (id ≥ 1); invalid → 400 already written, ok = false.
 func page(w http.ResponseWriter, r *http.Request) (limit int, before int64, ok bool) {
 	q := r.URL.Query()
-	limit, before = 100, int64(1<<63-1) // defaults only when the param is absent (BUG-03)
+	limit, before = 100, int64(1<<63-1) // defaults only when the param is absent
 	var err error
 	if v := q.Get("limit"); v != "" {
 		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > 1000 {
@@ -398,39 +397,39 @@ type findingRow struct {
 	LastSeen      time.Time       `json:"last_seen"`
 	LastScanID    int64           `json:"last_seen_scan_id"`
 	FixedAt       *time.Time      `json:"fixed_at"`
-	ReopenedAt    *time.Time      `json:"reopened_at"`    // last time a scan found it again after it was fixed (BUG-12)
+	ReopenedAt    *time.Time      `json:"reopened_at"`    // last time a scan found it again after it was fixed
 	Reopens       int             `json:"reopen_count"`   // times it came back after being fixed
-	FixedIn       []string        `json:"fixed_in"`       // versions that fix it, sorted; [] = no fix known (D33)
-	IgnoredReason *string         `json:"ignored_reason"` // false_positive | accepted_risk while ignored (D33); ignore_file: by .beriteignore (D60)
+	FixedIn       []string        `json:"fixed_in"`       // versions that fix it, sorted; [] = no fix known
+	IgnoredReason *string         `json:"ignored_reason"` // false_positive | accepted_risk while ignored; ignore_file: by .beriteignore
 	IgnoredNote   *string         `json:"ignored_note"`
 	IgnoredAt     *time.Time      `json:"ignored_at"`
 	FP            *string         `json:"fingerprint,omitempty"`
 	Sources       json.RawMessage `json:"sources"` // [{"scanner","rule_id"}], one per scanner
-	// D35 fields: iac (description … references) and license; null / [] for other kinds
+	// iac (description … references) and license fields; null / [] for other kinds
 	Description *string  `json:"description"` // iac: what is wrong at this resource
 	Resource    *string  `json:"resource"`    // resource address, e.g. aws_instance.app[0]; null if the check has none
 	Resolution  *string  `json:"resolution"`  // how to fix it
 	References  []string `json:"references"`  // URLs; [] for other kinds
 	License     *string  `json:"license"`     // license kind: the flagged license, "unknown" = none found; null otherwise
-	// D38 dast fields (null for other kinds); description, resolution and references are filled too.
+	// dast fields (null for other kinds); description, resolution and references are filled too.
 	URL       *string `json:"url"`       // where it was seen: one URL of its path template
 	Method    *string `json:"method"`    // HTTP method; null when the tool does not say
 	Parameter *string `json:"parameter"` // query/form parameter or header name; null = the response as a whole
 	Evidence  *string `json:"evidence"`  // redacted response excerpt, ≤ 500 characters
-	// D41 sast fields (cwe [] and the others null for other kinds); title, description, rule_id, file, line, references too.
+	// sast fields (cwe [] and the others null for other kinds); title, description, rule_id, file, line, references too.
 	CWE        []string `json:"cwe"`        // "CWE-78", sorted; [] = none given
 	Snippet    *string  `json:"snippet"`    // the flagged code, redacted, ≤ 500 characters; null = none (CodeQL)
 	Confidence *string  `json:"confidence"` // high | medium | low; null = not given
-	// D48: a Go dependency finding's reachability from govulncheck (source mode): true = a vulnerable symbol is
+	// A Go dependency finding's reachability from govulncheck (source mode): true = a vulnerable symbol is
 	// called, false = the module/package is used but no vulnerable symbol is called, null = unknown or not Go.
 	Reachable *bool `json:"reachable"`
-	// D47 cloud fields (null for other kinds); rule_id = Prowler check id, title, description (what Prowler says about
+	// cloud fields (null for other kinds); rule_id = Prowler check id, title, description (what Prowler says about
 	// this resource), resource (ARN / Azure resource id / GCP resource name), resolution (remediation), references too.
 	Account    *string         `json:"account"`    // AWS account id, Azure subscription, GCP project
 	Region     *string         `json:"region"`     // the resource's region / location ("global" for global services)
 	Service    *string         `json:"service"`    // the provider's service (s3, ec2, iam, …)
 	Compliance json.RawMessage `json:"compliance"` // {"<framework>": ["<requirement id>", …]}, as Prowler maps the check; null = none
-	// D72 dependency fields from Grype's DB, refreshed every scan; null = not rated (only OSV-Scanner reported it, or
+	// dependency fields from Grype's DB, refreshed every scan; null = not rated (only OSV-Scanner reported it, or
 	// another kind), never 0 or false. kev_ransomware/kev_added are null unless kev; risk is null without an EPSS.
 	KEV            *bool    `json:"kev"`             // in CISA's Known Exploited Vulnerabilities catalog
 	KEVRansomware  *bool    `json:"kev_ransomware"`  // KEV: known to be used in ransomware campaigns
@@ -458,8 +457,8 @@ func (f *findingRow) scan(row pgx.Row) error {
 
 // Findings handles GET /v1/findings?limit=100&before=<id>&status=open|fixed|ignored|all&kind=secret|dependency|iac|license|dast|sast|all
 // &reachable=true|false|unknown&kev=true&sort=risk, newest first, each with the scanners that reported it. No status/kind
-// or "all" = every one (D34, D35); no reachable = every one, unreachable included (D33: nothing is hidden by default).
-// D72: kev=true keeps findings in CISA KEV; sort=risk orders by risk (highest first, not rated last), then newest
+// or "all" = every one; no reachable = every one, unreachable included (nothing is hidden by default).
+// kev=true keeps findings in CISA KEV; sort=risk orders by risk (highest first, not rated last), then newest
 // first, and before is then the last row's id (the cursor is that row's risk + id).
 func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
 	limit, before, ok := page(w, r)
@@ -491,7 +490,7 @@ func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
 	q, args := `SELECT `+findingCols+` FROM finding f WHERE ($3 IN ('', 'all') OR f.status = $3)`, []any{before, limit, status}
 	order := ` ORDER BY f.id DESC`
 	if sort == "risk" { // nulls last via -1 (risk is 0–100); a cursor row that is gone ends the list
-		// shortcut: no index, so a seq scan + top-N sort (26 ms on 50k findings, D72); index (coalesce(risk, -1) DESC, id DESC) past ~1M
+		// shortcut: no index, so a seq scan + top-N sort (26 ms on 50k findings); index (coalesce(risk, -1) DESC, id DESC) past ~1M
 		q += ` AND ($1::bigint = 9223372036854775807 OR (coalesce(f.risk, -1), f.id) < (SELECT coalesce(b.risk, -1), b.id FROM finding b WHERE b.id = $1))`
 		order = ` ORDER BY coalesce(f.risk, -1) DESC, f.id DESC`
 	} else {
@@ -519,10 +518,10 @@ func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
 	stream(w, rows, "findings", func() (any, error) { return &f, f.scan(rows) })
 }
 
-// Triage handles PATCH /v1/findings/{id} {"status": "ignored"|"open", "reason": …, "note": …} (D33). Ignoring
-// needs a reason (false_positive | accepted_risk) and takes an optional note (≤ 500 characters); "open" restores
-// an ignored finding to the status it had before (D34, BUG-19: fixed_at set = it was fixed and no scan has seen it
-// since, see upsertFinding) and clears the three fields; an open or fixed finding stays as it is. 200 + the finding.
+// Triage handles PATCH /v1/findings/{id} {"status": "ignored"|"open", "reason": …, "note": …}. Ignoring needs a
+// reason (false_positive | accepted_risk) and takes an optional note (≤ 500 characters); "open" restores an ignored
+// finding to the status it had before (fixed_at set = it was fixed and no scan has seen it since, see upsertFinding)
+// and clears the three fields; an open or fixed finding stays as it is. 200 + the finding.
 func (s *Service) Triage(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -534,7 +533,7 @@ func (s *Service) Triage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct{ Status, Reason, Note string }
-	// 8 KiB: 500 characters fit however they are escaped (BUG-20: 500 emoji as \u surrogate pairs ≈ 6 KB)
+	// 8 KiB: 500 characters fit however they are escaped (500 emoji as \u surrogate pairs ≈ 6 KB)
 	if err := web.DecodeJSON(w, r, &in, 8<<10); err != nil {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
 		return
@@ -574,12 +573,12 @@ func (s *Service) Triage(w http.ResponseWriter, r *http.Request) {
 	web.JSON(w, http.StatusOK, &f)
 }
 
-// SBOM handles GET /v1/scans/{id}/sbom: the CycloneDX JSON Syft built for that scan (D23).
+// SBOM handles GET /v1/scans/{id}/sbom: the CycloneDX JSON Syft built for that scan.
 func (s *Service) SBOM(w http.ResponseWriter, r *http.Request) {
 	s.serveBlob(w, r, "sbom.cdx.json", "application/vnd.cyclonedx+json")
 }
 
-// SARIF handles GET /v1/scans/{id}/sarif: that scan's findings as SARIF 2.1.0, one Berite run (D28, D32).
+// SARIF handles GET /v1/scans/{id}/sarif: that scan's findings as SARIF 2.1.0, one Berite run.
 func (s *Service) SARIF(w http.ResponseWriter, r *http.Request) {
 	s.serveBlob(w, r, "findings.sarif", "application/sarif+json")
 }
@@ -596,13 +595,13 @@ func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, name, ctype 
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
-	if err != nil { // e.g. a permission bug; a 404 here hid one before
+	if err != nil { // e.g. a permission bug, which a 404 would hide
 		slog.Error("open "+name, "id", id, "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	defer f.Close()
-	// The worker writes the SBOM mid-scan and a retry rewrites it: only a done scan's files are its result (BUG-11).
+	// The worker writes the SBOM mid-scan and a retry rewrites it: only a done scan's files are its result.
 	var done bool
 	err = s.Pool.QueryRow(r.Context(), `SELECT status = 'done' FROM scan WHERE id = $1`, id).Scan(&done)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !done {
@@ -619,7 +618,7 @@ func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, name, ctype 
 }
 
 // classErr tags a scan failure with the short class stored in scan.error; the detail only goes to the log
-// and job.last_error, never to API clients (SEC-09).
+// and job.last_error, never to API clients.
 type classErr struct {
 	class string
 	err   error
@@ -643,13 +642,13 @@ func errClass(ctx context.Context, err error) string {
 func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	var p struct {
 		ScanID int64    `json:"scan_id"`
-		Tools  []string `json:"tools"` // import (D41): the SARIF runs' tool names
-		Base   string   `json:"base"`  // PR/MR (D60): its target branch, whose .beriteignore applies; "" = the default branch
+		Tools  []string `json:"tools"` // import: the SARIF runs' tool names
+		Base   string   `json:"base"`  // PR/MR: its target branch, whose .beriteignore applies; "" = the default branch
 	}
 	if err := json.Unmarshal(payload, &p); err != nil {
 		return err
 	}
-	s.cleanup(p.ScanID) // a crashed or killed attempt leaves its clone and copy behind (D39-01)
+	s.cleanup(p.ScanID) // a crashed or killed attempt leaves its clone and copy behind
 	defer s.cleanup(p.ScanID)
 	var path, typ string
 	var target, ref, image, cloud *string
@@ -658,11 +657,11 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	var untracked bool
 	err := s.Pool.QueryRow(ctx, `UPDATE scan SET status = 'running', started_at = now(), finished_at = NULL, error = NULL, saving_at = NULL
 		WHERE id = $1 AND status <> 'canceled' RETURNING path, include_untracked, target, ref, repo_id, pr, type, image, cloud`, p.ScanID).Scan(&path, &untracked, &target, &ref, &repoID, &pr, &typ, &image, &cloud)
-	if errors.Is(err, pgx.ErrNoRows) { // D73: canceled while queued; its job ends here, never run
+	if errors.Is(err, pgx.ErrNoRows) { // canceled while queued; its job ends here, never run
 		var isPR bool
 		if s.Pool.QueryRow(ctx, `SELECT pr IS NOT NULL FROM scan WHERE id = $1 AND status = 'canceled'`, p.ScanID).Scan(&isPR) == nil {
 			slog.Info("scan canceled before it ran", "id", p.ScanID)
-			// QA-D73-01: a retry pending after a failed attempt (worker restart) may have left files and staged rows
+			// a retry pending after a failed attempt (worker restart) may have left files and staged rows
 			os.RemoveAll(filepath.Join(s.BlobDir, "scans", strconv.FormatInt(p.ScanID, 10)))
 			s.dropStaged(p.ScanID)
 			if isPR {
@@ -674,7 +673,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	if err != nil {
 		return fmt.Errorf("scan %d: %w", p.ScanID, err)
 	}
-	// D71: every attempt starts its progress at 0 of the type's checks; the ticker is the heartbeat. D73: each write
+	// Every attempt starts its progress at 0 of the type's checks; the ticker is the heartbeat. Each write
 	// also reads the cancel flag and stops the attempt (its sandbox is removed as docker.Run returns).
 	actx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
@@ -711,11 +710,11 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	tr.close()
 	tick.Stop()
 	if err != nil {
-		// failed is final (BUG-06): while a retry is pending the scan is queued again, with error saying why.
+		// failed is final: while a retry is pending the scan is queued again, with error saying why.
 		// The queue logs err.
 		class := errClass(ctx, err)
 		status := "queued"
-		// a retry cannot fix these (or the error says so itself: deterministic clone failures, D39-05)
+		// a retry cannot fix these (or the error says so itself: deterministic clone failures)
 		if errors.Is(err, queue.ErrNoRetry) {
 			status = "failed"
 		} else if strings.HasPrefix(class, "vulndb_") || slices.Contains([]string{"path_rejected", "target_rejected", "dast_network", "request_cap",
@@ -734,13 +733,13 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 			WHERE id = $1 RETURNING status`, p.ScanID, class, status).Scan(&final); uerr != nil {
 			slog.Error("mark scan failed", "id", p.ScanID, "err", uerr) // FailStale fixes it on the next worker start
 		}
-		if final == "canceled" { // D73: nothing was saved (saving refuses a cancel), its files go, no retry
+		if final == "canceled" { // nothing was saved (saving refuses a cancel), its files go, no retry
 			slog.Info("scan canceled", "id", p.ScanID, "err", err)
 			os.RemoveAll(filepath.Join(s.BlobDir, "scans", strconv.FormatInt(p.ScanID, 10)))
 			status, err = "failed", nil
 		}
 		if status == "failed" && typ == "import" {
-			s.dropStaged(p.ScanID) // D41-07
+			s.dropStaged(p.ScanID)
 		}
 		if status == "failed" && pr != nil {
 			s.feedback(job, p.ScanID)
@@ -755,7 +754,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 }
 
 // FailStale marks scans as failed whose job is gone or dead-lettered and no longer leased, e.g. when the
-// last attempt's "failed" update was lost or the worker died during its last attempt (SEC-13).
+// last attempt's "failed" update was lost or the worker died during its last attempt.
 // A scan another worker is still running keeps a live lease, so this is safe with several workers.
 func (s *Service) FailStale(ctx context.Context) (int64, error) {
 	rows, err := s.Pool.Query(ctx, `UPDATE scan SET status = 'failed', error = 'interrupted', finished_at = now()
@@ -768,13 +767,13 @@ func (s *Service) FailStale(ctx context.Context) (int64, error) {
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 	for _, id := range ids {
-		s.cleanup(id) // its last attempt died: nothing removed its clone or copy (D39-01)
+		s.cleanup(id) // its last attempt died: nothing removed its clone or copy
 		s.dropStaged(id)
 	}
 	return int64(len(ids)), err
 }
 
-// dropStaged deletes a failed import's staged results (D41-07): nothing reads them again, and plain is unkeyed.
+// dropStaged deletes a failed import's staged results: nothing reads them again, and plain is unkeyed.
 func (s *Service) dropStaged(id int64) {
 	if _, err := s.Pool.Exec(context.Background(), "DELETE FROM import_result WHERE scan_id = $1", id); err != nil {
 		slog.Error("drop staged import results", "id", id, "err", err)
@@ -790,17 +789,17 @@ func (s *Service) cleanup(id int64) {
 	}
 	if s.BlobDir != "" {
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "src"))
-		os.Remove(filepath.Join(s.BlobDir, "scans", n, "image.tar")) // D48
+		os.Remove(filepath.Join(s.BlobDir, "scans", n, "image.tar"))
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "tmp"))
-		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "prowler"))            // D47: Prowler's report and log
-		tmps, _ := filepath.Glob(filepath.Join(s.BlobDir, "scans", n, ".tmp-*")) // writeFile's, if an attempt died mid-write (D48-05)
+		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "prowler"))            // Prowler's report and log
+		tmps, _ := filepath.Glob(filepath.Join(s.BlobDir, "scans", n, ".tmp-*")) // writeFile's, if an attempt died mid-write
 		for _, t := range tmps {
 			os.Remove(t)
 		}
 	}
 }
 
-// Rekey replaces legacy unkeyed fingerprints with keyed ones once FPKey is set (SEC-02). The keyed value is an
+// Rekey replaces legacy unkeyed fingerprints with keyed ones once FPKey is set. The keyed value is an
 // HMAC of the legacy one, so no raw secret is needed. A legacy row whose keyed twin already exists (the key
 // was unset for a while) is a duplicate of it and is deleted.
 func (s *Service) Rekey(ctx context.Context) (int, error) {
@@ -835,8 +834,8 @@ func (s *Service) Rekey(ctx context.Context) (int, error) {
 
 // upsertFinding inserts or refreshes one finding and the source row of the scanner reporting it ($4), so a
 // finding two scanners report gets two finding_source rows. 0 / "" / nil for line / purl / fixed_in store
-// NULL / NULL / {}. An ignored finding stays ignored (D33): only 'fixed' flips back to open. Seen again means not
-// fixed, so fixed_at is cleared (for an ignored finding too: Triage's restore reads it, BUG-19). Arguments: upArgs.
+// NULL / NULL / {}. An ignored finding stays ignored: only 'fixed' flips back to open. Seen again means not
+// fixed, so fixed_at is cleared (for an ignored finding too: Triage's restore reads it). Arguments: upArgs.
 const upsertFinding = `WITH f AS (
 	INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, line, severity, purl, first_seen_scan_id, last_seen_scan_id, fixed_in,
 		description, resource, resolution, refs, license, url, method, parameter, evidence, cwe, snippet, confidence, reachable,
@@ -853,12 +852,12 @@ const upsertFinding = `WITH f AS (
 		url = EXCLUDED.url, method = EXCLUDED.method, parameter = EXCLUDED.parameter, evidence = EXCLUDED.evidence,
 		cwe = EXCLUDED.cwe, snippet = EXCLUDED.snippet, confidence = EXCLUDED.confidence, reachable = EXCLUDED.reachable,
 		account = EXCLUDED.account, region = EXCLUDED.region, service = EXCLUDED.service, compliance = EXCLUDED.compliance,
-		-- D72: refreshed on every scan (EPSS changes daily)
+		-- refreshed on every scan (EPSS changes daily)
 		kev = EXCLUDED.kev, kev_ransomware = EXCLUDED.kev_ransomware, kev_added = EXCLUDED.kev_added,
 		epss = EXCLUDED.epss, epss_percentile = EXCLUDED.epss_percentile, risk = EXCLUDED.risk,
 		status = CASE WHEN finding.status = 'fixed' THEN 'open' ELSE finding.status END,
 		fixed_at = NULL,
-		-- BUG-12: a fixed finding that comes back is reopened, not silently open again
+		-- a fixed finding that comes back is reopened, not silently open again
 		reopened_at = CASE WHEN finding.status = 'fixed' THEN now() ELSE finding.reopened_at END,
 		reopen_count = finding.reopen_count + (finding.status = 'fixed')::int,
 		reopened_scan_id = CASE WHEN finding.status = 'fixed' THEN EXCLUDED.last_seen_scan_id ELSE finding.reopened_scan_id END
@@ -885,18 +884,18 @@ const syftOOMReason = "The dependency catalog (Syft) ran out of memory, so no de
 func (s *Service) sandboxed(ctx context.Context, sc *scanner, spec docker.Spec, parse func(io.Reader) error) error {
 	spec.Image, spec.Cmd, spec.Env, spec.Memory = cmp.Or(s.Images[sc.name], sc.image), sc.cmd, sc.env, sc.memory
 	exit, stderr, err := s.Docker.Run(ctx, spec, parse)
-	// stderr can quote the target's responses (cookies, tokens) into the worker log (D38-07).
+	// stderr can quote the target's responses (cookies, tokens) into the worker log.
 	msg := redact(stderr)
-	if errors.Is(err, docker.ErrOOMKilled) { // the sandbox's memory cap: a retry would hit it again (D38-03)
+	if errors.Is(err, docker.ErrOOMKilled) { // the sandbox's memory cap: a retry would hit it again
 		return &classErr{"scanner_oom", fmt.Errorf("%s killed at its memory limit: %s", sc.name, msg)}
 	}
-	if ce := (*classErr)(nil); errors.As(err, &ce) && ce.class == "scanner_oom" { // a child killed, said by the tool (BUG-53)
+	if ce := (*classErr)(nil); errors.As(err, &ce) && ce.class == "scanner_oom" { // a child killed, said by the tool
 		return err
 	}
-	// A failed exit explains a parse error (e.g. EOF on empty output) better than the parse error does (BUG-08).
+	// A failed exit explains a parse error (e.g. EOF on empty output) better than the parse error does.
 	if exit != 0 && !slices.Contains(sc.exits, exit) {
 		class := "scanner_failed"
-		if sc.failed != nil { // on the raw tail: redact cuts msg to its head (BUG-D47-05)
+		if sc.failed != nil { // on the raw tail: redact cuts msg to its head
 			class = cmp.Or(sc.failed(stderr), class)
 		}
 		return &classErr{class, fmt.Errorf("%s exited %d: %s", sc.name, exit, msg)}
@@ -914,11 +913,11 @@ func (s *Service) sandboxed(ctx context.Context, sc *scanner, spec docker.Spec, 
 	return nil
 }
 
-// run scans the directory src and stores its findings on asset (src itself, or a repo URL for a clone, D39). A PR/MR
+// run scans the directory src and stores its findings on asset (src itself, or a repo URL for a clone). A PR/MR
 // scan (suffix "#pr/<n>") stores them on asset+suffix with key+suffix, so fork code never lands in the repo's own
-// findings and feedback can still tell what the base has (D39-06). baseIgnore (PR/MR scans): the target branch's
-// .beriteignore (and the default branch's, D60-09), each with its own tree, used instead of src's own, so a PR cannot
-// hide its own findings (D60); nil = src's.
+// findings and feedback can still tell what the base has. baseIgnore (PR/MR scans): the target branch's
+// .beriteignore (and the default branch's), each with its own tree, used instead of src's own, so a PR cannot hide
+// its own findings; nil = src's.
 func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untracked bool, suffix string, baseIgnore []ignoreSrc) error {
 	// No vuln data, no scan: a dependency scan must never pass silently without it.
 	if err := CheckVulnDB(s.VulnDB, s.VulnDBMaxAge, time.Now()); err != nil {
@@ -967,7 +966,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 			}
 		}
 	}
-	// The daemon resolves bind sources by path after our checks (SEC-08). If dir is no longer the one we
+	// The daemon resolves bind sources by path after our checks. If dir is no longer the one we
 	// opened, the sandbox may hold another tree: store nothing. Residual race: documented.
 	checkDir := func() error {
 		if !sameDir(droot, dir) {
@@ -1002,9 +1001,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	tmpfs := docker.Tmp
 	sy := syft
 	steps(ctx).start(sy.title)
-	sy.cmd = append(slices.Clip(syft.cmd), "--source-name="+filepath.Base(asset)) // the asset, not the /src mount (BUG-10); "=" so a dir named "-x" stays a value
+	sy.cmd = append(slices.Clip(syft.cmd), "--source-name="+filepath.Base(asset)) // the asset, not the /src mount; "=" so a dir named "-x" stays a value
 	var depGaps []coverageGap
-	depOOM := false // Syft ran out of memory (SEC-FA-04)
+	depOOM := false // Syft ran out of memory
 	if err := writeFile(sbom, func(w io.Writer) error {
 		spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true}, tmpfs}}
 		return s.sandboxed(ctx, &sy, spec, func(r io.Reader) error {
@@ -1018,8 +1017,8 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 			return fix.flush()
 		})
 	}); errClass(ctx, err) == "scanner_oom" {
-		// SEC-FA-04, like D46-03: one crafted file (a jar bomb, a 100k-package lockfile) must not fail the whole scan,
-		// and a rerun would OOM the same way. No SBOM: skip the matchers and Grant, keep their findings open.
+		// One crafted file (a jar bomb, a 100k-package lockfile) must not fail the whole scan, and a rerun
+		// would OOM the same way. No SBOM: skip the matchers and Grant, keep their findings open.
 		depOOM = true
 		steps(ctx).end(sy.title)
 		steps(ctx).skip(govulncheck.title, grype.title, osv.title, grant.title)
@@ -1041,7 +1040,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		steps(ctx).end(sy.title)
 
 		// 3. Vulnerabilities: Grype and OSV-Scanner (on the packages it can match) both match that SBOM, offline, against the
-		// read-only DB. An OSV-Scanner failure leaves osvGaps (D33). D48: Go findings get govulncheck's reachability.
+		// read-only DB. An OSV-Scanner failure leaves osvGaps. Go findings get govulncheck's reachability.
 		reach, rg, err := s.reachability(ctx, dir, droot, user, checkDir)
 		if err != nil {
 			return err
@@ -1054,8 +1053,8 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		reachGaps, osvGaps, eolGaps = rg, og, eg
 	}
 
-	// 4. IaC misconfigurations: Trivy config on the dir, offline, with the checks bundle from dbupdate (D35).
-	// Fingerprint (scanning.md §5): asset + check id + file + resource address; no line, so edits above don't reopen it.
+	// 4. IaC misconfigurations: Trivy config on the dir, offline, with the checks bundle from dbupdate.
+	// Fingerprint: asset + check id + file + resource address; no line, so edits above don't reopen it.
 	tv := trivy
 	spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true},
 		{Type: "bind", Source: filepath.Join(s.VulnDB, "trivy"), Target: "/cache", ReadOnly: true}, tmpfs}}
@@ -1087,8 +1086,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		}
 	}
 
-	// 5. Licenses: Grant on the same SBOM (no second catalog), Berite's policy (D35). Fingerprint: asset + versionless
-	// purl + license.
+	// 5. Licenses: Grant on the same SBOM (no second catalog), Berite's policy. Fingerprint: asset + versionless purl + license.
 	var licGaps []coverageGap
 	if !depOOM {
 		f, err := os.Open(sbom)
@@ -1102,7 +1100,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		}
 		gr := grant
 		spec = docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: sbom, Target: "/in/sbom.cdx.json", ReadOnly: true}, tmpfs}}
-		// shortcut: all reports are held until the per-file policy (D36) can decide; one small struct per package.
+		// shortcut: all reports are held until the per-file policy can decide; one small struct per package.
 		var reps []licReport
 		steps(ctx).start(gr.title)
 		if err := s.sandboxed(ctx, &gr, spec, func(r io.Reader) error {
@@ -1128,7 +1126,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		}
 		depGaps = coverageGaps(droot, idx)
 	}
-	// 6. SAST (D41): Bandit on Python files, gosec on Go modules; what they could not check at all stays open.
+	// 6. SAST: Bandit on Python files, gosec on Go modules; what they could not check at all stays open.
 	sastRaw, codeGaps, blind, notReported, err := s.runSAST(ctx, asset, suffix, dir, user, droot, checkDir, queueUpsert)
 	if err != nil {
 		return err
@@ -1143,9 +1141,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	if err := flush(); err != nil {
 		return err
 	}
-	// .beriteignore (D60): a PR/MR scan's comes from its target branch (baseIgnore), never its own, and its share from
-	// that branch's tree (D60-12); else the tree's, as the scanners saw it (a tracked-only scan: the tracked copy,
-	// D60-06). copyTracked skips symlinks: one is still refused (D60-05).
+	// .beriteignore: a PR/MR scan's comes from its target branch (baseIgnore), never its own, and its share from that
+	// branch's tree; else the tree's, as the scanners saw it (a tracked-only scan: the tracked copy). copyTracked skips
+	// symlinks: one is still refused.
 	srcs := baseIgnore
 	if srcs == nil {
 		var own ignoreSrc
@@ -1176,13 +1174,13 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		return err
 	}
 	if asset != src {
-		tracked = nil // a clone (D39) has no untracked files: the scan saw the whole repo at that commit
+		tracked = nil // a clone has no untracked files: the scan saw the whole repo at that commit
 	}
 	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, ignoreGaps))
 }
 
-// upserter batches finding upserts of scan scanID on asset (keys get suffix, D39-06); flush sends them. Nothing is
-// sent before flush, which runs after saving (D73: a canceled scan wrote no finding). shortcut: every upsert of a scan
+// upserter batches finding upserts of scan scanID on asset (keys get suffix); flush sends them. Nothing is
+// sent before flush, which runs after saving (so a canceled scan wrote no finding). shortcut: every upsert of a scan
 // is held until then (a few hundred bytes each, next to the reports already held); send in parts if that grows.
 func (s *Service) upserter(ctx context.Context, scanID int64, suffix, asset string) (queue func(up) error, flush func() error) {
 	batch := &pgx.Batch{}
@@ -1203,7 +1201,7 @@ func (s *Service) upserter(ctx context.Context, scanID int64, suffix, asset stri
 }
 
 // matchDeps matches the SBOM (Grype + OSV-Scanner, match) and queues one dependency finding per merged match on asset;
-// reach (nil = none) gives a finding's Go reachability (D48). osvGaps and eolGaps are match's.
+// reach (nil = none) gives a finding's Go reachability. osvGaps and eolGaps are match's.
 func (s *Service) matchDeps(ctx context.Context, sbom, dbUser, asset string, queueUpsert func(up) error,
 	reach func(depFinding) *bool) (raw int, osvGaps, eolGaps []coverageGap, err error) {
 	reports, osvGaps, eolGaps, err := s.match(ctx, sbom, dbUser)
@@ -1238,8 +1236,8 @@ const bundledNote = "This package.json sits inside another package's folder, not
 
 // bundledMalware reports a malware match (MAL- id, or a GHSA titled "Malware in …") on an npm package whose every location
 // is a package.json that is not a node_modules/<folder>/ (or node_modules/@scope/<folder>/) of its own: a file inside
-// another package's tree (BUG-60: npm 6 bundles docs/package.json, named npm-cli-docs, and the registry package of
-// that name is malware). Such a finding gets confidence low and a note, never hidden (D33). An install under an npm
+// another package's tree (e.g. npm 6 bundles docs/package.json, named npm-cli-docs, and the registry package of
+// that name is malware). Such a finding gets confidence low and a note, never hidden. An install under an npm
 // alias (node_modules/<alias>/) still counts as installed.
 func bundledMalware(f depFinding) bool {
 	if !strings.HasPrefix(f.pkg, "pkg:npm/") || len(f.files) == 0 || !slices.ContainsFunc(f.ids, func(id string) bool { return strings.HasPrefix(id, "MAL-") }) &&
@@ -1273,12 +1271,12 @@ type up struct {
 	line                                                              int
 	fixedIn, refs                                                     []string
 	description, resource, resolution, license                        string
-	url, method, parameter, evidence                                  string // dast (D38)
+	url, method, parameter, evidence                                  string // dast
 	cwe                                                               []string
-	snippet, confidence                                               string  // sast (D41)
-	reachable                                                         *bool   // Go dependency (D48): govulncheck's verdict, nil = unknown
-	account, region, service, compliance                              string  // cloud (D47); compliance = JSON object
-	exploit                                                           exploit // dependency (D72): Grype's KEV/EPSS/risk; zero = null
+	snippet, confidence                                               string  // sast
+	reachable                                                         *bool   // Go dependency: govulncheck's verdict, nil = unknown
+	account, region, service, compliance                              string  // cloud; compliance = JSON object
+	exploit                                                           exploit // dependency: Grype's KEV/EPSS/risk; zero = null
 }
 
 // upArgs are upsertFinding's arguments for u, reported on asset by scan scanID.
@@ -1290,12 +1288,12 @@ func upArgs(u up, asset string, scanID int64) []any {
 }
 
 // finish closes a successful scan of path. Anything open that the scan could have seen but no longer reports is
-// fixed (scanning.md §5). tracked != nil (a tracked-only scan of a work tree) limits that to findings from the SBOM
-// (dependency, license: the whole asset) and findings in tracked files, so a finding in an untracked file is never
-// fixed by a scan blind to it (BUG-13). Ignored findings are never fixed or counted (D33). gaps are the declared
-// dependencies it could not check. Scope by scan type (D41): an import fixes only sast findings of its own tools (scan
-// .scanner), any other scan never fixes an imported (non-Bandit, non-gosec) sast finding, nor a Bandit/gosec one under
-// BERITE_SAST_MIN_SEVERITY (D42: not reported, so left as it is).
+// fixed. tracked != nil (a tracked-only scan of a work tree) limits that to findings from the SBOM (dependency,
+// license: the whole asset) and findings in tracked files, so a finding in an untracked file is never fixed by a scan
+// blind to it. Ignored findings are never fixed or counted. gaps are the declared dependencies it could not check.
+// Scope by scan type: an import fixes only sast findings of its own tools (scan.scanner), any other scan never fixes
+// an imported (non-Bandit, non-gosec) sast finding, nor a Bandit/gosec one under BERITE_SAST_MIN_SEVERITY (not
+// reported, so left as it is).
 func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int, tracked []string, gaps []coverageGap) error {
 	below := []string{}
 	for sev := range severityRank {
@@ -1305,7 +1303,7 @@ func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int
 	}
 	unchecked := 0
 	for _, g := range gaps {
-		if g.Check == "vulnerabilities" { // license (D36) and code (D41) gaps are not unchecked dependencies
+		if g.Check == "vulnerabilities" { // license and code gaps are not unchecked dependencies
 			unchecked += g.Count
 		}
 	}
@@ -1318,7 +1316,7 @@ func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int
 			AND ($3::text[] IS NULL OR f.kind IN ('dependency', 'license') OR f.file IN (SELECT unnest($3::text[])))
 			AND (SELECT CASE WHEN sc.type = 'import' THEN f.kind = 'sast' AND f.scanner = ANY(string_to_array(sc.scanner, ','))
 				ELSE f.kind <> 'sast' OR f.scanner = ANY($4) AND f.severity <> ALL($5) END
-				-- D47: a cloud scan fixes only findings of the accounts its results came from
+				-- a cloud scan fixes only findings of the accounts its results came from
 				AND (f.kind <> 'cloud' OR f.account = ANY(coalesce(sc.cloud_accounts, '{}'))) FROM scan sc WHERE sc.id = $2)`,
 			path, scanID, tracked, sastScanners, below)
 		if err != nil {
@@ -1341,7 +1339,7 @@ func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int
 }
 
 // iacBlind fails a scan in which Trivy ran no check at all while a file with open iac findings is still there: that
-// is a broken checks bundle, not a fix, so nothing may turn fixed (BUG-21). Not retried. Findings in deleted files
+// is a broken checks bundle, not a fix, so nothing may turn fixed. Not retried. Findings in deleted files
 // still get fixed.
 func (s *Service) iacBlind(ctx context.Context, path string, root *os.Root) error {
 	rows, _ := s.Pool.Query(ctx, `SELECT DISTINCT file FROM finding WHERE asset = $1 AND kind = 'iac' AND status = 'open'`, path)
@@ -1359,8 +1357,8 @@ func (s *Service) iacBlind(ctx context.Context, path string, root *os.Root) erro
 
 // match runs Grype on the SBOM file and OSV-Scanner on its osvSBOM copy, offline, against the read-only vuln DB, as
 // dbUser. If OSV-Scanner itself fails (exit code, memory cap), Grype's reports are kept and osvGaps lists what
-// OSV-Scanner could not check (D33); a retry would fail the same way, so the scan goes on. Any other error fails the
-// scan. eolGaps: one per end-of-life distro Grype names (D69 c0).
+// OSV-Scanner could not check; a retry would fail the same way, so the scan goes on. Any other error fails the
+// scan. eolGaps: one per end-of-life distro Grype names.
 // shortcut: every raw dependency match is held for the alias merge (a few hundred bytes each); fine for repo
 // SBOMs, switch to a per-package merge if container images with 100k+ matches arrive.
 func (s *Service) match(ctx context.Context, sbom, dbUser string) (reports []report, osvGaps, eolGaps []coverageGap, err error) {
@@ -1413,14 +1411,14 @@ func (s *Service) match(ctx context.Context, sbom, dbUser string) (reports []rep
 }
 
 // fingerprintCol is the fingerprint clients may see (SARIF partialFingerprints, /v1/findings): the stored key,
-// except an unkeyed secret key (no BERITE_FINGERPRINT_KEY), which is guessable offline (SEC-02): NULL then.
+// except an unkeyed secret key (no BERITE_FINGERPRINT_KEY), which is guessable offline: NULL then.
 const fingerprintCol = `CASE WHEN f.kind <> 'secret' OR f.key LIKE 'h1:%' THEN f.key END`
 
-// writeSARIF exports what this scan reported: one result per finding it touched (D32), listing every scanner
+// writeSARIF exports what this scan reported: one result per finding it touched, listing every scanner
 // that reported it in this scan in properties.sources (sarifTools order). An ignored finding stays in, with a
-// SARIF suppression (D34). shortcut: the file is the scan's snapshot, so triage done after the scan shows only in
-// the next scan's export; build it at request time if users export old scans after triaging them. eolGaps (D69 c0)
-// go to the run's properties.coverage_gaps; the scan's other gaps are not exported (yet), so a scan without one is unchanged.
+// SARIF suppression. shortcut: the file is the scan's snapshot, so triage done after the scan shows only in
+// the next scan's export; build it at request time if users export old scans after triaging them. eolGaps
+// go to the run's properties.coverage_gaps; the scan's other gaps are not exported (yet).
 func (s *Service) writeSARIF(ctx context.Context, scanID int64, dst string, eolGaps ...coverageGap) error {
 	names := make([]string, len(sarifTools))
 	versions := map[string]string{}
@@ -1433,7 +1431,7 @@ func (s *Service) writeSARIF(ctx context.Context, scanID int64, dst string, eolG
 		json_agg(json_build_object('scanner', fs.scanner, 'ruleId', fs.rule_id) ORDER BY array_position($2::text[], fs.scanner)),
 		coalesce(f.resource, f.parameter, ''), f.kind, coalesce(f.description, ''),
 		jsonb_strip_nulls(jsonb_build_object('kev', f.kev, 'kev_ransomware', f.kev_ransomware, 'kev_added', f.kev_added,
-			'epss', f.epss, 'epss_percentile', f.epss_percentile, 'risk', f.risk)) -- D72; {} for other findings
+			'epss', f.epss, 'epss_percentile', f.epss_percentile, 'risk', f.risk)) -- {} for other findings
 		FROM finding_source fs JOIN finding f ON f.id = fs.finding_id
 		WHERE fs.last_seen_scan_id = $1 GROUP BY f.id ORDER BY f.id`, scanID, names)
 	if err != nil {
@@ -1455,7 +1453,7 @@ func (s *Service) writeSARIF(ctx context.Context, scanID int64, dst string, eolG
 			if o.Package != "" {
 				o.Message += " (" + o.Package + ")"
 			}
-			if kind == "cloud" { // BUG-D47-02: the title reads like a pass; Prowler's failure text + the resource say what failed
+			if kind == "cloud" { // the title reads like a pass; Prowler's failure text + the resource say what failed
 				o.Message, o.Resource = cmp.Or(desc, o.Message), resource
 			} else if resource != "" { // iac: which resource the check failed on; dast: the parameter
 				o.Message += " (" + resource + ")"

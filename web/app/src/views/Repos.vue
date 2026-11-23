@@ -3,7 +3,7 @@ import { ref, computed, onMounted, nextTick } from 'vue'
 import { api, all, addRepo, removeRepo, startScan, isLive, stateWord, usePoll } from '../api.js'
 import { when, plural, providerName, tokenText, webhookText, refText, twin } from '../format.js'
 
-// GET /v1/repos (D39): {repos, providers}; scans give each repo its latest scan
+// GET /v1/repos: {repos, providers}; scans give each repo its latest scan
 const data = ref(null) // null = loading
 const scans = ref([])
 const error = ref('')
@@ -25,14 +25,14 @@ const kick = usePoll(async () => { scans.value = await all('/v1/scans', 'scans')
 onMounted(load)
 
 const repos = computed(() => data.value?.repos ?? [])
-// BUG-37: a repo whose owner/repo is also on the other provider gets it in the names read without the URL (buttons, forms, live lines)
+// a repo whose owner/repo is also on the other provider gets it in the names read without the URL (buttons, forms, live lines)
 const urls = computed(() => repos.value.map((x) => x.url))
 const name = (r) => r.full_name + twin(r.url, urls.value)
 const providers = computed(() => data.value?.providers ?? [])
 const provider = (name) => providers.value.find((p) => p.name === name)
 const gitlabHost = computed(() => provider('gitlab')?.host ?? 'your GitLab host')
 const lastScan = (r) => scans.value.find((s) => s.repo_id === r.id) // newest first
-// D48: the soonest scheduled rescan of any of its refs (null on every scan while BERITE_RESCAN_INTERVAL is off)
+// the soonest scheduled rescan of any of its refs (null on every scan while BERITE_RESCAN_INTERVAL is off)
 const nextRescan = (r) => scans.value.filter((s) => s.repo_id === r.id && s.next_rescan_at).map((s) => s.next_rescan_at).sort()[0]
 // said where a scan is started, so a missing token is known before the clone fails
 const tokenNote = (r) => (provider(r.provider)?.token_set === false ? `${tokenText(provider(r.provider))} A public repository still clones; a private one fails.` : '')

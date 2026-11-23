@@ -1,13 +1,13 @@
 #!/bin/sh
 # Renders Tinyproxy's config into /tmp (the rootfs is read-only) from BERITE_PROXY_ROLE and runs it in the foreground.
-# One instance per role (D39-07), so each side gets only the hosts it needs, all as CONNECT:
+# One instance per role, so each side gets only the hosts it needs, all as CONNECT:
 #   clone    = git's repo hosts:  github.com:443     + <GitLab host>:<port> (BERITE_GITLAB_URL)
 #   feedback = the provider APIs: api.github.com:443 + <GitLab host>:<port> (GitLab serves git and API on one host)
-#   cloud    = Prowler's cloud APIs (D47), on 443, for each provider in BERITE_CLOUD_PROVIDERS (compose derives it from
+#   cloud    = Prowler's cloud APIs, on 443, for each provider in BERITE_CLOUD_PROVIDERS (compose derives it from
 #              which provider's credentials are set; the proxy never sees the credentials). None = deny everything.
 #              aws   <svc>[.<region>].amazonaws.com for the API hosts Prowler 5.50.0's AWS services use (aws_svc below,
 #                    from botocore's endpoints for every service Prowler creates a client for), <bucket>.s3[.<region>],
-#                    <account>.s3-control|ddb.<region> (D47-05: no EC2 public DNS, ELB, API Gateway, S3 website)
+#                    <account>.s3-control|ddb.<region> (no tenant-owned EC2 public DNS, ELB, API Gateway, S3 website)
 #              azure login.microsoftonline.com, management.azure.com, graph.microsoft.com, api.loganalytics.io (logs
 #                    checks), <vault>.vault.azure.net (Key Vault: a refused vault drops the whole vault from Prowler)
 #              gcp   <1 label>.googleapis.com: oauth2, www (API discovery), <service>
@@ -26,7 +26,7 @@ esac
 if [ "$role" = cloud ]; then
   l='[a-z0-9-]+' # one DNS label
   r='[a-z]{2}(-[a-z]+)+-[0-9]+' # an AWS region
-  # Regenerate on a Prowler bump: docs/devops/cloud.md "AWS allow-list". One filter line each (Tinyproxy's line cap).
+  # Regenerate on a Prowler bump with awshosts.py (next to this file). One filter line each (Tinyproxy's line cap).
   aws_svc='access-analyzer account acm acm-pca amplify api.ecr api.sagemaker apigateway application-autoscaling
     appstream2 appsync athena autoscaling backup batch bedrock bedrock-agent bedrock-agentcore-control cloudformation
     cloudfront cloudtrail

@@ -15,7 +15,7 @@ app.get('/filter', (req, res) => {
   res.json(items.filter((i) => re.test(i) || starts.test(i) || safe.test(i) || safe2.test(i) || fixed.test(i)))
 })
 
-// --- D46-04 / BUG-50 shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
+// --- framework shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
 http.createServer((req, res) => {
   const q = url.parse(req.url, true).query
   // ruleid: berite.js.regex-injection

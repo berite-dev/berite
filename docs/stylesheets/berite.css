@@ -87,7 +87,7 @@
   border-bottom: 1px solid var(--md-default-fg-color--lighter);
 }
 
-/* D62: the logo is one image per scheme (overrides/partials/logo.html); the theme's logo rule outranks its #only-* rule. */
+/* The logo is one image per scheme (overrides/partials/logo.html); the theme's logo rule outranks its #only-* rule. */
 [data-md-color-scheme="default"] .md-logo img[src$="#only-dark"],
 [data-md-color-scheme="slate"] .md-logo img[src$="#only-light"] {
   display: none;
@@ -97,7 +97,7 @@
 .md-typeset table:not([class]) td:first-child code {
   white-space: nowrap;
 }
-/* D65: on wide screens a two-column table's first column may wrap at spaces, so a long error answer (api/scans.md
+/* On wide screens a two-column table's first column may wrap at spaces, so a long error answer (api/scans.md
    "Errors you'll meet") leaves room for "Why". Phones keep one line and scroll the table. */
 @media screen and (min-width: 60em) {
   .md-typeset table:not([class]) td:first-child:nth-last-child(2) code {

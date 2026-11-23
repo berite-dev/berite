@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
-# Berite's egress allow-lists (Tinyproxy as a CONNECT proxy, one container per role, BERITE_PROXY_ROLE): Git providers
-# (D39-07): `clone` lets through exactly github.com + BERITE_GITLAB_URL's host, `feedback` exactly api.github.com + that
-# host, on 443 (+ that URL's port); D47 `cloud` (as `cloud-proxy`): the configured cloud providers' API hosts on 443
+# Berite's egress allow-lists (Tinyproxy as a CONNECT proxy, one container per role, BERITE_PROXY_ROLE): Git providers:
+# `clone` lets through exactly github.com + BERITE_GITLAB_URL's host, `feedback` exactly api.github.com + that
+# host, on 443 (+ that URL's port); `cloud` (as `cloud-proxy`): the configured cloud providers' API hosts on 443
 # (list in entrypoint.sh). Everything else gets 403. Clone sandboxes (BERITE_GIT_PROXY -> git-proxy), the worker's PR/MR
 # feedback (HTTPS_PROXY -> git-api-proxy) and Prowler (BERITE_CLOUD_PROXY -> cloud-proxy) leave the host only through them.
 # Build: docker compose --profile git build git-proxy (or: docker build -t berite-git-proxy:1.11.3-b3 deploy/git-proxy)

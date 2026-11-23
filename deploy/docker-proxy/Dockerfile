@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Berite's Docker socket filter for the api (D48): HAProxy on a unix socket in the `docker-proxy` volume, passing only
+# Berite's Docker socket filter for the api: HAProxy on a unix socket in the `docker-proxy` volume, passing only
 # GET /images/{ref}/json to the host daemon (haproxy.cfg). The api mounts that volume, never the Docker socket itself.
 # Build: docker compose build docker-proxy (or: docker build -t berite-docker-proxy:3.4.7 deploy/docker-proxy)
 # Gate:  grype docker:berite-docker-proxy:3.4.7 --fail-on high

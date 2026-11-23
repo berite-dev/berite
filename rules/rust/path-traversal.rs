@@ -61,14 +61,14 @@ async fn rocket_get(name: &str) -> Option<NamedFile> {
     NamedFile::open(Path::new("files/").join(candidate)).await.ok()
 }
 
-// QA-D67-01: a method call inside format! (raw tokens to the parser)
+// a method call inside format! (raw tokens to the parser)
 #[get("/static/{name}")]
 async fn actix_static(name: web::Path<String>) -> actix_files::NamedFile {
     // ruleid: berite.rust.path-traversal
     actix_files::NamedFile::open(format!("./static/{}", name.as_str())).unwrap()
 }
 
-// D67-09: a fixed file from a constant format!, the request value only in a later closure
+// a fixed file from a constant format!, the request value only in a later closure
 #[get("/j/{name}")]
 async fn actix_index(name: web::Path<String>) -> HttpResponse {
     // ok: berite.rust.path-traversal
@@ -76,7 +76,7 @@ async fn actix_index(name: web::Path<String>) -> HttpResponse {
     HttpResponse::Ok().body(data)
 }
 
-// QA-D68-02: an HTTP client resolving a response's Location against a Url is not a file path
+// an HTTP client resolving a response's Location against a Url is not a file path
 fn next_hop(base: &Url, headers: &HeaderMap) -> Option<Url> {
     let loc = headers.get(LOCATION)?.to_str().ok()?.trim();
     // ok: berite.rust.path-traversal

@@ -24,7 +24,7 @@ app.post('/login', async (req, res) => {
   res.json(user)
 })
 
-// --- D46-04 / BUG-50 shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
+// --- framework shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
 http.createServer(async (req, res) => {
   const q = url.parse(req.url, true).query
   // ruleid: berite.js.nosql-injection

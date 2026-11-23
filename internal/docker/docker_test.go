@@ -48,7 +48,7 @@ func TestDemux(t *testing.T) {
 	}
 }
 
-// D47-12: a missing image is never pulled (no /images/create, so no registry call); the error names the image.
+// A missing image is never pulled (no /images/create, so no registry call); the error names the image.
 // The fake engine answers like dockerd: create and inspect 404 for a missing image.
 func TestRunMissingImageNoPull(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "d.sock")
@@ -83,7 +83,7 @@ func TestRunMissingImageNoPull(t *testing.T) {
 	}
 }
 
-// D38-03: a sandbox killed at its 1 GiB limit is ErrOOMKilled (the scan is not retried); a plain exit 137 is not.
+// A sandbox killed at its 1 GiB limit is ErrOOMKilled (the scan is not retried); a plain exit 137 is not.
 // Needs the Docker socket and the berite-zap image (for python3), like the DAST e2e test.
 func TestRunOOM(t *testing.T) {
 	c, drain := New("/var/run/docker.sock"), func(r io.Reader) error { _, err := io.Copy(io.Discard, r); return err }
@@ -102,7 +102,7 @@ func TestRunOOM(t *testing.T) {
 	}
 }
 
-// TestRemoveLeftovers (D66-02): the sweep lists only this Client's sandboxes (all states) and force-removes each.
+// TestRemoveLeftovers: the sweep lists only this Client's sandboxes (all states) and force-removes each.
 func TestRemoveLeftovers(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "d.sock")
 	ln, err := net.Listen("unix", sock)

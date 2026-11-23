@@ -110,7 +110,7 @@ func TestImport(t *testing.T) {
 			t.Errorf("%s: the message quotes the input: %.300s", c.name, err)
 		}
 	}
-	// A body that can't be read: the cause stays reachable (413/408 in the api), the message never shows it (D41-05).
+	// A body that can't be read: the cause stays reachable (413/408 in the api), the message never shows it.
 	cause := errors.New("read tcp 10.0.0.2:8080->10.0.0.1:1234: i/o timeout")
 	err := Import(io.MultiReader(strings.NewReader(`{"version":"2.1.0","runs":[`), readerFunc(func([]byte) (int, error) { return 0, cause })),
 		func(string) error { return nil }, func(string, *Rule, *Finding) error { return nil })
@@ -160,8 +160,7 @@ func stream(prefix string, n int, item func(int) string, suffix string) io.Reade
 	})
 }
 
-// TestImportHeap: security's 20 MiB OOM files (D41-02) are refused early, allocating little. Before the fix
-// rules-empty allocated ~720 MB and bignum buffered the whole 20 MiB number (and quoted it back).
+// TestImportHeap: hostile 20 MiB files that would OOM an uncapped decoder are refused early, allocating little.
 func TestImportHeap(t *testing.T) {
 	const size = 20 << 20
 	tool := `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"x","rules":[`
@@ -182,7 +181,7 @@ func TestImportHeap(t *testing.T) {
 		{"bignum-version", stream(`{"version":`, size/4096, func(int) string { return ones }, `}`), "literal over 64 bytes"},
 		{"locations-empty", stream(`{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"x"}},"results":[{"ruleId":"r","locations":[{}`, size/3,
 			func(int) string { return `,{}` }, `]}]}]}`), "over 50000 items"},
-		// D41-10: version and driver.name were decoded whole, outside the caps (a 16 → 32 MiB buffer before the type error)
+		// version and driver.name stay under the caps too (uncapped: a 16 → 32 MiB buffer before the type error)
 		{"name-flood", stream(`{"version":"2.1.0","runs":[{"tool":{"driver":{"name":[[]`, size/3, func(int) string { return `,[]` }, `]}}}]}`), "over 50000 items"},
 		{"version-flood", stream(`{"version":[[]`, size/3, func(int) string { return `,[]` }, `]}`), "over 50000 items"},
 		{"rules-tags", stream(tool+`{}`, size/(MaxItems*3/2), func(int) string { return `,{"properties":{"tags":[""` + strings.Repeat(`,""`, MaxItems/2) + `]}}` },

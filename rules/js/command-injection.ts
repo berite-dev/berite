@@ -23,7 +23,7 @@ app.get('/ping', (req, res) => {
   ;/^[a-z]+$/.exec(req.query.host)
 })
 
-// --- D46-04 / BUG-50 shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
+// --- framework shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
 @Controller('tools')
 export class ToolsController {
   @Get('ping')
@@ -50,7 +50,7 @@ export async function convert(formData: FormData) {
   exec('convert ' + formData.get('name'))
 }
 
-// D46-07 sinks
+// promisified exec and shelljs
 const execAsync = promisify(exec)
 const shell = require('shelljs')
 app.get('/ping2', async (req, res) => {

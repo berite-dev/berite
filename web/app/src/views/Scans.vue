@@ -8,7 +8,7 @@ import ScanProgress from '../components/ScanProgress.vue'
 const router = useRouter()
 const scans = ref(null) // null = loading
 const error = ref('')
-const mode = ref('path') // 'path' = a directory, 'target' = a web app URL (DAST, D38), 'image' = a local image ref (D48), 'cloud' = a cloud account (D47), 'repo_id' = a registered repo (D39); also the API's field name
+const mode = ref('path') // 'path' = a directory, 'target' = a web app URL (DAST), 'image' = a local image ref, 'cloud' = a cloud account, 'repo_id' = a registered repo; also the API's field name
 const path = ref('') // the directory, the URL, or the repo's branch/commit
 const cloud = ref('aws')
 const repoId = ref('')
@@ -20,7 +20,7 @@ const live = ref('')
 watch([mode, cloud], () => { startError.value = ''; path.value = '' })
 const MODES = [['path', 'Directory'], ['target', 'Web app URL'], ['image', 'Container image'], ['repo_id', 'Repository'], ['cloud', 'Cloud account'], ['import', 'Import SARIF']]
 const FIELD = { path: 'Directory', target: 'URL', image: 'Image' }
-// Import SARIF (D41): a file from any tool, into a directory ('' = type one) or a registered repo (its default branch)
+// Import SARIF: a file from any tool, into a directory ('' = type one) or a registered repo (its default branch)
 const MAX_SARIF = 20 * 1048576 // the API's cap (413 above it)
 const file = ref(null)
 const into = ref('')
@@ -32,7 +32,7 @@ const repoNote = computed(() => {
   return p?.token_set === false ? `${tokenText(p)} A public repository still clones; a private one fails.` : ''
 })
 
-// BUG-37: twin repos (one path on GitHub and GitLab) are told apart against the listed scans
+// twin repos (one path on GitHub and GitLab) are told apart against the listed scans
 const label = (s) => scanLabel(s, scans.value ?? [])
 
 function line(s) {
@@ -40,11 +40,11 @@ function line(s) {
   if (s.status === 'done') return `${of} finished in ${duration(s.started_at, s.finished_at)}: ${plural(s.findings ?? 0, 'open finding')}, ${(s.new_findings ?? 0).toLocaleString('en')} new${s.reopened_findings ? `, ${s.reopened_findings.toLocaleString('en')} reopened` : ''}.${unchecked(s) ? ` ${unchecked(s)}.` : ''}`
   if (s.status === 'failed') return `${of} failed. ${errorText(s.error)}`
   if (s.status === 'canceled') return `${of} was canceled${s.progress ? ` at ${s.progress.done} of ${s.progress.total} checks` : ''}.`
-  // D71: this is the polite live line, so it names `done` only; it changes when a check ends, never every poll
+  // this is the polite live line, so it names `done` only; it changes when a check ends, never every poll
   if (s.status === 'running' && s.progress && isLive(s)) return `${of} is running: ${s.progress.done} of ${s.progress.total} checks done.`
   return `${of} is ${stateWord(s)}.`
 }
-// D73: the 202's scan replaces its row; it becomes this screen's scan, so the live line follows it to `canceled`
+// the 202's scan replaces its row; it becomes this screen's scan, so the live line follows it to `canceled`
 function patch(n) {
   scans.value = scans.value.map((s) => (s.id === n.id ? n : s))
   mine.value = n.id
@@ -91,7 +91,7 @@ async function submit() {
     kick()
   } catch (e) {
     // the API's own 400 text at the field ("DAST disabled", "target origin … is not in BERITE_DAST_TARGETS",
-    // D47 "cloud scanning not configured: set BERITE_AWS_… for the worker"; the worker reports its credentials at start)
+    // "cloud scanning not configured: set BERITE_AWS_… for the worker"; the worker reports its credentials at start)
     if (e.status !== 401) startError.value = `Couldn't start the scan: ${e.message}.${e.message === 'DAST disabled' ? ' Set BERITE_DAST_TARGETS on the server to turn it on.' : e.message.startsWith('cloud scanning not configured') ? ' Then restart the worker.' : ''}`
   } finally {
     starting.value = false

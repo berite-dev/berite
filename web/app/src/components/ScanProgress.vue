@@ -1,6 +1,6 @@
 <script setup>
-// D71 progress bar + D73 cancel, for one queued/running scan: full on the scan page, compact in a scans list row.
-// An ended scan or a running one without `progress` (from before D71) shows no bar: the view's own text stays.
+// Progress bar and cancel for one queued/running scan: full on the scan page, compact in a scans list row.
+// An ended scan or a running one without `progress` (from an older version) shows no bar: the view's own text stays.
 import { ref, computed, watch, onUnmounted, nextTick } from 'vue'
 import { cancelScan, isLive } from '../api.js'
 import { duration, whenShort } from '../format.js'
@@ -39,7 +39,7 @@ const elapsed = computed(() => (!props.compact && !queued.value && live.value ? 
 
 watch(() => props.scan.id, () => { ask.value = false; canceling.value = false; error.value = '' })
 
-// D73: one-step confirm; the safe answer has focus, Esc says No
+// one-step confirm; the safe answer has focus, Esc says No
 const ask = ref(false)
 const busy = ref(false)
 const canceling = ref(false) // 202 for a running scan: the worker stops it within 15 s; the views keep polling

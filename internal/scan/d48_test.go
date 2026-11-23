@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// TestNormImage (D48): image refs that reach the Docker API URL are the distribution grammar or an image ID; an
+// TestNormImage: image refs that reach the Docker API URL are the distribution grammar or an image ID; an
 // untagged name gets :latest; anything with a path trick, a query or upper case in the name is refused.
 func TestNormImage(t *testing.T) {
 	id := "sha256:" + fmt.Sprintf("%064x", 1)
@@ -30,7 +30,7 @@ func TestNormImage(t *testing.T) {
 	}
 }
 
-// TestParseGovulncheck (D48): a real govulncheck v1.9.0 -format json stream (the vendored x/text v0.3.5 spike): the
+// TestParseGovulncheck: a real govulncheck v1.9.0 -format json stream (a tree vendoring x/text v0.3.5): the
 // vuln whose function is called is true under its GO id and both aliases; one only imported (package level) is false;
 // one govulncheck lists in the DB but not as a finding has no verdict.
 func TestParseGovulncheck(t *testing.T) {
@@ -62,7 +62,7 @@ func TestParseGovulncheck(t *testing.T) {
 	}
 }
 
-// TestUnzipGoVulnDB (D48): only index/ and ID/GO-… JSON entries are unpacked; a path trick or any other file fails.
+// TestUnzipGoVulnDB: only index/ and ID/GO-… JSON entries are unpacked; a path trick or any other file fails.
 func TestUnzipGoVulnDB(t *testing.T) {
 	mk := func(names ...string) string {
 		p := filepath.Join(t.TempDir(), "db.zip")

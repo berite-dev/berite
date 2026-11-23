@@ -1,4 +1,4 @@
-# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Berite rule pack, Rust. Written from scratch for Berite.
 # Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
 rules:
   - id: berite.rust.reflected-xss
@@ -16,7 +16,7 @@ rules:
         value (html_escape::encode_text) before it goes into the HTML. Return plain text or JSON when no HTML is
         needed.
     mode: taint
-    # >>> shared Rust request sources (D67, rules/rust/README.md); edit in gen.py, not here
+    # >>> shared Rust request sources (rules/rust/README.md); edit in gen.py, not here
     pattern-sources:
       - patterns:
           - pattern-either:
@@ -180,7 +180,7 @@ rules:
               metavariable: $CT
               regex: (?i).*(html)
           - focus-metavariable: $X
-          # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+          # >>> Rust test code: #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
           - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
           - pattern-not-inside: |
               #[test]
@@ -197,7 +197,7 @@ rules:
               - pattern: content::RawHtml($X)
               - pattern: rocket::response::content::RawHtml($X)
           - focus-metavariable: $X
-          # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+          # >>> Rust test code: #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
           - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
           - pattern-not-inside: |
               #[test]

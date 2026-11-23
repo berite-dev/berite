@@ -1,4 +1,4 @@
-# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Berite rule pack, Ruby. Written from scratch for Berite.
 # Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
 rules:
   - id: berite.ruby.unsafe-reflection
@@ -16,7 +16,7 @@ rules:
         klass = ALLOWED.fetch(params[:type]). For methods, check the name against a list before public_send.
     mode: taint
     pattern-sources:
-      # --- shared Ruby request sources (D49): the same block in every Ruby taint rule ---
+      # --- shared Ruby request sources: the same block in every Ruby taint rule ---
       # Rails / Sinatra params (not a method's own parameter that happens to be called params)
       - patterns:
           - pattern-either:
@@ -30,7 +30,7 @@ rules:
               def self.$M(..., params, ...)
                 ...
               end
-          # QA-D68-02: a local variable assigned in the method (params = JSON.parse(...)) is not the request's params
+          # a local variable assigned in the method (params = JSON.parse(...)) is not the request's params
           - pattern-not-inside: |
               params = $X
               ...
@@ -56,7 +56,6 @@ rules:
               - pattern: $R.path_info
               - pattern: $R.query_string
               - pattern: $R.user_agent
-              # only env keys the client sets (headers, query, path); app keys like "app.user" are set by the app
           - metavariable-regex:
               metavariable: $R
               regex: ^(req|request|rack_request)$

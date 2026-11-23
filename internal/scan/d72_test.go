@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestGrypeExploit (D72): Grype's knownExploited/epss/risk become a report's exploit data; a merged finding takes the
+// TestGrypeExploit: Grype's knownExploited/epss/risk become a report's exploit data; a merged finding takes the
 // max over its sources, and one only OSV-Scanner reported stays null. Fixture: real Grype 0.122.0 output for
 // pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1 (matches 1 and 3, trimmed).
 func TestGrypeExploit(t *testing.T) {

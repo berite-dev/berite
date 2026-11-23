@@ -1,4 +1,4 @@
-# Berite rule pack, Rust (D67)
+# Berite rule pack, Rust
 
 Clean-room Opengrep rules for std Rust and the common web stacks: Axum, Actix Web and Rocket; Diesel, SQLx, rusqlite and
 tokio-postgres; reqwest, ureq and surf. Each `<name>.yaml` has its test file `<name>.rs` with `ruleid:` / `ok:` lines.
@@ -10,9 +10,9 @@ Taint rules share one source block, written by `gen.py` between its marker comme
 `TypedHeader`, `Request`, plain or as `web::…`, destructured or not; a numeric, bool or UUID type argument is not a
 source), Actix `HttpRequest`, `HeaderMap`, `Uri`, `Bytes`, and the `String`/`&str`/`Option<String>`/`Form`/`Json`
 parameters of a Rocket route (`#[get]`, `#[rocket::get]`, `#[post]`, …), and an `async fn`'s `String`/`Bytes` parameter
-named `body`, `payload` or `raw_body` (Axum's raw-body extractors; the name decides). Rocket's `PathBuf` segment guard is not a source: it refuses `..`. A `Bytes` or raw-body parameter of a method (a `self` receiver, e.g. an HTTP client's `send(&self, body: Bytes)`) is not a source: handlers are free functions (D68 lows).
+named `body`, `payload` or `raw_body` (Axum's raw-body extractors; the name decides). Rocket's `PathBuf` segment guard is not a source: it refuses `..`. A `Bytes` or raw-body parameter of a method (a `self` receiver, e.g. an HTTP client's `send(&self, body: Bytes)`) is not a source: handlers are free functions.
 A type may be written with its path (`web::Bytes`, `&actix_web::HttpRequest`, `uuid::Uuid`): Opengrep 2 binds a type
-as written, 1.x bound its last segment, so every type regex allows a `a::b::` prefix (D68).
+as written, 1.x bound its last segment, so every type regex allows a `a::b::` prefix.
 `gen.py` also writes the test-code exclusion of the pattern rules and of every taint rule's sinks (`#[cfg(test)]` modules,
 `#[test]`/`#[tokio::test]` functions). `path-traversal`: `.join` on a `Url` parameter or a `Url::parse` local is a URL, not a path.
 
@@ -34,21 +34,21 @@ as written, 1.x bound its last segment, so every type regex allows a `a::b::` pr
 | jwt-expiry-disabled | pattern | MEDIUM / HIGH | `validate_exp = false`, `required_spec_claims.remove("exp")` |
 | cors-permissive | pattern | MEDIUM / MEDIUM | `CorsLayer::permissive/very_permissive`, Actix `Cors::permissive`, mirrored or any origin with credentials |
 | cookie-insecure | pattern | MEDIUM / HIGH | `secure(false)`, `http_only(false)` and their setters |
-| hardcoded-secret | pattern | MEDIUM / MEDIUM | literal keys for `EncodingKey`/`DecodingKey::from_secret`/HMAC, secret-named consts (CWE-798: D43 redaction) |
+| hardcoded-secret | pattern | MEDIUM / MEDIUM | literal keys for `EncodingKey`/`DecodingKey::from_secret`/HMAC, secret-named consts (CWE-798: the snippet's string literals are redacted) |
 | weak-hash-secret | pattern | MEDIUM / MEDIUM | MD5/SHA-1 over a password, token, key or salt |
 | weak-cipher | pattern | MEDIUM / HIGH | DES, 3DES, RC4, RC2, Blowfish, ECB (RustCrypto, OpenSSL) |
 | unsafe-transmute | pattern | LOW / LOW | `mem::transmute`, `transmute_copy`: a review spot |
 | unsafe-raw-parts | pattern | LOW / LOW | `from_raw_parts` with a length not taken from a live buffer, `set_len` that grows |
 
-Measured on Opengrep 1.33.1 and again on the pinned 2.0.0 (notes: backend decisions D67, D68): expression patterns don't match inside macro
+Measured on Opengrep 1.33.1 and on the pinned 2.0.0: expression patterns don't match inside macro
 arguments (`danger(x)` in `println!`, `json!`, `vec!` or `format!` is not seen), but taint flows through `format!` into
 its result and a pattern may name `format!`'s own arguments; `sqlx::query!` is a different node from `sqlx::query` and is
 never flagged. Struct literals can't be patterns (two rules use a regex for them). Taint stays inside one file.
 
 A `format!` argument with a method call or an index (`owner.into_inner()`, `p["o"]`) leaves all its arguments as raw
-tokens: no pattern sees them, so taint stops there (QA-D67-01). The shared sources add a `pattern-regex` for it: the
+tokens: no pattern sees them, so taint stops there. The shared sources add a `pattern-regex` for it: the
 `format!` call (up to its own `)`, two paren levels deep) is a source when its first or last such argument starts with a
 source parameter's name (`metavariable-comparison: str($A) == str($P)`; a capture of `metavariable-regex` can't be
 compared, one of `pattern-regex` can). Stopping at the macro's `)` keeps a later argument of the enclosing call out
-(D67-09) and the regex linear (D67-08); `rules/rust/timing.sh` checks the latter (a 200 KB file of `format!` calls in
+and the regex linear; `rules/rust/timing.sh` checks the latter (a 200 KB file of `format!` calls in
 under 30 s, planted finding reported). sql-string-built has a similar regex for its BUILT and SQL labels.

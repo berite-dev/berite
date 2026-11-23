@@ -16,11 +16,11 @@ import (
 	"time"
 )
 
-// flociImage is the Floci AWS emulator (MIT, floci-io/floci) the D47 E2E scans; pulled once by hand
+// flociImage is the Floci AWS emulator (MIT, floci-io/floci) the cloud E2E scans; pulled once by hand
 // (`docker pull floci/floci@sha256:e0b2…`), never by the test. The test never talks to real AWS.
 const flociImage = "floci/floci@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9"
 
-// TestCloudScanE2E (D47): Prowler 5.47.0 against a fresh Floci on an internal network. Off → 400; a scan reports the
+// TestCloudScanE2E: Prowler 5.47.0 against a fresh Floci on an internal network. Off → 400; a scan reports the
 // seeded misconfigurations as cloud findings (account, region, service, ARN), the emulator's unsupported calls as
 // check:"cloud" gaps; fixing a bucket in Floci fixes its finding on the next scan and nothing else; a scan Prowler
 // can't finish fails. The credentials never reach the API, the DB, the SARIF file or the log. Needs DATABASE_URL,
@@ -169,7 +169,7 @@ func TestCloudScanE2E(t *testing.T) {
 		t.Errorf("after the fix: %+v", f)
 	}
 
-	// Prowler can't reach the API (nothing listens on floci:1): the scan fails cloud_unreachable (BUG-D47-05), not
+	// Prowler can't reach the API (nothing listens on floci:1): the scan fails cloud_unreachable, not
 	// retried, nothing fixed
 	clouds["aws"].Env[len(clouds["aws"].Env)-1] = "AWS_ENDPOINT_URL=http://floci:1"
 	sc3, err := scan()

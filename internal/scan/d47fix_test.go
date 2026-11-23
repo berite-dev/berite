@@ -23,15 +23,15 @@ func logRec(level, module, msg string) string {
 		level, module, msg)
 }
 
-// GCP HttpError and Azure HttpResponseError as Prowler logs them (docs/security/d47/logdemo.py, the SDK classes'
-// str()): quotes in GCP's, newlines in Azure's. The prefix is the project / subscription, not a region.
+// GCP HttpError and Azure HttpResponseError as Prowler logs them (the SDK classes' str()): quotes in GCP's,
+// newlines in Azure's. The prefix is the project / subscription, not a region.
 var (
 	gcpDenied   = logRec("ERROR", "compute_service", `d47-project -- HttpError[118]: <HttpError 403 when requesting https://compute.googleapis.com/compute/v1/projects/d47-project/zones?alt=json returned "Compute Engine API has not been used in project 123 before or it is disabled.". Details: "[{'message': 'Compute Engine API has not been used', 'domain': 'usageLimits', 'reason': 'accessNotConfigured'}]">`)
 	azureDenied = logRec("ERROR", "storage_service", "Subscription name: d47-sub -- HttpResponseError[45]: (AuthorizationFailed) The client 'abc' with object id 'abc' does not have authorization to perform action 'Microsoft.Storage/storageAccounts/read' over scope '/subscriptions/x' or the scope is invalid.\n"+
 		"Code: AuthorizationFailed\nMessage: The client 'abc' with object id 'abc' does not have authorization to perform action 'Microsoft.Storage/storageAccounts/read' over scope '/subscriptions/x' or the scope is invalid.")
 )
 
-// TestParseProwlerLogRecords (D47-01): the log is read as records, not lines. The by-hand Prowler run against an
+// TestParseProwlerLogRecords: the log is read as records, not lines. A real Prowler run against an
 // endpoint answering HTML + NUL bytes (testdata/prowler/aws-malformed.log: 24 records on 46 lines, botocore's
 // ResponseParserError) and GCP / Azure permission errors all become gaps of their service; anything that is not a
 // whole record makes the log blind.
@@ -98,7 +98,7 @@ func (e *endless) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// TestParseProwlerCaps (D47-04): one endless string, or one endless result of small values, fails the parse as
+// TestParseProwlerCaps: one endless string, or one endless result of small values, fails the parse as
 // scanner_failed after at most about the cap plus one read buffer: the decoder never holds the value.
 func TestParseProwlerCaps(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -117,7 +117,7 @@ func TestParseProwlerCaps(t *testing.T) {
 	}
 }
 
-// TestOutboundProxies (D47-03): GET /v1/outbound against what git-proxy really lets through. The real
+// TestOutboundProxies: GET /v1/outbound against what git-proxy really lets through. The real
 // deploy/git-proxy/entrypoint.sh runs here (its /tmp moved to a test dir, tinyproxy a no-op) per role and config;
 // every allow-list line must be covered by a listed host and every listed host must cover a line, so the list and
 // the proxies can't drift apart.

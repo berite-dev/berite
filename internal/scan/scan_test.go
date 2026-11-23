@@ -129,7 +129,7 @@ func TestResolve(t *testing.T) {
 	if _, err := Resolve("", "repo"); err == nil {
 		t.Error("empty root must disable scanning")
 	}
-	// SEC-07: outside the root, an existing and a missing path get the same answer (no existence oracle).
+	// Outside the root, an existing and a missing path get the same answer (no existence oracle).
 	for _, in := range []string{"/etc", "/etc/nonexistent-xyz", "../nope", outside, filepath.Join(outside, "nope")} {
 		if _, err := Resolve(root, in); err != errOutside {
 			t.Errorf("Resolve(%q) err = %v, want %v", in, err, errOutside)
@@ -143,7 +143,7 @@ func TestResolve(t *testing.T) {
 	}
 }
 
-func TestFindingsParams(t *testing.T) { // BUG-03: invalid params are rejected before any DB access
+func TestFindingsParams(t *testing.T) { // invalid params are rejected before any DB access
 	s := &Service{}
 	for _, q := range []string{"limit=0", "limit=-5", "limit=abc", "limit=1001", "limit=1.5", "before=abc", "before=-1", "before=0"} {
 		w := httptest.NewRecorder()
@@ -154,7 +154,7 @@ func TestFindingsParams(t *testing.T) { // BUG-03: invalid params are rejected b
 	}
 }
 
-func TestCreateRejects(t *testing.T) { // BUG-04 (415) and BUG-02 (trailing data) before any DB access
+func TestCreateRejects(t *testing.T) { // a wrong content type (415) and trailing data are rejected before any DB access
 	s := &Service{Root: t.TempDir(), DASTTargets: []string{"http://juice-shop:3000"}}
 	for _, c := range []struct {
 		ct, body string
@@ -166,7 +166,7 @@ func TestCreateRejects(t *testing.T) { // BUG-04 (415) and BUG-02 (trailing data
 		{"multipart/form-data; boundary=x", `{"path":"."}`, 415},
 		{"application/json", `{"path":"."} {"path":"/"}`, 400},
 		{"application/json; charset=utf-8", `{"path":"missing"}`, 400},
-		// D38: every rejected target is a 400 before any DB access
+		// Every rejected target is a 400 before any DB access
 		{"application/json", `{"target":"http://juice-shop:3000/","path":"."}`, 400},
 		{"application/json", `{"target":"http://juice-shop:3000/","include_untracked":true}`, 400},
 		{"application/json", `{"target":"http://evil.test/"}`, 400},
@@ -194,7 +194,7 @@ func TestCreateRejects(t *testing.T) { // BUG-04 (415) and BUG-02 (trailing data
 	}
 }
 
-func TestSandbox(t *testing.T) { // SEC-03
+func TestSandbox(t *testing.T) {
 	dir := t.TempDir()
 	root, _ := os.OpenRoot(dir)
 	defer root.Close()
@@ -213,7 +213,7 @@ func TestSandbox(t *testing.T) { // SEC-03
 	}
 }
 
-func TestSameDir(t *testing.T) { // SEC-08
+func TestSameDir(t *testing.T) {
 	base := t.TempDir()
 	dir, other := filepath.Join(base, "repo"), filepath.Join(base, "other")
 	os.Mkdir(dir, 0o700)
@@ -230,7 +230,7 @@ func TestSameDir(t *testing.T) { // SEC-08
 	}
 }
 
-func TestFingerprint(t *testing.T) { // SEC-02
+func TestFingerprint(t *testing.T) {
 	plain := key("secret", "/a", "f", "abc")
 	if got := (&Service{}).fingerprint(plain); got != plain {
 		t.Error("no key: want the legacy value")
@@ -242,7 +242,7 @@ func TestFingerprint(t *testing.T) { // SEC-02
 	}
 }
 
-func TestErrClass(t *testing.T) { // SEC-09
+func TestErrClass(t *testing.T) {
 	live := context.Background()
 	dead, cancel := context.WithTimeout(live, 0)
 	defer cancel()

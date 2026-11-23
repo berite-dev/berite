@@ -214,7 +214,7 @@ func TestOSVSBOM(t *testing.T) {
 	}
 }
 
-// Fix versions (D33): Grype's fix.versions and OSV's "fixed" events of this package's ranges, filtered to versions
+// Fix versions: Grype's fix.versions and OSV's "fixed" events of this package's ranges, filtered to versions
 // above the installed one, merged per finding (deduped, sorted).
 func TestFixVersions(t *testing.T) {
 	grypeJSON := func(fix string) string {
@@ -294,12 +294,12 @@ func TestCheckVulnDB(t *testing.T) {
 	}
 	stamp := filepath.Join(dir, "updated")
 	os.WriteFile(stamp, []byte(now.Format(time.RFC3339)), 0o600)
-	if got := class(CheckVulnDB(dir, 48*time.Hour, now)); got != "vulndb_missing" { // BUG-08
+	if got := class(CheckVulnDB(dir, 48*time.Hour, now)); got != "vulndb_missing" {
 		t.Errorf("fresh stamp, no grype DB: %s", got)
 	}
 	os.MkdirAll(filepath.Join(dir, "grype", "6"), 0o700)
 	os.WriteFile(filepath.Join(dir, "grype", "6", "vulnerability.db"), nil, 0o600)
-	if got := class(CheckVulnDB(dir, 48*time.Hour, now)); got != "vulndb_missing" { // D35: no silent fallback to built-in checks
+	if got := class(CheckVulnDB(dir, 48*time.Hour, now)); got != "vulndb_missing" { // no silent fallback to built-in checks
 		t.Errorf("fresh stamp, no trivy checks bundle: %s", got)
 	}
 	fakeBundle(t, dir, minRegoFiles, minRegoFiles)
@@ -308,8 +308,8 @@ func TestCheckVulnDB(t *testing.T) {
 		{now.Add(-47*time.Hour).Format(time.RFC3339) + "\n", "ok"},
 		{now.Add(-48 * time.Hour).Format(time.RFC3339), "ok"},
 		{now.Add(-49*time.Hour).Format(time.RFC3339) + "\n", "vulndb_stale"},
-		{now.Add(4 * time.Minute).Format(time.RFC3339), "ok"},     // small clock skew between dbupdate and worker
-		{now.Add(time.Hour).Format(time.RFC3339), "vulndb_stale"}, // BUG-09
+		{now.Add(4 * time.Minute).Format(time.RFC3339), "ok"}, // small clock skew between dbupdate and worker
+		{now.Add(time.Hour).Format(time.RFC3339), "vulndb_stale"},
 	} {
 		os.WriteFile(stamp, []byte(c.content), 0o600)
 		if got := class(CheckVulnDB(dir, 48*time.Hour, now)); got != c.want {
@@ -317,7 +317,7 @@ func TestCheckVulnDB(t *testing.T) {
 		}
 	}
 
-	// BUG-21: the checks bundle must be complete, not just present (fresh stamp, Grype DB there).
+	// The checks bundle must be complete, not just present (fresh stamp, Grype DB there).
 	os.WriteFile(stamp, []byte(now.Format(time.RFC3339)), 0o600)
 	policy := filepath.Join(dir, "trivy", "policy")
 	for _, c := range []struct {
@@ -335,7 +335,7 @@ func TestCheckVulnDB(t *testing.T) {
 		{"partial: fewer files than dbupdate counted", func() { fakeBundle(t, dir, 579, 580) }, "vulndb_missing", "incomplete: 579 of 580"},
 		{"partial, pre-D37 metadata without a count", func() { fakeBundle(t, dir, minRegoFiles-1, 0) }, "vulndb_missing", "no RegoFiles"},
 		{"ok", func() { fakeBundle(t, dir, 580, 580) }, "ok", ""},
-		// BUG-25: QA's 579 of 580 with pre-D37 metadata passed the 200 minimum; a bundle without a count fails now
+		// a bundle without a count fails even when its file count passes the 200 minimum
 		{"579 files, pre-D37 metadata without a count", func() { fakeBundle(t, dir, 579, 0) }, "vulndb_missing", "no RegoFiles"},
 	} {
 		c.setup()
@@ -347,7 +347,7 @@ func TestCheckVulnDB(t *testing.T) {
 }
 
 // fakeBundle replaces dir/trivy with a checks bundle of n .rego files (plus a non-.rego file) whose metadata.json
-// records count (0 = no RegoFiles, as dbupdate wrote it before D37).
+// records count (0 = no RegoFiles, as older dbupdate versions wrote it).
 func fakeBundle(t *testing.T, dir string, n, count int) {
 	t.Helper()
 	os.RemoveAll(filepath.Join(dir, "trivy"))

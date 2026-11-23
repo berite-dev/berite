@@ -1,6 +1,6 @@
-/* Berite colour and type tokens: the one shared file for the app and landing v4 (D31 "Vault blue").
-   Dark is the default and the best-tuned theme; light only through prefers-color-scheme (efe, 2026-10-27).
-   Brand blue is for actions and selection only, never a severity. Ratios are in docs/frontend/app-ui.md. */
+/* Berite colour and type tokens ("Vault blue"): the source for the app and the landing page.
+   Dark is the default and the best-tuned theme; light only through prefers-color-scheme.
+   Brand blue is for actions and selection only, never a severity. Check contrast with web/app/contrast.mjs. */
 @font-face {
   font-family: "JetBrains Mono";
   src: url("/mono.woff2") format("woff2"); /* the landing's subset (OFL), shared, not copied */

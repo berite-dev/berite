@@ -25,12 +25,12 @@ import (
 	"github.com/berite-dev/berite/internal/web"
 )
 
-// Container images (D48): an image already in the host's Docker is exported (docker save, read-only API call), and the
+// Container images: an image already in the host's Docker is exported (docker save, read-only API call), and the
 // tarball goes through Syft → Grype + OSV-Scanner in the sandbox like a dir's SBOM. Never pulled from a registry.
 const imageScanners = "syft,grype,osv-scanner"
 
 // Defaults of BERITE_IMAGE_MAX_BYTES / BERITE_IMAGE_MAX_FILES (0 on the Service = these): the cap on the export and on
-// what Syft would unpack from its layers (D48-01: the export holds compressed layers, so it alone is no cap).
+// what Syft would unpack from its layers (the export holds compressed layers, so it alone is no cap).
 const maxImageBytes, maxImageFiles = 8 << 30, 500000
 
 // imageRef is a Docker image reference: [registry[:port]/]name[/name…][:tag][@sha256:digest] (lowercase path, the
@@ -242,7 +242,7 @@ func imageSize(file string, maxBytes, maxFiles int64) error {
 }
 
 // spdx converts the scan's CycloneDX SBOM to SPDX 2.3 JSON (sbom.spdx.json) with the pinned Syft's own converter, in
-// the sandbox (D48): GET /v1/scans/{id}/spdx serves it like the CycloneDX file.
+// the sandbox: GET /v1/scans/{id}/spdx serves it like the CycloneDX file.
 func (s *Service) spdx(ctx context.Context, blob string) error {
 	sy := syft
 	sy.cmd = []string{"convert", "/in/sbom.cdx.json", "-o", "spdx-json@2.3", "-q"}
@@ -262,8 +262,8 @@ func (s *Service) spdx(ctx context.Context, blob string) error {
 	return os.Chmod(dst, 0o644)
 }
 
-// SPDX handles GET /v1/scans/{id}/spdx: the scan's SBOM as SPDX 2.3 JSON (D48). 404 like the CycloneDX file, and for
-// scans from before D48 (no SPDX file was written).
+// SPDX handles GET /v1/scans/{id}/spdx: the scan's SBOM as SPDX 2.3 JSON. 404 like the CycloneDX file, and for
+// older scans that have no SPDX file.
 func (s *Service) SPDX(w http.ResponseWriter, r *http.Request) {
 	s.serveBlob(w, r, "sbom.spdx.json", "application/spdx+json")
 }

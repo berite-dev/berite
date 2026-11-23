@@ -34,8 +34,8 @@ app.get('/keys/:file', ({ params }, res, next) => {
   }
 })
 
-// a guard that doesn't enclose the sink. (Juice Shop's Poison Null Byte, a guard in the caller and the sink in a
-// helper, needs --taint-intrafile, which `scan --test` doesn't pass; the benchmark covers it: fileServer.ts.)
+// a guard that doesn't enclose the sink. (A guard in the caller and the sink in a helper, e.g. Juice Shop's
+// Poison Null Byte, needs --taint-intrafile, which `scan --test` doesn't pass.)
 app.get('/ftp2/:file', ({ params }, res) => {
   const file = params.file
   let plain = false
@@ -106,7 +106,7 @@ app.post('/joined', (req, res) => {
   fs.readFileSync('./data/' + key)
 })
 
-// --- D46-04 / BUG-50 shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
+// --- framework shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
 @Controller('files')
 export class FilesController {
   @Get(':name')

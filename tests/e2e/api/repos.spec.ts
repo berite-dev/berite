@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test';
 
-// D39 /v1/repos + repo scan requests (t_f1bc8775, docs/qa/d39.md). Stack-agnostic: the GitLab host comes from
-// GET /v1/repos providers, so it runs dormant or configured. Adds and deletes one throwaway repo; creates no scan.
-// Needs BERITE_API_TOKEN (playwright.config.ts sends it). Isolated stacks only, never efe's.
+// /v1/repos and repo scan requests. The GitLab host comes from GET /v1/repos providers, so it runs with or without
+// provider tokens. Adds and deletes one throwaway repo; creates no scan. Isolated stacks only.
+// Needs BERITE_API_TOKEN (playwright.config.ts sends it).
 // Run: npx playwright test api/repos --project api --no-deps
 test.skip(!process.env.BERITE_API_TOKEN, 'BERITE_API_TOKEN not set');
 

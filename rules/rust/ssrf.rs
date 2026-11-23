@@ -29,7 +29,7 @@ async fn rocket_item(id: String, map: &State<HashMap<String, String>>) -> Option
     map.get(&id).cloned()
 }
 
-// D67-09: the request value only in a header after a constant format! URL
+// the request value only in a header after a constant format! URL
 #[get("/h/{id}")]
 async fn actix_item_header(id: web::Path<String>, client: web::Data<reqwest::Client>) -> HttpResponse {
     // ok: berite.rust.ssrf
@@ -37,13 +37,13 @@ async fn actix_item_header(id: web::Path<String>, client: web::Data<reqwest::Cli
     HttpResponse::Ok().finish()
 }
 
-// QA-D67-02 shape: a raw-body handler (no wrapper type, the name decides)
+// a raw-body handler (no wrapper type, the name decides)
 async fn axum_raw(body: String) -> String {
     // ruleid: berite.rust.ssrf
     reqwest::get(body.trim()).await.unwrap().text().await.unwrap()
 }
 
-// QA-D68-02: a client method's (&self) body is the caller's data, not a raw request body
+// a client method's (&self) body is the caller's data, not a raw request body
 impl Upstream {
     async fn send(&self, body: Bytes) -> Result<u16, Error> {
         let target = String::from_utf8(body.to_vec())?;

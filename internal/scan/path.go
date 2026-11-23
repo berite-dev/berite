@@ -30,7 +30,7 @@ func Resolve(root, p string) (string, error) {
 		p = filepath.Join(rootReal, p)
 	}
 	// Containment of the cleaned input comes first, so a path outside the root never reveals
-	// whether it exists (SEC-07).
+	// whether it exists.
 	if p = filepath.Clean(p); !within(rootReal, p) && !within(rootAbs, p) {
 		return "", errOutside
 	}

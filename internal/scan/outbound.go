@@ -11,7 +11,7 @@ import (
 	"github.com/berite-dev/berite/internal/web"
 )
 
-// destination is one host this install can reach (D50), with the feature that needs it. internal = a host on the
+// destination is one host this install can reach, with the feature that needs it. internal = a host on the
 // operator's own network (DAST targets), not the internet.
 type destination struct {
 	Host     string `json:"host"`
@@ -21,8 +21,8 @@ type destination struct {
 
 // outbound lists every destination for this config: dbupdate's hosts (always: it is how the vuln data arrives;
 // air-gapped installs copy the DB dir in instead), each Git provider's clone host (always: git-proxy's clone role lets
-// public clones through without a token, D47-03; the api can't see COMPOSE_PROFILES), its API host when the worker has
-// its token (feedback role, D39), the API hosts of each configured cloud provider (D47) and the DAST targets (D38).
+// public clones through without a token; the api can't see COMPOSE_PROFILES), its API host when the worker has
+// its token (feedback role), the API hosts of each configured cloud provider and the DAST targets.
 // Built from the same values the proxies are configured from, never a hand-kept list: vulnDBHosts is dbupdate's
 // redirect allow-list, Git hosts are BERITE_GITLAB_URL's, cloud hosts come from ParseClouds via the worker;
 // TestOutboundProxies checks them against deploy/git-proxy/entrypoint.sh.
@@ -55,7 +55,7 @@ func outbound(gitTokens map[string]bool, gitHosts []GitHost, clouds map[string][
 	return out
 }
 
-// Outbound handles GET /v1/outbound (D50): {"destinations": [{"host", "feature", "internal"}]}, what this install can
+// Outbound handles GET /v1/outbound: {"destinations": [{"host", "feature", "internal"}]}, what this install can
 // reach right now. Git and cloud state is what the worker reported at its start (the api has no tokens or keys).
 func (s *Service) Outbound(w http.ResponseWriter, r *http.Request) {
 	tokens, clouds := map[string]bool{}, map[string][]string{}

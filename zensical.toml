@@ -72,7 +72,7 @@ language = "en"
 # No web fonts from Google: text uses the system font, code the landing's self-hosted JetBrains Mono (berite.css).
 font = false
 favicon = "assets/favicon.svg"
-# D62 kit. The light-scheme symbol (assets/symbol-light.svg) is added in overrides/partials/logo.html.
+# The light-scheme symbol (assets/symbol-light.svg) is added in overrides/partials/logo.html.
 logo = "assets/symbol-dark.svg"
 features = [
   "content.code.copy",

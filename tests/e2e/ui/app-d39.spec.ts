@@ -2,10 +2,9 @@ import { test, expect, type Page, type Locator } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { TOKEN, signIn } from './app-helpers';
 
-// D39 Git repositories + D40 AI assist placeholder in the app UI (t_f1bc8775, docs/qa/d39.md). Runs against an
-// isolated QA stack only (never efe's): it adds and removes one throwaway repo (https://github.com/qa-e2e/d39-<time>)
-// and, only with BERITE_E2E_D39_START=<repo_id>, starts one real repo scan of that repo at its default branch.
-// Works with tokens set (fakes) or dormant (every D39 variable empty): the provider texts are checked against the API.
+// Git repositories + the AI assist placeholder in the app UI. Isolated stack only: it adds and removes one throwaway
+// repo (https://github.com/qa-e2e/d39-<time>) and, only with BERITE_E2E_D39_START=<repo_id>, starts one real repo
+// scan of it at its default branch. Works with provider tokens set (fakes) or unset: texts are checked against the API.
 // Env: BERITE_API_TOKEN, optional BERITE_E2E_D39_START, BERITE_E2E_OUT (screenshots).
 // Run: npx playwright test ui/app-d39 --project chromium --no-deps --workers 1
 const START = process.env.BERITE_E2E_D39_START ?? '';
@@ -163,7 +162,7 @@ test('D39-03 scan a repo from its row: bad ref → error at the field, nothing q
 });
 
 test('D39-04 scans list + detail name a repo scan as owner/repo@ref with the commit; Start scan has a Repository mode', async ({ page }) => {
-  const s = (await scans(page)).find((x) => x.repo && x.status === 'done' && x.type !== 'import' /* D41: no commit */);
+  const s = (await scans(page)).find((x) => x.repo && x.status === 'done' && x.type !== 'import' /* an import has no commit */);
   test.skip(!s, 'no done repo scan');
   const full = s!.repo!.replace(/^https:\/\/[^/]+\//, '');
   const ref = /^[0-9a-f]{40}$/.test(s!.ref!) ? s!.ref!.slice(0, 7) : s!.ref!;
@@ -214,7 +213,7 @@ test('D40-01 AI assist: Planned, 3 actions announced unavailable, readable, look
       const c = await b.evaluate((el) => getComputedStyle(el).color);
       expect(contrast(c, await bgOf(b)), `AI button text >= 4.5:1 (${colorScheme})`).toBeGreaterThanOrEqual(4.5);
     }
-    // a sighted user must be able to tell them from an enabled button (the default agent's note)
+    // a sighted user must be able to tell them from an enabled button
     if (await ignore.count()) {
       const st = (l: Locator) => l.evaluate((el) => { const s = getComputedStyle(el); return { color: s.color, border: s.borderColor, cursor: s.cursor, opacity: s.opacity, bg: s.backgroundColor }; });
       const [a, e] = [await st(btns.first()), await st(ignore)];

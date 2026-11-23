@@ -1,4 +1,4 @@
-# Berite Ruby rule pack (D49)
+# Berite Ruby rule pack
 
 Clean-room Opengrep rules for Rails (ActiveRecord, ActionController, ERB) and Roda/Sequel (also Sinatra/Rack).
 Each `<name>.yaml` has its test file `<name>.rb` (or `.erb`) with `ruleid:` / `ok:` lines. Run `rules/test.sh ruby`.

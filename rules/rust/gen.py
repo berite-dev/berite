@@ -4,9 +4,9 @@
 import glob, re, sys
 
 # Each source family: the lines of a `patterns` list (8-space indent + "- ") that bind $P, the request value.
-# D68: a type regex allows any `a::b::` path before the name. Opengrep 1.x bound a path type's last segment
+# A type regex allows any `a::b::` path before the name. Opengrep 1.x bound a path type's last segment
 # (`web::Bytes` → `Bytes`), 2.x binds the type as written (`web::Bytes`); with the prefix both read the same.
-# QA-D68-02: a body (Bytes, or the raw-body names below) in a method (a self receiver) is the caller's data, e.g. an
+# A body (Bytes, or the raw-body names below) in a method (a self receiver) is the caller's data, e.g. an
 # HTTP client's send(&self, body: Bytes); handlers are free fns. Request-typed parameters stay sources in methods
 # (Tower/actix middleware: call(&mut self, req: Request)).
 NOT_METHOD = '''          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
@@ -37,7 +37,7 @@ FAMILIES = [
               metavariable: $T
               regex: ^&?(\\w+::)*Bytes$
 ''',
-    # QA-D67-03: #[rocket::get(...)] too
+    # Rocket routes, #[rocket::get(...)] too
     '''          - pattern-either:
               - pattern-inside: |
                   #[$ROUTE(...)]
@@ -52,7 +52,7 @@ FAMILIES = [
               metavariable: $T
               regex: ^(\\w+::)*(String|&str|&'\\w+ str|Option<(String|&str|&'\\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
 ''',
-    # QA-D67-02: Axum's raw-body extractors (String, Bytes) have no attribute or wrapper type, so the parameter name
+    # Axum's raw-body extractors (String, Bytes) have no attribute or wrapper type, so the parameter name
     # decides. shortcut: a body named otherwise is missed; a non-handler free async fn with such a parameter is a
     # source.
     '''          - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
@@ -65,12 +65,12 @@ FAMILIES = [
 ''',
 ]
 
-# QA-D67-01: the parser keeps a format! argument with a method call or an index (owner.into_inner(), p["o"]) as raw
+# The parser keeps a format! argument with a method call or an index (owner.into_inner(), p["o"]) as raw
 # tokens, so `pattern: $P` never sees it there. The format! call (up to its own `)`) is then a source when its first or
-# last such argument starts with $P. ARG keeps the match inside the macro's parentheses (D67-09: no taint from a later
-# argument of the enclosing call) and makes a failed start stop at the first unbalanced `)` (D67-08: not quadratic).
+# last such argument starts with $P. ARG keeps the match inside the macro's parentheses (no taint from a later
+# argument of the enclosing call) and makes a failed start stop at the first unbalanced `)` (not quadratic).
 # shortcut: a middle one of 3+ such arguments, a raw-string format string, a closure argument, a 3rd paren level in an
-# argument (`a.f(g(h(x)))`) and a `(` or `)` inside a string argument are missed; upgrade if QA's sets show misses.
+# argument (`a.f(g(h(x)))`) and a `(` or `)` inside a string argument are missed; upgrade if misses show up.
 ARG = r'(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))'
 FMT = r'''format!\(\s*"(?:[^"\\]|\\.)*"''' + ARG + '%s' + r''',\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[]''' + ARG + r'*\)'
 FORMAT = f'''          - pattern-either:
@@ -80,7 +80,7 @@ FORMAT = f'''          - pattern-either:
               comparison: str($A) == str($P)
 '''
 
-SOURCES = ('''    # >>> shared Rust request sources (D67, rules/rust/README.md); edit in gen.py, not here
+SOURCES = ('''    # >>> shared Rust request sources (rules/rust/README.md); edit in gen.py, not here
     pattern-sources:
 ''' + ''.join('      - patterns:\n' + f + '          - pattern: $P\n' + '      - patterns:\n' + f + FORMAT for f in FAMILIES) +
 '''    # with --taint-intrafile (the adapter's flag) taint is lost through a closure argument, e.g.
@@ -92,7 +92,7 @@ SOURCES = ('''    # >>> shared Rust request sources (D67, rules/rust/README.md);
     # <<< shared Rust request sources
 ''')
 
-TESTCODE = '''# >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+TESTCODE = '''# >>> Rust test code: #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
 - pattern-not-regex: (?sm)^([ \\t]*)#\\[cfg\\((all\\()?test\\b[^\\]]*\\]\\s*(pub(\\([\\w:]+\\))?\\s+)?mod\\s+\\w+\\s*\\{.*?\\n\\1\\}
 - pattern-not-inside: |
     #[test]

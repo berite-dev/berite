@@ -59,8 +59,8 @@ func cloudScan(t *testing.T, ctx context.Context, s *Service, provider string, r
 	return sc
 }
 
-// TestCloudLifecycle (D47-01, BUG-D47-01, BUG-D47-02): per provider, a service whose Prowler errors carry quotes and
-// newlines (AWS ResponseParserError from the by-hand run, GCP HttpError, Azure HttpResponseError) keeps its findings
+// TestCloudLifecycle: per provider, a service whose Prowler errors carry quotes and
+// newlines (AWS ResponseParserError, GCP HttpError, Azure HttpResponseError) keeps its findings
 // open with a gap; a log that isn't whole records keeps every finding open with a blind gap per service; a clean log
 // with the checks passing fixes them (the control). A scan of account B neither sees nor fixes account A's findings.
 // SARIF: Prowler's failure text, the resource as logical location.
@@ -102,7 +102,7 @@ func TestCloudLifecycle(t *testing.T) {
 		if sc1.Status != "done" || *sc1.NewFindings != 2 {
 			t.Fatalf("%s scan 1: %+v", p, sc1)
 		}
-		if p == "aws" { // BUG-D47-02: the SARIF result says what failed and where
+		if p == "aws" { // the SARIF result says what failed and where
 			b, _ := os.ReadFile(filepath.Join(s.BlobDir, "scans", strconv.FormatInt(sc1.ID, 10), "findings.sarif"))
 			var log struct {
 				Runs []struct {
@@ -123,7 +123,7 @@ func TestCloudLifecycle(t *testing.T) {
 			}
 		}
 
-		// BUG-D47-01: account B's scan touches only B
+		// account B's scan touches only B
 		scB := cloudScan(t, ctx, s, p, []string{res("FAIL", c.x, c.xService, "B")}, "")
 		if *scB.FixedFindings != 0 || *scB.Findings != 1 {
 			t.Errorf("%s account B: %+v", p, scB)
@@ -134,7 +134,7 @@ func TestCloudLifecycle(t *testing.T) {
 			}
 		}
 
-		// D47-01: x's service errored with quotes/newlines in the message and reported nothing: x stays open
+		// x's service errored with quotes/newlines in the message and reported nothing: x stays open
 		sc2 := cloudScan(t, ctx, s, p, []string{res("FAIL", c.y, c.yService, "A")}, c.errLog)
 		if st, _ := status(p, "A", c.x); *sc2.FixedFindings != 0 || st != "open" || gaps(sc2)[c.xService] == "" || gaps(sc2)[c.xService] == cloudBlind {
 			t.Errorf("%s service error: fixed %d, %s %s, gaps %v", p, *sc2.FixedFindings, c.x, st, gaps(sc2))
@@ -160,7 +160,7 @@ func TestCloudLifecycle(t *testing.T) {
 	}
 }
 
-// TestCloudScanLimit (D47-02): 10 concurrent POSTs queue one scan (the rest get its id); while it is queued or running
+// TestCloudScanLimit: 10 concurrent POSTs queue one scan (the rest get its id); while it is queued or running
 // every POST answers it; within BERITE_CLOUD_MIN_INTERVAL of a done scan → 429 + Retry-After; after it → a new scan.
 func TestCloudScanLimit(t *testing.T) {
 	s, ctx := cloudDBService(t)

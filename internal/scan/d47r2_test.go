@@ -13,15 +13,15 @@ import (
 	"github.com/berite-dev/berite/internal/docker"
 )
 
-// Module "finding" as Prowler 5.47.0 logs a result it drops (finding.py:586/596, by-hand run of the D47 round 2 `cr`
-// case): a "has no resource_uid" line, then the ValidationError quoting the check's metadata.
+// Module "finding" as Prowler 5.47.0 logs a result it drops (finding.py:586/596): a "has no resource_uid" line,
+// then the ValidationError quoting the check's metadata.
 func droppedRecs(check string) string {
 	return logRec("ERROR", "finding", "Check "+check+" has no resource_uid.") +
 		logRec("ERROR", "finding", "ValidationError[594]: 1 validation error for Finding\nresource_uid\n  none is not an allowed value "+
 			"(type=type_error.none.not_allowed) - {'metadata': CheckMetadata(Provider='aws', CheckID='"+check+"', CheckTitle='x'), 'resource_name': 'd47-nomfa'}")
 }
 
-// TestParseProwlerLogDropped (D47-11): a result Prowler drops names its check (dropped, a gap of the check's service);
+// TestParseProwlerLogDropped: a result Prowler drops names its check (dropped, a gap of the check's service);
 // a dropped result without a check id makes the log blind.
 func TestParseProwlerLogDropped(t *testing.T) {
 	lg := parseProwlerLog(strings.NewReader(droppedRecs("iam_user_mfa_enabled_console_access")+droppedRecs("iam_user_no_setup_initial_access_key")), "aws")
@@ -35,7 +35,7 @@ func TestParseProwlerLogDropped(t *testing.T) {
 	}
 }
 
-// TestCloudFailedClass (BUG-D47-05): Azure with no DNS (real stderr of the round 2 by-hand run) is cloud_unreachable,
+// TestCloudFailedClass: Azure with no DNS (real Prowler stderr) is cloud_unreachable,
 // although the 500-character message the scan keeps holds only ClientAuthenticationError. Through a real sandbox
 // (berite-zap for sh) that prints it and exits 1, as Prowler does.
 func TestCloudFailedClass(t *testing.T) {

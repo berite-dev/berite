@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// TestCancelSummary (D73): a canceled PR/MR scan's commit status is error "scan canceled".
+// TestCancelSummary: a canceled PR/MR scan's commit status is error "scan canceled".
 func TestCancelSummary(t *testing.T) {
 	state, desc, body, err := (&Service{}).summary(context.Background(), 7, "canceled", new("canceled"), "0123456789abcdef", "")
 	if err != nil || state != "error" || desc != "Berite scan canceled" || body == "" {
@@ -23,7 +23,7 @@ func TestCancelSummary(t *testing.T) {
 	}
 }
 
-// TestCancelE2E (D73) with the shipped grants (api cancels, worker runs): a queued scan is canceled at once and its job
+// TestCancelE2E with the shipped grants (api cancels, worker runs): a queued scan is canceled at once and its job
 // never runs; twice → 409, unknown → 404, a done scan → 409; a cancel racing the worker's claim always ends canceled; a
 // running scan stops within 15 s, writes no finding, leaves no sandbox and no scan dir, keeps its last progress and is
 // not retried; GET /v1/scans?status=canceled lists it. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the images.
@@ -96,7 +96,7 @@ func TestCancelE2E(t *testing.T) {
 		t.Errorf("?status=canceled: %+v", list.Scans)
 	}
 
-	// QA-D73-01: canceled while its retry is pending (a worker restart failed the attempt, back to queued with error,
+	// Canceled while its retry is pending (a worker restart failed the attempt, back to queued with error,
 	// its files left): the dropped job removes the scan dir like a running cancel does
 	id = enqueue()
 	dir := filepath.Join(s.BlobDir, "scans", strconv.FormatInt(id, 10))

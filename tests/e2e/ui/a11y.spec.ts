@@ -34,7 +34,7 @@ for (const path of RENDERED_PAGES) {
   });
 }
 
-// D59: the landing has no form; the main action is the "Install Berite" link to the install guide.
+// The landing has no form; the main action is the "Install Berite" link to the install guide.
 test('TC-24 keyboard only: Tab to "Install Berite", focus visible, Enter → /docs/run/install/', async ({ page }) => {
   await page.goto('/');
   const cta = page.getByRole('link', { name: 'Install Berite' }).first();

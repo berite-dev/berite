@@ -14,7 +14,7 @@ onMounted(checkReady)
   <div class="shell">
     <nav class="rail" aria-label="Main">
       <a class="mark" href="#/findings" aria-label="Berite" title="Berite">
-        <!-- D62 symbol; the on-dark master has 0.2-module wider slots (kit GUIDE.md) -->
+        <!-- the symbol; the on-dark master has 0.2-module wider slots -->
         <svg viewBox="0 0 256 256" aria-hidden="true" fill="currentColor"><path class="on-dark" d="M48 16H80V80H128C172.18 80 208 115.82 208 160C208 204.18 172.18 240 128 240H48V193.6H128V174.4H48V145.6H128V126.4H48Z"/><path class="on-light" d="M48 16H80V80H128C172.18 80 208 115.82 208 160C208 204.18 172.18 240 128 240H48V192H128V176H48V144H128V128H48Z"/></svg>
       </a>
       <template v-if="token">

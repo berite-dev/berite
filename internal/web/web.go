@@ -29,7 +29,7 @@ func IsJSON(r *http.Request) bool {
 	return ct == "application/json"
 }
 
-// DecodeJSON reads exactly one JSON value from a body capped at max bytes; trailing data is an error (QA BUG-02).
+// DecodeJSON reads exactly one JSON value from a body capped at max bytes; trailing data is an error.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, v any, max int64) error {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, max))
 	if err := dec.Decode(v); err != nil {
@@ -42,7 +42,7 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, v any, max int64) error 
 }
 
 // RequireHost rejects a Host header whose hostname (port ignored) is not in allowed, so a DNS-rebinding
-// page cannot talk to the API through its own domain name (SEC-01).
+// page cannot talk to the API through its own domain name.
 func RequireHost(allowed []string, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
@@ -62,7 +62,7 @@ func hostAllowed(allowed []string, host string) bool {
 }
 
 // RequireOrigin answers 403 when an Origin header is present and its host is not in allowed (MCP Streamable HTTP's
-// DNS-rebinding rule, D70). No Origin passes: CLI agents send none. No CORS headers are ever set.
+// DNS-rebinding rule). No Origin passes: CLI agents send none. No CORS headers are ever set.
 func RequireOrigin(allowed []string, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if o := r.Header.Values("Origin"); len(o) > 0 {
@@ -123,7 +123,7 @@ func Static(dir string) (http.Handler, error) {
 		if name == "" {
 			name = "."
 		}
-		// Never serve dotfiles/dirs (.env, .git/, editor state) that land in the web dir by mistake (SEC-10).
+		// Never serve dotfiles/dirs (.env, .git/, editor state) that land in the web dir by mistake.
 		if slices.ContainsFunc(strings.Split(name, "/"), func(s string) bool {
 			return strings.HasPrefix(s, ".") && s != "." && s != ".well-known"
 		}) {

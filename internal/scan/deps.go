@@ -22,14 +22,14 @@ type report struct {
 	aliases  []string
 	purl     string   // with version, as reported
 	file     string   // lockfile/manifest relative to the scanned dir; "" if the scanner gave none
-	files    []string // every location the scanner gave (file is the first): a merged package can sit in several (BUG-59)
+	files    []string // every location the scanner gave (file is the first): a merged package can sit in several
 	title    string
 	severity string
-	fixedIn  []string // fix versions above the reported version (D33)
-	exploit  exploit  // Grype only (D72); OSV-Scanner's stay null
+	fixedIn  []string // fix versions above the reported version
+	exploit  exploit  // Grype only; OSV-Scanner's stay null
 }
 
-// exploit is a dependency finding's exploit data from Grype's DB (D72): CISA KEV, FIRST EPSS and Grype's 0–100 risk.
+// exploit is a dependency finding's exploit data from Grype's DB: CISA KEV, FIRST EPSS and Grype's 0–100 risk.
 // nil = not rated (only a scanner without this data reported it), never 0 or false.
 type exploit struct {
 	kev, ransomware *bool
@@ -55,16 +55,16 @@ func (e *exploit) max(o exploit) {
 	e.epss, e.pct, e.risk = higher(e.epss, o.epss), higher(e.pct, o.pct), higher(e.risk, o.risk)
 }
 
-// depFinding is one deduped dependency finding (ADR-0004): same versionless purl and overlapping vuln ids.
+// depFinding is one deduped dependency finding: same versionless purl and overlapping vuln ids.
 type depFinding struct {
-	pkg, vulnID           string // versionless purl + canonical vuln id: the fingerprint parts (scanning.md §5)
+	pkg, vulnID           string // versionless purl + canonical vuln id: the fingerprint parts
 	purl                  string // first reported purl, with version (shown to users)
 	title, file, severity string
 	fixedIn               []string // union of the reports' fix versions, sorted by cmpVersion
 	sources               []report // at most one per scanner
-	ids                   []string // every id and alias of its reports (D48: matched against govulncheck's)
-	files                 []string // every location of its reports, sorted (BUG-59: each Go module's verdict counts)
-	exploit               exploit  // the max over its reports (D72)
+	ids                   []string // every id and alias of its reports (matched against govulncheck's)
+	files                 []string // every location of its reports, sorted (each Go module's verdict counts)
+	exploit               exploit  // the max over its reports
 }
 
 // merge dedupes reports: two reports are the same finding when their versionless purls are equal and their
@@ -135,7 +135,7 @@ func merge(reports []report) []depFinding {
 // canonical picks the id a finding is keyed on: a CVE if any, else a GHSA, else any other OSV id; lowest
 // first within a class, so the choice does not depend on report order.
 // shortcut: if a CVE is assigned to a GHSA-only vuln later, its key changes and the finding reopens under the
-// CVE; a vuln/vuln_alias table (ADR-0004) that remembers the first canonical id fixes that.
+// CVE; a vuln/vuln_alias table that remembers the first canonical id fixes that.
 func canonical(ids []string) string {
 	class := func(id string) int {
 		switch {
@@ -213,17 +213,17 @@ func wordSeverity(s string) string {
 	return "medium"
 }
 
-// eolReason is the reason of an EOL distro's vulnerabilities gap (D69 c0); "%s" = the distro, %d = its packages.
+// eolReason is the reason of an EOL distro's vulnerabilities gap; "%s" = the distro, %d = its packages.
 const eolReason = "%s is end-of-life, so vulnerability data for its %d packages is incomplete"
 
 // maxEOLDistros caps the EOL gaps one report can add; one image or tree has one distro.
 const maxEOLDistros = 8
 
-// osPackageTypes are the Syft package types whose vulnerability data comes from the distro's feed (QA-D69-01).
+// osPackageTypes are the Syft package types whose vulnerability data comes from the distro's feed.
 var osPackageTypes = map[string]bool{"apk": true, "deb": true, "rpm": true, "alpm": true, "portage": true}
 
-// eolRelease names the release an EOL gap is about: Alpine supports per minor branch, so "3.18.3" → "3.18"
-// (QA-D69-02); other distros' versions are already what Grype's EOL table keys on.
+// eolRelease names the release an EOL gap is about: Alpine supports per minor branch, so "3.18.3" → "3.18";
+// other distros' versions are already what Grype's EOL table keys on.
 func eolRelease(distro, version string) string {
 	if parts := strings.SplitN(version, ".", 3); distro == "alpine" && len(parts) == 3 {
 		return parts[0] + "." + parts[1]
@@ -232,7 +232,7 @@ func eolRelease(distro, version string) string {
 }
 
 // parseGrype streams Grype's JSON report (`-o json`) and returns one report per match, plus one vulnerabilities
-// coverage gap per distro its distro-eol alerts name (D69 c0), with that distro's package count. Alerts are counted,
+// coverage gap per distro its distro-eol alerts name, with that distro's package count. Alerts are counted,
 // never held: memory stays one alert entry plus ≤ maxEOLDistros gaps.
 func parseGrype(r io.Reader, add func(report)) ([]coverageGap, error) {
 	var gaps []coverageGap
@@ -261,7 +261,7 @@ func parseGrype(r io.Reader, add func(report)) ([]coverageGap, error) {
 					if a.Type != "distro-eol" {
 						continue
 					}
-					distro := cmp.Or(strings.TrimSpace(a.Metadata.Name+" "+eolRelease(a.Metadata.Name, a.Metadata.Version)), "unknown distro") // QA-FZ-03
+					distro := cmp.Or(strings.TrimSpace(a.Metadata.Name+" "+eolRelease(a.Metadata.Name, a.Metadata.Version)), "unknown distro")
 					i := slices.IndexFunc(gaps, func(g coverageGap) bool { return g.Ecosystem == distro })
 					if i < 0 && len(gaps) < maxEOLDistros {
 						gaps, i = append(gaps, coverageGap{File: ".", Check: "vulnerabilities", Ecosystem: distro, Examples: []string{}}), len(gaps)
@@ -294,7 +294,7 @@ func grypeMatch(dec *json.Decoder, add func(report)) error {
 			Fix         struct {
 				Versions []string `json:"versions"`
 			} `json:"fix"`
-			KnownExploited []struct { // CISA KEV entries (D72); the other fields are skipped
+			KnownExploited []struct { // CISA KEV entries; the other fields are skipped
 				DateAdded  string `json:"dateAdded"`
 				Ransomware string `json:"knownRansomwareCampaignUse"`
 			} `json:"knownExploited"`
@@ -437,7 +437,7 @@ const osvFailedReason = "OSV-Scanner failed on this scan, so these packages were
 
 // grypeDistro is the --distro Grype gets for the SBOM's OS (osvSBOM's "name:version"), "" = none. Grype 0.122 looks up
 // a distro's EOL date by its exact release while its DB keeps Debian by major version only, so Syft's "debian 10.13"
-// never read as end-of-life; Grype matches Debian by major version anyway, so the matches stay the same (D69 c0 spike).
+// never read as end-of-life; Grype matches Debian by major version anyway, so the matches stay the same.
 func grypeDistro(osID string) string {
 	name, ver, _ := strings.Cut(osID, ":")
 	major, _, dotted := strings.Cut(ver, ".")
@@ -449,7 +449,7 @@ func grypeDistro(osID string) string {
 
 // osvSBOM copies the CycloneDX SBOM r to w with only the components of osvTypes and without the dependency graph
 // (it would name the dropped ones). It returns one vulnerabilities gap per file and ecosystem of what it kept: what
-// is left unchecked by OSV-Scanner if it fails (D33), and the first operating-system component as "name:version" ("" =
+// is left unchecked by OSV-Scanner if it fails, and the first operating-system component as "name:version" ("" =
 // none), for grypeDistro.
 func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, string, error) {
 	dec := json.NewDecoder(r)

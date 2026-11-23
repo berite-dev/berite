@@ -35,7 +35,7 @@ fn rocket_page(name: &str, tera: &State<Tera>) -> RawHtml<String> {
     RawHtml(tera.render("page.html", &ctx).unwrap())
 }
 
-// QA-D67-03: a qualified route attribute
+// a qualified route attribute
 #[rocket::get("/hi/<name>")]
 fn rocket_hi(name: &str) -> RawHtml<String> {
     // ruleid: berite.rust.reflected-xss

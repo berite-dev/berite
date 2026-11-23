@@ -1,10 +1,9 @@
-// Package dockerguard is the docker-guard role (D61, SEC-FA-02): the only process with the Docker socket. It serves
+// Package dockerguard is the docker-guard role: the only process with the Docker socket. It serves
 // the Docker Engine API on its own unix socket to the worker and dbupdate, but only the calls internal/docker makes.
-// Every container-create body is checked against ADR-0003's allow-list A1–A13 and forwarded re-encoded from the
+// Every container-create body is checked against the allow-list A1–A13 (see check) and forwarded re-encoded from the
 // checked struct. Container calls work only on containers the guard created (its label). Anything else gets 403.
 // Files under the blobs and vulndb dirs (writable by worker or dbupdate) reach a sandbox only as a subpath of their
-// named volume, never as a bind: Docker resolves a subpath at start without following symlinks out (DG-01).
-// Details and deviations: notes/backend/docker-guard.md.
+// named volume, never as a bind: Docker resolves a subpath at start without following symlinks out.
 package dockerguard
 
 import (
@@ -33,7 +32,7 @@ import (
 const (
 	api   = "/v1.45/"         // internal/docker's API version (1.45: VolumeOptions.Subpath); any other prefix is refused
 	Label = "io.berite.guard" // set by the guard on every container it creates; only those can be used afterwards
-	// A11 caps. Deviation: Prowler's sandbox needs 4 GiB and 1024 pids (D47); A11 says 1 GiB / 256.
+	// A11 caps, sized for Prowler's sandbox (4 GiB, 1024 pids); the other sandboxes use 1 GiB / 256.
 	maxMemory, maxPids, maxNanoCPUs = 4 << 30, 1024, 2_000_000_000
 	maxBody                         = 128 << 10 // the largest real body (Prowler with cloud Env) is a few KiB
 	maxCreates                      = 4         // bodies read at once: 4 × maxBody stays far below the guard's 32 MiB
@@ -52,7 +51,7 @@ var (
 type createBody struct {
 	Image           string
 	Cmd             []string
-	Env             []string // A14: free (Prowler's cloud credentials travel here: never logged)
+	Env             []string // not checked (Prowler's cloud credentials travel here: never logged)
 	User            string
 	NetworkDisabled bool
 	HostConfig      struct {
@@ -94,7 +93,7 @@ type vol struct {
 type Guard struct {
 	images, networks, ro, exact []string
 	vols                        []vol
-	deny                        []int // the guard's supplementary groups (docker): never a sandbox's gid (DG-02)
+	deny                        []int // the guard's supplementary groups (docker): never a sandbox's gid
 	sem                         chan struct{}
 	up                          *http.Client
 	proxy                       *httputil.ReverseProxy
@@ -153,7 +152,7 @@ func New(upstream http.RoundTripper, images, networks, ro []string, blobs, vulnd
 }
 
 // OwnVolumes returns the named volume mounted at each dir in the guard's own container (found by its hostname). It
-// fails if one is missing or not a named volume, so the guard never starts without them (DG-01).
+// fails if one is missing or not a named volume, so the guard never starts without them.
 func OwnVolumes(ctx context.Context, upstream http.RoundTripper, dirs ...string) ([]Vol, error) {
 	host, err := os.Hostname()
 	if err != nil || !idRe.MatchString(host) {
@@ -305,7 +304,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request) error {
 
 // container serves a call on one container (rest: "", "/start", "/json", …): in full only if the guard created it.
 // The one exception is inspect (GET json) of another container, which the worker needs for the DAST network check
-// (D38-05, Member): it gets only the name, the io.berite.sandbox/worker labels and the endpoints on Berite networks,
+// (Member): it gets only the name, the io.berite.sandbox/worker labels and the endpoints on Berite networks,
 // never Env or mounts.
 func (g *Guard) container(w http.ResponseWriter, r *http.Request, id, rest string) error {
 	resp, err := g.up.Get("http://docker" + api + "containers/" + id + "/json")
@@ -363,7 +362,7 @@ func (g *Guard) container(w http.ResponseWriter, r *http.Request, id, rest strin
 	return nil
 }
 
-// list serves the worker's sweep of sandboxes left by an earlier run of it (D66-02): GET /containers/json?all=1 with
+// list serves the worker's sweep of sandboxes left by an earlier run of it: GET /containers/json?all=1 with
 // filters {"label": ["io.berite.sandbox=1", "io.berite.worker=<id>"]} and nothing else. Docker gets that filter plus
 // the guard's own label, and the client gets only the IDs (no mounts, commands or labels of any container).
 func (g *Guard) list(w http.ResponseWriter, r *http.Request) error {
@@ -399,7 +398,7 @@ func (g *Guard) list(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (g *Guard) create(w http.ResponseWriter, r *http.Request) error {
-	select { // taken before the body is read, so parallel bodies can't OOM the guard (DG-03)
+	select { // taken before the body is read, so parallel bodies can't OOM the guard
 	case g.sem <- struct{}{}:
 		defer func() { <-g.sem }()
 	default:
@@ -427,7 +426,7 @@ func (g *Guard) create(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// check applies A1–A13 (ADR-0003) to a decoded create body and replaces each bind source with its resolved path.
+// check applies the allow-list A1–A13 (the codes in its errors) to a decoded create body and replaces each bind source with its resolved path.
 func (g *Guard) check(ctx context.Context, b *createBody) error {
 	h := &b.HostConfig
 	switch {
@@ -521,7 +520,7 @@ func (g *Guard) mount(m *mount) error {
 		return errors.New("bind source does not resolve")
 	}
 	// The worker can write blobs (clones are in there) and dbupdate the vulndb, so either could swap a checked dir for
-	// a symlink before start (DG-01). Those go as a volume subpath, which Docker resolves at start without leaving
+	// a symlink before start. Those go as a volume subpath, which Docker resolves at start without leaving
 	// the volume. A bind stays only for roots no client can write.
 	for _, v := range g.vols {
 		rel, ok := under(v.root, real)

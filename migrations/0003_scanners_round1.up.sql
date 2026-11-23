@@ -1,4 +1,4 @@
--- Scanner round 1 (D23): many scanners per scan, deduped findings with one source row per scanner (ADR-0004).
+-- Many scanners per scan: deduped findings with one source row per scanner.
 ALTER TABLE scan
     ADD COLUMN raw_findings   integer, -- reports from all scanners before dedupe; dup ratio = raw_findings / findings
     ADD COLUMN new_findings   integer, -- findings first seen in this scan

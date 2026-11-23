@@ -14,7 +14,7 @@ import (
 	"github.com/berite-dev/berite/internal/db"
 )
 
-// TestIgnoreFileLifecycle (D60) on the DB, without scanners: findings are upserted as a scan would, then
+// TestIgnoreFileLifecycle on the DB, without scanners: findings are upserted as a scan would, then
 // applyIgnoreFile and finish run. A matching sast/iac finding is ignored (ignore_file, note "<pattern> (line N)"), a
 // secret never; a hand-made ignore stays as it is; changing or removing the pattern reopens; an ignore_file finding no
 // scan reports any more and no pattern covers is fixed. Ignored findings are not counted open or new. The SARIF export
@@ -118,7 +118,7 @@ func TestIgnoreFileLifecycle(t *testing.T) {
 		t.Errorf("SARIF: want inSource for ignore_file, external for by hand:\n%s", b)
 	}
 
-	// 2. "!rules/js/a.ts" takes A back (open again, not new, not a BUG-12 reopen); B and F keep their ignore, with the new line.
+	// 2. "!rules/js/a.ts" takes A back (open again, not new, not counted as reopened); B and F keep their ignore, with the new line.
 	sc = scan(str("rules/js/\n!rules/js/a.ts\n"), "ABCDEF")
 	want = "A=open B=ignored:ignore_file:rules/js/ (line 1) C=open D=open E=ignored:false_positive:by hand F=ignored:ignore_file:rules/js/ (line 1)"
 	if got := state(); got != want || *sc.Findings != 3 || *sc.NewFindings != 0 || *sc.Reopened != 0 || string(sc.IgnoreFile) != `{"gaps":0,"ignored":2,"patterns":2}` {
@@ -132,7 +132,7 @@ func TestIgnoreFileLifecycle(t *testing.T) {
 		t.Errorf("scan 3:\n got %s\nwant %s\n%+v %s", got, want, sc, sc.IgnoreFile)
 	}
 
-	// 3b. D60-09: a PR into another branch whose file also hides src/ (D): only what the default branch's file ignores
+	// 3b. A PR into another branch whose file also hides src/ (D): only what the default branch's file ignores
 	// too is ignored, with the target's note; the default file's bad line is its own, labelled gap.
 	sc = scan(str("rules/js/\nsrc/app.py\n"), "ABCDEF", ignoreSrc{data: str("rules/js/\n*\n"), files: tree, label: ignoreName + " (default branch)"})
 	want = "A=ignored:ignore_file:rules/js/ (line 1) B=ignored:ignore_file:rules/js/ (line 1) C=open D=open " +
@@ -187,7 +187,7 @@ func TestReadIgnoreFile(t *testing.T) {
 	if _, err := readIgnoreFile(root); err == nil || err.Error() != "not a regular file" {
 		t.Errorf("FIFO: %v", err)
 	}
-	// D60-05: a symlink is refused, to a file inside the root too (os.Root alone would follow it), and a dangling one.
+	// A symlink is refused, to a file inside the root too (os.Root alone would follow it), and a dangling one.
 	os.Remove(filepath.Join(dir, ignoreName))
 	os.WriteFile(filepath.Join(dir, ".env"), []byte("TOKEN=x\n"), 0o600)
 	os.Symlink(".env", filepath.Join(dir, ignoreName))

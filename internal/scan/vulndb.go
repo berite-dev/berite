@@ -28,8 +28,8 @@ import (
 //
 //	grype/                               Grype's DB cache dir (GRYPE_DB_CACHE_DIR)
 //	osv/osv-scalibr/<ecosystem>/all.zip  OSV-Scanner's offline DBs (OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=osv)
-//	trivy/policy/content/                Trivy's checks bundle (its --cache-dir layout), world-readable (D35)
-//	govulndb/                            the Go vuln DB for govulncheck (index/, ID/), world-readable (D48)
+//	trivy/policy/content/                Trivy's checks bundle (its --cache-dir layout), world-readable
+//	govulndb/                            the Go vuln DB for govulncheck (index/, ID/), world-readable
 //	updated                              RFC 3339 time of the last complete update (the age guard reads it)
 const (
 	grypeDBBase = "https://grype.anchore.io/databases/v6/"
@@ -37,9 +37,9 @@ const (
 )
 
 // vulnDBHosts are the only hosts dbupdate talks to, redirects included. ghcr.io serves the Trivy checks bundle and
-// redirects its blob to pkg-containers.githubusercontent.com; github.com serves the DAST data (D38) through
+// redirects its blob to pkg-containers.githubusercontent.com; github.com serves the DAST data through
 // codeload.github.com (the templates tarball) and release-assets/objects.githubusercontent.com (the ZAP add-on);
-// vuln.go.dev the Go vuln DB (D48).
+// vuln.go.dev the Go vuln DB.
 var vulnDBHosts = []string{"grype.anchore.io", "osv-vulnerabilities.storage.googleapis.com", "ghcr.io", "pkg-containers.githubusercontent.com",
 	"github.com", "codeload.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "vuln.go.dev"}
 
@@ -55,12 +55,12 @@ func CheckVulnDB(dir string, maxAge time.Duration, now time.Time) error {
 	if err := checkStamp(dir, maxAge, now); err != nil {
 		return err
 	}
-	// The stamp outlives a half-swapped or deleted Grype DB, which Grype only reports as empty output (BUG-08).
+	// The stamp outlives a half-swapped or deleted Grype DB, which Grype only reports as empty output.
 	if _, err := os.Stat(filepath.Join(dir, "grype", "6", "vulnerability.db")); err != nil { // 6 = grypeDBBase schema
 		return &classErr{"vulndb_missing", fmt.Errorf("grype DB missing (run `berite dbupdate`): %w", err)}
 	}
-	// Without its bundle Trivy silently falls back to the checks built into the image (D35: no silent fallback), and
-	// with an empty one it runs no check at all and every iac finding would turn fixed (BUG-21).
+	// Without its bundle Trivy silently falls back to the checks built into the image, and with an empty one it runs
+	// no check at all and every iac finding would turn fixed.
 	if err := checkBundle(filepath.Join(dir, "trivy", "policy")); err != nil {
 		return &classErr{"vulndb_missing", fmt.Errorf("trivy checks bundle %w (run `berite dbupdate`)", err)}
 	}
@@ -78,7 +78,7 @@ func checkStamp(dir string, maxAge time.Duration, now time.Time) error {
 		return &classErr{"vulndb_missing", fmt.Errorf("vulnerability DB stamp unreadable (run `berite dbupdate`): %w", err)}
 	}
 	age := now.Sub(t)
-	if age < -5*time.Minute { // a future stamp would keep an old DB "fresh" for as long as the skew lasts (BUG-09)
+	if age < -5*time.Minute { // a future stamp would keep an old DB "fresh" for as long as the skew lasts
 		return &classErr{"vulndb_stale", fmt.Errorf("vulnerability DB stamp %s is in the future (run `berite dbupdate`)", t.Format(time.RFC3339))}
 	}
 	if age > maxAge {
@@ -92,8 +92,8 @@ func checkStamp(dir string, maxAge time.Duration, now time.Time) error {
 const minRegoFiles = 200
 
 // checkBundle verifies the checks bundle dbupdate unpacked under policy: its metadata.json names a digest, and
-// content/ holds at least as many .rego files as dbupdate counted (RegoFiles). A bundle from before D37 has no count
-// and fails (BUG-25: a partial one would pass the minimum and turn its missing checks' findings fixed).
+// content/ holds at least as many .rego files as dbupdate counted (RegoFiles). A bundle from an older dbupdate has no
+// count and fails (a partial one would pass the minimum and turn its missing checks' findings fixed).
 func checkBundle(policy string) error {
 	var meta struct {
 		Digest    string
@@ -107,7 +107,7 @@ func checkBundle(policy string) error {
 		err = errors.New("metadata.json has no digest")
 	}
 	if err == nil && meta.RegoFiles == 0 {
-		err = errors.New("metadata.json has no RegoFiles count (written before D37)")
+		err = errors.New("metadata.json has no RegoFiles count (written by an older dbupdate)")
 	}
 	if err != nil {
 		return fmt.Errorf("missing: %w", err)

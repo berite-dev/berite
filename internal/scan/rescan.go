@@ -8,10 +8,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Scheduled rescans (D48): with BERITE_RESCAN_INTERVAL set, the worker checks once a minute for assets (a dir, a repo
+// Scheduled rescans: with BERITE_RESCAN_INTERVAL set, the worker checks once a minute for assets (a dir, a repo
 // at a ref, an image, a DAST target) whose last scan finished (done, or failed for a reason a rescan could fix) longer
 // than the interval ago and has no queued/running scan, and enqueues a copy of that last scan. PR/MR scans and SARIF
-// imports are never rescanned. D48-02/03: a repo's commit shas (push webhooks) are rescanned as one HEAD scan, one
+// imports are never rescanned. A repo's commit shas (push webhooks) are rescanned as one HEAD scan, one
 // image's aliases and one DAST origin's paths as one scan each.
 
 // MinRescanInterval is the smallest BERITE_RESCAN_INTERVAL: below it the worker would do little but rescan.
@@ -19,7 +19,7 @@ const MinRescanInterval = time.Minute
 
 // permanentFailures are the scan.error classes (an SQL list) of an asset that can't be scanned any more as it is (image
 // removed, dir or repo gone, target no longer allowed, over a size cap): it is not rescanned, and shows no next rescan,
-// until a scan by hand ends otherwise (BUG-61). Any other failure (DB out of date, timeout, scanner error) is rescanned.
+// until a scan by hand ends otherwise. Any other failure (DB out of date, timeout, scanner error) is rescanned.
 const permanentFailures = `'image_missing', 'image_too_large', 'image_unsupported', 'path_rejected', 'target_rejected', 'cloud_not_configured',
 	'repo_deleted', 'repo_rejected', 'repo_too_large'`
 
@@ -52,12 +52,12 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 			return err
 		}
 		// The newest scan per asset (path + ref), then per rescan unit: one per image ID (aliases of one image), per DAST
-		// origin, per repo's default branch (push shas and HEAD; D48-02: never each historical sha) and per other path +
-		// ref. Due if that newest scan is done, or failed for a reason a rescan could fix (BUG-61), longer than the
+		// origin, per repo's default branch (push shas and HEAD; never each historical sha) and per other path +
+		// ref. Due if that newest scan is done, or failed for a reason a rescan could fix, longer than the
 		// interval ago.
 		rows, err := tx.Query(ctx, `WITH last AS (
 			SELECT DISTINCT ON (path, coalesce(ref, '')) id, path, scanner, include_untracked, target, repo_id, ref, image, image_digest, cloud, status, error, finished_at
-			FROM scan WHERE type = 'scan' AND pr IS NULL AND status <> 'canceled' ORDER BY path, coalesce(ref, ''), id DESC -- D73: a canceled scan is no last scan
+			FROM scan WHERE type = 'scan' AND pr IS NULL AND status <> 'canceled' ORDER BY path, coalesce(ref, ''), id DESC -- a canceled scan is no last scan
 		), cur AS (
 			SELECT DISTINCT ON (unit) * FROM (SELECT *, CASE
 				WHEN image IS NOT NULL THEN 'image ' || coalesce(image_digest, -- a queued or failed scan has no ID yet: the asset's last known one
@@ -69,7 +69,7 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 		SELECT path, scanner, include_untracked, target, repo_id, CASE WHEN unit LIKE 'repo %' THEN 'HEAD' ELSE ref END, image, cloud FROM cur
 		WHERE (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (`+permanentFailures+`)) AND finished_at < now() - $1::interval AND (ref IS NULL OR repo_id IS NOT NULL)
 		AND NOT EXISTS (SELECT 1 FROM scan q WHERE q.path = cur.path AND q.ref IS NOT DISTINCT FROM cur.ref AND q.status IN ('queued', 'running'))
-		-- a repo with a queued scan gets no rescan, so rescans never fill its webhook queue (maxQueuedHooks, D48-02)
+		-- a repo with a queued scan gets no rescan, so rescans never fill its webhook queue (maxQueuedHooks)
 		AND (repo_id IS NULL OR NOT EXISTS (SELECT 1 FROM scan q WHERE q.repo_id = cur.repo_id AND q.status IN ('queued', 'running')))
 		ORDER BY unit`, interval)
 		if err != nil {

@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// TestIgnoreFileE2E (D60): a path scan with the real scanners and a .beriteignore at its root. Bandit's findings under
+// TestIgnoreFileE2E: a path scan with the real scanners and a .beriteignore at its root. Bandit's findings under
 // fixtures/ are ignored with reason ignore_file and note "fixtures/ (line 2)", the same issue in src/ stays open, the
 // secret under fixtures/ stays open (never ignored by the file), "**" is a coverage gap and not applied. Without the
 // file the next scan reopens them. Needs what TestSASTScanE2E needs.
@@ -31,7 +31,7 @@ func TestIgnoreFileE2E(t *testing.T) {
 		"fixtures/vuln.py":   code,
 		"fixtures/config.py": []byte("aws_access_key_id = \"AKIA" + string(key) + "\"\n"), // fake, made at run time
 		"src/app.py":         code,
-		"src/util.py":        []byte("X = 1\n"), // D60-03: fixtures/ must stay under half of the tree's files
+		"src/util.py":        []byte("X = 1\n"), // fixtures/ must stay under half of the tree's files
 		"src/lib.py":         []byte("Y = 2\n"),
 		"README.md":          []byte("# app\n"),
 		ignoreName:           []byte("# test fixtures\nfixtures/\n**\n"),
@@ -102,7 +102,7 @@ func TestIgnoreFileE2E(t *testing.T) {
 		t.Errorf("scan 2: %+v %s, %d open", sc2, sc2.IgnoreFile, open)
 	}
 
-	// D60-06: in a git work tree a tracked-only scan reads the tracked copy, so an untracked .beriteignore does nothing;
+	// In a git work tree a tracked-only scan reads the tracked copy, so an untracked .beriteignore does nothing;
 	// once committed it applies.
 	gitBin, err := exec.LookPath("git")
 	if err != nil {

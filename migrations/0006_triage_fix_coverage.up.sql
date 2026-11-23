@@ -1,4 +1,4 @@
--- D33: triage (ignore a finding, sticky across rescans), fix versions, coverage gaps.
+-- Triage (ignore a finding, sticky across rescans), fix versions, coverage gaps.
 ALTER TABLE finding
     ADD COLUMN ignored_reason text CHECK (ignored_reason IN ('false_positive', 'accepted_risk')),
     ADD COLUMN ignored_note   text CHECK (char_length(ignored_note) <= 500),

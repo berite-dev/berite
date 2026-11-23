@@ -60,7 +60,7 @@ func TestExportRoutes(t *testing.T) {
 		{"/v1/scans/7/sbom", "", 401, ""},
 		{"/v1/scans/7/sbom", "Bearer wrong", 401, ""},
 		{"/v1/scans/7/sarif", "", 401, ""},
-		{"/v1/scans/7/spdx", "", 401, ""}, // D48: same rules as the CycloneDX file
+		{"/v1/scans/7/spdx", "", 401, ""}, // same rules as the CycloneDX file
 		{"/v1/scans/8/spdx", "Bearer tok", 404, ""},
 		{"/v1/findings?reachable=yes", "Bearer tok", 400, ""},
 		{"/v1/scans", "", 401, ""},
@@ -72,7 +72,7 @@ func TestExportRoutes(t *testing.T) {
 		{"/v1/scans?before=abc", "Bearer tok", 400, ""},
 		{"/v1/findings?status=closed", "Bearer tok", 400, ""},
 	})
-	// D34: the 400 names every accepted status
+	// the 400 names every accepted status
 	mux := http.NewServeMux()
 	routeV1(mux, &scan.Service{}, func(h http.HandlerFunc) http.HandlerFunc { return h })
 	w := httptest.NewRecorder()
@@ -80,7 +80,7 @@ func TestExportRoutes(t *testing.T) {
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "status must be open, fixed, ignored or all") {
 		t.Errorf("status=Open: %d %s", w.Code, w.Body)
 	}
-	// D35, D38, D41: same for kind, the 400 lists the accepted kinds
+	// same for kind, the 400 lists the accepted kinds
 	for _, q := range []string{"kind=secrets", "kind=IAC", "kind=code", "status=open&kind=x"} {
 		w = httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", "/v1/findings?"+q, nil))
@@ -88,7 +88,7 @@ func TestExportRoutes(t *testing.T) {
 			t.Errorf("%s: %d %s", q, w.Code, w.Body)
 		}
 	}
-	// D41: POST /v1/imports is behind the token; GET is not routed
+	// POST /v1/imports is behind the token; GET is not routed
 	mux = http.NewServeMux()
 	routeV1(mux, &scan.Service{}, func(h http.HandlerFunc) http.HandlerFunc { return web.RequireToken("tok", h) })
 	for method, want := range map[string]int{"POST": 401, "GET": 405} {
@@ -100,8 +100,8 @@ func TestExportRoutes(t *testing.T) {
 	}
 }
 
-// PATCH /v1/findings/{id} (D33): token, JSON only, 400 for a bad status/reason/note, 404 for an unknown id, 200 + the
-// finding; "open" clears the triage fields. Needs a throwaway Postgres (docs/backend/run.md).
+// PATCH /v1/findings/{id}: token, JSON only, 400 for a bad status/reason/note, 404 for an unknown id, 200 + the
+// finding; "open" clears the triage fields. Needs a throwaway Postgres (DATABASE_URL).
 func TestTriageRoute(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
@@ -153,7 +153,7 @@ func TestTriageRoute(t *testing.T) {
 		{"/v1/findings/x", "Bearer tok", "application/json", `{"status":"open"}`, 404, ""},
 		{path, "Bearer tok", "application/json", `{"status":"ignored","reason":"accepted_risk","note":"` + strings.Repeat("é", 500) + `"}`, 200, "ignored"},
 		{path, "Bearer tok", "application/json", `{"status":"open"}`, 200, "open"},
-		// BUG-20: 500 emoji \u-escaped as surrogate pairs (Python's json.dumps default) are ~6 KB: fits the 8 KiB cap
+		// 500 emoji \u-escaped as surrogate pairs (Python's json.dumps default) are ~6 KB: fits the 8 KiB cap
 		{path, "Bearer tok", "application/json", `{"status":"ignored","reason":"false_positive","note":"` + strings.Repeat(`\ud83d\ude00`, 500) + `"}`, 200, "ignored"},
 		{path, "Bearer tok", "application/json", `{"status":"ignored","reason":"false_positive","note":"` + strings.Repeat(`\ud83d\ude00`, 501) + `"}`, 400, ""},
 		{path, "Bearer tok", "application/json", `{"status":"open","note":"` + strings.Repeat(" ", 8<<10) + `"}`, 400, ""}, // over 8 KiB
@@ -179,7 +179,7 @@ func TestTriageRoute(t *testing.T) {
 }
 
 // A done scan's files are served with their media type. A scan that is not done is 404 even when its files
-// already exist (BUG-11: Syft writes the SBOM mid-scan). Needs a throwaway Postgres (docs/backend/run.md).
+// already exist (Syft writes the SBOM mid-scan). Needs a throwaway Postgres (DATABASE_URL).
 func TestExportRoutesDone(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
@@ -215,12 +215,12 @@ func TestExportRoutesDone(t *testing.T) {
 		{ids["running"] + "/spdx", "Bearer tok", 404, ""},
 		{ids["running"] + "/sbom", "Bearer tok", 404, ""},
 		{ids["running"] + "/sarif", "Bearer tok", 404, ""},
-		{ids["queued"] + "/sbom", "Bearer tok", 404, ""}, // retry pending (BUG-06)
+		{ids["queued"] + "/sbom", "Bearer tok", 404, ""}, // retry pending
 		{ids["failed"] + "/sbom", "Bearer tok", 404, ""},
 	})
 }
 
-// BERITE_RESCAN_INTERVAL (D48): empty = off, a Go duration >= 1m, anything else refuses to start.
+// BERITE_RESCAN_INTERVAL: empty = off, a Go duration >= 1m, anything else refuses to start.
 func TestRescanInterval(t *testing.T) {
 	for v, want := range map[string]time.Duration{"": 0, "24h": 24 * time.Hour, "1m": time.Minute, "90m": 90 * time.Minute} {
 		if d, err := rescanInterval(v); err != nil || d != want {
@@ -234,7 +234,7 @@ func TestRescanInterval(t *testing.T) {
 	}
 }
 
-// D70: BERITE_MCP off (or empty) → /mcp is 404 for every method before any check; read/on → Host, Origin, token, then
+// BERITE_MCP off (or empty) → /mcp is 404 for every method before any check; read/on → Host, Origin, token, then
 // the MCP server (POST only). The static site's GET / keeps working next to it.
 func TestMCPRoutes(t *testing.T) {
 	for v, want := range map[string]string{"": "off", "off": "off", "read": "read", "on": "on"} {

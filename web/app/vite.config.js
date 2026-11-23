@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
-// Built files land in the landing web dir, so the Go static handler serves them at /app/ (ADR-0001, D14).
+// Built files land in the landing web dir, so the Go static handler serves them at /app/.
 export default defineConfig({
   base: '/app/',
   plugins: [vue()],

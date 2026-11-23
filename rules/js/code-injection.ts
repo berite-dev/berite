@@ -21,7 +21,7 @@ app.post('/calc', (req, res) => {
   res.json({ result, f, s })
 })
 
-// --- D46-04 / BUG-50 shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
+// --- framework shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
 @Controller('calc')
 export class CalcController {
   @Post()

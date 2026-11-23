@@ -1,5 +1,5 @@
 // Package db opens the Postgres pool, applies the embedded migrations (`berite migrate`, owner role only)
-// and checks at api/worker start that they are applied (SEC-06: runtime roles have DML grants, no DDL).
+// and checks at api/worker start that they are applied (runtime roles have DML grants, no DDL).
 package db
 
 import (

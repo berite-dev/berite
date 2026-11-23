@@ -1,4 +1,4 @@
--- D38, DAST: a scan of a web target (ZAP baseline + Nuclei) instead of a path, and the dast finding fields.
+-- DAST: a scan of a web target (ZAP baseline + Nuclei) instead of a path, and the dast finding fields.
 ALTER TABLE scan ADD COLUMN target text; -- normalised target URL of a dast scan (path holds the same value, it is the asset); NULL = a path scan
 
 ALTER TABLE finding

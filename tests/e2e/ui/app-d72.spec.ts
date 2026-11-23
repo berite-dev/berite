@@ -2,7 +2,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { signIn } from './app-helpers';
 
-// D72 "Known exploited" + EPSS in the app (t_113c9d12): the row badge and EPSS %, the detail's risk with its why, the
+// "Known exploited" + EPSS in the app: the row badge and EPSS %, the detail's risk with its why, the
 // "Most urgent first" order (sort=risk) and the "Known exploited" filter (kev=true), both kept in the URL hash.
 // Stubbed /v1/findings + /v1/scans (page.route), so any running Berite serves the app; only the token prompt is real.
 // Env: BERITE_API_TOKEN, optional BERITE_E2E_OUT (screenshots).
@@ -19,7 +19,7 @@ const dep = (id: number, name: string, ver: string, cve: string, severity: strin
   sources: [{ scanner: 'grype', rule_id: cve }, { scanner: 'osv-scanner', rule_id: cve }], scanner: 'grype', ...extra });
 // ids: the default order (most severe first, then id desc) and the risk order differ, so the test can tell them apart
 const FINDINGS = [
-  // kev + ransomware: log4j as Grype's DB of 11-16 has it (epss 0.99999 → ">99%", risk 100)
+  // kev + ransomware: log4j as Grype's DB has it (epss 0.99999 → ">99%", risk 100)
   dep(11, 'org.apache.logging.log4j/log4j-core', '2.14.1', 'CVE-2021-44228', 'critical',
     { kev: true, kev_ransomware: true, kev_added: '2021-12-10', epss: 0.99999, epss_percentile: 1, risk: 100 }),
   // kev only: a KEV entry, no known ransomware use, no EPSS → risk not rated
@@ -75,7 +75,7 @@ test('D72-01 rows: kev + ransomware, kev only, EPSS only, all null; EPSS as a pe
   expect(c).not.toBe(sev);
   // a screen reader's row name carries both
   await expect(row(page, 11).locator('.rowbtn')).toHaveAttribute('aria-label', /Known exploited · ransomware, EPSS >99%/);
-  // at 768 the badge must not squeeze the Location column to one character (it did with "· ransomware" in the badge)
+  // at 768 the badge must not squeeze the Location column to one character
   await page.setViewportSize({ width: 768, height: 1024 });
   expect((await row(page, 11).locator('.c-loc .mono').first().boundingBox())!.width, 'Location column at 768').toBeGreaterThan(80);
   await page.setViewportSize({ width: 1280, height: 720 });

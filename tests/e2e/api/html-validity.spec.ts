@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { RENDERED_PAGES } from '../helpers';
 
-// Validator runs locally (brief: no third-party requests), e.g.
+// The validator runs locally (no third-party requests), e.g.
 //   docker run --rm -p 127.0.0.1:8888:8888 ghcr.io/validator/validator:<pinned tag>
 //   BERITE_VNU_URL=http://127.0.0.1:8888
 const vnu = process.env.BERITE_VNU_URL;

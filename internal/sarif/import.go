@@ -12,17 +12,17 @@ import (
 	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
-// Limits for an imported SARIF log (D41): it is untrusted input. The body cap (20 MiB) is the caller's.
+// Limits for an imported SARIF log: it is untrusted input. The body cap (20 MiB) is the caller's.
 const (
 	MaxResults = 20000
-	MaxRules   = 20000 // per run, driver + extensions (D41-02)
-	MaxRuns    = 20    // D41-04
-	MaxTools   = 10    // distinct tool.driver.name values (D41-04)
-	MaxDepth   = 64    // nesting of objects/arrays; real SARIF (codeFlows included) stays under ~15
+	MaxRules   = 20000 // per run, driver + extensions
+	MaxRuns    = 20
+	MaxTools   = 10 // distinct tool.driver.name values
+	MaxDepth   = 64 // nesting of objects/arrays; real SARIF (codeFlows included) stays under ~15
 )
 
 // InvalidError means the log is not usable SARIF 2.1.0; Error() is the message for the client (a 400). It never
-// quotes the input or a decoder/network message (D41-02, D41-05); the cause is only for errors.As/Is and the log.
+// quotes the input or a decoder/network message; the cause is only for errors.As/Is and the log.
 type InvalidError struct {
 	msg string
 	err error
@@ -80,7 +80,7 @@ type Finding struct {
 	} `json:"rule"`
 	Level   string `json:"level"`
 	Message struct {
-		Text string `json:"text"` // text only: message.markdown is never read (D41)
+		Text string `json:"text"` // text only: message.markdown is never read
 	} `json:"message"`
 	Locations []struct {
 		PhysicalLocation struct {
@@ -123,7 +123,7 @@ func Import(r io.Reader, run func(tool string) error, res func(tool string, rule
 	err := jsonstream.Object(dec, func(k string) error {
 		switch k {
 		case "version":
-			return decode(dec, g, &version) // D41-10: under the per-value cap too
+			return decode(dec, g, &version) // under the per-value cap too
 		case "runs":
 			return jsonstream.Array(dec, func() error {
 				if runs++; runs > MaxRuns {
@@ -152,7 +152,7 @@ func Import(r io.Reader, run func(tool string) error, res func(tool string, rule
 		return err
 	case g.rerr != nil: // the body could not be read: 413 or 408 by the caller (errors.As/Is on the cause)
 		return &InvalidError{"the upload could not be read to the end", g.rerr}
-	case errors.As(err, &te): // its Value can quote a whole number token (D41-02)
+	case errors.As(err, &te): // its Value can quote a whole number token
 		kind, _, _ := strings.Cut(te.Value, " ")
 		return &InvalidError{fmt.Sprintf("a %s where %s is expected, near byte %d", kind, te.Type, g.near(dec)), err}
 	case errors.As(err, &se):
@@ -168,7 +168,7 @@ func Import(r io.Reader, run func(tool string) error, res func(tool string, rule
 }
 
 // MaxPending caps the JSON bytes of results held back because their run's tool comes after them (Semgrep writes keys
-// in alphabetical order: "results" before "tool"), together with the run's rules (held for the whole run, D41-02).
+// in alphabetical order: "results" before "tool"), together with the run's rules (held for the whole run).
 const MaxPending = 8 << 20
 
 func importRun(dec *json.Decoder, g *guard, i int, n *int, run func(string) error, res func(string, *Rule, *Finding) error) error {
@@ -319,11 +319,9 @@ func (r *Rule) size() int {
 	return n
 }
 
-// Per-value caps that keep the decoder's buffer small (measured: 20 MiB of whitespace made the process peak at 97 MB,
-// because json.Decoder keeps leading whitespace in its buffer). MaxString bytes per JSON string, MaxValue bytes per
-// result or rule (each is decoded whole), MaxLiteral bytes per number/true/false/null (json.Decoder buffers a whole
-// token: one 20 MiB number OOM-killed the api, D41-02), MaxItems commas per result or rule (a 2 MiB result of 700,000
-// empty locations decodes to ~60 MB).
+// Per-value caps that keep the decoder's buffer small (json.Decoder buffers leading whitespace and whole tokens).
+// MaxString bytes per JSON string, MaxValue bytes per result or rule (each is decoded whole), MaxLiteral bytes per
+// number/true/false/null, MaxItems commas per result or rule (a 2 MiB result of empty locations decodes to ~60 MB).
 const (
 	MaxString  = 1 << 20
 	MaxValue   = 2 << 20

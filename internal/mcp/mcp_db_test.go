@@ -29,7 +29,7 @@ import (
 )
 
 // dbFixture is an MCP server whose Service runs as berite_api (the shipped grants), over a scan root with app/, and
-// the owner pool for fixtures. Needs DATABASE_URL (a throwaway Postgres, docs/backend/run.md).
+// the owner pool for fixtures. Needs DATABASE_URL (a throwaway Postgres).
 type dbFixture struct {
 	owner *pgxpool.Pool
 	svc   *scan.Service
@@ -334,7 +334,7 @@ func TestToolsVsREST(t *testing.T) {
 		field(got, "ignored_note") != "[via MCP] restored (was ignored as accepted_risk: [via MCP] test fixture only)" {
 		t.Errorf("restore: %v", got)
 	}
-	// D70-04: the note is stored inert; a restore over MCP keeps the human decision it undid, a second restore keeps
+	// the note is stored inert; a restore over MCP keeps the human decision it undid, a second restore keeps
 	// that, and a REST restore clears it
 	got, _ = mcpCall(t, s, "set_finding_status", `{"id":`+fid+`,"status":"ignored","reason":"false_positive","note":"ok\u202e\u200b\u2028\r\nfine"}`)
 	if field(got, "ignored_note") != "[via MCP] ok    \nfine" {
@@ -430,8 +430,7 @@ func TestInjectionFixture(t *testing.T) {
 	}
 }
 
-// TestImportCapLoad (D70-01): many concurrent list_findings over import-cap rows (notes/security/d70/bigimp.py:
-// 2,000-rune texts, all '<', 6 bytes each in Go JSON) give only pages or "server busy", and the heap stays bounded.
+// TestImportCapLoad: many concurrent list_findings over import-cap rows (2,000-rune texts, all '<', 6 bytes each in Go JSON) give only pages or "server busy", and the heap stays bounded.
 func TestImportCapLoad(t *testing.T) {
 	f := newDBFixture(t)
 	sid := f.scanRow(t, "done")
@@ -491,7 +490,7 @@ func TestImportCapLoad(t *testing.T) {
 	}
 }
 
-// TestListFindingsLatency logs tools/list and a 200-finding list_findings (D70 "Measure"); it fails only past 2 s.
+// TestListFindingsLatency logs tools/list and a 200-finding list_findings; it fails only past 2 s.
 func TestListFindingsLatency(t *testing.T) {
 	f := newDBFixture(t)
 	sid := f.scanRow(t, "done")

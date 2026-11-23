@@ -21,7 +21,7 @@ import (
 	"github.com/berite-dev/berite/internal/sarif"
 )
 
-// Needs a throwaway Postgres (docs/backend/run.md); skipped when DATABASE_URL is unset.
+// Needs a throwaway Postgres; skipped when DATABASE_URL is unset.
 // Rekey touches every legacy row in that DB, which is fine for the throwaway dev DB only.
 func TestFailStaleAndRekey(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
@@ -71,7 +71,7 @@ func TestFailStaleAndRekey(t *testing.T) {
 	job(queued, 0, false)
 
 	s := &Service{Pool: pool, CloneDir: t.TempDir(), BlobDir: t.TempDir()}
-	leftovers := func(id int64) []string { // what a killed attempt leaves behind (D39-01)
+	leftovers := func(id int64) []string { // what a killed attempt leaves behind
 		n := strconv.FormatInt(id, 10)
 		return []string{filepath.Join(s.CloneDir, n, "a"), filepath.Join(s.CloneDir, n+".token"), filepath.Join(s.BlobDir, "scans", n, "src", "a")}
 	}
@@ -100,7 +100,7 @@ func TestFailStaleAndRekey(t *testing.T) {
 		}
 	}
 
-	// BUG-06: a retryable failure re-queues the scan (error says why, finished_at cleared); a deterministic one is
+	// A retryable failure re-queues the scan (error says why, finished_at cleared); a deterministic one is
 	// final at once and tells the queue not to retry. Not the last attempt here (no queue context).
 	root, vdb := t.TempDir(), t.TempDir()
 	os.MkdirAll(filepath.Join(vdb, "grype", "6"), 0o700)
@@ -157,7 +157,7 @@ func TestFailStaleAndRekey(t *testing.T) {
 	}
 }
 
-func TestFindingsFingerprint(t *testing.T) { // /v1/findings carries SARIF's partialFingerprints value (SEC-02 rule)
+func TestFindingsFingerprint(t *testing.T) { // /v1/findings carries SARIF's partialFingerprints value
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
 		t.Skip("DATABASE_URL not set")
@@ -230,7 +230,7 @@ func TestFindingsFingerprint(t *testing.T) { // /v1/findings carries SARIF's par
 		sarifFP[uri], n = cmp.Or(r.PartialFingerprints[sarif.FingerprintKey], "-"), n+1
 		return nil
 	})
-	if !maps.Equal(sarifFP, got) || n != 3 { // the grype + osv-scanner finding is one result (D32, BUG-07)
+	if !maps.Equal(sarifFP, got) || n != 3 { // the grype + osv-scanner finding is one result
 		t.Errorf("SARIF fingerprints %v (%d results) differ from /v1/findings %v", sarifFP, n, got)
 	}
 	raw, _ := os.ReadFile(dst)
@@ -266,8 +266,8 @@ func TestWriteSARIFMode(t *testing.T) { // the api reads it through the group bi
 	}
 }
 
-// TestRescans: a fixed finding that comes back is reopened (BUG-12); a tracked-only scan fixes only what it could
-// see (BUG-13). Scans are simulated: the upserts a scanner would trigger, then finish with that scan's tracked set.
+// TestRescans: a fixed finding that comes back is reopened; a tracked-only scan fixes only what it could see.
+// Scans are simulated: the upserts a scanner would trigger, then finish with that scan's tracked set.
 func TestRescans(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
@@ -353,7 +353,7 @@ func TestRescans(t *testing.T) {
 		}
 	}
 
-	// BUG-12: found, fixed, back → the same finding, open, reopened once; the scan says 1 reopened, 0 new.
+	// Found, fixed, back → the same finding, open, reopened once; the scan says 1 reopened, 0 new.
 	a := tag + "/reopen"
 	_, c := scan(a, nil, "config.go")
 	check("first", c, counts{1, 1, 0, 0})
@@ -377,7 +377,7 @@ func TestRescans(t *testing.T) {
 	_, c = scan(a, nil, "config.go") // still there: no second reopen
 	check("rescan", c, counts{1, 0, 0, 0})
 
-	// BUG-13: include_untracked scan, then a tracked-only one → .env (untracked) stays open, nothing fixed.
+	// An include_untracked scan, then a tracked-only one → .env (untracked) stays open, nothing fixed.
 	b := tag + "/scope"
 	_, c = scan(b, nil, "main.go", ".env", "dep")
 	check("untracked", c, counts{3, 3, 0, 0})
@@ -405,7 +405,7 @@ func TestRescans(t *testing.T) {
 		}
 	}
 
-	// D33: an ignored finding stays ignored when scans see it again, miss it, or see it once more, and is never
+	// An ignored finding stays ignored when scans see it again, miss it, or see it once more, and is never
 	// counted as open, new, fixed or reopened; restoring it makes it open (and counted) again.
 	e := tag + "/ignore"
 	_, c = scan(e, nil, "pem.go", "ci.yml")
@@ -437,7 +437,7 @@ func TestRescans(t *testing.T) {
 	} {
 		id, c := scan(e, nil, step.files...)
 		check(step.what, c, step.want)
-		// QA d44 Info: dup_ratio divides by the findings reported (open + ignored): 1.00 with nothing merged
+		// dup_ratio divides by the findings reported (open + ignored): 1.00 with nothing merged
 		var sc scanRow
 		idS := strconv.FormatInt(id, 10)
 		json.Unmarshal(call(t, s.Get, "/v1/scans/"+idS, "id", idS).Body.Bytes(), &sc)
@@ -447,7 +447,7 @@ func TestRescans(t *testing.T) {
 		if r := state(e)["pem.go"]; r.Status != "ignored" || r.ReopenCount != 0 || r.IgnoredReason == nil || *r.IgnoredReason != "false_positive" {
 			t.Errorf("%s: %+v, want still ignored", step.what, r)
 		}
-		// D34: the export keeps an ignored finding it reported, as an accepted external suppression with the reason.
+		// The export keeps an ignored finding it reported, as an accepted external suppression with the reason.
 		dst := filepath.Join(t.TempDir(), "f.sarif")
 		if err := s.writeSARIF(ctx, id, dst); err != nil {
 			t.Fatal(err)
@@ -480,7 +480,7 @@ func TestRescans(t *testing.T) {
 		t.Errorf("open on a fixed finding: %d %s", w.Code, w.Body)
 	}
 
-	// D34 status filter: omitted and "all" mean every status (an unknown one is 400, TestExportRoutes).
+	// Status filter: omitted and "all" mean every status (an unknown one is 400, TestExportRoutes).
 	for _, q := range []struct {
 		query string
 		want  []string
@@ -491,7 +491,7 @@ func TestRescans(t *testing.T) {
 		}
 	}
 
-	// BUG-19: fixed → ignored → restored is fixed again with its fixed_at, and the next scan does not fix it again.
+	// Fixed → ignored → restored is fixed again with its fixed_at, and the next scan does not fix it again.
 	fixedAt := state(e)["pem.go"].FixedAt
 	if w = triage(pem, `{"status":"ignored","reason":"accepted_risk"}`); w.Code != 200 {
 		t.Fatalf("ignore a fixed finding: %d %s", w.Code, w.Body)

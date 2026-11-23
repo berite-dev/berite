@@ -16,7 +16,7 @@ function inspect(name: string) {
     out = execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (e) {
     if (!String((e as { stderr?: string }).stderr).includes('permission denied')) throw e;
-    // Brief: bots without socket access use `sg docker`. Names are docker-validated ([a-zA-Z0-9_.-]).
+    // No access to the docker socket: go through `sg docker`. The name check above keeps the shell string safe.
     out = execFileSync('sg', ['docker', '-c', `docker inspect ${name}`], { encoding: 'utf8' });
   }
   return JSON.parse(out)[0];
@@ -27,7 +27,7 @@ const db = process.env.BERITE_DB_CONTAINER;
 const psql = (sql: string) =>
   execFileSync('docker', ['exec', db!, 'psql', '-U', 'berite', '-d', 'berite', '-AtXqc', sql], { encoding: 'utf8' }).trim();
 
-// SEC-06 regression: api and worker log in as non-superuser DML roles. D59: migration 0016 dropped the waitlist table.
+// api and worker log in as non-superuser DML roles; migration 0016 dropped the waitlist table.
 test('TC-49 api/worker DB sessions use non-superuser roles; no waitlist table (D59)', async ({ request }) => {
   test.skip(!db, 'set BERITE_DB_CONTAINER');
   expect((await request.get('/readyz')).status()).toBe(200); // makes sure the api pool holds a connection
@@ -38,13 +38,13 @@ test('TC-49 api/worker DB sessions use non-superuser roles; no waitlist table (D
   expect(psql(`SELECT rolsuper OR rolcreaterole OR rolcreatedb FROM pg_roles WHERE rolname = 'berite_app'`)).toBe('f');
 });
 
-// SEC-02 regression: every stored fingerprint is the keyed form (HMAC, "h1:" prefix), incl. rekeyed legacy rows.
+// Every stored fingerprint is the keyed form (HMAC, "h1:" prefix), incl. rekeyed legacy rows.
 test('TC-50 every stored finding key is a keyed fingerprint', () => {
   test.skip(!db, 'set BERITE_DB_CONTAINER');
   expect(psql(`SELECT count(*) FROM finding WHERE key NOT LIKE 'h1:%'`)).toBe('0');
 });
 
-// SEC-05 regression: the worker starts our own scanner build, not the upstream image with known CVEs.
+// The worker starts our own scanner build, not the upstream image with known CVEs.
 test('TC-51 worker is configured for the berite-gitleaks image, and that image exists', () => {
   test.skip(!worker, 'set BERITE_WORKER_CONTAINER');
   const env: string[] = inspect(worker!).Config.Env;
@@ -76,7 +76,7 @@ test('TC-32 app container healthcheck is green', async () => {
   await expect.poll(() => inspect(app!).State.Health?.Status, { timeout: 90_000 }).toBe('healthy');
 });
 
-// Added in the QA run (docs/devops/docker.md "Hardening"): read-only root fs, no capabilities, no privilege gain.
+// Hardening: read-only root fs, no capabilities, no privilege gain.
 test('TC-33 every container: read-only rootfs, cap_drop ALL, no-new-privileges; worker non-root', () => {
   for (const name of containers) {
     const h = inspect(name).HostConfig;

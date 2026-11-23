@@ -27,7 +27,7 @@ import (
 	"github.com/berite-dev/berite/internal/queue"
 )
 
-// TestRepoScanE2E (D39): a repo on a local git server (git http-backend behind basic auth that wants a fake token)
+// TestRepoScanE2E: a repo on a local git server (git http-backend behind basic auth that wants a fake token)
 // on the gateway of a fresh internal docker network, registered as https://github.com/<owner>/app. A scan by repo_id
 // of main (lodash 4.17.15), then a signed pull_request webhook for a branch that adds a secret and drops the lockfile
 // (new secret on the PR's own asset; one failure status + one comment on the fake GitHub API), then main again (lodash
@@ -67,17 +67,17 @@ func TestRepoScanE2E(t *testing.T) {
 	os.MkdirAll(work, 0o755)
 	git(bare, "init", "-q", "--bare", "-b", "main")
 	git(bare, "config", "uploadpack.allowReachableSHA1InWant", "true") // as on GitHub/GitLab: fetch a PR head by sha
-	git(bare, "config", "uploadpack.allowFilter", "true")              // and partial fetches (the target branch's .beriteignore, D60-04)
+	git(bare, "config", "uploadpack.allowFilter", "true")              // and partial fetches (the target branch's .beriteignore)
 	git(work, "init", "-q", "-b", "main")
 	os.WriteFile(filepath.Join(work, "package.json"), []byte(`{"name":"fx","version":"1.0.0","license":"MIT","dependencies":{"lodash":"4.17.15"}}`), 0o644)
 	os.WriteFile(filepath.Join(work, "package-lock.json"), []byte(`{"name":"fx","version":"1.0.0","lockfileVersion":3,"requires":true,
 		"packages":{"":{"name":"fx","version":"1.0.0","license":"MIT","dependencies":{"lodash":"4.17.15"}},
 		"node_modules/lodash":{"version":"4.17.15","license":"MIT","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz"}}}`), 0o644)
-	os.WriteFile(filepath.Join(work, ignoreName), []byte("vendor/\n"), 0o644) // D60: the base's file, 1 pattern
+	os.WriteFile(filepath.Join(work, ignoreName), []byte("vendor/\n"), 0o644) // the base's file, 1 pattern
 	git(work, "add", ".")
 	git(work, "commit", "-q", "-m", "main")
 	mainSHA := git(work, "rev-parse", "HEAD")
-	// D60-04/05: the PR's target branch has its own .beriteignore (2 patterns); on "linked" it is a symlink.
+	// The PR's target branch has its own .beriteignore (2 patterns); on "linked" it is a symlink.
 	git(work, "checkout", "-q", "-b", "release")
 	os.WriteFile(filepath.Join(work, ignoreName), []byte("vendor/\nsrc/\n"), 0o644)
 	git(work, "commit", "-q", "-am", "release")
@@ -95,7 +95,7 @@ func TestRepoScanE2E(t *testing.T) {
 	os.WriteFile(filepath.Join(work, "config.py"), []byte("aws_access_key_id = \"AKIA"+string(key)+"\"\n"), 0o644)
 	git(work, "rm", "-q", "package-lock.json", "package.json")
 	os.WriteFile(filepath.Join(work, ignoreName), []byte("*.py\nconfig.py\n"), 0o644) // the PR's own file: never read for the PR scan
-	for _, f := range []string{"README.md", "NOTICE", "CHANGES"} {                    // so *.py is under half the branch's files (D60-03)
+	for _, f := range []string{"README.md", "NOTICE", "CHANGES"} {                    // so *.py is under half the branch's files
 		os.WriteFile(filepath.Join(work, f), []byte(f+"\n"), 0o644)
 	}
 	git(work, "add", ".")
@@ -146,7 +146,7 @@ func TestRepoScanE2E(t *testing.T) {
 		if code != 202 {
 			t.Fatalf("enqueue: %d %s", code, b)
 		}
-		var payload []byte // the job as queued (a PR's carries its target branch, D60-04)
+		var payload []byte // the job as queued (a PR's carries its target branch)
 		if err := s.Pool.QueryRow(ctx, `SELECT payload FROM job WHERE payload->>'scan_id' = $1`, strconv.FormatInt(out.ID, 10)).Scan(&payload); err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +172,7 @@ func TestRepoScanE2E(t *testing.T) {
 	lodash := byKind(sc1)["dependency"]
 
 	// 2. PR webhook into release → scan of the head + feedback; release's .beriteignore applies (2 patterns), not main's
-	// (1) and not the head's own (D60-04).
+	// (1) and not the head's own.
 	pull := []byte(fmt.Sprintf(`{"action":"opened","number":9,"pull_request":{"head":{"sha":%q},"base":{"ref":"release"}},"repository":{"html_url":%q,"default_branch":"main"}}`, prSHA, repoURL))
 	sc2 := runRepoScan(s.GitHubHook, string(pull), map[string]string{"X-GitHub-Event": "pull_request", "X-Hub-Signature-256": ghSig(s.GitHubSecret, pull)})
 	if sc2.Status != "done" || *sc2.Commit != prSHA || sc2.PR == nil || *sc2.PR != 9 || byKind(sc2)["secret"] != 1 || byKind(sc2)["dependency"] != 0 ||
@@ -193,7 +193,7 @@ func TestRepoScanE2E(t *testing.T) {
 	}
 	fake.mu.Unlock()
 
-	// 2b. The same branch by name (BUG-34): its own asset url@feature; then main again below must change nothing.
+	// 2b. The same branch by name: its own asset url@feature; then main again below must change nothing.
 	sc2b := runRepoScan(s.Create, fmt.Sprintf(`{"repo_id":%d,"ref":"feature"}`, repo.ID), nil)
 	var onFeature int
 	s.Pool.QueryRow(ctx, `SELECT count(*) FROM finding WHERE asset = $1 AND kind = 'secret' AND status = 'open'`, repoURL+"@feature").Scan(&onFeature)
@@ -209,8 +209,8 @@ func TestRepoScanE2E(t *testing.T) {
 	}
 
 	// The clone itself, kept for a look: the commit's files only (no .git, so no remote or config), no token, token file gone.
-	// As a PR scan without a known target (D60): the default branch's .beriteignore comes back once (the target is the
-	// default branch: same commit), with main's tree (D60-12); the head's own stays in the tree, unread.
+	// As a PR scan without a known target: the default branch's .beriteignore comes back once (the target is the
+	// default branch: same commit), with main's tree; the head's own stays in the tree, unread.
 	dir, commit, base, ignore, err := s.clone(ctx, 1<<40, &s.GitHub, repoURL, "feature", "HEAD", "HEAD")
 	if err != nil || commit != prSHA || base || len(ignore) != 1 || ignore[0].data == nil || *ignore[0].data != "vendor/\n" ||
 		strings.Join(ignore[0].files, " ") != ".beriteignore package-lock.json package.json" {
@@ -231,8 +231,8 @@ func TestRepoScanE2E(t *testing.T) {
 		t.Errorf("git server: %d authenticated, %d denied requests; want both > 0 (git asks for credentials after a 401)", n, denied.Load())
 	}
 
-	// D60-05: a symlinked .beriteignore on the target branch is refused (a gap in the scan), never read as its target;
-	// main's file comes second (D60-09), labelled as the default branch's.
+	// A symlinked .beriteignore on the target branch is refused (a gap in the scan), never read as its target;
+	// main's file comes second, labelled as the default branch's.
 	dir, _, _, ignore, err = s.clone(ctx, 1<<40+6, &s.GitHub, repoURL, "feature", "linked", "HEAD")
 	if err != nil || len(ignore) != 2 {
 		t.Fatalf("clone into linked: %+v %v", ignore, err)
@@ -243,7 +243,7 @@ func TestRepoScanE2E(t *testing.T) {
 	}
 	os.RemoveAll(dir)
 
-	// D60-10: a tag named like a branch never stands in for it, neither as the target branch nor as the scanned ref.
+	// A tag named like a branch never stands in for it, neither as the target branch nor as the scanned ref.
 	git(work, "push", "-q", bare, "release:refs/tags/main")
 	dir, commit, _, ignore, err = s.clone(ctx, 1<<40+7, &s.GitHub, repoURL, "main", "main")
 	if err != nil || commit != mainSHA || len(ignore) != 1 || ignore[0].data == nil || *ignore[0].data != "vendor/\n" {
@@ -252,14 +252,14 @@ func TestRepoScanE2E(t *testing.T) {
 	os.RemoveAll(dir)
 	git(bare, "tag", "-d", "main")
 
-	// Refusals. A tree over the cap: nothing checked out (D39-01); no retry for it, a missing ref or a refused token (D39-05).
+	// Refusals. A tree over the cap: nothing checked out; no retry for it, a missing ref or a refused token.
 	s.RepoMaxBytes = 100 // main's three files are ~400 bytes
 	dir, _, _, _, err = s.clone(ctx, 1<<40+3, &s.GitHub, repoURL, "main")
 	if ents, _ := os.ReadDir(dir); errClass(ctx, err) != "repo_too_large" || !errors.Is(err, queue.ErrNoRetry) || len(ents) != 1 || ents[0].Name() != ".git" {
 		t.Errorf("over BERITE_REPO_MAX_BYTES: %v, clone dir %v", err, ents)
 	}
 	os.RemoveAll(dir)
-	s.RepoMaxBytes, s.RepoMaxFiles = 1<<30, 1 // main has three files (D39-12)
+	s.RepoMaxBytes, s.RepoMaxFiles = 1<<30, 1 // main has three files
 	dir, _, _, _, err = s.clone(ctx, 1<<40+5, &s.GitHub, repoURL, "main")
 	if ents, _ := os.ReadDir(dir); errClass(ctx, err) != "repo_too_large" || !errors.Is(err, queue.ErrNoRetry) || len(ents) != 1 || ents[0].Name() != ".git" {
 		t.Errorf("over BERITE_REPO_MAX_FILES: %v, clone dir %v", err, ents)

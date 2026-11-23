@@ -1,10 +1,10 @@
-# grype ignore list for berite-git-proxy (security/d68.md D68-03). Gate: grype -c deploy/git-proxy/grype.yaml docker:berite-git-proxy:1.11.3-b3 --fail-on high
+# grype ignore list for berite-git-proxy. Gate: grype -c deploy/git-proxy/grype.yaml docker:berite-git-proxy:1.11.3-b3 --fail-on high
 # Each rule is one CVE in one package version, so it stops matching when the base image ships a newer OpenSSL.
 # Drop this file when Alpine ships openssl 3.5.10 and the base digest is bumped.
 ignore:
   - vulnerability: CVE-2026-95692
     package: { name: libssl3, version: 3.5.9-r0, type: apk }
-    reason: &ossl "no Alpine fix yet; tinyproxy links only musl; OpenSSL is used only by apk/ssl_client, which never run (d68.md D68-03)"
+    reason: &ossl "no Alpine fix yet; tinyproxy links only musl; OpenSSL is used only by apk/ssl_client, which never run"
   - vulnerability: CVE-2026-95692
     package: { name: libcrypto3, version: 3.5.9-r0, type: apk }
     reason: *ossl

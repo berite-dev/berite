@@ -1,4 +1,4 @@
-// Package mcp serves Berite's MCP endpoint, POST /mcp (D70): MCP Streamable HTTP with JSON responses only, stateless.
+// Package mcp serves Berite's MCP endpoint, POST /mcp: MCP Streamable HTTP with JSON responses only, stateless.
 // It speaks 2026-07-28 (version and capabilities in each request's _meta, server/discover) and, for older clients,
 // 2025-11-25 and 2025-06-18 (initialize). Its tools (tools.go) run the REST handlers themselves, so they have the same
 // validation, limits and redaction as the token's REST API and no more power. Host, Origin and token checks wrap it
@@ -118,7 +118,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else if res, ok := rep.result.(map[string]any); ok && res["isError"] == true {
 		status += " isError"
 	}
-	// never arguments or headers (D70): the method and tool only when they are ours
+	// never arguments or headers: the method and tool only when they are ours
 	slog.Info("mcp", "method", method, "tool", tool, "status", status, "ms", time.Since(start).Milliseconds())
 	if rep.status == http.StatusAccepted {
 		w.WriteHeader(rep.status)
@@ -320,7 +320,7 @@ func shallow(b []byte) bool {
 	return true
 }
 
-// limiter allows actPerMinute act tool calls in any minute, for the whole api process (one token, D70).
+// limiter allows actPerMinute act tool calls in any minute, for the whole api process (one token).
 type limiter struct {
 	mu sync.Mutex
 	at []time.Time // the last calls, oldest first

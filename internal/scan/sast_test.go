@@ -104,7 +104,7 @@ func TestParseGosec(t *testing.T) {
 		t.Errorf("gaps %+v", gaps)
 	}
 
-	// D66-08: an error under "" alone (no package path) is a blind gap on the whole tree
+	// An error under "" alone (no package path) is a blind gap on the whole tree
 	gaps = nil
 	err := parseGosec(strings.NewReader(`{"Golang errors": {"": [{"line": 0, "column": 0, "error": "/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed"}]}, "Issues": []}`),
 		func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) })
@@ -112,7 +112,7 @@ func TestParseGosec(t *testing.T) {
 		t.Errorf("%v: gaps %+v", err, gaps)
 	}
 
-	// D66-10: a blind "" error still blinds the tree when other keys came (a sub-package's offline type error, a root
+	// A blind "" error still blinds the tree when other keys came (a sub-package's offline type error, a root
 	// package's types gap folds in); "" holding only "# command-line-arguments" repeats is dropped
 	for _, c := range []struct{ name, golangErrors, want string }{
 		{"killed+sub", `"": [{"line": 0, "error": "/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed"}, {"line": 0, "error": "# command-line-arguments\nsub/x.go:3:9: undefined: Nope"}], "/src/sub/x.go": [{"line": 3, "error": "undefined: Nope"}]`,
@@ -178,7 +178,7 @@ func TestSASTFingerprint(t *testing.T) {
 	}
 }
 
-// TestImportPath: an artifactLocation.uri becomes a path inside the asset or nothing (D41: no file access from URIs).
+// TestImportPath: an artifactLocation.uri becomes a path inside the asset or nothing (no file access from URIs).
 func TestImportPath(t *testing.T) {
 	for uri, want := range map[string]string{
 		"app/db.py": "app/db.py", "./app/db.py": "app/db.py", "src/a%20b.py": "src/a b.py", "a/./b/../c.py": "a/c.py", "a.py?x=1#f": "a.py",
@@ -244,14 +244,14 @@ func TestImportReport(t *testing.T) {
 	}
 	for in, want := range map[string]string{"Bandit": "Bandit (import)", "gitleaks": "gitleaks (import)", "Semgrep, Inc": "Semgrep  Inc",
 		"x\x00y\u202e": "x y", strings.Repeat("é", 200): strings.Repeat("é", maxTool-1) + "…", "bandit\u200b": "bandit (import)",
-		"\ufeffgo\u2060sec": "gosec (import)", "gosec\u3164": "gosec (import)", "Bandit\u034f": "Bandit (import)", // D41-11
+		"\ufeffgo\u2060sec": "gosec (import)", "gosec\u3164": "gosec (import)", "Bandit\u034f": "Bandit (import)",
 		"g\u115fo\u1160s\uffa0e\ufe0fc\U000E0100": "gosec (import)"} {
 		if got := importTool(in); got != want {
 			t.Errorf("importTool(%q) = %q, want %q", in, got, want)
 		}
 	}
-	// D41-06: invisible characters leave the snippet (ESC becomes a space), the fingerprint keeps the raw code.
-	// D41-05/08: only the first 4 KiB are redacted (a cut-off last word dropped); AWS key ids are redacted.
+	// Invisible characters leave the snippet (ESC becomes a space), the fingerprint keeps the raw code.
+	// Only the first 4 KiB are redacted (a cut-off last word dropped); AWS key ids are redacted.
 	snippet := func(code string) sastReport {
 		var f sarif.Finding
 		b, _ := json.Marshal(code)
@@ -269,7 +269,7 @@ func TestImportReport(t *testing.T) {
 	if r := snippet(long); len(r.norm) != len(long) || r.snippet != "[redacted] " {
 		t.Errorf("long snippet: %d %q", len(r.norm), r.snippet)
 	}
-	// BUG-44: gosec's SARIF (level "error" for every non-low issue): severity from its HIGH/MEDIUM/LOW tag, CWE from relationships
+	// gosec's SARIF (level "error" for every non-low issue): severity from its HIGH/MEDIUM/LOW tag, CWE from relationships
 	var gs struct{ Rules []sarif.Rule }
 	json.Unmarshal([]byte(`{"rules":[{"id":"G304","properties":{"precision":"high","tags":["security","MEDIUM"]},
 		"relationships":[{"kinds":["superset"],"target":{"id":"22","toolComponent":{"name":"CWE"}}}]}]}`), &gs)
@@ -278,7 +278,7 @@ func TestImportReport(t *testing.T) {
 	if g := importReport(&gs.Rules[0], &gf); g.severity != "medium" || !slices.Equal(g.cwe, []string{"CWE-22"}) || g.confidence != "high" {
 		t.Errorf("gosec import: %+v", g)
 	}
-	// BUG-42: QA's 8 probes (docs/qa/d41/gen_redact.py), in snippet and message: the secret part never survives
+	// 8 redaction probes, in snippet and message: the secret part never survives
 	key := "AKIA" + "QA41TESTKEY0" + "XYZ1"
 	for code, secret := range map[string]string{
 		`client = boto3.client("s3", aws_access_key_id="` + key + `")`: "QA41TESTKEY0",
@@ -304,7 +304,7 @@ func TestImportReport(t *testing.T) {
 	}
 }
 
-// TestRedactShapes (D41-09): security's round-2 shapes (Go, Python, YAML/JSON, env, DSN, Basic) in snippet, title
+// TestRedactShapes: secret shapes (Go, Python, YAML/JSON, env, DSN, Basic) in snippet, title
 // and description never keep the secret; the key name and the code around it stay readable.
 func TestRedactShapes(t *testing.T) {
 	sec := "Zq7vXk2mPw9R-h3Tn8Lb4Yc6" // fake, 24 characters: under the generic 32+ rule
@@ -317,20 +317,20 @@ func TestRedactShapes(t *testing.T) {
 		`"root:` + sec + `@tcp(db:3306)/x"`, `"root:` + sec + `@/x"`, "postgres://admin:" + sec + "@db:5432/x", "https://:" + sec + "@host/",
 		`password = "with spaces ` + sec + `"`, `password = b"` + sec + `"`, "password := `" + sec + "`", `if password == "` + sec + `" {`,
 		`Possible hardcoded password: '` + sec + `'`, `$password => "` + sec + `",`,
-		// D41-09 round 3: the rest of gosec G101's own name pattern (pw, cred, bearer)
+		// the rest of gosec G101's own name pattern (pw, cred, bearer)
 		`pw := "` + sec + `"`, `creds := "` + sec + `"`, `cred = "` + sec + `"`, `const bearer = "` + sec + `"`,
-		// D41-12: the other quote or an escaped quote inside, triple quotes, Setenv, XML, mysql -p
+		// the other quote or an escaped quote inside, triple quotes, Setenv, XML, mysql -p
 		`password = "ab'` + sec + `"`, `password = "ab\"` + sec + `"`, "password = \"\"\"\n" + sec + "\n\"\"\"", `password = '''` + sec + `'''`,
 		`os.Setenv("PASSWORD", "` + sec + `")`, `<password>` + sec + `</password>`, `mysql -uroot -p` + sec + ` db`,
-		// BUG-45: a keyword key whose value is the next key, chained / indexed keys
+		// a keyword key whose value is the next key, chained / indexed keys
 		`auth: {password: ` + sec + `}`, `cred: db_cred: ` + sec, `config.db.password = "` + sec + `"`,
 		`cfg["api"]["token"] = "` + sec + `"`, `self.secret_key = "` + sec + `"`,
-		// D41-13: T-SQL N'…', a shell value with a quoted part, an unquoted value behind any key (credential rules)
+		// T-SQL N'…', a shell value with a quoted part, an unquoted value behind any key (credential rules)
 		`PASSWORD = N'` + sec + `'`, `DBPW=abc'` + sec + `'`,
-		// D44-01: a space-separated flag value, any rule
+		// a space-separated flag value, any rule
 		`docker login -u ci --password ` + sec + ` reg`, `curl --token "` + sec + `" x`,
 	} {
-		// the name list (any rule), and D43's every-literal redaction (G101, Bandit B106, an import tagged CWE-798)
+		// the name list (any rule), and a credential rule's every-literal redaction (G101, Bandit B106, an import tagged CWE-798)
 		for _, rule := range []sastReport{{}, {ruleID: "G101"}, {ruleID: "B106"}, {ruleID: "x", cwe: []string{"CWE-798"}}} {
 			rule.title, rule.description = c, c
 			r := newSAST(rule, c)
@@ -364,7 +364,7 @@ func TestRedactShapes(t *testing.T) {
 	}
 }
 
-// TestCredentialRule (D43): a credential rule's snippet, title and description lose every string literal (any key
+// TestCredentialRule: a credential rule's snippet, title and description lose every string literal (any key
 // or none, every quoting style), the code around them stays; other rules keep their literals.
 func TestCredentialRule(t *testing.T) {
 	sec := "Qa43-" + "hunter2-Xk2mPw9R" // fake, split so the repo's own secret scan stays clean
@@ -378,12 +378,12 @@ func TestCredentialRule(t *testing.T) {
 		`if pw == "" { return 'x' }`:                 `if pw == "" { return '[redacted]' }`,
 		`Possible hardcoded password: '` + sec + `'`: `Possible hardcoded password: '[redacted]'`,
 		`It's Bob's key: "` + sec:                    `It's Bob's key: "[redacted]`, // cut off: to the end of the line
-		// D41-13: any key's unquoted or shell-style value, T-SQL N'…'
+		// any key's unquoted or shell-style value, T-SQL N'…'
 		`conn_str: ` + sec:              `conn_str: [redacted]`,
 		`PASSWORD = N'` + sec + `'`:     `PASSWORD = N'[redacted]'`,
 		`DBPW=abc'` + sec + `' ./run`:   `DBPW=[redacted]`,
 		`auth: {password: ` + sec + `}`: `auth: {password: [redacted]`,
-		// D44-01: an unquoted value to the end of its line; block scalars, YAML lists, heredocs to the end; -p / --password V
+		// an unquoted value to the end of its line; block scalars, YAML lists, heredocs to the end; -p / --password V
 		`password: abc,` + sec:                          `password: [redacted]`,
 		`password = abc&` + sec + "\nnext()":            "password = [redacted]\nnext()",
 		`password = %q(` + sec + `)`:                    `password = [redacted]`,
@@ -393,11 +393,11 @@ func TestCredentialRule(t *testing.T) {
 		"cat <<EOF > .env\nPW=" + sec + "\nEOF":         "cat <<EOF [redacted]",
 		`docker login -u ci --password ` + sec + ` reg`: `docker login -u ci --password [redacted] reg`,
 		`run -p ` + sec + ` db`:                         `run -p [redacted] db`,
-		// D67: Rust byte and raw strings (a `"` inside a raw string too): each cut to the end of the line
+		// Rust byte and raw strings (a `"` inside a raw string too): each cut to the end of the line
 		`EncodingKey::from_secret(b"` + sec + `")`: `EncodingKey:[redacted]`,
 		`const API_KEY: &str = r#"` + sec + `"#;`:  `const API_KEY: &str = [redacted]`,
 		`const K: &str = r#"a"` + sec + `"#;`:      `const K: &str = [redacted]`,
-		// D67-04: a comment on the flagged line, // to the end of its line, /* … */ (or to the end if unclosed)
+		// a comment on the flagged line, // to the end of its line, /* … */ (or to the end if unclosed)
 		`let pw = "x"; // was ` + sec + "\nf(\"http://a\") /* " + sec + ` */ g() /* ` + sec: "let pw = \"[redacted]\"; //[redacted]\nf(\"[redacted]\") /*[redacted]*/ g() /*[redacted]",
 	} {
 		for _, rule := range []sastReport{{ruleID: "B105"}, {ruleID: "G101"}, {ruleID: "g101"}, {cwe: []string{"CWE-259"}}, {cwe: []string{"CWE-321"}}} {
@@ -414,7 +414,7 @@ func TestCredentialRule(t *testing.T) {
 			}
 		}
 	}
-	// D41-13: CWE-798 as the 11th tag still makes it a credential rule
+	// CWE-798 as the 11th tag still makes it a credential rule
 	var f sarif.Finding
 	if err := json.Unmarshal([]byte(`{"ruleId": "x", "properties": {"tags": ["cwe-1", "cwe-2", "cwe-3", "cwe-4", "cwe-5", "cwe-6",
 		"cwe-7", "cwe-8", "cwe-9", "cwe-10", "cwe-11", "external/cwe/cwe-798"]},
@@ -428,7 +428,7 @@ func TestCredentialRule(t *testing.T) {
 
 // TestParseOpengrep: Opengrep 1.33.1's JSON (--json --verbose) on testdata/opengrep with rules/ (recorded with the
 // adapter's flags): rule id, file, line, severity, confidence, CWE and fix hint per result; the credential rule's
-// snippet loses its literals (D43); the file it parsed only in part is a non-blind code gap. Hand-made: a skipped file
+// snippet loses its literals; the file it parsed only in part is a non-blind code gap. Hand-made: a skipped file
 // over the size limit is a blind gap, a broken rule (an error without a path) fails the scan.
 func TestParseOpengrep(t *testing.T) {
 	f, err := os.Open("testdata/opengrep.json")
@@ -471,8 +471,8 @@ func TestParseOpengrep(t *testing.T) {
 		err := parseOpengrep(strings.NewReader(doc), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, func(p string) { scanned = append(scanned, p) })
 		return gaps, err
 	}
-	// D46-01: a file skipped as minified is a blind gap, not a silent skip (its findings would close as fixed). D49:
-	// files no rule reads (a font, a cache the ERB regex rule made Opengrep look at) are no gap; an extension-less
+	// A file skipped as minified is a blind gap, not a silent skip (its findings would close as fixed). Files
+	// no rule reads (a font, a cache the ERB regex rule made Opengrep look at) are no gap; an extension-less
 	// script is (Ruby/JS with a shebang)
 	gaps, err = parse(`{"results": [], "errors": [], "paths": {"scanned": ["/src/a.ts"], "skipped": [
 		{"path": "/src/dist/app.js", "reason": "exceeded_size_limit"}, {"path": "/src/node_modules/x.js", "reason": "cli_exclude_flags_match"},
@@ -484,14 +484,14 @@ func TestParseOpengrep(t *testing.T) {
 		gaps[2].File != "dist/app.js" || !gaps[2].blind || !strings.HasPrefix(gaps[2].Reason, "Opengrep could not check this file (skipped: exceeded_size_limit)") {
 		t.Errorf("skipped: %+v %v", gaps, err)
 	}
-	if fmt.Sprint(scanned) != "[a.ts]" { // D68: paths.scanned, /src/ cut
+	if fmt.Sprint(scanned) != "[a.ts]" { // paths.scanned, /src/ cut
 		t.Errorf("scanned %v", scanned)
 	}
 	if _, err := parse(`{"results": [], "errors": [{"code": 7, "level": "error", "type": "Rule parse error", "message": "Invalid rule schema"}]}`); err == nil ||
 		!strings.Contains(err.Error(), "opengrep: Invalid rule schema") {
 		t.Errorf("broken rule: %v", err)
 	}
-	// BUG-53: opengrep-core killed in the sandbox (no path, the wrapper's message) is an OOM, not a broken rule
+	// opengrep-core killed in the sandbox (no path, the wrapper's message) is an OOM, not a broken rule
 	var ce *classErr
 	if _, err := parse(`{"results": [], "errors": [{"level": "error", "type": "SemgrepError", "path": null, "message": "Error while running rules: \n You are seeing this because the engine was killed.\n"}]}`); !errors.As(err, &ce) || ce.class != "scanner_oom" {
 		t.Errorf("engine killed: %v", err)
@@ -501,12 +501,12 @@ func TestParseOpengrep(t *testing.T) {
 		gaps[0].Count != 2 || gaps[0].Ecosystem != "TypeScript" {
 		t.Errorf("timeout + syntax error in one file: one blind gap, %+v %v", gaps, err)
 	}
-	// D46-02: a timeout alone is blind too (Opengrep drops the file's remaining rules after 3); Ruby files are Ruby
+	// A timeout alone is blind too (Opengrep drops the file's remaining rules after 3); Ruby files are Ruby
 	if gaps, err := parse(`{"errors": [{"level": "warn", "type": "Timeout", "path": "/src/app/models/u.rb", "message": "timeout"}]}`); err != nil ||
 		len(gaps) != 1 || !gaps[0].blind || gaps[0].Ecosystem != "Ruby" || !strings.HasPrefix(gaps[0].Reason, "Opengrep checked this file only in part (Timeout") {
 		t.Errorf("timeout: %+v %v", gaps, err)
 	}
-	// QA-D68-03: the file's own path in the message is shown (the long-token redaction ate it), the rest still scrubbed
+	// The file's own path in the message is shown (not eaten by the long-token redaction), the rest still scrubbed
 	if gaps, err := parse(`{"errors": [{"level": "warn", "type": "Timeout", "path": "/src/crates/crawlx-worker/src/frontier/url_plane.rs",
 		"message": "Timeout when running r on /src/crates/crawlx-worker/src/frontier/url_plane.rs: token=abcdefghijklmnopqrstuvwxyz0123456789"}]}`); err != nil ||
 		len(gaps) != 1 || fmt.Sprint(gaps[0].Examples) != "[Timeout: Timeout when running r on crates/crawlx-worker/src/frontier/url_plane.rs: token=[redacted]]" {
@@ -514,7 +514,7 @@ func TestParseOpengrep(t *testing.T) {
 	}
 }
 
-// TestUnparsedGaps (D49): ERB templates and Ruby files Opengrep doesn't read (.rake, .ru, Rakefile) are one non-blind
+// TestUnparsedGaps: ERB templates and Ruby files Opengrep doesn't read (.rake, .ru, Rakefile) are one non-blind
 // code gap per directory and kind.
 func TestUnparsedGaps(t *testing.T) {
 	gaps := unparsedGaps([]string{"views/a.erb", "views/b.html.erb", "Rakefile", "config.ru", "views/x/c.erb", "lib/tasks/t.rake", "views/d.html.haml", "views/e.slim", "x.gemspec"})
@@ -562,8 +562,8 @@ func TestSASTTargets(t *testing.T) {
 	if _, _, og, unparsed, _, _, _ := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Rakefile show.html.erb]" {
 		t.Errorf("erb + Rakefile: %v %v", og, unparsed)
 	}
-	// D49-05: HAML, Gemfile and a non-executable ruby script are listed (an executable one is a script: a gap only if
-	// Opengrep doesn't list it as scanned, D68), a non-ruby one is no Ruby; D49-01: a Latin-1 byte in a code file
+	// HAML, Gemfile and a non-executable ruby script are listed (an executable one is a script: a gap only if
+	// Opengrep doesn't list it as scanned), a non-ruby one is no Ruby; a Latin-1 byte in a code file
 	// (.rb, .erb, .js) makes it invalid
 	os.WriteFile(filepath.Join(dir, "a.html.haml"), nil, 0o600)
 	os.WriteFile(filepath.Join(dir, "Gemfile"), nil, 0o600)
@@ -580,7 +580,7 @@ func TestSASTTargets(t *testing.T) {
 	}
 }
 
-// TestUnreadScripts (D68): an executable ruby script Opengrep did not list as scanned is a gap per directory, and
+// TestUnreadScripts: an executable ruby script Opengrep did not list as scanned is a gap per directory, and
 // blind per file (not per directory: "." would keep every finding open).
 func TestUnreadScripts(t *testing.T) {
 	gaps, files := unreadScripts(map[string]string{"tool": "Ruby", "bin/a": "Ruby", "bin/c": "Ruby"})
@@ -600,7 +600,7 @@ func gapLines(gaps []coverageGap) string {
 	return fmt.Sprint(got)
 }
 
-// TestUnreadJSScripts (D68-01/02): executable extension-less scripts whose #! line names node (`#!/bin/env node`,
+// TestUnreadJSScripts: executable extension-less scripts whose #! line names node (`#!/bin/env node`,
 // which Opengrep 2.0.0 does not read) or bun (read by no version) are scripts of ecosystem JavaScript; unread, they
 // make one blind JavaScript gap per directory, next to a Ruby one in the same directory. A non-executable node script
 // and a sh script running node are no scripts.
@@ -630,7 +630,7 @@ func TestUnreadJSScripts(t *testing.T) {
 	}
 }
 
-// TestSASTTargetsRust (D67): a .rs file runs Opengrep (ecosystem Rust). target/ and vendor/ next to a Cargo.toml and
+// TestSASTTargetsRust: a .rs file runs Opengrep (ecosystem Rust). target/ and vendor/ next to a Cargo.toml and
 // any .cargo dir are skipped and listed for --exclude; their files make no UTF-8 gap. A target/ without a Cargo.toml
 // is scanned, and so is a skip dir whose pattern would also hide it (Opengrep's --exclude matches path ends).
 func TestSASTTargetsRust(t *testing.T) {
@@ -668,7 +668,7 @@ func TestSASTTargetsRust(t *testing.T) {
 	if _, invalid, skip := run(); fmt.Sprint(skip) != "[.cargo crates/a/vendor target vendor]" || len(invalid) != 0 {
 		t.Errorf("without tools/target: skip %v invalid %v", skip, invalid)
 	}
-	// D67-02: a crate dir named like an option is skipped like any other (runSAST passes --exclude=-x/target)
+	// A crate dir named like an option is skipped like any other (runSAST passes --exclude=-x/target)
 	put("-x/Cargo.toml", "[package]\n")
 	put("-x/target/out.rs", "fn o() {}\n")
 	if _, _, skip := run(); fmt.Sprint(skip) != "[-x/target .cargo crates/a/vendor target vendor]" {
@@ -676,7 +676,7 @@ func TestSASTTargetsRust(t *testing.T) {
 	}
 }
 
-// TestSASTBelow: the D42 threshold. At low everything is reported (info too); medium drops low and info; high keeps
+// TestSASTBelow: the severity threshold. At low everything is reported (info too); medium drops low and info; high keeps
 // only high and critical.
 func TestSASTBelow(t *testing.T) {
 	for _, c := range []struct {
@@ -708,7 +708,7 @@ type zeros struct{}
 
 func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 
-// TestCapRead (D66): output up to the cap is parsed as is; one byte over is an *overCap naming the cap, whatever the
+// TestCapRead: output up to the cap is parsed as is; one byte over is an *overCap naming the cap, whatever the
 // parser said, and reading stops there (an endless stream ends). A govulncheck stream cut right after a whole object
 // parses without error, so only the cap tells it is incomplete.
 func TestCapRead(t *testing.T) {
@@ -733,7 +733,7 @@ func TestCapRead(t *testing.T) {
 	}
 }
 
-// TestCapReadValues (D66-02): one endless string or one endless value in a Bandit, gosec, Opengrep or govulncheck
+// TestCapReadValues: one endless string or one endless value in a Bandit, gosec, Opengrep or govulncheck
 // report is an *overCap after about the cap plus one read buffer, so the decoder never holds it and the scanner gets
 // a blind gap instead of the worker an OOM. Opengrep's paths.scanned (one long list of short strings) is not cut.
 func TestCapReadValues(t *testing.T) {
@@ -778,7 +778,7 @@ func TestCapReadValues(t *testing.T) {
 	}
 }
 
-// TestSASTRetained (D66-02): a Bandit report at maxSASTOutput with 20,000 reports leaves at most about the report's
+// TestSASTRetained: a Bandit report at maxSASTOutput with 20,000 reports leaves at most about the report's
 // size on the heap once runSAST's add has kept them, so it fits the worker's GOMEMLIMIT (48 MiB) next to its other
 // memory. Worst case: a report keeps its path whole, but its flagged code (snippet) only up to 500 characters and its
 // title up to 120, so the path takes the rest of each report's share.
@@ -822,8 +822,8 @@ func TestSASTRetained(t *testing.T) {
 	runtime.KeepAlive(reps)
 }
 
-// TestGosecErrorsRetained (D66-07): a gosec report just under maxSASTOutput that is nearly all "Golang errors" (3,000
-// files × a 10 KB type error each; the old whole-map decode rose ~96 MiB) stays a few MiB over the report itself
+// TestGosecErrorsRetained: a gosec report just under maxSASTOutput that is nearly all "Golang errors" (3,000
+// files × a 10 KB type error each) stays a few MiB over the report itself
 // while it streams in: live heap sampled after a GC every 1 MiB read.
 func TestGosecErrorsRetained(t *testing.T) {
 	var b strings.Builder

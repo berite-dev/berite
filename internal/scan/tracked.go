@@ -17,7 +17,7 @@ import (
 // local .env, build output, node_modules).
 // It reads the index itself, so no git binary runs on a hostile repo (core.fsmonitor and friends).
 // tracked lists every regular file the index holds (also those deleted from the work tree): the paths a
-// tracked-only scan can see (BUG-13). It is nil when src has no .git (not a work tree: the caller scans src as
+// tracked-only scan can see. It is nil when src has no .git (not a work tree: the caller scans src as
 // is) and non-nil, maybe empty, for a work tree.
 // Skipped: symlinks and submodules (gitlinks; their files live in another index), entries missing from the work
 // tree. chown hands the copy to 65534 when the worker runs as root (scanners never run as root).

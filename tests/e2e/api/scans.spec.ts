@@ -58,8 +58,8 @@ async function seedSecretDir(lineSuffix = '') {
   return { secrets, dirName, fileName, cleanup: () => rm(join(root!, dirName), { recursive: true, force: true }) };
 }
 
-// SEC-03: ways a scanned repo could switch its own secret scan off. Each one hides every finding under plain
-// `gitleaks dir` flags (checked by hand against the scanner image, docs/qa/retest.md).
+// Ways a scanned repo could switch its own secret scan off. Each one hides every finding under plain
+// `gitleaks dir` flags.
 const HOSTILE: Record<string, { suffix?: string; files?: (file: string) => Record<string, string> }> = {
   'repo .gitleaks.toml allowlists every path': {
     files: () => ({ '.gitleaks.toml': "[extend]\nuseDefault = true\n\n[allowlist]\npaths = ['''.*''']\n" }),
@@ -86,7 +86,7 @@ test('TC-16 scan path traversal / paths outside BERITE_SCAN_ROOT are rejected (4
     const res = await request.post('/v1/scans', { data });
     expect(res.status(), JSON.stringify(data)).toBe(400);
   }
-  // BUG-02 regression on the scans endpoint: exactly one JSON value.
+  // Exactly one JSON value in the body.
   const trailing = await request.post('/v1/scans', {
     headers: { 'Content-Type': 'application/json' },
     data: Buffer.from(`{"path":"${rootInApp}"} {"path":"/"}`),
@@ -94,7 +94,7 @@ test('TC-16 scan path traversal / paths outside BERITE_SCAN_ROOT are rejected (4
   expect(trailing.status(), 'trailing data').toBe(400);
 });
 
-// SEC-07 regression: outside the root, an existing and a missing path get the identical answer.
+// Outside the root, an existing and a missing path get the identical answer.
 test('TC-46 paths outside BERITE_SCAN_ROOT do not reveal whether they exist', async ({ request }) => {
   const answer = async (path: string) => {
     const res = await request.post('/v1/scans', { data: { path } });
@@ -107,7 +107,7 @@ test('TC-46 paths outside BERITE_SCAN_ROOT do not reveal whether they exist', as
   }
 });
 
-// Exploratory find (BUG-03): contract says limit 1–1000; out-of-range or junk values are silently replaced.
+// The contract says limit 1–1000: out-of-range or junk values get a 400, not a silent default.
 test('TC-35 /v1/findings rejects invalid limit/before with 400', async ({ request }) => {
   for (const q of ['limit=0', 'limit=-5', 'limit=abc', 'limit=1001', 'before=abc', 'before=-1']) {
     expect((await request.get(`/v1/findings?${q}`)).status(), q).toBe(400);
@@ -172,8 +172,7 @@ test.describe('needs BERITE_SCAN_ROOT', () => {
         expect(all).not.toContain(s);
         expect(all).not.toContain(s.slice(4)); // random part without the well-known prefix
       }
-      // SEC-02 regression: the fingerprint key is not part of the API output; since D34 `fingerprint` is the keyed
-      // h1: form by design (never the raw, unkeyed value).
+      // The fingerprint key is not part of the API output; `fingerprint` is the keyed h1: form, never the raw value.
       const rows = (await (await request.get('/v1/findings?limit=1000')).json()).findings as Record<string, unknown>[];
       expect(rows.length).toBeGreaterThan(0);
       expect(rows.filter((r) => 'key' in r || !/^h1:[0-9a-f]{64}$/.test(String(r.fingerprint)))).toEqual([]);
@@ -197,7 +196,7 @@ test.describe('needs BERITE_SCAN_ROOT', () => {
     });
   }
 
-  // SEC-09 regression: a failed scan exposes only a short error class, never daemon/scanner detail or host paths.
+  // A failed scan exposes only a short error class, never daemon/scanner detail or host paths.
   // A mode-000 dir passes the api's path check (stat only) but the worker can't open it.
   test('TC-45 a failed scan reports an error class, not internals', async ({ request }) => {
     const dirName = `qa-locked-${rand()}`;
@@ -218,8 +217,7 @@ test.describe('needs BERITE_SCAN_ROOT', () => {
     }
   });
 
-  // BUG-04 / SEC-01 regression: text/plain is a CORS "simple" request, so any web page the operator visits could
-  // POST it without a preflight.
+  // text/plain is a CORS "simple" request, so any web page the operator visits could POST it without a preflight.
   test('TC-37 POST /v1/scans refuses a non-JSON Content-Type (415)', async ({ request }) => {
     const dirName = `qa-ct-${rand()}`;
     await mkdir(join(root!, dirName));

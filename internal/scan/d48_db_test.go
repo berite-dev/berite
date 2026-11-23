@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// D48 test images: pulled once by hand (`docker pull alpine:3.12.0 alpine:3.20.3`); the test never pulls.
+// Image scan test images: pulled once by hand (`docker pull alpine:3.12.0 alpine:3.20.3`); the test never pulls.
 const oldAlpine, newAlpine = "alpine:3.12.0", "alpine:3.20.3"
 
 // create posts body to Create and returns the status and the scan id (0 unless 202).
@@ -33,7 +33,7 @@ func create(t *testing.T, s *Service, body string) (int, int64) {
 	return w.Code, out.ID
 }
 
-// TestImageScanE2E (D48): POST {"image"} for a local image: unknown → 400, a bad ref → 400; the scan exports the image
+// TestImageScanE2E: POST {"image"} for a local image: unknown → 400, a bad ref → 400; the scan exports the image
 // (stored digest = its ID), Syft + Grype + OSV find alpine 3.12.0's CVEs, SPDX 2.3 is served next to CycloneDX. The
 // asset is the ref: the same tag pointed at alpine 3.20.3 fixes the old CVEs, pointed back it reopens them. Needs
 // DATABASE_URL, BERITE_VULNDB_DIR, Docker and both alpine images.
@@ -136,7 +136,7 @@ func TestImageScanE2E(t *testing.T) {
 	if sc4 := scan(); *sc4.Reopened != *sc3.FixedFindings || !slices.Equal(slices.Sorted(slices.Values(open())), slices.Sorted(slices.Values(first))) {
 		t.Errorf("back to the old image: %+v", sc4)
 	}
-	// D48-01: layers that unpack over BERITE_IMAGE_MAX_FILES or _BYTES (alpine 3.12.0: ~500 entries, 5.6 MB unpacked,
+	// Layers that unpack over BERITE_IMAGE_MAX_FILES or _BYTES (alpine 3.12.0: ~500 entries, 5.6 MB unpacked,
 	// 2.7 MB exported with containerd's compressed layers) fail image_too_large before Syft runs, not retried, and
 	// leave nothing on disk
 	for _, lim := range [][2]int64{{0, 100}, {4 << 20, 0}} {
@@ -166,7 +166,7 @@ func TestImageScanE2E(t *testing.T) {
 	}
 }
 
-// TestReachabilityE2E (D48): a tree with two Go modules. vend/ vendors x/text v0.3.5 and calls language.Parse:
+// TestReachabilityE2E: a tree with two Go modules. vend/ vendors x/text v0.3.5 and calls language.Parse:
 // CVE-2021-38561 is reachable, CVE-2022-32149 (same package, other function) is not. dep/ needs yaml.v2 from the
 // network: govulncheck can't load it offline, so its findings stay null and dep/go.mod gets a reachability gap. The
 // reachable filter returns exactly those sets; a dir scan also gets its SPDX file. Needs DATABASE_URL,
@@ -220,7 +220,7 @@ func TestReachabilityE2E(t *testing.T) {
 		if g.Check == "reachability" {
 			reach = append(reach, g.File+" "+g.Ecosystem)
 			t.Logf("reachability gap example: %q", g.Examples)
-			if len(g.Examples) != 1 || strings.Contains(g.Examples[0], "/src/") || !goErrLine.MatchString(g.Examples[0]) { // BUG-62
+			if len(g.Examples) != 1 || strings.Contains(g.Examples[0], "/src/") || !goErrLine.MatchString(g.Examples[0]) {
 				t.Errorf("gap example %q: want one Go error line without the sandbox path", g.Examples)
 			}
 		}
@@ -251,7 +251,7 @@ func TestReachabilityE2E(t *testing.T) {
 		!bytes.Contains(b, []byte("golang.org/x/text")) {
 		t.Errorf("dir scan spdx: %.300s", b)
 	}
-	// D66: govulncheck's JSON over its cap (lowered to 100 bytes): vend/go.mod is a reachability gap naming the cap, its
+	// govulncheck's JSON over its cap (lowered to 100 bytes): vend/go.mod is a reachability gap naming the cap, its
 	// findings' reachability unknown (a cut stream is never read as complete), the scan done
 	defer func(n int64) { maxGovulncheckBytes = n }(maxGovulncheckBytes)
 	maxGovulncheckBytes = 100
@@ -270,7 +270,7 @@ func TestReachabilityE2E(t *testing.T) {
 	}
 }
 
-// TestRescanDB (D48): Rescan enqueues one copy of the last scan per due asset (dir, repo+ref, image, allowed DAST
+// TestRescanDB: Rescan enqueues one copy of the last scan per due asset (dir, repo+ref, image, allowed DAST
 // target) and nothing for an asset scanned recently, one with a queued scan, a deleted repo, a DAST target no longer
 // allowed, PR scans or imports; a second call enqueues nothing (the copies are queued). next_rescan_at is the last
 // finished scan + the interval, only on an asset's newest scan. Needs DATABASE_URL.
@@ -286,7 +286,7 @@ func TestRescanDB(t *testing.T) {
 	}
 	img := "berite-d48-rescan/" + strings.ToLower(randHex(4)) + ":1"
 	gone := "http://gone.test:80/"
-	// D48-02/03, BUG-61: a repo with push shas, one with a queued webhook scan, an image under two names, a second
+	// A repo with push shas, one with a queued webhook scan, an image under two names, a second
 	// path on the DAST origin, an image that is gone, a dir whose last scan timed out
 	var pushRepo, busyRepo int64
 	pushURL, busyURL := repoURL+"-push", repoURL+"-busy"

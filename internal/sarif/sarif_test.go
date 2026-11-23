@@ -12,9 +12,9 @@ import (
 )
 
 // TestWrite pins the export byte for byte (testdata/golden.sarif; UPDATE_GOLDEN=1 rewrites it) and validates it
-// against the vendored OASIS SARIF 2.1.0 schema (no network). One Berite run (D32): the dependency finding both
+// against the vendored OASIS SARIF 2.1.0 schema (no network). One Berite run: the dependency finding both
 // grype and osv-scanner reported is one result, its scanners and their own ids in properties.sources. An ignored
-// finding is a suppressed result (D34).
+// finding is a suppressed result.
 func TestWrite(t *testing.T) {
 	tool := Tool{"Berite", "0.1.0", "https://github.com/berite-dev/berite"}
 	dep := Out{RuleID: "CVE-2020-8203", Level: "error", Message: "Prototype Pollution in lodash (pkg:npm/lodash@4.17.15)",
@@ -41,7 +41,7 @@ func TestWrite(t *testing.T) {
 	if validate(t, bytes.Replace(buf.Bytes(), []byte(`"level":"error"`), []byte(`"level":"fatal"`), 1)) == nil {
 		t.Error("schema check accepts an invalid level") // proves the validator really runs
 	}
-	// D34: the ignored secret stays in, suppressed (the schema checks kind and status against its enums).
+	// the ignored secret stays in, suppressed (the schema checks kind and status against its enums).
 	if strings.Count(buf.String(), `"suppressions"`) != 1 ||
 		!strings.Contains(buf.String(), `"suppressions":[{"kind":"external","status":"accepted","justification":"false_positive: test fixture, not a real key"}]`) {
 		t.Error("want exactly the secret suppressed, kind external, status accepted, with its justification")
@@ -50,7 +50,7 @@ func TestWrite(t *testing.T) {
 		t.Error("schema check accepts an invalid suppression status")
 	}
 
-	// Read back: one run, each fingerprint once (DefectDojo drops ids repeated across results, BUG-07).
+	// Read back: one run, each fingerprint once (DefectDojo drops ids repeated across results).
 	fps := map[string]int{}
 	if err := Each(bytes.NewReader(golden), func(r *Result) error { fps[r.PartialFingerprints[FingerprintKey]]++; return nil }); err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestWrite(t *testing.T) {
 		t.Errorf("empty export: %d runs", n)
 	}
 
-	// D69 c0: run properties (an EOL distro's coverage gap) stay schema-valid; nil writes none (checked above).
+	// run properties (an EOL distro's coverage gap) stay schema-valid; nil writes none (checked above).
 	buf.Reset()
 	gaps := []map[string]any{{"check": "vulnerabilities", "ecosystem": "ubuntu 18.04", "count": 89}}
 	if err := Write(&buf, tool, map[string]any{"coverage_gaps": gaps}, slices.Values([]Out{dep})); err != nil {

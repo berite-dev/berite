@@ -3,7 +3,7 @@ import AxeBuilder from '@axe-core/playwright';
 
 test.describe.configure({ timeout: 60_000 });
 
-// D54 public docs at /docs/ (Zensical). TC-57 axe, TC-58 CSP + no third-party requests, TC-59 internal links.
+// The public docs at /docs/ (Zensical): axe, CSP + no third-party requests, internal links.
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
 // 4 page types: landing grid, numbered steps + admonitions, wide reference tables, API page with long code blocks.
 const DOC_PAGES = ['/docs/', '/docs/run/install/', '/docs/run/configuration/', '/docs/api/scans/'];
@@ -80,7 +80,7 @@ test('TC-59 docs: every internal link and #anchor resolves', async ({ request })
   expect(broken).toEqual([]);
 });
 
-// D65: a long error answer in a table's first column must not push "Why" off-screen on a desktop (phones may scroll).
+// A long error answer in a table's first column must not push "Why" off-screen on a desktop (phones may scroll).
 test('DOCS-TABLES /docs/api/scans/ at 1440: no table is wider than its column', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/docs/api/scans/');

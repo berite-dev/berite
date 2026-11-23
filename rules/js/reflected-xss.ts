@@ -26,14 +26,14 @@ router.get('/hello', (ctx) => {
   ctx.body = `<p>Hello ${ctx.query.name}</p>`
 })
 
-// --- D46-04 / BUG-50 shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
+// --- framework shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
 http.createServer((req, res) => {
   const name = new URL(req.url, 'http://x').searchParams.get('name')
   // ruleid: berite.js.reflected-xss
   res.end('<h1>Hello ' + name + '</h1>')
 })
 
-// BUG-51: the body is file or DB content, not the request value
+// the body is file or DB content, not the request value
 app.get('/doc', async (req, res) => {
   // ok: berite.js.reflected-xss
   res.send(await fsp.readFile(path.join(DOCS, path.basename(req.query.name))))

@@ -21,9 +21,9 @@ import (
 // of files can exceed it (413, no scan); raise it if that happens.
 const maxHook = 1 << 20
 
-// GitHubHook handles POST /v1/hooks/github (D39). 404 while BERITE_GITHUB_WEBHOOK_SECRET is unset; 401 unless
+// GitHubHook handles POST /v1/hooks/github. 404 while BERITE_GITHUB_WEBHOOK_SECRET is unset; 401 unless
 // X-Hub-Signature-256 is the HMAC-SHA256 of this exact body (constant-time compare). push to the default branch →
-// a scan of the pushed sha; pull_request opened/synchronize/reopened, or edited with changes.base (a retarget, D60-09)
+// a scan of the pushed sha; pull_request opened/synchronize/reopened, or edited with changes.base (a retarget)
 // → a scan of the head sha that posts feedback.
 // Anything else, and events for repos that are not registered, → 204. A scan → 202 {"id"}; the scan runs async.
 func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +48,7 @@ func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 		Changes            struct{ Base json.RawMessage } // set on an edited PR whose target branch changed
 		PullRequest        struct {
 			Head struct{ SHA string }
-			Base struct{ Ref string } // the target branch (D60)
+			Base struct{ Ref string } // the target branch
 		} `json:"pull_request"`
 		Repository struct {
 			HTMLURL       string `json:"html_url"`
@@ -66,7 +66,7 @@ func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "pull_request":
-		// edited with changes.base = the PR was retargeted: rescan against the new target's file (D60-09)
+		// edited with changes.base = the PR was retargeted: rescan against the new target's file
 		if ev.Action == "opened" || ev.Action == "synchronize" || ev.Action == "reopened" || ev.Action == "edited" && ev.Changes.Base != nil {
 			s.hookScan(w, r, body, "github", ev.Repository.HTMLURL, ev.PullRequest.Head.SHA, &ev.Number, ev.PullRequest.Base.Ref, ev.Action == "edited")
 			return
@@ -75,10 +75,10 @@ func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent) // ping, other events and actions, other branches
 }
 
-// GitLabHook handles POST /v1/hooks/gitlab (D39) like GitHubHook, authenticated by X-Gitlab-Token =
+// GitLabHook handles POST /v1/hooks/gitlab like GitHubHook, authenticated by X-Gitlab-Token =
 // BERITE_GITLAB_WEBHOOK_SECRET (constant-time; GitLab signs nothing, so the token is the only check). Push Hook to the
 // default branch → its checkout sha; Merge Request Hook open/reopen, or update with new commits (oldrev) or a new
-// target branch (changes.target_branch, D60-09) → the last commit, with feedback on the MR.
+// target branch (changes.target_branch) → the last commit, with feedback on the MR.
 func (s *Service) GitLabHook(w http.ResponseWriter, r *http.Request) {
 	if s.GitLabSecret == "" {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
@@ -103,7 +103,7 @@ func (s *Service) GitLabHook(w http.ResponseWriter, r *http.Request) {
 			IID          int
 			Action       string
 			OldRev       string
-			TargetBranch string              `json:"target_branch"` // D60
+			TargetBranch string              `json:"target_branch"`
 			LastCommit   struct{ ID string } `json:"last_commit"`
 		} `json:"object_attributes"`
 		Changes struct {
@@ -121,7 +121,7 @@ func (s *Service) GitLabHook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "Merge Request Hook":
-		// update with changes.target_branch = the MR was retargeted: rescan against the new target's file (D60-09)
+		// update with changes.target_branch = the MR was retargeted: rescan against the new target's file
 		retarget := ev.Attrs.Action == "update" && ev.Changes.TargetBranch != nil
 		if a := ev.Attrs.Action; a == "open" || a == "reopen" || a == "update" && ev.Attrs.OldRev != "" || retarget {
 			s.hookScan(w, r, body, "gitlab", ev.Project.WebURL, ev.Attrs.LastCommit.ID, &ev.Attrs.IID, ev.Attrs.TargetBranch, retarget)
@@ -145,21 +145,21 @@ func hookBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return body, true
 }
 
-// maxQueuedHooks caps queued scans per repo that a webhook may add to (D39-02): the worker is serial, so a flood of
+// maxQueuedHooks caps queued scans per repo that a webhook may add to: the worker is serial, so a flood of
 // distinct events would starve every other scan. shortcut: a fixed 5; make it a setting if a busy repo needs more.
 const maxQueuedHooks = 5
 
-// deliveryHeader names each provider's delivery id; hookWindow is how long a delivery is remembered (D44).
+// deliveryHeader names each provider's delivery id; hookWindow is how long a delivery is remembered.
 var deliveryHeader = map[string]string{"github": "X-GitHub-Delivery", "gitlab": "X-Gitlab-Event-UUID"}
 
 const hookWindow = "30 days"
 
 // hookScan enqueues a scan of sha for the registered repo at webURL (204 if there is none) and answers 202. A delivery
 // seen in the last hookWindow (same delivery id or same body) answers 202 with the scan it got then, whatever that
-// scan's state (replays after the scan finished, D39-02 residual). A queued or running scan of the same repo, sha and
+// scan's state (replays after the scan finished). A queued or running scan of the same repo, sha and
 // PR/MR answers 202 with its id (redeliveries, events that repeat a sha); 429 when the repo has maxQueuedHooks queued
-// scans already. base: a PR/MR's target branch (D60; "" = the default branch), checked like a ref. retarget: the event
-// changed that target, so a queued or running scan of the sha (against the old target's file) is not reused (D60-09).
+// scans already. base: a PR/MR's target branch ("" = the default branch), checked like a ref. retarget: the event
+// changed that target, so a queued or running scan of the sha (against the old target's file) is not reused.
 func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, provider, webURL, sha string, pr *int, base string, retarget bool) {
 	h, canon, err := s.parseRepo(webURL)
 	if err != nil || h.Name != provider {
@@ -183,7 +183,7 @@ func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, 
 		err := tx.QueryRow(r.Context(), `SELECT id, url FROM repo WHERE lower(url) = lower($1) AND provider = $2`, canon, provider).Scan(&repoID, &url)
 		if err == nil {
 			// Concurrent deliveries for one repo take turns, so a replay always sees the scan it repeats. An advisory lock,
-			// not FOR UPDATE: berite_api has no UPDATE on repo (D39-13). 39 = this lock's key space; hashint8 never overflows.
+			// not FOR UPDATE: berite_api has no UPDATE on repo. 39 = this lock's key space; hashint8 never overflows.
 			_, err = tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(39, hashint8($1))`, repoID)
 		}
 		if err == nil {

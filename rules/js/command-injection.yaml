@@ -1,4 +1,4 @@
-# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Berite rule pack, JavaScript/TypeScript. Written from scratch for Berite.
 # Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
 rules:
   - id: berite.js.command-injection
@@ -16,7 +16,7 @@ rules:
         shell: true; validate the value against an allow-list.
     mode: taint
     pattern-sources:
-      # --- shared framework sources (D46-04, BUG-50): the same block in every taint rule ---
+      # --- shared framework sources: the same block in every taint rule ---
       # plain Node http: the request URL (also parsed: new URL(req.url, base), url.parse(req.url, true).query)
       - patterns:
           - pattern-either:
@@ -134,7 +134,7 @@ rules:
           - pattern: shellescape(...)
           - pattern: $Q.quote(...)
     pattern-sinks:
-      # D46-07: the promisified exec (const run = promisify(exec)) and shelljs's exec both run a shell
+      # the promisified exec (const run = promisify(exec)) and shelljs's exec both run a shell
       - patterns:
           - pattern-either:
               - patterns:

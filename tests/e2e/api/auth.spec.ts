@@ -1,6 +1,6 @@
 import { test, expect, request as pw } from '@playwright/test';
 
-// SEC-01 regressions: the scan API fails closed (bearer token) and refuses foreign Host names (DNS rebinding).
+// The scan API fails closed (bearer token) and refuses foreign Host names (DNS rebinding).
 const V1 = [
   ['GET', '/v1/findings'],
   ['GET', '/v1/scans/1'],

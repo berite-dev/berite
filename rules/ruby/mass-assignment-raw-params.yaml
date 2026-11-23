@@ -1,4 +1,4 @@
-# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Berite rule pack, Ruby. Written from scratch for Berite.
 # Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
 rules:
   - id: berite.ruby.mass-assignment-raw-params

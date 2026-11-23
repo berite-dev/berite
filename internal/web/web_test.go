@@ -16,7 +16,7 @@ func TestStatic(t *testing.T) {
 	os.Mkdir(filepath.Join(dir, "nolist"), 0o700)
 	os.WriteFile(filepath.Join(dir, "nolist", "x.txt"), []byte("x"), 0o600)
 	os.Symlink("/etc/hostname", filepath.Join(dir, "leak"))
-	// SEC-10: dotfiles that end up in the web dir by mistake.
+	// dotfiles that end up in the web dir by mistake.
 	os.WriteFile(filepath.Join(dir, ".env"), []byte("SECRET"), 0o600)
 	os.MkdirAll(filepath.Join(dir, ".git"), 0o700)
 	os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("SECRET"), 0o600)
@@ -65,7 +65,7 @@ func TestDecodeJSON(t *testing.T) {
 	for body, ok := range map[string]bool{
 		`{"path":"a"}`:              true,
 		"{\"path\":\"a\"}\n \t":     true,
-		`{"path":"a"} {"path":"b"}`: false, // BUG-02
+		`{"path":"a"} {"path":"b"}`: false,
 		`{"path":"a"}x`:             false,
 		`{"path":"a"`:               false,
 		``:                          false,
@@ -79,7 +79,7 @@ func TestDecodeJSON(t *testing.T) {
 	}
 }
 
-// D70: a browser page on another origin (DNS rebinding, a plain cross-site fetch) is refused before anything else;
+// A browser page on another origin (DNS rebinding, a plain cross-site fetch) is refused before anything else;
 // no Origin (CLI agents, curl) passes.
 func TestRequireOrigin(t *testing.T) {
 	h := RequireOrigin([]string{"localhost", "127.0.0.1", " ::1"}, func(w http.ResponseWriter, r *http.Request) {})

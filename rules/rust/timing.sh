@@ -1,8 +1,8 @@
 #!/bin/sh
-# D67-08 timing check: the shared format! source regex must stay linear. Scans a ~200 KB handler of
+# Timing check: the shared format! source regex must stay linear. Scans a ~200 KB handler of
 # `vec![format!("x", 1, 2), …]` (no `, ident.` argument) plus a planted command injection with the adapter's flags in
-# the Opengrep image; fails if the scan takes 30 s or more or the plant is not reported (the quadratic regex took
-# 273 s here). Usage: rules/rust/timing.sh (Docker as for rules/test.sh). Licence: AGPL-3.0, see LICENSE.
+# the Opengrep image; fails if the scan takes 30 s or more or the plant is not reported (a quadratic regex takes
+# minutes). Usage: rules/rust/timing.sh (Docker as for rules/test.sh). Licence: AGPL-3.0, see LICENSE.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 image=${BERITE_OPENGREP_IMAGE:-berite-opengrep:2.0.0}

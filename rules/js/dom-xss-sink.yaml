@@ -1,4 +1,4 @@
-# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Berite rule pack, JavaScript/TypeScript. Written from scratch for Berite.
 # Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
 rules:
   - id: berite.js.dom-xss-sink
@@ -15,9 +15,8 @@ rules:
       fix_hint: >-
         Set text instead (textContent, innerText, createTextNode), build elements with the DOM API, or pass the HTML
         through a sanitizer such as DOMPurify.sanitize first.
-    # BUG-49: a taint rule now, from browser sources only; a value of unknown origin (static text, numbers, a vendored
-    # library's own markup) is no longer reported. Not modelled: data fetched from the server (stored XSS) and flows
-    # across files.
+    # browser sources only: a value of unknown origin (static text, numbers, a vendored library's markup) is not
+    # reported. Not modelled: data fetched from the server (stored XSS), flows across files.
     mode: taint
     pattern-sources:
       - pattern-either:
