@@ -1,6 +1,6 @@
 # grype ignore list for berite-bandit:1.9.4. Gate: grype -c deploy/bandit/grype.yaml docker:berite-bandit:1.9.4 --fail-on high
-# Each rule is one CVE in one package version, so it stops matching when the base image ships a newer sqlite-libs.
-# Drop this file when Alpine 3.24 has a fixed sqlite and the python:3.14-alpine base digest is bumped.
+# Each rule is one CVE in one package version, so it stops matching when the image gets a newer package.
+# Drop this file when Alpine 3.24 has sqlite >= 3.54 and openssl > 3.5.9-r1 and the python:3.14-alpine base digest is bumped.
 ignore:
   - vulnerability: CVE-2026-119373
     package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
@@ -16,4 +16,36 @@ ignore:
     reason: "sqlite3 CLI .recover; no Alpine fix yet; the image ships no sqlite3 CLI"
   - vulnerability: CVE-2026-119170
     package: { name: python, version: 3.14.10, type: binary }
-    reason: "hashlib FIPS-enforcement regression, only with OpenSSL in FIPS mode (never here); 3.14.11 not released yet (2026-11-15)"
+    reason: "hashlib FIPS-enforcement regression, only with OpenSSL in FIPS mode (never here); the fix (3.14.11) needs a base bump"
+  # OpenSSL 3.5.9-r1: 5 CVEs x libssl3/libcrypto3, no Alpine fix yet. Its users here: Python's _ssl/_hashlib, apk,
+  # busybox ssl_client and Alpine's c_rehash. Bandit runs with no network, so it makes no TLS connection at all.
+  - vulnerability: CVE-2026-124709
+    package: { name: libssl3, version: 3.5.9-r1, type: apk }
+    reason: &quic "OpenSSL's QUIC stack; no file in the image imports a QUIC method (OSSL_QUIC_*, SSL_new_listener) and Bandit has no network"
+  - vulnerability: CVE-2026-124709
+    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
+    reason: *quic
+  - vulnerability: CVE-2026-107494
+    package: { name: libssl3, version: 3.5.9-r1, type: apk }
+    reason: *quic
+  - vulnerability: CVE-2026-107494
+    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
+    reason: *quic
+  - vulnerability: CVE-2026-121482
+    package: { name: libssl3, version: 3.5.9-r1, type: apk }
+    reason: &cms "CMS/PKCS#7 SignedData verification with CRL checks; no file in the image imports CMS_verify or PKCS7_verify"
+  - vulnerability: CVE-2026-121482
+    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
+    reason: *cms
+  - vulnerability: CVE-2026-84786
+    package: { name: libssl3, version: 3.5.9-r1, type: apk }
+    reason: &dane "DANE-enabled TLS client; no file in the image imports SSL_dane_enable and Bandit has no network"
+  - vulnerability: CVE-2026-84786
+    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
+    reason: *dane
+  - vulnerability: CVE-2026-107493
+    package: { name: libssl3, version: 3.5.9-r1, type: apk }
+    reason: &pemstack "needs a caller passing its own stack to PEM_X509_INFO_read_bio_ex; Python's _ssl never calls it, OpenSSL's CA loading and c_rehash (install time only) pass none"
+  - vulnerability: CVE-2026-107493
+    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
+    reason: *pemstack
