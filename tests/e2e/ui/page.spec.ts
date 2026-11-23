@@ -71,6 +71,27 @@ for (const path of RENDERED_PAGES.filter((p) => p !== '/')) {
   });
 }
 
+// The hero demo has a finding at every severity: each ledger button works, shows only its own rows, and the count on
+// the button matches them. It opens on Critical, most severe first. At 1440 px the text column's box overlaps the
+// Critical button, so this also checks that a real click reaches it.
+test('hero ledger: all four severities have rows, one severity shown at a time', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' }); // no settle animation, so the click lands where the layout puts it
+  await page.goto('/');
+  const hero = page.locator('.frag-findings');
+  await expect(hero.locator('.ledger button[aria-pressed="true"]')).toHaveText(/Critical/);
+  for (const sev of ['Critical', 'High', 'Medium', 'Low']) {
+    const btn = hero.locator('.ledger button', { hasText: sev });
+    await expect(btn, sev).toBeEnabled();
+    await btn.click();
+    await expect(btn, sev).toHaveAttribute('aria-pressed', 'true');
+    const n = Number(await btn.locator('.value').textContent());
+    expect(n, sev).toBeGreaterThan(0);
+    await expect(hero.locator('tbody tr:visible'), sev).toHaveCount(n);
+    await expect(hero.locator(`tbody tr:visible .sev-${sev.toLowerCase()}`), sev).toHaveCount(n);
+  }
+});
+
 // The landing terminal must stay copy-pasteable: every "$ command" is in README "Quick start" (a trailing
 // "| jq …" display filter is allowed).
 test('TC-48 landing terminal commands match README "Quick start"', async ({ page }) => {
