@@ -29,7 +29,7 @@ export async function GET(request) {
   return fetch(target)
 }
 
-// --- D46-04 / BUG-50 shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
+// --- framework shapes (Nest decorators, Next params/searchParams/formData, plain http req.url) ---
 @Controller('fetch')
 export class FetchController {
   constructor(private readonly http: HttpService) {}
@@ -45,7 +45,7 @@ export async function middleware(request) {
   return fetch(new URL('/api/health', request.url))
 }
 
-// D46-07 sinks
+// superagent
 app.get('/proxy2', async (req, res) => {
   // ruleid: berite.js.ssrf
   const r = await superagent(req.query.url)

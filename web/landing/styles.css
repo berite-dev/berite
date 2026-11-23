@@ -1,5 +1,5 @@
-/* Berite landing v5 (D52 copy round; v4 archived in docs/frontend/archive/v4-final): taste-skill direction "The product performs" (seed 2103805475), hero "Fragment on a shaped stage".
-   Colour and type tokens are web/app/src/tokens.css (D31 Vault blue), copied below so the landing needs no build step.
+/* Berite landing page. Direction "The product performs", hero "Fragment on a shaped stage".
+   Colour and type tokens are web/app/src/tokens.css ("Vault blue"), copied below so the landing needs no build step.
    Dark is the default; light only through prefers-color-scheme. Five type sizes outside fragments: 84 / 52 / 22 / 17 / 15.
    Inside [data-ui] fragments the app's own rules apply (web/app/src/app.css, scoped). */
 
@@ -86,7 +86,7 @@ h2 { font-size: var(--l); line-height: 1.05; font-weight: 500; letter-spacing: -
 /* ---------- top bar ---------- */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 28px var(--m) 0; }
 .word { display: block; }
-.word img { display: block; width: auto; height: 36px; } /* D62 lockup: letters ~24px tall, over the guide's 24px-canvas minimum */
+.word img { display: block; width: auto; height: 36px; } /* lockup: letters ~24px tall, at least the logo's 24px minimum */
 .top ul { display: flex; flex-wrap: wrap; gap: 8px 28px; }
 .top ul a { font-size: var(--s); text-decoration: none; }
 .top ul a:hover { text-decoration: underline; }
@@ -162,7 +162,7 @@ h1 .line > span { display: block; }
 .items .what { font-size: var(--mid); line-height: 1.3; font-weight: 500; }
 .items .when { grid-column: 2; grid-row: 1; color: var(--muted); font-size: var(--s); text-align: right; }
 .items .line { grid-column: 1 / -1; max-width: 52ch; }
-/* the one place for scanner names (D53): collapsed, works without JS */
+/* the one place for scanner names: collapsed, works without JS */
 .which { margin-top: 72px; }
 .which summary { width: fit-content; padding: 8px 0; color: var(--brand); font-size: var(--mid); font-weight: 500; cursor: pointer; }
 .which summary:hover { text-decoration: underline; text-underline-offset: 4px; }
@@ -171,11 +171,11 @@ h1 .line > span { display: block; }
 .which dd { margin: 0; font-variant-numeric: tabular-nums; }
 .which p { margin-top: 20px; }
 
-/* ---------- where Berite runs: efe's statement, then self-hosted at a glance (D59) ---------- */
+/* ---------- where Berite runs: the statement, then self-hosted at a glance ---------- */
 .editions { margin: var(--gap-sec) var(--m) 0; }
 .ed-head { display: grid; grid-template-columns: 5fr 7fr; gap: 24px 48px; align-items: start; margin-bottom: 48px; }
 .statement { max-width: 30ch; font-size: 36px; line-height: 1.2; letter-spacing: -0.02em; text-wrap: balance; }
-.editions .promise { max-width: 60ch; margin: 0 0 40px; font-size: var(--mid); line-height: 1.4; color: var(--muted); } /* D50 */
+.editions .promise { max-width: 60ch; margin: 0 0 40px; font-size: var(--mid); line-height: 1.4; color: var(--muted); }
 .editions table { width: 100%; border-collapse: collapse; font-size: var(--mid); line-height: 1.35; }
 .editions th, .editions td { padding: 20px 24px; text-align: left; vertical-align: top; }
 .editions tbody th { width: 42%; font-weight: 400; color: var(--muted); } /* values start near the statement's edge (.ed-head 5fr/7fr) */
@@ -265,7 +265,7 @@ h1 .line > span { display: block; }
 [data-ui] .sev-low { color: var(--sev-low); }
 [data-ui] .st-ignored::before { border-color: var(--muted); background: var(--muted); }
 [data-ui] .st-failed::before { border-color: var(--danger); background: var(--danger); }
-/* D45 pull request stage: Berite's status + comment, as feedback.go writes them */
+/* pull request stage: Berite's status + comment, as feedback.go writes them */
 [data-ui].frag-scan td code { overflow-wrap: anywhere; }
 [data-ui].frag-pr .panel + .panel { margin-top: var(--gap); }
 [data-ui].frag-pr .counts { width: auto; margin: 12px 0; }
@@ -307,7 +307,7 @@ h1 .line > span { display: block; }
 [data-ui] .detail dl + .frag-h { margin: 20px 0 8px; }
 [data-ui] .sources li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--rule); }
 
-/* ---------- motion (step 9): transform and opacity only, nothing hidden without it ---------- */
+/* ---------- motion: transform and opacity only, nothing hidden without it ---------- */
 @media (prefers-reduced-motion: no-preference) {
   h1 .line > span { animation: rise 900ms var(--ease) both; }
   h1 .line + .line > span { animation-delay: 110ms; }

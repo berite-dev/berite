@@ -3,9 +3,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import { TOKEN, signIn } from './app-helpers';
 
-// D48 quick wins in the app UI (t_b61363fc, docs/qa/d48.md): container-image scans, the SPDX export, Go reachability
-// badges + filter + gap group, and the next-rescan line. Isolated QA stack only (never efe's): D48-01 starts one image
-// scan. Needs a DB holding (docs/qa/d48/):
+// Container-image scans, the SPDX export, Go reachability badges + filter + gap group, and the next-rescan line in
+// the app UI. Isolated stack only: the image test starts one image scan. Needs a DB holding:
 //   BERITE_E2E_D48_IMAGE (default alpine:3.20.3)  an image in the host's Docker with a done image scan
 //   BERITE_E2E_D48_REACH (default qa-d48-reach)   a done dir scan with reachable true + false Go findings and a
 //                                                  "reachability" gap (a module that can't load offline)
@@ -136,7 +135,7 @@ test('D48-02 image scan detail: Image + Image ID, image note, Download SPDX = th
 });
 
 test('D48-03 Reachability filter: Any by default = every finding; Reachable / Not reachable / Unknown = the API; badges on rows and detail', async ({ page }) => {
-  test.setTimeout(180_000); // QA D66: with a big DB (hermes-agent, ~5,000 findings) the 7 axe runs alone take ~90 s
+  test.setTimeout(180_000); // with a big DB (~5,000 findings) the 7 axe runs alone take ~90 s
   const all = await allFindings(page, 'status=all');
   const dep = all.filter((f) => f.kind === 'dependency');
   const want = { true: dep.filter((f) => f.reachable === true), false: dep.filter((f) => f.reachable === false),
@@ -147,7 +146,7 @@ test('D48-03 Reachability filter: Any by default = every finding; Reachable / No
   await ready(page);
   await expect(reachBox(page)).toHaveValue('');
   await expect(reachBox(page).locator('option:checked')).toHaveText('Any');
-  await expect(count(page)).toHaveText(new RegExp(` of ${n(all.length)}$`)); // nothing hidden by default (D33)
+  await expect(count(page)).toHaveText(new RegExp(` of ${n(all.length)}$`)); // nothing hidden by default
   // keyboard: Tab to the filter, arrow through the options
   await tabTo(page, reachBox(page));
   for (const [k, label] of [['true', 'Reachable'], ['false', 'Not reachable'], ['unknown', 'Unknown']] as const) {

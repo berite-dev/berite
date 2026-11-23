@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Berite's Opengrep image (D46, D68): the upstream static linux release (LGPL-2.1, run only as a separate process) +
+# Berite's Opengrep image: the upstream static linux release (LGPL-2.1, run only as a separate process) +
 # Berite's own rule pack at /rules, on distroless static: no shell, no package manager. Since 2.0.0 the release is one
 # statically linked binary (no bundled Python, nothing unpacked at run time, no musl loader or zlib needed), so the
 # image is just that file. Rules are the last layer: a rules/ change rebuilds in seconds.
@@ -23,7 +23,7 @@ ADD --checksum=sha256:5a6434699a1ffa5a68a1d93ffc8df80dca4e683b37575046ddfc2cb6a5
 
 # Keyless sigstore check (Fulcio cert + Rekor entry, needs network at build time): signed by opengrep's release workflow.
 # Since 2.0.0 it signs from refs/heads/main (1.x: a release-v<version> branch), so the workflow sha pins the build:
-# it is the v<OPENGREP_VERSION> tag commit (D68-04). Bump it with the version.
+# it is the v<OPENGREP_VERSION> tag commit. Bump it with the version.
 FROM ghcr.io/sigstore/cosign/cosign:v3.1.4@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d AS verify
 # ADD wrote them root 0600 and cosign runs as 65532 (the dir needs x too)
 COPY --from=fetch --chmod=0755 /dl /dl

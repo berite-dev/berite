@@ -233,7 +233,7 @@ func dockerAPI(t *testing.T, ctx context.Context, method, path string, body, out
 	}
 }
 
-// TestDASTNetworkMembers (D38-05): a container on the DAST network that is not an allow-listed host fails the scan
+// TestDASTNetworkMembers: a container on the DAST network that is not an allow-listed host fails the scan
 // (dast_network, not retried) before any scanner runs; the target container itself, by alias, and Berite's own
 // sandboxes are fine. Needs DATABASE_URL, BERITE_VULNDB_DIR and the Docker socket (image berite-git:2.54.0).
 func TestDASTNetworkMembers(t *testing.T) {
@@ -256,7 +256,7 @@ func TestDASTNetworkMembers(t *testing.T) {
 	if err != nil || len(members) != 2 || stranger(members, s.DASTTargets) != "" {
 		t.Fatalf("members %+v (%v): want 2, no stranger", members, err)
 	}
-	// D44-02: a container that only carries the sandbox label (another worker's, or anyone's) is not exempt
+	// A container that only carries the sandbox label (another worker's, or anyone's) is not exempt
 	fake := fmt.Sprintf("berite-dast-fake-%d", os.Getpid())
 	var fc struct{ Id string }
 	dockerAPI(t, ctx, "POST", "/containers/create?name="+fake, map[string]any{"Image": "berite-git:2.54.0", "Cmd": []string{"sleep", "300"},

@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// TestIgnoreMatch (D60): gitignore-style patterns, one file at a time; the last matching line wins.
+// TestIgnoreMatch: gitignore-style patterns, one file at a time; the last matching line wins.
 func TestIgnoreMatch(t *testing.T) {
 	for _, c := range []struct {
 		patterns string
@@ -60,7 +60,7 @@ func TestIgnoreMatch(t *testing.T) {
 		{`\!bang`, "!bang", `\!bang`},
 		{"f.go", "./f.go", "f.go"},
 		{"a+b(c).go", "a+b(c).go", "a+b(c).go"},
-		// one regex per rule matches the path or any folder of it (D60-02)
+		// one regex per rule matches the path or any folder of it
 		{"rules/js/", "rules/js/sub/deep/x.ts", "rules/js/"},
 		{"*.py", "a/b.py/c", "*.py"},
 		{"build/", "a/build/b/build", "build/"},
@@ -81,7 +81,7 @@ func TestIgnoreMatch(t *testing.T) {
 	}
 }
 
-// TestParseIgnore (D60): comments and blanks skipped, line numbers kept, bad and over-broad lines are gaps.
+// TestParseIgnore: comments and blanks skipped, line numbers kept, bad and over-broad lines are gaps.
 func TestParseIgnore(t *testing.T) {
 	tree := []string{"rules/js/a.ts", "src/a.go", "src/b.go", "README.md", "ok.go"}
 	rules, gaps := parseIgnore("# fixtures\r\n\nrules/js/\r\n*\n**\n/\n*/\n/*\n?*\n!*\n[abc\ntrail\\\nok.go  \nsp\\ \n\xff\n"+strings.Repeat("x", 401)+"\n", tree)
@@ -114,7 +114,7 @@ func TestParseIgnore(t *testing.T) {
 	}
 }
 
-// TestIgnoreBOMBinary (BUG-60-01): a leading UTF-8 BOM is cut, so line 1 applies; a file with a NUL byte (binary) is
+// TestIgnoreBOMBinary: a leading UTF-8 BOM is cut, so line 1 applies; a file with a NUL byte (binary) is
 // one gap and applies nothing, not its odd lines that happen to be valid UTF-8.
 func TestIgnoreBOMBinary(t *testing.T) {
 	rules, gaps := parseIgnore("\ufefffixtures/\nDockerfile\n", nil)
@@ -128,7 +128,7 @@ func TestIgnoreBOMBinary(t *testing.T) {
 	}
 }
 
-// TestIgnoreOverBroad (D60-03, BUG-60-02): breadth is measured on the tree's files. A line matching ≥ 50 % of them is
+// TestIgnoreOverBroad: breadth is measured on the tree's files. A line matching ≥ 50 % of them is
 // a gap and not applied (*.*, ??*, the root), and so is the whole file when its lines together match ≥ 50 % (five
 // narrow lines that each match ≤ 30 %); the rest still applies. Narrow lines pass.
 func TestIgnoreOverBroad(t *testing.T) {
@@ -154,7 +154,7 @@ func TestIgnoreOverBroad(t *testing.T) {
 	if rules, gaps := parseIgnore("!*\n", tree); len(rules) != 1 || gaps != nil {
 		t.Errorf("!*: %d rules, %+v", len(rules), gaps)
 	}
-	// D60-11: nor do they lower the "together" share: 5 of 10 with or without the "!" lines.
+	// Nor do they lower the "together" share: 5 of 10 with or without the "!" lines.
 	if rules, gaps := parseIgnore("[a-c].go\n*.md\n!A.md\n!B.md\n", tree); len(rules) != 0 || len(gaps) != 1 || gaps[0].Examples[0] != "together: 5 of 10 files" {
 		t.Errorf("! lines in the share: %d rules, %+v", len(rules), gaps)
 	}
@@ -208,8 +208,8 @@ func TestTreeFiles(t *testing.T) {
 	}
 }
 
-// TestIgnoreMatchCost (D60-02, BUG-60-05): matching is one regex per rule, so 1,000 unanchored rules against a
-// 4 KB path 2,000 folders deep take well under the bound (the old prefix loop: ~96 s for 1,000 "b*" rules).
+// TestIgnoreMatchCost: matching is one regex per rule, so 1,000 unanchored rules against a
+// 4 KB path 2,000 folders deep take well under the bound.
 func TestIgnoreMatchCost(t *testing.T) {
 	var b strings.Builder
 	for i := range maxIgnorePatterns {

@@ -12,13 +12,13 @@ import (
 	"testing"
 )
 
-// D69 c0 test images: pulled once by hand (`docker pull debian:10 debian:13 node:16.20.2-alpine3.18`); the test never pulls.
+// EOL test images: pulled once by hand (`docker pull debian:10 debian:13 node:16.20.2-alpine3.18`); the test never pulls.
 const eolDebian, currentDebian, eolNode = "debian:10", "debian:13", "node:16.20.2-alpine3.18"
 
-// TestEOLImageE2E (D69 c0): an image scan of Debian 10 (end-of-life; Syft says 10.13, so it needs grypeDistro) gets
+// TestEOLImageE2E: an image scan of Debian 10 (end-of-life; Syft says 10.13, so it needs grypeDistro) gets
 // exactly one vulnerabilities gap naming "debian 10" with as many packages as the SBOM has debs, in the scan JSON and
 // the SARIF run properties, counted in unchecked_dependencies. Node 16 on Alpine 3.18.3 gets "alpine 3.18" counting its
-// apks only, not its npm packages or the node binary (QA-D69-01/02). Debian 13 gets no gap and SARIF without run
+// apks only, not its npm packages or the node binary. Debian 13 gets no gap and SARIF without run
 // properties. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the three images.
 func TestEOLImageE2E(t *testing.T) {
 	s, ctx := e2eService(t, t.TempDir())

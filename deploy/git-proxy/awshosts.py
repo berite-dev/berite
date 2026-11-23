@@ -1,4 +1,4 @@
-# Regenerate/check cloud-proxy's AWS list (D47-05) on a Prowler bump. Offline: boto3 resolves endpoints locally.
+# Regenerate/check cloud-proxy's AWS list on a Prowler bump. Offline: boto3 resolves endpoints locally.
 # docker run --network none -e BERITE_PROXY_ROLE=cloud -e BERITE_CLOUD_PROVIDERS=aws -v $PWD/deploy/git-proxy/entrypoint.sh:/e.sh:ro \
 #   --entrypoint sh berite-git-proxy:1.11.3-b3 -c "sed 's|^exec tinyproxy.*|cat /tmp/filter|' /e.sh | sh" > /tmp/filter.txt
 # docker run -i --network none --read-only --cap-drop ALL --tmpfs /tmp -e HOME=/tmp -v $PWD/deploy/git-proxy/awshosts.py:/a.py:ro \
@@ -61,7 +61,7 @@ print("non-boto3 service names:", unknown)
 print("resolve errors:", miss)
 print("non-amazonaws hosts:", sorted(h for h in hosts if not h.endswith(".amazonaws.com")))
 print("URLs in Prowler's AWS source:", sorted(u for u in other if "amazonaws" in u or "github" in u or "gitlab" in u or "shodan" in u))
-# the D47-05 tenant-owned shapes must all be refused
+# tenant-owned hosts must all be refused
 for t in ["ec2-203-0-113-5.compute-1.amazonaws.com", "ec2-203-0-113-5.eu-west-1.compute.amazonaws.com",
           "attacker-elb-1234.us-east-1.elb.amazonaws.com", "abcdef1234.execute-api.us-east-1.amazonaws.com",
           "attacker-bucket.s3-website-us-east-1.amazonaws.com", "attacker-bucket.s3-website.eu-west-1.amazonaws.com",

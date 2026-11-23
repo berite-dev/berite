@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// TestOpengrepRustScanE2E (D67): a Rust-only tree runs Opengrep with the Rust pack. The handler's SQL injection is
+// TestOpengrepRustScanE2E: a Rust-only tree runs Opengrep with the Rust pack. The handler's SQL injection is
 // found by the taint rule and its search twin; a file the pinned parser reads only in part (an async closure) is a
 // blind Rust code gap; target/ and vendor/ next to Cargo.toml are left out on purpose: no finding, no gap. Needs
 // DATABASE_URL, BERITE_VULNDB_DIR, Docker and the image.
@@ -30,7 +30,7 @@ func TestOpengrepRustScanE2E(t *testing.T) {
 		"src/tx.rs":                 "fn tx(c: &Conn) {\n    c.transaction(async || {\n        Ok(())\n    });\n}\n",
 		"target/debug/build/gen.rs": vuln,
 		"vendor/dep/src/lib.rs":     vuln,
-		"-x/Cargo.toml":             "[package]\nname = \"x\"\n", // D67-02: --exclude=-x/target, not an option
+		"-x/Cargo.toml":             "[package]\nname = \"x\"\n", // --exclude=-x/target, not an option
 		"-x/target/gen.rs":          vuln,
 	} {
 		os.MkdirAll(filepath.Dir(filepath.Join(app, p)), 0o700)
@@ -65,7 +65,7 @@ func TestOpengrepRustScanE2E(t *testing.T) {
 	}
 }
 
-// TestRustSkipKeepsOpenE2E (D67-01): findings in target/ and vendor/ (JavaScript too) stay open when a later scan
+// TestRustSkipKeepsOpenE2E: findings in target/ and vendor/ (JavaScript too) stay open when a later scan
 // skips those dirs because a Cargo.toml appeared next to them: that scan never looked there. Needs DATABASE_URL,
 // BERITE_VULNDB_DIR, Docker and the image.
 func TestRustSkipKeepsOpenE2E(t *testing.T) {

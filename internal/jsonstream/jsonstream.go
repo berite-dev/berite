@@ -1,5 +1,5 @@
 // Package jsonstream walks a large JSON document token by token and decodes only the array elements asked for,
-// so report size does not drive memory use (green-coding.md: no ReadAll).
+// so report size does not drive memory use (no ReadAll).
 package jsonstream
 
 import (
@@ -151,7 +151,7 @@ func skip(dec *json.Decoder) error {
 }
 
 // desc names a token for an error message without quoting a string's text: it can be untrusted and up to the
-// caller's string cap long (D41-02).
+// caller's string cap long.
 func desc(t json.Token) string {
 	if _, ok := t.(string); ok {
 		return "a string"

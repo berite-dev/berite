@@ -2,7 +2,7 @@
 
 export const SEVERITIES = ['critical', 'high', 'medium', 'low']
 export const sevRank = (s) => { const i = SEVERITIES.indexOf(s); return i < 0 ? SEVERITIES.length : i }
-export const sevClass = (s) => `sev-${SEVERITIES.includes(s) || s === 'info' ? s : 'low'}` // info: DAST (D38), below low
+export const sevClass = (s) => `sev-${SEVERITIES.includes(s) || s === 'info' ? s : 'low'}` // info: DAST, below low
 
 /** "2026-10-27 07:06" in local time; a grey dash is the caller's job for null. */
 export function when(iso) {
@@ -17,7 +17,7 @@ export function pkg(purl) {
   return m ? decodeURIComponent(m[1]) : ''
 }
 
-/** "GET /login" for a DAST finding's URL (D38); the origin shows as its repository. */
+/** "GET /login" for a DAST finding's URL; the origin shows as its repository. */
 function urlPath(f) {
   let p = f.url ?? ''
   try { p = new URL(p).pathname } catch { /* not a URL: show as stored */ }
@@ -25,11 +25,11 @@ function urlPath(f) {
 }
 
 /** Where a finding lives: file:line for code, package@version for a dependency, method + URL path for DAST. */
-// D41: the UI word for kind `sast` is "Code"; every other kind shows as the API spells it
+// the UI word for kind `sast` is "Code"; every other kind shows as the API spells it
 export const kindName = (k) => ({ sast: 'Code', cloud: 'Cloud' }[k] ?? k)
 export const where = (f) => (f.kind === 'dast' ? urlPath(f) : f.kind === 'cloud' ? shortResource(f.resource) : f.purl ? pkg(f.purl) : f.line && f.file ? `${f.file}:${f.line}` : f.file || '')
 
-// D47 cloud providers as the UI names them, with what each calls its account, resource id and region
+// cloud providers as the UI names them, with what each calls its account, resource id and region
 export const CLOUDS = { aws: ['AWS', 'Account', 'Resource ARN', 'Region'], azure: ['Azure', 'Subscription', 'Resource ID', 'Location'], gcp: ['GCP', 'Project', 'Resource name', 'Region'] }
 export const cloudName = (p) => CLOUDS[p]?.[0] ?? p
 /** "AWS · 000000000000": a cloud finding's account, or a cloud scan's accounts (none before it finished) */
@@ -49,8 +49,8 @@ export function shortResource(r) {
 export const fullName = (url) => url.replace(/^https:\/\/[^/]+\//, '')
 
 /**
- * " · GitLab" when another of `urls` has the same owner/repo on another host, else '' (BUG-37: github.com/acme/app
- * and its GitLab twin read as one repo); two GitLab hosts with the same path get the host instead. The nbsp keeps
+ * " · GitLab" when another of `urls` has the same owner/repo on another host, else '', so github.com/acme/app
+ * and its GitLab twin don't read as one repo; two GitLab hosts with the same path get the host instead. The nbsp keeps
  * "· GitLab" together when a narrow cell wraps.
  */
 export function twin(url, urls) {
@@ -63,13 +63,13 @@ export const repoName = (url, urls) => fullName(url) + twin(url, urls)
 /** A ref as people read it: a full commit sha (a PR head) cut to 7 characters, a branch as is. */
 export const shortRef = (ref) => (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref ?? '') ? ref.slice(0, 7) : ref ?? 'HEAD')
 
-/** An image ID as `docker images` shows it: sha256:1a2b… → 1a2b3c4d5e6f (D48 image_digest). */
+/** An image ID as `docker images` shows it: sha256:1a2b… → 1a2b3c4d5e6f (image_digest). */
 export const shortDigest = (d) => d.replace(/^sha256:/, '').slice(0, 12)
 
-/** A Go dependency finding's govulncheck verdict (D48); '' when unknown (null), which is every other finding too. */
+/** A Go dependency finding's govulncheck verdict; '' when unknown (null), which is every other finding too. */
 export const reachText = (f) => (f.reachable == null ? '' : f.reachable ? 'Reachable' : 'Not reachable')
 
-// D72: null = not rated (an OSV-only finding, or no EPSS yet), never shown as 0
+// null = not rated (an OSV-only finding, or no EPSS yet), never shown as 0
 /** "Known exploited · ransomware" for a CISA KEV entry; '' otherwise. */
 export const kevText = (f) => (f.kev ? `Known exploited${f.kev_ransomware ? ' · ransomware' : ''}` : '')
 /** "EPSS 97%"; '' for null. Under 1% and over 99% say so, so a 0.0004 never reads 0% and 0.99999 never 100%. */
@@ -91,13 +91,13 @@ export const prTag = (url, n) => `${url.split('/')[2] === 'github.com' ? '#' : '
 /** A repo scan's ref, + its PR: "0c5d8e1 #12" */
 export const refText = (s) => shortRef(s.ref) + (s.pr ? ` ${prTag(s.repo, s.pr)}` : '')
 
-/** What a scan looked at: the directory, a DAST scan's target URL (D38), an image ref (D48), or a repo scan's owner/repo@ref (D39), + its PR; `scans` tells twin repos apart. */
+/** What a scan looked at: the directory, a DAST scan's target URL, an image ref, or a repo scan's owner/repo@ref, + its PR; `scans` tells twin repos apart. */
 export const scanLabel = (s, scans = []) => s.path ?? s.target ?? s.image ?? (s.cloud ? cloudLabel(s.cloud, s.cloud_accounts) : null) ?? (s.repo ? `${fullName(s.repo)}@${refText(s)}${twin(s.repo, scans.map((x) => x.repo))}` : '')
 
 /**
  * Repository label for a finding's asset. Findings carry the absolute asset path, scans the path relative to the
- * scan root, so a scan's relative path that ends the asset names it; a repo scan's asset is the repo URL (D39),
- * shown as owner/repo, or for a PR or another branch `<url>#pr/12` / `<url>@<ref>` (D39-06), shown as owner/repo #12 /
+ * scan root, so a scan's relative path that ends the asset names it; a repo scan's asset is the repo URL,
+ * shown as owner/repo, or for a PR or another branch `<url>#pr/12` / `<url>@<ref>`, shown as owner/repo #12 /
  * owner/repo@ref; anything else shows as stored.
  */
 export function repoOf(asset, scans) {
@@ -111,13 +111,13 @@ export function repoOf(asset, scans) {
   }
   return asset
 }
-/** The Findings filter's label of a finding's asset: a cloud finding's asset is its provider, so its account goes with it (D47). */
+/** The Findings filter's label of a finding's asset: a cloud finding's asset is its provider, so its account goes with it. */
 export const assetOf = (f, scans) => (f.kind === 'cloud' ? cloudLabel(f.asset, [f.account]) : repoOf(f.asset, scans))
 
-/** Prowler's remediation is Markdown (D47): its **bold** and `code` marks dropped, so it reads as plain text (never rendered as HTML). */
+/** Prowler's remediation is Markdown: its **bold** and `code` marks dropped, so it reads as plain text (never rendered as HTML). */
 export const plainMd = (t) => t.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/`([^`\n]+)`/g, '$1')
 
-/** Scanner text in blocks (BUG-33): a run of "* " lines is a list, the rest stays text. Rendered as text, never HTML. */
+/** Scanner text in blocks: a run of "* " lines is a list, the rest stays text. Rendered as text, never HTML. */
 export function blocks(text) {
   const out = []
   for (const line of text.split('\n')) {
@@ -132,24 +132,24 @@ export function blocks(text) {
 
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`
 
-// D33 triage reasons, as the UI says them; D60 ignore_file is set by a .beriteignore pattern, never by the Ignore form
+// triage reasons, as the UI says them; ignore_file is set by a .beriteignore pattern, never by the Ignore form
 export const REASONS = { false_positive: 'false positive', accepted_risk: 'accepted risk', ignore_file: '.beriteignore' }
-/** A finding's status as its row says it: "ignored by .beriteignore" (D60), else the status. */
+/** A finding's status as its row says it: "ignored by .beriteignore", else the status. */
 export const statusText = (f) => (f.ignored_reason === 'ignore_file' ? 'ignored by .beriteignore' : f.status)
-/** D70-04: triage an agent made over MCP, from the note's mark: 'ignored' ("[via MCP] <note>"), 'restored' (the trace
+/** Triage an agent made over MCP, from the note's mark: 'ignored' ("[via MCP] <note>"), 'restored' (the trace
  * "[via MCP] restored (was ignored as …)" an MCP restore leaves on an open or fixed finding; a REST restore clears it), else ''. */
 export const viaMcp = (f) => (!f.ignored_note?.startsWith('[via MCP] ') || f.ignored_reason === 'ignore_file' ? ''
   : f.status === 'ignored' ? 'ignored' : 'restored')
 
-/** A license finding's license as the UI says it (D35: "unknown" means the lockfile gave none). */
+/** A license finding's license as the UI says it ("unknown" means the lockfile gave none). */
 export const licenseText = (f) => (f.license === 'unknown' ? 'No license found' : f.license)
 
-/** Why a license finding exists; rule_id is license-unknown or license-denied (D35). The API doesn't expose the list in effect. */
+/** Why a license finding exists; rule_id is license-unknown or license-denied. The API doesn't expose the list in effect. */
 export const licenseWhy = (f) => (f.rule_id === 'license-denied'
   ? `${f.license} is on the license deny list (BERITE_LICENSE_DENY on the worker; by default the source-available licenses BUSL-1.1, SSPL-1.0, Elastic-2.0 and Commons-Clause).`
   : `${f.file || 'The lockfile'} lists this package without a license, so Berite can’t tell what it may be used under. Check the package’s own license.`)
 
-/** A finding's name. D47: Prowler's check title states the passing state ("S3 bucket is not publicly accessible…"), so a
+/** A finding's name. Prowler's check title states the passing state ("S3 bucket is not publicly accessible…"), so a
  * cloud finding is named by its own failure message (status_extended, the API's `description`). */
 export const findingTitle = (f) => (f.kind !== 'cloud' ? f.title : f.description?.trim() || `Failed: ${f.title}`)
 
@@ -163,25 +163,25 @@ export function rowNote(f) {
   return f.kind === 'iac' ? f.resource ?? '' : ''
 }
 
-/** A scan's open findings per kind (D35 findings_by_kind), e.g. "2 secrets, 13 dependencies"; zero kinds are left out. */
+/** A scan's open findings per kind (findings_by_kind), e.g. "2 secrets, 13 dependencies"; zero kinds are left out. */
 const KINDS = [['secret', 'secret'], ['dependency', 'dependency', 'dependencies'], ['iac', 'IaC', 'IaC'], ['license', 'license', 'licenses'], ['dast', 'DAST finding', 'DAST findings'], ['sast', 'code finding', 'code findings'], ['cloud', 'cloud finding', 'cloud findings']]
 // nbsp inside an item, so "29 IaC" never breaks across lines
 export const byKind = (s) => KINDS.filter(([k]) => s.findings_by_kind?.[k]).map(([k, one, many]) => plural(s.findings_by_kind[k], one, many).replace(' ', '\u00a0')).join(', ')
 
-// what closes a coverage gap (D35 `fix`); D33/D34 scans have no `fix`, and their gaps were all closed by pinning
+// what closes a coverage gap (`fix`); older scans have no `fix`, and their gaps were all closed by pinning
 const GAP_FIX = { pin: 'pin exact versions', lockfile: 'add a lockfile' }
 export function gapHint(gaps) {
   const fixes = Object.keys(GAP_FIX).filter((k) => gaps.some((g) => (g.fix ?? 'pin') === k)).map((k) => GAP_FIX[k])
   return fixes.length ? `${fixes.join(' or ').replace(/^./, (c) => c.toUpperCase())}, then scan again.` : ''
 }
 
-/** "13 dependencies not checked" (D33 coverage gaps), '' when the scan checked them all or predates the count. */
+/** "13 dependencies not checked" (coverage gaps), '' when the scan checked them all or predates the count. */
 export const unchecked = (s) => (s.unchecked_dependencies ? `${plural(s.unchecked_dependencies, 'dependency', 'dependencies')} not checked` : '')
 
 /** "07:06" today, else the date; for "finished …" lines. */
 export const whenShort = (iso) => (new Date(iso).toDateString() === new Date().toDateString() ? when(iso).slice(11) : when(iso).slice(0, 10))
 
-/** 45 s, 1 min 19 s, 2 h 3 min (D71 writes "3 min 12 s"; nbsp keeps a number with its unit); `b` may be a Date.now() number */
+/** 45 s, 1 min 19 s, 2 h 3 min (nbsp keeps a number with its unit); `b` may be a Date.now() number */
 export function duration(a, b) {
   if (!a || !b) return ''
   const s = Math.max(0, Math.round(((typeof b === 'number' ? b : Date.parse(b)) - Date.parse(a)) / 1000))
@@ -191,7 +191,7 @@ export function duration(a, b) {
 }
 
 // The scan's error is a class (internal/scan errClass + FailStale); these say what happened and what to do, so the UI
-// never shows the raw class. The age of a stale DB is not in the API yet (app-ui.md "For @backend" 5).
+// never shows the raw class. The age of a stale DB is not in the API yet.
 const ERRORS = {
   vulndb_stale: 'The vulnerability database is out of date. Run berite dbupdate, then scan again.',
   vulndb_missing: 'The vulnerability database is missing. Run berite dbupdate, then scan again.',
@@ -223,7 +223,7 @@ const ERRORS = {
 }
 export const errorText = (e) => ERRORS[e] ?? 'The scan failed. The worker log has the details; scan again.'
 
-// D39 providers as GET /v1/repos reports them: token_set comes from the worker (null = none has reported yet)
+// providers as GET /v1/repos reports them: token_set comes from the worker (null = none has reported yet)
 const PROVIDERS = { github: ['GitHub', 'BERITE_GITHUB_TOKEN', 'BERITE_GITHUB_WEBHOOK_SECRET'], gitlab: ['GitLab', 'BERITE_GITLAB_TOKEN', 'BERITE_GITLAB_WEBHOOK_SECRET'] }
 export const providerName = (name) => PROVIDERS[name]?.[0] ?? name
 export function tokenText(p) {
@@ -234,13 +234,13 @@ export function tokenText(p) {
 }
 export const webhookText = (p) => (p.webhook ? 'Webhooks on.' : `Webhooks off: set ${PROVIDERS[p.name]?.[2] ?? 'the webhook secret'}.`)
 
-/** "Import · semgrep" for a SARIF upload (D41: an import's scanner is its tool names, comma-separated), '' for a scan. */
+/** "Import · semgrep" for a SARIF upload (an import's scanner is its tool names, comma-separated), '' for a scan. */
 export const importText = (s) => (s.type === 'import' ? `Import · ${s.scanner === 'import' ? 'SARIF' : s.scanner.split(',').join(', ')}` : '')
 
-/** https://cwe.mitre.org/… for "CWE-78" (D41); null for anything else, so scanner data never becomes a link target. */
+/** https://cwe.mitre.org/… for "CWE-78"; null for anything else, so scanner data never becomes a link target. */
 export const cweUrl = (c) => (/^CWE-\d+$/.test(c) ? `https://cwe.mitre.org/data/definitions/${c.slice(4)}.html` : null)
 
-/** The flagged code without its common indent (D41 snippets keep the file's), so one line doesn't start mid-block. Text only. */
+/** The flagged code without its common indent (snippets keep the file's), so one line doesn't start mid-block. Text only. */
 export function dedent(code) {
   const lines = code.replace(/\s+$/, '').split('\n')
   const cut = Math.min(...lines.filter((l) => l.trim()).map((l) => /^[ \t]*/.exec(l)[0].length))

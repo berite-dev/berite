@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// TestCloudDroppedResult (D47-11, the round 2 `crlow`/`cr` pair): scan 1 opens two IAM findings of d47-nomfa. In
+// TestCloudDroppedResult: scan 1 opens two IAM findings of d47-nomfa. In
 // scan 2 Prowler drops both results (module finding, ValidationError) while the checks ran for another user in the
 // same region: both stay open, nothing is fixed, the gap names both checks. Control: a clean log fixes them.
 func TestCloudDroppedResult(t *testing.T) {

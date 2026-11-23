@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { all, triage } from '../api.js'
 import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp } from '../format.js'
 
-// the severity cards (BUG-32): DAST's info findings get one too, so the cards add up to the list
+// the severity cards: DAST's info findings get one too, so the cards add up to the list
 const LEDGER = [...SEVERITIES, 'info']
 
 const route = useRoute()
@@ -35,7 +35,7 @@ onUnmounted(() => mq.removeEventListener('change', onMq))
 // filters live in the URL, so a scan can link to its repository's findings
 const q = computed(() => {
   const v = { repo: '', kind: '', sev: '', status: 'open', reachable: '', kev: '', via: '', sort: '', ...route.query }
-  if (v.kind === 'all') v.kind = '' // the API's word for every kind (D35)
+  if (v.kind === 'all') v.kind = '' // the API's word for every kind
   return v
 })
 function setQ(patch) {
@@ -51,17 +51,17 @@ const repos = computed(() => {
   for (const r of rows.value) n.set(r.repo, (n.get(r.repo) ?? 0) + 1)
   return [...n].sort((a, b) => b[1] - a[1])
 })
-// D48 ?reachable= as the API spells it; unknown here = dependency findings without a verdict (a secret has none either,
-// but "reachability unknown" means nothing for it). No value = every finding: unreachable ones are never hidden (D33).
+// ?reachable= as the API spells it; unknown here = dependency findings without a verdict (a secret has none either,
+// but "reachability unknown" means nothing for it). No value = every finding: unreachable ones are never hidden.
 const reachKey = (r) => (r.kind !== 'dependency' ? '' : r.reachable == null ? 'unknown' : String(r.reachable))
 const scoped = computed(() => rows.value.filter((r) =>
   (!q.value.repo || r.repo === q.value.repo) && (!q.value.kind || r.kind === q.value.kind) &&
   (!q.value.reachable || reachKey(r) === q.value.reachable) && (q.value.kev !== 'true' || r.kev === true) &&
   (q.value.via !== 'mcp' || viaMcp(r)) && (q.value.status === 'all' || r.status === q.value.status)))
-// D70-04 (security): a mass ignore by an agent must not just vanish from the open view; counted over every finding
+// security: a mass ignore by an agent must not just vanish from the open view; counted over every finding
 const mcpIgnored = computed(() => rows.value.filter((r) => viaMcp(r) === 'ignored').length)
 const counts = computed(() => Object.fromEntries(LEDGER.map((s) => [s, scoped.value.filter((r) => r.severity === s).length])))
-// D72 sort=risk: Grype's risk first, not rated (null) last, then the default order
+// sort=risk: Grype's risk first, not rated (null) last, then the default order
 const byRisk = (a, b) => (q.value.sort === 'risk' ? (b.risk ?? -1) - (a.risk ?? -1) : 0)
 const shown = computed(() => scoped.value.filter((r) => !q.value.sev || r.severity === q.value.sev)
   .sort((a, b) => byRisk(a, b) || sevRank(a.severity) - sevRank(b.severity) || b.last_seen.localeCompare(a.last_seen) || b.id - a.id))
@@ -75,7 +75,7 @@ watch(() => shown.value.findIndex((r) => String(r.id) === q.value.f), (i) => {
   if (wide.value) nextTick(() => document.querySelector(`[data-id="${q.value.f}"]`)?.scrollIntoView({ block: 'nearest' }))
 })
 
-// BUG-31: a DAST finding's asset is a target (a URL), not a repository; D47: a cloud finding's is a cloud account
+// a DAST finding's asset is a target (a URL), not a repository; a cloud finding's is a cloud account
 const SCOPES = [['repository', 'repositories'], ['target', 'targets'], ['cloud account', 'cloud accounts']]
 const scopeOf = (r) => (r.kind === 'dast' ? 1 : r.kind === 'cloud' ? 2 : 0)
 const assets = (rs, k) => new Set(rs.filter((r) => scopeOf(r) === k).map((r) => r.repo)).size
@@ -96,13 +96,13 @@ const summary = computed(() => {
 
 const sourcesText = (f) => (f.sources.length > 1 ? `${f.sources.length} sources` : f.sources[0]?.scanner ?? f.scanner)
 // rows of one rule read alike in a screen reader's list of buttons; rule + location (+ repo, source, status) tells them apart
-// (O-2; BUG-43: a scanner finding and its SARIF-import twin differ only by source; imported results with no location
+// (a scanner finding and its SARIF-import twin differ only by source; imported results with no location
 // differ only by text, so they get the detail's short fingerprint)
 const rowName = (f) => [findingTitle(f), f.title !== f.rule_id && f.kind !== 'license' && f.rule_id,
   (f.loc || `no location, fingerprint ${f.fingerprint?.replace(/^h1:/, '').slice(0, 8)}`) + (q.value.repo ? '' : ` in ${f.repo}`),
   f.kind === 'cloud' ? f.region : f.resource, f.parameter, reachText(f), kevText(f), epssText(f), viaMcp(f) && `${viaMcp(f)} via MCP`, sourcesText(f), f.status !== 'open' ? statusText(f) : f.reopen_count && 'reopened'].filter(Boolean).join(', ')
   .replace(/\s+/g, ' ').trim() // as the AX tree reads it (an imported tool name may hold newlines)
-// BUG-58: two findings can still read alike (2 keys on one line of one file); those get the short fingerprint
+// two findings can still read alike (2 keys on one line of one file); those get the short fingerprint
 const rowNames = computed(() => {
   const named = shown.value.map((f) => [f, rowName(f)])
   const n = new Map()
@@ -110,11 +110,11 @@ const rowNames = computed(() => {
   return new Map(named.map(([f, s]) => [f.id, n.get(s) > 1 ? `${s}, fingerprint ${f.fingerprint?.replace(/^h1:/, '').slice(0, 8)}` : s]))
 })
 const vulnIds = (f) => [...new Set([f.rule_id, ...f.sources.map((s) => s.rule_id)])]
-// D47: what the provider calls the account, resource id and region (Azure: subscription, resource ID, location)
+// what the provider calls the account, resource id and region (Azure: subscription, resource ID, location)
 const cloud = computed(() => CLOUDS[selected.value?.asset] ?? ['', 'Account', 'Resource', 'Region'])
 const compliance = computed(() => Object.entries(selected.value?.compliance ?? {}))
 
-// short fingerprint of the open finding, with a copy of the full value (app-screens.md: IDs ~8 chars + copy)
+// short fingerprint (8 characters) of the open finding, with a copy of the full value
 const fp = computed(() => selected.value?.fingerprint?.replace(/^h1:/, '') ?? '')
 const copied = ref('')
 watch(() => selected.value?.id, () => { copied.value = ''; form.value = null; triageError.value = ''; triageDone.value = '' })
@@ -122,7 +122,7 @@ async function copyFp() {
   try { await navigator.clipboard.writeText(fp.value); copied.value = 'Fingerprint copied.' } catch { copied.value = 'Copy failed; select the text instead.' }
 }
 
-// triage (D33): ignore with a reason and a note, or restore. A real form, no confirm: either one is undone in one click.
+// triage: ignore with a reason and a note, or restore. A real form, no confirm: either one is undone in one click.
 const form = ref(null) // null = closed, else { reason, note }
 const busy = ref(false)
 const triageError = ref('')
@@ -150,7 +150,7 @@ function submitIgnore() {
   setStatus({ status: 'ignored', reason: form.value.reason, note: form.value.note.trim() })
 }
 
-// D12, WCAG 2.4.3: focus moves into the detail at every width; on wide screens the detail sits after the whole table
+// WCAG 2.4.3: focus moves into the detail at every width; on wide screens the detail sits after the whole table
 async function pick(f) {
   await setQ({ f: String(f.id) })
   await nextTick()
@@ -222,7 +222,7 @@ async function back() {
             <option value="cloud">Cloud</option>
           </select>
         </label>
-        <!-- D48: govulncheck's verdict on Go dependency findings; the default lists every finding (D33) -->
+        <!-- govulncheck's verdict on Go dependency findings; the default lists every finding -->
         <label class="filter">Reachability
           <select class="select" :value="q.reachable" @change="setQ({ reachable: $event.target.value, f: '' })">
             <option value="">Any</option>
@@ -231,7 +231,7 @@ async function back() {
             <option value="unknown">Unknown</option>
           </select>
         </label>
-        <!-- D72: CISA KEV entries only; the API's ?kev=true -->
+        <!-- CISA KEV entries only; the API's ?kev=true -->
         <label class="filter">Exploits
           <select class="select" :value="q.kev" @change="setQ({ kev: $event.target.value, f: '' })">
             <option value="">Any</option>
@@ -246,14 +246,14 @@ async function back() {
             <option value="all">Any status</option>
           </select>
         </label>
-        <!-- D70-04: findings an agent ignored or restored over MCP (the note's "[via MCP] " mark) -->
+        <!-- findings an agent ignored or restored over MCP (the note's "[via MCP] " mark) -->
         <label class="filter">Triage
           <select class="select" :value="q.via" @change="setQ({ via: $event.target.value, f: '' })">
             <option value="">Any</option>
             <option value="mcp">Via MCP</option>
           </select>
         </label>
-        <!-- D72: the default stays most severe first; ?sort=risk as the API spells it -->
+        <!-- the default stays most severe first; ?sort=risk as the API spells it -->
         <label class="filter">Order
           <select class="select" :value="q.sort" @change="setQ({ sort: $event.target.value })">
             <option value="">Most severe first</option>
@@ -287,7 +287,7 @@ async function back() {
                 <td><span class="sev" :class="sevClass(f.severity)">{{ f.severity }}</span></td>
                 <td>
                   <button class="rowbtn" type="button" :aria-label="rowNames.get(f.id)" :aria-current="selected?.id === f.id ? 'true' : null" @click.stop="pick(f)">{{ findingTitle(f) }}</button>
-                  <span class="sub mono">{{ kindName(f.kind) }}<template v-if="f.kev"> · <span class="tag kev">Known exploited</span><template v-if="f.kev_ransomware"> · <span class="nobr">ransomware</span></template></template><template v-if="epssText(f)"> · <span class="nobr">{{ epssText(f) }}</span></template><template v-if="f.title !== f.rule_id && f.kind !== 'license'"> · <span v-if="f.kind === 'cloud'"><!-- D47: check ids run to 60 characters; break after _ --><template v-for="(p, i) in f.rule_id.split(/(?<=_)/)" :key="i"><wbr v-if="i">{{ p }}</template></span><span v-else :class="{ nobr: f.kind !== 'dast' }">{{ f.rule_id }}</span></template><template v-if="rowNote(f)"> · <span :class="{ nobr: !['iac', 'cloud'].includes(f.kind) }"><!-- N-5: an IaC resource breaks after . or _ before mid-word --><template v-for="(p, i) in ['iac', 'cloud'].includes(f.kind) ? rowNote(f).split(/(?<=[._])/) : [rowNote(f)]" :key="i"><wbr v-if="i">{{ p }}</template></span></template><template v-if="reachText(f)"> · <span v-if="f.reachable" class="tag">Reachable</span><span v-else class="nobr">Not reachable</span></template><template v-if="f.status === 'open' && f.reopen_count"> · <span class="tag">Reopened</span></template><template v-if="viaMcp(f)"> · <span class="tag">{{ viaMcp(f) === 'ignored' ? 'Ignored' : 'Restored' }} via MCP</span></template></span>
+                  <span class="sub mono">{{ kindName(f.kind) }}<template v-if="f.kev"> · <span class="tag kev">Known exploited</span><template v-if="f.kev_ransomware"> · <span class="nobr">ransomware</span></template></template><template v-if="epssText(f)"> · <span class="nobr">{{ epssText(f) }}</span></template><template v-if="f.title !== f.rule_id && f.kind !== 'license'"> · <span v-if="f.kind === 'cloud'"><!-- check ids run to 60 characters; break after _ --><template v-for="(p, i) in f.rule_id.split(/(?<=_)/)" :key="i"><wbr v-if="i">{{ p }}</template></span><span v-else :class="{ nobr: f.kind !== 'dast' }">{{ f.rule_id }}</span></template><template v-if="rowNote(f)"> · <span :class="{ nobr: !['iac', 'cloud'].includes(f.kind) }"><!-- an IaC resource breaks after . or _ before mid-word --><template v-for="(p, i) in ['iac', 'cloud'].includes(f.kind) ? rowNote(f).split(/(?<=[._])/) : [rowNote(f)]" :key="i"><wbr v-if="i">{{ p }}</template></span></template><template v-if="reachText(f)"> · <span v-if="f.reachable" class="tag">Reachable</span><span v-else class="nobr">Not reachable</span></template><template v-if="f.status === 'open' && f.reopen_count"> · <span class="tag">Reopened</span></template><template v-if="viaMcp(f)"> · <span class="tag">{{ viaMcp(f) === 'ignored' ? 'Ignored' : 'Restored' }} via MCP</span></template></span>
                   <span class="sub mono phone">{{ f.loc || '—' }} · <template v-if="f.kind === 'cloud'">{{ f.repo }} · {{ f.region }}</template><template v-else>{{ sourcesText(f) }}</template><template v-if="f.status !== 'open'"> · {{ statusText(f) }}</template></span>
                 </td>
                 <td class="c-loc">
@@ -358,7 +358,7 @@ async function back() {
                 <!-- evidence is the target's own response (may hold HTML): text interpolation only, never v-html -->
                 <template v-if="selected.evidence"><dt>Evidence</dt><dd><pre class="evidence"><code>{{ selected.evidence }}</code></pre></dd></template>
               </template>
-              <!-- D47: the resource in full here; the row shows it without account and region -->
+              <!-- the resource in full here; the row shows it without account and region -->
               <template v-else-if="selected.kind === 'cloud'">
                 <dt>Service</dt><dd class="mono">{{ selected.service || '—' }}</dd>
                 <dt>{{ cloud[2] }}</dt><dd class="mono">{{ selected.resource || '—' }}</dd>
@@ -372,11 +372,11 @@ async function back() {
                   <dd><template v-for="(c, i) in selected.cwe" :key="c">{{ i ? ', ' : '' }}<a v-if="cweUrl(c)" class="mono" :href="cweUrl(c)" rel="noopener noreferrer">{{ c }}</a><span v-else class="mono">{{ c }}</span></template></dd>
                 </template>
                 <dt>Confidence</dt><dd :class="{ muted: !selected.confidence }">{{ selected.confidence ?? 'Not given' }}</dd>
-                <!-- the flagged code (D41, redacted, ≤ 500 chars): text interpolation only, never v-html -->
+                <!-- the flagged code (redacted, ≤ 500 chars): text interpolation only, never v-html -->
                 <template v-if="selected.snippet"><dt>Code</dt><dd><pre class="evidence"><code>{{ dedent(selected.snippet) }}</code></pre></dd></template>
               </template>
               <template v-if="selected.resource && selected.kind !== 'cloud'"><dt>Resource</dt><dd class="mono">{{ selected.resource }}</dd></template>
-              <!-- scanner text (BUG-33): "* " lines as a list, by text interpolation only, never v-html -->
+              <!-- scanner text: "* " lines as a list, by text interpolation only, never v-html -->
               <template v-for="[label, text] in [['What’s wrong', selected.kind !== 'cloud' && selected.description], [selected.kind === 'cloud' ? 'Remediation' : 'Resolution', selected.resolution]]" :key="label">
                 <template v-if="text">
                   <dt>{{ label }}</dt>
@@ -387,7 +387,7 @@ async function back() {
                 <dt>References</dt>
                 <dd><ul class="refs"><li v-for="u in selected.references" :key="u"><a v-if="/^https?:\/\//i.test(u)" :href="u" rel="noopener noreferrer">{{ u }}</a><span v-else class="mono">{{ u }}</span></li></ul></dd>
               </template>
-              <!-- D47: the frameworks the check maps to; their requirement ids behind a disclosure (PCI alone lists 20+) -->
+              <!-- the frameworks the check maps to; their requirement ids behind a disclosure (PCI alone lists 20+) -->
               <template v-if="compliance.length">
                 <dt>Compliance</dt>
                 <dd>
@@ -408,11 +408,11 @@ async function back() {
             </dd>
             <template v-if="selected.status === 'ignored'">
               <dt>Ignored</dt><dd class="mono">{{ when(selected.ignored_at) }}</dd>
-              <!-- D60: an ignore_file finding's note is "<pattern> (line N)" -->
+              <!-- an ignore_file finding's note is "<pattern> (line N)" -->
               <template v-if="selected.ignored_note && selected.ignored_reason === 'ignore_file'"><dt>Pattern</dt><dd class="mono">{{ selected.ignored_note }}</dd></template>
               <template v-else-if="selected.ignored_note"><dt>Note</dt><dd>{{ selected.ignored_note }}</dd></template>
             </template>
-            <!-- D70-04: the trace an MCP restore keeps on the open or fixed finding, with the decision it undid -->
+            <!-- the trace an MCP restore keeps on the open or fixed finding, with the decision it undid -->
             <template v-else-if="viaMcp(selected) === 'restored'"><dt>Restored over MCP</dt><dd>{{ selected.ignored_note }}</dd></template>
             <template v-if="selected.reopen_count">
               <dt>Reopened</dt><dd>{{ plural(selected.reopen_count, 'time') }}, last <span class="mono">{{ when(selected.reopened_at) }}</span></dd>
@@ -430,7 +430,7 @@ async function back() {
             <dd v-else class="mono muted">—</dd>
           </dl>
           <div class="triage">
-            <!-- D60: the next scan ignores it again while the pattern is there, so no Restore button -->
+            <!-- the next scan ignores it again while the pattern is there, so no Restore button -->
             <p v-if="selected.ignored_reason === 'ignore_file'" class="hint">Edit .beriteignore to restore it: remove or change that line, and the next scan reopens it.</p>
             <template v-else-if="selected.status === 'ignored'">
               <button id="restore-btn" class="btn" type="button" :disabled="busy" aria-describedby="restore-what" @click="setStatus({ status: 'open' })">{{ busy ? 'Restoring…' : 'Restore' }}</button>
@@ -460,7 +460,7 @@ async function back() {
               <span class="mono">{{ s.scanner }}</span><span class="mono muted">{{ s.rule_id }}</span>
             </li>
           </ul>
-          <!-- D40: a placeholder only. No requests, no settings, no output; aria-disabled keeps the buttons readable and announced -->
+          <!-- a placeholder only. No requests, no settings, no output; aria-disabled keeps the buttons readable and announced -->
           <section class="ai" aria-labelledby="ai-h">
             <h3 id="ai-h">AI assist&nbsp;<span class="tag">Planned</span></h3>
             <p id="ai-what" class="hint">Off by default. You’ll bring your own model through an OpenAI-compatible endpoint; secrets are removed before anything leaves.</p>

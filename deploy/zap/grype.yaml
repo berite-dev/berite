@@ -7,7 +7,7 @@
 # could at worst hang the sandbox, which the scan timeout and 1 GiB cap bound). Recheck on every ZAP bump; drop an
 # entry as soon as its add-on has a fix. Everything else (OS packages, Python) must stay at 0 high/critical, except the
 # sqlite-libs rows and the python3 FIPS row at the end (no fix yet).
-# One entry per vulnerability + package name/version + jar (D38-06): a new CVE in these jars fails the gate again.
+# One entry per vulnerability + package name/version + jar: a new CVE in these jars fails the gate again.
 ignore:
   # commonlib-release-1.44.0.zap
   - { vulnerability: GHSA-7hhh-6rmp-j9qf, package: { name: jackson-core, version: "2.22.2", location: "/zap/plugin/commonlib-release-1.44.0.zap" } } # High CVE-2026-89425, fixed in 2.22.3

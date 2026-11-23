@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// TestSyftOOMScanE2E (SEC-FA-04): a jar whose MANIFEST.MF inflates to 2 GiB (the audit's jar bomb) gets Syft killed at
+// TestSyftOOMScanE2E: a jar whose MANIFEST.MF inflates to 2 GiB (a jar bomb) gets Syft killed at
 // its memory limit. The scan still ends done: the secret, SAST and IaC results are kept, dependencies and licenses
 // are one blind "." gap each, and the earlier lodash findings stay open (nothing fixed). Needs DATABASE_URL,
 // BERITE_VULNDB_DIR, Docker and the scanner images.

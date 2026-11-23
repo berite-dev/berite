@@ -16,7 +16,7 @@ import (
 	"github.com/berite-dev/berite/internal/docker"
 )
 
-// TestOpengrepRules (D46, D49): every rule in rules/ passes its own ruleid:/ok: tests (`opengrep scan --test --strict`)
+// TestOpengrepRules: every rule in rules/ passes its own ruleid:/ok: tests (`opengrep scan --test --strict`)
 // in the Opengrep image (BERITE_OPENGREP_IMAGE or the default), sandboxed like a scan; 20 to 30 rules per language
 // pack (js, ruby), one test file each. Needs the Docker socket.
 func TestOpengrepRules(t *testing.T) {
@@ -59,7 +59,7 @@ func TestOpengrepRules(t *testing.T) {
 				t.Errorf("%s: %q missing or test files %v", name, want, tests)
 			}
 		}
-		// QA-D67-04: the redactor leaves message and fix hint alone (a 32-character name like
+		// The redactor leaves message and fix hint alone (a 32-character name like
 		// danger_accept_invalid_certs/hostnames reads as a token)
 		key := -1 // indent of the message:/fix_hint: key whose folded text this is
 		for _, l := range strings.Split(string(b), "\n") {
@@ -78,7 +78,7 @@ func TestOpengrepRules(t *testing.T) {
 	}
 }
 
-// TestOpengrepRubyScanE2E (D49): a tree with only Ruby files runs Opengrep with the Ruby pack: the .rb file is parsed
+// TestOpengrepRubyScanE2E: a tree with only Ruby files runs Opengrep with the Ruby pack: the .rb file is parsed
 // (command injection found); the ERB template gets only the template rule and is one non-blind Ruby code gap for its
 // directory, never a silent skip. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the image.
 func TestOpengrepRubyScanE2E(t *testing.T) {
@@ -91,7 +91,7 @@ func TestOpengrepRubyScanE2E(t *testing.T) {
 	os.MkdirAll(filepath.Join(app, "views"), 0o700)
 	os.WriteFile(filepath.Join(app, "tools.rb"), []byte("class Tools < ApplicationController\n  def ping\n    system(\"ping -c 1 #{params[:host]}\")\n  end\nend\n"), 0o600)
 	os.WriteFile(filepath.Join(app, "views", "show.html.erb"), []byte("<% x = params[:x] %>\n<p><%== params[:q] %></p>\n"), 0o600)
-	// D68: an executable ruby script whose #! line neither 1.33.1 nor 2.0.0 recognises (measured): a blind gap
+	// An executable ruby script whose #! line neither Opengrep 1.33.1 nor 2.0.0 recognises: a blind gap
 	os.MkdirAll(filepath.Join(app, "bin"), 0o700)
 	os.WriteFile(filepath.Join(app, "bin", "setup"), []byte("#!/usr/bin/env ruby -w\nsystem(\"ls #{ARGV[0]}\")\n"), 0o700)
 	sc := runScan(t, ctx, s, app, true)
@@ -132,7 +132,7 @@ func TestOpengrepRubyScanE2E(t *testing.T) {
 		}
 		return b
 	}
-	// D49-01: a Latin-1 byte in each file silences the regex-backed rules there (the ERB rule, shell-command-built):
+	// A Latin-1 byte in each file silences the regex-backed rules there (the ERB rule, shell-command-built):
 	// a blind gap per file, so all 3 findings stay open
 	for _, f := range []string{"tools.rb", "views/show.html.erb"} {
 		b, _ := os.ReadFile(filepath.Join(app, f))
@@ -142,10 +142,9 @@ func TestOpengrepRubyScanE2E(t *testing.T) {
 	if sc2.Status != "done" || *sc2.FixedFindings != 0 || fmt.Sprint(blindGaps(sc2)) != "[tools.rb views/show.html.erb bin]" {
 		t.Errorf("latin-1: %+v gaps %s", sc2, sc2.CoverageGaps)
 	}
-	// BUG-53: a heavy taint file (QA's gen.py taint 1500). Whether 700 MiB per file or the 1 GiB sandbox trips first
-	// depends on the host, so each path is forced on its own. Opengrep's per-file limit (100 MiB here, measured to trip
-	// in ~12 s): a blind gap for that file only. opengrep-core killed (sandbox capped at 256 MiB, per-file limit off,
-	// measured killed in ~11 s): one blind "." gap. Either way the scan ends done with nothing fixed.
+	// A heavy taint file. Whether 700 MiB per file or the 1 GiB sandbox trips first depends on the host, so each path
+	// is forced on its own: Opengrep's per-file limit (100 MiB here) is a blind gap for that file only; opengrep-core
+	// killed (sandbox capped at 256 MiB, per-file limit off) is one blind "." gap. Either way: done, nothing fixed.
 	lines := []string{"class HeavyController < ApplicationController", "  def run", "    v0 = params[:a]"}
 	for i := 1; i < 1500; i++ {
 		lines = append(lines, fmt.Sprintf("    v%d = (v%d + params[:a%d]).to_s if v%d.size > %d", i, i-1, i%7, (i*7)%i, i%13),
@@ -168,11 +167,11 @@ func TestOpengrepRubyScanE2E(t *testing.T) {
 	}
 }
 
-// TestOpengrepScanE2E (D46): the real pipeline on testdata/opengrep with the repo's rules (BERITE_OPENGREP_RULES
+// TestOpengrepScanE2E: the real pipeline on testdata/opengrep with the repo's rules (BERITE_OPENGREP_RULES
 // style mount): 9 opengrep sast findings, the hard-coded session secret redacted, the partly parsed file a non-blind
 // code gap and a file over 1 MB a blind one (its findings stay open); a rescan is 0 new / 0 fixed; every finding moved
 // 10 lines down keeps its id (fingerprint stability); a removed line fixes exactly its finding; at high the medium
-// ones are only counted (D42). Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the image.
+// ones are only counted. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the image.
 func TestOpengrepScanE2E(t *testing.T) {
 	root := t.TempDir()
 	s, ctx := e2eService(t, root)
@@ -245,7 +244,8 @@ func TestOpengrepScanE2E(t *testing.T) {
 	if sc4 := runScan(t, ctx, s, app, true); *sc4.FixedFindings != 1 || og()["open-redirect app.js"].Status != "fixed" || og()["sql-injection app.js"].Status != "open" {
 		t.Errorf("redirect removed: %+v", sc4)
 	}
-	// D42 at high: the 5 medium opengrep reports left (and no gitleaks hit on the split fixture secret) (session secret, weak hash, random, decode, eval) are only counted
+	// At high the 5 medium opengrep reports left (session secret, weak hash, random, decode, eval) are only counted;
+	// gitleaks has no hit on the split fixture secret
 	s.SASTMinSeverity = "high"
 	sc5 := runScan(t, ctx, s, app, true)
 	var nr nrCounts
@@ -256,11 +256,11 @@ func TestOpengrepScanE2E(t *testing.T) {
 			open++
 		}
 	}
-	// 4 = the 3 high ones + broken.js's medium eval, kept open (and counted) as broken.js is blind (D46-02)
+	// 4 = the 3 high ones + broken.js's medium eval, kept open (and counted) as broken.js is blind
 	if nr.ByTool["opengrep"] != 5 || *sc5.FixedFindings != 0 || open != 8 || *sc5.Findings != 4 {
 		t.Errorf("high: %+v %+v, %d open", sc5, nr, open)
 	}
-	// D46-02: the eval line removed from the partly parsed file: blind, so its finding stays open. D46-01: lib/token.ts
+	// The eval line removed from the partly parsed file: blind, so its finding stays open. lib/token.ts
 	// turned into one minified line without its 2 findings: skipped as minified, a blind gap, both stay open.
 	s.SASTMinSeverity = "low"
 	b, _ = os.ReadFile(filepath.Join(app, "broken.js"))
@@ -272,19 +272,19 @@ func TestOpengrepScanE2E(t *testing.T) {
 		og()["jwt-decode-unverified lib/token.ts"].Status != "open" {
 		t.Errorf("minified/partial: %+v gaps %v %v", sc6, gaps(sc6), og())
 	}
-	// D46-03: Opengrep still running at its deadline: one blind "." gap, the scan ends done, nothing fixed
+	// Opengrep still running at its deadline: one blind "." gap, the scan ends done, nothing fixed
 	defer func(d time.Duration) { opengrepTimeout = d }(opengrepTimeout)
-	opengrepTimeout = 100 * time.Millisecond // D68: 2.0.0 finishes this tree in under 2 s
+	opengrepTimeout = 100 * time.Millisecond // 2.0.0 finishes this tree in under 2 s
 	sc7 := runScan(t, ctx, s, app, true)
 	if sc7.Status != "done" || *sc7.FixedFindings != 0 || fmt.Sprint(gaps(sc7)) != "map[.:true]" || !strings.Contains(string(sc7.NotReported), `"opengrep":null`) {
 		t.Errorf("deadline: %+v gaps %v", sc7, gaps(sc7))
 	}
 }
 
-// TestOpengrepJSScriptE2E (D68-01/02): an executable node script read by the pinned Opengrep gets its findings; once
+// TestOpengrepJSScriptE2E: an executable node script read by the pinned Opengrep gets its findings; once
 // its #! line is one Opengrep does not read (`#!/bin/env node`: 2.0.0, bun: no version), it is one blind JavaScript
 // gap for its directory and its findings stay open (fixed 0). Back on a read #! line: no gap, nothing new or fixed.
-// D68-07: the same for a #! line no version reads (tsx, zx) and for a non-executable script, with or without other
+// The same for a #! line no version reads (tsx, zx) and for a non-executable script, with or without other
 // code next to it; a removed script still fixes its findings.
 // Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the image.
 func TestOpengrepJSScriptE2E(t *testing.T) {
@@ -330,7 +330,7 @@ func TestOpengrepJSScriptE2E(t *testing.T) {
 			t.Errorf("%s: %+v open %d of %d gaps %v", sheb, sc2, n2, n, gaps)
 		}
 	}
-	// D68-07: a #! line no version reads (tsx, zx) or a script that is not executable: Opengrep skips it and no #! rule
+	// A #! line no version reads (tsx, zx) or a script that is not executable: Opengrep skips it and no #! rule
 	// tracks it, but the open findings of an extension-less file it didn't list keep it a blind gap
 	for _, c := range []struct {
 		sheb string

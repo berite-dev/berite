@@ -116,7 +116,7 @@ func TestImports(t *testing.T) {
 	}
 
 	// CodeQL (tool first, rules in extensions, no snippets, HTML in a message). Imports are never filtered by
-	// BERITE_SAST_MIN_SEVERITY (D42): Semgrep's medium finding below is stored at high.
+	// BERITE_SAST_MIN_SEVERITY: Semgrep's medium finding below is stored at high.
 	s.SASTMinSeverity = "high"
 	code, body, sc := post("path=app", codeql, map[string]string{"Content-Type": "application/sarif+json"})
 	if code != 202 || !strings.Contains(body, `"results":3`) || sc.Status != "done" || sc.Type != "import" || sc.Scanner != "CodeQL" ||
@@ -167,7 +167,7 @@ func TestImports(t *testing.T) {
 		t.Errorf("codeql rescan: %+v %v", cq2, f)
 	}
 	// A path scan (type scan) fixes the Bandit finding it no longer sees, never an imported one. Above the threshold a
-	// low Bandit finding is left as it is (D42); at low it is fixed.
+	// low Bandit finding is left as it is; at low it is fixed.
 	var scanA, scanB int64
 	owner.QueryRow(ctx, `INSERT INTO scan (path, scanner) VALUES ($1, $2) RETURNING id`, app, scanners).Scan(&scanA)
 	owner.Exec(ctx, upsertFinding, upArgs(up{key: "bandit-test-" + randHex(4), kind: "sast", scanner: "bandit", ruleID: "B101", title: "assert",
@@ -256,9 +256,9 @@ func TestImports(t *testing.T) {
 	}
 }
 
-// TestImportLimits (D41 fix round): an import of ≥ 500 results on the worker's shipped pool (2 connections, one held
-// by LISTEN) completes (D41-01: it deadlocked); a second import while one runs gets 429 (D41-03); a stalled upload
-// gets 408 without a network address (D41-05); a failed import's staged rows are deleted (D41-07).
+// TestImportLimits: an import of ≥ 500 results on the worker's shipped pool (2 connections, one held by LISTEN)
+// completes without deadlock; a second import while one runs gets 429; a stalled upload gets 408 without a
+// network address; a failed import's staged rows are deleted.
 func TestImportLimits(t *testing.T) {
 	root := t.TempDir()
 	s, ctx := e2eService(t, root)
@@ -286,7 +286,7 @@ func TestImportLimits(t *testing.T) {
 		return id
 	}
 
-	// D41-01: the worker's pool as shipped (pool_max_conns=2, berite_worker) with LISTEN on one connection.
+	// The worker's pool as shipped (pool_max_conns=2, berite_worker) with LISTEN on one connection.
 	cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
@@ -322,13 +322,13 @@ func TestImportLimits(t *testing.T) {
 	}
 	s.Pool = owner
 
-	// D41-07: an import whose last attempt died keeps no staged rows.
+	// An import whose last attempt died keeps no staged rows.
 	id := stage(3)
 	if _, err := s.FailStale(ctx); err != nil || staged(id) != 0 {
 		t.Errorf("FailStale: %v, %d staged rows left", err, staged(id))
 	}
 
-	// D41-03: one import at a time.
+	// One import at a time.
 	importSlot <- struct{}{}
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/v1/imports?path=app", strings.NewReader(`{}`))
@@ -339,7 +339,7 @@ func TestImportLimits(t *testing.T) {
 		t.Errorf("busy: %d %s", w.Code, w.Body)
 	}
 
-	// D41-05: a stalled upload on a real connection → 408, no scan, no address in the answer.
+	// A stalled upload on a real connection → 408, no scan, no address in the answer.
 	defer func(d time.Duration) { importReadTimeout = d }(importReadTimeout)
 	importReadTimeout = time.Second
 	srv := httptest.NewServer(http.HandlerFunc(s.Import))
@@ -459,7 +459,7 @@ func TestSASTScanE2E(t *testing.T) {
 		t.Errorf("B602 removed: %+v", sc5)
 	}
 
-	// D42 threshold. Open now: Bandit B404 B105 B101 (low), B324 ×2 (high); gosec G401 G204 G306 G501 (medium), G104 ×2 (low).
+	// Severity threshold. Open now: Bandit B404 B105 B101 (low), B324 ×2 (high); gosec G401 G204 G306 G501 (medium), G104 ×2 (low).
 	notReported := func(sc scanRow) (n nrCounts) {
 		if err := json.Unmarshal(sc.NotReported, &n); err != nil {
 			t.Fatalf("sast_not_reported %s: %v", sc.NotReported, err)
@@ -501,7 +501,7 @@ func TestSASTScanE2E(t *testing.T) {
 		sast()["bandit B101 app.py"].Status != "fixed" || open() != 10 || !strings.Contains(string(sc8.ByKind), `"sast":10`) {
 		t.Errorf("low again: %+v %s %+v, %d open", sc8, sc8.ByKind, n, open())
 	}
-	// BUG-40: a go.mod without Go files makes gosec exit 1 ("No packages found"): the scan is done, with a Go code gap
+	// A go.mod without Go files makes gosec exit 1 ("No packages found"): the scan is done, with a Go code gap
 	gm := filepath.Join(root, "gomodonly")
 	os.Mkdir(gm, 0o700)
 	os.WriteFile(filepath.Join(gm, "go.mod"), []byte("module example.test/x\n\ngo 1.22\n"), 0o600)
@@ -510,14 +510,14 @@ func TestSASTScanE2E(t *testing.T) {
 	}
 }
 
-// nrCounts reads sast_not_reported with a null tool entry (D66: its results are missing) as 0.
+// nrCounts reads sast_not_reported with a null tool entry (its results are missing) as 0.
 type nrCounts struct {
 	Count  int            `json:"count"`
 	ByTool map[string]int `json:"by_tool"`
 	Min    string         `json:"min_severity"`
 }
 
-// TestSASTCapE2E (D66): a SAST scanner over its report cap, then all three over the output cap, each becomes one blind
+// TestSASTCapE2E: a SAST scanner over its report cap, then all three over the output cap, each becomes one blind
 // "." code gap naming the tool and the cap; the scan ends done, the other scanners' findings are stored, the dropped
 // tool's earlier findings stay open (a line removed meanwhile is not fixed) and its not-reported count is null. With the
 // caps back, that line is fixed. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the Bandit, gosec and Opengrep images.
@@ -600,7 +600,7 @@ func TestSASTCapE2E(t *testing.T) {
 	if sc4.Status != "done" || *sc4.FixedFindings != 1 || open()["B307"] != 0 || open()["bandit"] != 3 || len(codeGaps(sc4)) != 0 {
 		t.Errorf("caps back: %+v, open %v, gaps %v", sc4, open(), codeGaps(sc4))
 	}
-	// D66-08: gosec loads nothing of the tree (its root go.mod wants Go 1.99): a blind "." gap, gosec's results missing
+	// gosec loads nothing of the tree (its root go.mod wants Go 1.99): a blind "." gap, gosec's results missing
 	// (by_tool null, so a PR/MR gets error), its findings kept open
 	os.WriteFile(filepath.Join(app, "go.mod"), []byte("module example.test/app\n\ngo 1.99\n"), 0o600)
 	os.WriteFile(filepath.Join(app, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o600)
@@ -609,7 +609,7 @@ func TestSASTCapE2E(t *testing.T) {
 		!strings.Contains(string(sc5.NotReported), `"gosec":null`) {
 		t.Errorf("gosec blind: %+v, open %v, gaps %v, not reported %s", sc5, open(), codeGaps(sc5), sc5.NotReported)
 	}
-	// D66-10: a normal non-vendored module (sub/ imports a required module: offline, a non-blind types gap) reports
+	// A normal non-vendored module (sub/ imports a required module: offline, a non-blind types gap) reports
 	// G702; then a 70 MB identifier gets gosec's compile killed (its "" error next to the sub/ key): still blind, G702
 	// stays open
 	for f, body := range map[string]string{"go.mod": "module example.test/app\n\ngo 1.22\n\nrequire github.com/pkg/errors v0.9.1\n",

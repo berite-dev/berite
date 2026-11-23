@@ -1,4 +1,4 @@
--- D35, scanner round 2: IaC misconfigurations (Trivy config) and license findings (Grant on the scan's SBOM).
+-- IaC misconfigurations (Trivy config) and license findings (Grant on the scan's SBOM).
 ALTER TABLE finding DROP CONSTRAINT finding_kind_check,
     ADD CONSTRAINT finding_kind_check CHECK (kind IN ('code', 'dependency', 'secret', 'iac', 'license', 'container', 'dast', 'cloud', 'pentest')),
     ADD COLUMN description text,                  -- iac: what is wrong at this resource (Trivy's message)

@@ -1,4 +1,4 @@
-# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Berite rule pack, Rust. Written from scratch for Berite.
 # Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
 rules:
   - id: berite.rust.command-injection
@@ -15,7 +15,7 @@ rules:
         Run a fixed program with Command::new("program") and pass each value as its own .arg(), never through a
         shell. Check the value against an allow-list first, and put "--" before it when it could start with "-".
     mode: taint
-    # >>> shared Rust request sources (D67, rules/rust/README.md); edit in gen.py, not here
+    # >>> shared Rust request sources (rules/rust/README.md); edit in gen.py, not here
     pattern-sources:
       - patterns:
           - pattern-either:
@@ -166,7 +166,7 @@ rules:
               - pattern: tokio::process::Command::new($X)
               - pattern: process::Command::new($X)
           - focus-metavariable: $X
-          # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+          # >>> Rust test code: #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
           - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
           - pattern-not-inside: |
               #[test]
@@ -196,7 +196,7 @@ rules:
               metavariable: $FLAG
               regex: ^"(-c|/C|/c|-Command|-lc)"$
           - focus-metavariable: $X
-          # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+          # >>> Rust test code: #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
           - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
           - pattern-not-inside: |
               #[test]

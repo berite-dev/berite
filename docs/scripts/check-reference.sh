@@ -8,7 +8,7 @@ fail=0
 for v in $(grep -rhoE 'BERITE_[A-Z0-9_]+' cmd internal | sort -u | grep -vxE 'BERITE_AWS_REGION|BERITE_IMAGE_MAX'); do
   grep -q "\`$v\`" docs/run/configuration.md || { echo "missing setting: $v"; fail=1; }
 done
-# And the other way: no setting in the docs that the code no longer reads (settings removed in D59 must leave the docs too).
+# And the other way: no setting in the docs that the code no longer reads.
 for v in $(grep -oE '`BERITE_[A-Z0-9_]+`' docs/run/configuration.md | tr -d '`' | sort -u); do
   grep -rqw "$v" cmd internal || { echo "setting no longer in the code: $v"; fail=1; }
 done

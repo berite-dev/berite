@@ -34,9 +34,9 @@ import (
 	"github.com/berite-dev/berite/internal/web"
 )
 
-// SAST (D41): Bandit on Python files and gosec on Go modules, the tools' default rule sets, nothing filtered. Images
-// have no registry (like gitleaks, D38-02): @devops builds them, never pulled (D47-12).
-// The repo can't switch a check off (as SEC-03 for gitleaks): Bandit reads no .bandit file (--ini /dev/null) and
+// SAST: Bandit on Python files and gosec on Go modules, the tools' default rule sets, nothing filtered. Images have
+// no registry (like gitleaks): we build them (deploy/), they are never pulled.
+// The repo can't switch a check off (as for gitleaks): Bandit reads no .bandit file (--ini /dev/null) and
 // ignores `# nosec`; gosec ignores `#nosec` (-nosec) and reads a config only with -conf.
 var (
 	bandit = scanner{
@@ -62,12 +62,12 @@ var (
 		kind:    "sast",
 		version: "2.30.0",
 	}
-	// Opengrep (D46, LGPL-2.1, run as a separate process) with Berite's own rule pack only: /rules in the image, or
+	// Opengrep (LGPL-2.1, run as a separate process) with Berite's own rule pack only: /rules in the image, or
 	// BERITE_OPENGREP_RULES mounted there read-only. The repo can't switch a rule off: nosem comments and
 	// .semgrepignore files are ignored, .gitignore too (the worker decides the scope). --taint-intrafile follows taint
-	// through functions of the same file (not across files, measured: decisions.md D46); --verbose lists the files it
-	// skipped (over 1 MB, minified), which become code gaps. node_modules is third-party code. --max-memory 700 leaves
-	// the wrapper room in the 1 GiB sandbox with two jobs (D46-03: 900 got the container OOM-killed).
+	// through functions of the same file (not across files); --verbose lists the files it skipped (over 1 MB,
+	// minified), which become code gaps. node_modules is third-party code. --max-memory 700 leaves the wrapper room in
+	// the 1 GiB sandbox with two jobs (900 got the container OOM-killed).
 	opengrep = scanner{
 		name:  "opengrep",
 		title: "Opengrep",
@@ -82,25 +82,25 @@ var (
 	}
 )
 
-// opengrepTimeout bounds one Opengrep run (D46-03); a var for the test.
+// opengrepTimeout bounds one Opengrep run; a var for the test.
 var opengrepTimeout = 10 * time.Minute
 
 // sastScanners are the SAST scanners a scan runs; a scan fixes only sast findings of these (imports have their own).
 var sastScanners = []string{"bandit", "gosec", "opengrep"}
 
-// SASTSeverities are BERITE_SAST_MIN_SEVERITY's values (D42).
+// SASTSeverities are BERITE_SAST_MIN_SEVERITY's values.
 var SASTSeverities = []string{"low", "medium", "high"}
 
-// sastMin is the D42 threshold; "" (a Service built in code) = low.
+// sastMin is the BERITE_SAST_MIN_SEVERITY threshold; "" (a Service built in code) = low.
 func (s *Service) sastMin() string { return cmp.Or(s.SASTMinSeverity, "low") }
 
-// sastBelow reports whether a Bandit/gosec severity is under the threshold min: not stored, only counted (D42). At
-// low everything is reported, info (Bandit's UNDEFINED) too.
+// sastBelow reports whether a Bandit/gosec severity is under the threshold min: not stored, only counted. At low
+// everything is reported, info (Bandit's UNDEFINED) too.
 func sastBelow(sev, min string) bool { return min != "low" && rank(sev) < rank(min) }
 
-// sastNotReported is a scan's sast_not_reported (D42): the Bandit/gosec/Opengrep reports under the threshold. A tool's
-// by_tool entry is null when its results are missing from the scan (D66: over a cap, or Opengrep unfinished; a blind
-// code gap says why): not counted, never a 0.
+// sastNotReported is a scan's sast_not_reported: the Bandit/gosec/Opengrep reports under the threshold. A tool's
+// by_tool entry is null when its results are missing from the scan (over a cap, or Opengrep unfinished; a blind code
+// gap says why): not counted, never a 0.
 type sastNotReported struct {
 	Count  int             `json:"count"`
 	ByTool map[string]*int `json:"by_tool"`
@@ -108,20 +108,20 @@ type sastNotReported struct {
 }
 
 // Caps between a SAST scanner and the worker: stdout bytes and reports per scanner. Over either, that scanner's results
-// are dropped for this scan and it becomes a blind code gap (D66). Vars for the tests.
+// are dropped for this scan and it becomes a blind code gap. Vars for the tests.
 var (
-	maxSASTOutput  int64 = 32 << 20 // D66-02: 20,000 reports keep up to about this much (TestSASTRetained); 64 MiB did not fit the worker
+	maxSASTOutput  int64 = 32 << 20 // 20,000 reports keep up to about this much (TestSASTRetained); 64 MiB did not fit the worker
 	maxSASTReports       = 20000
 )
 
-// overCap: a scanner's output went over a cap (D66); what says which, e.g. "report was over 32 MB".
+// overCap: a scanner's output went over a cap; what says which, e.g. "report was over 32 MB".
 type overCap struct{ what string }
 
 func (e *overCap) Error() string { return e.what }
 
 // capRead runs parse on at most max bytes of r. Over that it stops reading (the sandbox then removes the container)
-// and returns an *overCap, whatever parse returned. It also caps one string and one value at depth base (jsonCaps,
-// D66-02), so one long token can't make the decoder hold it whole.
+// and returns an *overCap, whatever parse returned. It also caps one string and one value at depth base (jsonCaps),
+// so one long token can't make the decoder hold it whole.
 func capRead(r io.Reader, max int64, base int, parse func(io.Reader) error) error {
 	lr := &io.LimitedReader{R: r, N: max + 1}
 	err := parse(&jsonCaps{r: lr, base: base})
@@ -167,7 +167,7 @@ func excerpt(code, sep string, from, to int) string {
 // collapsed, the fingerprint part; the title when there is no code) from the raw flagged code. Title and description
 // are scrubbed too: Bandit's B105 title quotes the password it found.
 func newSAST(r sastReport, code string) sastReport {
-	var norm strings.Builder // = strings.Join(strings.Fields(code), " ") without a slice of every word (D66-02)
+	var norm strings.Builder // = strings.Join(strings.Fields(code), " ") without a slice of every word
 	for w := range strings.FieldsSeq(code) {
 		if norm.Len() > 0 {
 			norm.WriteByte(' ')
@@ -175,11 +175,11 @@ func newSAST(r sastReport, code string) sastReport {
 		norm.WriteString(w)
 	}
 	r.norm = cmp.Or(norm.String(), r.title)
-	if len(code) > maxCode { // D41-05; the partial last word goes too, so no cut-off secret is left unredacted
+	if len(code) > maxCode { // the partial last word goes too, so no cut-off secret is left unredacted
 		code = strings.TrimRightFunc(code[:maxCode], func(c rune) bool { return !unicode.IsSpace(c) })
 	}
 	code = inert(code)
-	if credentialRule(r) { // D43: the flagged literal is the secret, whatever key (if any) it hides behind
+	if credentialRule(r) { // the flagged literal is the secret, whatever key (if any) it hides behind
 		code, r.title, r.description = blankLiterals(code), blankLiterals(r.title), blankLiterals(r.description)
 	}
 	r.snippet = redact(code)
@@ -187,7 +187,7 @@ func newSAST(r sastReport, code string) sastReport {
 	return r
 }
 
-// credentialRule: a hard-coded credential finding (D43), by rule (gosec G101, Bandit B105–B107) or by CWE (259, 321,
+// credentialRule: a hard-coded credential finding, by rule (gosec G101, Bandit B105–B107) or by CWE (259, 321,
 // 798; an import's CWEs come from its rule's and result's tags).
 func credentialRule(r sastReport) bool {
 	return slices.ContainsFunc([]string{"G101", "B105", "B106", "B107"}, func(id string) bool { return strings.EqualFold(id, r.ruleID) }) ||
@@ -205,7 +205,7 @@ func shortTitle(s string) string {
 
 // parseBandit streams Bandit's JSON report: results become reports, errors (files it could not parse) gaps, and
 // metrics._totals' SEVERITY.* counts go to total (severity as toolSeverity maps it). Those count every issue found, also
-// the ones --severity-level keeps out of results (measured on Bandit 1.9.4: decisions.md D66).
+// the ones --severity-level keeps out of results (Bandit 1.9.4).
 func parseBandit(r io.Reader, add func(sastReport), gap func(coverageGap), total func(sev string, n int)) error {
 	dec := json.NewDecoder(r)
 	return jsonstream.Object(dec, func(k string) error {
@@ -319,7 +319,7 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 				return nil
 			})
 		case "Golang errors":
-			// D66-07: streamed one error at a time; a dir keeps its count and a few examples, never the errors
+			// streamed one error at a time; a dir keeps its count and a few examples, never the errors
 			return jsonstream.Object(dec, func(k string) error {
 				p := strings.TrimPrefix(strings.TrimPrefix(k, "/src"), "/")
 				dir, file := p, strings.HasSuffix(p, ".go")
@@ -327,7 +327,7 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 					dir = path.Dir(p)
 				}
 				if dir == "" {
-					dir = "." // D66-08: "" has no package path (e.g. gosec's compiler was killed): the whole tree
+					dir = "." // "" has no package path (e.g. gosec's compiler was killed): the whole tree
 				}
 				g := byDir[dir]
 				if k == "" {
@@ -347,7 +347,7 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 						return err
 					}
 					if k == "" && strings.HasPrefix(e.Error, "# ") {
-						return nil // D66-10: "# command-line-arguments\n…" repeats a file error that has its own key
+						return nil // "# command-line-arguments\n…" repeats a file error that has its own key
 					}
 					g.Count++
 					if msg := shortTitle(strings.TrimSpace(e.Error)); len(g.Examples) < maxGapExamples && !slices.Contains(g.Examples, msg) {
@@ -362,7 +362,7 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 		}
 		return jsonstream.Skip(dec)
 	})
-	if whole != nil && whole.Count > 0 { // D66-10: any non-repeat error under "" blinds the whole tree, whatever other keys came
+	if whole != nil && whole.Count > 0 { // any non-repeat error under "" blinds the whole tree, whatever other keys came
 		whole.Reason, whole.blind = gosecTreeGap, true
 		if g := byDir["."]; g != nil { // a root-package types gap folds into it; blind wins
 			whole.Count += g.Count
@@ -383,10 +383,10 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 // sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod (gosec runs) and a JavaScript/TypeScript,
 // Ruby or Rust file outside node_modules (Opengrep runs), lists the Ruby files the Ruby rules can't read (ERB templates:
 // template rules only; .rake/.ru/Rakefile, HAML/Slim, non-executable ruby scripts: not read at all) and the code
-// files that are not valid UTF-8 (D49-01: Opengrep's regex-backed rules silently skip those). .git is skipped. skip
-// lists the Rust build output and vendored crates Opengrep leaves out on purpose (D67, rustSkipDir), each safe to pass
+// files that are not valid UTF-8 (Opengrep's regex-backed rules silently skip those). .git is skipped. skip
+// lists the Rust build output and vendored crates Opengrep leaves out on purpose (rustSkipDir), each safe to pass
 // as an --exclude pattern. scripts maps the executable extension-less Ruby and JavaScript scripts to their ecosystem;
-// Opengrep reads them only if it knows their #! line (D68, unreadScripts).
+// Opengrep reads them only if it knows their #! line (unreadScripts).
 func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []string, scripts map[string]string) {
 	scripts = map[string]string{}
 	var others []string // entries named like a skip dir but not skipped: an --exclude pattern matching them would hide them
@@ -414,7 +414,7 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 				og, unparsed = true, append(unparsed, p)
 			case path.Ext(p) == "":
 				eco := scriptEcosystem(root, p)
-				// D49-05: Opengrep reads such a script only when it is executable
+				// Opengrep reads such a script only when it is executable
 				if fi, err := d.Info(); eco != "" && err == nil && fi.Mode()&0o111 != 0 {
 					og, scripts[p] = true, eco
 				} else if eco == "Ruby" {
@@ -437,7 +437,7 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 		})
 	}
 	walk(".", true)
-	// Opengrep's --exclude matches a pattern against the end of any path (measured: "target" also hides a/target), so
+	// Opengrep's --exclude matches a pattern against the end of any path ("target" also hides a/target), so
 	// a skip dir is left out only when its pattern hits nothing else; otherwise it is scanned like the rest.
 	kept := skip[:0:0]
 	for _, p := range skip {
@@ -456,7 +456,7 @@ var rustSkipNames = map[string]bool{"target": true, "vendor": true, ".cargo": tr
 
 const maxRustSkips = 200
 
-// rustSkipDir (D67): Cargo's build output (target/ next to a Cargo.toml: generated code, copies of dependencies),
+// rustSkipDir: Cargo's build output (target/ next to a Cargo.toml: generated code, copies of dependencies),
 // vendored crates (`cargo vendor` puts them in vendor/ next to Cargo.toml) and a CARGO_HOME inside the tree (.cargo:
 // registry and git checkouts) are third-party or generated code, skipped on purpose like node_modules, not a gap.
 func rustSkipDir(root *os.Root, p string) bool {
@@ -470,8 +470,8 @@ func rustSkipDir(root *os.Root, p string) bool {
 // opengrepMaxBytes is Opengrep's --max-target-bytes default: bigger files are skipped (a blind gap of their own).
 const opengrepMaxBytes = 1_000_000
 
-// scriptEcosystem is the ecosystem a file's #! line names: Ruby (any word containing ruby), JavaScript (D68-01/02:
-// node, nodejs, ts-node, bun or deno as a word, also after env -S), "" for anything else.
+// scriptEcosystem is the ecosystem a file's #! line names: Ruby (any word containing ruby), JavaScript (node, nodejs,
+// ts-node, bun or deno as a word, also after env -S), "" for anything else.
 func scriptEcosystem(root *os.Root, p string) string {
 	f, err := root.Open(p)
 	if err != nil {
@@ -512,18 +512,17 @@ func codeEcosystem(p string) string {
 	return ""
 }
 
-// unparsedRuby: Ruby code Opengrep never picks up, because its Ruby parser only takes .rb files (measured, v1.33.1),
-// and HAML/Slim templates (no parser at all, D49-05).
+// unparsedRuby: Ruby code Opengrep never picks up, because its Ruby parser only takes .rb files (v1.33.1),
+// and HAML/Slim templates (no parser at all).
 func unparsedRuby(p string) bool {
 	return slices.Contains([]string{".rake", ".ru", ".thor", ".jbuilder", ".builder", ".rabl", ".gemspec", ".haml", ".slim"}, path.Ext(p)) ||
 		slices.Contains([]string{"Rakefile", "Gemfile", "Capfile", "Guardfile", "Vagrantfile"}, path.Base(p))
 }
 
-// unreadScripts (D68): the executable scripts (path -> ecosystem) Opengrep did not list as scanned. Which #! lines it
-// knows depends on its version (measured: 2.0.0 skips `#!/bin/env ruby`, `#!/usr/bin/env ruby -w` and `#!/bin/env
-// node`, 1.33.1 `#!/usr/bin/env ruby -w`, `#!/usr/bin/env -S ruby …` and `-S node …`; neither reads bun or deno), so
-// its own list decides. One gap per directory and ecosystem; files are blind (an earlier version or #! line may have
-// been read, so their findings stay open).
+// unreadScripts: the executable scripts (path -> ecosystem) Opengrep did not list as scanned. Which #! lines it knows
+// depends on its version (2.0.0 skips `#!/bin/env ruby`, 1.33.1 `#!/usr/bin/env -S ruby …`; neither reads bun or
+// deno), so its own list decides. One gap per directory and ecosystem; files are blind (an earlier version or #! line
+// may have been read, so their findings stay open).
 func unreadScripts(unread map[string]string) (gaps []coverageGap, files []string) {
 	byDir := map[[2]string]*coverageGap{}
 	for _, f := range slices.Sorted(maps.Keys(unread)) {
@@ -546,7 +545,7 @@ func unreadScripts(unread map[string]string) (gaps []coverageGap, files []string
 
 // unparsedGaps: one non-blind code gap per directory and kind (ERB templates, HAML/Slim templates, other Ruby files)
 // for files the Ruby rules never read. Not blind: no Ruby rule ever reports on them, and the template rules read a
-// template whole (a non-UTF-8 one is a blind gap of its own, D49-01), so nothing there can be wrongly fixed.
+// template whole (a non-UTF-8 one is a blind gap of its own), so nothing there can be wrongly fixed.
 func unparsedGaps(files []string) []coverageGap {
 	byDir := map[[2]string]*coverageGap{}
 	for _, f := range files {
@@ -596,7 +595,7 @@ func opengrepSeverity(s string) string {
 // parseOpengrep streams Opengrep's JSON report (--json --verbose). results become reports: the rule message's first
 // sentence is the title, message + fix hint the description, the matched lines the code. errors with a path (a file it
 // could not parse, a rule timeout) and skipped files (over the size limit, minified, too many matches) become one code
-// gap per file. Every such gap is blind (D46-01/02): after a timeout Opengrep drops the file's remaining rules, and a
+// gap per file. Every such gap is blind: after a timeout Opengrep drops the file's remaining rules, and a
 // partly parsed file may hide a finding in the unparsed span, so a gap never fixes that file's earlier findings. An
 // error without a path at level "error" (a broken rule) fails the scan. scanned (if not nil) gets each file Opengrep
 // lists as scanned (paths.scanned, --verbose).
@@ -656,8 +655,8 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 					}
 				}
 				rep = newSAST(rep, o.Extra.Lines)
-				// the rule's own text, never the matched code (rule messages don't interpolate $X, rules/README), so a
-				// credential rule's literal blanking (D43) is not applied to it: it would eat the fix hint
+				// the rule's own text, never the matched code (rule messages don't interpolate $X), so a credential
+				// rule's literal blanking is not applied to it: it would eat the fix hint
 				rep.title, rep.description = shortTitle(scrub(title)), scrub(msg)
 				add(rep)
 				return nil
@@ -680,7 +679,7 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 				}
 				switch {
 				case e.Path != "":
-					// QA-D68-03: the file's own path is shown, not scrubbed (the long-token rule ate long paths)
+					// the file's own path is shown, not scrubbed (the long-token rule ate long paths)
 					parts := strings.Split(cmp.Or(typ, "error")+": "+strings.TrimPrefix(e.Message, "Syntax error at line "+e.Path+":"), e.Path)
 					for i := range parts {
 						parts[i] = scrub(parts[i])
@@ -688,8 +687,8 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 					addGap(e.Path, shortTitle(strings.Join(parts, strings.TrimPrefix(e.Path, "/src/"))),
 						!slices.Contains([]string{"PartialParsing", "Timeout", "Fixpoint timeout"}, typ))
 				case e.Level == "error" && strings.Contains(e.Message, "engine was killed"):
-					// BUG-53: opengrep-core OOM-killed in the sandbox while the wrapper lived on (exit 2, no path): the
-					// D46-03 blind "." gap, not a broken rule
+					// opengrep-core OOM-killed in the sandbox while the wrapper lived on (exit 2, no path): a blind "."
+					// gap, not a broken rule
 					ruleErr = &classErr{"scanner_oom", errors.New("opengrep: engine killed")}
 				case e.Level == "error" && ruleErr == nil:
 					ruleErr = &classErr{"scanner_failed", fmt.Errorf("opengrep: %s", shortTitle(scrub(cmp.Or(e.Message, typ))))}
@@ -762,27 +761,27 @@ func (o *occ) next(base string, line int) (k string, dup bool) {
 	return key(base, strconv.Itoa(o.n)), false
 }
 
-// sastBase is the plain fingerprint base (D41): tool + rule + file + normalised code, not the line, so edits above a
+// sastBase is the plain fingerprint base: tool + rule + file + normalised code, not the line, so edits above a
 // finding don't move it.
 func sastBase(asset, tool string, r *sastReport) string {
 	return key("sast", asset, tool, r.ruleID, r.file, r.norm)
 }
 
-// runSAST runs Bandit, gosec and/or Opengrep on dir and queues their findings at or above the threshold (D42); the rest
+// runSAST runs Bandit, gosec and/or Opengrep on dir and queues their findings at or above the threshold; the rest
 // are only counted (nr). blind maps a scanner to the files/package dirs it could not check at all; their open findings
 // are kept (keepOpen), never fixed by this scan. The scan's findings live on asset+suffix (a PR head: "#pr/<n>").
 func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, droot *os.Root, checkDir func() error,
 	upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, nr *sastNotReported, err error) {
 	py, gomod, og, unparsed, invalid, rustSkip, scripts := sastTargets(droot)
-	unread := maps.Clone(scripts) // D68: executable scripts until Opengrep lists them as scanned
+	unread := maps.Clone(scripts) // executable scripts until Opengrep lists them as scanned
 	listed := map[string]bool{}
 	parseOG := func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
 		return parseOpengrep(r, add, gap, func(p string) { delete(unread, p); listed[p] = true })
 	}
 	blind = map[string][]string{}
 	nr = &sastNotReported{ByTool: map[string]*int{"bandit": new(int), "gosec": new(int), "opengrep": new(int)}, Min: s.sastMin()}
-	// D67: Rust build output and vendored crates are left out on purpose (rustSkipDir). D67-01: unseen, so their
-	// earlier findings stay open, and one non-blind gap shows the skip. D67-02: "=" so a dir named -x is no option.
+	// Rust build output and vendored crates are left out on purpose (rustSkipDir): unseen, so their earlier findings
+	// stay open, and one non-blind gap shows the skip. "=" so a dir named -x is no option.
 	ogs := opengrep
 	for _, d := range rustSkip {
 		ogs.cmd = append(slices.Clip(ogs.cmd), "--exclude="+d)
@@ -792,8 +791,8 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 		gaps = append(gaps, coverageGap{File: ".", Check: "code", Ecosystem: "Rust", Count: len(rustSkip),
 			Examples: rustSkip[:min(len(rustSkip), maxGapExamples)], Reason: rustSkipGapReason})
 	}
-	// D66: above low, Bandit doesn't print the reports under the threshold (on hermes-agent 156 MB, nearly all low);
-	// its metrics still count them, so Bandit's share of nr comes from there
+	// Above low, Bandit doesn't print the reports under the threshold (on a big repo nearly all are low); its
+	// metrics still count them, so Bandit's share of nr comes from there
 	bd := bandit
 	if nr.Min != "low" {
 		bd.cmd = append(slices.Clip(bandit.cmd), "--severity-level", nr.Min)
@@ -804,8 +803,8 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 			*nr.ByTool["bandit"] += n
 		}
 	}
-	// D68: executable scripts Opengrep did not list; D68-07: also any extension-less file it did not list (or no file
-	// made it run) that still has open Opengrep findings. Blind, so those findings stay open.
+	// Executable scripts Opengrep did not list, and any extension-less file it did not list (or no file made it
+	// run) that still has open Opengrep findings. Blind, so those findings stay open.
 	unreadGaps := func() error {
 		if err := s.unlistedFindings(ctx, asset+suffix, droot, listed, unread); err != nil {
 			return err
@@ -841,7 +840,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 				nr.Count++
 				*nr.ByTool[t.sc.name]++
 			} else if len(reps) <= maxSASTReports { // one over marks the overflow
-				r.norm = sastBase(asset, t.sc.name, &r) // D66-02: only the 64-character base is kept, not the code
+				r.norm = sastBase(asset, t.sc.name, &r) // only the 64-character base is kept, not the code
 				reps = append(reps, r)
 			}
 		}
@@ -864,7 +863,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 				addGap(coverageGap{File: f, Check: "code", Ecosystem: codeEcosystem(f), Count: 1, Examples: []string{"not valid UTF-8"},
 					Reason: notUTF8GapReason, blind: true})
 			}
-			// D46-03: Opengrep's --timeout bounds a rule on a file, not its parser; one crafted file can hang it
+			// Opengrep's --timeout bounds a rule on a file, not its parser; one crafted file can hang it
 			sctx, cancel = context.WithTimeout(ctx, opengrepTimeout)
 		}
 		var ogGaps []coverageGap // opengrep's own, kept back until it finished
@@ -908,17 +907,17 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 			// shortcut: the gap can't name the file that hung, as Opengrep reports nothing before it ends; a per-file
 			// run would.
 			drop(fmt.Sprintf(opengrepUnfinished, unfinished), unfinished)
-		case errors.As(err, &oc): // D66
+		case errors.As(err, &oc):
 			drop(fmt.Sprintf(capGapReason, t.sc.title, oc.what), oc.what)
 		case t.sc == &gosec && err != nil && strings.Contains(err.Error(), "No packages found"):
-			// BUG-40: a go.mod without a Go package gosec can load (no .go file, or none for this platform) makes gosec
+			// A go.mod without a Go package gosec can load (no .go file, or none for this platform) makes gosec
 			// exit 1; nothing was checked, so say so instead of failing the scan
 			reps = nil
 			addGap(coverageGap{File: ".", Check: "code", Ecosystem: "Go", Count: 1, Examples: []string{"No packages found"}, Reason: gosecNoPackages})
 		case err != nil:
 			return 0, nil, nil, nil, err
 		case t.sc == &gosec && slices.Contains(blind["gosec"], "."):
-			// D66-08: gosec could not load the whole tree (its blind "." gap from the parse says why): its results are
+			// gosec could not load the whole tree (its blind "." gap from the parse says why): its results are
 			// missing, as with drop, so a PR/MR gets error
 			lose()
 		default:
@@ -950,7 +949,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 	return raw, gaps, blind, nr, nil
 }
 
-// unlistedFindings (D68-07) adds to unread every extension-less file of asset with open Opengrep findings that still
+// unlistedFindings adds to unread every extension-less file of asset with open Opengrep findings that still
 // exists and that Opengrep did not list as scanned (not executable, or a #! line no version reads: tsx, zx), so its
 // findings stay open whatever the engine or the #! form. Its ecosystem is the rules' language.
 func (s *Service) unlistedFindings(ctx context.Context, asset string, root *os.Root, listed map[string]bool, unread map[string]string) error {
@@ -991,7 +990,7 @@ func (s *Service) keepOpen(ctx context.Context, scanID int64, asset string, blin
 	return nil
 }
 
-// SARIF import (D41).
+// SARIF import.
 const (
 	maxImportBody = 20 << 20
 	maxDesc       = 2000 // characters of an imported message
@@ -999,7 +998,7 @@ const (
 	maxTool       = 100
 	maxPath       = 1024 // bytes
 	maxLine       = 10_000_000
-	maxCode       = 4 << 10 // bytes of flagged code redacted for the snippet (D41-05: redact is slow on 1 MiB)
+	maxCode       = 4 << 10 // bytes of flagged code redacted for the snippet (redact is slow on 1 MiB)
 )
 
 var (
@@ -1055,7 +1054,7 @@ func (s *Service) Import(w http.ResponseWriter, r *http.Request) {
 		asset = path
 	}
 	body := http.MaxBytesReader(w, r.Body, maxImportBody)
-	// D41-03: one import at a time; each holds a DB connection (of the api's 4) and its parse memory while the body arrives.
+	// One import at a time; each holds a DB connection (of the api's 4) and its parse memory while the body arrives.
 	select {
 	case importSlot <- struct{}{}:
 		defer func() { <-importSlot }()
@@ -1064,7 +1063,7 @@ func (s *Service) Import(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusTooManyRequests, map[string]string{"error": "another import is running; retry later"})
 		return
 	}
-	// D41-05: the server's 10 s ReadTimeout would cut off a 20 MiB upload on a slow link (errors on unsupported writers,
+	// The server's 10 s ReadTimeout would cut off a 20 MiB upload on a slow link (errors on unsupported writers,
 	// e.g. httptest, are ignored).
 	rc := http.NewResponseController(w)
 	rc.SetReadDeadline(time.Now().Add(importReadTimeout))
@@ -1126,9 +1125,9 @@ func (s *Service) Import(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// importAsset is the asset of an import into a repo (D39-06 rules): the repo URL for HEAD (the default branch), else
-// <url>@<ref>. shortcut: a scan learns the default branch's name from the clone, an import can't: import with ref
-// omitted (HEAD) for the default branch.
+// importAsset is the asset of an import into a repo, as for a repo scan: the repo URL for HEAD (the default
+// branch), else <url>@<ref>. shortcut: a scan learns the default branch's name from the clone, an import can't:
+// import with ref omitted (HEAD) for the default branch.
 func importAsset(path string, ref *string) string {
 	if ref == nil || *ref == "HEAD" {
 		return path
@@ -1155,8 +1154,8 @@ func clean(s string, n int) string {
 }
 
 // inert makes text valid UTF-8 with control characters (incl. NUL and ESC) as spaces except newline/tab, and format
-// characters (bidi controls, zero-width space/joiner, BOM; D41-06) and the other default-ignorables (Hangul fillers,
-// CGJ, variation selectors; D41-11) removed: what is shown is what is stored.
+// characters (bidi controls, zero-width space/joiner, BOM) and the other default-ignorables (Hangul fillers,
+// CGJ, variation selectors) removed: what is shown is what is stored.
 func inert(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
@@ -1195,7 +1194,7 @@ func importReport(rule *sarif.Rule, f *sarif.Finding) sastReport {
 		sev, ok = rule.Properties.Severity()
 	}
 	tags := slices.Concat(rule.Properties.Tags, f.Properties.Tags)
-	// gosec writes its own severity as a tag (HIGH/MEDIUM/LOW) and level "error" for MEDIUM too (BUG-44)
+	// gosec writes its own severity as a tag (HIGH/MEDIUM/LOW) and level "error" for MEDIUM too
 	tagSev := ""
 	for _, t := range tags {
 		if s := map[string]string{"HIGH": "high", "MEDIUM": "medium", "LOW": "low"}[t]; s != "" {
@@ -1219,14 +1218,14 @@ func importReport(rule *sarif.Rule, f *sarif.Finding) sastReport {
 		rep.severity = map[string]string{"error": "high", "warning": "medium", "note": "low"}[level]
 		rep.severity = cmp.Or(rep.severity, "info")
 	}
-	for _, r := range rule.Relationships { // gosec: CWE as a relationship to the CWE taxonomy (BUG-44)
+	for _, r := range rule.Relationships { // gosec: CWE as a relationship to the CWE taxonomy
 		if strings.EqualFold(r.Target.ToolComponent.Name, "CWE") {
 			tags = append(tags, "CWE-"+r.Target.ID)
 		}
 	}
 	for _, t := range tags {
 		for _, m := range cweTag.FindAllStringSubmatch(t, -1) {
-			// a credential CWE passes the cap of 10: it decides the redaction (D41-13)
+			// a credential CWE passes the cap of 10: it decides the redaction
 			if c := "CWE-" + m[1]; !slices.Contains(rep.cwe, c) && (len(rep.cwe) < 10 || credentialCWE(c)) {
 				rep.cwe = append(rep.cwe, c)
 			}
@@ -1252,7 +1251,7 @@ func importPath(uri string) string {
 		!utf8.ValidString(u.Path) {
 		return ""
 	}
-	u.Path = strings.Map(func(r rune) rune { // D41-06: an RLO would show "src/\u202eyp.exe" as src/exe.py
+	u.Path = strings.Map(func(r rune) rune { // an RLO would show "src/\u202eyp.exe" as src/exe.py
 		if unicode.Is(unicode.Cf, r) {
 			return -1
 		}
@@ -1268,9 +1267,9 @@ func importPath(uri string) string {
 // runImport turns an import's staged results into sast findings on asset and closes the scan. It fixes only open sast
 // findings of the same tools on that asset (finish). Staged rows are deleted after the scan is done; a retry before
 // that redoes the import (upserts are idempotent).
-// D41-01: the read and the upserts share one transaction (one connection): a cursor read in pages of 500, each page's
-// rows closed before its batch is sent. The worker pool has 2 connections and LISTEN holds one, so reading on one
-// connection while upserting on another deadlocked.
+// The read and the upserts share one transaction (one connection): a cursor read in pages of 500, each page's rows
+// closed before its batch is sent. The worker pool has 2 connections and LISTEN holds one, so reading on one
+// connection while upserting on another would deadlock.
 func (s *Service) runImport(ctx context.Context, scanID int64, asset string, tools []string) error {
 	for i, t := range tools { // the api cleaned them; the worker checks again (no comma may split the list)
 		tools[i] = importTool(t)

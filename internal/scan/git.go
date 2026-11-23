@@ -23,8 +23,8 @@ import (
 	"github.com/berite-dev/berite/internal/web"
 )
 
-// D39: GitHub + GitLab with tokens from .env (the PoC shortcut; integrations.md §1 keeps the GitHub App / GitLab OAuth
-// design). A registered repo is cloned per scan in a sandbox and then scanned like a path; PR/MR scans post feedback.
+// GitHub + GitLab with tokens from .env (shortcut: a PoC stand-in for a GitHub App / GitLab OAuth). A registered
+// repo is cloned per scan in a sandbox and then scanned like a path; PR/MR scans post feedback.
 
 // GitHost is one git provider.
 type GitHost struct {
@@ -94,7 +94,7 @@ func fullName(repoURL string) string {
 	return p
 }
 
-// gitlabReserved are GitLab top-level routes, never a group (D39-11; the common ones from GitLab's path_regex.rb).
+// gitlabReserved are GitLab top-level routes, never a group (the common ones from GitLab's path_regex.rb).
 var gitlabReserved = map[string]bool{"admin": true, "api": true, "assets": true, "dashboard": true, "explore": true, "groups": true,
 	"help": true, "ide": true, "import": true, "jwt": true, "login": true, "oauth": true, "profile": true, "projects": true, "public": true,
 	"s": true, "search": true, "snippets": true, "uploads": true, "users": true, "v2": true}
@@ -233,22 +233,22 @@ func (s *Service) ReportProviders(ctx context.Context) error {
 	return nil
 }
 
-// gitImage is the clone sandbox: git + a POSIX sh, non-root (BERITE_GIT_IMAGE overrides it; built by devops).
+// gitImage is the clone sandbox: git + a POSIX sh, non-root (BERITE_GIT_IMAGE overrides it; built from deploy/git).
 const gitImage = "berite-git:2.54.0"
 
 // cloneScript fetches one ref at depth 1 into /out and prints the commit sha, then the remote's HEAD (`ls-remote
 // --symref`: the default branch name and sha; nothing if that fails). `git fetch <url> <ref>` stores no remote
 // and takes a branch, tag, sha or HEAD alike; a short name prefers refs/tags/<name> over refs/heads/<name>, so with
-// $7 = a branch-or-tag name it fetches refs/heads/$7 when the remote has that branch (D60-10). Before checkout it sums
-// the tree's blob sizes and counts its entries and exits 3 over $3 bytes or $4 files: a few KiB of pack can expand to
-// GiBs (D39-01) or millions of empty files (D39-12). Then .git goes, so /out holds exactly the commit's files and the
-// worker never reads or copies git data.
-// $5 (a PR/MR scan: its target branch, then the default branch, HEAD; D60, D60-09): for each, it fetches that
-// branch's commit without blobs (--filter=blob:none: trees only, so a fork PR with unrelated history does not pull a
-// whole second tree; a name as refs/heads/<name> only, so a tag can't stand in, D60-10) and prints a section:
-// baseMarker, the commit, its regular files as treeFiles samples them (a count, then one path per line, git-quoted;
-// the over-broad share's tree, D60-12), the mode of its root .beriteignore ("" = none) and, for a regular file only
-// (not a symlink, D60-05), its size and first $6 bytes (the one blob git then fetches lazily). shortcut: the blob
+// $7 = a branch-or-tag name it fetches refs/heads/$7 when the remote has that branch. Before checkout it sums the
+// tree's blob sizes and counts its entries and exits 3 over $3 bytes or $4 files: a few KiB of pack can expand to
+// GiBs or millions of empty files. Then .git goes, so /out holds exactly the commit's files and the worker never
+// reads or copies git data.
+// $5 (a PR/MR scan: its target branch, then the default branch, HEAD): for each, it fetches that branch's commit
+// without blobs (--filter=blob:none: trees only, so a fork PR with unrelated history does not pull a whole second
+// tree; a name as refs/heads/<name> only, so a tag can't stand in) and prints a section: baseMarker, the commit, its
+// regular files as treeFiles samples them (a count, then one path per line, git-quoted; the over-broad share's tree),
+// the mode of its root .beriteignore ("" = none) and, for a regular file only (not a symlink), its size and first $6
+// bytes (the one blob git then fetches lazily). shortcut: the blob
 // itself is not size-checked before that fetch; it comes from the target branch, which the PR author cannot write.
 // $1 = clone URL, $2 = ref, $3 = max bytes, $4 = max files, $5 = branches or "", $6 = max .beriteignore bytes + 1,
 // $7 = $2 if it may name a branch, else "".
@@ -334,21 +334,21 @@ func parseBases(out string) ([]baseTree, error) {
 
 // cloneConfig is the clone's fixed git config (plus protocol.<scheme>.allow, a credential helper, a proxy). No auto
 // maintenance: `git fetch` would start a detached `git maintenance run --auto` that writes into .git while
-// `rm -rf .git` walks it ("rm: can't remove", BUG-60-04).
+// `rm -rf .git` walks it ("rm: can't remove").
 var cloneConfig = []string{"protocol.allow=never", "http.followRedirects=false",
 	"core.hooksPath=/dev/null", "core.symlinks=false", "transfer.fsckObjects=true", "submodule.recurse=false",
 	"http.lowSpeedLimit=1000", "http.lowSpeedTime=60", "maintenance.auto=false", "gc.auto=0"}
 
-// cloneTimeout bounds one clone; http.lowSpeedLimit/Time end a trickling remote sooner (D39-05).
+// cloneTimeout bounds one clone; http.lowSpeedLimit/Time end a trickling remote sooner.
 // shortcut: fixed 5 min (~2 GiB at 7 MB/s); make it a setting if a real repo needs longer.
 const cloneTimeout = 5 * time.Minute
 
 // cloneFinal matches git errors a retry cannot fix: the remote's answer (refused auth, a missing ref, a redirect or
-// 4xx, an ERR packet) or objects fsck refused (D39-05).
+// 4xx, an ERR packet) or objects fsck refused.
 var cloneFinal = regexp.MustCompile(`remote error|fsck|Authentication failed|could not read Username|couldn't find remote ref|not our ref|` +
 	`[Rr]epository not found|returned error: [34][0-9][0-9]|HTTP [34][0-9][0-9]`)
 
-// hide replaces tok in s: a hostile remote can echo the token back, and redact misses short ones (D39-04).
+// hide replaces tok in s: a hostile remote can echo the token back, and redact misses short ones.
 func hide(s, tok string) string {
 	if tok == "" {
 		return s
@@ -357,9 +357,9 @@ func hide(s, tok string) string {
 }
 
 // runRepo clones repo repoID at ref and scans the clone on asset (the repo URL, scan.path). Only a scan of the default
-// branch uses the repo's own findings; a PR/MR scan stores them under asset#pr/<n> (D39-06), a scan of any other ref
-// under asset@<ref>, so no ref fixes or reopens another's findings (BUG-34). RunJob removes the clone. base: a PR/MR's
-// target branch, whose .beriteignore applies ("" = the default branch's, D60).
+// branch uses the repo's own findings; a PR/MR scan stores them under asset#pr/<n>, a scan of any other ref under
+// asset@<ref>, so no ref fixes or reopens another's findings. RunJob removes the clone. base: a PR/MR's target
+// branch, whose .beriteignore applies ("" = the default branch's).
 func (s *Service) runRepo(ctx context.Context, scanID int64, asset string, repoID *int64, ref string, pr *int, base string) error {
 	var provider, repoURL string
 	err := pgx.ErrNoRows
@@ -379,7 +379,7 @@ func (s *Service) runRepo(ctx context.Context, scanID int64, asset string, repoI
 	}
 	var ignoreRefs []string // a branch scan reads its own tree's file
 	if pr != nil {
-		// D60-09: the stricter of the target branch's file and the default branch's, so no choice of target can make a
+		// The stricter of the target branch's file and the default branch's, so no choice of target can make a
 		// PR greener than the default branch's own rules (a retarget, one head in two PRs).
 		ignoreRefs = []string{cmp.Or(base, "HEAD"), "HEAD"}
 	}
@@ -404,12 +404,12 @@ func (s *Service) runRepo(ctx context.Context, scanID int64, asset string, repoI
 
 // clone fetches repoURL at ref into BERITE_CLONE_DIR/<scan id> in the git sandbox and returns that dir (the caller
 // removes it, also on error), the commit sha and whether it is the default branch (ref HEAD or its name, or the
-// commit is HEAD's); a tree over BERITE_REPO_MAX_BYTES or BERITE_REPO_MAX_FILES fails repo_too_large. The
-// sandbox joins BERITE_GIT_NETWORK, which must be internal: it
-// reaches the repo host only through BERITE_GIT_PROXY (or, in tests, a git server on that network). The token is a
+// commit is HEAD's); a tree over BERITE_REPO_MAX_BYTES or BERITE_REPO_MAX_FILES fails repo_too_large. The sandbox
+// joins BERITE_GIT_NETWORK, which must be internal: it reaches the repo host only through BERITE_GIT_PROXY (or, in
+// tests, a git server on that network). The token is a
 // 0400 file next to the clone dir, bind-mounted read-only and removed when git exits; git reads it through a
 // credential helper (cat), so it is never in a URL, argv, env, log, .git/config or the DB. ignoreRefs (a PR/MR scan:
-// branch names or HEAD): ignore holds each one's .beriteignore with its tree (D60; none = no data, an error if it is
+// branch names or HEAD): ignore holds each one's .beriteignore with its tree (none = no data, an error if it is
 // not a regular file); a branch at the same commit as the one before it is left out.
 func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, ref string, ignoreRefs ...string) (dir, commit string, base bool, ignore []ignoreSrc, err error) {
 	dir = filepath.Join(s.CloneDir, strconv.FormatInt(scanID, 10))
@@ -450,7 +450,7 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 		k, v, _ := strings.Cut(c, "=")
 		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, k), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, v))
 	}
-	name := "" // a ref that may name a branch: refs/heads/<name> wins over a tag (D60-10)
+	name := "" // a ref that may name a branch: refs/heads/<name> wins over a tag
 	if ref != "HEAD" && !shaRe.MatchString(ref) && !strings.HasPrefix(ref, "refs/") {
 		name = ref
 	}
@@ -469,7 +469,7 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 	msg := redact(hide(stderr, h.Token))
 	switch {
 	case err != nil && ctx.Err() == nil && cctx.Err() != nil:
-		return dir, "", false, nil, &classErr{"clone_timeout", fmt.Errorf("%w: clone of %s @ %q took over %s", queue.ErrNoRetry, repoURL, ref, cloneTimeout)} // a retry repeats its disk load (D39-12)
+		return dir, "", false, nil, &classErr{"clone_timeout", fmt.Errorf("%w: clone of %s @ %q took over %s", queue.ErrNoRetry, repoURL, ref, cloneTimeout)} // a retry repeats its disk load
 	case err != nil:
 		return dir, "", false, nil, &classErr{"clone_failed", err}
 	case exit == 3:
@@ -498,7 +498,7 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 				src.data = new("")
 			case "100644", "100755":
 				src.data = &b.data
-			default: // 120000 a symlink, 040000 a folder, 160000 a submodule (D60-05)
+			default: // 120000 a symlink, 040000 a folder, 160000 a submodule
 				src.err = fmt.Errorf("not a regular file on %s (git mode %s)", ignoreRefs[i], b.mode)
 			}
 			if i > 0 {

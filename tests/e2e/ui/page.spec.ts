@@ -16,7 +16,7 @@ for (const path of RENDERED_PAGES) {
   });
 }
 
-// Budget raised for the redesign (D18): 150 KB uncompressed.
+// Budget: 150 KB uncompressed.
 test('TC-27 landing page weight ≤ 150 KB (all response bodies as transferred)', async ({ page }) => {
   const sizes: Promise<number>[] = [];
   page.on('requestfinished', (r) => sizes.push(r.sizes().then((s) => s.responseBodySize)));
@@ -25,22 +25,20 @@ test('TC-27 landing page weight ≤ 150 KB (all response bodies as transferred)'
   expect(total).toBeLessThanOrEqual(150 * 1024);
 });
 
-// D26: pages describe capabilities, not third-party tools (names live in /lawyers.txt). Shell commands are exempt,
+// Pages describe capabilities, not third-party tools (names live in /lawyers.txt). Shell commands are exempt,
 // so docker/curl/jq are not in the list.
 const TOOL_NAMES = [
   'Gitleaks', 'Syft', 'Grype', 'OSV-Scanner', 'Trivy', 'Opengrep', 'Semgrep', 'ZAP', 'Nuclei', 'Prowler', 'GuardDog',
   'Postgres', 'PostgreSQL', 'Debian', 'Alpine', 'JetBrains', 'Playwright', 'Penpot', 'Hadolint', 'GitHub', 'GitLab',
   'Jira', 'Aikido', 'Strix', 'SonarQube', 'OpenVAS', 'Anchore',
 ];
-// D52 reverses D26 for the landing: scanner names are shown again, but each one must be backed by a
-// /lawyers.txt notice. Case-sensitive on purpose: the names are proper nouns, and "grant" is a word.
-// Hosts and IaC formats (GitHub, GitLab, Terraform, Kubernetes, Helm) are not scanners and are covered
-// by the lawyers.txt trademark line.
+// The landing may name scanners, but each one must be backed by a /lawyers.txt notice. Case-sensitive on purpose:
+// the names are proper nouns, and "grant" is a word. Hosts and IaC formats are not scanners (trademark line).
 const SCANNERS = [
   'Gitleaks', 'Syft', 'Grype', 'OSV-Scanner', 'govulncheck', 'Trivy', 'Grant', 'Bandit', 'gosec', 'Opengrep',
   'Semgrep', 'ZAP', 'Nuclei', 'Prowler', 'GuardDog', 'Kubescape', 'Hadolint', 'CodeQL',
 ];
-// D53 refines D52: the copy describes what is checked; the names live only in one collapsed
+// The copy describes what is checked; the names live only in one collapsed
 // "Which scanners?" disclosure. App fragments (`data-ui`) keep the app's own "Reported by" data.
 test('TC-47 scanner names only in the "Which scanners?" disclosure, each in /lawyers.txt (D53): /', async ({ page, request }) => {
   const lawyers = await (await request.get('/lawyers.txt')).text();
@@ -74,7 +72,7 @@ for (const path of RENDERED_PAGES.filter((p) => p !== '/')) {
 }
 
 // The landing terminal must stay copy-pasteable: every "$ command" is in README "Quick start" (a trailing
-// "| jq …" display filter is allowed, D26).
+// "| jq …" display filter is allowed).
 test('TC-48 landing terminal commands match README "Quick start"', async ({ page }) => {
   const readme = readFileSync(join(__dirname, '..', '..', '..', 'README.md'), 'utf8');
   const quick = (readme.split(/^## Quick start$/m)[1] ?? '').split(/^## /m)[0].replace(/\s+/g, ' ');
@@ -85,7 +83,7 @@ test('TC-48 landing terminal commands match README "Quick start"', async ({ page
     .map((l) => l.slice(2).replace(/\s+\|\s*jq\b.*$/, '').replace(/\s+/g, ' ').trim());
   expect(commands.length, 'terminal has commands').toBeGreaterThan(3);
   expect(commands.filter((c) => !quick.includes(c)), 'commands missing from README').toEqual([]);
-  // The scan request must carry what the real API now requires (SEC-01, BUG-04).
+  // The scan request must carry what the real API requires (bearer token, JSON Content-Type).
   const post = commands.find((c) => c.includes('/v1/scans') && c.includes(' -d '));
   expect(post).toContain('-H "$auth"');
   expect(post).toContain("Content-Type: application/json");

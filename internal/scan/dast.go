@@ -31,7 +31,7 @@ import (
 	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
-// DAST (D38): ZAP baseline (passive) and Nuclei against a target whose origin is in BERITE_DAST_TARGETS. Both run in
+// DAST: ZAP baseline (passive) and Nuclei against a target whose origin is in BERITE_DAST_TARGETS. Both run in
 // the usual sandbox, but on BERITE_DAST_NETWORK (an internal docker network, checked before every scan) instead of
 // no network, with their data (Nuclei templates, ZAP add-ons) from `berite dbupdate`.
 
@@ -157,17 +157,16 @@ func originOf(raw string) (origin, path string) {
 }
 
 // ZAP 2.17.0 (Apache-2.0): zap-baseline.py = spider for -m minutes + passive rules only, no attacks. Its plan
-// (--plan-only) gets processForm/postForm off on the spider job, so ZAP never submits a form (D38-01; -config
-// spider.* is overridden by the plan), and runs via zap.sh -autorun, whose exit 2 = plan warnings (e.g. a 403 from
-// the off-target proxy below) is not an error. -silent stops
+// (--plan-only) gets processForm/postForm off on the spider job, so ZAP never submits a form (-config spider.* is
+// overridden by the plan), and runs via zap.sh -autorun, whose exit 2 = plan warnings is not an error. -silent stops
 // every call home and add-on update; the passive beta rules the stable image lacks come from dbupdate (/addons).
-// ZAP takes its home dir from /etc/passwd, so -dir points it at the tmpfs; the report goes to stdout after the
-// script's own output went to stderr. "$1" = target, "$2" = spider minutes, "$3" = the target host as a ZAP regex
-// (never interpolated into the script). -host 127.0.0.1: ZAP's key-less API must not listen where the target can
-// reach it (D38-02), whatever image runs. Every request to another host goes through an upstream proxy on
-// 127.0.0.1:9009 that answers 403 to all, so a redirect off the target (which ZAP follows) never reaches another
-// container on the network (BUG-30), and a root that redirects elsewhere (SSO) still gets spidered.
-// The image has no registry, like gitleaks: compose builds it (deploy/zap), never pulled (D47-12).
+// ZAP takes its home dir from /etc/passwd, so -dir points it at the tmpfs; the report goes to stdout, the script's
+// own output to stderr. "$1" = target, "$2" = spider minutes, "$3" = the target host as a ZAP regex (never
+// interpolated into the script). -host 127.0.0.1: ZAP's key-less API must not listen where the target can reach it,
+// whatever image runs. Every request to another host goes through an upstream proxy on 127.0.0.1:9009 that answers
+// 403 to all, so a redirect off the target (which ZAP follows) never reaches another container on the network, and a
+// root that redirects elsewhere (SSO) still gets spidered. The image has no registry: compose builds it (deploy/zap),
+// it is never pulled.
 var zap = scanner{
 	name:  "zap",
 	title: "ZAP",
@@ -202,7 +201,7 @@ func zapHost(target string) string {
 	return "^" + strings.ReplaceAll(u.Hostname(), ".", "[.]") + "$"
 }
 
-// Detection-only Nuclei (D38-01): a template runs only if one of its tags is a detection tag, none is an attack tag
+// Detection-only Nuclei: a template runs only if one of its tags is a detection tag, none is an attack tag
 // (second filter), and dbupdate kept it (pruneTemplates). The two lists are also what pruneTemplates checks.
 const (
 	nucleiTags  = "tech,misconfig,exposure,ssl,headers,cookie,cors,config,panel,detect,token,disclosure"
@@ -212,9 +211,9 @@ const (
 
 // Nuclei v3.11.1 (MIT) with the pinned, pruned nuclei-templates release only: no update check, no interactsh (OAST
 // calls a third-party server), no redirects, http + ssl templates against the target, detection tags only. -nmhe: a
-// few failed requests must not make Nuclei drop the target and skip the rest (BUG-27); -stats -sj -si 3600 prints the
+// few failed requests must not make Nuclei drop the target and skip the rest; -stats -sj -si 3600 prints the
 // final progress line to stderr, which nucleiDone checks. -or -ot -rsr: no raw request/response or template in the
-// JSONL and at most 1 MiB read per response (D38-03/04). -ud /templates: Nuclei reads helper files (wordlists) only
+// JSONL and at most 1 MiB read per response. -ud /templates: Nuclei reads helper files (wordlists) only
 // from its template dir, so without it ~240 detection templates fail to load. Rate (-rl) and target (-u) are
 // appended per scan.
 var nuclei = scanner{
@@ -230,7 +229,7 @@ var nuclei = scanner{
 }
 
 // nucleiDone fails a Nuclei run whose last stats line is missing or below 100 %: findings it did not get to must not
-// turn fixed (BUG-27).
+// turn fixed.
 func nucleiDone(stderr string) error {
 	lines := strings.Split(stderr, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -256,7 +255,7 @@ type dastReport struct {
 	site                                                                                  bool   // one finding per site (mergeDAST)
 }
 
-// stopFirst marks a Nuclei template that stops at its first matching path (BUG-35).
+// stopFirst marks a Nuclei template that stops at its first matching path.
 var stopFirst = regexp.MustCompile(`(?m)^\s*stop-at-first-match:\s*true\b`)
 
 var (
@@ -336,7 +335,7 @@ func parseNuclei(r io.Reader, add func(dastReport)) error {
 		if !slices.Contains([]string{"critical", "high", "medium", "low"}, sev) {
 			sev = "info" // info, unknown
 		}
-		// {{BaseURL}}/x on a target ending in / gives //x (BUG-35).
+		// {{BaseURL}}/x on a target ending in / gives //x.
 		if o, p, ok := strings.Cut(res.MatchedAt, "://"); ok {
 			if host, path, ok := strings.Cut(p, "/"); ok && strings.HasPrefix(path, "/") {
 				res.MatchedAt = o + "://" + host + path
@@ -349,7 +348,7 @@ func parseNuclei(r io.Reader, add func(dastReport)) error {
 }
 
 // missingHeader maps ZAP alerts and Nuclei's http-missing-security-headers matchers that report one missing security
-// header to that header: both tools' reports of it on one URL template become one finding (D38 dedupe). ZAP's 90004
+// header to that header: both tools' reports of it on one URL template become one finding. ZAP's 90004
 // also fires on an invalid value; on one URL that is the same fix. shortcut: headers only; add cookie flags (ZAP
 // 10010/10011 vs cookies-without-*) if Juice Shop runs show them doubled.
 var missingHeader = map[string]string{
@@ -358,7 +357,7 @@ var missingHeader = map[string]string{
 	"zap:90004-1": "cross-origin-resource-policy", "zap:90004-2": "cross-origin-embedder-policy", "zap:90004-3": "cross-origin-opener-policy",
 }
 
-// class is the vuln class of a report (fingerprint part, scanning.md §5) and the parameter it is about.
+// class is the vuln class of a report (fingerprint part) and the parameter it is about.
 func (r *dastReport) class() (class, param string) {
 	h := missingHeader[r.scanner+":"+r.ruleID]
 	if m, ok := strings.CutPrefix(r.ruleID, "http-missing-security-headers:"); ok && r.scanner == "nuclei" {
@@ -409,10 +408,10 @@ func mergeDAST(origin string, reps []dastReport) (out []dastFinding, raw int) {
 		class, param := r.class()
 		k := [3]string{pathTemplate(p), param, class}
 		if strings.HasPrefix(class, "missing-header:") || r.scanner == "zap" || r.site {
-			// A header policy is site-wide, and which pages ZAP flags varies from run to run (CSP on robots.txt in one
-			// scan, on sitemap.xml in the next): per page, rescans would fix and reopen findings at random. ZAP's
-			// passive alerts list at most 5 example pages, a different 5 each run (BUG-28), so every ZAP alert is
-			// one finding per site and parameter. So is a Nuclei stop-at-first-match template's (site, BUG-35).
+			// A header policy is site-wide, and which pages ZAP flags varies from run to run: per page, rescans would
+			// fix and reopen findings at random. ZAP's passive alerts list at most 5 example pages, a different 5 each
+			// run, so every ZAP alert is one finding per site and parameter. So is a Nuclei stop-at-first-match
+			// template's.
 			k[0] = "*"
 		}
 		i, ok := at[k]
@@ -461,29 +460,29 @@ var redactions = []struct {
 	with string
 	fn   func(m []string) string // when set, a match is replaced by fn(its submatches), not with
 }{
-	// BUG-42: PEM private keys (header to footer, or to the end when cut), URL userinfo, Slack tokens, Bearer values
+	// PEM private keys (header to footer, or to the end when cut), URL userinfo, Slack tokens, Bearer values
 	{regexp.MustCompile(`-----BEGIN[ A-Z0-9]*PRIVATE KEY-----[\s\S]*?(?:-----END[ A-Z0-9]*PRIVATE KEY-----|\z)`), "[redacted private key]", nil},
 	{regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@"'<>]*:)[^\s/@"'<>]+@`), "${1}[redacted]@", nil},
 	{regexp.MustCompile(`\bxox[a-z]-[A-Za-z0-9-]+`), "[redacted]", nil},
 	{regexp.MustCompile(`(?i)\b(set-cookie|cookie|authorization|proxy-authorization|x-api-key|x-auth-token|x-csrf-token)(["']?\s*:\s*)[^\r\n]*`), "$1$2[redacted]", nil},
 	{regexp.MustCompile(`(?i)\b(bearer\s+)[A-Za-z0-9._~+/-]+=*`), "${1}[redacted]", nil},
 	{regexp.MustCompile(`eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*`), "[redacted]", nil},
-	{regexp.MustCompile(`\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|AROA)[A-Z0-9]{16}\b`), "[redacted]", nil}, // AWS key ids (D41-08)
-	// D41-09: HTTP Basic credentials (base64: a digit, +, /, = or a lower→upper step, so "Basic Authentication" stays)
+	{regexp.MustCompile(`\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|AROA)[A-Z0-9]{16}\b`), "[redacted]", nil}, // AWS key ids
+	// HTTP Basic credentials (base64: a digit, +, /, = or a lower→upper step, so "Basic Authentication" stays)
 	// and Go MySQL DSNs (user:pass@tcp(…)/, user:pass@/db), which have no scheme://
 	{regexp.MustCompile(`\b(Basic\s+)[A-Za-z0-9+/._~-]*(?:[a-z][A-Z]|[0-9+/=])[A-Za-z0-9+/=._~-]*`), "${1}[redacted]", nil},
 	{regexp.MustCompile(`\b([\w.-]+:)[^\s@/"'<>]+@((?:tcp|udp|unix)?[(/])`), "${1}[redacted]@${2}", nil},
-	// D41-12: mysql -p<password>, <password>…</password>, Setenv("PASSWORD", "…") / dict.get("token", "…")
+	// mysql -p<password>, <password>…</password>, Setenv("PASSWORD", "…") / dict.get("token", "…")
 	{regexp.MustCompile(`\b(mysql\w*\s[^\r\n]*?\s-p)\S+`), "${1}[redacted]", nil},
 	{regexp.MustCompile(`(?i)(<(?:` + secretKeys + `)(?:\s[^<>]*)?>)[^<]+`), "${1}[redacted]", nil},
 	{regexp.MustCompile(`(?i)((?:` + secretKeys + `)["']\s*,\s*)(` + literal + `)`), "", keyValue},
-	// D44-01: a space-separated flag value (--password V, -token V), any rule
+	// A space-separated flag value (--password V, -token V), any rule
 	{regexp.MustCompile(`(?i)((?:^|\s)--?(?:` + secretKeys + `)[ 	]+)(?:` + literal + `|\S+)`), "${1}[redacted]", nil},
 	// key = value in Go (=, :=, var k T =), Python (=, k: T =, dict "k": v), YAML/JSON (k: v), env (K=v) and URLs: the
-	// value goes, the key stays. A quoted value is redacted to its own closing quote (escapes, triple quotes: D41-12);
-	// an unquoted one to the next space or delimiter, so a call keeps its arguments: password := os.Getenv("PW") →
-	// [redacted]("PW"). An unquoted value ending in ':' is the next key (auth: {password: V}, BUG-45), not the value.
-	// Unquoted text runs on into a quoted part (shell DBPW=abc'V', D41-13).
+	// value goes, the key stays. A quoted value is redacted to its own closing quote (escapes, triple quotes); an
+	// unquoted one to the next space or delimiter, so a call keeps its arguments: password := os.Getenv("PW") →
+	// [redacted]("PW"). An unquoted value ending in ':' is the next key (auth: {password: V}), not the value.
+	// Unquoted text runs on into a quoted part (shell DBPW=abc'V').
 	{regexp.MustCompile(`(?i)((?:` + secretKeys + `)["'\]]*(?:\s*:\s*[\w.\[\]*|]+\s+|\s+[\w.\[\]*]+)?\s*(?:=>|[:=!]?=|:)\s*)` +
 		`(?:(` + literal + `)|((?:[^\s"'\x60&;,<>()=][^\s"'\x60&;,<>()]*[^\s"'\x60&;,<>():]|[^\s"'\x60&;,<>()=:])` + valuePart + `*)` +
 		`([\s"'\x60&;,<>()]|\z))`), "", keyValue},
@@ -494,10 +493,10 @@ var redactions = []struct {
 const secretKeys = `(?:pass(?:word|wd|phrase)?|pwd?|secret|private[_-]?key|cred|bearer|token|api[_-]?key|access[_-]?key)[\w-]*|` +
 	`session(?:[_-]?id)?|sid|jwt|auth(?:orization)?|csrf`
 
-// literal is one string literal (D41-12, D43): an optional r/b/u/f prefix; triple, double, single or backtick quotes;
+// literal is one string literal: an optional r/b/u/f prefix; triple, double, single or backtick quotes;
 // escapes honoured; to its own closing quote, else (cut off) the end of the line, or of the text for triple/backtick.
 const literal = `(?:\b[bBrRuUfF]{1,2})?(?:"""[\s\S]*?(?:"""|\z)|'''[\s\S]*?(?:'''|\z)|"(?:\\[\s\S]|[^"\\\r\n])*"?|` +
-	`(?:\b[nNeExX])?'(?:\\[\s\S]|[^'\\\r\n])*'?|` + "`[^`]*`?)" // N'…', E'…', X'…': SQL (D41-13)
+	`(?:\b[nNeExX])?'(?:\\[\s\S]|[^'\\\r\n])*'?|` + "`[^`]*`?)" // N'…', E'…', X'…': SQL
 
 // literals finds every string literal; a word character before ' is an apostrophe (it's, Bob's), not a literal.
 var literals = regexp.MustCompile(literal + `|\w'`)
@@ -532,23 +531,23 @@ func blank(lit string) string {
 }
 
 // anyKeyValue is the key = value rule for any key name, with a shell-style value: unquoted text and literals run
-// together (conn_str: V, DBPW=abc'V', T-SQL N'V'; D41-13). Like the name-list rule, a value ending in ':' is the next
+// together (conn_str: V, DBPW=abc'V', T-SQL N'V'). Like the name-list rule, a value ending in ':' is the next
 // key (auth: {password: V}), so the match moves on to that key.
 var anyKeyValue = regexp.MustCompile(`(\w[\w-]*["'\]]*\s*(?:=>|[:=!]?=|:)\s*)(` + valuePart + `+)([\s"'\x60&;,<>()]|\z)`)
 
 // valuePart is one piece of a shell-style value: a literal, or unquoted text not ending in ':' (abc'V' is one value).
 const valuePart = `(?:` + literal + `|[^\s"'\x60&;,<>()]*[^\s"'\x60&;,<>():])`
 
-// blankLiterals redacts every string literal in s, and every value after a key: a credential rule (D43) flags the
-// literal because it is a secret, and any name can hold it. D44-01: an unquoted value is redacted to the end of its
-// line (password: abc,S), a YAML block scalar (secret: |) or a heredoc to the end of the text, and the word after
-// -p; over-redaction is accepted, as in D43.
+// blankLiterals redacts every string literal in s, and every value after a key: a credential rule flags the literal
+// because it is a secret, and any name can hold it. An unquoted value is redacted to the end of its line (password:
+// abc,S), a YAML block scalar (secret: |) or a heredoc to the end of the text, and the word after -p; over-redaction
+// is accepted.
 func blankLiterals(s string) string {
 	if i := block.FindStringIndex(s); i != nil {
 		s = s[:i[1]] + " [redacted]"
 	}
 	s = literals.ReplaceAllStringFunc(s, blank)
-	// D67-04: a comment on the line can hold the secret too (// was <old one>); after literals, so "http://" is gone
+	// a comment on the line can hold the secret too (// was <old one>); after literals, so "http://" is gone
 	s = comment.ReplaceAllString(s, "${1}${2}[redacted]${3}")
 	s = shortFlag.ReplaceAllString(s, "${1}[redacted]")
 	var b strings.Builder
@@ -586,7 +585,7 @@ var (
 
 const maxEvidence = 500 // characters (finding.evidence CHECK)
 
-// Caps between a scanner and the worker (64 MiB, D38-04): stdout per scanner, reports per scan, bytes per URL.
+// Caps between a scanner and the worker (64 MiB): stdout per scanner, reports per scan, bytes per URL.
 // Over the first two the scan fails, never a partial result.
 const (
 	maxDASTOutput  = 16 << 20
@@ -613,7 +612,7 @@ func redact(s string) string {
 	return s
 }
 
-// scrub is redact without the length cut (D41: sast titles and descriptions quote the code they flag).
+// scrub is redact without the length cut (sast titles and descriptions quote the code they flag).
 func scrub(s string) string {
 	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "")
 	for _, r := range redactions {
@@ -643,7 +642,7 @@ func scrub(s string) string {
 //
 //	dast/nuclei-templates/   the unpacked tarball, world-readable
 //	dast/zap-addons/         *.zap files ZAP loads at start
-//	dast/metadata.json       release, digest and template count (the guard compares against it, D37 style)
+//	dast/metadata.json       release, digest and template count (the guard compares against it)
 const (
 	nucleiTemplatesRelease = "v10.5.1"
 	nucleiTemplatesURL     = "https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/" + nucleiTemplatesRelease + ".tar.gz"
@@ -661,14 +660,14 @@ type dastMeta struct {
 	Release, Digest string
 	Templates       int    // .yaml files dbupdate kept
 	Pruned          int    // .yaml files pruneTemplates deleted
-	Tree            string // treeDigest of nuclei-templates after pruning (D38-08)
+	Tree            string // treeDigest of nuclei-templates after pruning
 	DownloadedAt    time.Time
 }
 
-// Detection-only templates (D38-01): besides the tag filters, dbupdate deletes every template that could attack,
+// Detection-only templates: besides the tag filters, dbupdate deletes every template that could attack,
 // change or leak from the target although its tags look harmless: a request other than GET/HEAD/OPTIONS, a literal
 // host (third-party APIs, callback hosts), an attack payload or payload file, or an attack tag on any tags: line
-// (Nuclei reads only info.tags, BUG-29). Payloads are looked for only in the request parts: info, matchers and
+// (Nuclei reads only info.tags). Payloads are looked for only in the request parts: info, matchers and
 // extractors describe what to look for, not what is sent.
 var (
 	denyTagLine = regexp.MustCompile(`(?im)^\s*tags:.*\b(` + strings.ReplaceAll(nucleiETags, ",", "|") + `)\b`)
@@ -917,7 +916,7 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target string) erro
 	if internal, err := s.Docker.Internal(ctx, s.DASTNetwork); err != nil || !internal {
 		return &classErr{"dast_network", fmt.Errorf("BERITE_DAST_NETWORK %q must exist and be internal (%v)", s.DASTNetwork, err)}
 	}
-	// D38-05: a scan reaches every container on the network, so only allow-listed targets may be on it (besides
+	// A scan reaches every container on the network, so only allow-listed targets may be on it (besides
 	// Berite's own sandboxes). shortcut: checked once before the scan; a container that joins during it is not seen.
 	members, err := s.Docker.Members(ctx, s.DASTNetwork)
 	if err != nil {
@@ -972,7 +971,7 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target string) erro
 	if len(reps) > maxDASTReports {
 		return &classErr{"scanner_failed", fmt.Errorf("over %d reports from ZAP + Nuclei", maxDASTReports)}
 	}
-	// BUG-35: a stop-at-first-match template reports whichever of its paths answers first (swagger.json or .yaml), so
+	// A stop-at-first-match template reports whichever of its paths answers first (swagger.json or .yaml), so
 	// it is one finding per site, like ZAP's.
 	if tpls, err := os.OpenRoot(filepath.Join(dast, "nuclei-templates")); err == nil {
 		first := map[string]bool{}

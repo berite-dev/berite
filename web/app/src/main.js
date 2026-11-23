@@ -10,7 +10,7 @@ import './tokens.css'
 import './app.css'
 
 const router = createRouter({
-  history: createWebHashHistory(), // hash mode: the Go server needs no SPA fallback route (ADR-0001)
+  history: createWebHashHistory(), // hash mode: the Go server needs no SPA fallback route
   routes: [
     { path: '/', redirect: '/findings' },
     { path: '/findings', component: Findings, meta: { title: 'Findings' } },

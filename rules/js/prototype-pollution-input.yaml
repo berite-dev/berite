@@ -1,4 +1,4 @@
-# Berite rule pack, JavaScript/TypeScript (D46). Written from scratch for Berite.
+# Berite rule pack, JavaScript/TypeScript. Written from scratch for Berite.
 # Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
 rules:
   - id: berite.js.prototype-pollution-input
@@ -17,7 +17,7 @@ rules:
         Object.create(null) or a Map; keep lodash at 4.17.21 or later and never pass request data as a _.set path.
     mode: taint
     pattern-sources:
-      # --- shared framework sources (D46-04, BUG-50): the same block in every taint rule ---
+      # --- shared framework sources: the same block in every taint rule ---
       # plain Node http: the request URL (also parsed: new URL(req.url, base), url.parse(req.url, true).query)
       - patterns:
           - pattern-either:

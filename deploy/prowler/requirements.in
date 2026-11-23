@@ -6,7 +6,7 @@
 # Regenerate (versions held to upstream's uv.lock, exported as constraints.txt from the upstream image's venv):
 #   uv pip compile requirements.in -c constraints.txt --generate-hashes --no-emit-package lz4 --no-emit-package zstd \
 #     --python-version 3.12 --python-platform x86_64-unknown-linux-musl -o requirements.txt
-# Off upstream's lock in constraints.txt (keep on a re-export): pyasn1 0.6.4 -> 0.6.5 (D47-13: 4 High BER/DER DoS;
+# Off upstream's lock in constraints.txt (keep on a re-export): pyasn1 0.6.4 -> 0.6.5 (4 High BER/DER DoS;
 #   pyasn1-modules 0.4.2 wants >=0.6.1,<0.7.0); oauthlib 4.0.0 -> 4.0.1 (GHSA-3jp2-3mrg-2vxc High, device-flow server
 #   code Prowler never runs; the compile above resolves with every other pin unchanged); 2026-11-15 advisories:
 #   PyJWT 2.14.0 -> 2.15.0, dnspython 2.9.0 -> 2.9.2 (High), filelock 3.20.3 -> 4.2.1, hpack 4.1.0 -> 4.2.0,

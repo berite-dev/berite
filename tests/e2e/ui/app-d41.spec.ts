@@ -2,8 +2,8 @@ import { test, expect, type Page, type Locator } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { TOKEN, signIn } from './app-helpers';
 
-// D41 SAST (Bandit, gosec, SARIF import) + D42 threshold in the app UI (t_80b0a481, docs/qa/d41.md). Isolated QA stack
-// only (never efe's): D41-03 imports two small SARIF files into BERITE_E2E_D41_FX. Needs a DB holding (docs/qa/d41/):
+// Code scanning (Bandit, gosec, SARIF import) + its severity threshold in the app UI. Isolated stack only: the import
+// test imports two small SARIF files into BERITE_E2E_D41_FX. Needs a DB holding:
 //   BERITE_E2E_D41_FX  (default qa-d41-fx)  a dir with Bandit + gosec findings and imported findings
 //   BERITE_E2E_D41_GAP (default qa-d41-gap) a done scan with code gaps (Go type errors, Go not loaded, Python unparsable)
 //   BERITE_E2E_D41_OS  (default opensible)  a done scan at medium (sast_not_reported.count > 0)
@@ -183,7 +183,7 @@ test('D41-04 scan detail: "Code not checked" gap group with reasons, D42 not-rep
   await page.goto(`/app/#/scans/${o!.id}`);
   await ready(page);
   await expect(page.locator('.unreported')).toContainText(`${nr.count.toLocaleString('en')} low code findings not reported`);
-  // the line names tools as the gaps do (D66-03: "Bandit", "Opengrep", "gosec"), so the case is not checked
+  // the line names tools as the gaps do ("Bandit", "gosec"), so the case is not checked
   for (const [t, c] of Object.entries(nr.by_tool)) if (c) await expect(page.locator('.unreported')).toContainText(new RegExp(`${t} ${c.toLocaleString('en')}`, 'i'));
   const imp = (await scans(page)).find((s) => s.type === 'import' && s.status === 'done');
   test.skip(!imp, 'no import');
@@ -193,7 +193,7 @@ test('D41-04 scan detail: "Code not checked" gap group with reasons, D42 not-rep
   await page.goto(`/app/#/scans/${imp!.id}`);
   await ready(page);
   await expect(page.locator('main')).toContainText('Import');
-  await expect(page.locator('.unreported')).toHaveCount(0); // imports are never filtered (D42)
+  await expect(page.locator('.unreported')).toHaveCount(0); // imports are never filtered
   await axe0(page, 'import scan detail');
 });
 

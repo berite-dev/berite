@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// TestGrypeEOL (D69 c0): Grype's distro-eol alerts become one vulnerabilities gap per distro with its package count;
+// TestGrypeEOL: Grype's distro-eol alerts become one vulnerabilities gap per distro with its package count;
 // a current distro's report gives none. Fixtures: real Grype 0.122.0 output on our Syft SBOM of ubuntu:18.04 and
-// debian:13 (notes/backend/d69/spike.sh), trimmed to 3 matches and 7 alert entries.
+// debian:13, trimmed to 3 matches and 7 alert entries.
 func TestGrypeEOL(t *testing.T) {
 	parse := func(name string) ([]report, []coverageGap) {
 		t.Helper()
@@ -35,7 +35,7 @@ func TestGrypeEOL(t *testing.T) {
 	if rs, gaps := parse("grype-current.json"); len(rs) != 3 || gaps != nil {
 		t.Errorf("current: %d reports, gaps %+v", len(rs), gaps)
 	}
-	// QA-D69-01/02: node:16.20.2-alpine3.18 (same spike, trimmed to 2 matches and 4 apk + the node binary + 4 npm alert
+	// node:16.20.2-alpine3.18 (same Grype, trimmed to 2 matches and 4 apk + the node binary + 4 npm alert
 	// entries, locations dropped): Grype alerts all 9, only the apks count, and Alpine is named by its minor branch.
 	rs, gaps = parse("grype-eol-mixed.json")
 	want = coverageGap{File: ".", Check: "vulnerabilities", Ecosystem: "alpine 3.18", Count: 4,
@@ -69,7 +69,7 @@ func gapEqual(a, b coverageGap) bool {
 		slices.Equal(a.Examples, b.Examples) && a.Reason == b.Reason && a.Fix == b.Fix
 }
 
-// TestGrypeDistro (D69 c0): only a Debian point release is pinned to its major version for Grype; osvSBOM reports the
+// TestGrypeDistro: only a Debian point release is pinned to its major version for Grype; osvSBOM reports the
 // SBOM's operating-system component.
 func TestGrypeDistro(t *testing.T) {
 	for in, want := range map[string]string{"debian:10.13": "debian:10", "debian:13.7": "debian:13", "debian:10": "",

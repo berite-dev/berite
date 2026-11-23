@@ -2,11 +2,11 @@ import { test, expect, type Page, type Locator } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { TOKEN, signIn } from './app-helpers';
 
-// D47 cloud scanning (Prowler) + D50 Network panel/landing in the app UI (t_b1f3898c, docs/qa/d47.md). Isolated QA
-// stack only (never efe's). Works in every cloud config: whether AWS is on is read from GET /v1/outbound (the worker
-// reports it), so the same spec runs on a stack without the D47 variables (form → the 400 at the field) and on one
-// with Floci (form → queued). D47-02/03/04 need a done AWS scan with cloud findings + cloud gaps; they skip without one.
-// Env: BERITE_API_TOKEN, optional BERITE_E2E_OUT (screenshots), BERITE_E2E_D47_START=1 lets D47-01 start a real scan.
+// Cloud scanning (Prowler) + the Network panel and landing in the app UI. Isolated stack only. Works in every cloud
+// config: whether AWS is on is read from GET /v1/outbound (the worker reports it), so the same spec runs on a stack
+// without cloud credentials (form → the 400 at the field) and on one with Floci (form → queued). The finding and
+// cloud scan tests need a done AWS scan with cloud findings + cloud gaps; they skip without one.
+// Env: BERITE_API_TOKEN, optional BERITE_E2E_OUT (screenshots), BERITE_E2E_D47_START=1 (the form test starts a scan).
 // Run: npx playwright test ui/app-d47 --project chromium --no-deps --workers 1
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 const auth = { Authorization: `Bearer ${TOKEN}` };

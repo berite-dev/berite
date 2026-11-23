@@ -30,7 +30,7 @@ test('TC-11 static path traversal never leaks files outside BERITE_WEB_DIR', asy
   }
 });
 
-// SEC-10 regression: dot segments (.env, .git/, editor state) are never served; /.well-known/ is the one exception.
+// Dot segments (.env, .git/, editor state) are never served; /.well-known/ is the one exception.
 test('TC-43 dotfile paths → 404 page; /.well-known/ still served', async ({ request }) => {
   for (const path of ['/.env', '/.git/config', '/.git/', '/.DS_Store', '/.hidden/index.html', '/.well-known/../.env']) {
     const res = await request.get(path, { maxRedirects: 0 });
@@ -40,7 +40,7 @@ test('TC-43 dotfile paths → 404 page; /.well-known/ still served', async ({ re
   expect((await request.get('/.well-known/security.txt')).status()).toBe(200);
 });
 
-// Brief "Static extras" (D24, D26): plain-text files, linked from every page's footer.
+// Plain-text extras, linked from every page's footer.
 test('TC-39 /lawyers.txt, /humans.txt, /.well-known/security.txt → 200 text/plain, linked from every footer', async ({ request }) => {
   for (const path of TEXT_FILES) {
     const res = await request.get(path);
@@ -57,8 +57,7 @@ test('TC-39 /lawyers.txt, /humans.txt, /.well-known/security.txt → 200 text/pl
   }
 });
 
-// SEC-11 regression, D59 version: the site has no forms, so the notice says it collects nothing and names the one
-// record (server logs), and gives the contact address (live since 2026-11-16, D58).
+// No forms: the notice says it collects nothing, names the one record (server logs) and gives the contact address.
 test('TC-52 privacy notice: no forms, no cookies, no analytics; server logs explained (D59)', async ({ request }) => {
   const text = (await (await request.get('/privacy.html')).text()).replace(/<[^>]+>/g, ' ');
   expect(text).toMatch(/no forms/i);

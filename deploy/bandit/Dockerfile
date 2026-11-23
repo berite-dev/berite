@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Berite's Bandit image (D41): Python + Bandit and its six dependencies, nothing else. Bandit parses with the running
+# Berite's Bandit image: Python + Bandit and its six dependencies, nothing else. Bandit parses with the running
 # Python's `ast`, so newer syntax needs a newer Python: keep the base on the newest Python release.
 # Build: docker compose build bandit (or: docker build -t berite-bandit:1.9.4 deploy/bandit)
 # Gate:  grype docker:berite-bandit:1.9.4 --fail-on high -c deploy/bandit/grype.yaml (sqlite-libs, no Alpine fix)

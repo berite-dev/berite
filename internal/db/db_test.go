@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Needs the throwaway Postgres with the berite_api/berite_worker roles (docs/backend/run.md §1).
-// Pins the SEC-06 grant list: a migration that widens or narrows it must update this test and decisions.md.
+// Needs a throwaway Postgres with the berite_api/berite_worker roles (docs/contribute).
+// Pins the runtime roles' grants: a migration that widens or narrows them must update this test.
 func TestRuntimeGrants(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {

@@ -21,7 +21,7 @@ async fn actix_body(body: web::Bytes, req: HttpRequest) -> HttpResponse {
     HttpResponse::Ok().finish()
 }
 
-// D68: path-qualified types (Opengrep 2 binds `actix_web::HttpRequest`, 1.x bound `HttpRequest`)
+// path-qualified types (Opengrep 2 binds `actix_web::HttpRequest`, 1.x bound `HttpRequest`)
 fn actix_n(req: &actix_web::HttpRequest) -> u32 {
     // ruleid: berite.rust.panic-on-request-input
     req.match_info().query("n").parse::<u32>().unwrap()
@@ -57,7 +57,7 @@ fn rocket_checked(n: &str) -> String {
     v.to_string()
 }
 
-// QA-D68-02: test code is not a sink
+// test code is not a sink
 #[cfg(test)]
 mod tests {
     fn page_of(req: HttpRequest) -> u32 {

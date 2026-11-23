@@ -47,7 +47,7 @@ func TestUncheckedRequirements(t *testing.T) {
 	if _, _, _, err := uncheckedRequirements(strings.NewReader(strings.Repeat("a \\\n", 30000)), nil); err == nil {
 		t.Error("endless continuation accepted")
 	}
-	// QA N-1: the fix hint fits the lines: no "pin" advice when only URL / -e lines are unchecked.
+	// The fix hint fits the lines: no "pin" advice when only URL / -e lines are unchecked.
 	for _, c := range []struct{ in, fix, reason string }{
 		{"requests>=2\n", "pin", uncheckedReason},
 		{"-e git+https://example.org/z.git#egg=z\n", "", urlReason},
@@ -95,7 +95,7 @@ func TestReadSBOM(t *testing.T) {
 }
 
 // coverageGaps finds requirements files anywhere but in .git / node_modules, checks each against the SBOM entries
-// of that file, reports lockfile-less manifests of other ecosystems and unresolved pom.xml dependencies (D35), and
+// of that file, reports lockfile-less manifests of other ecosystems and unresolved pom.xml dependencies, and
 // only reports files with gaps.
 func TestCoverageGaps(t *testing.T) {
 	dir := t.TempDir()
@@ -148,7 +148,7 @@ func TestCoverageGaps(t *testing.T) {
 	}
 }
 
-// Declared dependencies per manifest format (D35), on the files of the d35-manifests fixture.
+// Declared dependencies per manifest format, on sample manifest files.
 func TestManifestDeps(t *testing.T) {
 	for _, c := range []struct {
 		file, in string

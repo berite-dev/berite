@@ -1,4 +1,4 @@
--- D41, SAST: kind sast (Bandit, gosec, SARIF imports), its finding fields, import scans and their staged results.
+-- SAST: kind sast (Bandit, gosec, SARIF imports), its finding fields, import scans and their staged results.
 ALTER TABLE finding DROP CONSTRAINT finding_kind_check,
     ADD CONSTRAINT finding_kind_check CHECK (kind IN ('code', 'dependency', 'secret', 'iac', 'license', 'container', 'dast', 'cloud', 'pentest', 'sast')),
     ADD COLUMN cwe        text[] NOT NULL DEFAULT '{}',                    -- sast: CWE ids ("CWE-78"), sorted; {} = none given

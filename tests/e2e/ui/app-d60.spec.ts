@@ -2,9 +2,9 @@ import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { TOKEN, signIn } from './app-helpers';
 
-// D60 .beriteignore in the app UI (t_1fdfdbc8): an ignore_file finding's detail (pattern + line, no Restore), the
+// .beriteignore in the app UI: an ignore_file finding's detail (pattern + line, no Restore), the
 // Status filter's Ignored rows with their reason, and the scan's "N ignored by .beriteignore" + its gaps. Read-only.
-// Side instance only (never efe's). Needs a done scan of BERITE_E2E_D60_PATH (default qa-d60) holding:
+// Isolated stack only. Needs a done scan of BERITE_E2E_D60_PATH (default qa-d60) holding:
 //   .beriteignore  "# …", "fixtures/" (line 2), "**" (over-broad), "[abc" (bad line)
 //   fixtures/app.py + src/app.py  the same Bandit findings (B404, B602, B307): fixtures/ ignored, src/ open
 // Env: BERITE_API_TOKEN, optional BERITE_E2E_D60_PATH, BERITE_E2E_OUT (screenshots).

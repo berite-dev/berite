@@ -2,12 +2,11 @@ import { test, expect, type Page, type Locator } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { TOKEN, signIn } from './app-helpers';
 
-// D33 in the app UI (t_0a79ff5d, docs/qa/d33.md): triage keyboard-only + its accessibility tree, fix versions,
-// coverage gaps; plus the cheap BUG-15 / O-2 regressions. Run against a stack whose DB has a done scan of a real repo
-// with 2 secret findings and unpinned Python requirements (opensible; docs/qa/d33/side.sh), never efe's stack.
+// The app UI: triage keyboard-only + its accessibility tree, fix versions, coverage gaps, row names, deep links.
+// Isolated stack only, whose DB has a done scan of a real repo with 2 secret findings and unpinned Python requirements.
 // Env: BERITE_API_TOKEN, BERITE_SCAN_ROOT, BERITE_E2E_D33_PATH (default opensible: 2 secrets, 13 + 1 unchecked
 //   requirements), BERITE_E2E_D33_PINNED (optional: a scanned dir whose requirements are all == pins, 0 gaps).
-// D33-01 ignores and restores the repo's secrets and rescans it: it leaves them open, as it found them.
+// The triage test ignores, rescans and restores the repo's secrets: it leaves them open, as it found them.
 // Run: npx playwright test ui/app-d33 --project chromium --no-deps --workers 1
 const ROOT = process.env.BERITE_SCAN_ROOT ?? '';
 const REPO = process.env.BERITE_E2E_D33_PATH ?? 'opensible';
@@ -23,7 +22,7 @@ test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN || !ROOT, 'BERITE_API_TOKEN / BERITE_SCAN_ROOT not set');
 
 async function apiFindings(page: Page, q = ''): Promise<Finding[]> {
-  const all: Finding[] = []; // pages of 1000 via before=<last id> (D41 imports push a DB past 1000)
+  const all: Finding[] = []; // pages of 1000 via before=<last id> (SARIF imports push a DB past 1000)
   for (let before = '';;) {
     const page1: Finding[] = (await (await page.request.get(`/v1/findings?limit=1000${q}${before}`, { headers: auth })).json()).findings;
     all.push(...page1);
@@ -172,7 +171,7 @@ test('D33-01 triage, keyboard only: ignore both secrets as false positive → re
   // rescan (keyboard): both stay ignored and are not counted
   const scan = await keyboardScan(page, REPO);
   const api: Scan = await (await page.request.get(`/v1/scans/${scan.id}`, { headers: auth })).json();
-  // D41: an asset can also hold findings of SARIF imports, which the rescan does not report; count what it last saw
+  // an asset can also hold findings of SARIF imports, which the rescan does not report; count what it last saw
   const open = (await mine(page, '&status=open')).filter((f) => f.last_seen_scan_id === scan.id).length;
   expect(api.findings, 'open findings of the rescan = open findings of the repo').toBe(open);
   expect(api.new_findings).toBe(0);
@@ -234,7 +233,7 @@ test('D33-02 fix versions: every dependency row and detail shows fixed_in; an em
 test('D33-03 coverage gaps: the scan detail lists the unchecked requirements; a pinned-only repo shows none', async ({ page }) => {
   const s = await latestScan(page, REPO);
   expect(s, `a done scan of ${REPO}`).toBeTruthy();
-  // D35/D36: gaps carry `check`; this panel is the vulnerabilities group, its hint names only the fixes that apply
+  // gaps carry `check`; this panel is the vulnerabilities group, its hint names only the fixes that apply
   const gaps = s!.coverage_gaps!.filter((g) => (g.check ?? 'vulnerabilities') === 'vulnerabilities').sort((a, b) => b.count - a.count);
   expect(s!.unchecked_dependencies).toBe(gaps.reduce((n, g) => n + g.count, 0));
   await signIn(page, `#/scans/${s!.id}`);

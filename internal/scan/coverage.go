@@ -17,18 +17,18 @@ import (
 	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
-// coverageGap is one manifest whose declared dependencies the scan could not check (D33, D35), or one lockfile
-// whose package licenses it could not check (D36).
+// coverageGap is one manifest whose declared dependencies the scan could not check, or one lockfile whose package
+// licenses it could not check.
 type coverageGap struct {
 	File      string   `json:"file"`              // relative to the scanned dir; "" for cloud
-	Check     string   `json:"check"`             // "vulnerabilities", "licenses" (D36), "code" (D41: a file or package dir SAST could not fully check) or "cloud" (D47)
+	Check     string   `json:"check"`             // "vulnerabilities", "licenses", "code" (a file or package dir SAST could not fully check) or "cloud"
 	Service   string   `json:"service,omitempty"` // cloud: the provider's service (s3, ec2, …) whose checks could not read (all of) its data
 	Ecosystem string   `json:"ecosystem"`         // cloud: AWS, Azure or GCP
 	Count     int      `json:"count"`
 	Examples  []string `json:"examples"` // first ≤ 5 names, file order
 	Reason    string   `json:"reason"`
 	Fix       string   `json:"fix"` // "pin": exact versions would fix it; "lockfile": a lockfile would; "": nothing to pin (URLs, -e)
-	blind     bool     // code (D41): the scanner did not check File at all, so its earlier findings there stay open
+	blind     bool     // code: the scanner did not check File at all, so its earlier findings there stay open
 }
 
 const (
@@ -37,7 +37,7 @@ const (
 	mavenReason     = "no resolved version (missing, set by a parent POM or BOM, an undefined property or a range), so it was not matched against the vulnerability data"
 )
 
-// lockManifests are manifests that declare ranges and leave the resolved versions to a lockfile (D35). Syft reads
+// lockManifests are manifests that declare ranges and leave the resolved versions to a lockfile. Syft reads
 // only the lockfile, so a manifest without one is not checked at all. A lockfile in the same dir or any dir above it
 // (npm/Cargo workspaces) counts. shortcut: an unrelated lockfile higher up also counts; fine for one-project repos.
 var lockManifests = map[string]struct {
@@ -61,8 +61,8 @@ var lockManifests = map[string]struct {
 const maxManifest = 4 << 20
 
 // coverageGaps walks the dir the scanners saw for manifests with dependencies they did not check: requirements
-// files against the SBOM (D33, D34), lockfile-less manifests of other ecosystems and pom.xml dependencies Syft
-// could not resolve (D35). One entry per file. A file that cannot be read is logged.
+// files against the SBOM, lockfile-less manifests of other ecosystems and pom.xml dependencies Syft could not
+// resolve. One entry per file. A file that cannot be read is logged.
 func coverageGaps(root *os.Root, idx sbomIndex) []coverageGap {
 	gaps := []coverageGap{}
 	fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
@@ -144,8 +144,8 @@ func hasLock(root *os.Root, dir string, locks []string) bool {
 	}
 }
 
-// requirementsGap checks one pip requirements file against its SBOM entries (D33, D34). The fix hint is "pin"
-// unless every unchecked line is a URL, path or -e install (QA N-1: those have no version to pin).
+// requirementsGap checks one pip requirements file against its SBOM entries. The fix hint is "pin" unless every
+// unchecked line is a URL, path or -e install (those have no version to pin).
 func requirementsGap(r io.Reader, inSBOM map[string]bool) (coverageGap, error) {
 	n, urls, ex, err := uncheckedRequirements(r, inSBOM)
 	g := coverageGap{Ecosystem: "PyPI", Count: n, Examples: ex, Reason: uncheckedReason, Fix: "pin"}
@@ -160,16 +160,16 @@ func requirementsGap(r io.Reader, inSBOM map[string]bool) (coverageGap, error) {
 
 // sbomIndex is what coverage and the license adapter need from the scan's SBOM, read in one streamed pass.
 type sbomIndex struct {
-	pypi  map[string]map[string]bool // file → PEP 503 names of PyPI components recorded with a version (D34)
+	pypi  map[string]map[string]bool // file → PEP 503 names of PyPI components recorded with a version
 	maven map[string][]string        // pom.xml → "group:artifact" of dependencies Syft could not resolve a version for
 	purls map[string]string          // Grant's package id "<syft type>:<name>@<version>" → the component's purl
-	// files where at least one component has a license (D36); Syft keeps one component per location, Grant 0.7+
-	// merges them, so only the SBOM tells pnpm-lock.yaml's own data from a package-lock.json's (QA-D68-04).
+	// files where at least one component has a license; Syft keeps one component per location, Grant 0.7+
+	// merges them, so only the SBOM tells pnpm-lock.yaml's own data from a package-lock.json's.
 	licensed map[string]bool
 }
 
 // readSBOM stream-reads a CycloneDX SBOM. Syft leaves out of the PyPI set what it cannot pin: ranges, bare
-// names, URLs, "==1,!=2" (BUG-17). For pom.xml it records unresolved versions as "", "${…}" or a range.
+// names, URLs, "==1,!=2". For pom.xml it records unresolved versions as "", "${…}" or a range.
 // shortcut: purls holds one entry per component (a few hundred bytes each); fine for repo SBOMs.
 func readSBOM(r io.Reader) (sbomIndex, error) {
 	idx := sbomIndex{pypi: map[string]map[string]bool{}, maven: map[string][]string{}, purls: map[string]string{},
@@ -235,7 +235,7 @@ func pep503(name string) string {
 
 // uncheckedRequirements stream-reads a pip requirements file and counts the requirements whose name is not in
 // inSBOM (PEP 503 names), with the first 5 names; urls = how many of them are URLs, paths or editable installs
-// (always counted, except "-e ." = the project itself, BUG-18). Comments, blank lines and the other option lines
+// (always counted, except "-e ." = the project itself). Comments, blank lines and the other option lines
 // (-r, -c, --hash, --index-url …) are skipped; extras and environment markers are allowed. A trailing backslash
 // continues the line.
 // shortcut: a line over 64 KiB ends the file with bufio.ErrTooLong; no real requirements file has one.

@@ -33,7 +33,7 @@ func drain(got chan Progress) (all []Progress) {
 	}
 }
 
-// TestProgressCounts (D71): done never goes down and never passes total; a skipped check counts as done at once; a
+// TestProgressCounts: done never goes down and never passes total; a skipped check counts as done at once; a
 // check ended twice counts once; running lists the checks started and not ended.
 func TestProgressCounts(t *testing.T) {
 	save, got := recorder()
@@ -70,7 +70,7 @@ func TestProgressCounts(t *testing.T) {
 	}
 }
 
-// TestProgressHeartbeat (D71): each tick rewrites the progress with a fresh updated_at, also while one check runs and
+// TestProgressHeartbeat: each tick rewrites the progress with a fresh updated_at, also while one check runs and
 // nothing else changes; close stops the loop (no goroutine left), and a failed write is only logged.
 func TestProgressHeartbeat(t *testing.T) {
 	save, got := recorder()

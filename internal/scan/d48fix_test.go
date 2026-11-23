@@ -31,7 +31,7 @@ func tarOf(t *testing.T, files ...[2]string) []byte {
 	return b.Bytes()
 }
 
-// TestImageSize (D48-01): the unpacked size and entry count of an image export's layers (plain and gzip tars, summed),
+// TestImageSize: the unpacked size and entry count of an image export's layers (plain and gzip tars, summed),
 // JSON blobs skipped; over either cap → image_too_large, a zstd or corrupt layer → image_unsupported, both not retried.
 func TestImageSize(t *testing.T) {
 	plain := tarOf(t, [2]string{"etc/a", "0123456789"}, [2]string{"etc/b", "0123456789"})
@@ -71,7 +71,7 @@ func TestImageSize(t *testing.T) {
 	}
 }
 
-// TestVerdict (BUG-59): a finding merged across Go modules is reachable if any module calls it, unknown if any module
+// TestVerdict: a finding merged across Go modules is reachable if any module calls it, unknown if any module
 // has no verdict and none calls it, and not reachable only if every module says so.
 func TestVerdict(t *testing.T) {
 	k := "gopkg.in/yaml.v2\x00CVE-2019-11254"
@@ -101,7 +101,7 @@ func TestVerdict(t *testing.T) {
 	}
 }
 
-// TestBundledMalware (BUG-60): a malware match on an npm package.json outside node_modules/<its name>/ (npm 6's
+// TestBundledMalware: a malware match on an npm package.json outside node_modules/<its name>/ (npm 6's
 // bundled docs) is flagged for a low-confidence note; one installed under its name, from a lockfile, or a plain vuln
 // is not.
 func TestBundledMalware(t *testing.T) {
@@ -133,7 +133,7 @@ func TestBundledMalware(t *testing.T) {
 	}
 }
 
-// TestReachExample (BUG-62): the gap example is govulncheck's first whole Go error line, without the sandbox's /src/,
+// TestReachExample: the gap example is govulncheck's first whole Go error line, without the sandbox's /src/,
 // never starting or ending mid-word.
 func TestReachExample(t *testing.T) {
 	for in, want := range map[string]string{
@@ -153,7 +153,7 @@ func TestReachExample(t *testing.T) {
 	}
 }
 
-// TestCheckGoVulnDB (D48-04): the Go vuln DB must have a readable db.json modified within goVulnDBMaxAge and at least
+// TestCheckGoVulnDB: the Go vuln DB must have a readable db.json modified within goVulnDBMaxAge and at least
 // minGoVulnModules modules; an empty one is refused instead of turning every verdict into null.
 func TestCheckGoVulnDB(t *testing.T) {
 	now := time.Date(2026, 10, 30, 9, 0, 0, 0, time.UTC)
@@ -184,7 +184,7 @@ func TestCheckGoVulnDB(t *testing.T) {
 	}
 }
 
-// TestCleanupBlob (D48-05): cleanup removes what a dead attempt left in the scan dir (image tarball, Syft's tmp,
+// TestCleanupBlob: cleanup removes what a dead attempt left in the scan dir (image tarball, Syft's tmp,
 // writeFile's .tmp-*), and keeps the scan's own files.
 func TestCleanupBlob(t *testing.T) {
 	s := &Service{BlobDir: t.TempDir()}

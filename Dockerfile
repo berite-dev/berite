@@ -14,7 +14,7 @@ ARG VERSION=0.1.0
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/berite ./cmd/berite
 
-# App UI (D14): Node exists only in this stage; the final image gets the static build output.
+# App UI: Node exists only in this stage; the final image gets the static build output.
 FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS app
 WORKDIR /src/web/app
 COPY web/app/package.json web/app/package-lock.json ./
@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY web/app/ ./
 RUN npm run build
 
-# Public docs (D54): Python exists only in this stage; the final image gets the static site.
+# Public docs: Python exists only in this stage; the final image gets the static site.
 FROM python:3.14.10-slim@sha256:930e1abba7c4e8f96ed93e8012c35d174d7732752731bbd5e8e757d7ec6f3966 AS docs
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_ROOT_USER_ACTION=ignore
 WORKDIR /src

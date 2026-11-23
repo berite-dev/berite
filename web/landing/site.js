@@ -1,4 +1,4 @@
-// Berite landing v4: progressive enhancement only. Every page reads and works without this file.
+// Berite landing page: progressive enhancement only. Every page reads and works without this file.
 // 1. the hero's severity ledger filters the demo findings (the app's own control);
 // 2. section parts rise in once as they come on screen;
 // 3. the quick-start terminal replays line by line.
@@ -9,7 +9,7 @@
   var still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // 1. severity filter: one severity at a time, like the app with a severity picked. The hero opens on High and never
-  //    shows all six rows at once, so it fits a laptop screen (D65).
+  //    shows all six rows at once, so it fits a laptop screen.
   var ledger = document.querySelector(".frag-findings .ledger");
   if (ledger) {
     var rows = document.querySelectorAll(".frag-findings tbody tr");

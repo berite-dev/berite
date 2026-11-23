@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// TestExploitE2E (D72), the analyst's pass bar, with the shipped grants (scan as berite_worker, API as berite_api): a
+// TestExploitE2E with the shipped grants (scan as berite_worker, API as berite_api): a
 // pom.xml pinning log4j-core 2.14.1 gives CVE-2021-44228 (Grype + OSV-Scanner merged) kev, ransomware, epss ≥ 0.9,
 // risk 100, first under ?sort=risk; ?kev=true keeps only KEV findings; an OSV-only finding is null; a rescan refreshes
 // the values; bad kev/sort values are 400; the default order and keyset paging hold; SARIF results carry the fields.

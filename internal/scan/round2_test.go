@@ -30,7 +30,7 @@ func TestParseTrivy(t *testing.T) {
 	if checks != 98 { // MisconfSummary: 24+3 Dockerfile, 70 infra, 1 infra/main.tf
 		t.Errorf("checks %d, want 98", checks)
 	}
-	// Trivy's report on an empty checks bundle (BUG-21): no results, 0 checks.
+	// Trivy's report on an empty checks bundle: no results, 0 checks.
 	if n, err := parseTrivy(strings.NewReader(`{"SchemaVersion":2,"Results":null}`), func(iacReport) { t.Error("report") }); n != 0 || err != nil {
 		t.Errorf("empty bundle: %d %v", n, err)
 	}
@@ -104,7 +104,7 @@ func TestParseGrantAndPolicy(t *testing.T) {
 	}
 }
 
-// TestParseGrantLocations (D68): one report per location, so Grant 0.7+'s merged entries keep 0.6.8's per-file results.
+// TestParseGrantLocations: one report per location, so Grant 0.7+'s merged entries keep 0.6.8's per-file results.
 func TestParseGrantLocations(t *testing.T) {
 	// Grant 0.8.0's shape: a package found in two files is listed once with both locations (0.6.8: twice).
 	const out = `{"tool":"grant","run":{"targets":[{"evaluation":{"findings":{"packages":[
@@ -122,7 +122,7 @@ func TestParseGrantLocations(t *testing.T) {
 	}
 }
 
-// QA-D68-04: Grant 0.8 merges pnpm-lock.yaml's copy of a package with a licensed package-lock.json copy; the SBOM
+// Grant 0.8 merges pnpm-lock.yaml's copy of a package with a licensed package-lock.json copy; the SBOM
 // (one component per location) still says pnpm-lock.yaml has no license data → a gap, no license-unknown findings.
 func TestLicenseMergedLocations(t *testing.T) {
 	const sbom = `{"components":[
@@ -154,7 +154,7 @@ func TestLicenseMergedLocations(t *testing.T) {
 	}
 }
 
-// Policy table (D36): per file, license data decides between findings and a "licenses" gap; own packages never count.
+// Policy table: per file, license data decides between findings and a "licenses" gap; own packages never count.
 func TestLicenseFindings(t *testing.T) {
 	r := func(file, typ, name, version, license string) licReport {
 		return licReport{typ, name, version, license, file}
@@ -247,7 +247,7 @@ func TestLicensePolicy(t *testing.T) {
 		{"Commons Clause", "license-denied", "medium"},
 		{"(Apache-2.0 WITH Commons-Clause)", "license-denied", "medium"},
 		{"MIT", "", ""},
-		{"GPL-3.0-only", "", ""}, // D35: copyleft is no finding by default
+		{"GPL-3.0-only", "", ""}, // copyleft is no finding by default
 		{"AGPL-3.0-or-later", "", ""},
 		{"BUSL-1.1-ish", "", ""}, // no prefix matching
 		{"Some Custom License", "", ""},
@@ -262,7 +262,7 @@ func TestLicensePolicy(t *testing.T) {
 	}
 }
 
-// BUG-22: Trivy reports AWS-0038 once per missing log type on one resource; the finding keeps all 5 messages, sorted,
+// Trivy reports AWS-0038 once per missing log type on one resource; the finding keeps all 5 messages, sorted,
 // whatever order Trivy used, so a rescan writes the same description. Other fingerprints stay apart.
 func TestMergeIaC(t *testing.T) {
 	logTypes := []string{"scheduler", "API", "controller manager", "audit", "authenticator"}
@@ -294,7 +294,7 @@ func TestMergeIaC(t *testing.T) {
 	}
 }
 
-// BUG-23: a title is at most 120 characters; a cut Title goes to the description, after the messages.
+// A title is at most 120 characters; a cut Title goes to the description, after the messages.
 func TestIaCTitle(t *testing.T) {
 	// AWS-0178's real Title (checks bundle 2, aws/ec2/require_vpc_flow_logs_for_all_vpcs.rego): 311 characters.
 	aws0178 := `VPC Flow Logs is a feature that enables you to capture information about the IP traffic going to and from network interfaces in your VPC. After you've created a flow log, you can view and retrieve its data in Amazon CloudWatch Logs. It is recommended that VPC Flow Logs be enabled for packet "Rejects" for VPCs.`

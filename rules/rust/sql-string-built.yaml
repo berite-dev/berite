@@ -1,4 +1,4 @@
-# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Berite rule pack, Rust. Written from scratch for Berite.
 # Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
 rules:
   - id: berite.rust.sql-string-built
@@ -23,7 +23,7 @@ rules:
       - label: BUILT
         pattern-either:
           - pattern: format!($S, $A, ...)
-          # QA-D67-01: a method-call argument (x.trim()) keeps format!'s arguments raw tokens, so $S, $A don't match
+          # a method-call argument (x.trim()) keeps format!'s arguments raw tokens, so $S, $A don't match
           - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"\s*,[^;{}]*'
           - patterns:
               - pattern: format!($S)
@@ -72,7 +72,7 @@ rules:
               - pattern: $C.query_one($Q, $ARGS)
               - pattern: $C.query_opt($Q, $ARGS)
           - focus-metavariable: $Q
-          # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+          # >>> Rust test code: #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
           - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
           - pattern-not-inside: |
               #[test]
@@ -88,7 +88,7 @@ rules:
               metavariable: $F
               regex: ^(query|query_\w+|execute|execute_\w+|exec|exec_\w+|raw_query|run_query|run_sql|sql)$
           - focus-metavariable: $Q
-          # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+          # >>> Rust test code: #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
           - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
           - pattern-not-inside: |
               #[test]

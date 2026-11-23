@@ -22,7 +22,7 @@ import (
 	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
-// Go reachability (D48): govulncheck (official Go, BSD-3-Clause) in source mode on every Go module of the tree, in the
+// Go reachability: govulncheck (official Go, BSD-3-Clause) in source mode on every Go module of the tree, in the
 // sandbox, offline, against the Go vuln DB that `berite dbupdate` fetches (BERITE_VULNDB_DIR/govulndb, fresh as the
 // rest: the same stamp). It must type-check the module, so the dependencies have to be on disk: vendored or none (std
 // only). If it can't load a module, that module's Go findings stay reachable = null and the scan gets a
@@ -43,7 +43,7 @@ const (
 	reachOverCapReason = "govulncheck's %s, so whether this module's vulnerable code is called is unknown"
 	reachDBGapReason   = "The Go vulnerability DB is missing, empty or out of date (run `berite dbupdate`), so reachability was not checked"
 	reachCapGapReason  = "More Go modules than Berite checks per scan (20): reachability was not checked for these"
-	// A usable Go vuln DB (D48-04): index/modules.json lists at least this many modules (1,443 on 2026-10-27), and
+	// A usable Go vuln DB: index/modules.json lists at least this many modules (~1,400 in 2026), and
 	// index/db.json's modified is at most goVulnDBMaxAge old. dbupdate's stamp already says the copy was fetched
 	// recently; this says upstream itself was not stuck or truncated. vuln.go.dev changes several times a week.
 	minGoVulnModules = 1000
@@ -51,8 +51,8 @@ const (
 )
 
 // maxGovulncheckBytes caps its JSON stream (the DB entries of every required module); over it, that module is a
-// reachability gap (D66). A var for the test.
-var maxGovulncheckBytes int64 = 32 << 20 // D66-02: 32, not 64: the worker has 64 MiB
+// reachability gap. A var for the test.
+var maxGovulncheckBytes int64 = 32 << 20 // 32, not 64: the worker has 64 MiB
 
 // checkGoVulnDB fails, naming the problem, unless db is a non-empty Go vuln DB modified within goVulnDBMaxAge.
 func checkGoVulnDB(db string, now time.Time) error {
@@ -110,7 +110,7 @@ func (s *Service) reachability(ctx context.Context, dir string, droot *os.Root, 
 		gaps = append(gaps, coverageGap{File: path.Join(mod, "go.mod"), Check: "reachability", Ecosystem: "Go", Count: n, Examples: []string{example}, Reason: reason})
 	}
 	db := filepath.Join(s.VulnDB, "govulndb")
-	if err := checkGoVulnDB(db, time.Now()); err != nil { // D48-04: an empty or stale DB is a gap, not silent nulls
+	if err := checkGoVulnDB(db, time.Now()); err != nil { // an empty or stale DB is a gap, not silent nulls
 		gap(".", err.Error(), reachDBGapReason, len(mods))
 		steps(ctx).end(govulncheck.title)
 		return nil, gaps, nil
@@ -141,7 +141,7 @@ func (s *Service) reachability(ctx context.Context, dir string, droot *os.Root, 
 		if ce := (*classErr)(nil); errors.As(err, &ce) && ce.class == "path_rejected" {
 			return nil, nil, err
 		}
-		if oc := (*overCap)(nil); errors.As(err, &oc) { // D66; a cut stream could end on a whole object and pass as complete
+		if oc := (*overCap)(nil); errors.As(err, &oc) { // a cut stream could end on a whole object and pass as complete
 			gap(m, oc.what, fmt.Sprintf(reachOverCapReason, oc.what), 1)
 			continue
 		}
@@ -155,7 +155,7 @@ func (s *Service) reachability(ctx context.Context, dir string, droot *os.Root, 
 	return func(f depFinding) *bool { return verdict(byMod, f) }, gaps, nil
 }
 
-// verdict merges govulncheck's verdicts over every go.mod a (merged, ADR-0004) finding came from (BUG-59): true if
+// verdict merges govulncheck's verdicts over every go.mod a (merged) finding came from: true if
 // any module calls the vulnerable code, else nil if any module has no verdict, else false. A false never hides a true.
 func verdict(byMod map[string]map[string]bool, f depFinding) *bool {
 	mod := goModule(f.purl)
@@ -187,7 +187,7 @@ func verdict(byMod map[string]map[string]bool, f depFinding) *bool {
 // goErrLine is a Go compiler/loader error line: file.go:line[:col]: message.
 var goErrLine = regexp.MustCompile(`^\S+\.go:\d+(:\d+)?: `)
 
-// reachExample is the gap example for a module govulncheck could not load (BUG-62). The error holds only the tail of
+// reachExample is the gap example for a module govulncheck could not load. The error holds only the tail of
 // stderr, so its first line can start mid-word: the example is the first Go error line after it, else the first whole
 // line, with paths relative to the scanned dir instead of the sandbox's /src, cut at a word.
 func reachExample(msg string) string {

@@ -2,11 +2,11 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { signIn } from './app-helpers';
 
-// D70-04 triage over MCP in the app (t_b46f14a2): the "Ignored/Restored via MCP" row badge, the "Triage: Via MCP"
-// filter (via=mcp in the URL hash), the count of MCP ignores on Findings (home) and the scan page, and the restore
-// trace "[via MCP] restored (was ignored as …)" in the detail. A REST restore clears the note, so it shows nothing.
-// Stubbed /v1/findings + /v1/scans with the exact notes a live :18097 instance (BERITE_MCP=on) stored for an MCP
-// ignore, an MCP restore of a human ignore and a REST ignore + restore. Env: BERITE_API_TOKEN, optional BERITE_E2E_OUT.
+// Triage over MCP in the app: the "Ignored/Restored via MCP" row badge, the "Triage: Via MCP" filter (via=mcp in
+// the URL hash), the count of MCP ignores on Findings (home) and the scan page, and the restore trace in the detail.
+// A REST restore clears the note, so it shows nothing. /v1/findings + /v1/scans are stubbed with the notes a live
+// instance (BERITE_MCP=on) stores for an MCP ignore, an MCP restore of a human ignore and a REST ignore + restore.
+// Env: BERITE_API_TOKEN, optional BERITE_E2E_OUT.
 // Run: npx playwright test ui/app-d70 --project chromium --no-deps --workers 1
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 const T0 = '2026-11-19T12:05:49Z';

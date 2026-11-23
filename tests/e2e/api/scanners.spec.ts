@@ -3,9 +3,8 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { rand } from '../helpers';
 
-// Scanner round 1 (D23, D28): SBOM + SARIF export routes and the cross-scanner dedupe, black-box.
-// Schema validation (CycloneDX strict, SARIF 2.1.0) and the raw-report dedupe oracle run outside this suite:
-// docs/qa/scanners-r1.md "How it was tested". These tests pin the contract and the invariants.
+// SBOM + SARIF export routes and the cross-scanner dedupe, black-box: these tests pin the contract and the
+// invariants. Strict schema validation (CycloneDX, SARIF 2.1.0) runs outside this suite.
 const root = process.env.BERITE_SCAN_ROOT;
 const rootInApp = process.env.BERITE_SCAN_ROOT_IN_APP ?? root ?? '/nonexistent-scan-root';
 const ROUTES = ['sbom', 'sarif'] as const;
@@ -109,7 +108,7 @@ test.describe('scanner round 1 on a seeded multi-ecosystem repo', () => {
     expect(res.headers()['content-type']).toBe(CTYPE.sarif);
     const sarif = await res.json();
     expect(sarif.version).toBe('2.1.0');
-    expect(sarif.runs).toHaveLength(1); // BUG-07: per-scanner runs made DefectDojo import every finding twice
+    expect(sarif.runs).toHaveLength(1); // per-scanner runs would make DefectDojo import every finding twice
     const meta = await (await request.get('/v1/meta')).json();
     const run = sarif.runs[0] as { tool: { driver: Record<string, string> }; results: SarifResult[] };
     expect(run.tool.driver).toEqual({ name: 'Berite', version: meta.version, informationUri: meta.source });
@@ -118,7 +117,7 @@ test.describe('scanner round 1 on a seeded multi-ecosystem repo', () => {
     const order = ['gitleaks', 'grype', 'osv-scanner'];
     const seen = new Set<string>();
     for (const r of run.results) {
-      // The fixture has no secrets, so every result is keyed (unkeyed secrets omit it, SEC-02).
+      // The fixture has no secrets, so every result is keyed (unkeyed secrets omit it).
       const fp = r.partialFingerprints?.['beriteFingerprint/v1'];
       expect(fp, `${r.ruleId} fingerprint`).toBeTruthy();
       expect(seen.has(fp!), `${fp} repeated`).toBe(false);
@@ -134,7 +133,7 @@ test.describe('scanner round 1 on a seeded multi-ecosystem repo', () => {
       expect(native(src.map((s) => ({ scanner: s.scanner, id: s.ruleId }))), `${r.ruleId} native ids`)
         .toEqual(native(f.sources.map((s) => ({ scanner: s.scanner, id: s.rule_id }))));
     }
-    // Seeded deps: every match comes from both dependency scanners (qa-r1-multi: 92/92).
+    // Seeded deps: every match comes from both dependency scanners.
     expect(run.results.every((r) => r.properties.sources.map((s) => s.scanner).join() === 'grype,osv-scanner')).toBe(true);
   });
 });

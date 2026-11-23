@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Berite's OSV-Scanner image (D23): upstream ghcr.io/google/osv-scanner:v2.7.1 is 480 MB of Alpine + a Go toolchain
+# Berite's OSV-Scanner image: upstream ghcr.io/google/osv-scanner:v2.7.1 is 480 MB of Alpine + a Go toolchain
 # (grype: 4 critical + 39 high). This is the same Apache-2.0 release built with our Go toolchain into distroless
 # static. Not included: the `go` toolchain upstream ships for Go call analysis (off in Berite's offline scans).
 # Build: docker compose build osv-scanner (or: docker build -t berite-osv-scanner:2.7.1 deploy/osv-scanner)

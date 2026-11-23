@@ -1,4 +1,4 @@
-# Berite rule pack, Rust (D67). Written from scratch for Berite.
+# Berite rule pack, Rust. Written from scratch for Berite.
 # Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
 rules:
   - id: berite.rust.path-traversal
@@ -17,7 +17,7 @@ rules:
         Component::Normal, or canonicalize the joined path and check it starts_with the canonical base folder.
         Rocket's PathBuf segment guard already refuses "..".
     mode: taint
-    # >>> shared Rust request sources (D67, rules/rust/README.md); edit in gen.py, not here
+    # >>> shared Rust request sources (rules/rust/README.md); edit in gen.py, not here
     pattern-sources:
       - patterns:
           - pattern-either:
@@ -173,7 +173,7 @@ rules:
     pattern-sinks:
       - patterns:
           - pattern-either:
-              # QA-D68-02: Url::join resolves a URL reference (an HTTP client's Location), not a file path
+              # Url::join resolves a URL reference (an HTTP client's Location), not a file path
               - patterns:
                   - pattern: $B.join($X)
                   - pattern-not-inside: 'fn $FN(..., $B: &Url, ...) { ... }'
@@ -234,7 +234,7 @@ rules:
               if <... $CHK.components() ...> { ... }
               ...
           - focus-metavariable: $X
-          # >>> Rust test code (D67): #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+          # >>> Rust test code: #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
           - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
           - pattern-not-inside: |
               #[test]

@@ -1,14 +1,14 @@
-// Command berite is the single Berite binary. Roles (ADR-0001, docs/backend/decisions.md):
+// Command berite is the single Berite binary. Roles:
 //
-//	berite api          HTTP server: landing page, /v1 API, /mcp (D70, BERITE_MCP)
+//	berite api          HTTP server: landing page, /v1 API, /mcp (BERITE_MCP)
 //	berite worker       runs queued scan jobs in Docker sandboxes
 //	berite all          api + worker in one process (single-node dev)
-//	berite docker-guard the only process with the Docker socket (D61): serves the calls internal/docker makes on
+//	berite docker-guard the only process with the Docker socket: serves the calls internal/docker makes on
 //	                    BERITE_GUARD_SOCKET and checks every container-create body. In compose, worker and dbupdate
 //	                    reach Docker only through it; pointing them at the real socket is for local dev only.
 //	berite healthcheck  exits 0 if the local /healthz answers 200 (for distroless HEALTHCHECK; with
 //	                    BERITE_GUARD_SOCKET set, the docker-guard's)
-//	berite migrate      applies the embedded migrations, then exits; run it as the owner role (SEC-06)
+//	berite migrate      applies the embedded migrations, then exits; run it as the owner role
 //	berite dbupdate     downloads the vulnerability DBs, the Trivy checks bundle and the DAST data (Nuclei templates, a
 //	                    ZAP add-on) into BERITE_VULNDB_DIR, then exits; the only step with network
 //	                    (grype.anchore.io, osv-vulnerabilities.storage.googleapis.com, ghcr.io +
@@ -16,7 +16,7 @@
 //	                    release-assets.githubusercontent.com); no DATABASE_URL
 //
 // api, worker and all only check that the schema is current: they run as DML-only roles.
-// Config comes only from BERITE_* env vars and DATABASE_URL (docs/backend/run.md).
+// Config comes only from BERITE_* env vars and DATABASE_URL (docs/run/configuration.md).
 package main
 
 import (
@@ -114,7 +114,7 @@ func run(ctx context.Context, role string) error {
 	}
 	svc := &scan.Service{Pool: pool, Root: os.Getenv("BERITE_SCAN_ROOT"), BlobDir: absEnv("BERITE_BLOB_DIR", "/var/lib/berite/blobs"),
 		Tool: sarif.Tool{Name: "Berite", Version: version, InformationURI: env("BERITE_SOURCE_URL", "https://github.com/berite-dev/berite")}}
-	// Both roles check targets: the api on POST /v1/scans, the worker again before it runs a dast scan (D38).
+	// Both roles check targets: the api on POST /v1/scans, the worker again before it runs a dast scan.
 	if svc.DASTTargets, err = scan.ParseTargets(os.Getenv("BERITE_DAST_TARGETS")); err != nil {
 		return err
 	}
@@ -123,19 +123,19 @@ func run(ctx context.Context, role string) error {
 			slog.Warn("BERITE_DAST_TARGETS: a scan container cannot reach the host's loopback; use the target's address on BERITE_DAST_NETWORK", "target", t)
 		}
 	}
-	// D39: both roles check repo URLs against the hosts; tokens go to the worker, webhook secrets to the api.
+	// Both roles check repo URLs against the hosts; tokens go to the worker, webhook secrets to the api.
 	if svc.GitHub, svc.GitLab, err = scan.NewGitHosts(os.Getenv("BERITE_GITLAB_URL")); err != nil {
 		return err
 	}
-	// D48: both roles read the rescan interval (the worker rescans, the api shows next_rescan_at); "" = off.
+	// Both roles read the rescan interval (the worker rescans, the api shows next_rescan_at); "" = off.
 	if svc.RescanInterval, err = rescanInterval(os.Getenv("BERITE_RESCAN_INTERVAL")); err != nil {
 		return err
 	}
-	// D47-02: the api starts no cloud scan within this long after the provider's last finished one; "" = 1h, 0 = none.
+	// The api starts no cloud scan within this long after the provider's last finished one; "" = 1h, 0 = none.
 	if svc.CloudMinInterval, err = time.ParseDuration(env("BERITE_CLOUD_MIN_INTERVAL", "1h")); err != nil || svc.CloudMinInterval < 0 {
 		return errors.New("BERITE_CLOUD_MIN_INTERVAL: want a Go duration >= 0 (default 1h; 0 = no minimum)")
 	}
-	// D48: the api looks image refs up in the host's Docker (read-only inspect); the worker also runs the sandboxes.
+	// The api looks image refs up in the host's Docker (read-only inspect); the worker also runs the sandboxes.
 	svc.Docker = docker.New(env("BERITE_DOCKER_SOCKET", "/var/run/docker.sock"))
 
 	var wg sync.WaitGroup
@@ -153,7 +153,7 @@ func run(ctx context.Context, role string) error {
 			slog.Warn("scans will fail until the vulnerability DB is updated", "err", err) // checked again per scan
 		}
 		svc.Images = images()
-		// D47: cloud credentials stay in the worker and go only into the Prowler sandbox's env.
+		// Cloud credentials stay in the worker and go only into the Prowler sandbox's env.
 		if svc.Clouds, err = scan.ParseClouds(os.Getenv); err != nil {
 			return err
 		}
@@ -226,7 +226,7 @@ func run(ctx context.Context, role string) error {
 		} else if n > 0 {
 			slog.Warn("stale scans marked failed", "n", n)
 		}
-		// D66-02: sandboxes an earlier run of this worker left when it died mid-scan (no job of this run has started yet)
+		// sandboxes an earlier run of this worker left when it died mid-scan (no job of this run has started yet)
 		if n, err := svc.Docker.RemoveLeftovers(ctx); err != nil {
 			slog.Warn("sandboxes left by an earlier run not removed", "err", err)
 		} else if n > 0 {
@@ -240,8 +240,8 @@ func run(ctx context.Context, role string) error {
 		}
 		w := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.JobKind: svc.RunJob}, Lease: timeout}
 		wg.Go(func() { w.Run(ctx) })
-		wg.Go(func() { svc.RunRescans(ctx) }) // D48; returns at once when BERITE_RESCAN_INTERVAL is empty
-		// a worker killed on a job's last attempt leaves its scan and files until the lease ends: sweep them (D48-05)
+		wg.Go(func() { svc.RunRescans(ctx) }) // returns at once when BERITE_RESCAN_INTERVAL is empty
+		// a worker killed on a job's last attempt leaves its scan and files until the lease ends: sweep them
 		wg.Go(func() {
 			for t := time.NewTicker(5 * time.Minute); ; {
 				select {
@@ -281,11 +281,11 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 		return fmt.Errorf("BERITE_WEB_DIR: %w", err)
 	}
 	token := os.Getenv("BERITE_API_TOKEN")
-	if token == "" { // fail closed (SEC-01): an open API can be driven by any web page the user visits
+	if token == "" { // fail closed: an open API can be driven by any web page the user visits
 		return errors.New("BERITE_API_TOKEN is required for the api role (generate: openssl rand -hex 32)")
 	}
 	hosts := strings.Split(env("BERITE_ALLOWED_HOSTS", "localhost,127.0.0.1,::1"), ",")
-	mcpMode, err := mcp.Mode(os.Getenv("BERITE_MCP")) // D70
+	mcpMode, err := mcp.Mode(os.Getenv("BERITE_MCP"))
 	if err != nil {
 		return err
 	}
@@ -307,7 +307,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 	mux.HandleFunc("GET /v1/meta", func(w http.ResponseWriter, r *http.Request) { web.JSON(w, http.StatusOK, meta) })
 	routeV1(mux, svc, v1)
 	routeMCP(mux, mcpMode, mcp.New(svc, mcpMode, version, token), hosts, token)
-	// Webhooks (D39) authenticate with their own secret (HMAC / token), not the API token; the Host check stays.
+	// Webhooks authenticate with their own secret (HMAC / token), not the API token; the Host check stays.
 	mux.HandleFunc("POST /v1/hooks/github", web.RequireHost(hosts, svc.GitHubHook))
 	mux.HandleFunc("POST /v1/hooks/gitlab", web.RequireHost(hosts, svc.GitLabHook))
 
@@ -342,7 +342,7 @@ func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) ht
 	mux.HandleFunc("POST /v1/scans", v1(svc.Create))
 	mux.HandleFunc("GET /v1/scans", v1(svc.List))
 	mux.HandleFunc("GET /v1/scans/{id}", v1(svc.Get))
-	mux.HandleFunc("POST /v1/scans/{id}/cancel", v1(svc.Cancel)) // D73
+	mux.HandleFunc("POST /v1/scans/{id}/cancel", v1(svc.Cancel))
 	mux.HandleFunc("GET /v1/scans/{id}/sbom", v1(svc.SBOM))
 	mux.HandleFunc("GET /v1/scans/{id}/spdx", v1(svc.SPDX))
 	mux.HandleFunc("GET /v1/scans/{id}/sarif", v1(svc.SARIF))
@@ -365,14 +365,14 @@ func images() map[string]string {
 		"govulncheck": os.Getenv("BERITE_GOVULNCHECK_IMAGE"), "prowler": os.Getenv("BERITE_PROWLER_IMAGE")}
 }
 
-// dockerGuard is the docker-guard role (D61): the only process with the Docker socket (BERITE_DOCKER_SOCKET here is
+// dockerGuard is the docker-guard role: the only process with the Docker socket (BERITE_DOCKER_SOCKET here is
 // the real one). It reads the worker's image, network and dir settings, so give it the same values.
 func dockerGuard(ctx context.Context) error {
 	// The vuln DB is read-only for every sandbox but dbupdate's Grype import into <vulndb>/grype.new (vulndb.go):
 	// a worker that could write it could hide vulnerabilities.
 	vulndb := absEnv("BERITE_VULNDB_DIR", "/var/lib/berite/vulndb")
 	up := docker.Transport(env("BERITE_DOCKER_SOCKET", "/var/run/docker.sock"))
-	// DG-01: blobs (clones included) and vulndb reach sandboxes only as subpaths of the guard's own named volumes.
+	// Blobs (clones included) and vulndb reach sandboxes only as subpaths of the guard's own named volumes.
 	vols, err := dockerguard.OwnVolumes(ctx, up, absEnv("BERITE_BLOB_DIR", "/var/lib/berite/blobs"), vulndb)
 	if err != nil {
 		return fmt.Errorf("docker-guard: %w", err)
@@ -384,7 +384,7 @@ func dockerGuard(ctx context.Context) error {
 	return dockerguard.Serve(ctx, env("BERITE_GUARD_SOCKET", "/run/docker-guard/docker.sock"), g)
 }
 
-// rescanInterval parses BERITE_RESCAN_INTERVAL (D48): "" = off (0), else a Go duration of at least 1m.
+// rescanInterval parses BERITE_RESCAN_INTERVAL: "" = off (0), else a Go duration of at least 1m.
 func rescanInterval(v string) (time.Duration, error) {
 	if v == "" {
 		return 0, nil
@@ -418,7 +418,7 @@ func healthcheck() int {
 	return 0
 }
 
-// routeMCP registers /mcp (D70) for every method. off: 404 before any check, as if there were no endpoint. read, on:
+// routeMCP registers /mcp for every method. off: 404 before any check, as if there were no endpoint. read, on:
 // the API's Host and token checks plus the Origin check (MCP's DNS-rebinding rule), then the MCP server.
 func routeMCP(mux *http.ServeMux, mode string, srv http.Handler, hosts []string, token string) {
 	h := web.RequireHost(hosts, web.RequireOrigin(hosts, web.RequireToken(token, srv.ServeHTTP)))

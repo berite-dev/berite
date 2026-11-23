@@ -1,4 +1,4 @@
-# Berite rule pack, Ruby (D49). Written from scratch for Berite.
+# Berite rule pack, Ruby. Written from scratch for Berite.
 # Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
 rules:
   - id: berite.ruby.open-redirect
@@ -15,13 +15,13 @@ rules:
         Redirect only to a path on this site or to a fixed list of hosts: keep the value if it starts with a single
         "/" (not "//" or "/\"), else use a default. In Rails 7 use url_from(params[:return_to]) || root_path, or
         redirect_to(..., allow_other_host: false).
-    # a value returned by a method call is not the request string: on ubicloud, models created or updated from
-    # request fields (pg.update(**params); r.redirect pg) were the only open-redirect hits, all false
+    # a value returned by a method call is not the request string, e.g. a model updated from request fields
+    # (pg.update(**params); r.redirect pg)
     options:
       taint_assume_safe_functions: true
     mode: taint
     pattern-sources:
-      # --- shared Ruby request sources (D49): the same block in every Ruby taint rule ---
+      # --- shared Ruby request sources: the same block in every Ruby taint rule ---
       # Rails / Sinatra params (not a method's own parameter that happens to be called params)
       - patterns:
           - pattern-either:
@@ -35,7 +35,7 @@ rules:
               def self.$M(..., params, ...)
                 ...
               end
-          # QA-D68-02: a local variable assigned in the method (params = JSON.parse(...)) is not the request's params
+          # a local variable assigned in the method (params = JSON.parse(...)) is not the request's params
           - pattern-not-inside: |
               params = $X
               ...
@@ -61,7 +61,6 @@ rules:
               - pattern: $R.path_info
               - pattern: $R.query_string
               - pattern: $R.user_agent
-              # only env keys the client sets (headers, query, path); app keys like "app.user" are set by the app
           - metavariable-regex:
               metavariable: $R
               regex: ^(req|request|rack_request)$

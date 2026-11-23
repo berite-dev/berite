@@ -24,7 +24,7 @@ x-scanner: &scanner
   command: [version]
 
 # Scanner images, each = the image of the matching one-shot service below. The worker starts sandboxes from them;
-# docker-guard creates containers from these only (D61, A1).
+# docker-guard creates containers from these only.
 x-images: &images
   BERITE_GITLEAKS_IMAGE: ${BERITE_GITLEAKS_IMAGE:-berite-gitleaks:8.30.1}
   BERITE_SYFT_IMAGE: ${BERITE_SYFT_IMAGE:-berite-syft:1.57.2}
@@ -45,7 +45,7 @@ x-app: &app
   <<: *hardening
   build: .
   image: berite:local
-  # Idle RSS 14.5 MB, peak 17.8 MB with 2000 findings (backend measurement): 64 MiB is ~3.5x peak;
+  # Idle RSS 14.5 MB, peak 17.8 MB with 2000 findings: 64 MiB is ~3.5x peak;
   # GOMEMLIMIT makes the GC work harder before the kernel OOM-kills.
   mem_limit: 64m
   cpus: 0.5
@@ -56,13 +56,13 @@ x-app: &app
 services:
   db:
     <<: *hardening
-    # PostgreSQL 18 (D57): postgres:18.6-alpine pinned by digest + Alpine's libcurl/brotli fixes (deploy/postgres).
-    # alpine: 0 high/critical in grype vs 25 unfixable in the Debian tag (docs/devops/docker.md)
+    # PostgreSQL 18: postgres:18.6-alpine pinned by digest + Alpine's libcurl/brotli fixes (deploy/postgres).
+    # alpine: 0 high/critical in grype vs 25 unfixable in the Debian tag
     build: deploy/postgres
     image: &pg berite-postgres:18.6-b1
     user: postgres # start as the postgres uid: the entrypoint then needs no chown/gosu, so cap_drop ALL works
     environment:
-      # Bootstrap superuser: only db-init logs in with it. migrate/api/worker use non-superuser roles (SEC-06).
+      # Bootstrap superuser: only db-init logs in with it. migrate/api/worker use non-superuser roles.
       POSTGRES_USER: berite
       POSTGRES_DB: berite
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -124,14 +124,14 @@ services:
     healthcheck:
       disable: true
 
-  # One-shot: builds the scanner image the worker starts (SEC-05) and checks that it runs.
+  # One-shot: builds the scanner image the worker starts and checks that it runs.
   scanner:
     <<: *scanner
     build: deploy/gitleaks
     # no slash in the name: a pull fallback can only hit docker.io/library, which nobody else can publish to
     image: berite-gitleaks:8.30.1
 
-  # D23 round 1: Syft builds the SBOM, Grype + OSV-Scanner match it offline. Own distroless builds (upstream: Go
+  # Syft builds the SBOM, Grype + OSV-Scanner match it offline. Own distroless builds (upstream: Go
   # stdlib CVEs; OSV ships Alpine + a Go toolchain, 480 MB).
   syft:
     <<: *scanner
@@ -146,7 +146,7 @@ services:
     build: deploy/osv-scanner
     image: berite-osv-scanner:2.7.1
     command: [--version]
-  # D35 round 2: Trivy config (iac, offline on dbupdate's checks bundle) + Grant (license, on the scan's SBOM).
+  # Trivy config (iac, offline on dbupdate's checks bundle) + Grant (license, on the scan's SBOM).
   # Trivy: upstream static binary on distroless (upstream is Alpine: OS-package CVEs); Grant: own build, bumped deps.
   trivy:
     <<: *scanner
@@ -157,7 +157,7 @@ services:
     <<: *scanner
     build: deploy/grant
     image: berite-grant:0.8.0
-  # D38 DAST: ZAP baseline + Nuclei. Own builds (upstream: 3.75 GB / 1.3 GB with browsers, hundreds of high CVEs).
+  # DAST: ZAP baseline + Nuclei. Own builds (upstream: 3.75 GB / 1.3 GB with browsers, hundreds of high CVEs).
   # The worker starts them on the `dast` network with its usual 1 GiB sandbox; ZAP peaks at ~760 MiB on Juice Shop.
   zap:
     <<: *scanner
@@ -173,9 +173,9 @@ services:
     environment: { HOME: /tmp }
     tmpfs: [/tmp]
     # joins only so `up` creates the network (compose skips unused ones). Must exit at once: the worker fails every
-    # DAST scan `dast_network` while a running non-target container is on this network (D38-05)
+    # DAST scan `dast_network` while a running non-target container is on this network
     networks: [dast]
-  # D41 SAST, offline like the static scanners. Bandit: Python + pinned wheels, no pip; gosec: + a slimmed Go
+  # SAST, offline like the static scanners. Bandit: Python + pinned wheels, no pip; gosec: + a slimmed Go
   # toolchain (go list compiles the imported std packages at scan time), distroless.
   bandit:
     <<: *scanner
@@ -187,14 +187,14 @@ services:
     build: deploy/gosec
     image: berite-gosec:2.30.0
     command: [-version]
-  # D48 Go reachability: govulncheck + the same slimmed Go toolchain as gosec, distroless. -version would ask
+  # Go reachability: govulncheck + the same slimmed Go toolchain as gosec, distroless. -version would ask
   # vuln.go.dev for the DB date when online; network none here, so it only prints. Scans use dbupdate's govulndb/.
   govulncheck:
     <<: *scanner
     build: deploy/govulncheck
     image: berite-govulncheck:1.10.0
     command: [-version]
-  # D46: Opengrep (LGPL-2.1, sigstore-verified release) on distroless + Berite's rule pack baked in at /rules (last
+  # Opengrep (LGPL-2.1, sigstore-verified release) on distroless + Berite's rule pack baked in at /rules (last
   # layer): rebuild after every rules/ change. The check runs the pack's own tests in the image, offline.
   opengrep:
     <<: *scanner
@@ -206,7 +206,7 @@ services:
     tmpfs: [/tmp]
     mem_limit: 512m
     cpus: 1
-  # D39 clone sandbox: git + busybox sh on Alpine (git needs libcurl/openssl, so no distroless). The worker starts it
+  # Clone sandbox: git + busybox sh on Alpine (git needs libcurl/openssl, so no distroless). The worker starts it
   # on the `git` network for scans by repo_id; it reaches the repo host only through git-proxy.
   git:
     <<: *oneshot
@@ -214,20 +214,20 @@ services:
     image: berite-git:2.54.0
     command: [git, --version]
     networks: [git] # joins only so `up` creates the network; exits at once
-  # D47 cloud posture: Prowler 5.50.0 (Apache-2.0) on Alpine with only the AWS/Azure/GCP SDKs (upstream: 4.5 GB, 7
+  # Cloud posture: Prowler 5.50.0 (Apache-2.0) on Alpine with only the AWS/Azure/GCP SDKs (upstream: 4.5 GB, 7
   # critical + 76 high in grype; this: 1.5 GB, 0 with deploy/prowler/grype.yaml). The worker starts it on `cloud` with
   # 4 GiB / 1024 pids. Bump the -b<n> on every rebuild (and BERITE_PROWLER_IMAGE below with it).
   prowler:
     <<: *oneshot
     build: deploy/prowler
     image: berite-prowler:5.50.0
-    # D47-07: --help, not --version (that one asks api.github.com for the latest tag): loads every module, no socket.
+    # --help, not --version (that one asks api.github.com for the latest tag): loads every module, no socket.
     command: [--help]
     tmpfs: [/tmp]
     mem_limit: 256m
     networks: [cloud] # joins only so `up` creates the network; exits at once
 
-  # D39, the only ways out for Git providers: CONNECT proxies (Tinyproxy), one per side (D39-07). git-proxy, for clone
+  # The only ways out for Git providers: CONNECT proxies (Tinyproxy), one per side. git-proxy, for clone
   # sandboxes on `git`, lets through exactly github.com:443 + BERITE_GITLAB_URL's host; git-api-proxy, for the worker's
   # PR/MR feedback on `git-feedback`, exactly api.github.com:443 + that host (both on 443 + that URL's port). Any other
   # name, IP or port gets 403 before it connects. Only these, cloud-proxy and dbupdate are on `egress`. Off unless the
@@ -253,11 +253,9 @@ services:
       BERITE_PROXY_ROLE: feedback
       BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-}
     networks: [git-feedback, egress]
-  # D47, Prowler's only way out (same image, role `cloud`): CONNECT to the API hosts of the providers whose credentials
-  # are set (aws: Prowler's service API hosts <svc>[.<region>].amazonaws.com + <bucket>.s3; azure: login.microsoftonline.com,
-  # management.azure.com, graph.microsoft.com, api.loganalytics.io, <vault>.vault.azure.net; gcp: <1 label>.googleapis.com;
-  # exact list in deploy/git-proxy/entrypoint.sh), 443 only. It
-  # gets only the provider names, never a credential. Off unless the `cloud` profile is on (COMPOSE_PROFILES=cloud).
+  # Prowler's only way out (same image, role `cloud`): CONNECT on 443 to the API hosts of the providers whose
+  # credentials are set (list in deploy/git-proxy/entrypoint.sh). It gets only the provider names, never a credential.
+  # Off unless the `cloud` profile is on (COMPOSE_PROFILES=cloud).
   cloud-proxy:
     <<: *git-proxy
     profiles: [cloud]
@@ -266,7 +264,7 @@ services:
       BERITE_CLOUD_PROVIDERS: "${BERITE_AWS_ACCESS_KEY_ID:+aws} ${BERITE_AZURE_CLIENT_ID:+azure} ${BERITE_GCP_CREDENTIALS_FILE:+gcp}"
     networks: [cloud, egress]
 
-  # D48: the api's only Docker access, a filter on the host socket: GET /images/{ref}/json (image-scan lookup), every
+  # The api's only Docker access, a filter on the host socket: GET /images/{ref}/json (image-scan lookup), every
   # other call 403 (deploy/docker-proxy/haproxy.cfg). It serves a unix socket in the docker-proxy volume, which only
   # the api mounts; no network at all.
   docker-proxy:
@@ -282,14 +280,14 @@ services:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       - docker-proxy:/run/docker-proxy
 
-  # D61: the only service with the Docker socket. worker and dbupdate reach Docker only through its unix socket in the
-  # docker-guard volume: just the calls they make, every container-create body checked (ADR-0003 A1–A13: the images
-  # above, non-root, read-only root, CapDrop ALL, no host namespaces, network none or the internal dast/git/cloud
-  # networks, mounts only under the scan root, vulndb and blobs), and only on containers it created. It reads the
-  # same image, network and dir settings as the worker, and sees those dirs read-only at the same paths to resolve
-  # symlinks in bind sources. Files under vulndb and blobs (which worker/dbupdate can write) go to sandboxes only as
-  # subpaths of the vulndb/blobs volumes it finds mounted in itself (DG-01; it won't start without them), so clones
-  # must stay under blobs. No network at all. Details: `berite docker-guard` (cmd/berite/main.go).
+  # The only service with the Docker socket. worker and dbupdate reach Docker only through its unix socket in the
+  # docker-guard volume: just the calls they make, every container-create body checked (the images above, non-root,
+  # read-only root, CapDrop ALL, no host namespaces, network none or the internal dast/git/cloud networks, mounts only
+  # under the scan root, vulndb and blobs), and only on containers it created. It reads the same image, network and
+  # dir settings as the worker, and sees those dirs read-only at the same paths to resolve symlinks in bind sources.
+  # Files under vulndb and blobs (which worker/dbupdate can write) go to sandboxes only as subpaths of the vulndb/blobs
+  # volumes it finds mounted in itself (it won't start without them), so clones must stay under blobs. No network at
+  # all. Details: `berite docker-guard` (cmd/berite/main.go).
   docker-guard:
     <<: *hardening
     image: berite:local
@@ -326,8 +324,8 @@ services:
       timeout: 5s
       retries: 3
 
-  # One-shot, the only service with outbound network besides the egress proxies (D39/D47, allow-lists, opt-in):
-  # downloads the Grype + OSV DBs, the Go vuln DB (D48), the Trivy checks bundle and the
+  # One-shot, the only service with outbound network besides the egress proxies (allow-lists, opt-in):
+  # downloads the Grype + OSV DBs, the Go vuln DB, the Trivy checks bundle and the
   # DAST data (Nuclei templates, ZAP add-on) into the vulndb volume. Hosts (enforced in code, redirects elsewhere
   # refused): grype.anchore.io, osv-vulnerabilities.storage.googleapis.com, vuln.go.dev, ghcr.io,
   # pkg-containers.githubusercontent.com, github.com, codeload.github.com, release-assets.githubusercontent.com,
@@ -344,13 +342,13 @@ services:
     networks: [egress]
     # Runs as the vulndb owner (dbupdate refuses root-owned dirs; Grype/OSV sandboxes run as that uid).
     user: "${SCAN_UID}:${SCAN_GID}"
-    mem_limit: 256m # measured peak RSS 88 MB
+    mem_limit: 256m # peak RSS 88 MB
     cpus: 1
     pids_limit: 64
     environment:
       BERITE_VULNDB_DIR: ${BERITE_VULNDB_DIR}
       BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-berite-grype:0.122.0}
-      BERITE_DOCKER_SOCKET: /run/docker-guard/docker.sock # D61: Docker only through docker-guard
+      BERITE_DOCKER_SOCKET: /run/docker-guard/docker.sock # Docker only through docker-guard
     volumes:
       - vulndb:${BERITE_VULNDB_DIR}
       - docker-guard:/run/docker-guard:ro
@@ -364,27 +362,27 @@ services:
       DATABASE_URL: postgres://berite_api:${POSTGRES_API_PASSWORD}@db:5432/berite?sslmode=disable&pool_max_conns=4
       GOMEMLIMIT: 48MiB
       BERITE_SCAN_ROOT: ${BERITE_SCAN_ROOT:?set BERITE_SCAN_ROOT in .env}
-      # Required (SEC-01): without it any web page the user visits can drive the API.
+      # Required: without it any web page the user visits can drive the API.
       BERITE_API_TOKEN: ${BERITE_API_TOKEN:?set BERITE_API_TOKEN in .env (openssl rand -hex 32)}
-      BERITE_ALLOWED_HOSTS: ${BERITE_ALLOWED_HOSTS:-localhost,127.0.0.1,::1} # Host allowlist on /v1/* (SEC-01)
-      BERITE_MCP: ${BERITE_MCP:-off} # D70 /mcp for coding agents: off (404) | read | on (+ act tools)
+      BERITE_ALLOWED_HOSTS: ${BERITE_ALLOWED_HOSTS:-localhost,127.0.0.1,::1} # Host allowlist on /v1/*
+      BERITE_MCP: ${BERITE_MCP:-off} # /mcp for coding agents: off (404) | read | on (+ act tools)
       BERITE_SOURCE_URL: ${BERITE_SOURCE_URL:-https://github.com/berite-dev/berite}
       BERITE_BLOB_DIR: ${BERITE_BLOB_DIR}
-      BERITE_DAST_TARGETS: ${BERITE_DAST_TARGETS:-} # D38 allow-list (origins); empty = DAST off. Same value on worker
-      # D39: the api checks repo URLs against BERITE_GITLAB_URL and verifies webhooks; it never gets a provider token.
+      BERITE_DAST_TARGETS: ${BERITE_DAST_TARGETS:-} # DAST allow-list (origins); empty = DAST off. Same value on worker
+      # The api checks repo URLs against BERITE_GITLAB_URL and verifies webhooks; it never gets a provider token.
       # Empty secret = that /v1/hooks/* route answers 404.
       BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-}
       BERITE_GITHUB_WEBHOOK_SECRET: ${BERITE_GITHUB_WEBHOOK_SECRET:-}
       BERITE_GITLAB_WEBHOOK_SECRET: ${BERITE_GITLAB_WEBHOOK_SECRET:-}
-      BERITE_RESCAN_INTERVAL: ${BERITE_RESCAN_INTERVAL:-} # D48, same value on worker; the api shows next_rescan_at
-      BERITE_DOCKER_SOCKET: /run/docker-proxy/docker.sock # D48 image-scan lookup, through docker-proxy only
+      BERITE_RESCAN_INTERVAL: ${BERITE_RESCAN_INTERVAL:-} # same value on worker; the api shows next_rescan_at
+      BERITE_DOCKER_SOCKET: /run/docker-proxy/docker.sock # image-scan lookup, through docker-proxy only
     depends_on:
       migrate: { condition: service_completed_successfully }
       docker-proxy: { condition: service_started }
     group_add: ["${SCAN_GID}"] # reads the worker's 0750 scans/<id>/ dirs for the SBOM/SARIF routes
     volumes:
       # the api validates scan paths, so it must see the same tree. Long syntax: a missing scan root fails `up`
-      # ("bind source path does not exist") instead of Docker creating it as root:root (BUG-01).
+      # ("bind source path does not exist") instead of Docker creating it as root:root.
       - { type: bind, source: "${BERITE_SCAN_ROOT}", target: "${BERITE_SCAN_ROOT}", read_only: true, bind: { create_host_path: false } }
       - blobs:${BERITE_BLOB_DIR}:ro
       - docker-proxy:/run/docker-proxy:ro # the filtered socket; the api never sees the Docker socket itself
@@ -416,7 +414,7 @@ services:
       prowler: { condition: service_completed_successfully }
       docker-guard: { condition: service_healthy }
     # Runs as the owner of BERITE_SCAN_ROOT so it can read the secret span of 0600 files for the fingerprint.
-    # No Docker socket and no DOCKER_GID (D61): Docker only through docker-guard.
+    # No Docker socket and no DOCKER_GID: Docker only through docker-guard.
     user: "${SCAN_UID:?set SCAN_UID in .env}:${SCAN_GID:?set SCAN_GID in .env}"
     environment:
       <<: *images
@@ -425,13 +423,13 @@ services:
       GOMEMLIMIT: 48MiB
       BERITE_SCAN_ROOT: ${BERITE_SCAN_ROOT}
       BERITE_SCAN_TIMEOUT: ${BERITE_SCAN_TIMEOUT:-15m}
-      # HMAC key for finding fingerprints (SEC-02); keep it stable: changing it reopens every finding as new.
+      # HMAC key for finding fingerprints; keep it stable: changing it reopens every finding as new.
       BERITE_FINGERPRINT_KEY: ${BERITE_FINGERPRINT_KEY:?set BERITE_FINGERPRINT_KEY in .env (openssl rand -hex 32)}
-      # D48: rescan every asset whose last finished scan is older than this (Go duration >= 1m); empty = off. = api's
+      # Rescan every asset whose last finished scan is older than this (Go duration >= 1m); empty = off. = api's
       BERITE_RESCAN_INTERVAL: ${BERITE_RESCAN_INTERVAL:-}
-      # D42: lowest severity a Bandit/gosec/Opengrep result needs to become a finding (low|medium|high)
+      # Lowest severity a Bandit/gosec/Opengrep result needs to become a finding (low|medium|high)
       BERITE_SAST_MIN_SEVERITY: ${BERITE_SAST_MIN_SEVERITY:-medium}
-      # D38 DAST: allow-list (same as api), the network the scanners get (= networks.dast below; the worker refuses
+      # DAST: allow-list (same as api), the network the scanners get (= networks.dast below; the worker refuses
       # it unless it is internal), Nuclei's rate and request cap (its window = max/rate seconds; keep
       # BERITE_SCAN_TIMEOUT above ~7 min + that window).
       BERITE_DAST_TARGETS: ${BERITE_DAST_TARGETS:-}
@@ -443,7 +441,7 @@ services:
       BERITE_VULNDB_DIR: ${BERITE_VULNDB_DIR}
       BERITE_VULNDB_MAX_AGE: ${BERITE_VULNDB_MAX_AGE:-48h} # older DB → scans fail with vulndb_stale
       BERITE_BLOB_DIR: ${BERITE_BLOB_DIR}
-      # D39 Git providers, all empty = dormant (public clones only, no PR/MR feedback). Tokens live only here (README
+      # Git providers, all empty = dormant (public clones only, no PR/MR feedback). Tokens live only here (README
       # "Git repositories"); git gets them through a 0400 file, never env/argv.
       BERITE_GITHUB_TOKEN: ${BERITE_GITHUB_TOKEN:-}
       BERITE_GITLAB_TOKEN: ${BERITE_GITLAB_TOKEN:-}
@@ -454,11 +452,11 @@ services:
       # Worker's own HTTPS = PR/MR feedback only (api.github.com, your GitLab's API); Docker + DB don't use it.
       HTTPS_PROXY: http://git-api-proxy:3128
       BERITE_REPO_MAX_BYTES: ${BERITE_REPO_MAX_BYTES:-2147483648} # 2 GiB; a bigger tree fails repo_too_large
-      BERITE_REPO_MAX_FILES: ${BERITE_REPO_MAX_FILES:-300000} # more tree entries fail repo_too_large (inode bomb, D39-12)
+      BERITE_REPO_MAX_FILES: ${BERITE_REPO_MAX_FILES:-300000} # more tree entries fail repo_too_large (inode bomb)
       # Clones live in the blobs dir: owned by SCAN_UID, outside the scan root, already mounted rw at the same path.
       # <scan id>/ (0700) + <scan id>.token (0400) exist only while a repo scan runs.
       BERITE_CLONE_DIR: ${BERITE_BLOB_DIR}/clones
-      # D47 cloud scans (README "Cloud accounts"): a provider is off while its credentials are empty; half-set = the
+      # Cloud scans (README "Cloud accounts"): a provider is off while its credentials are empty; half-set = the
       # worker refuses to start. Only the worker gets them; it passes them to the Prowler sandbox's env, nowhere else.
       BERITE_AWS_ACCESS_KEY_ID: ${BERITE_AWS_ACCESS_KEY_ID:-}
       BERITE_AWS_SECRET_ACCESS_KEY: ${BERITE_AWS_SECRET_ACCESS_KEY:-}
@@ -478,8 +476,8 @@ services:
       - { type: bind, source: "${BERITE_SCAN_ROOT}", target: "${BERITE_SCAN_ROOT}", read_only: true, bind: { create_host_path: false } }
       - vulndb:${BERITE_VULNDB_DIR}:ro # only read here; sandboxes bind grype/, osv/, trivy/ from the same host path
       - blobs:${BERITE_BLOB_DIR} # SBOM + SARIF per scan; read by the Grype/OSV sandboxes and the api
-      - docker-guard:/run/docker-guard:ro # D61: the checked Docker API; the worker never sees the Docker socket
-      # D47: the GCP service account key (0400, owner SCAN_UID) at its host path, which the Prowler sandbox binds ro.
+      - docker-guard:/run/docker-guard:ro # the checked Docker API; the worker never sees the Docker socket
+      # The GCP service account key (0400, owner SCAN_UID) at its host path, which the Prowler sandbox binds ro.
       # Unset = /dev/null on a path nothing reads.
       - ${BERITE_GCP_CREDENTIALS_FILE:-/dev/null}:${BERITE_GCP_CREDENTIALS_FILE:-/run/berite-no-gcp-key}:ro
     healthcheck:
@@ -492,7 +490,7 @@ networks:
     driver_opts:
       com.docker.network.bridge.enable_ip_masquerade: "false" # port publishing works, outbound NAT doesn't
   egress: {} # dbupdate + git-proxy + git-api-proxy + cloud-proxy only
-  # D38: DAST scanners <-> allow-listed targets, nothing else. internal = no route off the bridge (no internet, LAN,
+  # DAST scanners <-> allow-listed targets, nothing else. internal = no route off the bridge (no internet, LAN,
   # docker0 or outside DNS); inhibit_ipv4 = the bridge gateway has no address, so the host and its ports are
   # unreachable too. Targets join it from their own compose project (README "DAST: only scan what you own").
   dast:
@@ -500,7 +498,7 @@ networks:
     internal: true
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
-  # D39: clone sandboxes + git-proxy only (same internal + addressless gateway as dast): no DB, no api, no host, no
+  # Clone sandboxes + git-proxy only (same internal + addressless gateway as dast): no DB, no api, no host, no
   # DNS for outside names. The repo host is reachable only as a CONNECT through git-proxy.
   git:
     name: ${BERITE_GIT_NETWORK:-berite_git}
@@ -511,7 +509,7 @@ networks:
     internal: true
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
-  # D47: Prowler sandboxes + cloud-proxy only (tests: + the Floci emulator), same shape as git: no DB, no api, no host,
+  # Prowler sandboxes + cloud-proxy only (tests: + the Floci emulator), same shape as git: no DB, no api, no host,
   # no DNS for outside names. The cloud API is reachable only as a CONNECT through cloud-proxy.
   cloud:
     name: ${BERITE_CLOUD_NETWORK:-berite_cloud}
@@ -522,14 +520,14 @@ networks:
 volumes:
   pg18:
   # Named volumes bound to host dirs, mounted at the SAME absolute path: the host daemon resolves the sandboxes'
-  # bind sources, and docker-guard mounts files under them as volume subpaths (DG-01, Docker Engine 26+).
+  # bind sources, and docker-guard mounts files under them as volume subpaths (Docker Engine 26+).
   # Options are fixed at creation; after moving a dir: docker volume rm berite_vulndb (or _blobs).
   vulndb: # ~3.5 GB (7 GB during an update), owned by SCAN_UID
     driver_opts: { type: none, o: bind, device: "${BERITE_VULNDB_DIR:?set BERITE_VULNDB_DIR in .env}" }
   blobs:
     driver_opts: { type: none, o: bind, device: "${BERITE_BLOB_DIR:?set BERITE_BLOB_DIR in .env}" }
-  docker-proxy: # D48: just the filtered unix socket (docker-proxy writes, api reads)
-  # D61: docker-guard's unix socket (guard writes, worker + dbupdate connect), on tmpfs owned by SCAN_UID: the guard
+  docker-proxy: # just the filtered unix socket (docker-proxy writes, api reads)
+  # docker-guard's unix socket (guard writes, worker + dbupdate connect), on tmpfs owned by SCAN_UID: the guard
   # runs as SCAN_UID, not root, so it can't create the socket in a root-owned volume dir.
   docker-guard:
     driver_opts: { type: tmpfs, device: tmpfs, o: "uid=${SCAN_UID},gid=${SCAN_GID},mode=0700,size=64k" }

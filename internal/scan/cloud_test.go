@@ -60,7 +60,7 @@ func TestParseProwler(t *testing.T) {
 		}
 	}
 
-	// Azure and GCP: hand-made in Prowler's OCSF shape (Floci's emulators can't be scanned, decisions.md D47): the
+	// Azure and GCP: hand-made in Prowler's OCSF shape (Floci's emulators can't be scanned): the
 	// account is the subscription / project, the resource its id, the region its location.
 	for name, want := range map[string]cloudReport{
 		"azure-shape.ocsf.json": {check: "storage_blob_public_access_level_is_disabled", account: "00000000-0000-0000-0000-000000000001", region: "westeurope",
@@ -222,7 +222,7 @@ func TestParseClouds(t *testing.T) {
 	got, _ := ParseClouds(env("BERITE_AWS_ACCESS_KEY_ID", id, "BERITE_AWS_SECRET_ACCESS_KEY", secret, "BERITE_AWS_SESSION_TOKEN", "tok3n-value",
 		"BERITE_AWS_ROLE_ARN", "arn:aws:iam::123456789012:role/berite-audit", "BERITE_AWS_ENDPOINT_URL", "http://floci:4566/"))
 	a := got["aws"]
-	if !slices.Contains(a.Args, "codepipeline_project_repo_private") || !slices.Contains(a.Args, "ec2_elastic_ip_shodan") { // D47-06
+	if !slices.Contains(a.Args, "codepipeline_project_repo_private") || !slices.Contains(a.Args, "ec2_elastic_ip_shodan") {
 		t.Errorf("aws excluded checks %v", a.Args)
 	}
 	if !slices.Equal(a.Env, []string{"AWS_ACCESS_KEY_ID=" + id, "AWS_SECRET_ACCESS_KEY=" + secret, "AWS_SESSION_TOKEN=tok3n-value", "AWS_ENDPOINT_URL=http://floci:4566"}) ||
@@ -244,7 +244,7 @@ func TestSecretsOut(t *testing.T) {
 	}
 }
 
-// TestOutbound (D50): the list follows the config in each on/off combination: dbupdate's hosts always, Git hosts only
+// TestOutbound: the list follows the config in each on/off combination: dbupdate's hosts always, Git hosts only
 // with a token, cloud hosts only for configured providers (from ParseClouds), DAST targets marked internal.
 func TestOutbound(t *testing.T) {
 	gh, gl, _ := NewGitHosts("https://gitlab.example.com")
@@ -264,7 +264,7 @@ func TestOutbound(t *testing.T) {
 		}
 		return m
 	}
-	pub := []string{"github.com", "gitlab.example.com"} // the clone hosts: public clones need no token (D47-03)
+	pub := []string{"github.com", "gitlab.example.com"} // the clone hosts: public clones need no token
 	for _, c := range []struct {
 		name   string
 		tokens map[string]bool

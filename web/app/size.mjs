@@ -1,4 +1,4 @@
-// Gzipped size of the built JS + CSS (budget: 120 KB, task t_72c4ea6c). Run after `npm run build`.
+// Gzipped size of the built JS + CSS (budget: 120 KB). Run after `npm run build`.
 import { readdirSync, readFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 const dir = new URL('../landing/app/assets/', import.meta.url)

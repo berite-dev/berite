@@ -2,7 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { api } from '../api.js'
 
-// GET /v1/outbound (D50): every host this install can reach with its current config, built from the same values the
+// GET /v1/outbound: every host this install can reach with its current config, built from the same values the
 // code uses (Git and cloud as the worker reported them at its start); shown one row per feature
 const dest = ref(null) // null = loading
 const error = ref('')

@@ -1,6 +1,6 @@
 import { ref, onUnmounted } from 'vue'
 
-// shortcut: token in sessionStorage, single-user PoC; replace with session auth (ADR-0008) before multi-user
+// shortcut: token in sessionStorage, single-user PoC; replace with session auth before multi-user
 const KEY = 'berite.token'
 export const token = ref(sessionStorage.getItem(KEY) ?? '')
 export const authNote = ref('') // why the prompt is back (a 401), shown above it
@@ -52,24 +52,24 @@ export async function all(path, field) {
   }
 }
 
-/** POST /v1/scans with `{path}`, `{target}` (DAST, D38) or `{repo_id, ref}` (D39); never two of them. */
+/** POST /v1/scans with `{path}`, `{target}` (DAST) or `{repo_id, ref}`; never two of them. */
 export const startScan = async (body) => (await api('/v1/scans', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })).json()
 
-/** POST /v1/imports?path=… or ?repo_id=… (D41) with a SARIF file as the body: `{id, status, results}`. */
+/** POST /v1/imports?path=… or ?repo_id=… with a SARIF file as the body: `{id, status, results}`. */
 export const importSarif = async (query, file) => (await api(`/v1/imports?${new URLSearchParams(query)}`, {
   method: 'POST', headers: { 'Content-Type': 'application/sarif+json' }, body: file,
 })).json()
 
-/** POST /v1/repos (D39): the repo, new (201) or the one already registered (200). */
+/** POST /v1/repos: the repo, new (201) or the one already registered (200). */
 export const addRepo = async (url) => (await api('/v1/repos', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
 })).json()
 /** DELETE /v1/repos/{id}: its scans and findings stay. */
 export const removeRepo = (id) => api(`/v1/repos/${id}`, { method: 'DELETE' })
 
-/** PATCH /v1/findings/{id} (D33): `{status: 'ignored', reason, note}` or `{status: 'open'}`; returns the finding. */
+/** PATCH /v1/findings/{id}: `{status: 'ignored', reason, note}` or `{status: 'open'}`; returns the finding. */
 export const triage = async (id, body) => (await api(`/v1/findings/${id}`, {
   method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })).json()
@@ -81,13 +81,13 @@ export async function download(path, name) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
-/** POST /v1/scans/{id}/cancel (D73): 202 with the scan JSON; 409 once it has ended or is saving. */
+/** POST /v1/scans/{id}/cancel: 202 with the scan JSON; 409 once it has ended or is saving. */
 export const cancelScan = async (id) => (await api(`/v1/scans/${id}/cancel`, { method: 'POST' })).json()
 
 /**
  * A scan the worker may still change. Older rows are orphans (a killed test run leaves one), so they don't poll.
- * D71: a running scan is live while its progress heartbeat (≤ 30 s, 5 s in practice) is under 2 min old. A queued
- * scan has no heartbeat (a pending retry keeps the failed attempt's), and a scan without progress predates D71.
+ * A running scan is live while its progress heartbeat (≤ 30 s, 5 s in practice) is under 2 min old. A queued
+ * scan has no heartbeat (a pending retry keeps the failed attempt's), and a scan without progress predates it.
  */
 export function isLive(s, now = Date.now()) {
   if (s.status === 'queued') return now - Date.parse(s.created_at) < 3_600_000
@@ -98,7 +98,7 @@ export function isLive(s, now = Date.now()) {
 export const stateWord = (s) => (['queued', 'running'].includes(s.status) && !isLive(s) ? `${s.status}, no update` : s.status)
 
 /**
- * Calls fn every `ms` while active() holds and the tab is visible (D15: a hidden tab does no work).
+ * Calls fn every `ms` while active() holds and the tab is visible (a hidden tab does no work).
  * Returns kick(), which (re)starts the loop once new data may have made it active.
  */
 export function usePoll(fn, active, ms = 2000) {

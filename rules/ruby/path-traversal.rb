@@ -30,7 +30,7 @@ class Files < Roda
   end
 end
 
-# QA-D68-02: a local variable named params, read from a host-side file, is not request params
+# a local variable named params, read from a host-side file, is not request params
 class HostSetup
   def bind_devices(vp)
     params = JSON.parse(File.read(vp.prep_json))

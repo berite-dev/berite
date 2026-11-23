@@ -2,7 +2,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { signIn } from './app-helpers';
 
-// D71 scan progress + D73 cancel in the app (t_09a999ad): the <progress> on the scan page and in the scans list, its
+// Scan progress + cancel in the app: the <progress> on the scan page and in the scans list, its
 // states (queued, running, done, failed, null, stale), isLive from progress.updated_at, and the cancel confirm.
 // Stubbed /v1 (page.route), so any running Berite serves the app; only the token prompt is real.
 // Env: BERITE_API_TOKEN, optional BERITE_E2E_OUT (screenshots).
@@ -20,7 +20,7 @@ const scan = (id: number, status: string, extra: object = {}): Scan => ({
 const prog = (done: number, running: string[], age = 3, total = 11) => ({ total, done, running, updated_at: ago(age) });
 const DONE = { finished_at: ago(0), findings: 12, new_findings: 3, fixed_findings: 0, raw_findings: 20, dup_ratio: 0.6 };
 
-/** The stubbed API: `scans` is the server's state; `cancel` answers POST …/cancel (default: the D73 rules). */
+/** The stubbed API: `scans` is the server's state; `cancel` answers POST …/cancel (default: the server's rules). */
 async function stub(page: Page, scans: Scan[], cancel?: (s: Scan) => [number, object]) {
   const byId = (id: number) => scans.find((s) => s.id === id);
   await page.route(/\/v1\/findings(\?|$)/, (r: Route) => r.fulfill({ json: { findings: [] } }));
@@ -132,7 +132,7 @@ test('D71-05 progress null (an older scan): today\'s text only, live by the old 
 });
 
 test('D71-06 stale: updated_at 3 min old → "no update", the last value stays, polling stops', async ({ page }) => {
-  // started 30 min ago with a fresh heartbeat would be live (the old 20 min rule said "no update"); this one is stale
+  // a 30 min old scan with a fresh heartbeat would be live; this one's heartbeat is stale
   await stub(page, [scan(6, 'running', { started_at: ago(1800), progress: prog(5, ['Bandit'], 180) })]);
   const polls: string[] = [];
   page.on('request', (r) => { if (/\/v1\/scans\/6$/.test(r.url())) polls.push(r.url()); });

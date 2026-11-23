@@ -56,8 +56,8 @@ func guardSock(t *testing.T, ctx context.Context, images []string, root, blobs, 
 	return sock
 }
 
-// TestGuardScanE2E (D61): a real scan whose every Docker call goes through docker-guard (in-process, on a temp unix
-// socket, real daemon behind it) ends done with findings; the SEC-04 body sent to the same socket is refused.
+// TestGuardScanE2E: a real scan whose every Docker call goes through docker-guard (in-process, on a temp unix
+// socket, real daemon behind it) ends done with findings; a privileged create sent to the same socket is refused.
 // Needs what TestDependencyScanE2E needs.
 func TestGuardScanE2E(t *testing.T) {
 	root := t.TempDir()
@@ -75,7 +75,7 @@ func TestGuardScanE2E(t *testing.T) {
 		t.Fatalf("scan through docker-guard: %+v", sc)
 	}
 
-	// BE-5: the SEC-04 body is refused and Docker never sees it.
+	// A privileged container with the host's / mounted is refused and Docker never sees it.
 	hc := &http.Client{Transport: docker.Transport(sock)}
 	resp, err := hc.Post("http://docker/v1.45/containers/create", "application/json", strings.NewReader(
 		`{"Image":"`+SandboxImages(s.Images)[1]+`","User":"1000:1000","Labels":{"io.berite.sandbox":"1"},"HostConfig":{"Privileged":true,"Binds":["/:/host"]}}`))

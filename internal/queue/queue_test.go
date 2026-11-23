@@ -13,7 +13,7 @@ import (
 	"github.com/berite-dev/berite/internal/db"
 )
 
-// Needs a throwaway Postgres (docs/backend/run.md); skipped when DATABASE_URL is unset.
+// Needs a throwaway Postgres; skipped when DATABASE_URL is unset.
 func TestWorker(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {

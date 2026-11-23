@@ -50,7 +50,7 @@ fn not_a_handler(name: String, c: &mut PgConnection) {
     diesel::sql_query(format!("SELECT * FROM {}", name)).execute(c).unwrap();
 }
 
-// QA-D67-01: a method call or an index inside format! (raw tokens to the parser)
+// a method call or an index inside format! (raw tokens to the parser)
 #[delete("/notes/{owner}")]
 async fn actix_drop_notes(pool: web::Data<Pool>, owner: web::Path<String>) -> HttpResponse {
     let stmt = format!("DELETE FROM notes WHERE owner = '{}'", owner.into_inner());
@@ -80,7 +80,7 @@ async fn axum_by_owner(Path(owner): Path<String>, State(pool): State<PgPool>) ->
     String::new()
 }
 
-// D67-09: a constant format! with the request value bound later in the same call is no source
+// a constant format! with the request value bound later in the same call is no source
 #[get("/a/{id}")]
 async fn actix_rename(id: web::Path<String>, conn: web::Data<Connection>) -> HttpResponse {
     // ok: berite.rust.sql-injection

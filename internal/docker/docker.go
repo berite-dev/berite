@@ -1,5 +1,5 @@
 // Package docker is a minimal Docker Engine API client over the unix socket (stdlib net/http, no SDK).
-// It only does what a scan needs: create, start, stream logs, wait, remove. It never pulls (D47-12): a scanner image
+// It only does what a scan needs: create, start, stream logs, wait, remove. It never pulls: a scanner image
 // must already be on the host (compose builds them).
 package docker
 
@@ -23,12 +23,12 @@ import (
 	"time"
 )
 
-const api = "http://docker/v1.45" // API 1.45 = Docker Engine 26+ (volume Subpath, D61); host part is ignored for unix sockets
+const api = "http://docker/v1.45" // API 1.45 = Docker Engine 26+ (volume Subpath); host part is ignored for unix sockets
 
 // Client talks to one Docker Engine. id labels every sandbox it starts (io.berite.worker), so the DAST member check
-// exempts only this process's own sandboxes, not any container that carries io.berite.sandbox=1 (D44-02). In a
+// exempts only this process's own sandboxes, not any container that carries io.berite.sandbox=1. In a
 // container with Docker's default hostname (its short ID), id is that hostname: the same after a restart of that
-// container, so RemoveLeftovers finds the sandboxes an earlier run of it left (D66-02); elsewhere it is random.
+// container, so RemoveLeftovers finds the sandboxes an earlier run of it left; elsewhere it is random.
 type Client struct {
 	hc *http.Client
 	id string
@@ -45,7 +45,7 @@ func New(socket string) *Client {
 }
 
 // RemoveLeftovers force-removes every sandbox labelled with this Client's id: at start, those are left by an earlier
-// run of this worker that died mid-scan (OOM-killed, D66-02), which Run never removed. It returns how many it removed.
+// run of this worker that died mid-scan (OOM-killed), which Run never removed. It returns how many it removed.
 func (c *Client) RemoveLeftovers(ctx context.Context) (int, error) {
 	f, _ := json.Marshal(map[string][]string{"label": {"io.berite.sandbox=1", "io.berite.worker=" + c.id}})
 	var cs []struct{ Id string }
@@ -87,21 +87,21 @@ type Tmpfs struct{ Mode uint32 }
 // non-root user). It lives in the container's memory limit and is gone with the container.
 var Tmp = Mount{Type: "tmpfs", Target: "/tmp", TmpfsOptions: &Tmpfs{Mode: 0o1777}}
 
-// Spec is the sandbox for one scanner run (ADR-0003, self-hosted single node).
+// Spec is the sandbox for one scanner run (self-hosted single node).
 type Spec struct {
 	Image  string
 	Cmd    []string
 	Env    []string
 	User   string // "uid:gid", never root
 	Mounts []Mount
-	// Network is the docker network a DAST scanner joins (D38); "" = no network at all (every static scanner).
+	// Network is the docker network a DAST scanner joins; "" = no network at all (every static scanner).
 	Network string
 	Memory  int64 // the sandbox's memory cap in bytes; 0 = 1 GiB
-	Pids    int64 // the sandbox's process/thread cap; 0 = 256 (Prowler's thread pools need more, D47)
+	Pids    int64 // the sandbox's process/thread cap; 0 = 256 (Prowler's thread pools need more)
 }
 
 // Internal reports whether the named network is `internal` (no route off its bridge), the precondition for
-// giving a DAST sandbox a network (D38).
+// giving a DAST sandbox a network.
 func (c *Client) Internal(ctx context.Context, network string) (bool, error) {
 	var n struct{ Internal bool }
 	err := c.do(ctx, http.MethodGet, "/networks/"+url.PathEscape(network), nil, &n)
@@ -114,13 +114,13 @@ func (c *Client) Labels() map[string]string {
 }
 
 // Member is a running container on a network: the names it answers to there (container name, aliases, DNS names,
-// its IPv4 address) and whether it is a sandbox this Client started (io.berite.worker = its id, D44-02).
+// its IPv4 address) and whether it is a sandbox this Client started (io.berite.worker = its id).
 type Member struct {
 	Names   []string
 	Sandbox bool
 }
 
-// Members lists the running containers on network (D38-05: the worker checks who a DAST scan could reach).
+// Members lists the running containers on network (the worker checks who a DAST scan could reach).
 func (c *Client) Members(ctx context.Context, network string) ([]Member, error) {
 	var n struct {
 		Name       string
@@ -184,7 +184,7 @@ func (c *Client) Run(ctx context.Context, s Spec, stdout func(io.Reader) error) 
 	resp.Body.Close()
 	var w struct{ StatusCode int }
 	if perr != nil {
-		// Output ended early, so the container has stopped: its exit code may explain the bad output (BUG-08).
+		// Output ended early, so the container has stopped: its exit code may explain the bad output.
 		if errors.Is(perr, io.EOF) || errors.Is(perr, io.ErrUnexpectedEOF) {
 			c.do(ctx, http.MethodPost, "/containers/"+id+"/wait", nil, &w)
 		}
@@ -200,7 +200,7 @@ func (c *Client) Run(ctx context.Context, s Spec, stdout func(io.Reader) error) 
 var ErrOOMKilled = errors.New("killed at the container's memory limit")
 
 // oom returns ErrOOMKilled if the stopped container failed because the kernel killed it (or a child, e.g. Opengrep's
-// core: exit 2, D46-03) at its memory limit, else err.
+// core: exit 2) at its memory limit, else err.
 func (c *Client) oom(ctx context.Context, id string, exit int, err error) error {
 	var st struct{ State struct{ OOMKilled bool } }
 	if exit != 0 && c.do(ctx, http.MethodGet, "/containers/"+id+"/json", nil, &st) == nil && st.State.OOMKilled {
@@ -209,7 +209,7 @@ func (c *Client) oom(ctx context.Context, id string, exit int, err error) error 
 	return err
 }
 
-// ErrNoImage: no image by that name or ID in the host's Docker (D48: image scans never pull).
+// ErrNoImage: no image by that name or ID in the host's Docker (image scans never pull).
 var ErrNoImage = errors.New("no such image")
 
 // ImageID inspects a local image (GET /images/{ref}/json, read-only) and returns its ID (sha256:…). ref must be
@@ -264,7 +264,7 @@ func (c *Client) create(ctx context.Context, s Spec) (string, error) {
 	}
 	var out struct{ Id string }
 	err := c.do(ctx, http.MethodPost, "/containers/create", body, &out)
-	// Never pull a missing image (D47-12): a registry call is an unlisted outbound destination (D50). A 404 can also
+	// Never pull a missing image: a registry call is an unlisted outbound destination. A 404 can also
 	// be a missing network, so the image is inspected before blaming it.
 	if e, ok := err.(*apiError); ok && e.status == http.StatusNotFound {
 		if _, ierr := c.ImageID(ctx, s.Image); errors.Is(ierr, ErrNoImage) {

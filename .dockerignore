@@ -1,4 +1,4 @@
-# Allowlist: everything else (notes/, tests/, .git, .env*, bin/) stays out of the build context.
+# Allowlist: everything else (tests/, .git, .env*, bin/) stays out of the build context.
 *
 !cmd/
 !internal/
@@ -10,7 +10,7 @@
 !go.mod
 !go.sum
 **/*_test.go
-# no dotfiles (.env, .git, editor backups) in the served landing dir (SEC-10)
+# no dotfiles (.env, .git, editor backups) in the served landing dir
 web/landing/**/.*
 !web/landing/.well-known/security.txt
 # app UI: source only; the image builds it (a local build in web/landing/app/ must not shadow it)
@@ -18,6 +18,6 @@ web/app/node_modules/
 web/app/.taste-skill/
 web/app/**/.*
 web/landing/app/
-# public docs (D54): source only; the image builds them (a local zensical build must not shadow it)
+# public docs: source only; the image builds them (a local zensical build must not shadow it)
 web/landing/docs/
 docs/**/.*

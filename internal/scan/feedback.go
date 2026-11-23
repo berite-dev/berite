@@ -24,7 +24,7 @@ const summaryMarker = "<!-- berite:scan-summary -->"
 
 var severities = []string{"critical", "high", "medium", "low", "info"}
 
-// gitHTTP calls the GitHub/GitLab REST APIs (stdlib: a status, a comment list and one edit, D39). No redirects: a
+// gitHTTP calls the GitHub/GitLab REST APIs (stdlib: a status, a comment list and one edit). No redirects: a
 // redirect to another host would carry PRIVATE-TOKEN along (Go drops only Authorization).
 var gitHTTP = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
@@ -126,8 +126,9 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64) error {
 }
 
 // summary is the status (success; failure when the PR/MR brings a new critical or high finding; error when the scan
-// failed or a SAST tool's results are missing from it, D66-01), its ≤ 140-character description and the comment: counts by severity and kind, the top 5 new findings
-// (new = the base has no open or ignored finding with that key, see run's suffix, D39-06) and the app link.
+// failed or a SAST tool's results are missing from it), its ≤ 140-character description and the comment: counts by
+// severity and kind, the top 5 new findings (new = the base has no open or ignored finding with that key, see run's
+// suffix) and the app link.
 func (s *Service) summary(ctx context.Context, scanID int64, status string, errClass *string, sha, link string) (state, desc, body string, err error) {
 	var b strings.Builder
 	b.WriteString(summaryMarker + "\n")
@@ -137,7 +138,7 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 		if link != "" {
 			fmt.Fprintf(&b, "\n[Scan %d in Berite](%s)\n", scanID, link)
 		}
-		if status == "canceled" { // D73
+		if status == "canceled" {
 			return "error", "Berite scan canceled", b.String(), nil
 		}
 		return "error", "Berite scan failed: " + class, b.String(), nil
@@ -169,7 +170,7 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 	if fresh["critical"]+fresh["high"] > 0 {
 		state = "failure"
 	}
-	// D60-01: new findings the target branch's .beriteignore hid are named too, so code added under an ignored folder
+	// New findings the target branch's .beriteignore hid are named too, so code added under an ignored folder
 	// is seen in review (they do not change the state: the file is the repo's own decision).
 	var hidden int
 	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM finding f WHERE last_seen_scan_id = $1 AND status = 'ignored'
@@ -182,7 +183,7 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 		desc += fmt.Sprintf(", %d ignored by .beriteignore", hidden)
 		fmt.Fprintf(&b, " **%d new ignored by .beriteignore.**", hidden)
 	}
-	// D66-01: a SAST tool whose results are missing (by_tool null: over a cap, or Opengrep unfinished) can't vouch for
+	// A SAST tool whose results are missing (by_tool null: over a cap, or Opengrep unfinished) can't vouch for
 	// the PR/MR, so the status is error (as when the scan fails, it blocks a required check) and names the tool; its
 	// blind "." gap (the last one of its ecosystem: drop adds it after the parse's own) says why.
 	rows, err = s.Pool.Query(ctx, `SELECT t.k, coalesce(g.r, ''), coalesce(g.e, '') FROM scan s
@@ -234,7 +235,7 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 		}
 		b.WriteString("\n")
 	}
-	// The top 5 new findings: open ones, then (D60-01) those .beriteignore ignored.
+	// The top 5 new findings: open ones, then those .beriteignore ignored.
 	for _, l := range []struct {
 		status, heading string
 		n               int
@@ -284,7 +285,7 @@ const notOnBase = `NOT EXISTS (SELECT 1 FROM finding b WHERE b.key = split_part(
 
 // mdText makes repo-controlled text (titles, file names) inert in a Markdown table cell: a code span, so no links,
 // HTML, @mentions or #references (GitHub and GitLab skip code); backticks become ', '|' stays escaped for the table,
-// control and bidi characters become spaces (no spoofed names, D39-03); at most n runes.
+// control and bidi characters become spaces (no spoofed names); at most n runes.
 func mdText(s string, n int) string {
 	if s == "" {
 		return ""
@@ -294,10 +295,9 @@ func mdText(s string, n int) string {
 
 var mdEscape = strings.NewReplacer("`", "'", "|", `\|`, "\n", " ", "\t", " ")
 
-// Inert makes scanned text safe to hand on as data (PR comments via mdText, MCP results D70): control characters
+// Inert makes scanned text safe to hand on as data (PR comments via mdText, MCP results): control characters
 // other than newline and tab, bidi controls, and invisible format characters (Cf: tag chars, zero-width ones, BOM, soft
-// hyphen; and U+2028/2029) become spaces (no spoofed names, D39-03; no hidden text for an agent, D70-02); at most n
-// runes, then "…".
+// hyphen; and U+2028/2029) become spaces (no spoofed names, no hidden text for an agent); at most n runes, then "…".
 func Inert(s string, n int) string {
 	var b strings.Builder
 	for i, r := range []rune(s) {

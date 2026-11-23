@@ -19,7 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// D60: .beriteignore, gitignore-style path patterns at the root of the scanned tree. A sast, iac, dependency or license
+// .beriteignore: gitignore-style path patterns at the root of the scanned tree. A sast, iac, dependency or license
 // finding (never a secret) whose file matches is ignored with reason ignore_file; the worker recomputes that on every
 // scan, so removing a pattern reopens its findings, while a hand-made ignore (false_positive, accepted_risk) is sticky.
 
@@ -37,12 +37,12 @@ type ignoreRule struct {
 	neg     bool   // "!pattern": a match keeps the file in
 	dirOnly bool   // "pattern/": matches folders only
 	re      *regexp.Regexp
-	lits    []string // the pattern's literal runs: a path that lacks one cannot match, so re never runs on it (QA-FZ-02)
+	lits    []string // the pattern's literal runs: a path that lacks one cannot match, so re never runs on it
 	// shortcut: 1,000 lines whose literals are in every path still run 1M regexes (~0.3 s; ~5 s under -race); a regexp-free glob matcher if that ever matters.
 }
 
 // hits reports whether r matches file (a slash path relative to the root) or one of its folders; a dirOnly rule only
-// its folders. So "rules/js/" ignores every file under it. One match per rule: re itself ends in "(/.*)?$" (D60-02).
+// its folders. So "rules/js/" ignores every file under it. One match per rule: re itself ends in "(/.*)?$".
 func (r *ignoreRule) hits(file string) bool {
 	for _, l := range r.lits {
 		if !strings.Contains(file, l) {
@@ -99,7 +99,7 @@ func compileIgnore(s string) (ignoreRule, error) {
 		switch {
 		case strings.HasPrefix(p[i:], "**/") && (i == 0 || p[i-1] == '/'):
 			b.WriteString("(?:.*/)?")
-			for i += 3; strings.HasPrefix(p[i:], "**/"); i += 3 { // "**/**/" = "**/", as in git; one group per run (QA-FZ-02)
+			for i += 3; strings.HasPrefix(p[i:], "**/"); i += 3 { // "**/**/" = "**/", as in git; one group per run
 			}
 		case p[i:] == "/**":
 			b.WriteString("/.*")
@@ -160,7 +160,7 @@ func compileIgnore(s string) (ignoreRule, error) {
 		flush() // a wildcard ends the literal run
 	}
 	flush()
-	// The path itself or a path under it (a folder): one regex, not one per ancestor folder (D60-02).
+	// The path itself or a path under it (a folder): one regex, not one per ancestor folder.
 	if r.dirOnly {
 		b.WriteString("/.*$")
 	} else {
@@ -178,7 +178,7 @@ const (
 )
 
 // parseIgnore reads a .beriteignore: a leading BOM is cut, blank and "#" lines are skipped; a line that is not valid
-// UTF-8, too long, past maxIgnorePatterns or not a valid pattern is a bad line. Over-broad (D60-03): a line that
+// UTF-8, too long, past maxIgnorePatterns or not a valid pattern is a bad line. Over-broad: a line that
 // matches the root itself, or ≥ 50 % of files (the scanned tree's files, see treeFiles; nil = not checked), and then
 // the whole file if its patterns together still match ≥ 50 %. None of these are applied; each kind is one coverage gap
 // (first 5 lines as examples). A file over maxIgnoreBytes or with a NUL byte (binary) is not applied at all.
@@ -234,10 +234,10 @@ func parseIgnore(data string, files []string) (rules []ignoreRule, gaps []covera
 			rules = append(rules, r)
 		}
 	}
-	// Breadth by the tree, not by probe names (D60-03): first each line on its own, then what is left together.
+	// Breadth by the tree, not by probe names: first each line on its own, then what is left together.
 	if len(files) > 0 && len(rules) > 0 {
 		hits := make([]int, len(rules))
-		hit := make([]bool, len(files)*len(rules)) // [file*len(rules)+rule]: "together" reuses it, no second regex pass (QA-FZ-02)
+		hit := make([]bool, len(files)*len(rules)) // [file*len(rules)+rule]: "together" reuses it, no second regex pass
 		same := map[string]int{}                   // a repeated pattern is matched once
 		for j := range rules {
 			if rules[j].neg {
@@ -255,7 +255,7 @@ func parseIgnore(data string, files []string) (rules []ignoreRule, gaps []covera
 			}
 		}
 		kept := rules[:0:0]
-		pos := make([]bool, len(rules)) // kept and not "!": "!" lines never lower the share (D60-11)
+		pos := make([]bool, len(rules)) // kept and not "!": "!" lines never lower the share
 		for j, r := range rules {
 			if 2*hits[j] >= len(files) {
 				add(&broad, r.line, fmt.Sprintf("%s (%d %% of files)", r.text, 100*hits[j]/len(files)))
@@ -290,7 +290,7 @@ func parseIgnore(data string, files []string) (rules []ignoreRule, gaps []covera
 
 // readIgnoreFile reads root's .beriteignore: nil if there is none; at most maxIgnoreBytes+1 bytes (parseIgnore refuses
 // more). O_NONBLOCK so a FIFO there cannot hang the scan; anything but a regular file is an error, a symlink too
-// (D60-05; os.Root follows in-root links and ignores O_NOFOLLOW, so the name's own Lstat must be the opened file).
+// (os.Root follows in-root links and ignores O_NOFOLLOW, so the name's own Lstat must be the opened file).
 func readIgnoreFile(root *os.Root) (*string, error) {
 	f, err := root.OpenFile(ignoreName, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -354,11 +354,11 @@ func treeFiles(root *os.Root) (files []string) {
 type ignoreSrc struct {
 	data  *string  // nil: there is none
 	err   error    // it could not be read: a gap, nothing applied
-	files []string // its tree's files (treeFiles, or the branch's from cloneScript; D60-12)
+	files []string // its tree's files (treeFiles, or the branch's from cloneScript)
 	label string   // the gaps' file: "" = .beriteignore
 }
 
-// applyIgnoreFile applies srcs (one; a PR/MR into another branch: the target's, then the default branch's, D60-09)
+// applyIgnoreFile applies srcs (one; a PR/MR into another branch: the target's, then the default branch's)
 // to the findings of scan scanID on asset, before keepOpen and finish. An open sast/iac/dependency/license finding
 // this scan reported whose file every src matches is ignored (ignore_file, note "<pattern> (line N)" from the first);
 // an ignore_file finding that no longer matches is open again (finish then fixes it if this scan could have seen it and
@@ -404,7 +404,7 @@ func (s *Service) applyIgnoreFile(ctx context.Context, scanID int64, asset strin
 	var seen, byFile bool
 	if _, err := pgx.ForEachRow(rows, []any{&id, &file, &seen, &byFile}, func() error {
 		if err := ctx.Err(); err != nil {
-			return err // the scan's deadline holds here too (D60-02)
+			return err // the scan's deadline holds here too
 		}
 		switch r := match(file); {
 		case r != nil && seen:

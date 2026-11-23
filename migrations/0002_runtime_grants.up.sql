@@ -1,4 +1,4 @@
--- SEC-06: api and worker run as DML-only roles; only the owner (who runs `berite migrate`) can change the schema.
+-- api and worker run as DML-only roles; only the owner (who runs `berite migrate`) can change the schema.
 -- The roles are created by the deployment (deploy/postgres/app-role.sql) before this runs.
 -- Every new table's migration grants its own rows here too; no ALTER DEFAULT PRIVILEGES (the worker must not
 -- get new tables by default).

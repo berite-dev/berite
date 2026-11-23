@@ -25,22 +25,21 @@ import (
 	"github.com/berite-dev/berite/internal/web"
 )
 
-// cloudNames are the providers POST /v1/scans {"cloud": …} takes (D47).
+// cloudNames are the providers POST /v1/scans {"cloud": …} takes.
 var cloudNames = []string{"aws", "azure", "gcp"}
 
-// prowler is the cloud posture scanner (D47): Prowler 5.50.0 (Apache-2.0), our own build (deploy/prowler, D47-09);
-// BERITE_PROWLER_IMAGE overrides it. No registry in the name on purpose, as gitleaks: a missing image fails the scan
-// (never pulled, D47-12) instead of running upstream's image. It writes JSON-OCSF and its ERROR log to /out (a
-// per-scan dir, the only writable bind); stdout is
-// progress only. -z: FAIL results don't make exit code 3. Needs more than the usual sandbox (spike: 1 GiB OOM, 256 pids
-// → "can't start new thread").
+// prowler is the cloud posture scanner: Prowler 5.50.0 (Apache-2.0), our own build (deploy/prowler);
+// BERITE_PROWLER_IMAGE overrides it. No registry in the name, so a missing image fails the scan instead of pulling
+// upstream's. It writes JSON-OCSF and its ERROR log to /out (per scan, the only writable bind); stdout is progress
+// only. -z: FAIL results don't make exit code 3. Needs more than the usual sandbox (1 GiB OOMs; 256 pids gives
+// "can't start new thread").
 var prowler = scanner{
 	name:  "prowler",
 	title: "Prowler",
 	image: "berite-prowler:5.50.0",
 	cmd: []string{"-M", "json-ocsf", "-o", "/out", "-F", "prowler", "--no-banner", "--no-color", "-z",
 		"--log-level", "ERROR", "--log-file", "/out/prowler.log"},
-	// AWS_DEFAULT_REGION: a few Prowler clients are built without a region (config: NoRegionError in the D47 run);
+	// AWS_DEFAULT_REGION: a few Prowler clients are built without a region (else NoRegionError);
 	// shortcut: us-east-1 suits the commercial partition only, add a BERITE_AWS_REGION when GovCloud/China accounts come.
 	env:     []string{"HOME=/tmp", "TMPDIR=/tmp", "AWS_EC2_METADATA_DISABLED=true", "AWS_DEFAULT_REGION=us-east-1"},
 	kind:    "cloud",
@@ -52,12 +51,12 @@ var prowler = scanner{
 const prowlerPids = 1024
 
 // Caps on what Prowler leaves in /out: a bigger report fails the scan instead of filling memory or the DB; a bigger log
-// makes the scan blind (D47-01). The field and result caps apply while the report streams in, before the decoder
-// buffers a value (D47-04: the worker has 64 MiB).
+// makes the scan blind. The field and result caps apply while the report streams in, before the decoder buffers a
+// value (the worker has 64 MiB).
 const (
 	maxProwlerOutput  = 1 << 30
 	maxProwlerResults = 200_000
-	maxJSONString     = 1 << 20 // one JSON string (jsonCaps: Prowler, SAST and govulncheck output, D66-02)
+	maxJSONString     = 1 << 20 // one JSON string (jsonCaps: Prowler, SAST and govulncheck output)
 	maxJSONValue      = 4 << 20 // one result object or field (real ones: a few KiB)
 	maxProwlerLog     = 64 << 20
 	maxProwlerLogLine = 1 << 20
@@ -65,16 +64,16 @@ const (
 )
 
 // cloudExcluded are the AWS checks never run: ec2_elastic_ip_shodan calls shodan.io; codepipeline_project_repo_private
-// HEADs github.com/gitlab.com, which cloud-proxy refuses, and Prowler reads a refused call as "private": a false PASS
-// (D47-06). Their open findings stay open (runCloud).
+// HEADs github.com/gitlab.com, which cloud-proxy refuses, and Prowler reads a refused call as "private" (a false
+// PASS). Their open findings stay open (runCloud).
 var cloudExcluded = []string{"ec2_elastic_ip_shodan", "codepipeline_project_repo_private"}
 
-// CloudAccount is one provider's cloud scanning config (D47), from the worker's env (ParseClouds).
+// CloudAccount is one provider's cloud scanning config, from the worker's env (ParseClouds).
 type CloudAccount struct {
 	Env    []string       // credentials, KEY=value: only the Prowler sandbox's env; never argv, logs, the DB or the api
 	Args   []string       // provider flags (role ARN, auth mode, key file path inside the sandbox): no secrets
 	Mounts []docker.Mount // GCP: the service account key file, read-only
-	Hosts  []string       // the API hosts a scan reaches (GET /v1/outbound, D50)
+	Hosts  []string       // the API hosts a scan reaches (GET /v1/outbound)
 }
 
 // cloudVars says per provider what turns it on (the 400 text when it is off).
@@ -86,7 +85,7 @@ var cloudVars = map[string]string{
 
 var roleARN = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}$`)
 
-// ParseClouds reads the D47 cloud credentials (worker): a provider with none set is off (absent from the map); a
+// ParseClouds reads the cloud credentials (worker): a provider with none set is off (absent from the map); a
 // half-set provider is an error, so a typo never silently turns cloud scanning off.
 func ParseClouds(getenv func(string) string) (map[string]*CloudAccount, error) {
 	out := map[string]*CloudAccount{}
@@ -153,7 +152,7 @@ func (s *Service) ReportClouds(ctx context.Context) error {
 	return nil
 }
 
-// createCloud handles POST /v1/scans {"cloud": "aws" | "azure" | "gcp"} (D47): 400 unless the worker reported that
+// createCloud handles POST /v1/scans {"cloud": "aws" | "azure" | "gcp"}: 400 unless the worker reported that
 // provider configured. The provider is the scan's path and its findings' asset.
 func (s *Service) createCloud(w http.ResponseWriter, r *http.Request, provider string, other bool) {
 	if other {
@@ -175,7 +174,7 @@ func (s *Service) createCloud(w http.ResponseWriter, r *http.Request, provider s
 	wait := -1.0 // seconds until the minimum interval has passed; < 0 = may start now
 	if err == nil {
 		err = pgx.BeginFunc(r.Context(), s.Pool, func(tx pgx.Tx) error {
-			// D47-02: one queued or running scan per provider (the worker has one account per provider), and none within
+			// One queued or running scan per provider (the worker has one account per provider), and none within
 			// CloudMinInterval of the last finished one, so a token can't sweep the account back to back. Concurrent
 			// requests take turns (47 = this lock's key space).
 			if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(47, hashtext($1))`, provider); err != nil {
@@ -229,7 +228,7 @@ type cloudCounts struct {
 
 // jsonCaps fails a JSON stream as soon as one string runs over maxJSONString bytes or one value at depth base (an
 // element or member of the array or object open at that depth; base 0: each top-level value) over maxJSONValue, so
-// json.Decoder never buffers a hostile value whole (D47-04, D66-02). The error is an *overCap (in a scanner_failed
+// json.Decoder never buffers a hostile value whole. The error is an *overCap (in a scanner_failed
 // classErr: Prowler fails on it, SAST and govulncheck make it a gap).
 type jsonCaps struct {
 	r                      io.Reader
@@ -367,7 +366,7 @@ func parseProwler(r io.Reader, add func(cloudReport) error, seen func(check, reg
 			return n, err
 		}
 	}
-	// More() is false at "}" too, so "[}", "[…]]" and "[…]x" end here: only "]" then EOF is a whole report (QA-FZ-01).
+	// More() is false at "}" too, so "[}", "[…]]" and "[…]x" end here: only "]" then EOF is a whole report.
 	if t, err := dec.Token(); err != nil || t != json.Delim(']') {
 		return n, fmt.Errorf("prowler output: want the array's closing ] (%v)", err)
 	}
@@ -411,8 +410,8 @@ var (
 
 // cloudLog is what Prowler's ERROR log says went wrong: the coverage gaps (one per service and reason), and the
 // checks and services that errored (their open findings stay open where they reported nothing). dropped: checks with
-// a result Prowler dropped, so every open finding of theirs stays open, also where they ran (D47-11). blind != ""
-// (why): the log could not be read in full, so any check may have failed unseen: every open finding stays open (D47-01).
+// a result Prowler dropped, so every open finding of theirs stays open, also where they ran. blind != "" (why): the
+// log could not be read in full, so any check may have failed unseen: every open finding stays open.
 type cloudLog struct {
 	gaps                      []coverageGap
 	checks, services, dropped []string
@@ -424,12 +423,12 @@ type cloudLog struct {
 var logRecord = regexp.MustCompile(`^\{"timestamp": "[^"]*", "filename": "[^"]*", "level": "([A-Z]+)", "module": "([A-Za-z0-9_]*)", "message": "`)
 
 // parseProwlerLog reads Prowler's --log-file. That is a printf template, not JSON (prowler/lib/logger.py:20): a message
-// with `"` or a newline goes in raw (every GCP HttpError, Azure HttpResponseError, botocore ResponseParserError), so it
-// is read as records, not lines: a line starting `{"timestamp": "` opens one, its head gives level and module, the
-// message runs to the record's closing `"}`. Text outside a record, a head that doesn't parse, a record not closed, an
-// error without its check id, a line over maxProwlerLogLine, a log over maxProwlerLog or a read error make the log
-// blind. Only the error class, the API operation, its error code and the region make it into a gap: never the
-// free-text message, which can quote resource names and request details.
+// with `"` or a newline goes in raw (e.g. every GCP HttpError), so it is read as records, not lines: a line starting
+// `{"timestamp": "` opens one, its head gives level and module, the message runs to the record's closing `"}`. Text
+// outside a record, a head that doesn't parse, a record not closed, an error without its check id, a line over
+// maxProwlerLogLine, a log over maxProwlerLog or a read error make the log blind. Only the error class, the API
+// operation, its error code and the region make it into a gap: never the free-text message, which can quote
+// resource names and request details.
 func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 	eco := cloudEco[provider]
 	byKey := map[[2]string]*coverageGap{}
@@ -453,7 +452,7 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 			service, _, _ = strings.Cut(check, "_")
 			example = check
 		} else if module == "finding" {
-			// Prowler dropped a result it could not turn into a Finding (D47-11): that resource's open finding of the
+			// Prowler dropped a result it could not turn into a Finding: that resource's open finding of the
 			// check must stay open even where the check ran. The free text is not read further.
 			m := logDropped.FindStringSubmatch(msg)
 			if m == nil {
@@ -591,7 +590,7 @@ var cloudAuth = regexp.MustCompile(`InvalidClientTokenId|SignatureDoesNotMatch|E
 	`Failed to load service account credentials`)
 
 // cloudUnreach marks a Prowler run that could not reach the cloud API at all (endpoint down, cloud-proxy missing or
-// refusing, no DNS): a network problem, not bad credentials (BUG-D47-05).
+// refusing, no DNS): a network problem, not bad credentials.
 var cloudUnreach = regexp.MustCompile(`EndpointConnectionError|ProxyConnectionError|ConnectTimeoutError|Could not connect to the endpoint|` +
 	`Failed to resolve|Name or service not known|Temporary failure in name resolution|Tunnel connection failed|Unable to connect to proxy|TransportError`)
 
@@ -605,7 +604,7 @@ func secretsOut(msg string, c *CloudAccount) string {
 	return msg
 }
 
-// runCloud is the cloud scan of provider (D47): Prowler in a sandbox on BERITE_CLOUD_NETWORK (internal; the cloud API
+// runCloud is the cloud scan of provider: Prowler in a sandbox on BERITE_CLOUD_NETWORK (internal; the cloud API
 // is reached through BERITE_CLOUD_PROXY or an emulator on that network), its FAIL results upserted as cloud findings,
 // its errors as coverage gaps. A finding is fixed when its check ran in its region and no longer fails there; where a
 // check reported nothing and it or its service errored, its open findings stay open (never a silent pass).
@@ -656,7 +655,7 @@ func (s *Service) runCloud(ctx context.Context, scanID int64, provider string) e
 }
 
 // cloudFailed classes a failed Prowler run on its raw stderr tail: unreachable before auth, since a refused or
-// unresolvable login host is not bad keys (BUG-D47-05).
+// unresolvable login host is not bad keys.
 func cloudFailed(stderr string) string {
 	switch {
 	case cloudUnreach.MatchString(stderr):
@@ -718,7 +717,7 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 		seen = append(seen, k)
 	}
 	if lg.blind != "" {
-		// D47-01: an error may have gone unseen, so every service is a blind gap and no finding of this scan's
+		// An error may have gone unseen, so every service is a blind gap and no finding of this scan's
 		// accounts may turn fixed; the gaps name every service that reported or has open findings.
 		var svcs []string
 		if err := s.Pool.QueryRow(ctx, `SELECT array_agg(DISTINCT x ORDER BY x) FROM (SELECT split_part(unnest($1::text[]), '_', 1)
@@ -735,7 +734,7 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 		}
 		lg.checks, lg.services, seen = nil, nil, nil
 	}
-	// BUG-D47-01: only this scan's accounts; another account's findings are never "seen" here.
+	// Only this scan's accounts; another account's findings are never "seen" here.
 	if _, err := s.Pool.Exec(ctx, `UPDATE finding SET last_seen_scan_id = $1
 		WHERE asset = $2 AND kind = 'cloud' AND status = 'open' AND last_seen_scan_id <> $1 AND account = ANY($6)
 		AND ($7 OR rule_id = ANY($8) OR NOT (rule_id || ' ' || coalesce(region, '') = ANY($3)) AND (rule_id = ANY($4) OR service = ANY($5)))`,

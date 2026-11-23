@@ -20,8 +20,8 @@ async function doneScanId(page: Page, needSbom = true) {
   // a relative path = scanned under this server's root, so its SBOM is in this server's blob dir (test runs leave others)
   const scans = (await res.json()).scans;
   const scan = scans.find((s: { status: string; path: string | null; findings: number | null; type?: string }) =>
-    s.status === 'done' && s.findings && !!s.path && !s.path.startsWith('/') /* D38: a DAST scan has path null */
-    && s.type !== 'import' /* D41: an import has no SBOM */);
+    s.status === 'done' && s.findings && !!s.path && !s.path.startsWith('/') /* a DAST scan has path null */
+    && s.type !== 'import' /* an import has no SBOM */);
   // CI has no scanner images, only an imported SARIF: the scan detail view still renders without an SBOM
   const any = needSbom ? undefined : scans.find((s: { status: string; findings: number | null }) => s.status === 'done' && s.findings);
   return (scan ?? any)?.id as number | undefined;
@@ -103,7 +103,7 @@ test('APP-KBD keyboard only: sign in → Scans → a scan → Download SBOM → 
   await expect(page.locator('#detail-title')).toHaveText(title);
 });
 
-// D65 / WCAG 2.4.3: on a wide screen the detail comes after the whole table; picking a row moves focus into it.
+// WCAG 2.4.3: on a wide screen the detail comes after the whole table; picking a row moves focus into it.
 test('APP-KBD-DETAIL 1440px: a keyboard pick reaches "Ignore…" in 5 Tabs or fewer, Esc returns to the row', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, '#/findings');

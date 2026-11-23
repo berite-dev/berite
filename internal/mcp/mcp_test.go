@@ -98,12 +98,12 @@ func TestFixContextKinds(t *testing.T) {
 		"Set the bucket to private. (at arn:aws:s3:::b)": {"kind": "cloud", "resolution": "Set the bucket to private.", "resource": "arn:aws:s3:::b"},
 		"No fix hint is stored for B602: fix the code at a.py:3.": {
 			"kind": "sast", "rule_id": "B602", "file": "a.py", "line": json.Number("3")},
-		// QA-D70-03: gosec rows carry a CWE but no description or references
+		// gosec rows carry a CWE but no description or references
 		"No fix hint is stored for G204 (CWE-78): look up CWE-78, then fix the code at cmd/run.go:9.": {
 			"kind": "sast", "rule_id": "G204", "file": "cmd/run.go", "line": json.Number("9"), "cwe": []any{"CWE-78"}, "references": []any{}},
 		"No fix hint is stored for R1 (CWE-79): read description and references, then fix the code at x.js.": {
 			"kind": "sast", "rule_id": "R1", "file": "x.js", "cwe": []any{"CWE-79"}, "description": "XSS."},
-		// QA-D70-02: a distro package in an image: rebuild the image, never the copyright file
+		// a distro package in an image: rebuild the image, never the copyright file
 		"Rebuild nginx:1.25 on a base image with openssl 3.0.15-1 or later (or upgrade openssl with the distro's package manager in the Dockerfile), then rescan the image.": {
 			"kind": "dependency", "asset": "nginx:1.25", "purl": "pkg:deb/debian/openssl@3.0.11-1", "rule_id": "CVE-2", "fixed_in": []any{"3.0.15-1"},
 			"file": "usr/share/doc/openssl/copyright"},
@@ -311,8 +311,8 @@ func listTools(t *testing.T, s *Server) (out []toolDef) {
 var readTools = []string{"list_repos", "list_scans", "get_scan", "list_findings", "get_finding", "get_fix_context"}
 var actTools = []string{"start_scan", "set_finding_status", "cancel_scan"}
 
-// TestToolsList: read lists the read tools, on adds the act tools; schemas compile as JSON Schema 2020-12; annotations
-// per the card; descriptions warn that scanned text is untrusted.
+// TestToolsList: read lists the read tools, on adds the act tools; schemas compile as JSON Schema 2020-12; read tools
+// are read-only, only cancel_scan is destructive; descriptions warn that scanned text is untrusted.
 func TestToolsList(t *testing.T) {
 	names := func(ts []toolDef) (n []string) {
 		for _, x := range ts {
@@ -411,10 +411,10 @@ func TestToolCallErrors(t *testing.T) {
 		"id too big":        {"get_fix_context", `{"id":9007199254740993}`, "id must be"},
 		"ignore no note":    {"set_finding_status", `{"id":1,"status":"ignored","reason":"false_positive"}`, "note is required"},
 		"ignore blank note": {"set_finding_status", `{"id":1,"status":"ignored","reason":"accepted_risk","note":"  "}`, "note is required"},
-		// D70-04: only invisible characters (ZWSP, WJ, soft hyphen, BOM, a tag char, U+2028, controls) are no note
+		// only invisible characters (ZWSP, WJ, soft hyphen, BOM, a tag char, U+2028, controls) are no note
 		"ignore invisible note": {"set_finding_status", `{"id":1,"status":"ignored","reason":"accepted_risk","note":"\u200b\u2060\u00ad\ufeff\udb40\udc41\u2028\r\b\u0301"}`, "note is required"},
 		"scan outside root":     {"start_scan", `{"path":"../etc"}`, "BERITE_SCAN_ROOT"}, // REST's own message (root unset here)
-		// QA-D70-01: an unknown key (a typo) is refused, as additionalProperties:false says; known keys reach REST
+		// an unknown key (a typo) is refused, as additionalProperties:false says; known keys reach REST
 		"scan unknown key": {"start_scan", `{"path":"app","include_untraked":true}`, "invalid arguments: unknown field"},
 		"scan known keys":  {"start_scan", `{"path":"app","include_untracked":true}`, "BERITE_SCAN_ROOT"},
 	} {
@@ -497,7 +497,7 @@ func TestBounded(t *testing.T) {
 		t.Errorf("peak concurrent tool calls %d, want %d", peak, maxCalls)
 	}
 
-	// D70-01: at most maxWait calls wait; the next one is told busy at once, and a waiter is told busy after busyWait
+	// at most maxWait calls wait; the next one is told busy at once, and a waiter is told busy after busyWait
 	defer func(d time.Duration) { busyWait = d }(busyWait)
 	busyWait = 300 * time.Millisecond
 	block = make(chan struct{})
@@ -568,8 +568,8 @@ func rowsHandler(n int, row func(i int) map[string]any, failed *int) http.Handle
 	}
 }
 
-// TestListPage: D70-03, at every size around the 256 KB edge a page is fewer rows plus next_cursor, never "over
-// 256 KB"; D70-01, a list body past maxREST keeps the rows that fit (with a cursor) and reads no further.
+// TestListPage: at every size around the 256 KB edge a page is fewer rows plus next_cursor, never "over
+// 256 KB"; a list body past maxREST keeps the rows that fit (with a cursor) and reads no further.
 func TestListPage(t *testing.T) {
 	s, ctx := newServer("on"), context.Background()
 	list := func(h http.HandlerFunc, limit int) (rows []any, cursor any, js []byte, err error) {

@@ -22,7 +22,7 @@ import (
 	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
-// Trivy v0.76.2 (Apache-2.0), config (misconfiguration) scanner only, D35. Offline: the checks bundle comes from
+// Trivy v0.76.2 (Apache-2.0), config (misconfiguration) scanner only. Offline: the checks bundle comes from
 // `berite dbupdate` (BERITE_VULNDB_DIR/trivy, mounted read-only as Trivy's cache dir) and --skip-check-update keeps
 // Trivy from fetching it. Pinned by digest (the 2026 trivy release-tag incident is why a tag alone is not enough).
 var trivy = scanner{
@@ -44,7 +44,7 @@ type iacReport struct {
 }
 
 // parseTrivy streams Trivy's JSON report (`config --format json`): one report per failed check, per file.
-// checks is how many check evaluations (passed + failed) Trivy ran; 0 on a broken bundle (BUG-21).
+// checks is how many check evaluations (passed + failed) Trivy ran; 0 on a broken bundle.
 func parseTrivy(r io.Reader, add func(iacReport)) (checks int, err error) {
 	err = jsonstream.Each(r, func(dec *json.Decoder) error {
 		var res struct {
@@ -76,9 +76,9 @@ func parseTrivy(r io.Reader, add func(iacReport)) (checks int, err error) {
 	return checks, err
 }
 
-// mergeIaC folds Trivy's reports into one per fingerprint (check + file + resource, scanning.md §5). Every distinct
-// message is kept, sorted and one per line, so the description is complete and stable across rescans (BUG-22,
-// e.g. AWS-0038's 5 log types); line is the lowest one reported. The title is cut to maxTitle (BUG-23).
+// mergeIaC folds Trivy's reports into one per fingerprint (check + file + resource). Every distinct message is kept,
+// sorted and one per line, so the description is complete and stable across rescans (e.g. AWS-0038's 5 log types);
+// line is the lowest one reported. The title is cut to maxTitle.
 func mergeIaC(reps []iacReport) []iacReport {
 	at := map[[3]string]int{}
 	var out []iacReport
@@ -108,7 +108,7 @@ func mergeIaC(reps []iacReport) []iacReport {
 	return out
 }
 
-const maxTitle = 120 // characters (BUG-23)
+const maxTitle = 120 // characters
 
 // iacTitle returns a title of at most maxTitle characters. Trivy's Title is short for nearly every check; a few carry
 // a paragraph (AWS-0178, the CIS ones): then the finding's only message (what is wrong here), else the Title's first
@@ -199,7 +199,7 @@ func updateChecks(ctx context.Context, hc *http.Client, dir string) error {
 	if err != nil {
 		return fmt.Errorf("trivy checks: %w", err)
 	}
-	// RegoFiles is Berite's: CheckVulnDB refuses a bundle with fewer files than this (BUG-21). Trivy ignores it.
+	// RegoFiles is Berite's: CheckVulnDB refuses a bundle with fewer files than this. Trivy ignores it.
 	meta, _ := json.Marshal(map[string]any{"Digest": digest, "DownloadedAt": time.Now().UTC(), "RegoFiles": n})
 	if err := os.WriteFile(filepath.Join(next, "policy", "metadata.json"), meta, 0o644); err != nil {
 		return err

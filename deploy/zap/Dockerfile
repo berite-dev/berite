@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
-# Berite's ZAP image (D38): upstream zaproxy:2.17.0 is Debian 12 + Firefox, Xvfb, webswing, awscli and two copies of
+# Berite's ZAP image: upstream zaproxy:2.17.0 is Debian 12 + Firefox, Xvfb, webswing, awscli and two copies of
 # most add-ons (3.75 GB; grype: 45 critical + 383 high, 372 of them Debian packages). Berite only runs
 # zap-baseline.py (spider + passive rules, no browser), so this keeps upstream's /zap (same Apache-2.0 release and
-# add-on set the backend tested) minus webswing, superseded add-on copies and OAST, plus its Python API client, on Alpine
+# add-on set) minus webswing, superseded add-on copies and OAST, plus its Python API client, on Alpine
 # with a headless JRE 17 and Python. Run time: as upstream (`sh -c '<wrapper in dast.go>'`), Java heap capped by the
 # wrapper's -Xmx640m inside the sandbox's 1 GiB.
 # Build: docker compose build zap (or: docker build -t berite-zap:2.17.0 deploy/zap)

@@ -1,4 +1,4 @@
--- SEC-06: no app process logs in as the bootstrap superuser `berite`.
+-- No app process logs in as the bootstrap superuser `berite`.
 --   berite_app     owns the tables; used only by the one-shot `berite migrate` (the only path that runs DDL)
 --   berite_api     api, DML only
 --   berite_worker  worker, DML only
@@ -12,6 +12,6 @@ ALTER ROLE berite_api WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATI
 ALTER ROLE berite_worker WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'worker_password';
 -- Only the owner creates objects; the runtime roles keep PG16's default (USAGE on public via PUBLIC, no CREATE).
 GRANT USAGE, CREATE ON SCHEMA public TO berite_app;
--- Tables created by the superuser before SEC-06: hand them over (owned sequences and indexes move with them).
+-- Tables an older install created as the superuser: hand them over (owned sequences and indexes move with them).
 SELECT format('ALTER TABLE public.%I OWNER TO berite_app', tablename)
   FROM pg_tables WHERE schemaname = 'public' AND tableowner <> 'berite_app' \gexec

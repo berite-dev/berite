@@ -1,9 +1,8 @@
 # syntax=docker/dockerfile:1
-# Berite's Grype image (D23): upstream anchore/grype:v0.121.0 was built with Go 1.26.8 (grype: 2 critical + 9 high,
+# Berite's Grype image: upstream anchore/grype:v0.121.0 was built with Go 1.26.8 (grype: 2 critical + 9 high,
 # stdlib + docker/docker). This is the same Apache-2.0 release built with our Go toolchain into distroless static.
 # Build: docker compose build grype (or: docker build -t berite-grype:0.122.0 deploy/grype)
-# Gate:  grype docker:berite-grype:0.122.0 --fail-on high (0.122.0 dropped docker/docker for moby/moby/client, so the
-#        GO-2026-4887 ignore file deploy/grype/grype.yaml is gone with it; D68)
+# Gate:  grype docker:berite-grype:0.122.0 --fail-on high
 # Pins: base images by digest; Grype + its deps by version, verified by `go get` against go.sum / sum.golang.org.
 
 FROM golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d AS build

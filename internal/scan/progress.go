@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Progress is a scan's progress (D71): of total checks planned for the attempt, done have ended (or turned out not
+// Progress is a scan's progress: of total checks planned for the attempt, done have ended (or turned out not
 // to apply); running are the ones in progress, by label (scanner.title). Stored in scan.progress.
 type Progress struct {
 	Total     int       `json:"total"`
@@ -19,14 +19,14 @@ type Progress struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// heartbeat is how often a running attempt rewrites its progress even when nothing changed (Contract: ≤ 30 s). Each
-// write also reads the cancel flag (D73: stopped within 15 s).
+// heartbeat is how often a running attempt rewrites its progress even when nothing changed (at most 30 s). Each
+// write also reads the cancel flag (a cancel stops the scan within 15 s).
 const heartbeat = 5 * time.Second
 
-// errCanceled is the cause of an attempt's context once its scan is canceled (D73).
+// errCanceled is the cause of an attempt's context once its scan is canceled.
 var errCanceled = errors.New("scan canceled")
 
-// saving marks the point where a scan has all its results and starts writing them (D73): a cancel up to here ends the
+// saving marks the point where a scan has all its results and starts writing them: a cancel up to here ends the
 // scan with nothing written; from here the api refuses a cancel (409), so a scan is never half saved.
 func (s *Service) saving(ctx context.Context, scanID int64) error {
 	if context.Cause(ctx) == errCanceled {
@@ -39,14 +39,14 @@ func (s *Service) saving(ctx context.Context, scanID int64) error {
 	return err
 }
 
-// Progress labels of the steps that are no scanner but take real time (D71).
+// Progress labels of the steps that are no scanner but take real time.
 const (
 	cloneStep   = "Clone"
 	imageExport = "Image export"
 	importStep  = "SARIF import"
 )
 
-// planned is the number of checks an attempt of each scan type runs (decisions.md "D71 progress"): repo/PR = Clone +
+// planned is the number of checks an attempt of each scan type runs: repo/PR = Clone +
 // the path scan's 10 (Gitleaks, Syft, govulncheck, Grype, OSV-Scanner, Trivy, Grant, Bandit, gosec, Opengrep).
 func planned(typ string, cloud, image, target, ref *string) int {
 	switch {

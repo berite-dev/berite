@@ -143,7 +143,7 @@ func TestCreate(t *testing.T) {
 		{name: "static scanner", code: 200,
 			fwd: `{"Type":"bind","Source":"` + realRoot + `/repo","Target":"/src","ReadOnly":true}`},
 		{name: "dast on an internal Berite network", mod: dast, code: 200},
-		// DG-01: anything a client can write goes as a volume subpath, never a bind
+		// anything a client can write goes as a volume subpath, never a bind
 		{name: "rw clone dir under blobs", mod: mount(blob+"/clones/1", false), code: 200, fwd: vol("p_blobs", "clones/1", false)},
 		{name: "ro file under blobs", mod: mount(blob+"/clones/1.token", true), code: 200, fwd: vol("p_blobs", "clones/1.token", true)},
 		{name: "ro vuln DB subdir", mod: mount(vdb+"/grype", true), code: 200, fwd: vol("p_vulndb", "grype", true)},
@@ -155,7 +155,6 @@ func TestCreate(t *testing.T) {
 		{name: "ro symlink staying inside the scan root", mod: mount(root+"/inlink", true), code: 200},
 		{name: "rw into the vuln DB", mod: mount(vdb+"/grype", false), code: 403},
 		{name: "rw exact path that is a symlink out", mod: mount(vdb+"/evil.new", false), code: 403},
-		// DG-02
 		{name: "gid of the guard's docker group", mod: top("User", "1000:975"), code: 403},
 		{name: "uid 2^32", mod: top("User", "4294967296:1"), code: 403},
 		{name: "uid 2^31", mod: top("User", "2147483648:1"), code: 403},
@@ -245,7 +244,7 @@ func TestCreate(t *testing.T) {
 	}
 }
 
-// TestBusy (DG-03): with maxCreates bodies in flight, another create is refused before its body is read.
+// TestBusy: with maxCreates bodies in flight, another create is refused before its body is read.
 func TestBusy(t *testing.T) {
 	g, f, root, _, _ := setup(t)
 	for range maxCreates {
@@ -265,7 +264,7 @@ func TestBusy(t *testing.T) {
 	}
 }
 
-// TestDeny (DG-02): the guard's supplementary groups, not its primary gid, are refused as a sandbox gid.
+// TestDeny: the guard's supplementary groups, not its primary gid, are refused as a sandbox gid.
 func TestDeny(t *testing.T) {
 	g := New(nil, nil, nil, nil, Vol{}, Vol{}, nil)
 	groups, _ := os.Getgroups()
@@ -293,7 +292,7 @@ func TestEndpoints(t *testing.T) {
 		{method: "GET", target: "/v1.45/images/sha256:" + sha + "/get", code: 200},
 		{method: "POST", target: "/v1.45/containers/own/start", code: 200, fwd: "/v1.45/containers/" + ownID + "/start"},
 		{method: "POST", target: "/v1.45/containers/own/wait", code: 200, fwd: "/v1.45/containers/" + ownID + "/wait"},
-		// DG-04: an id that is a prefix of "containers" still rewrites only the id segment
+		// an id that is a prefix of "containers" still rewrites only the id segment
 		{method: "POST", target: "/v1.45/containers/con/start", code: 200, fwd: "/v1.45/containers/" + ownID + "/start"},
 		{method: "GET", target: "/v1.44/containers/own/json", code: 403},
 		{method: "GET", target: "/v1.45/containers/own/logs?follow=1&stdout=1&stderr=1", code: 200,
@@ -371,7 +370,7 @@ func TestInspectOther(t *testing.T) {
 	}
 }
 
-// TestList (D66-02): the worker's leftover sweep may list sandboxes by its own worker label only; Docker gets that
+// TestList: the worker's leftover sweep may list sandboxes by its own worker label only; Docker gets that
 // filter plus the guard's label, and the reply carries only well-formed IDs, nothing else of any container.
 func TestList(t *testing.T) {
 	g, f, _, _, _ := setup(t)

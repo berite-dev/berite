@@ -25,9 +25,9 @@ import (
 
 const (
 	maxField = 2000      // runes per string in a result (titles, file names, descriptions from scanned content)
-	maxREST  = 512 << 10 // a REST body read in-process: 2× maxResult, as a result also carries its text copy (D70-01)
+	maxREST  = 512 << 10 // a REST body read in-process: 2× maxResult, as a result also carries its text copy
 	maxCalls = 4         // tool calls running at once in the api process (mem_limit 64m)
-	maxWait  = 16        // tool calls waiting for a slot; past it, or after busyWait, "server busy" (D70-01)
+	maxWait  = 16        // tool calls waiting for a slot; past it, or after busyWait, "server busy"
 	maxID    = 1<<53 - 1
 	viaMCP   = "[via MCP] " // ignored_note prefix: the app shows the note, so people see an agent made the change
 )
@@ -108,8 +108,8 @@ var tools = []*tool{
 }
 
 // acquire takes one of maxCalls slots (bounded memory: each call holds a REST body ≤ maxREST and its result). At most
-// maxWait calls wait, each at most busyWait, so a burst is answered "busy" at once instead of parking connections
-// (D70-01), and no call starts after its client gave up at the 30 s WriteTimeout (I-3).
+// maxWait calls wait, each at most busyWait, so a burst is answered "busy" at once instead of parking connections,
+// and no call starts after its client gave up at the 30 s WriteTimeout.
 func (s *Server) acquire(ctx context.Context) bool {
 	defer s.waiting.Add(-1)
 	if s.waiting.Add(1) > maxWait {
@@ -227,7 +227,7 @@ func limitArg(v *int, def, max int) (int, error) {
 
 var errTooLarge = toolError("the page is too large to return: ask again with a smaller limit")
 
-// rest runs a REST handler in-process, as the mux does once the Host and token checks pass (D70: the same code, so the
+// rest runs a REST handler in-process, as the mux does once the Host and token checks pass (the same code, so the
 // same validation, limits and redaction). A 2xx gives its JSON body, made inert (clean); a 4xx a toolError with the
 // handler's own message; anything else an error.
 func rest(ctx context.Context, h http.HandlerFunc, method, target string, body []byte, pv ...string) (map[string]any, error) {
@@ -239,7 +239,7 @@ func rest(ctx context.Context, h http.HandlerFunc, method, target string, body [
 }
 
 // restPage is rest for a streamed list ({"<key>":[rows]}): past maxREST it stops reading and keeps the rows that fit
-// (cut), so no call buffers more than it could return (D70-01).
+// (cut), so no call buffers more than it could return.
 func restPage(ctx context.Context, h http.HandlerFunc, method, target string, body []byte, pv ...string) (_ map[string]any, cut bool, _ error) {
 	r, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
@@ -319,7 +319,7 @@ func (w *recorder) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// clean makes every string of a REST body inert data (D70): bidi and control characters other than newline and tab
+// clean makes every string of a REST body inert data: bidi and control characters other than newline and tab
 // become spaces (the PR-comment helper, scan.Inert), and each is cut to maxField runes. Keys too, though ours are fixed.
 func clean(v any) any {
 	switch x := v.(type) {
@@ -400,7 +400,7 @@ func (s *Server) list(ctx context.Context, tool, key string, h http.HandlerFunc,
 		}
 		return res
 	}
-	for n := len(rows); ; { // fewer rows when the result, next_cursor included, would pass maxResult (D70-03)
+	for n := len(rows); ; { // fewer rows when the result, next_cursor included, would pass maxResult
 		res := page(n)
 		js, _ := json.Marshal(res)
 		sz := size(js)
@@ -505,7 +505,7 @@ func getFinding(s *Server, ctx context.Context, args json.RawMessage) (any, erro
 }
 
 func startScan(s *Server, ctx context.Context, args json.RawMessage) (any, error) {
-	var keys struct { // QA-D70-01: unknown keys refused like the other tools; values stay REST's to check
+	var keys struct { // unknown keys refused like the other tools; values stay REST's to check
 		Path, Ref, Image, Target, Cloud json.RawMessage
 		IncludeUntracked                json.RawMessage `json:"include_untracked"`
 		RepoID                          json.RawMessage `json:"repo_id"`
@@ -538,7 +538,7 @@ func setStatus(s *Server, ctx context.Context, args json.RawMessage) (any, error
 		return nil, toolError("id must be an integer from 1 to 9007199254740991")
 	}
 	if in.Status == "ignored" {
-		in.Note = scan.Inert(in.Note, len(in.Note)) // D70-04: stored as the inert data it is shown as; REST checks the length
+		in.Note = scan.Inert(in.Note, len(in.Note)) // stored as the inert data it is shown as; REST checks the length
 		if !strings.ContainsFunc(in.Note, func(r rune) bool { return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S) }) {
 			return nil, toolError("note is required when ignoring over MCP: say in a sentence why") // MCP's own rule
 		}
@@ -557,7 +557,7 @@ func setStatus(s *Server, ctx context.Context, args json.RawMessage) (any, error
 	if err != nil || before == nil {
 		return out, err
 	}
-	// D70-04: a restore over MCP leaves a trace of the decision it undid where the ignore note was shown (migration
+	// a restore over MCP leaves a trace of the decision it undid where the ignore note was shown (migration
 	// 0021), and a second restore keeps it
 	mark, _ := before["ignored_note"].(string)
 	if before["status"] == "ignored" {
@@ -584,12 +584,12 @@ func getFixContext(s *Server, ctx context.Context, args json.RawMessage) (any, e
 	return fixContext(f), nil
 }
 
-// fixContext is get_fix_context's answer, built from the stored finding row f only (D70: no file is read).
+// fixContext is get_fix_context's answer, built from the stored finding row f only (no file is read).
 func fixContext(f map[string]any) map[string]any {
 	str := func(k string) string { v, _ := f[k].(string); return v }
 	hint := str("resolution") // iac, dast, cloud: the check's remediation
 	if _, h, ok := strings.Cut(str("description"), "\n\nFix: "); hint == "" && ok {
-		hint = h // Opengrep rules (D46): message + "Fix: " + the rule's fix hint
+		hint = h // Opengrep rules: message + "Fix: " + the rule's fix hint
 	}
 	where := str("file")
 	if l, ok := f["line"].(json.Number); ok && where != "" {
@@ -628,7 +628,7 @@ func fixContext(f map[string]any) map[string]any {
 		out["dependency"] = map[string]any{"package": pkg, "installed": ver, "purl": f["purl"], "fixed_in": f["fixed_in"],
 			"manifest": str("file"), "advisories": adv}
 		switch {
-		case osPkg: // QA-D70-02: its file is the package's copyright file inside the image, nothing an agent can edit
+		case osPkg: // its file is the package's copyright file inside the image, nothing an agent can edit
 			out["dependency"].(map[string]any)["manifest"] = nil
 			pkg = pkg[strings.LastIndex(pkg, "/")+1:] // debian/openssl → openssl: the namespace is the distro
 			if len(fixed) > 0 {
@@ -653,7 +653,7 @@ func fixContext(f map[string]any) map[string]any {
 	case hint != "":
 		how = hint + " (at " + where + ")"
 	default:
-		// QA-D70-03: point only at what the row has (gosec: a CWE, no description or references)
+		// point only at what the row has (gosec: a CWE, no description or references)
 		id, look := str("rule_id"), "read description and references, then fix"
 		cwes, _ := f["cwe"].([]any)
 		refs, _ := f["references"].([]any)

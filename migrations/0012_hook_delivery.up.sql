@@ -1,4 +1,4 @@
--- D44, D39-02 residual: webhook deliveries already answered, so a captured delivery replayed after its scan finished
+-- Webhook deliveries already answered, so a captured delivery replayed after its scan finished
 -- does not queue another scan. Keyed by the provider's delivery id (X-GitHub-Delivery, X-Gitlab-Event-UUID) and by the
 -- body's SHA-256: the headers are not signed, the GitHub body is. Rows older than 30 days are deleted by the api.
 CREATE TABLE hook_delivery (

@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-// TestCloneNoMaintenance (BUG-60-04): `git fetch` starts a detached `git maintenance run --auto` that writes into .git
+// TestCloneNoMaintenance: `git fetch` starts a detached `git maintenance run --auto` that writes into .git
 // while the clone script's `rm -rf .git` walks it; with cloneConfig it starts none. Host git, a file:// remote.
 func TestCloneNoMaintenance(t *testing.T) {
 	gitBin, err := exec.LookPath("git")
@@ -66,9 +66,9 @@ func gitService(t *testing.T) *Service {
 }
 
 // TestCloneScript runs cloneScript itself with host git and sh on a file:// remote (/out and /tmp moved into the test
-// dir). D60-10: a tag "main" on release's commit stands in neither for the scanned ref "main" nor for the target
-// branch main. D60-12: each branch section lists that branch's regular files (no symlink, no node_modules, quoted
-// names decoded), not the head's. D60-09: the target's and the default branch's sections, in that order.
+// dir). A tag "main" on release's commit stands in neither for the scanned ref "main" nor for the target
+// branch main. Each branch section lists that branch's regular files (no symlink, no node_modules, quoted
+// names decoded), not the head's. The target's and the default branch's sections, in that order.
 func TestCloneScript(t *testing.T) {
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
@@ -184,7 +184,7 @@ func TestParseRepoURL(t *testing.T) {
 		{"https://github.com/o/r x", "", ""},                    // space
 		{"https://github.com\\@evil.example/o/r", "", ""},       // backslash
 		{"https://gitlab.example:8443/g/-/tree/main", "", ""},   // GitLab UI path
-		{"https://gitlab.example:8443/api/v4/projects", "", ""}, // GitLab reserved route (D39-11)
+		{"https://gitlab.example:8443/api/v4/projects", "", ""}, // GitLab reserved route
 		{"https://gitlab.example:8443/Users/x", "", ""},         // also in another case
 		{"https://gitlab.example/g/p", "", ""},                  // GitLab host without its port
 		{"", "", ""},
@@ -231,7 +231,7 @@ func TestMDText(t *testing.T) {
 	if got := mdText("", 3); got != "" {
 		t.Errorf("empty: %q", got)
 	}
-	// D70: the same cleaning for JSON data (MCP), minus the Markdown escapes: newlines and tabs stay.
+	// The same cleaning for JSON data (MCP), minus the Markdown escapes: newlines and tabs stay.
 	got = Inert("a\u202eb\u0085c\r\n\td\x00e\u2066`|\x7f", 200)
 	if want := "a b c \n\td e `| "; got != want {
 		t.Errorf("Inert = %q, want %q", got, want)
@@ -239,7 +239,7 @@ func TestMDText(t *testing.T) {
 	if got := Inert("abcdef", 3); got != "abc…" {
 		t.Errorf("Inert cap: %q", got)
 	}
-	// D70-02: invisible format characters (tag chars spelling "hi", ZWSP/ZWNJ/ZWJ, WJ, BOM, soft hyphen, MVS, LS, PS)
+	// Invisible format characters (tag chars spelling "hi", ZWSP/ZWNJ/ZWJ, WJ, BOM, soft hyphen, MVS, LS, PS)
 	got = Inert("a\U000E0068\U000E0069b\u200b\u200c\u200d\u2060\ufeff\u00ad\u180e\u2028\u2029c é", 200)
 	if want := "a  b         c é"; got != want {
 		t.Errorf("Inert Cf = %q, want %q", got, want)

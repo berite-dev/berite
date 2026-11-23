@@ -23,10 +23,10 @@ import (
 	"github.com/berite-dev/berite/internal/sarif"
 )
 
-// TestDependencyScanE2E runs the real round-1 pipeline (Gitleaks, Syft → Grype + OSV-Scanner, dedupe, SBOM and
+// TestDependencyScanE2E runs the real dependency pipeline (Gitleaks, Syft → Grype + OSV-Scanner, dedupe, SBOM and
 // SARIF export) on a fixture whose lockfile pins lodash 4.17.15, written at test time.
-// Needs DATABASE_URL (throwaway DB, docs/backend/run.md), BERITE_VULNDB_DIR filled by `berite dbupdate`, the
-// Docker socket and the scanner images (the upstream digests `docker pull`ed by hand, D47-12; berite-gitleaks built locally).
+// Needs DATABASE_URL (throwaway DB), BERITE_VULNDB_DIR filled by `berite dbupdate`, the Docker socket and the
+// scanner images (the upstream digests `docker pull`ed by hand; berite-gitleaks built locally).
 func TestDependencyScanE2E(t *testing.T) {
 	root := t.TempDir()
 	s, ctx := e2eService(t, root)
@@ -36,8 +36,8 @@ func TestDependencyScanE2E(t *testing.T) {
 	os.WriteFile(filepath.Join(repo, "package-lock.json"), []byte(`{"name":"fx","version":"1.0.0","lockfileVersion":3,"requires":true,
 		"packages":{"":{"name":"fx","version":"1.0.0","license":"MIT","dependencies":{"lodash":"4.17.15"}},
 		"node_modules/lodash":{"version":"4.17.15","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz"}}}`), 0o600)
-	// D33/D34 coverage: an unpinned requirement, a pin Syft leaves out (BUG-17) and an editable VCS install (BUG-18)
-	// are gaps; a plain pin (in the SBOM), "-e ." and a comment are not. None of them has a known vuln.
+	// Coverage: an unpinned requirement, a pin Syft leaves out and an editable VCS install are gaps; a plain pin
+	// (in the SBOM), "-e ." and a comment are not. None of them has a known vuln.
 	os.WriteFile(filepath.Join(repo, "requirements.txt"), []byte("# tools\nrequests>=2.31\nsix==1.17.0\nDjango==4.2.7,!=4.2.6\n"+
 		"-e .\n-e git+https://example.org/z.git#egg=z\n"), 0o600)
 	scanOnce := func() scanRow { return runScan(t, ctx, s, repo, false) }
@@ -51,7 +51,7 @@ func TestDependencyScanE2E(t *testing.T) {
 	if sc.Unchecked == nil || *sc.Unchecked != 3 || len(gaps) != 2 || gaps[0].File != "requirements.txt" || gaps[0].Check != "vulnerabilities" || gaps[0].Ecosystem != "PyPI" ||
 		gaps[0].Count != 3 || !slices.Equal(gaps[0].Examples, []string{"requests", "Django", "git+https://example.org/z.git#egg=z"}) ||
 		gaps[0].Reason != uncheckedReason+"; 1 of them are URL, path or -e installs, which have no version to pin" || gaps[0].Fix != "pin" ||
-		// requirements.txt carries no license data (D36): six, the one package in the SBOM, is a licenses gap
+		// requirements.txt carries no license data: six, the one package in the SBOM, is a licenses gap
 		gaps[1].File != "requirements.txt" || gaps[1].Check != "licenses" || gaps[1].Count != 1 || !slices.Equal(gaps[1].Examples, []string{"six"}) {
 		t.Errorf("coverage: unchecked %v, gaps %s, want requests, Django, the git URL in requirements.txt", sc.Unchecked, sc.CoverageGaps)
 	}
@@ -108,11 +108,11 @@ func TestDependencyScanE2E(t *testing.T) {
 	if bom.BOMFormat != "CycloneDX" || bom.SpecVersion[:2] != "1." || minor < 5 || len(bom.Components) == 0 {
 		t.Errorf("sbom: %s %s, %d components", bom.BOMFormat, bom.SpecVersion, len(bom.Components))
 	}
-	if bom.Metadata.Component.Name != "app" { // the asset dir, not the /src mount (BUG-10)
+	if bom.Metadata.Component.Name != "app" { // the asset dir, not the /src mount
 		t.Errorf("sbom root component %q, want app", bom.Metadata.Component.Name)
 	}
 
-	// SARIF: one result per deduped finding (D32), with no fingerprint repeated.
+	// SARIF: one result per deduped finding, with no fingerprint repeated.
 	w = call(t, s.SARIF, "/v1/scans/"+id+"/sarif", "id", id)
 	fps := map[string]int{}
 	if !bytes.Contains(w.Body.Bytes(), []byte(`"fixed_in":["4.17.`)) {
@@ -134,7 +134,7 @@ func TestDependencyScanE2E(t *testing.T) {
 	}
 
 	// The dependency goes away: the next full scan marks every lodash finding fixed, and lodash's license finding (its
-	// lock entry has no license while the lock carries license data: "unknown", D36). six is only a licenses gap.
+	// lock entry has no license while the lock carries license data: "unknown"). six is only a licenses gap.
 	os.Remove(filepath.Join(repo, "package-lock.json"))
 	os.Remove(filepath.Join(repo, "package.json"))
 	sc2 := scanOnce()
@@ -194,7 +194,7 @@ func e2eService(t *testing.T, root string) (*Service, context.Context) {
 	fp := make([]byte, 32)
 	rand.Read(fp)
 	maxAge := 48 * time.Hour
-	if v, err := time.ParseDuration(os.Getenv("BERITE_VULNDB_MAX_AGE")); err == nil { // an older DB (BUG-D59-01)
+	if v, err := time.ParseDuration(os.Getenv("BERITE_VULNDB_MAX_AGE")); err == nil { // an older DB
 		maxAge = v
 	}
 	return &Service{Pool: pool, Root: root, BlobDir: t.TempDir(), Docker: docker.New("/var/run/docker.sock"), FPKey: fp,
@@ -324,7 +324,7 @@ func TestStdlibScanE2E(t *testing.T) {
 	}
 }
 
-// TestEmptyGrypeDB (BUG-08): Grype on an empty DB dir exits 1 with no output. The scan error is the exit code
+// TestEmptyGrypeDB: Grype on an empty DB dir exits 1 with no output. The scan error is the exit code
 // (scanner_failed), not the EOF the empty output gives the parser. Needs Docker and BERITE_VULNDB_DIR (opt-in), no DB.
 func TestEmptyGrypeDB(t *testing.T) {
 	if os.Getenv("BERITE_VULNDB_DIR") == "" {
@@ -344,7 +344,7 @@ func TestEmptyGrypeDB(t *testing.T) {
 	}
 }
 
-// TestOldGrypeDB (BUG-D59-01): Grype's own build-age check (120h default) must not fail a match on a DB that
+// TestOldGrypeDB: Grype's own build-age check (120h default) must not fail a match on a DB that
 // BERITE_VULNDB_MAX_AGE still accepts. A 1s max allowed age makes any real DB "too old" without aging one.
 // Needs Docker and BERITE_VULNDB_DIR filled by `berite dbupdate`, no DB.
 func TestOldGrypeDB(t *testing.T) {

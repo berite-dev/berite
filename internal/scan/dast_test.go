@@ -16,7 +16,7 @@ import (
 	"unicode/utf8"
 )
 
-// The allow-list (D38): only an exact scheme+host+port match after normalising passes; every spelling trick that
+// The allow-list: only an exact scheme+host+port match after normalising passes; every spelling trick that
 // could name another host, or the same host in a way the list does not, is refused.
 func TestCheckTarget(t *testing.T) {
 	allowed, err := ParseTargets(" http://Juice-Shop:3000 , https://app.example.test., http://172.31.250.1:18099,http://[::1]:8080,https://xn--bcher-kva.example")
@@ -94,7 +94,7 @@ func TestCheckTarget(t *testing.T) {
 }
 
 // Parsers on recorded output: ZAP 2.17.0 baseline and Nuclei v3.11.1 (templates v10.5.1) against a Python
-// http.server fixture without security headers (docs/backend/decisions.md D38).
+// http.server fixture without security headers.
 func TestParseDAST(t *testing.T) {
 	zapReps := parseFile(t, "testdata/zap-baseline.json", parseZAP)
 	nucReps := parseFile(t, "testdata/nuclei.jsonl", parseNuclei)
@@ -182,7 +182,7 @@ func TestMergeDAST(t *testing.T) {
 		csp.sources[0].id != "10038-1" || csp.sources[1].id != "http-missing-security-headers:content-security-policy" || !slices.IsSorted(csp.refs) {
 		t.Errorf("csp: %+v", csp)
 	}
-	// ZAP alerts are one finding per site and parameter (BUG-28: its 5 example pages rotate between runs).
+	// ZAP alerts are one finding per site and parameter (its 5 example pages rotate between runs).
 	var leak []string
 	for _, f := range got {
 		if f.class == "zap:10036-2" {
@@ -250,7 +250,7 @@ func TestRedact(t *testing.T) {
 	}
 }
 
-// The DAST guard (D37 manifest approach): stamp age, then dast/metadata.json naming this build's release, at least as
+// The DAST guard: stamp age, then dast/metadata.json naming this build's release, at least as
 // many templates as dbupdate counted and the add-on with its pinned sha256. Missing/empty/partial/stale all fail.
 func TestCheckDAST(t *testing.T) {
 	dir := t.TempDir()
@@ -340,7 +340,7 @@ func fakeDAST(t *testing.T, dir string, n, count int, release string, addon bool
 	}
 }
 
-// Detection-only pruning (D38-01, BUG-29): what dbupdate deletes, and that text in info, matchers and extractors
+// Detection-only pruning: what dbupdate deletes, and that text in info, matchers and extractors
 // (what to look for, never sent) keeps a template.
 func TestAttacks(t *testing.T) {
 	head := "id: x\ninfo:\n  name: X\n  description: finds /etc/passwd, password= and https://oast.me\n  tags: tech,exposure\n"
@@ -383,7 +383,7 @@ func TestAttacks(t *testing.T) {
 	}
 }
 
-// BUG-27: a Nuclei run counts only with a final stats line at 100 %.
+// A Nuclei run counts only with a final stats line at 100 %.
 func TestNucleiDone(t *testing.T) {
 	stats := func(p string) string {
 		return `{"duration":"0:04:21","errors":"3","hosts":"1","matched":"19","percent":"` + p + `","requests":"8718","templates":"4560","total":"15522"}`
@@ -409,7 +409,7 @@ func TestZapHost(t *testing.T) {
 	}
 }
 
-// D38-04: more than maxDASTOutput bytes from a scanner fail the scan; exactly that many parse.
+// More than maxDASTOutput bytes from a scanner fail the scan; exactly that many parse.
 func TestCapped(t *testing.T) {
 	drain := func(r io.Reader, _ func(dastReport)) error { _, err := io.Copy(io.Discard, r); return err }
 	if err := capped(drain, nil)(bytes.NewReader(make([]byte, maxDASTOutput))); err != nil {
@@ -421,7 +421,7 @@ func TestCapped(t *testing.T) {
 	}
 }
 
-// TestStopAtFirstMatch (BUG-35): a stop-at-first-match template's report is one finding per site, whichever path
+// TestStopAtFirstMatch: a stop-at-first-match template's report is one finding per site, whichever path
 // answered first, so swagger.json one scan and swagger.yaml the next is the same finding.
 func TestStopAtFirstMatch(t *testing.T) {
 	if !stopFirst.MatchString("http:\n  - method: GET\n    stop-at-first-match: true\n") || stopFirst.MatchString("stop-at-first-match: false\n") {

@@ -14,7 +14,7 @@ import (
 	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
-// Grant v0.8.0 (Apache-2.0, Anchore), D35: lists the licenses of every package in the scan's own Syft SBOM (no
+// Grant v0.8.0 (Apache-2.0, Anchore) lists the licenses of every package in the scan's own Syft SBOM (no
 // second catalog). Grant's allow-list policy is not used: Berite applies its own deny-list policy (licensePolicy).
 var grant = scanner{
 	name:    "grant",
@@ -26,7 +26,7 @@ var grant = scanner{
 	version: "0.8.0",
 }
 
-// DefaultLicenseDeny is BERITE_LICENSE_DENY's default (D35): source-available licenses, not open source.
+// DefaultLicenseDeny is BERITE_LICENSE_DENY's default: source-available licenses, not open source.
 const DefaultLicenseDeny = "BUSL-1.1,SSPL-1.0,Elastic-2.0,Commons-Clause"
 
 // licReport is one package × one license Grant listed for it ("" = Grant found none).
@@ -35,9 +35,8 @@ type licReport struct {
 }
 
 // parseGrant streams `grant list -o json`: one report per package, location and license, one with license "" for a
-// package without any. Grant splits SPDX expressions ("MIT OR Apache-2.0" → MIT, Apache-2.0). Since 0.7 it lists a
-// package once with every location (0.6.8: once per location); one report per location keeps the per-file findings
-// and licenses gaps the same (D68).
+// package without any. Grant splits SPDX expressions ("MIT OR Apache-2.0" → MIT, Apache-2.0) and lists a
+// package once with every location; one report per location keeps the per-file findings and licenses gaps the same.
 func parseGrant(r io.Reader, add func(licReport)) error {
 	return jsonstream.Each(r, func(dec *json.Decoder) error {
 		var p struct {
@@ -82,7 +81,7 @@ var licEcosystems = map[string]string{"npm": "npm", "python": "PyPI", "go-module
 	"github-action": "GitHub Actions", "github-action-workflow": "GitHub Actions", "gem": "RubyGems",
 	"php-composer": "Packagist", "java-archive": "Maven", "dotnet": "NuGet"}
 
-// licenseFindings applies the license policy (D36) to Grant's reports, file by file. A file not in hasData (the
+// licenseFindings applies the license policy to Grant's reports, file by file. A file not in hasData (the
 // SBOM's sbomIndex.licensed: no component of its own has a license) carries no license data (bun.lock,
 // pnpm-lock.yaml, requirements.txt, go.mod, Cargo.lock, workflows …): no findings, one "licenses" coverage gap with
 // its package count, even when Grant merged a package with another file's licensed copy. Elsewhere licensePolicy
@@ -123,7 +122,7 @@ func licenseFindings(reps []licReport, hasData map[string]bool, deny []string, o
 	return hits, gaps
 }
 
-// ownPackages reads the project's own packages from the npm lockfiles Grant reported on (D36): the lock root,
+// ownPackages reads the project's own packages from the npm lockfiles Grant reported on: the lock root,
 // workspace members and their links, as file + "\x00" + name. Other lockfiles with license data (composer.lock)
 // don't list the project; Cargo.lock and friends have no license data, so their members are only counted in a gap.
 func ownPackages(root *os.Root, reps []licReport) map[string]bool {
@@ -209,7 +208,7 @@ func unknownLicense(l string) bool {
 	return l == "" || strings.EqualFold(l, "unknown") || strings.EqualFold(l, "NOASSERTION")
 }
 
-// licensePolicy decides one package license (D35): none → "unknown", low; on the deny list → medium; anything
+// licensePolicy decides one package license: none → "unknown", low; on the deny list → medium; anything
 // else → no finding (ok = false). A deny entry matches the whole license or one word of an expression
 // ("Apache-2.0 WITH Commons-Clause"), case-insensitively, with spaces read as "-" ("Commons Clause").
 // shortcut: Grant splits "BUSL-1.1 OR MIT" into two licenses, so a dual license with an open option is still

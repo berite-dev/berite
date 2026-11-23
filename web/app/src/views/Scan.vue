@@ -10,7 +10,7 @@ const scan = ref(null) // null = loading
 const error = ref('')
 const saving = ref('')
 const saveError = ref('')
-const scans = ref([]) // every scan, so a repo with a twin on the other provider is named apart (BUG-37)
+const scans = ref([]) // every scan, so a repo with a twin on the other provider is named apart
 
 async function fetchScan() {
   const s = await (await api(`/v1/scans/${route.params.id}`)).json()
@@ -43,14 +43,14 @@ watch(() => scan.value?.status === 'done' && scan.value.id, loadFound)
 watch(() => route.params.id, (id) => { if (id) load() }, { immediate: true })
 
 const done = computed(() => scan.value?.status === 'done')
-const mcpIgnored = computed(() => found.value?.filter((f) => viaMcp(f) === 'ignored').length ?? 0) // D70-04
+const mcpIgnored = computed(() => found.value?.filter((f) => viaMcp(f) === 'ignored').length ?? 0)
 const exports = [
   { key: 'sbom', label: 'Download SBOM', what: 'CycloneDX JSON: every component the scan found.', ext: 'cdx.json' },
-  // D48: converted from the CycloneDX SBOM when the scan finishes; older scans have none (404)
+  // converted from the CycloneDX SBOM when the scan finishes; older scans have none (404)
   { key: 'spdx', label: 'Download SPDX', what: 'SPDX 2.3 JSON: the same components, for tools that read SPDX.', ext: 'spdx.json', gone: 'This scan is from before SPDX exports, so it has the CycloneDX SBOM only. Scan again to get an SPDX file.' },
   { key: 'sarif', label: 'Download SARIF', what: 'SARIF 2.1.0: this scan’s findings, one result per finding with the scanners that found it.', ext: 'sarif' },
 ]
-// a DAST scan, a SARIF import (D41) and a cloud scan (D47) have no SBOM (the API answers 404); SARIF is their only export
+// a DAST scan, a SARIF import and a cloud scan have no SBOM (the API answers 404); SARIF is their only export
 const shownExports = computed(() => exports.filter((x) => !((scan.value?.target || scan.value?.cloud || scan.value?.type === 'import') && x.key !== 'sarif')))
 async function save(x) {
   saving.value = x.key
@@ -66,27 +66,27 @@ const statusLine = computed(() => {
   if (!s) return ''
   if (s.status === 'done') return `Finished ${when(s.finished_at)} after ${duration(s.started_at, s.finished_at)}.`
   if (s.status === 'failed') return `Failed ${when(s.finished_at)}.`
-  // D73: progress is the last value at the cancel, null when it never started
+  // progress is the last value at the cancel, null when it never started
   if (s.status === 'canceled') return s.progress ? `Canceled at ${s.progress.done} of ${s.progress.total} checks, ${when(s.finished_at)}.` : `Canceled before it started, ${when(s.finished_at)}.`
   if (s.status === 'running') return isLive(s) ? `Running since ${when(s.started_at)}.` : `Marked running since ${when(s.started_at)}, with no update since.`
   return isLive(s) ? `Queued at ${when(s.created_at)}; it starts when the worker is free.` : `Queued at ${when(s.created_at)}, with no update since.`
 })
 const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
-// coverage gaps grouped by what was not checked (D36 `check`; older scans have none, and theirs were all vulnerability gaps)
+// coverage gaps grouped by what was not checked (`check`; older scans have none, and theirs were all vulnerability gaps)
 const GAP_GROUPS = [
   { check: 'vulnerabilities', id: 'gaps-h', title: 'Vulnerabilities not checked', one: 'dependency', many: 'dependencies' },
   { check: 'licenses', id: 'gaps-lic-h', title: 'Licenses not checked', one: 'package', many: 'packages' },
-  // D41: a Python file or Go package dir Bandit/gosec could not fully check; count = the tool's errors
+  // a Python file or Go package dir Bandit/gosec could not fully check; count = the tool's errors
   { check: 'code', id: 'gaps-code-h', title: 'Code not checked', one: 'error', many: 'errors', head: ['place', 'places'] },
-  // D48: a Go module govulncheck could not load offline; its findings stay listed with reachability unknown
+  // a Go module govulncheck could not load offline; its findings stay listed with reachability unknown
   { check: 'reachability', id: 'gaps-reach-h', title: 'Reachability not checked', one: 'module', many: 'modules' },
-  // D47: a cloud service Prowler could not (fully) read, per service and reason; count = its failed calls
+  // a cloud service Prowler could not (fully) read, per service and reason; count = its failed calls
   { check: 'cloud', id: 'gaps-cloud-h', title: 'Cloud checks not run', one: 'failed call', many: 'failed calls', head: ['service', 'services'] },
-  // D60: bad or over-broad lines, or a file too large/unreadable (count 1), so "problem" rather than "line"
+  // bad or over-broad lines, or a file too large/unreadable (count 1), so "problem" rather than "line"
   { check: 'ignore_file', id: 'gaps-ignore-h', title: '.beriteignore not fully applied', one: 'problem', many: 'problems' },
 ]
 const gapGroups = computed(() => GAP_GROUPS.map((grp) => {
-  const gaps = (scan.value?.coverage_gaps ?? []).filter((g) => (g.check ?? 'vulnerabilities') === grp.check).sort((a, b) => (b.file === '.') - (a.file === '.') || b.count - a.count) // D66: a whole-scan gap (a tool that didn't run) first
+  const gaps = (scan.value?.coverage_gaps ?? []).filter((g) => (g.check ?? 'vulnerabilities') === grp.check).sort((a, b) => (b.file === '.') - (a.file === '.') || b.count - a.count) // a whole-scan gap (a tool that didn't run) first
   const total = grp.check === 'cloud' ? new Set(gaps.map((g) => g.service)).size : grp.head ? gaps.length : gaps.reduce((n, g) => n + g.count, 0)
   return { ...grp, gaps, total }
 }).filter((grp) => grp.gaps.length))
@@ -98,10 +98,10 @@ const byReason = (gaps) => {
 }
 const cap = (s) => s[0].toUpperCase() + s.slice(1)
 // licenses/code gaps list ≤ 5 distinct names/messages while count counts versions/errors, so their "more" is only
-// said when the 5 are full, without a number (backend t_5472bc57: ci.yml read "…, and 1 more" after every name)
+// said when the 5 are full, without a number
 const more = (g, grp) => (g.count <= g.examples.length ? '' : grp.check === 'vulnerabilities' ? `, and ${g.count - g.examples.length} more` : g.examples.length >= 5 ? ', and more' : '')
 // the Findings repository filter = the label of this scan's findings' asset (a directory, a DAST target, owner/repo,
-// or a PR/branch's owner/repo #12 / owner/repo@ref, D39-06), so "View all" lists exactly these rows
+// or a PR/branch's owner/repo #12 / owner/repo@ref), so "View all" lists exactly these rows
 // shortcut: a cloud scan of several accounts links to its first finding's account only; fine while a scan sees one
 const repo = computed(() => found.value?.[0] && assetOf(found.value[0], scans.value))
 // a PR scan's number, as its provider calls it (GitLab: merge request !n)
@@ -112,13 +112,13 @@ const commitText = (s) => {
   if (!s.commit) return `${shortRef(ref)}, not cloned`
   return s.commit === s.ref ? s.commit.slice(0, 12) : `${ref} at ${s.commit.slice(0, 12)}`
 }
-// "380 low code findings not reported (bandit 370, gosec 10) · set BERITE_SAST_MIN_SEVERITY=low to include them." (D42)
+// "380 low code findings not reported (bandit 370, gosec 10) · set BERITE_SAST_MIN_SEVERITY=low to include them."
 const SAST_SEVS = ['info', 'low', 'medium', 'high']
 function notReported(n) {
   const below = SAST_SEVS.slice(1, Math.max(1, SAST_SEVS.indexOf(n.min_severity))).join(' or ') // info is left out of the words
   const name = (t) => ({ bandit: 'Bandit', opengrep: 'Opengrep' })[t] ?? t // as the coverage gaps write them
   const tools = Object.entries(n.by_tool ?? {}).filter(([, c]) => c).map(([t, c]) => `${name(t)} ${c.toLocaleString('en')}`).join(', ')
-  const missing = Object.entries(n.by_tool ?? {}).filter(([, c]) => c === null).map(([t]) => name(t)).join(', ') // D66: over a cap, so not counted
+  const missing = Object.entries(n.by_tool ?? {}).filter(([, c]) => c === null).map(([t]) => name(t)).join(', ') // over a cap, so not counted
   return [
     n.count ? `${plural(n.count, `${below} code finding`.trim())} not reported${tools ? ` (${tools})` : ''}${below ? ' · set BERITE_SAST_MIN_SEVERITY=low to include them' : ''}.` : '',
     missing ? `Not counted: ${missing}, whose results are missing from this scan (see coverage gaps).` : '',
@@ -133,7 +133,7 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
     <div class="title-row">
       <div>
         <h1>Scan {{ route.params.id }}<template v-if="scan"> of {{ scanLabel(scan, scans) }}</template></h1>
-        <!-- tabindex -1: a cancel moves focus here, to the state that says what happened (D73) -->
+        <!-- tabindex -1: a cancel moves focus here, to the state that says what happened -->
         <p id="scan-state" class="sub" tabindex="-1">
           <template v-if="scan"><span class="state" :class="`st-${scan.status}`">{{ stateWord(scan) }}</span> · <template v-if="importText(scan)">{{ importText(scan) }} · </template><span aria-live="polite">{{ statusLine }}</span></template>
           <span v-else-if="!error" class="skel" />
@@ -157,7 +157,7 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
         <div>
           <dt>Dup ratio</dt>
           <dd class="mono" :class="{ none: scan?.dup_ratio == null }"><template v-if="scan">{{ scan.dup_ratio == null ? '—' : scan.dup_ratio.toFixed(2) }}</template></dd>
-          <!-- BUG-47: `findings` counts open ones only, so "N reports into M findings" was wrong once a reported finding is ignored -->
+          <!-- `findings` counts open ones only, hence "open findings", not "N reports into M findings" -->
           <dd v-if="scan?.dup_ratio != null" class="kpi-sub">{{ plural(scan.raw_findings, 'report') }}, {{ plural(scan.findings, 'open finding') }}</dd>
         </div>
       </dl>
@@ -165,7 +165,7 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
       <section v-for="grp in gapGroups" :key="grp.check" class="panel pad gaps" :aria-labelledby="grp.id">
         <h2 :id="grp.id">{{ grp.title }}: {{ plural(grp.total, ...(grp.head ?? [grp.one, grp.many])) }}</h2>
         <p v-if="grp.check === 'vulnerabilities' && gapHint(grp.gaps)">{{ gapHint(grp.gaps) }}</p>
-        <!-- D47: per reason, then per service; a service whose checks reported nothing keeps its findings open -->
+        <!-- per reason, then per service; a service whose checks reported nothing keeps its findings open -->
         <template v-if="grp.check === 'cloud'">
           <p>These services could not be (fully) read, so their checks may have missed problems. Their open findings stay open until a scan reads them.</p>
           <div v-for="[reason, gs] in byReason(grp.gaps)" :key="reason" class="gap-reason">
@@ -193,11 +193,11 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
         </ul>
       </section>
 
-      <!-- D60: null = no .beriteignore; a PR scan whose default branch has none gets {patterns: 0} -->
+      <!-- null = no .beriteignore; a PR scan whose default branch has none gets {patterns: 0} -->
       <p v-if="scan?.ignore_file && (scan.ignore_file.patterns || scan.ignore_file.gaps)" class="panel unreported">{{ plural(scan.ignore_file.ignored, 'finding') }} ignored by .beriteignore ({{ plural(scan.ignore_file.patterns, 'pattern') }}).</p>
-      <!-- D70-04: of the findings last seen in this scan, the ones an agent ignored over MCP -->
+      <!-- of the findings last seen in this scan, the ones an agent ignored over MCP -->
       <p v-if="mcpIgnored" class="panel unreported">{{ plural(mcpIgnored, 'finding') }} last seen in this scan {{ mcpIgnored === 1 ? 'was' : 'were' }} ignored over MCP by an agent. <RouterLink :to="{ path: '/findings', query: { repo, via: 'mcp', status: 'ignored' } }">Show {{ mcpIgnored === 1 ? 'it' : 'them' }}</RouterLink></p>
-      <!-- D42: Bandit/gosec results under BERITE_SAST_MIN_SEVERITY are not stored; say how many, never hide it -->
+      <!-- Bandit/gosec results under BERITE_SAST_MIN_SEVERITY are not stored; say how many, never hide it -->
       <p v-if="hasNotReported(scan?.sast_not_reported)" class="panel unreported">{{ notReported(scan.sast_not_reported) }}</p>
 
       <div class="pair">
@@ -230,7 +230,7 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
             <template v-if="scan?.cloud">
               <dt>Provider</dt><dd>{{ cloudName(scan.cloud) }}</dd>
               <dt>{{ CLOUDS[scan.cloud]?.[1] ?? 'Account' }}</dt><dd class="mono" :class="{ muted: !scan.cloud_accounts?.length }">{{ scan.cloud_accounts?.join(', ') || (scan.finished_at ? '—' : 'not known yet') }}</dd>
-              <!-- D47: Prowler's own tally; MANUAL checks need a person to decide, so they never become findings -->
+              <!-- Prowler's own tally; MANUAL checks need a person to decide, so they never become findings -->
               <template v-if="scan.cloud_results"><dt>Check results</dt><dd>{{ scan.cloud_results.fail.toLocaleString('en') }} failed, {{ scan.cloud_results.pass.toLocaleString('en') }} passed, {{ scan.cloud_results.manual.toLocaleString('en') }} to check by hand<template v-if="scan.cloud_results.muted">, {{ scan.cloud_results.muted.toLocaleString('en') }} muted</template></dd></template>
             </template>
             <dt>{{ scan?.type === 'import' ? 'Imported from' : 'Scanners' }}</dt><dd class="mono">{{ scan?.scanner.split(',').join(', ') ?? '' }}</dd>
@@ -241,7 +241,7 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
             <dt>Queued</dt><dd class="mono">{{ scan ? when(scan.created_at) : '' }}</dd>
             <dt>Started</dt><dd class="mono">{{ scan ? when(scan.started_at) || '—' : '' }}</dd>
             <dt>Finished</dt><dd class="mono">{{ scan ? when(scan.finished_at) || '—' : '' }}</dd>
-            <!-- D48: set only while BERITE_RESCAN_INTERVAL is on and this is the asset's latest scan -->
+            <!-- set only while BERITE_RESCAN_INTERVAL is on and this is the asset's latest scan -->
             <template v-if="scan?.next_rescan_at"><dt>Next rescan</dt><dd class="mono">{{ when(scan.next_rescan_at) }}</dd></template>
           </dl>
         </section>

@@ -17,7 +17,7 @@ import (
 )
 
 // shippedWorker is the worker's pool as shipped (pool_max_conns=2, berite_worker) with LISTEN holding one connection,
-// so progress writes compete with the scan for the one left (D41-01).
+// so progress writes compete with the scan for the one left.
 func shippedWorker(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	t.Helper()
 	cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
@@ -90,7 +90,7 @@ func checkPolls(t *testing.T, what string, polls []watched, status string, want 
 	}
 }
 
-// TestProgressE2E (D71) with the shipped worker grants and pool: a path scan of a small fixture goes queued (progress
+// TestProgressE2E with the shipped worker grants and pool: a path scan of a small fixture goes queued (progress
 // null) → running with progress → done with 10 of 10; a scan failing in Trivy keeps 5 of 10 with Trivy running; its
 // retry restarts at 0; an image scan ends 4 of 4 and a SARIF import 1 of 1. Needs DATABASE_URL, BERITE_VULNDB_DIR,
 // Docker, the scanner images and alpine:3.22.

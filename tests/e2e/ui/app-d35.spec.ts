@@ -2,10 +2,9 @@ import { test, expect, type Page, type Locator } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { TOKEN, signIn } from './app-helpers';
 
-// D35 scanner round 2 in the app UI (t_6c228620, docs/qa/d35.md): kind filter + deep links for iac/license, IaC and
-// license details, per-kind counts and both coverage-gap groups on Scan detail, keyboard only, axe 0 dark + light.
-// Read-only: it never starts a scan or triages. Needs a stack whose DB holds done scans of (side instance only,
-// docs/qa/d35/side.sh, never efe's stack):
+// IaC and license findings in the app UI: kind filter + deep links, IaC and license details, per-kind counts and
+// both coverage-gap groups on Scan detail, keyboard only, axe 0 dark + light. Read-only: it never scans or triages.
+// Isolated stack only, whose DB holds done scans of:
 //   BERITE_E2E_D35_IAC  (default opensible)  a repo with IaC findings (refs, resolution, resource) and licenses gaps
 //   BERITE_E2E_D35_LIC  (default qa-d35-lic) a package-lock v3 repo with a BUSL-1.1 (medium) + a no-license (low) finding
 //   BERITE_E2E_D35_COV  (default qa-d35-cov) package.json + pyproject.toml without lockfiles
@@ -33,7 +32,7 @@ async function api<T>(page: Page, path: string): Promise<{ status: number; body:
   return { status: r.status(), body: await r.json() };
 }
 async function findings(page: Page, q: string): Promise<Finding[]> {
-  const all: Finding[] = []; // pages of 1000 via before=<last id> (D41 imports push a DB past 1000)
+  const all: Finding[] = []; // pages of 1000 via before=<last id> (SARIF imports push a DB past 1000)
   for (let before = '';;) {
     const p = (await api<{ findings: Finding[] }>(page, `/v1/findings?limit=1000&${q}${before}`)).body.findings;
     all.push(...p);
@@ -43,7 +42,7 @@ async function findings(page: Page, q: string): Promise<Finding[]> {
 }
 async function latestScan(page: Page, dir: string): Promise<Scan> {
   const s = (await api<{ scans: Scan[] }>(page, '/v1/scans?limit=100')).body.scans
-    .find((x) => (x.path === dir || x.path === `${ROOT}/${dir}`) && x.status === 'done' && x.type !== 'import' /* D41 */);
+    .find((x) => (x.path === dir || x.path === `${ROOT}/${dir}`) && x.status === 'done' && x.type !== 'import');
   expect(s, `a done scan of ${dir}`).toBeTruthy();
   return s!;
 }
@@ -113,7 +112,7 @@ test('D35-01 kind filter: ?kind=iac|license|all deep links, combinable with stat
   await expect(count(page)).toHaveText(new RegExp(` of ${all.length.toLocaleString('en')}$`));
 
   // the select writes the URL (shareable), the options name the new kinds
-  await expect(kindBox(page).locator('option')).toHaveText(['All kinds', 'Secrets', 'Dependencies', 'IaC', 'Licenses', 'DAST' /* D38 */, 'Code' /* D41 */, 'Cloud' /* D47 */].map((t) => new RegExp(t)));
+  await expect(kindBox(page).locator('option')).toHaveText(['All kinds', 'Secrets', 'Dependencies', 'IaC', 'Licenses', 'DAST', 'Code', 'Cloud'].map((t) => new RegExp(t)));
   await kindBox(page).selectOption('license');
   await expect(page).toHaveURL(/kind=license/);
 });
@@ -207,7 +206,7 @@ test('D35-05 scan detail: per-kind counts, vulnerabilities + licenses gap groups
   expect(byKind.iac, `${IAC} has IaC findings`).toBeGreaterThan(0);
   const lic = (s.coverage_gaps ?? []).filter((g) => g.check === 'licenses');
   const vul = (s.coverage_gaps ?? []).filter((g) => (g.check ?? 'vulnerabilities') === 'vulnerabilities');
-  expect((s.coverage_gaps ?? []).every((g) => ['vulnerabilities', 'licenses', 'code' /* D41 */, 'reachability' /* D48 */].includes(g.check ?? '')), 'every gap carries check').toBe(true);
+  expect((s.coverage_gaps ?? []).every((g) => ['vulnerabilities', 'licenses', 'code', 'reachability'].includes(g.check ?? '')), 'every gap carries check').toBe(true);
   expect(lic.length, `${IAC} has licenses gaps`).toBeGreaterThan(0);
   await signIn(page, `#/scans/${s.id}`);
   const kpi = page.locator('.kpis .kpi-sub').first();

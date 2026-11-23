@@ -7,13 +7,13 @@ import { gzipSync } from 'node:zlib';
 import { TOKEN, signIn } from './app-helpers';
 import AxeBuilder from '@axe-core/playwright';
 
-// Dogfood run of the app UI against the real stack (t_d09f144a, docs/qa/app-ui.md): the flows efe uses daily,
-// rescans (dedupe, fixed, reopened), real failure states, green (CDP), token hygiene, screen-reader names.
+// Dogfood run of the app UI against the real stack: the daily flows, rescans (dedupe, fixed, reopened), real failure
+// states, idle network use (CDP), token hygiene, screen-reader names.
 // Env: BERITE_API_TOKEN, BERITE_SCAN_ROOT (host path of the server's root, e.g. ~/berite-scan),
 //   BERITE_E2E_SCAN_PATH (a real repo under it, e.g. `berite`), BERITE_E2E_MERGED_PATH (a repo whose findings have
 //   2 sources, e.g. `d23-lodash`), BERITE_E2E_OUT (where downloads + AX names are written).
-// Optional, they change host state: BERITE_E2E_VULNDB_DIR (DF-07 ages the DB stamp, restores it), BERITE_E2E_DB_STOPPED=1
-// (DF-08, run while `docker compose stop db`).
+// Optional, they change host state: BERITE_E2E_VULNDB_DIR (the stale-DB test ages the DB stamp, then restores it),
+// BERITE_E2E_DB_STOPPED=1 (the DB-down test; run while `docker compose stop db`).
 // Run: npx playwright test ui/app-dogfood --project chromium --no-deps --workers 1
 const ROOT = process.env.BERITE_SCAN_ROOT ?? '';
 const REPO = process.env.BERITE_E2E_SCAN_PATH ?? '';
@@ -30,7 +30,7 @@ type Finding = { id: number; asset: string; kind: string; severity: string; stat
 test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set'); // run with --workers 1: the scans share one worker and one DB
 
-/** axe WCAG 2.2 AA on the current state, in dark and light (the views' states APP-A11Y does not reach). */
+/** axe WCAG 2.2 AA on the current state, in dark and light (the view states app-a11y.spec.ts does not reach). */
 async function axe0(page: Page, what: string) {
   for (const colorScheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme });
@@ -63,7 +63,7 @@ async function uiScan(page: Page, path: string) {
   await page.goto('/app/#/scans');
   await expect(page.getByRole('heading', { level: 1, name: 'Scans' })).toBeVisible();
   await page.getByLabel('Directory').fill(path);
-  // the id comes from the POST: the live line may still show the previous scan for a moment (DF-06 raced on it)
+  // the id comes from the POST: the live line may still show the previous scan for a moment
   const [res] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith('/v1/scans') && r.request().method() === 'POST'),
     page.getByRole('button', { name: 'Start scan' }).click(),
@@ -81,7 +81,7 @@ test('DF-01 flow 1 on a real repo: token → start scan → live status → scan
   test.setTimeout(6 * 60_000);
   await signIn(page, '#/scans');
   const { id, line } = await uiScan(page, REPO);
-  // D33: a scan with coverage gaps adds " N dependencies not checked." (app-d33 D33-03 checks the number)
+  // a scan with coverage gaps adds " N dependencies not checked." (app-d33.spec.ts checks the number)
   expect(line).toMatch(new RegExp(`^Scan ${id} of ${REPO} finished in .+: [\\d,]+ open findings?, [\\d,]+ new\\.( [\\d,]+ dependenc(y|ies) not checked\\.)?$`));
   const api = await (await page.request.get(`/v1/scans/${id}`, { headers: auth })).json();
   expect(line).toContain(`${api.findings} open finding`);
@@ -98,7 +98,7 @@ test('DF-01 flow 1 on a real repo: token → start scan → live status → scan
     const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name }).click()]);
     await dl.saveAs(join(OUT, dl.suggestedFilename()));
   }
-  // the findings of this repo: no Go stdlib false positives (t_c9d63fa0)
+  // the findings of this repo: no Go stdlib false positives
   await page.goto(`/app/#/findings?repo=${REPO}&status=all`);
   await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator('tbody')).not.toContainText('stdlib');
@@ -112,8 +112,8 @@ test('DF-02 filters: kind × status × severity counts in the UI equal the API�
   await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
   const all = await apiFindings(page);
   const kind = page.getByRole('combobox', { name: /^Kind/ }), status = page.getByRole('combobox', { name: /^Status/ }); // getByLabel also hit rows named "…status…"
-  for (const k of ['', 'secret', 'dependency', 'iac', 'license', 'dast']) { // iac, license: D35; dast: D38
-    for (const s of ['open', 'fixed', 'ignored', 'all']) { // ignored: D33
+  for (const k of ['', 'secret', 'dependency', 'iac', 'license', 'dast']) {
+    for (const s of ['open', 'fixed', 'ignored', 'all']) {
       await kind.selectOption(k);
       await status.selectOption(s);
       const scoped = all.filter((f) => (!k || f.kind === k) && (s === 'all' || f.status === s));
@@ -149,7 +149,7 @@ test('DF-03 a merged finding: 2 sources, fingerprint from /v1/findings (not SARI
   const urls = await netLog(page);
   await signIn(page, `#/findings?repo=${MERGED}&status=all&f=${f.id}`);
   const detail = page.locator('aside.detail');
-  await expect(detail.locator('h3').first()).toHaveText('Merged from 2 sources'); // D40 adds a 2nd h3 (AI assist)
+  await expect(detail.locator('h3').first()).toHaveText('Merged from 2 sources'); // the 2nd h3 is AI assist
   await expect(detail.locator('.sources li')).toHaveCount(2);
   await expect(detail.locator('.sources')).toContainText('grype');
   await expect(detail.locator('.sources')).toContainText('osv-scanner');
@@ -159,7 +159,7 @@ test('DF-03 a merged finding: 2 sources, fingerprint from /v1/findings (not SARI
   await detail.getByRole('button', { name: 'Copy fingerprint' }).click();
   await expect(detail.locator('dd.fp [aria-live]')).toHaveText('Fingerprint copied.');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(fp);
-  // t_c9d63fa0 comment, check 3: the API has the field now, so the panel must not fetch the SARIF for it
+  // the API has the field, so the panel must not fetch the SARIF for it
   expect(urls.filter((u) => u.endsWith('/sarif')), 'SARIF fetched for the fingerprint').toEqual([]);
 });
 
@@ -288,7 +288,7 @@ test('DF-08 stale vuln DB: the scan fails with a clear reason, never "0 findings
   await expect(page.locator('.failure')).toContainText('The vulnerability database is out of date.');
   await expect(page.getByRole('button', { name: 'Download SBOM' })).toBeDisabled();
   await axe0(page, 'failed scan detail');
-  await page.waitForTimeout(35_000); // BUG-06: a retry used to flip failed → done after 30 s
+  await page.waitForTimeout(35_000); // a retry must not flip failed → done after 30 s
   expect((await (await page.request.get(`/v1/scans/${result.id}`, { headers: auth })).json()).status).toBe('failed');
   expect(await open(), 'no finding marked fixed by a failed scan').toBe(before);
 });
@@ -313,7 +313,7 @@ test('DF-10 idle: 0 requests for 20 s on every view (CDP Network)', async ({ pag
   test.setTimeout(3 * 60_000);
   const urls = await netLog(page);
   const doneId = (await (await page.request.get('/v1/scans?limit=100', { headers: auth })).json())
-    .scans.find((s: { status: string; path: string | null }) => s.status === 'done' && !!s.path && !s.path.startsWith('/') /* D38: a DAST scan has path null */).id;
+    .scans.find((s: { status: string; path: string | null }) => s.status === 'done' && !!s.path && !s.path.startsWith('/') /* a DAST scan has path null */).id;
   await signIn(page);
   for (const route of ['#/findings', '#/findings?status=all&f=', '#/scans', `#/scans/${doneId}`]) {
     await page.goto(`/app/${route}`);
@@ -376,7 +376,7 @@ test('DF-13 CSP on every view, 0 violations; no inline script/style; the token i
   expect(html, 'no inline <style> / style=').not.toMatch(/<style|\sstyle=/);
   await signIn(page);
   const doneId = (await (await page.request.get('/v1/scans?limit=100', { headers: auth })).json())
-    .scans.find((s: { status: string; path: string | null }) => s.status === 'done' && !!s.path && !s.path.startsWith('/') /* D38: a DAST scan has path null */).id;
+    .scans.find((s: { status: string; path: string | null }) => s.status === 'done' && !!s.path && !s.path.startsWith('/') /* a DAST scan has path null */).id;
   for (const route of ['#/findings?status=all', '#/scans', `#/scans/${doneId}`]) {
     await page.goto(`/app/${route}`);
     await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
@@ -396,7 +396,7 @@ test('DF-13 CSP on every view, 0 violations; no inline script/style; the token i
 test('DF-14 every control has a screen-reader name (CDP accessibility tree), 1280 + 375 px', async ({ page }) => {
   test.skip(!OUT, 'BERITE_E2E_OUT not set');
   const doneId = (await (await page.request.get('/v1/scans?limit=100', { headers: auth })).json())
-    .scans.find((s: { status: string; path: string | null }) => s.status === 'done' && !!s.path && !s.path.startsWith('/') /* D38: a DAST scan has path null */).id;
+    .scans.find((s: { status: string; path: string | null }) => s.status === 'done' && !!s.path && !s.path.startsWith('/') /* a DAST scan has path null */).id;
   const ROLES = new Set(['button', 'link', 'textbox', 'combobox', 'checkbox', 'radio', 'menuitem', 'tab', 'switch', 'searchbox', 'listbox']);
   const report: Record<string, string[]> = {};
   const unnamed: string[] = [];
@@ -459,7 +459,7 @@ test('DF-15 keyboard only, flow 1: token → Scans → start a scan → its deta
   await tabTo(page.getByRole('button', { name: 'Download SARIF' }));
   const [dl] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
   expect(dl.suggestedFilename()).toMatch(/\.sarif$/);
-  if (OUT) await dl.saveAs(join(OUT, dl.suggestedFilename())); // validated against the 2.1.0 schema (app-ui.md)
+  if (OUT) await dl.saveAs(join(OUT, dl.suggestedFilename())); // kept for validation against the SARIF 2.1.0 schema
   await tabTo(page.getByRole('link', { name: 'View all in Findings' }));
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Findings' })).toBeVisible();

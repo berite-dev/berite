@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
-# Berite's gosec image (D41). gosec type-checks through go/packages, i.e. `go list -export -deps`, which compiles every
+# Berite's gosec image. gosec type-checks through go/packages, i.e. `go list -export -deps`, which compiles every
 # imported package (std included) at run time: the image needs the go command, compile, asm, link (`go list` refuses a
-# `package main` without it, BUG-41) and the std sources, so it carries a slimmed Go toolchain (no cmd sources, tests,
+# `package main` without it) and the std sources, so it carries a slimmed Go toolchain (no cmd sources, tests,
 # testdata, docs, vet/cgo/cover tools) on distroless static.
 # The worker runs it offline (GOPROXY=off, GOTOOLCHAIN=local, GOCACHE on its tmpfs); modules missing from a vendor/ dir
 # become a `code` coverage gap.

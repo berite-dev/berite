@@ -197,7 +197,7 @@ func TestReposAndHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Pool.Exec(context.Background(), `DELETE FROM git_provider`) })
-	// The handlers run as berite_api with its shipped grants (D39-13: a row lock needed UPDATE it doesn't have); the
+	// The handlers run as berite_api with its shipped grants (a row lock needs UPDATE, which it doesn't have); the
 	// worker's and the test's own writes go through ownerPool.
 	ownerPool := s.Pool
 	cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
@@ -308,7 +308,7 @@ func TestReposAndHooks(t *testing.T) {
 	if code != 202 || prScan.PR == nil || *prScan.PR != 7 || *prScan.Ref != sha || *prScan.RepoID != gh.ID {
 		t.Errorf("pull_request opened: %d %+v", code, prScan)
 	}
-	// D60-04: the job carries the PR's target branch, whose .beriteignore the worker reads.
+	// The job carries the PR's target branch, whose .beriteignore the worker reads.
 	var payload string
 	if err := ownerPool.QueryRow(ctx, `SELECT payload::text FROM job WHERE payload->>'scan_id' = $1`, strconv.FormatInt(prScan.ID, 10)).Scan(&payload); err != nil ||
 		payload != fmt.Sprintf(`{"base": "release", "scan_id": %d}`, prScan.ID) {
@@ -320,7 +320,7 @@ func TestReposAndHooks(t *testing.T) {
 	if code, sc := gitHub("push", push(sha2)); code != 202 || sc.PR != nil || *sc.Ref != sha2 {
 		t.Errorf("push main: %d %+v", code, sc)
 	}
-	// D39-02: a replay (or redelivery) of a queued or running scan's event answers with that scan; 4 scans are queued
+	// A replay (or redelivery) of a queued or running scan's event answers with that scan; 4 scans are queued
 	// now (2 POST /v1/scans, the PR, the push), so one more event fits and the next gets 429.
 	replay := func(what string) {
 		t.Helper()
@@ -355,7 +355,7 @@ func TestReposAndHooks(t *testing.T) {
 	}
 	ownerPool.Exec(ctx, `UPDATE scan SET status = 'running' WHERE id = $1`, prScan.ID)
 	replay("running")
-	// D44 (D39-02 residual): a delivery is remembered for hookWindow, also after its scan finished, by delivery id or by
+	// A delivery is remembered for hookWindow, also after its scan finished, by delivery id or by
 	// body (the header is not signed, so a replay with a new id is still the same body).
 	gitHubID := func(event, delivery string, body []byte) (int, int64) {
 		code, b := req(s.GitHubHook, "POST", "/v1/hooks/x", string(body), map[string]string{"X-GitHub-Event": event,
@@ -387,7 +387,7 @@ func TestReposAndHooks(t *testing.T) {
 	if ownerPool.QueryRow(ctx, `SELECT count(*) FROM hook_delivery WHERE received_at < now() - interval '30 days'`).Scan(&seen); seen != 0 {
 		t.Errorf("%d deliveries older than the window left", seen)
 	}
-	// D60-09: retargeting the PR (edited + changes.base) rescans it against the new target, even while a scan of the
+	// Retargeting the PR (edited + changes.base) rescans it against the new target, even while a scan of the
 	// same head and PR (against the old target) is still queued; an edit of anything else does not.
 	queuedID := int64(0)
 	ownerPool.QueryRow(ctx, `SELECT max(id) FROM scan WHERE repo_id = $1 AND pr = 7 AND status = 'queued'`, gh.ID).Scan(&queuedID)
@@ -444,7 +444,7 @@ func TestReposAndHooks(t *testing.T) {
 	if code, _ := gitLab("Merge Request Hook", mr("update", "")); code != 204 {
 		t.Errorf("MR update without commits (title edit): %d", code)
 	}
-	// D60-09: an update that retargets the MR (changes.target_branch, no new commits) rescans it, not reusing the
+	// An update that retargets the MR (changes.target_branch, no new commits) rescans it, not reusing the
 	// queued scan of the same head against the old target.
 	var mrQueued int64
 	ownerPool.QueryRow(ctx, `SELECT min(id) FROM scan WHERE repo_id = $1 AND pr = 3 AND ref = $2 AND status = 'queued'`, gl.ID, sha).Scan(&mrQueued)
@@ -458,7 +458,7 @@ func TestReposAndHooks(t *testing.T) {
 	if code, sc := gitLab("Push Hook", `{"ref":"refs/heads/main","checkout_sha":"`+sha2+`",`+project+`}`); code != 202 || sc.PR != nil || *sc.Ref != sha2 {
 		t.Errorf("GitLab push: %d %+v", code, sc)
 	}
-	// D44: GitLab's delivery id is X-Gitlab-Event-UUID; remembered after the scan finished
+	// GitLab's delivery id is X-Gitlab-Event-UUID; remembered after the scan finished
 	glPush := func(uuid string) (int, scanRow) {
 		return hook(s.GitLabHook, map[string]string{"X-Gitlab-Event": "Push Hook", "X-Gitlab-Token": s.GitLabSecret, "X-Gitlab-Event-UUID": uuid},
 			[]byte(`{"ref":"refs/heads/main","checkout_sha":"`+randHex(20)+`",`+project+`}`))
@@ -483,7 +483,7 @@ func TestReposAndHooks(t *testing.T) {
 	if err := s.Pool.QueryRow(ctx, `SELECT id FROM scan WHERE path = $1 AND repo_id IS NULL ORDER BY id LIMIT 1`, gl.URL).Scan(&orphan); err != nil {
 		t.Fatalf("scans of a deleted repo: %v", err)
 	}
-	// The review's leftover case (D39-01): files of a killed attempt are removed before the repo lookup fails. Worker side.
+	// Files of a killed attempt are removed before the repo lookup fails. Worker side.
 	s.Pool = ownerPool
 	s.CloneDir = t.TempDir()
 	n := strconv.FormatInt(orphan, 10)
@@ -538,7 +538,7 @@ func TestFeedback(t *testing.T) {
 					CASE WHEN $5 = 'failed' THEN 'clone_failed' END) RETURNING id`, base+project, scanners, repoID, sha, status).Scan(&id); err != nil {
 					t.Fatal(err)
 				}
-				for _, u := range findings { // as run stores a PR/MR scan's findings (D39-06)
+				for _, u := range findings { // as run stores a PR/MR scan's findings
 					u.key += "#pr/5"
 					if _, err := s.Pool.Exec(ctx, upsertFinding, upArgs(u, base+project+"#pr/5", id)...); err != nil {
 						t.Fatal(err)
@@ -616,7 +616,7 @@ func TestFeedback(t *testing.T) {
 	}
 }
 
-// TestFeedbackIgnoreFile (D60-01): a PR/MR's new findings that the target branch's .beriteignore ignored are counted in
+// TestFeedbackIgnoreFile: a PR/MR's new findings that the target branch's .beriteignore ignored are counted in
 // the status and the comment and listed, so code added under an ignored folder shows up in review; one the base has
 // too is not new. They do not fail the status.
 func TestFeedbackIgnoreFile(t *testing.T) {
@@ -658,7 +658,7 @@ func TestFeedbackIgnoreFile(t *testing.T) {
 	}
 }
 
-// TestFeedbackBlinded (D66-01): a PR/MR scan where a SAST tool's results are missing (by_tool null, its blind "." gap)
+// TestFeedbackBlinded: a PR/MR scan where a SAST tool's results are missing (by_tool null, its blind "." gap)
 // gets an error status naming the tool and one comment line per blinded tool, even with no new finding; the same PR
 // with all tools' results fails on its new high; a clean one passes.
 func TestFeedbackBlinded(t *testing.T) {
@@ -682,12 +682,12 @@ func TestFeedbackBlinded(t *testing.T) {
 			`[{"file": ".", "check": "code", "ecosystem": "Python", "count": 1, "examples": ["x"], "reason": "parse"}, ` + gap("Python", "report had over 20000 findings", banditGap) + `, ` + gap("Code", "still running after 10m0s", ogGap) + `]`,
 			nil, "error", "Bandit's results are missing (report had over 20000 findings); Opengrep's results are missing (still running after 10m0s); 0 new (0 critica…",
 			[]string{"**Not checked**", "- " + banditGap + "\n", "- " + ogGap + "\n"}},
-		// D66-08: gosec loaded nothing (an error without a package); its blind "." gap is the parse's own
+		// gosec loaded nothing (an error without a package); its blind "." gap is the parse's own
 		{"gosec", `{"bandit": 0, "gosec": null, "opengrep": 0}`,
 			`[{"file": ".", "check": "code", "ecosystem": "Go", "count": 1, "examples": ["/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed"], "reason": "` + gosecTreeGap + `"}]`,
 			nil, "error", "gosec's results are missing (/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed); 0 new (0 critical/high), 0 open",
 			[]string{"**Not checked**", "- " + gosecTreeGap + "\n"}},
-		// D66-10: the same next to a sub-package's non-blind types gap (a non-vendored module, offline)
+		// the same next to a sub-package's non-blind types gap (a non-vendored module, offline)
 		{"gosec-sub", `{"bandit": 0, "gosec": null, "opengrep": 0}`,
 			`[{"file": ".", "check": "code", "ecosystem": "Go", "count": 1, "examples": ["/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed"], "reason": "` + gosecTreeGap + `"}, ` +
 				`{"file": "sub", "check": "code", "ecosystem": "Go", "count": 1, "examples": ["could not import github.com/pkg/errors (invalid package name: \"\")"], "reason": "` + gosecTypesGap + `"}]`,

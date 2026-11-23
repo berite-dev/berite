@@ -1,4 +1,4 @@
--- D39, GitHub + GitLab: registered remote repos, repo scans (clone of a ref), PR/MR scans that post feedback.
+-- GitHub + GitLab: registered remote repos, repo scans (clone of a ref), PR/MR scans that post feedback.
 CREATE TABLE repo (
     id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     provider   text NOT NULL CHECK (provider IN ('github', 'gitlab')),

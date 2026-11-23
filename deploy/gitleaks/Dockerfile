@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Berite's Gitleaks scanner image (SEC-05): upstream's image ships Alpine + an old Go stdlib with known CVEs.
+# Berite's Gitleaks scanner image: upstream's image ships Alpine + an old Go stdlib with known CVEs.
 # This one is the same MIT-licensed Gitleaks release built with our Go toolchain into distroless static.
 # Build: docker compose build scanner (or: docker build -t berite-gitleaks:8.30.1 deploy/gitleaks)
 # Gate:  grype docker:berite-gitleaks:8.30.1 --fail-on high

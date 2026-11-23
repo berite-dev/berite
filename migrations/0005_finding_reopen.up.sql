@@ -1,4 +1,4 @@
--- BUG-12: a fixed finding that a later scan reports again is reopened, and the scan counts it.
+-- A fixed finding that a later scan reports again is reopened, and the scan counts it.
 ALTER TABLE finding
     ADD COLUMN reopened_at      timestamptz,                  -- last reopen
     ADD COLUMN reopen_count     integer NOT NULL DEFAULT 0,   -- reopens so far

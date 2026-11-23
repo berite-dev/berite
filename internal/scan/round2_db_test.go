@@ -18,9 +18,9 @@ import (
 	"github.com/berite-dev/berite/internal/queue"
 )
 
-// GET /v1/findings?kind= (D35): each kind alone, with status, "all"; the iac and license fields; findings_by_kind
+// GET /v1/findings?kind=: each kind alone, with status, "all"; the iac and license fields; findings_by_kind
 // at finish; tracked-only fixing treats license like dependency; SARIF carries the new kinds in the one run.
-// Needs a throwaway Postgres (docs/backend/run.md).
+// Needs a throwaway Postgres.
 func TestKinds(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
@@ -140,7 +140,7 @@ func TestKinds(t *testing.T) {
 	}
 
 	// Rescan, tracked-only, seeing nothing: the license finding is fixed like a dependency (whole-asset SBOM), the
-	// secret in tracked file "a" too; the iac finding in a file outside the tracked set is not (BUG-13 rule).
+	// secret in tracked file "a" too; the iac finding in a file outside the tracked set is not.
 	scan2 := newScan()
 	if err := s.finish(ctx, scan2, asset, 0, []string{"a"}, nil); err != nil {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestKinds(t *testing.T) {
 	}
 }
 
-// TestRound2ScanE2E runs the real pipeline (D35, D36) on small fixtures written at test time: a Terraform security
+// TestRound2ScanE2E runs the real pipeline on small fixtures written at test time: a Terraform security
 // group open to SSH from anywhere (Trivy AWS-0107), an npm package-lock v2 (license data: a package without a
 // license → low, a BUSL-1.1 package → medium, the project itself and its workspace → nothing), a package.json
 // without a lockfile (coverage gap), and a second repo with only a bun.lock (no license data: a "licenses" gap, no
@@ -262,7 +262,7 @@ func TestRound2ScanE2E(t *testing.T) {
 		t.Errorf("unchanged rescan: %+v", sc2)
 	}
 
-	// BUG-21: a broken checks bundle fails the scan, no retry, and the open iac finding stays open. Empty bundle: the
+	// A broken checks bundle fails the scan, no retry, and the open iac finding stays open. Empty bundle: the
 	// guard stops the scan before any scanner runs. A bundle of 200 .rego files without checks passes the guard, and
 	// Trivy then runs 0 checks while infra/main.tf is still there: the defensive rule fails the scan.
 	vdb := t.TempDir()
@@ -277,7 +277,7 @@ func TestRound2ScanE2E(t *testing.T) {
 		name, cause string
 		files       int
 	}{{"empty bundle", "trivy checks bundle incomplete", 0}, {"bundle without checks", "trivy ran 0 checks", minRegoFiles}} {
-		fakeBundle(t, vdb, c.files, minRegoFiles) // metadata counts 200: a bundle without a count fails earlier (BUG-25)
+		fakeBundle(t, vdb, c.files, minRegoFiles) // metadata counts 200: a bundle without a count fails earlier
 		var id int64
 		s.Pool.QueryRow(ctx, "INSERT INTO scan (path, scanner) VALUES ($1, $2) RETURNING id", repo, scanners).Scan(&id)
 		err := s.RunJob(ctx, fmt.Appendf(nil, `{"scan_id":%d}`, id))
@@ -306,7 +306,7 @@ func TestRound2ScanE2E(t *testing.T) {
 		t.Errorf("AWS-0107 is %q after the fix", status)
 	}
 
-	// A repo with only a bun.lock: bun writes no licenses, so no license findings and one "licenses" gap (D36).
+	// A repo with only a bun.lock: bun writes no licenses, so no license findings and one "licenses" gap.
 	bun := filepath.Join(root, "bunonly")
 	os.MkdirAll(bun, 0o700)
 	if err := os.WriteFile(filepath.Join(bun, "bun.lock"), []byte(`{
