@@ -138,8 +138,8 @@ test('D47-02 Kind "Cloud" filter (keyboard) = GET ?kind=cloud; rows named by the
 
 test('D47-03 cloud finding detail (deep link + keyboard): check, service, ARN, account, region, remediation, compliance = API', async ({ page }) => {
   test.skip(!(await lastCloud(page)), 'no done AWS scan');
-  const f = (await allFindings(page, 'kind=cloud')).find((x) => x.rule_id === 'ec2_instance_imdsv2_enabled')
-    ?? (await allFindings(page, 'kind=cloud'))[0];
+  const aws = (await allFindings(page, 'kind=cloud')).filter((x) => x.asset === 'aws'); // Azure/GCP ones have other labels (app-cloud-providers.spec.ts)
+  const f = aws.find((x) => x.rule_id === 'ec2_instance_imdsv2_enabled') ?? aws[0];
   await signIn(page, `#/findings?kind=cloud&f=${f.id}`);
   await ready(page);
   const d = page.locator('aside.detail');
@@ -164,7 +164,7 @@ test('D47-03 cloud finding detail (deep link + keyboard): check, service, ARN, a
   await page.keyboard.press('Enter');
   await expect(page.locator('tbody tr').nth(1)).toHaveClass(/is-selected/);
   await expect(other).toHaveAttribute('aria-current', 'true');
-  await expect(other).toBeFocused(); // wide screens keep focus on the row (the detail gets it only on narrow ones)
+  await expect(d.locator('#detail-title')).toBeFocused(); // the app moves focus into the detail at every width (WCAG 2.4.3)
   await axe0(page, 'cloud finding detail');
   if (OUT) await page.screenshot({ path: `${OUT}/d47-finding-detail-1280.png`, fullPage: true });
 });

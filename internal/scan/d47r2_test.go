@@ -52,6 +52,19 @@ func TestCloudFailedClass(t *testing.T) {
 	if c := cloudFailed("ClientAuthenticationError: invalid client secret"); c != "cloud_auth" {
 		t.Errorf("bad keys: %q", c)
 	}
+	// GCP without DNS for the API host (Prowler 5.50.0, no endpoint override, internal network); a stopped emulator
+	// (Azure: refused at the token endpoint, which azure-identity wraps in ClientAuthenticationError; GCP: refused)
+	for _, stderr := range []string{"CRITICAL: ServerNotFoundError[738]: Unable to find the server at cloudresourcemanager.googleapis.com",
+		"ERROR: ClientAuthenticationError[933] -- DefaultAzureCredential failed to retrieve a token from the included credentials.\n" +
+			"	EnvironmentCredential: Authentication failed: HTTPSConnection(host='floci-az', port=1): Failed to establish a new connection: [Errno 111] Connection refused",
+		"CRITICAL: ConnectionRefusedError[738]: [Errno 111] Connection refused",
+		// a wrong or missing BERITE_AZURE_CA_FILE: azure-identity wraps the TLS failure in ClientAuthenticationError too
+		"ERROR: ClientAuthenticationError[933] -- DefaultAzureCredential failed to retrieve a token from the included credentials.\n" +
+			"	EnvironmentCredential: Authentication failed: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1010)"} {
+		if c := cloudFailed(stderr); c != "cloud_unreachable" {
+			t.Errorf("%q: %q", stderr, c)
+		}
+	}
 	needImage(t, "berite-zap:2.17.0")
 	s := &Service{Docker: docker.New("/var/run/docker.sock")}
 	sc := prowler

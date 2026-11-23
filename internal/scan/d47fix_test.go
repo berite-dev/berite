@@ -195,8 +195,7 @@ func TestOutboundProxies(t *testing.T) {
 		same("clone+feedback "+gitlab, slices.Concat(listed(d, "GitHub"), listed(d, "GitLab")), slices.Compact(slices.Sorted(slices.Values(slices.Concat(clone, feedback)))))
 	}
 
-	key := filepath.Join(t.TempDir(), "key.json")
-	os.WriteFile(key, []byte(`{}`), 0o400)
+	key := gcpKeyFile(t, googleKey)
 	vars := map[string]string{"BERITE_AWS_ACCESS_KEY_ID": "a", "BERITE_AWS_SECRET_ACCESS_KEY": "b", "BERITE_AZURE_TENANT_ID": "t",
 		"BERITE_AZURE_CLIENT_ID": "c", "BERITE_AZURE_CLIENT_SECRET": "s", "BERITE_GCP_CREDENTIALS_FILE": key}
 	clouds, err := ParseClouds(func(k string) string { return vars[k] })

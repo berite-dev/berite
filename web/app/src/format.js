@@ -30,7 +30,8 @@ export const kindName = (k) => ({ sast: 'Code', cloud: 'Cloud' }[k] ?? k)
 export const where = (f) => (f.kind === 'dast' ? urlPath(f) : f.kind === 'cloud' ? shortResource(f.resource) : f.purl ? pkg(f.purl) : f.line && f.file ? `${f.file}:${f.line}` : f.file || '')
 
 // cloud providers as the UI names them, with what each calls its account, resource id and region
-export const CLOUDS = { aws: ['AWS', 'Account', 'Resource ARN', 'Region'], azure: ['Azure', 'Subscription', 'Resource ID', 'Location'], gcp: ['GCP', 'Project', 'Resource name', 'Region'] }
+// (Prowler gives the Azure tenant as the account of tenant-wide Entra results; a GCP resource uid is often a numeric id)
+export const CLOUDS = { aws: ['AWS', 'Account', 'Resource ARN', 'Region'], azure: ['Azure', 'Subscription or tenant', 'Resource ID', 'Location'], gcp: ['GCP', 'Project', 'Resource', 'Region'] }
 export const cloudName = (p) => CLOUDS[p]?.[0] ?? p
 /** "AWS · 000000000000": a cloud finding's account, or a cloud scan's accounts (none before it finished) */
 export const cloudLabel = (p, accounts) => [cloudName(p), ...(accounts ?? [])].join(' · ')

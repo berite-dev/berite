@@ -317,6 +317,7 @@ services:
       BERITE_VULNDB_DIR: ${BERITE_VULNDB_DIR}
       BERITE_BLOB_DIR: ${BERITE_BLOB_DIR}
       BERITE_GCP_CREDENTIALS_FILE: ${BERITE_GCP_CREDENTIALS_FILE:-}
+      BERITE_AZURE_CA_FILE: ${BERITE_AZURE_CA_FILE:-}
       BERITE_DAST_NETWORK: ${BERITE_DAST_NETWORK:-berite_dast}
       BERITE_GIT_NETWORK: ${BERITE_GIT_NETWORK:-berite_git}
       BERITE_CLOUD_NETWORK: ${BERITE_CLOUD_NETWORK:-berite_cloud}
@@ -327,6 +328,7 @@ services:
       - vulndb:${BERITE_VULNDB_DIR}:ro
       - blobs:${BERITE_BLOB_DIR}:ro
       - ${BERITE_GCP_CREDENTIALS_FILE:-/dev/null}:${BERITE_GCP_CREDENTIALS_FILE:-/run/berite-no-gcp-key}:ro
+      - ${BERITE_AZURE_CA_FILE:-/dev/null}:${BERITE_AZURE_CA_FILE:-/run/berite-no-azure-ca}:ro
     healthcheck:
       test: [CMD, /berite, healthcheck]
       interval: 60s
@@ -479,9 +481,12 @@ services:
       BERITE_AZURE_TENANT_ID: ${BERITE_AZURE_TENANT_ID:-}
       BERITE_AZURE_CLIENT_ID: ${BERITE_AZURE_CLIENT_ID:-}
       BERITE_AZURE_CLIENT_SECRET: ${BERITE_AZURE_CLIENT_SECRET:-}
+      BERITE_AZURE_ENDPOINT_URL: ${BERITE_AZURE_ENDPOINT_URL:-} # https://<host>[:port] of an Azure-compatible API (tests: floci-az)
+      BERITE_AZURE_CA_FILE: ${BERITE_AZURE_CA_FILE:-} # its CA (host path, mounted below); trusted only by those scans
       BERITE_GCP_CREDENTIALS_FILE: ${BERITE_GCP_CREDENTIALS_FILE:-} # host path; mounted below at the same path
+      BERITE_GCP_ENDPOINT_URL: ${BERITE_GCP_ENDPOINT_URL:-} # a GCP-compatible API on the cloud network (tests: floci-gcp)
       BERITE_CLOUD_NETWORK: ${BERITE_CLOUD_NETWORK:-berite_cloud} # = networks.cloud below (refused unless internal)
-      # Prowler's only way out to a real cloud. Set it empty (BERITE_CLOUD_PROXY=) only for an emulator on that network.
+      # Prowler's only way out to a real cloud. A provider with an endpoint override (BERITE_*_ENDPOINT_URL) skips it.
       BERITE_CLOUD_PROXY: ${BERITE_CLOUD_PROXY-http://cloud-proxy:3128}
     networks: [default, git-feedback] # git-feedback: only the worker and git-api-proxy
     volumes:
@@ -493,6 +498,7 @@ services:
       # The GCP service account key (0400, owner SCAN_UID) at its host path, which the Prowler sandbox binds ro.
       # Unset = /dev/null on a path nothing reads.
       - ${BERITE_GCP_CREDENTIALS_FILE:-/dev/null}:${BERITE_GCP_CREDENTIALS_FILE:-/run/berite-no-gcp-key}:ro
+      - ${BERITE_AZURE_CA_FILE:-/dev/null}:${BERITE_AZURE_CA_FILE:-/run/berite-no-azure-ca}:ro
     healthcheck:
       disable: true # no HTTP listener in the worker role; "berite healthcheck" only probes /healthz
 

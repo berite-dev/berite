@@ -1,0 +1,89 @@
+{"timestamp": "2026-11-23 16:32:58,505", "filename": "azure_provider.py:956", "level": "ERROR", "module": "azure_provider", "message": "ConnectError[933] -- [Errno -3] Try again"}
+{"timestamp": "2026-11-23 16:32:58,723", "filename": "aisearch_service.py:42", "level": "ERROR", "module": "aisearch_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[20]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Search/searchServices
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Search/searchServices"}
+{"timestamp": "2026-11-23 16:32:58,817", "filename": "aiservices_service.py:41", "level": "ERROR", "module": "aiservices_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[35]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.CognitiveServices/accounts
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.CognitiveServices/accounts"}
+{"timestamp": "2026-11-23 16:32:59,470", "filename": "monitor_service.py:114", "level": "ERROR", "module": "monitor_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[93]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Insights/activityLogAlerts
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Insights/activityLogAlerts"}
+{"timestamp": "2026-11-23 16:32:59,865", "filename": "appinsights_service.py:41", "level": "ERROR", "module": "appinsights_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[21]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Insights/components
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Insights/components"}
+{"timestamp": "2026-11-23 16:33:00,038", "filename": "cosmosdb_service.py:70", "level": "ERROR", "module": "cosmosdb_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[22]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.DocumentDB/databaseAccounts
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.DocumentDB/databaseAccounts"}
+{"timestamp": "2026-11-23 16:33:00,122", "filename": "databricks_service.py:97", "level": "ERROR", "module": "databricks_service", "message": "Subscription: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[41]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Databricks/workspaces
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Databricks/workspaces"}
+{"timestamp": "2026-11-23 16:33:00,193", "filename": "defender_service.py:104", "level": "ERROR", "module": "defender_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[87]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Security/autoProvisioningSettings
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Security/autoProvisioningSettings"}
+{"timestamp": "2026-11-23 16:33:00,215", "filename": "defender_service.py:131", "level": "ERROR", "module": "defender_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[118]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Security/assessments
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Security/assessments"}
+{"timestamp": "2026-11-23 16:33:00,226", "filename": "defender_service.py:161", "level": "ERROR", "module": "defender_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[143]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Security/settings
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Security/settings"}
+{"timestamp": "2026-11-23 16:33:00,239", "filename": "defender_service.py:232", "level": "ERROR", "module": "defender_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- HTTPError[186]: 404 Client Error: Not Found for url: https://floci-az:4577/subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Security/securityContacts?api-version=2023-12-01-preview"}
+{"timestamp": "2026-11-23 16:33:00,261", "filename": "defender_service.py:259", "level": "ERROR", "module": "defender_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[243]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Security/iotSecuritySolutions
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Security/iotSecuritySolutions"}
+{"timestamp": "2026-11-23 16:33:00,302", "filename": "defender_service.py:302", "level": "ERROR", "module": "defender_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[281]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Security/jitNetworkAccessPolicies
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Security/jitNetworkAccessPolicies"}
+{"timestamp": "2026-11-23 16:33:00,485", "filename": "entra_service.py:126", "level": "ERROR", "module": "entra_service", "message": "Unknown tenant domain (missing AAD permissions) -- ODataError[109]: 
+        APIError
+        Code: 404
+        message: None
+        error: MainError(additional_data={}, code='BadRequest', details=None, inner_error=None, message='Unsupported Graph endpoint: v1.0/users', target=None)
+        "}
+{"timestamp": "2026-11-23 16:33:00,562", "filename": "entra_service.py:321", "level": "ERROR", "module": "entra_service", "message": "ODataError[257]: 
+        APIError
+        Code: 404
+        message: None
+        error: MainError(additional_data={}, code='BadRequest', details=None, inner_error=None, message='Unsupported Graph endpoint: v1.0/policies/authorizationPolicy', target=None)
+        "}
+{"timestamp": "2026-11-23 16:33:00,564", "filename": "entra_service.py:353", "level": "ERROR", "module": "entra_service", "message": "ODataError[332]: 
+        APIError
+        Code: 404
+        message: None
+        error: MainError(additional_data={}, code='BadRequest', details=None, inner_error=None, message='Unsupported Graph endpoint: v1.0/groupSettings', target=None)
+        "}
+{"timestamp": "2026-11-23 16:33:00,565", "filename": "entra_service.py:377", "level": "ERROR", "module": "entra_service", "message": "ODataError[365]: 
+        APIError
+        Code: 404
+        message: None
+        error: MainError(additional_data={}, code='BadRequest', details=None, inner_error=None, message='Unsupported Graph endpoint: v1.0/policies/identitySecurityDefaultsEnforcementPolicy', target=None)
+        "}
+{"timestamp": "2026-11-23 16:33:00,566", "filename": "entra_service.py:409", "level": "ERROR", "module": "entra_service", "message": "ODataError[389]: 
+        APIError
+        Code: 404
+        message: None
+        error: MainError(additional_data={}, code='BadRequest', details=None, inner_error=None, message='Unsupported Graph endpoint: v1.0/identity/conditionalAccess/namedLocations', target=None)
+        "}
+{"timestamp": "2026-11-23 16:33:00,567", "filename": "entra_service.py:442", "level": "ERROR", "module": "entra_service", "message": "ODataError[421]: 
+        APIError
+        Code: 404
+        message: None
+        error: MainError(additional_data={}, code='BadRequest', details=None, inner_error=None, message='Unsupported Graph endpoint: v1.0/directoryRoles', target=None)
+        "}
+{"timestamp": "2026-11-23 16:33:03,133", "filename": "keyvault_service.py:194", "level": "ERROR", "module": "keyvault_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[177]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.KeyVault/vaults/d79-vault/keys
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.KeyVault/vaults/d79-vault/keys"}
+{"timestamp": "2026-11-23 16:33:03,138", "filename": "keyvault_service.py:283", "level": "ERROR", "module": "keyvault_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[259]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.KeyVault/vaults/d79-vault/secrets
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.KeyVault/vaults/d79-vault/secrets"}
+{"timestamp": "2026-11-23 16:33:27,962", "filename": "keyvault_service.py:149", "level": "ERROR", "module": "keyvault_service", "message": "KeyVault d79-vault in 00000000-0000-0000-0000-000000000001 -- ServiceRequestError[99]: HTTPSConnection(host='d79-vault.vault.azure.net', port=443): Failed to resolve 'd79-vault.vault.azure.net' ([Errno -3] Try again)"}
+{"timestamp": "2026-11-23 16:33:28,180", "filename": "storage_service.py:121", "level": "ERROR", "module": "storage_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- TypeError[73]: 'NoneType' object is not iterable"}
+{"timestamp": "2026-11-23 16:33:28,560", "filename": "network_public_ip_shodan.py:36", "level": "ERROR", "module": "network_public_ip_shodan", "message": "No Shodan API Key -- Please input a Shodan API Key with -N/--shodan or in config.yaml"}
+{"timestamp": "2026-11-23 16:33:28,958", "filename": "recovery_service.py:74", "level": "ERROR", "module": "recovery_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[59]: (ResourceNotFound) Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.RecoveryServices/vaults
+Code: ResourceNotFound
+Message: Resource not found: subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.RecoveryServices/vaults"}
+{"timestamp": "2026-11-23 16:33:29,390", "filename": "vm_service.py:214", "level": "ERROR", "module": "vm_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[188]: (ResourceNotFound) Unsupported Microsoft.Compute path: disks
+Code: ResourceNotFound
+Message: Unsupported Microsoft.Compute path: disks"}
+{"timestamp": "2026-11-23 16:33:29,393", "filename": "vm_service.py:287", "level": "ERROR", "module": "vm_service", "message": "Subscription ID: 00000000-0000-0000-0000-000000000001 -- ResourceNotFoundError[239]: (ResourceNotFound) Unsupported Microsoft.Compute path: virtualMachineScaleSets
+Code: ResourceNotFound
+Message: Unsupported Microsoft.Compute path: virtualMachineScaleSets"}

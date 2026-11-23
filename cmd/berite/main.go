@@ -384,7 +384,8 @@ func dockerGuard(ctx context.Context) error {
 	}
 	g := dockerguard.New(up, scan.SandboxImages(images()),
 		[]string{env("BERITE_DAST_NETWORK", "berite_dast"), env("BERITE_GIT_NETWORK", "berite_git"), env("BERITE_CLOUD_NETWORK", "berite_cloud")},
-		[]string{os.Getenv("BERITE_SCAN_ROOT"), os.Getenv("BERITE_OPENGREP_RULES"), os.Getenv("BERITE_GCP_CREDENTIALS_FILE"), "/dev/null"},
+		[]string{os.Getenv("BERITE_SCAN_ROOT"), os.Getenv("BERITE_OPENGREP_RULES"), os.Getenv("BERITE_GCP_CREDENTIALS_FILE"),
+			os.Getenv("BERITE_AZURE_CA_FILE"), "/dev/null"},
 		vols[0], vols[1], []string{filepath.Join(vulndb, "grype.new")})
 	return dockerguard.Serve(ctx, env("BERITE_GUARD_SOCKET", "/run/docker-guard/docker.sock"), g)
 }

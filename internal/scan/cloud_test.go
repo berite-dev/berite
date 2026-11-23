@@ -2,6 +2,7 @@ package scan
 
 import (
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -60,16 +61,22 @@ func TestParseProwler(t *testing.T) {
 		}
 	}
 
-	// Azure and GCP: hand-made in Prowler's OCSF shape (Floci's emulators can't be scanned): the
-	// account is the subscription / project, the resource its id, the region its location.
-	for name, want := range map[string]cloudReport{
-		"azure-shape.ocsf.json": {check: "storage_blob_public_access_level_is_disabled", account: "00000000-0000-0000-0000-000000000001", region: "westeurope",
-			service: "storage", resource: "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d47/providers/Microsoft.Storage/storageAccounts/d47public"},
-		"gcp-shape.ocsf.json": {check: "cloudstorage_bucket_public_access", account: "d47-project", region: "us-central1", service: "cloudstorage", resource: "d47-public"},
+	// Azure and GCP: Prowler 5.50.0 against Floci's emulators (a few results, unchanged): the account is the
+	// subscription / project, the resource its id, the region its location.
+	for name, want := range map[string]struct {
+		n   cloudCounts
+		rep cloudReport
+	}{
+		"azure-floci.ocsf.json": {cloudCounts{Pass: 1, Fail: 2, Manual: 1}, cloudReport{check: "network_ssh_internet_access_restricted",
+			account: "00000000-0000-0000-0000-000000000001", region: "westeurope", service: "network",
+			resource: "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg"}},
+		"gcp-floci.ocsf.json": {cloudCounts{Pass: 1, Fail: 3}, cloudReport{check: "kms_key_rotation_enabled", account: "floci-local",
+			region: "us-central1", service: "kms", resource: "projects/floci-local/locations/us-central1/keyRings/d79-ring/cryptoKeys/d79-key"}},
 	} {
 		reps, n, _ := parseProwlerFile(t, name)
-		if n != (cloudCounts{Pass: 1, Fail: 1}) || len(reps) != 1 || reps[0].check != want.check || reps[0].account != want.account ||
-			reps[0].region != want.region || reps[0].service != want.service || reps[0].resource != want.resource {
+		i := slices.IndexFunc(reps, func(r cloudReport) bool { return r.check == want.rep.check })
+		if n != want.n || len(reps) != n.Fail || i < 0 || reps[i].account != want.rep.account || reps[i].region != want.rep.region ||
+			reps[i].service != want.rep.service || reps[i].resource != want.rep.resource || reps[i].title == "" || reps[i].remediation == "" {
 			t.Errorf("%s: %+v %+v", name, n, reps)
 		}
 	}
@@ -89,6 +96,14 @@ func TestParseProwlerEdges(t *testing.T) {
 	}
 	if r := reps[0]; r.severity != "info" || r.region != "eu-west-1" || r.service != "iam" || len([]rune(r.status)) != 4000 || r.compliance != "" {
 		t.Errorf("%+v", r)
+	}
+	// bidi and control characters from the cloud API never reach the API, the app or SARIF (a spoofed "exe.jpg")
+	reps = nil
+	in = `[{"status_code":"FAIL","metadata":{"event_code":"network_x"},"cloud":{"account":{"uid":"1"}},
+		"resources":[{"uid":"d79\u202egpj.exe\u0007\u001b[31m","region":"west\u202eeurope"}]}]`
+	if _, err := parseProwler(strings.NewReader(in), func(r cloudReport) error { reps = append(reps, r); return nil }, func(_, _, _ string) {}); err != nil ||
+		len(reps) != 1 || reps[0].resource != "d79 gpj.exe  [31m" || reps[0].region != "west europe" {
+		t.Errorf("%v %+v", err, reps)
 	}
 	for _, bad := range []string{`{"a":1}`, `[{"status_code":"FAIL","metadata":{"event_code":"x"}}]`, `[{"status_code":`} {
 		if _, err := parseProwler(strings.NewReader(bad), func(cloudReport) error { return nil }, func(_, _, _ string) {}); err == nil {
@@ -157,6 +172,74 @@ func TestParseProwlerLog(t *testing.T) {
 	}
 }
 
+// TestParseProwlerLogAzureGCP: the ERROR records Prowler 5.50.0 logged against Floci's Azure and GCP emulators
+// (testdata/prowler/{azure,gcp}-floci.log, a few records per module, unchanged): every one is in a gap, the
+// emulator's missing APIs and a GCP API that is disabled each get theirs, and no subscription, project or host
+// from the free text shows. A GCP API error that names no API makes the log blind (any service may have skipped).
+func TestParseProwlerLogAzureGCP(t *testing.T) {
+	for p, want := range map[string]struct {
+		records int
+		gaps    map[string]coverageGap // by service
+		leaks   []string
+	}{
+		"azure": {26, map[string]coverageGap{ // + the Shodan key line, ignored
+			"storage":        {Reason: cloudUnreadable, Count: 1, Examples: []string{"TypeError"}},
+			"keyvault":       {Reason: cloudUnreachable, Count: 1, Examples: []string{"ServiceRequestError"}},
+			"azure_provider": {Reason: cloudUnreachable, Count: 1, Examples: []string{"ConnectError"}},
+			"entra":          {Reason: cloudUnreadable, Count: 6, Examples: []string{"ODataError"}},
+		}, []string{"00000000-0000-0000-0000-000000000001", "floci-az", "d79-vault"}},
+		"gcp": {25, map[string]coverageGap{
+			"cloudsql": {Reason: cloudDisabled, Count: 1, Examples: []string{"sqladmin API disabled"}},
+			"gke":      {Reason: cloudDisabled, Count: 1, Examples: []string{"container API disabled"}},
+			"vertexai": {Reason: cloudDisabled, Count: 1, Examples: []string{"notebooks API disabled"}},
+			"compute":  {Reason: cloudUnreadable, Count: 6, Examples: []string{"HttpError"}},
+		}, []string{"floci-local", "floci-gcp", "d79-key"}},
+	} {
+		f, err := os.Open(filepath.Join("testdata", "prowler", p+"-floci.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lg := parseProwlerLog(f, p)
+		f.Close()
+		n := 0
+		for _, g := range lg.gaps {
+			n += g.Count
+			if w, ok := want.gaps[g.Service]; ok && g.Reason == w.Reason && (g.Count != w.Count || !slices.Equal(g.Examples, w.Examples)) {
+				t.Errorf("%s %s: %+v, want %+v", p, g.Service, g, w)
+			}
+		}
+		for svc, w := range want.gaps {
+			if !slices.ContainsFunc(lg.gaps, func(g coverageGap) bool { return g.Service == svc && g.Reason == w.Reason }) || !slices.Contains(lg.services, svc) {
+				t.Errorf("%s: no %s gap (%s): %+v", p, svc, w.Reason, lg.gaps)
+			}
+		}
+		if lg.blind != "" || n != want.records {
+			t.Errorf("%s: blind %q, %d errors in gaps, want %d", p, lg.blind, n, want.records)
+		}
+		b, _ := json.Marshal(lg.gaps)
+		for _, s := range want.leaks {
+			if strings.Contains(string(b), s) {
+				t.Errorf("%s: free text %q in gaps: %s", p, s, b)
+			}
+		}
+	}
+
+	// A disabled API other checks depend on keeps their findings open too; an API error without the API's name
+	// (state unknown, client not built) is blind on GCP; elsewhere the module is an ordinary service.
+	const head = `{"timestamp": "2026-11-23 16:15:30,099", "filename": "service.py:78", "level": "ERROR", "module": "service", "message": "`
+	lg := parseProwlerLog(strings.NewReader(head+`serviceusage API has not been used in project p-1 before or it is disabled."}`+"\n"), "gcp")
+	if lg.blind != "" || len(lg.gaps) != 1 || lg.gaps[0].Service != "serviceusage" || !slices.Contains(lg.services, "iam") || !slices.Contains(lg.services, "gcr") {
+		t.Errorf("serviceusage disabled: %+v", lg)
+	}
+	unknown := head + `HttpError[61]: <HttpError 403 when requesting https://serviceusage.googleapis.com/v1/x>"}` + "\n"
+	if lg := parseProwlerLog(strings.NewReader(unknown), "gcp"); lg.blind == "" {
+		t.Errorf("API state unknown, not blind: %+v", lg)
+	}
+	if lg := parseProwlerLog(strings.NewReader(unknown), "azure"); lg.blind != "" || len(lg.gaps) != 1 {
+		t.Errorf("azure service module: %+v", lg)
+	}
+}
+
 // TestCloudFingerprint: provider + account + region + check + resource, each part counts; stable across scans; keyed.
 func TestCloudFingerprint(t *testing.T) {
 	s := &Service{FPKey: []byte("0123456789abcdef0123456789abcdef")}
@@ -174,10 +257,24 @@ func TestCloudFingerprint(t *testing.T) {
 	}
 }
 
+// gcpKeyFile writes a GCP key file with body and returns its path; ParseClouds reads only its type and token_uri.
+func gcpKeyFile(t *testing.T, body string) string {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "key.json")
+	if err := os.WriteFile(f, []byte(body), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+const (
+	googleKey = `{"type":"service_account","token_uri":"https://oauth2.googleapis.com/token"}`
+	flociKey  = `{"type":"service_account","token_uri":"http://floci-gcp:4588/token"}`
+)
+
 // TestParseClouds: what turns each provider on, half-set configs fail, and credentials only ever land in Env.
 func TestParseClouds(t *testing.T) {
-	gcpKey := filepath.Join(t.TempDir(), "key.json")
-	os.WriteFile(gcpKey, []byte(`{}`), 0o400)
+	gcpKey, emuKey := gcpKeyFile(t, googleKey), gcpKeyFile(t, flociKey)
 	env := func(kv ...string) func(string) string {
 		m := map[string]string{}
 		for i := 0; i+1 < len(kv); i += 2 {
@@ -185,7 +282,17 @@ func TestParseClouds(t *testing.T) {
 		}
 		return func(k string) string { return m[k] }
 	}
+	gcp := func(key string, kv ...string) func(string) string { // a key file with body key, + kv
+		return env(append([]string{"BERITE_GCP_CREDENTIALS_FILE", gcpKeyFile(t, key)}, kv...)...)
+	}
 	const id, secret = "AKIAEXAMPLEKEYID0001", "s3cr3t/Example+Value"
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not parsed")}), 0o444)
+	notPEM := filepath.Join(t.TempDir(), "ca.der")
+	os.WriteFile(notPEM, []byte("\x30\x82\x01\x0a"), 0o444)
+	az := func(kv ...string) func(string) string { // a service principal made up now, + kv
+		return env(append([]string{"BERITE_AZURE_TENANT_ID", randHex(8), "BERITE_AZURE_CLIENT_ID", randHex(8), "BERITE_AZURE_CLIENT_SECRET", secret}, kv...)...)
+	}
 	for _, c := range []struct {
 		name string
 		env  func(string) string
@@ -202,6 +309,41 @@ func TestParseClouds(t *testing.T) {
 		{"azure half", env("BERITE_AZURE_TENANT_ID", "t"), nil, true},
 		{"gcp", env("BERITE_GCP_CREDENTIALS_FILE", gcpKey), []string{"gcp"}, false},
 		{"gcp missing", env("BERITE_GCP_CREDENTIALS_FILE", gcpKey+".none"), nil, true},
+		{"aws endpoint fragment", env("BERITE_AWS_ACCESS_KEY_ID", id, "BERITE_AWS_SECRET_ACCESS_KEY", secret, "BERITE_AWS_ENDPOINT_URL", "http://floci:4566#x"), nil, true},
+		{"azure emulator", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:4577/", "BERITE_AZURE_CA_FILE", ca), []string{"azure"}, false},
+		{"azure emulator, public CAs", az("BERITE_AZURE_ENDPOINT_URL", "https://azure.lab.example:8443"), []string{"azure"}, false},
+		{"azure endpoint http", az("BERITE_AZURE_ENDPOINT_URL", "http://floci-az:4577"), nil, true},
+		{"azure endpoint path", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:4577/arm"), nil, true},
+		{"azure endpoint query", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:4577?x=1"), nil, true},
+		{"azure endpoint, no credentials", env("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:4577"), nil, true},
+		{"azure CA, no endpoint", az("BERITE_AZURE_CA_FILE", ca), nil, true},
+		{"azure CA only", env("BERITE_AZURE_CA_FILE", ca), nil, true},
+		{"azure CA missing", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:4577", "BERITE_AZURE_CA_FILE", ca+".none"), nil, true},
+		{"azure CA relative", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:4577", "BERITE_AZURE_CA_FILE", "ca.pem"), nil, true},
+		{"gcp emulator", env("BERITE_GCP_CREDENTIALS_FILE", emuKey, "BERITE_GCP_ENDPOINT_URL", "http://floci-gcp:4588"), []string{"gcp"}, false},
+		{"gcp bad endpoint", env("BERITE_GCP_CREDENTIALS_FILE", emuKey, "BERITE_GCP_ENDPOINT_URL", "ftp://floci-gcp:4588"), nil, true},
+		{"gcp endpoint path", env("BERITE_GCP_CREDENTIALS_FILE", emuKey, "BERITE_GCP_ENDPOINT_URL", "http://floci-gcp:4588/storage/v1"), nil, true},
+		{"gcp endpoint, no key", env("BERITE_GCP_ENDPOINT_URL", "http://floci-gcp:4588"), nil, true},
+		// the key file: a service account key whose token_uri is Google's, or the emulator's with its endpoint
+		{"gcp accounts.google.com", gcp(`{"type":"service_account","token_uri":"https://accounts.google.com/o/oauth2/token"}`), []string{"gcp"}, false},
+		{"gcp external_account key", gcp(`{"type":"external_account","token_url":"http://other-host:8082/token",
+			"credential_source":{"file":"/proc/self/environ"}}`), nil, true},
+		{"gcp Type vs type", gcp(`{"type":"external_account","Type":"service_account","token_uri":"https://oauth2.googleapis.com/token"}`), nil, true},
+		{"gcp key not JSON", gcp(`type: service_account`), nil, true},
+		{"gcp no token_uri", gcp(`{"type":"service_account"}`), nil, true},
+		{"gcp emulator token_uri, no endpoint", gcp(flociKey), nil, true},
+		{"gcp token_uri on another host", gcp(`{"type":"service_account","token_uri":"http://other-host:8082/token"}`,
+			"BERITE_GCP_ENDPOINT_URL", "http://floci-gcp:4588"), nil, true},
+		{"gcp token_uri host prefix", gcp(`{"type":"service_account","token_uri":"http://floci-gcp:45880/token"}`,
+			"BERITE_GCP_ENDPOINT_URL", "http://floci-gcp:4588"), nil, true},
+		{"gcp Google token_uri with endpoint", gcp(googleKey, "BERITE_GCP_ENDPOINT_URL", "http://floci-gcp:4588"), nil, true},
+		// a CA that isn't PEM, and ports that can only fail at run time
+		{"azure CA not PEM", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:4577", "BERITE_AZURE_CA_FILE", notPEM), nil, true},
+		{"azure endpoint empty port", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:"), nil, true},
+		{"azure endpoint port 0", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:0"), nil, true},
+		{"azure endpoint port 99999", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:99999"), nil, true},
+		{"azure endpoint IPv6", az("BERITE_AZURE_ENDPOINT_URL", "https://[fd00::1]:4577"), []string{"azure"}, false},
+		{"gcp endpoint empty port", gcp(`{"type":"service_account","token_uri":"http://floci-gcp:/token"}`, "BERITE_GCP_ENDPOINT_URL", "http://floci-gcp:"), nil, true},
 	} {
 		got, err := ParseClouds(c.env)
 		if (err != nil) != c.bad {
@@ -230,8 +372,30 @@ func TestParseClouds(t *testing.T) {
 		t.Errorf("aws %+v", a)
 	}
 	got, _ = ParseClouds(env("BERITE_GCP_CREDENTIALS_FILE", gcpKey))
-	if m := got["gcp"].Mounts; len(m) != 1 || !m[0].ReadOnly || m[0].Source != gcpKey {
+	if m := got["gcp"].Mounts; len(m) != 1 || !m[0].ReadOnly || m[0].Source != gcpKey || got["gcp"].Direct {
 		t.Errorf("gcp mounts %+v", m)
+	}
+	// Azure and GCP: their Shodan checks never run either (no key; shodan.io is not on any allow-list)
+	if !slices.Contains(got["gcp"].Args, "compute_public_address_shodan") {
+		t.Errorf("gcp excluded checks %v", got["gcp"].Args)
+	}
+	if got, _ := ParseClouds(az()); !slices.Contains(got["azure"].Args, "network_public_ip_shodan") {
+		t.Errorf("azure excluded checks %v", got["azure"].Args)
+	}
+	// emulators: one host each, reached without cloud-proxy; Azure's CA only with its endpoint, mounted read-only
+	got, _ = ParseClouds(env("BERITE_GCP_CREDENTIALS_FILE", emuKey, "BERITE_GCP_ENDPOINT_URL", "http://floci-gcp:4588/"))
+	if g := got["gcp"]; !slices.Equal(g.Env, []string{"BERITE_GCP_ENDPOINT_URL=http://floci-gcp:4588"}) || !slices.Equal(g.Hosts, []string{"floci-gcp:4588"}) || !g.Direct {
+		t.Errorf("gcp emulator %+v", g)
+	}
+	got, _ = ParseClouds(az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:4577/", "BERITE_AZURE_CA_FILE", ca))
+	if a := got["azure"]; !slices.Equal(a.Env[3:], []string{"BERITE_AZURE_ENDPOINT_URL=https://floci-az:4577", "AZURE_AUTHORITY_HOST=https://floci-az:4577",
+		"REQUESTS_CA_BUNDLE=/creds/azure-ca.pem", "SSL_CERT_FILE=/creds/azure-ca.pem"}) || !slices.Equal(a.Hosts, []string{"floci-az:4577"}) || !a.Direct ||
+		len(a.Mounts) != 1 || a.Mounts[0].Source != ca || a.Mounts[0].Target != "/creds/azure-ca.pem" || !a.Mounts[0].ReadOnly {
+		t.Errorf("azure emulator %+v", a)
+	}
+	got, _ = ParseClouds(az())
+	if a := got["azure"]; len(a.Env) != 3 || len(a.Mounts) != 0 || a.Direct {
+		t.Errorf("azure %+v", a)
 	}
 }
 
@@ -240,6 +404,15 @@ func TestSecretsOut(t *testing.T) {
 	c := &CloudAccount{Env: []string{"AWS_ACCESS_KEY_ID=AKIAEXAMPLEKEYID0001", "AWS_SECRET_ACCESS_KEY=s3cr3t/Example+Value", "AWS_ENDPOINT_URL=http://floci:4566"}}
 	got := secretsOut("prowler exited 1: key AKIAEXAMPLEKEYID0001 secret s3cr3t/Example+Value at http://floci:4566", c)
 	if strings.Contains(got, "AKIAEXAMPLE") || strings.Contains(got, "s3cr3t") || !strings.Contains(got, "http://floci:4566") {
+		t.Errorf("%s", got)
+	}
+	// Azure via an emulator: the secret and ids go, the endpoint and the CA path stay
+	secret := randHex(16)
+	c = &CloudAccount{Env: []string{"AZURE_TENANT_ID=t-" + randHex(4), "AZURE_CLIENT_ID=c-" + randHex(4), "AZURE_CLIENT_SECRET=" + secret,
+		"BERITE_AZURE_ENDPOINT_URL=https://floci-az:4577", "AZURE_AUTHORITY_HOST=https://floci-az:4577", "SSL_CERT_FILE=/creds/azure-ca.pem"}}
+	msg := "ClientAuthenticationError: " + strings.Join(c.Env, " ")
+	if got := secretsOut(msg, c); strings.Contains(got, secret) || strings.Contains(got, c.Env[0][len("AZURE_TENANT_ID="):]) ||
+		strings.Count(got, "https://floci-az:4577") != 2 || !strings.Contains(got, "/creds/azure-ca.pem") {
 		t.Errorf("%s", got)
 	}
 }
@@ -256,6 +429,14 @@ func TestOutbound(t *testing.T) {
 	})
 	azure, _ := ParseClouds(func(k string) string {
 		return map[string]string{"BERITE_AZURE_TENANT_ID": "t", "BERITE_AZURE_CLIENT_ID": "c", "BERITE_AZURE_CLIENT_SECRET": "s"}[k]
+	})
+	flociAz, _ := ParseClouds(func(k string) string {
+		return map[string]string{"BERITE_AZURE_TENANT_ID": "t", "BERITE_AZURE_CLIENT_ID": "c", "BERITE_AZURE_CLIENT_SECRET": "s",
+			"BERITE_AZURE_ENDPOINT_URL": "https://floci-az:4577"}[k]
+	})
+	gcpKey := gcpKeyFile(t, flociKey)
+	flociGCP, _ := ParseClouds(func(k string) string {
+		return map[string]string{"BERITE_GCP_CREDENTIALS_FILE": gcpKey, "BERITE_GCP_ENDPOINT_URL": "http://floci-gcp:4588"}[k]
 	})
 	hosts := func(c map[string]*CloudAccount) map[string][]string { // what ReportClouds stores and Outbound reads back
 		m := map[string][]string{}
@@ -278,6 +459,8 @@ func TestOutbound(t *testing.T) {
 		{"aws", nil, hosts(aws), nil, append(pub, "*.amazonaws.com")},
 		{"aws via emulator", nil, hosts(floci), nil, append(pub, "floci:4566")},
 		{"azure", nil, hosts(azure), nil, append(pub, "login.microsoftonline.com", "management.azure.com", "graph.microsoft.com", "api.loganalytics.io", "*.vault.azure.net")},
+		{"azure via emulator", nil, hosts(flociAz), nil, append(pub, "floci-az:4577")},
+		{"gcp via emulator", nil, hosts(flociGCP), nil, append(pub, "floci-gcp:4588")},
 		{"dast", nil, nil, []string{"http://juice-shop:3000"}, append(pub, "!juice-shop:3000")},
 		{"everything", map[string]bool{"github": true}, hosts(aws), []string{"https://app.internal"}, []string{"github.com", "api.github.com", "gitlab.example.com", "*.amazonaws.com", "!app.internal"}},
 	} {
