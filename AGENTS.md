@@ -1,0 +1,46 @@
+# AGENTS.md
+
+Instructions for AI coding agents working on Berite. People: start with [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Berite is a self-hosted AppSec platform. A Go server runs open-source scanners in sandboxed containers and stores their findings in PostgreSQL. It also ships a Vue 3 app, a static landing page and the docs. Licence: AGPL-3.0-only.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `cmd/berite/` | The binary: settings, roles, HTTP routes |
+| `internal/scan/` | Scans, one file per feature (`sast.go`, `dast.go`, `image.go`, `git.go`, `cloud.go`…) |
+| `internal/{queue,docker,dockerguard,sarif,web,db,mcp}/` | Job queue, Docker client, the Docker API proxy, SARIF, HTTP helpers, DB, MCP endpoint |
+| `migrations/` | SQL migrations, embedded in the binary |
+| `deploy/<tool>/` | One Dockerfile per scanner image |
+| `rules/` | Berite's own Opengrep rules, with tests |
+| `web/app/` | The app (Vue 3); builds into `web/landing/app/` |
+| `web/landing/` | The landing page and the blog |
+| `docs/` | The docs (Zensical) |
+| `tests/e2e/` | End-to-end tests (Playwright) |
+
+More: `docs/contribute/architecture.md`.
+
+## Commands
+
+```sh
+go build ./... && go vet ./... && go test ./...      # DB tests skip without DATABASE_URL
+DATABASE_URL=postgres://… go test -race ./...         # needs roles berite_api and berite_worker
+cd web/app && npm ci && npm run build                 # the app
+sh rules/test.sh                                      # rule tests, in the Opengrep image
+cd tests/e2e && npx playwright test                   # against a stack on 127.0.0.1:8080
+```
+
+Setup and the e2e environment: `docs/contribute/index.md`.
+
+## Rules
+
+- **Scanners stay sandboxed.** Code scanners get no network. Images pin every download by version and checksum and run as non-root. The worker never pulls images. Read `docs/contribute/scanners.md` before adding a scanner: only OSI-licensed tools, plus a notice in `web/landing/lawyers.txt`.
+- **No third-party requests** from the app, the landing page or the docs: no CDNs, web fonts, analytics or inline scripts (CSP is `default-src 'self'`). Pages describe what Berite does without naming third-party tools; the names live in `lawyers.txt`.
+- **Dependencies:** use the Go standard library first. Add a module only when it saves real code, and say why in the PR.
+- **Migrations:** add a new numbered file. Never edit or rename one that has shipped: the file name is the schema version, and migrations only add.
+- **Secrets:** never commit or print one. Tests build fake secrets at runtime. `.env` is gitignored.
+- **Comments say why, in one or two lines.** Use `shortcut: <the limit>, <when to upgrade>` for a known simplification. No ticket, decision or task ids, and no links to files outside the repo.
+- **Tests:** every fix or feature comes with a test that fails without it.
+- **Docs:** every command and output must be real. Run it first, or mark the section "Not verified yet".
+- **Commits and PRs:** one line, `type(scope): one sentence`, at most 72 characters (Conventional Commits; checked by commitlint). PRs are squash-merged, so the PR title becomes the commit. Fill in `.github/PULL_REQUEST_TEMPLATE.md` and tick the AI box. Policy: `docs/contribute/ai-policy.md`.
