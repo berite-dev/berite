@@ -1,12 +1,12 @@
 ---
-revision_date: 2026-11-05
+revision_date: 2026-11-23
 ---
 
 # Web apps
 
 A web app scan (DAST) looks at a running app from the outside, the way a visitor would. It is **off by default**, because it sends real requests to the app.
 
-It only looks. ZAP 2.17.0 follows links for a minute with GET requests, never submits a form, and applies passive rules. Nuclei 3.11.1 runs detection templates only; templates that send attacks, log in, upload files or change state are removed when the vulnerability data is downloaded. On a small app that is about 6,500 GET requests, roughly 2 minutes. It still asks for paths like `/.env` or admin pages, so **scan only apps you own or have written permission to test**.
+It only looks. ZAP 2.17.0 follows links for a minute with GET requests, never submits a form, and applies passive rules. Nuclei 3.11.1 runs detection templates only; templates that send attacks, log in, upload files or change state are removed when the vulnerability data is downloaded. On a small app that is about 6,500 GET requests, roughly 2 minutes. It still asks for paths like `/.env` or admin pages, so **scan only apps you own or have written permission to test**. A third scanner, Artemis, is optional; its injection checks are the one part that sends attacks, see [Artemis](#artemis).
 
 ## Turn it on
 
@@ -54,3 +54,34 @@ One finding per origin, URL path, parameter and issue. `/item/42` and `/item/43`
 <a href="../assets/screens/finding-dast-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-dast-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-dast-dark.webp#only-dark" alt="A web app finding on juice-shop: the URL, method and redacted evidence from the response"></picture></a>
 
 With the API: `GET /v1/findings?kind=dast`.
+
+## Artemis
+
+Artemis 4.0.0 is an optional third scanner, off by default. When it is on, every web app scan runs it after ZAP and Nuclei, from the root of the target's origin. It runs in the same kind of sandbox on the same DAST network, at the same rate (`BERITE_DAST_RATE`). Each Artemis run gets `BERITE_DAST_MAX_REQUESTS` / `BERITE_DAST_RATE` seconds, like Nuclei; past that the scan fails with `request_cap`.
+
+`BERITE_DAST_ARTEMIS` has three values:
+
+| Value | What Artemis checks |
+|---|---|
+| `off` (default) | Nothing; Artemis does not run. |
+| `detect` | Exposed files (backups, SQL dumps, password and configuration files) from a list of about 400 paths, version control folders (`.git`, `.svn`, `.hg`) and directory listings. Requests are reads, like Nuclei's. |
+| `inject` | Everything `detect` checks, then SQL injection, path traversal (LFI) and command injection probes on the pages it finds. |
+
+!!! danger "The injection checks attack the app"
+    With `inject`, Artemis sends SQL, path traversal and shell command payloads to every parameter it finds. They can change or delete data. Use it only on a disposable test copy of an app you own.
+
+Artemis never scans other ports or hosts, looks up subdomains, guesses passwords or contacts a third party. Every request goes through a proxy inside its sandbox that refuses any other origin.
+
+On our test app, the `detect` run took 30 to 50 seconds and about 420 requests, and the `inject` run 2 to 2.5 minutes and 150 to 4,300 requests: Artemis tries the pages in a random order and stops at the first hit. On OWASP Juice Shop they took 44 seconds (417 requests) and about 3 minutes (6,300 requests). Each run adds up to one window of `BERITE_DAST_MAX_REQUESTS` / `BERITE_DAST_RATE` seconds (10 minutes by default) to a scan, so raise `BERITE_SCAN_TIMEOUT` with it, for example to `40m` with `inject`. A web app scan that runs past it fails with `timeout` and is not retried. With `inject`, a scan gets one attempt: if it fails, or the worker stops during it, it is not retried, so its injection checks never run twice in one scan. A scheduled rescan (`BERITE_RESCAN_INTERVAL`) is a new scan and runs them again.
+
+To turn it on, in Berite's `.env`:
+
+1. Add `artemis` to `COMPOSE_PROFILES` (for example `COMPOSE_PROFILES=artemis`, or `COMPOSE_PROFILES=git,artemis`). Compose then builds its image.
+2. Set `BERITE_DAST_ARTEMIS=detect` (or `inject`).
+3. Run `docker compose up -d --build` in Berite's folder.
+
+!!! warning "Not verified yet"
+    These steps weren't run on our fresh test install; the Artemis runs above were.
+
+Artemis findings are fixed only by a scan that ran Artemis. Injection and directory listing findings never turn fixed: those checks try a random sample of pages and stop at the first hit, so a scan that doesn't report one can't show it is gone. They stay open until you ignore them. An injection finding is one per page and check, whichever parameter a run names. Turning Artemis off, or going from `inject` back to `detect`, leaves their findings open.
+

@@ -28,7 +28,7 @@ test('TC-27 landing page weight ≤ 150 KB (all response bodies as transferred)'
 // Pages describe capabilities, not third-party tools (names live in /lawyers.txt). Shell commands are exempt,
 // so docker/curl/jq are not in the list.
 const TOOL_NAMES = [
-  'Gitleaks', 'Syft', 'Grype', 'OSV-Scanner', 'Trivy', 'Opengrep', 'Semgrep', 'ZAP', 'Nuclei', 'Prowler', 'GuardDog',
+  'Gitleaks', 'Syft', 'Grype', 'OSV-Scanner', 'Trivy', 'Opengrep', 'Semgrep', 'ZAP', 'Nuclei', 'Artemis', 'Prowler', 'GuardDog',
   'Postgres', 'PostgreSQL', 'Debian', 'Alpine', 'JetBrains', 'Playwright', 'Penpot', 'Hadolint', 'GitHub', 'GitLab',
   'Jira', 'Aikido', 'Strix', 'SonarQube', 'OpenVAS', 'Anchore',
 ];
@@ -36,7 +36,7 @@ const TOOL_NAMES = [
 // the names are proper nouns, and "grant" is a word. Hosts and IaC formats are not scanners (trademark line).
 const SCANNERS = [
   'Gitleaks', 'Syft', 'Grype', 'OSV-Scanner', 'govulncheck', 'Trivy', 'Grant', 'Bandit', 'gosec', 'Opengrep',
-  'Semgrep', 'ZAP', 'Nuclei', 'Prowler', 'GuardDog', 'Kubescape', 'Hadolint', 'CodeQL',
+  'Semgrep', 'ZAP', 'Nuclei', 'Artemis', 'Prowler', 'GuardDog', 'Kubescape', 'Hadolint', 'CodeQL',
 ];
 // The copy describes what is checked; the names live only in one collapsed
 // "Which scanners?" disclosure. App fragments (`data-ui`) keep the app's own "Reported by" data.

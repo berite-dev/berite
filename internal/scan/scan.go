@@ -54,9 +54,11 @@ type Service struct {
 	// BERITE_OPENGREP_RULES (worker): a host dir mounted read-only over the image's /rules; "" = the image's rule pack.
 	OpengrepRules string
 	Tool          sarif.Tool // tool.driver of the SARIF export: Berite's name, version, source URL (as /v1/meta)
-	// DAST. DASTTargets (api + worker): canonical origins from BERITE_DAST_TARGETS, empty = DAST off. Worker only:
-	// the internal docker network the scanners join, Nuclei's requests per second and requests per scan.
+	// DAST. DASTTargets (api + worker): canonical origins from BERITE_DAST_TARGETS, empty = DAST off. DASTArtemis
+	// (api + worker): BERITE_DAST_ARTEMIS, one of ArtemisModes ("" = off). Worker only: the internal docker network
+	// the scanners join, the requests per second and per scanner run of Nuclei and Artemis.
 	DASTTargets               []string
+	DASTArtemis               string
 	DASTNetwork               string
 	DASTRate, DASTMaxRequests int
 	// Git providers (git.go). GitHub, GitLab: both roles (Host checks repo URLs); tokens in the worker only.
@@ -148,7 +150,7 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 			web.JSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		names, target = dastScanners, &path // the target is also the scan's asset (path)
+		names, target = s.dastNames(), &path // the target is also the scan's asset (path)
 	} else if path, err = Resolve(s.Root, in.Path); err != nil {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -176,7 +178,11 @@ func (s *Service) enqueue(ctx context.Context, db interface {
 		if base != "" { // a PR/MR's target branch
 			return queue.Enqueue(ctx, tx, JobKind, map[string]any{"scan_id": id, "base": base})
 		}
-		return queue.Enqueue(ctx, tx, JobKind, map[string]int64{"scan_id": id})
+		enq := queue.Enqueue
+		if target != nil && slices.Contains(strings.Split(names, ","), artemisInject.name) {
+			enq = queue.EnqueueOnce // a retry, or a re-claim after a worker died, would send the injection payloads again
+		}
+		return enq(ctx, tx, JobKind, map[string]int64{"scan_id": id})
 	})
 	return id, err
 }
@@ -650,13 +656,13 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	}
 	s.cleanup(p.ScanID) // a crashed or killed attempt leaves its clone and copy behind
 	defer s.cleanup(p.ScanID)
-	var path, typ string
+	var path, typ, names string
 	var target, ref, image, cloud *string
 	var repoID *int64
 	var pr *int
 	var untracked bool
 	err := s.Pool.QueryRow(ctx, `UPDATE scan SET status = 'running', started_at = now(), finished_at = NULL, error = NULL, saving_at = NULL
-		WHERE id = $1 AND status <> 'canceled' RETURNING path, include_untracked, target, ref, repo_id, pr, type, image, cloud`, p.ScanID).Scan(&path, &untracked, &target, &ref, &repoID, &pr, &typ, &image, &cloud)
+		WHERE id = $1 AND status <> 'canceled' RETURNING path, include_untracked, target, ref, repo_id, pr, type, image, cloud, scanner`, p.ScanID).Scan(&path, &untracked, &target, &ref, &repoID, &pr, &typ, &image, &cloud, &names)
 	if errors.Is(err, pgx.ErrNoRows) { // canceled while queued; its job ends here, never run
 		var isPR bool
 		if s.Pool.QueryRow(ctx, `SELECT pr IS NOT NULL FROM scan WHERE id = $1 AND status = 'canceled'`, p.ScanID).Scan(&isPR) == nil {
@@ -678,7 +684,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	actx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	tick := time.NewTicker(heartbeat)
-	tr := newTracker(planned(typ, cloud, image, target, ref), func(c context.Context, b []byte) error {
+	tr := newTracker(planned(typ, names, cloud, image, target, ref), func(c context.Context, b []byte) error {
 		var cancel bool
 		err := s.Pool.QueryRow(c, "UPDATE scan SET progress = $2 WHERE id = $1 RETURNING cancel_requested_at IS NOT NULL", p.ScanID, b).Scan(&cancel)
 		if cancel {
@@ -696,7 +702,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	case image != nil:
 		err = s.runImage(ctx, p.ScanID, *image)
 	case target != nil:
-		err = s.runDAST(ctx, p.ScanID, *target)
+		err = s.runDAST(ctx, p.ScanID, *target, names)
 	case ref != nil:
 		err = s.runRepo(ctx, p.ScanID, path, repoID, *ref, pr, p.Base)
 	default:
@@ -717,9 +723,10 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 		// a retry cannot fix these (or the error says so itself: deterministic clone failures)
 		if errors.Is(err, queue.ErrNoRetry) {
 			status = "failed"
-		} else if strings.HasPrefix(class, "vulndb_") || slices.Contains([]string{"path_rejected", "target_rejected", "dast_network", "request_cap",
+		} else if strings.HasPrefix(class, "vulndb_") || slices.Contains([]string{"path_rejected", "target_rejected", "dast_network", "dast_artemis", "request_cap",
 			"scanner_oom", "scanner_incomplete", "scanner_failed", "repo_deleted", "repo_rejected", "git_network", "image_missing", "image_too_large", "image_unsupported",
-			"cloud_not_configured", "cloud_network", "cloud_auth", "cloud_unreachable"}, class) {
+			"cloud_not_configured", "cloud_network", "cloud_auth", "cloud_unreachable"}, class) ||
+			class == "timeout" && target != nil { // a dast retry repeats its requests (and active checks) and hits the same limit
 			err = fmt.Errorf("%w: %w", queue.ErrNoRetry, err)
 			status = "failed"
 		} else if queue.LastAttempt(ctx) {
@@ -1293,7 +1300,8 @@ func upArgs(u up, asset string, scanID int64) []any {
 // blind to it. Ignored findings are never fixed or counted. gaps are the declared dependencies it could not check.
 // Scope by scan type: an import fixes only sast findings of its own tools (scan.scanner), any other scan never fixes
 // an imported (non-Bandit, non-gosec) sast finding, nor a Bandit/gosec one under BERITE_SAST_MIN_SEVERITY (not
-// reported, so left as it is).
+// reported, so left as it is). A dast scan fixes a finding only if every scanner that reported it ran (scan.scanner):
+// the Artemis runs are opt-in, so switching one off must not close its findings.
 func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int, tracked []string, gaps []coverageGap) error {
 	below := []string{}
 	for sev := range severityRank {
@@ -1317,7 +1325,11 @@ func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int
 			AND (SELECT CASE WHEN sc.type = 'import' THEN f.kind = 'sast' AND f.scanner = ANY(string_to_array(sc.scanner, ','))
 				ELSE f.kind <> 'sast' OR f.scanner = ANY($4) AND f.severity <> ALL($5) END
 				-- a cloud scan fixes only findings of the accounts its results came from
-				AND (f.kind <> 'cloud' OR f.account = ANY(coalesce(sc.cloud_accounts, '{}'))) FROM scan sc WHERE sc.id = $2)`,
+				AND (f.kind <> 'cloud' OR f.account = ANY(coalesce(sc.cloud_accounts, '{}')))
+				-- dast: only by a scan that ran all its sources; never a sampled check's (it can't prove absence)
+				AND (f.kind <> 'dast' OR NOT EXISTS (SELECT 1 FROM finding_source fs WHERE fs.finding_id = f.id
+					AND (fs.scanner <> ALL(string_to_array(sc.scanner, ',')) OR fs.scanner = 'artemis-inject'
+						OR starts_with(fs.rule_id, 'directory_index:')))) FROM scan sc WHERE sc.id = $2)`,
 			path, scanID, tracked, sastScanners, below)
 		if err != nil {
 			return err

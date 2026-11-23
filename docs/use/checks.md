@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-05
+revision_date: 2026-11-23
 ---
 
 # What Berite checks
@@ -13,7 +13,7 @@ Berite doesn't write its own scanners. It runs well-known open-source ones, each
 | `license` | Licenses | Grant 0.8.0 | Packages under a license you don't allow |
 | `iac` | IaC | Trivy 0.76.2 | Risky settings in Terraform, Kubernetes, Dockerfiles and similar files |
 | `sast` | Code | Bandit 1.9.4 (Python), gosec 2.30.0 (Go), Opengrep 2.0.0 (JavaScript, TypeScript, Ruby, Rust) | Risky code: injection, weak crypto, unsafe deserialization |
-| `dast` | DAST | ZAP 2.17.0, Nuclei 3.11.1 | Problems a running web app shows from the outside. Off by default, see [Web apps](web-apps.md). |
+| `dast` | DAST | ZAP 2.17.0, Nuclei 3.11.1, optionally Artemis 4.0.0 | Problems a running web app shows from the outside; with Artemis, also exposed files and, if you turn them on, injection flaws. Off by default, see [Web apps](web-apps.md). |
 | `cloud` | Cloud | Prowler 5.50.0 | Risky settings in a cloud account, see [Cloud accounts](cloud-accounts.md) |
 
 ## Reachability for Go

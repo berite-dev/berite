@@ -36,9 +36,9 @@ Go 1.27.4
              https://github.com/golang/go/blob/go1.27.4/LICENSE
   URL:       https://go.dev/
   Used for:  the language, compiler and standard library of Berite and of
-             our Gitleaks, Syft, Grype, OSV-Scanner, Grant, Nuclei, gosec
-             and govulncheck builds; the gosec and govulncheck images carry
-             the Go toolchain itself
+             our Gitleaks, Syft, Grype, OSV-Scanner, Grant, Nuclei, katana,
+             gosec and govulncheck builds; the gosec and govulncheck images
+             carry the Go toolchain itself
 
 pgx 5.11.0
   Copyright: Copyright (c) 2013-2021 Jack Christensen
@@ -305,6 +305,56 @@ Nuclei 3.11.1
   URL:       https://github.com/projectdiscovery/nuclei
   Used for:  template checks of web apps you own; we build it from source
 
+Artemis 4.0.0
+  Copyright: Copyright (c) 2022, CERT Polska
+  Licence:   BSD-3-Clause (checked 2026-11-23)
+             https://github.com/CERT-Polska/Artemis/blob/v4.0.0/LICENSE
+  URL:       https://github.com/CERT-Polska/Artemis
+  Used for:  optional checks of web apps you own: exposed files, version
+             control folders and directory listings, and, when you turn
+             them on, SQL injection, path traversal and command injection
+             probes. Our image runs six of its modules and changes five
+             places in its code, so that it contacts no third party and
+             stays on the target's origin; deploy/artemis/Dockerfile in
+             Berite's source lists them. Its licence ships in the image
+             as /opt/artemis/LICENSE.
+
+Karton 5.9.1 (karton-core)
+  Copyright: Copyright (c) 2020, CERT Polska
+  Licence:   BSD-3-Clause (checked 2026-11-23)
+             https://github.com/CERT-Polska/karton/blob/v5.9.1/LICENSE
+  URL:       https://github.com/CERT-Polska/karton
+  Used for:  Artemis' task queue, inside the Artemis image
+
+katana 1.7.0
+  Copyright: Copyright (c) 2022 ProjectDiscovery
+  Licence:   MIT (checked 2026-11-23)
+             https://github.com/projectdiscovery/katana/blob/v1.7.0/LICENSE.md
+  URL:       https://github.com/projectdiscovery/katana
+  Used for:  finding the pages Artemis' injection checks probe; we build it
+             from source
+
+Python packages in the Artemis image
+  51 packages, pinned with their hashes in deploy/artemis/requirements.txt
+  of Berite's source. The large ones: boto3, botocore and s3transfer
+  (Amazon.com, Apache-2.0, NOTICE in section 6; this image's Botocore
+  NOTICE is botocore-1.35.81.dist-info/NOTICE), SQLAlchemy and alembic
+  (MIT), aiohttp (Apache-2.0 AND MIT), pydantic (MIT), redis (MIT) and
+  dnspython (ISC).
+  By licence: 23 MIT (greenlet also PSF-2.0), 14 Apache-2.0 (aiohttp also
+  MIT; requests, aiofiles, propcache and yarl also with a NOTICE, section
+  6), 5 BSD (2- and 3-clause), 3 MPL-2.0 (orjson also Apache-2.0 OR MIT),
+  2 PSF-2.0, 2 LGPL-3.0-or-later (psycopg2-binary and
+  multiprocessing-logging; their source: section 8), 1 ISC, 1 0BSD.
+  psycopg2-binary's wheel bundles libpq (PostgreSQL), OpenSSL 3
+  (Apache-2.0), MIT Kerberos 5 and libcom_err (MIT), OpenLDAP
+  (OLDAP-2.8), Cyrus SASL (its BSD-style licence) and keyutils
+  (LGPL-2.1-or-later); greenlet's and pydantic-core's bundle the GCC
+  runtime (GPL-3.0-or-later WITH GCC-exception-3.1).
+  Licence files: in the image, in each package's .dist-info folder under
+  /usr/local/lib/python3.13/site-packages
+  Used for:  running Artemis, its task queue and its database migrations
+
 Prowler 5.50.0
   Copyright: Prowler (prowler-cloud) and contributors
   Licence:   Apache-2.0 (checked 2026-11-18)
@@ -408,10 +458,11 @@ Alpine Linux 3.24
              (/lib/apk/db/installed) and on
              https://pkgs.alpinelinux.org/packages?branch=v3.24
   URL:       https://alpinelinux.org/
-  Used for:  the base system of the PostgreSQL, Bandit, ZAP, Prowler, Git,
-             Tinyproxy and HAProxy images. In all seven: musl 1.2.6 (MIT;
-             Copyright (c) 2005-2020 Rich Felker, et al.), BusyBox 1.37.0,
-             apk-tools 3.0.8 and alpine-baselayout (GPL-2.0-only),
+  Used for:  the base system of the PostgreSQL, Bandit, ZAP, Prowler,
+             Artemis, Git, Tinyproxy and HAProxy images. In all eight: musl
+             1.2.6 (MIT; Copyright (c) 2005-2020 Rich Felker, et al.),
+             BusyBox 1.37.0, apk-tools 3.0.8 (3.0.9 in Artemis) and
+             alpine-baselayout (GPL-2.0-only),
              OpenSSL 3.5.9 (Apache-2.0), zlib (Zlib), ca-certificates
              (MPL-2.0 AND MIT). PostgreSQL, Bandit, ZAP and Prowler also
              carry GNU readline 8.3 and gdbm 1.26 (GPL-3.0-or-later);
@@ -429,7 +480,17 @@ Alpine Linux 3.24
              LGPL-3.0-or-later); PostgreSQL 18 also carries brotli, c-ares,
              libpsl and nghttp2 (MIT) and liburing (LGPL-2.1-or-later OR
              MIT), Git also PCRE2 (BSD-3-Clause). HAProxy also
-             carries PCRE2 and Lua 5.4 (MIT).
+             carries PCRE2 and Lua 5.4 (MIT). Artemis also carries the
+             libraries of Python's Alpine image (SQLite 3.53, public domain;
+             xz 5.8, 0BSD; bzip2, bzip2-1.0.6; libffi, MIT; ncurses, X11;
+             libuuid, BSD-3-Clause), GNU readline 8.3 and gdbm 1.26
+             (GPL-3.0-or-later), libgcc and libstdc++ 15.2 (as above),
+             Valkey 9.0.7 (BSD-3-Clause AND BSD-2-Clause AND MIT),
+             PostgreSQL 18.7 (PostgreSQL) with ICU 78 (ICU), libxml2 (MIT),
+             lz4 (BSD-2-Clause AND GPL-2.0-or-later), zstd (BSD-3-Clause OR
+             GPL-2.0-or-later) and liburing (LGPL-2.1-or-later OR MIT), and
+             GNU coreutils 9.11 (GPL-3.0-or-later) with acl and attr
+             (LGPL-2.1-or-later), skalibs and utmps (ISC).
 
 Docker Official Image "golang"
   Copyright: Copyright (c) 2014 Docker, Inc.
@@ -655,6 +716,11 @@ Their complete source code for the exact versions is published here:
   Tinyproxy: https://github.com/tinyproxy/tinyproxy/tree/1.11.3
   HAProxy: https://www.haproxy.org/download/3.4/src/haproxy-3.4.7.tar.gz
   OpenJDK 17: https://github.com/openjdk/jdk17u/tree/jdk-17.0.21.0.3-ga
+  psycopg2 (the source of psycopg2-binary, in the Artemis image; the
+  libraries its wheel bundles are built by its scripts/build):
+  https://github.com/psycopg/psycopg2/tree/2.9.13
+  multiprocessing-logging (in the Artemis image):
+  https://github.com/jruere/multiprocessing-logging/tree/v0.3.4
 
 
 9. Trademarks

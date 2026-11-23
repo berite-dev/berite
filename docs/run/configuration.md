@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-19
+revision_date: 2026-11-23
 ---
 
 # Configuration
@@ -65,9 +65,10 @@ Off by default. Read [Web apps](../use/web-apps.md) before you turn it on.
 | Setting | Service | Default | What it does |
 |---|---|---|---|
 | `BERITE_DAST_TARGETS` | api, worker | empty (off) | Origins (`scheme://host[:port]`) a web app scan may target, comma-separated. Set the same value for both services. |
+| `BERITE_DAST_ARTEMIS` | api, worker | `off` | Which Artemis runs a web app scan gets: `off`, `detect` (exposed files, version control folders, directory listings) or `inject` (also SQL injection, path traversal and command injection probes). Set the same value for both services; it also needs `artemis` in `COMPOSE_PROFILES`. See [Web apps](../use/web-apps.md#artemis). |
 | `BERITE_DAST_NETWORK` | worker, docker-guard | `berite_dast` | The internal Docker network the web app scanners and their targets join. Compose creates it. |
-| `BERITE_DAST_RATE` | worker | `50` | Nuclei requests per second. |
-| `BERITE_DAST_MAX_REQUESTS` | worker | `30000` | Nuclei requests per scan. Over it, the scan fails with `request_cap`. |
+| `BERITE_DAST_RATE` | worker | `50` | Requests per second of Nuclei and of each Artemis run. |
+| `BERITE_DAST_MAX_REQUESTS` | worker | `30000` | Requests per run of Nuclei and of each Artemis run: each gets this many divided by `BERITE_DAST_RATE` seconds. Over it, the scan fails with `request_cap`. |
 
 ## Repositories and pull requests
 
@@ -121,6 +122,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_GOVULNCHECK_IMAGE` | `berite-govulncheck:1.10.0` |
 | `BERITE_ZAP_IMAGE` | `berite-zap:2.17.0` |
 | `BERITE_NUCLEI_IMAGE` | `berite-nuclei:3.11.1` |
+| `BERITE_ARTEMIS_IMAGE` | `berite-artemis:4.0.0` (built only with `artemis` in `COMPOSE_PROFILES`) |
 | `BERITE_GIT_IMAGE` | `berite-git:2.54.0` |
 | `BERITE_PROWLER_IMAGE` | `berite-prowler:5.50.0` |
 

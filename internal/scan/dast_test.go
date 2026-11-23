@@ -2,6 +2,7 @@ package scan
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -131,6 +132,50 @@ func TestParseDAST(t *testing.T) {
 	if err := parseNuclei(strings.NewReader(`{"template-id":`), func(dastReport) {}); err == nil {
 		t.Error("truncated nuclei output accepted")
 	}
+
+	// Artemis (deploy/artemis/run.py's lines, recorded against a fixture that answers like vulnerable code).
+	art := parseFile(t, "testdata/artemis.jsonl", parseArtemis("artemis"))
+	inj := parseFile(t, "testdata/artemis-inject.jsonl", parseArtemis("artemis-inject"))
+	if len(art) != 5 || len(inj) != 3 {
+		t.Fatalf("artemis %d reports, artemis-inject %d: want 5, 3", len(art), len(inj))
+	}
+	if g := art[4]; g.scanner != "artemis" || g.ruleID != "vcs:exposed_version_control_folder" || g.title != "Exposed version control folder" ||
+		g.severity != "high" || g.url != "http://fixture:8000/.git/config" || g.description != "Found version control system data: git" || g.param != "" {
+		t.Errorf("artemis vcs: %+v", g)
+	}
+	if d := art[0]; d.ruleID != "directory_index:directory_index" || d.severity != "medium" || d.url != "http://fixture:8000/static/css/" ||
+		art[3].title != "Exposed SQL dump" {
+		t.Errorf("artemis directory index: %+v", d)
+	}
+	lfi := inj[1]
+	if lfi.scanner != "artemis-inject" || lfi.ruleID != "lfi_detector:lfi_vulnerability" || lfi.title != "LFI vulnerability" || lfi.severity != "high" ||
+		lfi.param != "name" || lfi.evidence != "/etc/passwd" || !strings.HasPrefix(lfi.url, "http://fixture:8000/file?name=") ||
+		!strings.HasPrefix(lfi.description, "It appears that this URL is vulnerable to LFI") {
+		t.Errorf("artemis-inject lfi: %+v", lfi)
+	}
+	if sq := inj[2]; sq.ruleID != "sql_injection_detector:sql_injection:core" || sq.title != "SQL injection" || sq.param != "id" ||
+		sq.url != `http://fixture:8000/item?id='"` {
+		t.Errorf("artemis-inject sqli: %+v", sq)
+	}
+	if ci := inj[0]; ci.ruleID != "command_injection_detector:command_injection" || ci.param != "" || !strings.HasPrefix(ci.url, "http://fixture:8000/ping?") {
+		t.Errorf("artemis-inject command injection: %+v", ci) // the payload went into many parameters at once
+	}
+	// A severity Artemis' map lacks is info; a truncated line fails the parse.
+	var a []dastReport
+	if err := parseArtemis("artemis")(strings.NewReader(`{"module": "m", "type": "t", "severity": "", "url": "http://h:1/"}`+"\n"),
+		func(d dastReport) { a = append(a, d) }); err != nil || len(a) != 1 || a[0].severity != "info" || a[0].title != "T" {
+		t.Errorf("artemis edge case: %+v %v", a, err)
+	}
+	// Its reason lists the target's URLs: redacted like evidence.
+	key := "AKIA" + strings.Repeat("Q7", 8)
+	a = nil
+	if err := parseArtemis("artemis")(strings.NewReader(`{"module": "m", "type": "t", "url": "http://h:1/", "reason": "Found: http://h:1/keys/`+key+`/"}`+"\n"),
+		func(d dastReport) { a = append(a, d) }); err != nil || len(a) != 1 || a[0].description != "Found: http://h:1/keys/[redacted]/" {
+		t.Errorf("artemis reason not redacted: %+v %v", a, err)
+	}
+	if err := parseArtemis("artemis")(strings.NewReader(`{"module":`), func(dastReport) {}); err == nil {
+		t.Error("truncated artemis output accepted")
+	}
 }
 
 func parseFile(t *testing.T, name string, parse func(io.Reader, func(dastReport)) error) []dastReport {
@@ -193,6 +238,44 @@ func TestMergeDAST(t *testing.T) {
 		t.Errorf("10036-2 templates %v", leak)
 	}
 	t.Logf("%d findings from %d reports", len(got), raw)
+
+	// Artemis and Nuclei reporting one exposed file on one URL are one finding with both sources, under Nuclei's class
+	// (its findings keep their keys); the same Artemis check on another URL, or one Nuclei lacks, stays its own.
+	art := parseFile(t, "testdata/artemis.jsonl", parseArtemis("artemis"))
+	nuc := []dastReport{{scanner: "nuclei", ruleID: "git-config", url: "http://fixture:8000/.git/config", severity: "medium"},
+		{scanner: "nuclei", ruleID: "mysql-dump", url: "http://fixture:8000/backup.sql", severity: "medium"}}
+	merged, _ := mergeDAST("http://fixture:8000", append(nuc, art...))
+	byClass := map[string]dastFinding{}
+	for _, f := range merged {
+		byClass[f.class] = f
+	}
+	if g := byClass["nuclei:git-config"]; len(g.sources) != 2 || g.sources[1].scanner != "artemis" || g.sources[1].id != "vcs:exposed_version_control_folder" ||
+		g.severity != "high" {
+		t.Errorf("git config: %+v", g)
+	}
+	if d := byClass["nuclei:mysql-dump"]; len(d.sources) != 2 || d.template != "/backup.sql" {
+		t.Errorf("sql dump: %+v", d)
+	}
+	// Nuclei's rule id even when only Artemis saw it, so it doesn't depend on which scanner saw it first.
+	if p := byClass["nuclei:htpasswd-detection"]; len(p.sources) != 1 || p.sources[0].scanner != "artemis" || p.ruleID != "htpasswd-detection" {
+		t.Errorf("password file without its Nuclei report: %+v", p)
+	}
+	if n := countFunc(merged, func(f dastFinding) bool { return f.class == "artemis:directory_index:directory_index" }); n != 2 {
+		t.Errorf("%d directory listings, want 2 (/static/, /static/css/)", n)
+	}
+
+	// An SVN folder isn't Nuclei's git-config. Sampled checks key without their parameter: an injection check
+	// reports a batch probe ("") or the minimised parameter at random, so both are one finding, parameter kept.
+	got, _ = mergeDAST("http://h:80", []dastReport{
+		{scanner: "artemis", ruleID: "vcs:exposed_version_control_folder", url: "http://h/.svn/wc.db"},
+		{scanner: "artemis-inject", ruleID: "sql_injection_detector:sql_injection:core", url: "http://h/item?id='\"&a='\"", param: ""},
+		{scanner: "artemis-inject", ruleID: "sql_injection_detector:sql_injection:core", url: "http://h/item?id='\"", param: "id"},
+		{scanner: "artemis", ruleID: "directory_index:directory_index", url: "http://h/files/", param: "x"},
+	})
+	if len(got) != 3 || got[0].class != "artemis:vcs:exposed_version_control_folder" || got[0].ruleID != "vcs:exposed_version_control_folder" ||
+		got[1].keyParam != "" || got[1].param != "" || len(got[1].sources) != 1 || got[2].keyParam != "" || got[2].param != "x" {
+		t.Errorf("svn, sampled checks: %+v", got)
+	}
 
 	// Nuclei's other classes stay per URL template; the stable url pick.
 	got, _ = mergeDAST("http://h:80", []dastReport{
@@ -397,6 +480,62 @@ func TestNucleiDone(t *testing.T) {
 		var ce *classErr
 		if want == "" && err != nil || want != "" && (!errors.As(err, &ce) || ce.class != want) {
 			t.Errorf("%q: %v, want %q", in, err, want)
+		}
+	}
+}
+
+// artemisDone accepts only a stats line with tasks and no crashed task or error result; run.py prints it last.
+func TestArtemisDone(t *testing.T) {
+	stats := func(tasks, crashed, errors int) string {
+		return fmt.Sprintf(`{"tasks": %d, "crashed": %d, "errors": %d, "reports": 5, "requests": 3577, "refused": 2}`,
+			tasks, crashed, errors)
+	}
+	failed := `{"error": {"module": "bruter", "reason": "connection to the target failed"}}` + "\n"
+	for in, want := range map[string]string{
+		"a log line\n" + stats(6, 0, 0) + "\n": "",
+		stats(6, 1, 0):                         "scanner_incomplete",
+		failed + stats(6, 0, 1) + "\n":         "scanner_incomplete",
+		stats(0, 0, 0):                         "scanner_incomplete", // nothing ran
+		`{"failed": "postgres exited 1: …"}`:   "scanner_incomplete",
+		"":                                     "scanner_incomplete",
+	} {
+		err := artemisDone(in)
+		var ce *classErr
+		if want == "" && err != nil || want != "" && (!errors.As(err, &ce) || ce.class != want) {
+			t.Errorf("%q: %v, want %q", in, err, want)
+		}
+		if strings.HasPrefix(in, failed) && !strings.Contains(fmt.Sprint(err), "connection to the target failed") {
+			t.Errorf("%v: the error result's reason is missing", err)
+		}
+	}
+}
+
+// BERITE_DAST_ARTEMIS sets what a new dast scan records (and so runs); the worker refuses a recorded Artemis run its
+// own setting does not allow before it sends any request.
+func TestDASTArtemisMode(t *testing.T) {
+	for mode, want := range map[string]string{"": "zap,nuclei", "off": "zap,nuclei", "detect": "zap,nuclei,artemis",
+		"inject": "zap,nuclei,artemis,artemis-inject"} {
+		if got := (&Service{DASTArtemis: mode}).dastNames(); got != want {
+			t.Errorf("%q: %q, want %q", mode, got, want)
+		}
+	}
+	for _, c := range []struct {
+		mode, names string
+		refused     bool
+	}{
+		{"off", "zap,nuclei,artemis", true},
+		{"", "zap,nuclei,artemis", true},
+		{"detect", "zap,nuclei,artemis,artemis-inject", true},
+		{"detect", "zap,nuclei,artemis", false},
+		{"inject", "zap,nuclei,artemis,artemis-inject", false},
+		{"off", "zap,nuclei", false},
+	} {
+		// VulnDB is empty, so a scan that passes the check fails right after it, at the DAST data guard.
+		s := &Service{DASTTargets: []string{"http://app:8080"}, DASTArtemis: c.mode}
+		err := s.runDAST(context.Background(), 1, "http://app:8080/", c.names)
+		var ce *classErr
+		if refused := errors.As(err, &ce) && ce.class == "dast_artemis"; refused != c.refused || err == nil {
+			t.Errorf("%q running %s: %v, want refused %t", c.mode, c.names, err, c.refused)
 		}
 	}
 }

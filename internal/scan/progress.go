@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -48,14 +49,15 @@ const (
 
 // planned is the number of checks an attempt of each scan type runs: repo/PR = Clone +
 // the path scan's 10 (Gitleaks, Syft, govulncheck, Grype, OSV-Scanner, Trivy, Grant, Bandit, gosec, Opengrep).
-func planned(typ string, cloud, image, target, ref *string) int {
+// names is scan.scanner.
+func planned(typ, names string, cloud, image, target, ref *string) int {
 	switch {
 	case typ == "import", cloud != nil:
 		return 1 // SARIF import; Prowler
 	case image != nil:
 		return 4 // Image export, Syft, Grype, OSV-Scanner
 	case target != nil:
-		return 2 // ZAP, Nuclei
+		return strings.Count(names, ",") + 1 // ZAP, Nuclei, then the Artemis runs it has
 	case ref != nil:
 		return 11
 	}

@@ -1,0 +1,5 @@
+{"module": "directory_index", "type": "directory_index", "severity": "medium", "url": "http://fixture:8000/static/css/", "reason": "Found directories with index enabled: http://fixture:8000/static/, http://fixture:8000/static/css/"}
+{"module": "directory_index", "type": "directory_index", "severity": "medium", "url": "http://fixture:8000/static/", "reason": "Found directories with index enabled: http://fixture:8000/static/, http://fixture:8000/static/css/"}
+{"module": "bruter", "type": "exposed_password_file", "severity": "high", "url": "http://fixture:8000/.htpasswd", "reason": "Found URLs: http://fixture:8000/.htpasswd, http://fixture:8000/backup.sql"}
+{"module": "bruter", "type": "exposed_sql_dump", "severity": "high", "url": "http://fixture:8000/backup.sql", "reason": "Found URLs: http://fixture:8000/.htpasswd, http://fixture:8000/backup.sql"}
+{"module": "vcs", "type": "exposed_version_control_folder", "severity": "high", "url": "http://fixture:8000/.git/config", "reason": "Found version control system data: git"}

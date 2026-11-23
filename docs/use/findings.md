@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-05
+revision_date: 2026-11-23
 ---
 
 # Findings
@@ -71,7 +71,7 @@ A scan marks a finding fixed only if it could have seen it. Some examples:
 
 - A scan of tracked files never fixes a finding in an untracked file.
 - A scan of the `feature` branch never fixes a finding on `main`. Each branch, tag or pull request keeps its own findings.
-- A web app scan fixes findings only after Nuclei ran all its checks.
+- A web app scan fixes findings only after Nuclei and Artemis ran all their checks, and only findings that every scanner which reported them checked again: turning Artemis or its injection checks off leaves their findings open.
 - A cloud service the scanner couldn't read keeps its open findings open.
 
 ## Filter the list
