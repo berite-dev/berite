@@ -98,7 +98,8 @@ h2 { font-size: var(--l); line-height: 1.05; font-weight: 500; letter-spacing: -
 
 /* ---------- hero: fragment on a shaped stage ---------- */
 .hero { position: relative; min-height: max(760px, calc(100svh - 64px)); overflow: hidden; }
-.say { position: relative; z-index: 1; width: calc(6 * var(--col)); margin: 0 var(--m); padding-top: 112px; }
+.say { position: relative; z-index: 1; width: calc(6 * var(--col)); margin: 0 var(--m); padding-top: 112px; pointer-events: none; }
+.say :is(h1, p, a) { pointer-events: auto; } /* the column's empty box overlaps the ledger's first button */
 h1 { font-size: var(--xl); line-height: 1; font-weight: 500; letter-spacing: -0.035em; }
 h1 .line { display: block; overflow: hidden; padding-bottom: 0.1em; margin-bottom: -0.1em; } /* the mask for the line reveal; room for descenders */
 h1 .line > span { display: block; }

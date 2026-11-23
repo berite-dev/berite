@@ -8,8 +8,8 @@
   root.classList.add("js");
   var still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  // 1. severity filter: one severity at a time, like the app with a severity picked. The hero opens on High and never
-  //    shows all six rows at once, so it fits a laptop screen.
+  // 1. severity filter: one severity at a time, like the app with a severity picked. The hero opens on Critical (most
+  //    severe first) and never shows all ten rows at once, so it fits a laptop screen.
   var ledger = document.querySelector(".frag-findings .ledger");
   if (ledger) {
     var rows = document.querySelectorAll(".frag-findings tbody tr");
