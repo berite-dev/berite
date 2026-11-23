@@ -13,6 +13,7 @@ Each failed check on a resource becomes a `cloud` finding with the resource, acc
 | AWS | Available |
 | Azure | Available |
 | Google Cloud | Available |
+| OCI (Oracle Cloud) | **Coming soon** |
 
 !!! warning "Tested against emulators only"
     We tested cloud scans against local emulators of AWS, Azure and Google Cloud, never a real account. A check an emulator can't answer shows up as a coverage gap, never as a pass.
