@@ -6,7 +6,7 @@
 # jackson parser DoS / polymorphic-typing bypasses (ZAP parses its own config and the target's JSON; a hostile target
 # could at worst hang the sandbox, which the scan timeout and 1 GiB cap bound). Recheck on every ZAP bump; drop an
 # entry as soon as its add-on has a fix. Everything else (OS packages, Python) must stay at 0 high/critical, except the
-# sqlite-libs rows and the python3 FIPS row at the end (no fix yet).
+# sqlite-libs, python3 FIPS and OpenSSL rows at the end (no fix yet).
 # One entry per vulnerability + package name/version + jar: a new CVE in these jars fails the gate again.
 ignore:
   # commonlib-release-1.44.0.zap
@@ -45,6 +45,20 @@ ignore:
   - { vulnerability: CVE-2026-119374, package: { name: sqlite-libs, version: 3.53.4-r0, type: apk } }
   - { vulnerability: CVE-2026-119379, package: { name: sqlite-libs, version: 3.53.4-r0, type: apk } }
   - { vulnerability: CVE-2026-119586, package: { name: sqlite-libs, version: 3.53.4-r0, type: apk } }
-  # python3 3.14.10-r1: hashlib FIPS-enforcement regression, only with OpenSSL in FIPS mode (never here); no Alpine or
-  # upstream 3.14.11 yet (2026-11-15). Drop when Alpine ships a fixed python3 and this image is rebuilt.
+  # python3 3.14.10-r1: hashlib FIPS-enforcement regression, only with OpenSSL in FIPS mode (never here); no Alpine
+  # fix yet. Drop when Alpine ships a fixed python3 and this image is rebuilt.
   - { vulnerability: CVE-2026-119170, package: { name: python3, version: 3.14.10-r1, type: apk } }
+  # OpenSSL 3.5.9-r1: 5 CVEs x libssl3/libcrypto3, no Alpine fix yet. ZAP talks to the target with Java's own TLS
+  # (no OpenSSL); Python only writes the plan and serves plain HTTP on 127.0.0.1. No file in the image imports a QUIC
+  # method, SSL_dane_enable, CMS_verify/PKCS7_verify or PEM_X509_INFO_read_bio_ex (c_rehash, install time only, passes
+  # no stack). Drop when Alpine ships openssl > 3.5.9-r1 and this image is rebuilt.
+  - { vulnerability: CVE-2026-124709, package: { name: libssl3, version: 3.5.9-r1, type: apk } } # QUIC server stream leak
+  - { vulnerability: CVE-2026-124709, package: { name: libcrypto3, version: 3.5.9-r1, type: apk } }
+  - { vulnerability: CVE-2026-107494, package: { name: libssl3, version: 3.5.9-r1, type: apk } } # QUIC RETIRE_CONNECTION_ID OOM
+  - { vulnerability: CVE-2026-107494, package: { name: libcrypto3, version: 3.5.9-r1, type: apk } }
+  - { vulnerability: CVE-2026-121482, package: { name: libssl3, version: 3.5.9-r1, type: apk } } # CMS/PKCS#7 verify with CRLs
+  - { vulnerability: CVE-2026-121482, package: { name: libcrypto3, version: 3.5.9-r1, type: apk } }
+  - { vulnerability: CVE-2026-84786, package: { name: libssl3, version: 3.5.9-r1, type: apk } } # DANE client NULL deref
+  - { vulnerability: CVE-2026-84786, package: { name: libcrypto3, version: 3.5.9-r1, type: apk } }
+  - { vulnerability: CVE-2026-107493, package: { name: libssl3, version: 3.5.9-r1, type: apk } } # PEM_X509_INFO caller stack UAF
+  - { vulnerability: CVE-2026-107493, package: { name: libcrypto3, version: 3.5.9-r1, type: apk } }
