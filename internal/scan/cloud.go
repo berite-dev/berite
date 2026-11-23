@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -63,17 +64,45 @@ const (
 	maxProwlerLogMsg  = 64 << 10 // kept of one record's message; only its start is matched
 )
 
-// cloudExcluded are the AWS checks never run: ec2_elastic_ip_shodan calls shodan.io; codepipeline_project_repo_private
-// HEADs github.com/gitlab.com, which cloud-proxy refuses, and Prowler reads a refused call as "private" (a false
-// PASS). Their open findings stay open (runCloud).
-var cloudExcluded = []string{"ec2_elastic_ip_shodan", "codepipeline_project_repo_private"}
+// cloudExcluded are the checks never run, per provider: the *_shodan ones call shodan.io (with no key they only log an
+// error); codepipeline_project_repo_private HEADs github.com/gitlab.com, which cloud-proxy refuses, and Prowler reads a
+// refused call as "private" (a false PASS). Their open findings stay open (runCloud).
+var cloudExcluded = map[string][]string{"aws": {"ec2_elastic_ip_shodan", "codepipeline_project_repo_private"},
+	"azure": {"network_public_ip_shodan"}, "gcp": {"compute_public_address_shodan"}}
 
 // CloudAccount is one provider's cloud scanning config, from the worker's env (ParseClouds).
 type CloudAccount struct {
-	Env    []string       // credentials, KEY=value: only the Prowler sandbox's env; never argv, logs, the DB or the api
+	Env    []string       // credentials (+ endpoint settings), KEY=value: only the Prowler sandbox's env; never argv, logs, the DB or the api
 	Args   []string       // provider flags (role ARN, auth mode, key file path inside the sandbox): no secrets
-	Mounts []docker.Mount // GCP: the service account key file, read-only
+	Mounts []docker.Mount // GCP: the service account key file; Azure: the emulator's CA; read-only
 	Hosts  []string       // the API hosts a scan reaches (GET /v1/outbound)
+	// Direct: an endpoint override (BERITE_<P>_ENDPOINT_URL) on the cloud network, reached without cloud-proxy, so a
+	// host Prowler hard-codes elsewhere (Azure's Graph for the tenant name) can't resolve instead of reaching the cloud.
+	Direct bool
+}
+
+// cloudPublicEnv are the Env keys that hold no secret: secretsOut keeps them (they explain a failure).
+var cloudPublicEnv = []string{"AWS_ENDPOINT_URL", "BERITE_AZURE_ENDPOINT_URL", "AZURE_AUTHORITY_HOST", "REQUESTS_CA_BUNDLE",
+	"SSL_CERT_FILE", "BERITE_GCP_ENDPOINT_URL"}
+
+// endpointHost is host[:port] of an endpoint override that is exactly <scheme>://host[:port][/] with one of schemes,
+// else "".
+func endpointHost(v string, schemes ...string) string {
+	u, err := url.Parse(v)
+	if err != nil || u.Host == "" || !slices.Contains(schemes, u.Scheme) || strings.TrimSuffix(v, "/") != u.Scheme+"://"+u.Host {
+		return ""
+	}
+	// an empty or out-of-range port would only fail at run time
+	if port, err := strconv.Atoi(cmp.Or(u.Port(), "1")); err != nil || port < 1 || port > 65535 || strings.HasSuffix(u.Host, ":") {
+		return ""
+	}
+	return u.Host
+}
+
+// regularFile reports whether f is the absolute path of a regular file the worker can see.
+func regularFile(f string) bool {
+	fi, err := os.Stat(f)
+	return err == nil && fi.Mode().IsRegular() && filepath.IsAbs(f)
 }
 
 // cloudVars says per provider what turns it on (the 400 text when it is off).
@@ -101,7 +130,7 @@ func ParseClouds(getenv func(string) string) (map[string]*CloudAccount, error) {
 		return nil, errors.New("BERITE_AWS_ROLE_ARN: want arn:aws:iam::<12-digit account>:role/<name>")
 	case id != "":
 		a := &CloudAccount{Env: []string{"AWS_ACCESS_KEY_ID=" + id, "AWS_SECRET_ACCESS_KEY=" + secret},
-			Args: append([]string{"--excluded-check"}, cloudExcluded...), Hosts: []string{"*.amazonaws.com"}}
+			Args: append([]string{"--excluded-check"}, cloudExcluded["aws"]...), Hosts: []string{"*.amazonaws.com"}}
 		if token != "" {
 			a.Env = append(a.Env, "AWS_SESSION_TOKEN="+token)
 		}
@@ -109,28 +138,84 @@ func ParseClouds(getenv func(string) string) (map[string]*CloudAccount, error) {
 			a.Args = append(a.Args, "--role", role)
 		}
 		if endpoint != "" {
-			u, err := url.Parse(endpoint)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
+			h := endpointHost(endpoint, "http", "https")
+			if h == "" {
 				return nil, errors.New("BERITE_AWS_ENDPOINT_URL: want http(s)://<host>[:port] of an AWS-compatible API")
 			}
-			a.Env, a.Hosts = append(a.Env, "AWS_ENDPOINT_URL="+strings.TrimSuffix(endpoint, "/")), []string{u.Host}
+			a.Env, a.Hosts, a.Direct = append(a.Env, "AWS_ENDPOINT_URL="+strings.TrimSuffix(endpoint, "/")), []string{h}, true
 		}
 		out["aws"] = a
 	}
 	tenant, client, csecret := getenv("BERITE_AZURE_TENANT_ID"), getenv("BERITE_AZURE_CLIENT_ID"), getenv("BERITE_AZURE_CLIENT_SECRET")
-	if n := len(slices.DeleteFunc([]string{tenant, client, csecret}, func(v string) bool { return v == "" })); n == 3 {
-		out["azure"] = &CloudAccount{Env: []string{"AZURE_TENANT_ID=" + tenant, "AZURE_CLIENT_ID=" + client, "AZURE_CLIENT_SECRET=" + csecret},
-			Args: []string{"--sp-env-auth"}, Hosts: []string{"login.microsoftonline.com", "management.azure.com", "graph.microsoft.com",
-				"api.loganalytics.io", "*.vault.azure.net"}} // = cloud-proxy's azure allow-list (TestOutboundProxies)
-	} else if n > 0 {
+	azEndpoint, azCA := getenv("BERITE_AZURE_ENDPOINT_URL"), getenv("BERITE_AZURE_CA_FILE")
+	switch n := len(slices.DeleteFunc([]string{tenant, client, csecret}, func(v string) bool { return v == "" })); {
+	case n > 0 && n < 3:
 		return nil, errors.New("BERITE_AZURE_TENANT_ID, BERITE_AZURE_CLIENT_ID, BERITE_AZURE_CLIENT_SECRET: set all three or none")
+	case n == 0 && azEndpoint != "":
+		return nil, errors.New("BERITE_AZURE_ENDPOINT_URL needs BERITE_AZURE_TENANT_ID, BERITE_AZURE_CLIENT_ID and BERITE_AZURE_CLIENT_SECRET")
+	case azCA != "" && azEndpoint == "":
+		// the CA is trusted only for an emulator, never next to the real cloud's public CAs
+		return nil, errors.New("BERITE_AZURE_CA_FILE needs BERITE_AZURE_ENDPOINT_URL")
+	case n == 3:
+		a := &CloudAccount{Env: []string{"AZURE_TENANT_ID=" + tenant, "AZURE_CLIENT_ID=" + client, "AZURE_CLIENT_SECRET=" + csecret},
+			Args: append([]string{"--sp-env-auth", "--excluded-check"}, cloudExcluded["azure"]...), Hosts: []string{"login.microsoftonline.com", "management.azure.com", "graph.microsoft.com",
+				"api.loganalytics.io", "*.vault.azure.net"}} // = cloud-proxy's azure allow-list (TestOutboundProxies)
+		if azEndpoint != "" {
+			// https only: the Azure SDKs send a token over TLS only
+			h := endpointHost(azEndpoint, "https")
+			if h == "" {
+				return nil, errors.New("BERITE_AZURE_ENDPOINT_URL: want https://<host>[:port] of an Azure-compatible API")
+			}
+			// one host for the token, ARM, Graph and Logs (the patched Prowler, deploy/prowler/Dockerfile)
+			e := strings.TrimSuffix(azEndpoint, "/")
+			a.Env, a.Hosts, a.Direct = append(a.Env, "BERITE_AZURE_ENDPOINT_URL="+e, "AZURE_AUTHORITY_HOST="+e), []string{h}, true
+		}
+		if azCA != "" {
+			var blk *pem.Block
+			if regularFile(azCA) { // never read a FIFO or device
+				b, _ := os.ReadFile(azCA)
+				blk, _ = pem.Decode(b)
+			}
+			if blk == nil || blk.Type != "CERTIFICATE" {
+				return nil, errors.New("BERITE_AZURE_CA_FILE: want the absolute path of a PEM CA file the worker can read")
+			}
+			// replaces the public CA bundle for this run (requests + httpx): only the emulator's certificate verifies
+			a.Env = append(a.Env, "REQUESTS_CA_BUNDLE=/creds/azure-ca.pem", "SSL_CERT_FILE=/creds/azure-ca.pem")
+			a.Mounts = []docker.Mount{{Type: "bind", Source: azCA, Target: "/creds/azure-ca.pem", ReadOnly: true}}
+		}
+		out["azure"] = a
 	}
-	if f := getenv("BERITE_GCP_CREDENTIALS_FILE"); f != "" {
-		if fi, err := os.Stat(f); err != nil || !fi.Mode().IsRegular() || !filepath.IsAbs(f) {
+	f, gcpEndpoint := getenv("BERITE_GCP_CREDENTIALS_FILE"), getenv("BERITE_GCP_ENDPOINT_URL")
+	if f == "" && gcpEndpoint != "" {
+		return nil, errors.New("BERITE_GCP_ENDPOINT_URL needs BERITE_GCP_CREDENTIALS_FILE")
+	}
+	if f != "" {
+		if !regularFile(f) {
 			return nil, errors.New("BERITE_GCP_CREDENTIALS_FILE: want the absolute path of a service account key file (JSON) the worker can read")
 		}
-		out["gcp"] = &CloudAccount{Args: []string{"--credentials-file", "/creds/gcp.json"},
+		// exact keys, as google-auth reads them (a map, so "Type" can't stand in for "type"); never logged
+		var key map[string]any
+		if b, err := os.ReadFile(f); err != nil || json.Unmarshal(b, &key) != nil || key["type"] != "service_account" {
+			return nil, errors.New(`BERITE_GCP_CREDENTIALS_FILE: want a service account key file (JSON, "type": "service_account") the worker can read`)
+		}
+		a := &CloudAccount{Args: append([]string{"--credentials-file", "/creds/gcp.json", "--excluded-check"}, cloudExcluded["gcp"]...),
 			Mounts: []docker.Mount{{Type: "bind", Source: f, Target: "/creds/gcp.json", ReadOnly: true}}, Hosts: []string{"*.googleapis.com"}}
+		// token_uri gets the signed token request, and --credentials-file skips Prowler's own check of it: only
+		// Google's token endpoints, or the emulator's with an endpoint setting
+		uri, _ := key["token_uri"].(string)
+		ok := uri == "https://oauth2.googleapis.com/token" || uri == "https://accounts.google.com/o/oauth2/token"
+		if gcpEndpoint != "" {
+			h := endpointHost(gcpEndpoint, "http", "https")
+			if h == "" {
+				return nil, errors.New("BERITE_GCP_ENDPOINT_URL: want http(s)://<host>[:port] of a GCP-compatible API")
+			}
+			e := strings.TrimSuffix(gcpEndpoint, "/")
+			a.Env, a.Hosts, a.Direct, ok = []string{"BERITE_GCP_ENDPOINT_URL=" + e}, []string{h}, true, strings.HasPrefix(uri, e+"/")
+		}
+		if !ok {
+			return nil, errors.New("BERITE_GCP_CREDENTIALS_FILE: the key's token_uri must be https://oauth2.googleapis.com/token, or <BERITE_GCP_ENDPOINT_URL>/token with that setting")
+		}
+		out["gcp"] = a
 	}
 	return out, nil
 }
@@ -360,7 +445,8 @@ func parseProwler(r io.Reader, add func(cloudReport) error, seen func(check, reg
 			rep.compliance = string(b)
 		}
 		for _, p := range []*string{&rep.title, &rep.status, &rep.remediation, &rep.resource, &rep.region, &rep.service, &rep.account, &rep.check} {
-			*p = cut(strings.ToValidUTF8(strings.ReplaceAll(*p, "\x00", ""), ""), 4000)
+			// Inert: no bidi or control characters (a spoofed name in the app, SARIF or a terminal)
+			*p = cut(Inert(strings.ToValidUTF8(strings.ReplaceAll(*p, "\x00", ""), ""), 4000), 4000)
 		}
 		if err := add(rep); err != nil {
 			return n, err
@@ -394,7 +480,21 @@ const (
 	cloudUnreadable  = "the service's answer could not be read by Prowler"
 	cloudDropped     = "Prowler dropped a result of this check it could not read, so its earlier findings stay open"
 	cloudBlind       = "Prowler's error log could not be read in full, so any check here may have failed unseen: its earlier findings stay open"
+	cloudDisabled    = "the service's API is disabled in the project, so its checks skipped it: its earlier findings stay open"
 )
+
+// logGCPAPI is GCP's "API disabled" error (lib/service/service.py); m[1] is the API (cloudkms, storage, …).
+var logGCPAPI = regexp.MustCompile(`^([a-z0-9]+) API has not been used in project `)
+
+// gcpAPIServices are the Prowler services (check id prefixes) whose checks skip a project where that API is
+// disabled, where they differ from the API's own name; the first one gets the gap.
+// shortcut: read off Prowler 5.50.0's services/*/…_service.py and its client users; re-check on a Prowler bump.
+var gcpAPIServices = map[string][]string{
+	"cloudkms": {"kms"}, "storage": {"cloudstorage"}, "sqladmin": {"cloudsql"}, "container": {"gke"}, "notebooks": {"vertexai"},
+	"cloudfunctions": {"cloudfunction"}, "accessapproval": {"iam"}, "essentialcontacts": {"iam"},
+	"serviceusage":         {"serviceusage", "apikeys", "artifacts", "gcr", "gemini", "iam"},
+	"cloudresourcemanager": {"cloudresourcemanager", "iam", "cloudstorage", "accesscontextmanager"},
+}
 
 var cloudEco = map[string]string{"aws": "AWS", "azure": "Azure", "gcp": "GCP"}
 
@@ -433,11 +533,30 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 	eco := cloudEco[provider]
 	byKey := map[[2]string]*coverageGap{}
 	var order [][2]string
+	// add counts one error against the check (or, without one, the whole service) and its gap
+	add := func(service, check, reason, example string) {
+		if check != "" && !slices.Contains(out.checks, check) {
+			out.checks = append(out.checks, check)
+		} else if check == "" && !slices.Contains(out.services, service) {
+			out.services = append(out.services, service)
+		}
+		k := [2]string{service, reason}
+		g := byKey[k]
+		if g == nil {
+			g = &coverageGap{Check: "cloud", Service: service, Ecosystem: eco, Examples: []string{}, Reason: reason}
+			byKey[k] = g
+			order = append(order, k)
+		}
+		g.Count++
+		if example != "" && len(g.Examples) < 5 && !slices.Contains(g.Examples, example) {
+			g.Examples = append(g.Examples, cut(example, 200))
+		}
+	}
 	record := func(level, module, msg string) {
 		if level != "ERROR" && level != "CRITICAL" {
 			return
 		}
-		if strings.Contains(msg, "Shodan API Key") { // ec2_elastic_ip_shodan is excluded; older images may still log it
+		if strings.Contains(msg, "Shodan API Key") { // the *_shodan checks are excluded (cloudExcluded); older images may still log it
 			return
 		}
 		service, check := strings.TrimSuffix(module, "_service"), ""
@@ -465,6 +584,26 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 			if !slices.Contains(out.dropped, check) {
 				out.dropped = append(out.dropped, check)
 			}
+		} else if module == "service" && provider == "gcp" {
+			// lib/service/service.py: a service's checks skip every project where its API is disabled or its state
+			// unknown; only the disabled message names the API, so any other error here may hide any service.
+			m := logGCPAPI.FindStringSubmatch(msg)
+			if m == nil {
+				out.blind = "a GCP API check error without the API's name"
+				return
+			}
+			svcs := gcpAPIServices[m[1]]
+			if svcs == nil {
+				svcs = []string{m[1]}
+			}
+			// one gap per record; the other services that need this API keep their findings open too
+			add(svcs[0], "", cloudDisabled, m[1]+" API disabled")
+			for _, svc := range svcs[1:] {
+				if !slices.Contains(out.services, svc) {
+					out.services = append(out.services, svc)
+				}
+			}
+			return
 		} else {
 			if !strings.HasSuffix(module, "_service") && !strings.HasSuffix(module, "_provider") && logCheckID.MatchString(module+" -- ") {
 				// a check's own module (services/<svc>/<check>/<check>.py) logs what broke inside it: that check failed
@@ -492,7 +631,7 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 			example += m[1]
 			switch {
 			case strings.Contains(m[1], "EndpointConnection") || strings.Contains(m[1], "Timeout") || strings.Contains(m[1], "ConnectionClosed") ||
-				strings.Contains(m[1], "ProxyConnection"):
+				strings.Contains(m[1], "ProxyConnection") || m[1] == "ConnectError" || m[1] == "ServiceRequestError": // httpx, azure-core
 				reason = cloudUnreachable
 			case strings.Contains(m[1], "Denied") || strings.Contains(m[1], "Authorization") || strings.Contains(m[1], "Forbidden") ||
 				strings.Contains(msg, m[1]+"[") && (strings.Contains(msg, "<HttpError 403 ") || strings.Contains(msg, "(AuthorizationFailed)")):
@@ -502,23 +641,7 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 		if service == "" || len(service) > 64 {
 			service = "prowler"
 		}
-		example = strings.TrimSuffix(example, ": ")
-		if check != "" && !slices.Contains(out.checks, check) {
-			out.checks = append(out.checks, check)
-		} else if check == "" && !slices.Contains(out.services, service) {
-			out.services = append(out.services, service)
-		}
-		k := [2]string{service, reason}
-		g := byKey[k]
-		if g == nil {
-			g = &coverageGap{Check: "cloud", Service: service, Ecosystem: eco, Examples: []string{}, Reason: reason}
-			byKey[k] = g
-			order = append(order, k)
-		}
-		g.Count++
-		if example != "" && len(g.Examples) < 5 && !slices.Contains(g.Examples, example) {
-			g.Examples = append(g.Examples, cut(example, 200))
-		}
+		add(service, check, reason, strings.TrimSuffix(example, ": "))
 	}
 
 	lr := &io.LimitedReader{R: r, N: maxProwlerLog + 1}
@@ -592,12 +715,14 @@ var cloudAuth = regexp.MustCompile(`InvalidClientTokenId|SignatureDoesNotMatch|E
 // cloudUnreach marks a Prowler run that could not reach the cloud API at all (endpoint down, cloud-proxy missing or
 // refusing, no DNS): a network problem, not bad credentials.
 var cloudUnreach = regexp.MustCompile(`EndpointConnectionError|ProxyConnectionError|ConnectTimeoutError|Could not connect to the endpoint|` +
-	`Failed to resolve|Name or service not known|Temporary failure in name resolution|Tunnel connection failed|Unable to connect to proxy|TransportError`)
+	`Failed to resolve|Name or service not known|Temporary failure in name resolution|Tunnel connection failed|Unable to connect to proxy|TransportError|` +
+	`ServerNotFoundError|Failed to establish a new connection|ConnectionRefusedError|` + // httplib2 (GCP) without DNS; urllib3 (Azure), refused
+	`CERTIFICATE_VERIFY_FAILED|SSLCertVerificationError`) // a wrong or missing BERITE_AZURE_CA_FILE: TLS, not the credentials
 
 // secretsOut replaces every credential value of c in msg (stderr, errors): they must never reach logs or job.last_error.
 func secretsOut(msg string, c *CloudAccount) string {
 	for _, e := range c.Env {
-		if _, v, _ := strings.Cut(e, "="); len(v) >= 4 && !strings.HasPrefix(e, "AWS_ENDPOINT_URL=") {
+		if k, v, _ := strings.Cut(e, "="); len(v) >= 4 && !slices.Contains(cloudPublicEnv, k) {
 			msg = strings.ReplaceAll(msg, v, "[redacted]")
 		}
 	}
@@ -636,7 +761,7 @@ func (s *Service) runCloud(ctx context.Context, scanID int64, provider string) e
 	pr := prowler
 	pr.cmd = slices.Concat([]string{provider}, prowler.cmd, c.Args)
 	pr.env = slices.Concat(prowler.env, c.Env)
-	if s.CloudProxy != "" {
+	if s.CloudProxy != "" && !c.Direct {
 		pr.env = append(pr.env, "HTTPS_PROXY="+s.CloudProxy, "HTTP_PROXY="+s.CloudProxy, "https_proxy="+s.CloudProxy, "http_proxy="+s.CloudProxy)
 	}
 	spec := docker.Spec{User: user, Network: s.CloudNetwork, Pids: prowlerPids,

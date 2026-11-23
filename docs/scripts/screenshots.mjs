@@ -34,7 +34,9 @@ function fail(m) { throw new Error(`demo data: ${m}`) }
 const sevRank = { critical: 0, high: 1, medium: 2, low: 3, info: 4 }
 findings.sort((a, b) => sevRank[a.severity] - sevRank[b.severity] || a.id - b.id)
 
-if (!findings.some((f) => f.status === 'ignored')) {
+const only = process.argv.slice(2)
+// only the triage shots need an ignored finding (a demo of cloud emulators alone has no secret to ignore)
+if ((!only.length || only.some((n) => n.startsWith('triage'))) && !findings.some((f) => f.status === 'ignored')) {
   const f = pick((f) => f.kind === 'secret' && f.status === 'open', 'an open secret to ignore')
   await api(`/v1/findings/${f.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'ignored', reason: 'false_positive', note: 'Test fixture in the demo app' }) })
   findings = findings.map((x) => (x.id === f.id ? { ...x, status: 'ignored' } : x))
@@ -46,6 +48,7 @@ const S = {
   get image() { return scan((s) => s.image, 'an image') },
   get dast() { return scan((s) => s.target, 'a web app') },
   get cloud() { return scan((s) => s.cloud, 'a cloud account') },
+  get azure() { return scan((s) => s.cloud === 'azure', 'an Azure subscription') },
   get gaps() { return scan((s) => s.path === 'juice-shop', 'juice-shop') },
 }
 // Which finding each detail shot opens: the first row on screen that passes the test (so it is visible in the list).
@@ -55,6 +58,7 @@ const F = {
   secret: (f) => f.kind === 'secret',
   dast: (f) => f.kind === 'dast' && f.evidence,
   cloud: (f) => f.kind === 'cloud' && f.rule_id === 's3_bucket_public_access',
+  gcp: (f) => f.kind === 'cloud' && f.rule_id === 'cloudstorage_bucket_public_access',
   reachable: (f) => f.reachable === true,
   ignored: (f) => f.status === 'ignored' && f.ignored_reason !== 'ignore_file', // ignore_file ones have no Restore
   ignoreFile: (f) => f.ignored_reason === 'ignore_file',
@@ -83,6 +87,7 @@ const SHOTS = {
   'finding-secret': ['/findings?kind=secret', detail, select(F.secret)],
   'finding-dast': ['/findings?kind=dast', detail, select(F.dast)],
   'finding-cloud': ['/findings?kind=cloud', detail, select(F.cloud)],
+  'finding-cloud-gcp': ['/findings?kind=cloud', detail, select(F.gcp)],
   reachability: ['/findings?kind=dependency&reachable=true', ['.filters', ...detail], select(F.reachable)],
   'triage-ignore': ['/findings?kind=secret', ['.list thead', '.detail .triage'], select(F.secret, async (p) => {
     await p.locator('#ignore-btn').click()
@@ -102,6 +107,7 @@ const SHOTS = {
   get 'scan-exports'() { return [`/scans/${S.code.id}`, ['.pair']] },
   get 'scan-image'() { return [`/scans/${S.image.id}`, ['.crumb', '.pair']] },
   get 'scan-cloud'() { return [`/scans/${S.cloud.id}`, ['.crumb', '.pair'], null, ['.pair']] }, // on a phone the coverage gaps sit between them
+  get 'scan-cloud-azure'() { return [`/scans/${S.azure.id}`, ['.crumb', '.pair'], null, ['.pair']] },
   repos: ['/repos', ['.title-row', '.list']],
   network: ['/network', ['.title-row', '.note']],
 }
@@ -110,7 +116,6 @@ const SHOTS = {
 // and the crop stays readable on a 768 px tablet. Mobile: the app's own phone layout at 390 wide, at 1.5x for sharp text
 // (the pages mark it 1.5x, so it shows at 390 CSS px). [suffix, width, height of an uncropped shot, device scale]
 const SIZES = [['', 1104, 800, 1], ['-mobile', 390, 844, 1.5]]
-const only = process.argv.slice(2)
 mkdirSync(out, { recursive: true })
 const browser = await chromium.launch()
 const enc = await (await browser.newContext()).newPage() // a page without the app's CSP, to encode WebP

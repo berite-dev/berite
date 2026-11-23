@@ -1,0 +1,1101 @@
+[
+  {
+    "message": "Cannot evaluate MFA for the tenant's privileged users for tenant Unknown tenant domain (missing AAD permissions): Microsoft Graph did not return the tenant's users (ODataError HTTP 404 BadRequest). Retry the scan or review the tenant's users manually.",
+    "metadata": {
+      "event_code": "entra_privileged_user_has_mfa",
+      "product": {
+        "name": "Prowler",
+        "uid": "prowler",
+        "vendor_name": "Prowler",
+        "version": "5.50.0"
+      },
+      "profiles": [
+        "cloud",
+        "datetime"
+      ],
+      "tenant_uid": "00000000-0000-0000-0000-000000000002",
+      "version": "1.5.0"
+    },
+    "severity_id": 4,
+    "severity": "High",
+    "status": "New",
+    "status_code": "MANUAL",
+    "status_detail": "Cannot evaluate MFA for the tenant's privileged users for tenant Unknown tenant domain (missing AAD permissions): Microsoft Graph did not return the tenant's users (ODataError HTTP 404 BadRequest). Retry the scan or review the tenant's users manually.",
+    "status_id": 1,
+    "unmapped": {
+      "related_url": "",
+      "categories": [
+        "identity-access",
+        "e3"
+      ],
+      "depends_on": [],
+      "related_to": [],
+      "additional_urls": [
+        "https://learn.microsoft.com/en-us/entra/identity/authentication/tutorial-enable-azure-mfa",
+        "https://www.trendmicro.com/trendaivisiononecloudriskmanagement/knowledge-base/azure/ActiveDirectory/multi-factor-authentication-for-all-privileged-users.html#",
+        "https://learn.microsoft.com/en-us/entra/identity/authentication/concept-mfa-howitworks"
+      ],
+      "notes": "Users would require two forms of authentication before any access is granted. Additional administrative time will be required for managing dual forms of authentication when enabling multi-factor authentication.",
+      "compliance": {
+        "ProwlerThreatScore-1.0": [
+          "1.1.1"
+        ],
+        "NIS2": [
+          "2.3.1",
+          "3.1.3",
+          "11.3.2.a",
+          "11.4.2.c",
+          "11.6.2.a",
+          "11.7.2"
+        ],
+        "RBI-Cyber-Security-Framework": [
+          "annex_i_7_2"
+        ],
+        "HIPAA": [
+          "164_308_a_3_ii_a",
+          "164_308_a_5_ii_d",
+          "164_312_a_1",
+          "164_312_d"
+        ],
+        "C5-2025": [
+          "IAM-06.09B",
+          "IAM-08.02B",
+          "PSS-05.01B",
+          "PSS-05.02B"
+        ],
+        "CCC-v2025.10": [
+          "CCC.Core.CN03.AR01",
+          "CCC.Core.CN03.AR03",
+          "CCC.Core.CN05.AR01",
+          "CCC.Core.CN05.AR02",
+          "CCC.Core.CN05.AR06"
+        ],
+        "CIS-5.0": [
+          "5.1.2",
+          "5.2.4"
+        ],
+        "CIS-2.0": [
+          "1.1.2"
+        ],
+        "CIS-3.0": [
+          "2.1.2"
+        ],
+        "CIS-2.1": [
+          "1.1.2"
+        ],
+        "MITRE-ATTACK": [
+          "T1078",
+          "T1098",
+          "T1556",
+          "T1578",
+          "T1550",
+          "T1040",
+          "T1538",
+          "T1201"
+        ],
+        "GDPR": [
+          "article_25"
+        ],
+        "CIS-4.0": [
+          "6.1.2"
+        ],
+        "PCI-4.0": [
+          "8.4.1.2",
+          "8.4.1.3",
+          "8.4.1.4",
+          "8.4.2.2",
+          "8.4.2.3",
+          "8.4.2.4",
+          "8.4.3.2",
+          "8.4.3.3",
+          "8.4.3.4"
+        ],
+        "SOC2": [
+          "cc_1_3",
+          "cc_3_3",
+          "cc_6_3"
+        ],
+        "ENS-RD2022": [
+          "op.acc.5.r2.az.eid.1",
+          "op.acc.6.r2.az.eid.1"
+        ],
+        "CIS-6.0": [
+          "5.1.3"
+        ],
+        "ISO27001-2022": [
+          "A.5.2",
+          "A.5.17",
+          "A.8.5"
+        ],
+        "SecNumCloud-3.2": [
+          "9.5",
+          "9.6"
+        ]
+      },
+      "scan_id": "01a20940-a029-7997-b998-cc560558fd4f",
+      "provider_uid": "00000000-0000-0000-0000-000000000002",
+      "provider": "azure"
+    },
+    "activity_name": "Create",
+    "activity_id": 1,
+    "finding_info": {
+      "analytic": {
+        "category": "entra",
+        "name": "Privileged user has multi-factor authentication enabled",
+        "type": "Rule",
+        "type_id": 1,
+        "uid": "entra_privileged_user_has_mfa"
+      },
+      "created_time": 1795451559,
+      "created_time_dt": "2026-11-23T16:32:39.977341",
+      "desc": "**Microsoft Entra** privileged accounts are expected to use **multifactor authentication**. This evaluates users assigned to elevated directory roles and confirms they have **multiple authentication methods** registered for sign-in.",
+      "attacks": [
+        {
+          "tactic": {
+            "name": "Defense Evasion"
+          },
+          "technique": {
+            "name": "Valid Accounts",
+            "src_url": "https://attack.mitre.org/techniques/T1078/",
+            "uid": "T1078"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Persistence"
+          },
+          "technique": {
+            "name": "Valid Accounts",
+            "src_url": "https://attack.mitre.org/techniques/T1078/",
+            "uid": "T1078"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Privilege Escalation"
+          },
+          "technique": {
+            "name": "Valid Accounts",
+            "src_url": "https://attack.mitre.org/techniques/T1078/",
+            "uid": "T1078"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Initial Access"
+          },
+          "technique": {
+            "name": "Valid Accounts",
+            "src_url": "https://attack.mitre.org/techniques/T1078/",
+            "uid": "T1078"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Persistence"
+          },
+          "technique": {
+            "name": "Account Manipulation",
+            "src_url": "https://attack.mitre.org/techniques/T1098/",
+            "uid": "T1098"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Credential Access"
+          },
+          "technique": {
+            "name": "Modify Authentication Process",
+            "src_url": "https://attack.mitre.org/techniques/T1556/",
+            "uid": "T1556"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Defense Evasion"
+          },
+          "technique": {
+            "name": "Modify Authentication Process",
+            "src_url": "https://attack.mitre.org/techniques/T1556/",
+            "uid": "T1556"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Persistence"
+          },
+          "technique": {
+            "name": "Modify Authentication Process",
+            "src_url": "https://attack.mitre.org/techniques/T1556/",
+            "uid": "T1556"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Defense Evasion"
+          },
+          "technique": {
+            "name": "Modify Cloud Compute Infrastructure",
+            "src_url": "https://attack.mitre.org/techniques/T1578/",
+            "uid": "T1578"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Defense Evasion"
+          },
+          "technique": {
+            "name": "Use Alternate Authentication Material",
+            "src_url": "https://attack.mitre.org/techniques/T1550/",
+            "uid": "T1550"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Lateral Movement"
+          },
+          "technique": {
+            "name": "Use Alternate Authentication Material",
+            "src_url": "https://attack.mitre.org/techniques/T1550/",
+            "uid": "T1550"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Credential Access"
+          },
+          "technique": {
+            "name": "Network Sniffing",
+            "src_url": "https://attack.mitre.org/techniques/T1040/",
+            "uid": "T1040"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Discovery"
+          },
+          "technique": {
+            "name": "Network Sniffing",
+            "src_url": "https://attack.mitre.org/techniques/T1040/",
+            "uid": "T1040"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Discovery"
+          },
+          "technique": {
+            "name": "Cloud Service Dashboard",
+            "src_url": "https://attack.mitre.org/techniques/T1538/",
+            "uid": "T1538"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Discovery"
+          },
+          "technique": {
+            "name": "Password Policy Discovery",
+            "src_url": "https://attack.mitre.org/techniques/T1201/",
+            "uid": "T1201"
+          }
+        }
+      ],
+      "title": "Privileged user has multi-factor authentication enabled",
+      "types": [],
+      "uid": "prowler-azure-entra_privileged_user_has_mfa-00000000-0000-0000-0000-000000000002-global-Unknown tenant domain (missing AAD permissions)"
+    },
+    "resources": [
+      {
+        "cloud_partition": "AzureCloud",
+        "region": "global",
+        "data": {
+          "details": "",
+          "metadata": {}
+        },
+        "group": {
+          "name": "entra"
+        },
+        "labels": [],
+        "name": "Unknown tenant domain (missing AAD permissions)",
+        "type": "NotDefined",
+        "uid": "00000000-0000-0000-0000-000000000002"
+      }
+    ],
+    "category_name": "Findings",
+    "category_uid": 2,
+    "class_name": "Detection Finding",
+    "class_uid": 2004,
+    "cloud": {
+      "account": {
+        "name": "Tenant: Unknown tenant domain (missing AAD permissions)",
+        "type": "Azure AD Account",
+        "type_id": 6,
+        "uid": "00000000-0000-0000-0000-000000000002",
+        "labels": []
+      },
+      "org": {
+        "name": "Unknown tenant domain (missing AAD permissions)",
+        "uid": "00000000-0000-0000-0000-000000000002"
+      },
+      "provider": "azure",
+      "region": "global"
+    },
+    "remediation": {
+      "desc": "Enforce **MFA** for all privileged roles via **Conditional Access** or security defaults. Prefer **phishing-resistant** methods (FIDO2, passkeys, Authenticator push) over SMS/voice. Require registration before granting privileges, block legacy/basic auth, and apply **least privilege** with protected break-glass accounts.",
+      "references": [
+        "https://hub.prowler.com/check/entra_privileged_user_has_mfa"
+      ]
+    },
+    "risk_details": "Without **MFA**, privileged accounts face **phishing**, **password spraying**, and **credential reuse** risks. Compromise can grant tenant-wide admin control to alter roles, create backdoors, exfiltrate data, and weaken defenses, impacting **confidentiality**, **integrity**, and **availability**.",
+    "time": 1795451559,
+    "time_dt": "2026-11-23T16:32:39.977341",
+    "type_uid": 200401,
+    "type_name": "Detection Finding: Create"
+  },
+  {
+    "message": "There is not an alert for deleting Network Security Groups in subscription floci-az local (00000000-0000-0000-0000-000000000001).",
+    "metadata": {
+      "event_code": "monitor_alert_delete_nsg",
+      "product": {
+        "name": "Prowler",
+        "uid": "prowler",
+        "vendor_name": "Prowler",
+        "version": "5.50.0"
+      },
+      "profiles": [
+        "cloud",
+        "datetime"
+      ],
+      "tenant_uid": "00000000-0000-0000-0000-000000000002",
+      "version": "1.5.0"
+    },
+    "severity_id": 4,
+    "severity": "High",
+    "status": "New",
+    "status_code": "FAIL",
+    "status_detail": "There is not an alert for deleting Network Security Groups in subscription floci-az local (00000000-0000-0000-0000-000000000001).",
+    "status_id": 1,
+    "unmapped": {
+      "related_url": "",
+      "categories": [
+        "logging",
+        "forensics-ready"
+      ],
+      "depends_on": [],
+      "related_to": [],
+      "additional_urls": [
+        "https://learn.microsoft.com/en-in/azure/azure-monitor/alerts/alerts-create-activity-log-alert-rule?tabs=activity-log",
+        "https://azure.microsoft.com/en-us/updates/classic-alerting-monitoring-retirement",
+        "https://www.trendmicro.com/cloudoneconformity/knowledge-base/azure/ActivityLog/delete-network-security-group-rule-alert-in-use.html#trendmicro"
+      ],
+      "notes": "By default, no monitoring alerts are created.",
+      "compliance": {
+        "ProwlerThreatScore-1.0": [
+          "3.3.6"
+        ],
+        "NIS2": [
+          "2.2.3",
+          "3.2.1",
+          "3.2.2",
+          "3.2.3.a",
+          "3.2.3.f",
+          "3.2.4",
+          "3.4.1",
+          "3.5.4",
+          "4.3.2.c",
+          "6.4.1",
+          "7.2.b",
+          "11.3.1",
+          "11.5.2.d"
+        ],
+        "RBI-Cyber-Security-Framework": [
+          "annex_i_7_4"
+        ],
+        "HIPAA": [
+          "164_308_a_1_ii_d",
+          "164_308_a_6_i",
+          "164_308_a_6_ii",
+          "164_312_b"
+        ],
+        "C5-2025": [
+          "OIS-05.01B",
+          "OIS-05.03B",
+          "OIS-08.07B",
+          "HR-03.02AC",
+          "AM-09.03AC",
+          "AM-09.04AC",
+          "OPS-05.01B",
+          "OPS-05.03AC",
+          "OPS-11.02AC",
+          "OPS-13.01B",
+          "OPS-13.02B",
+          "OPS-13.03AC",
+          "OPS-26.01AS",
+          "OPS-26.06B",
+          "IAM-06.05B",
+          "IAM-06.06B",
+          "COS-03.02B"
+        ],
+        "CCC-v2025.10": [
+          "CCC.Core.CN04.AR01"
+        ],
+        "CIS-5.0": [
+          "6.1.2.4"
+        ],
+        "CIS-2.0": [
+          "5.2.4"
+        ],
+        "CIS-3.0": [
+          "6.2.4"
+        ],
+        "CIS-2.1": [
+          "5.2.4"
+        ],
+        "MITRE-ATTACK": [
+          "T1485",
+          "T1496"
+        ],
+        "GDPR": [
+          "article_25"
+        ],
+        "CIS-4.0": [
+          "7.1.2.4"
+        ],
+        "SOC2": [
+          "cc_2_1",
+          "cc_5_2",
+          "cc_7_3",
+          "cc_7_4",
+          "cc_8_1"
+        ],
+        "ENS-RD2022": [
+          "op.acc.6.r5.az.eid.2"
+        ],
+        "CIS-6.0": [
+          "6.1.2.4"
+        ],
+        "ISO27001-2022": [
+          "A.5.7",
+          "A.8.16"
+        ],
+        "SecNumCloud-3.2": [
+          "12.9"
+        ]
+      },
+      "scan_id": "01a20940-a029-74b8-82da-1a7b31c95596",
+      "provider_uid": "00000000-0000-0000-0000-000000000001",
+      "provider": "azure"
+    },
+    "activity_name": "Create",
+    "activity_id": 1,
+    "finding_info": {
+      "analytic": {
+        "category": "monitor",
+        "name": "Subscription has an Activity Log alert for Network Security Group delete operations",
+        "type": "Rule",
+        "type_id": 1,
+        "uid": "monitor_alert_delete_nsg"
+      },
+      "created_time": 1795451559,
+      "created_time_dt": "2026-11-23T16:32:39.977341",
+      "desc": "**Azure Monitor activity log alerts** include the NSG deletion signal (`Microsoft.Network/networkSecurityGroups/delete` or `Microsoft.ClassicNetwork/networkSecurityGroups/delete`). The finding indicates whether a subscription has an alert rule configured to trigger when a Network Security Group is deleted.",
+      "attacks": [
+        {
+          "tactic": {
+            "name": "Impact"
+          },
+          "technique": {
+            "name": "Data Destruction",
+            "src_url": "https://attack.mitre.org/techniques/T1485/",
+            "uid": "T1485"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Impact"
+          },
+          "technique": {
+            "name": "Resource Hijacking",
+            "src_url": "https://attack.mitre.org/techniques/T1496/",
+            "uid": "T1496"
+          }
+        }
+      ],
+      "title": "Subscription has an Activity Log alert for Network Security Group delete operations",
+      "types": [],
+      "uid": "prowler-azure-monitor_alert_delete_nsg-00000000-0000-0000-0000-000000000001-global-00000000-0000-0000-0000-000000000001"
+    },
+    "resources": [
+      {
+        "cloud_partition": "AzureCloud",
+        "region": "global",
+        "data": {
+          "details": "",
+          "metadata": {}
+        },
+        "group": {
+          "name": "monitor"
+        },
+        "labels": [],
+        "name": "00000000-0000-0000-0000-000000000001",
+        "type": "microsoft.insights/activitylogalerts",
+        "uid": "/subscriptions/00000000-0000-0000-0000-000000000001"
+      }
+    ],
+    "category_name": "Findings",
+    "category_uid": 2,
+    "class_name": "Detection Finding",
+    "class_uid": 2004,
+    "cloud": {
+      "account": {
+        "name": "floci-az local",
+        "type": "Azure AD Account",
+        "type_id": 6,
+        "uid": "00000000-0000-0000-0000-000000000001",
+        "labels": []
+      },
+      "org": {
+        "name": "Unknown tenant domain (missing AAD permissions)",
+        "uid": "00000000-0000-0000-0000-000000000002"
+      },
+      "provider": "azure",
+      "region": "global"
+    },
+    "remediation": {
+      "desc": "Configure a subscription-wide **activity log alert** for the NSG delete operation (`Microsoft.Network/networkSecurityGroups/delete`; include Classic if applicable) and route notifications via **action groups**. Enforce **least privilege** for NSG changes, require **change control**, and integrate with your **SIEM** for correlation.",
+      "references": [
+        "https://hub.prowler.com/check/monitor_alert_delete_nsg"
+      ]
+    },
+    "risk_details": "Without alerting on **NSG deletions**, network segmentation can be removed unnoticed, exposing services to broad ingress/egress. Malicious actors or automation may delete NSGs to enable **lateral movement** and **data exfiltration**. Missing alerts delay response, impacting confidentiality and availability.",
+    "time": 1795451559,
+    "time_dt": "2026-11-23T16:32:39.977341",
+    "type_uid": 200401,
+    "type_name": "Detection Finding: Create"
+  },
+  {
+    "message": "Security Group d79-nsg from subscription floci-az local (00000000-0000-0000-0000-000000000001) has RDP internet access restricted.",
+    "metadata": {
+      "event_code": "network_rdp_internet_access_restricted",
+      "product": {
+        "name": "Prowler",
+        "uid": "prowler",
+        "vendor_name": "Prowler",
+        "version": "5.50.0"
+      },
+      "profiles": [
+        "cloud",
+        "datetime"
+      ],
+      "tenant_uid": "00000000-0000-0000-0000-000000000002",
+      "version": "1.5.0"
+    },
+    "severity_id": 4,
+    "severity": "High",
+    "status": "New",
+    "status_code": "PASS",
+    "status_detail": "Security Group d79-nsg from subscription floci-az local (00000000-0000-0000-0000-000000000001) has RDP internet access restricted.",
+    "status_id": 1,
+    "unmapped": {
+      "related_url": "",
+      "categories": [
+        "internet-exposed"
+      ],
+      "depends_on": [],
+      "related_to": [],
+      "additional_urls": [
+        "https://www.trendmicro.com/cloudoneconformity/knowledge-base/azure/Network/unrestricted-rdp-access.html",
+        "https://learn.microsoft.com/en-za/answers/questions/1374791/policy-to-block-the-creation-of-nsgs-with-rules-th",
+        "https://learn.microsoft.com/en-us/azure/security/fundamentals/network-best-practices#disable-rdpssh-access-to-azure-virtual-machines",
+        "https://learn.microsoft.com/en-us/security/benchmark/azure/security-controls-v3-network-security#ns-1-establish-network-segmentation-boundaries"
+      ],
+      "notes": "",
+      "compliance": {
+        "ProwlerThreatScore-1.0": [
+          "2.1.1"
+        ],
+        "NIS2": [
+          "2.3.1",
+          "6.7.2.b",
+          "6.7.2.l",
+          "11.1.1"
+        ],
+        "RBI-Cyber-Security-Framework": [
+          "annex_i_5_1",
+          "annex_i_7_3"
+        ],
+        "HIPAA": [
+          "164_308_a_1_ii_b",
+          "164_308_a_3_i",
+          "164_310_a_1",
+          "164_312_a_1",
+          "164_312_e_1"
+        ],
+        "C5-2025": [
+          "PS-03.02B",
+          "IAM-10.01B",
+          "IAM-10.02B",
+          "COS-03.01B",
+          "PI-01.01AC"
+        ],
+        "CCC-v2025.10": [
+          "CCC.Core.CN05.AR05"
+        ],
+        "CIS-5.0": [
+          "7.1"
+        ],
+        "CIS-2.0": [
+          "6.1"
+        ],
+        "CIS-3.0": [
+          "7.1"
+        ],
+        "CIS-2.1": [
+          "6.1"
+        ],
+        "MITRE-ATTACK": [
+          "T1199",
+          "T1048",
+          "T1499",
+          "T1498",
+          "T1046"
+        ],
+        "CIS-4.0": [
+          "8.1"
+        ],
+        "SOC2": [
+          "cc_6_6"
+        ],
+        "ENS-RD2022": [
+          "mp.com.1.az.nw.1"
+        ],
+        "CIS-6.0": [
+          "7.1"
+        ],
+        "ISO27001-2022": [
+          "A.8.14",
+          "A.8.20",
+          "A.8.21",
+          "A.8.22"
+        ],
+        "SecNumCloud-3.2": [
+          "9.6",
+          "9.7",
+          "13.2"
+        ]
+      },
+      "scan_id": "01a20940-a029-74b8-82da-1a7b31c95596",
+      "provider_uid": "00000000-0000-0000-0000-000000000001",
+      "provider": "azure"
+    },
+    "activity_name": "Create",
+    "activity_id": 1,
+    "finding_info": {
+      "analytic": {
+        "category": "network",
+        "name": "Network security group does not allow inbound RDP (TCP 3389) from the Internet",
+        "type": "Rule",
+        "type_id": 1,
+        "uid": "network_rdp_internet_access_restricted"
+      },
+      "created_time": 1795451559,
+      "created_time_dt": "2026-11-23T16:32:39.977341",
+      "desc": "**Azure NSG inbound rules** are evaluated for **public RDP exposure**. The finding flags rules that `Allow` `TCP` traffic to `port 3389` from broad sources like `0.0.0.0/0`, `Internet`, or `*`, including ranges that cover `3389`.",
+      "attacks": [
+        {
+          "tactic": {
+            "name": "Initial Access"
+          },
+          "technique": {
+            "name": "Trusted Relationship",
+            "src_url": "https://attack.mitre.org/techniques/T1199/",
+            "uid": "T1199"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Exfiltration"
+          },
+          "technique": {
+            "name": "Exfiltration Over Alternative Protocol",
+            "src_url": "https://attack.mitre.org/techniques/T1048/",
+            "uid": "T1048"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Impact"
+          },
+          "technique": {
+            "name": "Endpoint Denial of Service",
+            "src_url": "https://attack.mitre.org/techniques/T1499/",
+            "uid": "T1499"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Impact"
+          },
+          "technique": {
+            "name": "Network Denial of Service",
+            "src_url": "https://attack.mitre.org/techniques/T1498/",
+            "uid": "T1498"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Discovery"
+          },
+          "technique": {
+            "name": "Network Service Discovery",
+            "src_url": "https://attack.mitre.org/techniques/T1046/",
+            "uid": "T1046"
+          }
+        }
+      ],
+      "title": "Network security group does not allow inbound RDP (TCP 3389) from the Internet",
+      "types": [],
+      "uid": "prowler-azure-network_rdp_internet_access_restricted-00000000-0000-0000-0000-000000000001-westeurope-d79-nsg"
+    },
+    "resources": [
+      {
+        "cloud_partition": "AzureCloud",
+        "region": "westeurope",
+        "data": {
+          "details": "",
+          "metadata": {
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg",
+            "name": "d79-nsg",
+            "location": "westeurope",
+            "security_rules": [
+              {
+                "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg/securityRules/ssh-any",
+                "name": "ssh-any",
+                "destination_port_range": "22",
+                "protocol": "Tcp",
+                "source_address_prefix": "*",
+                "access": "Allow",
+                "direction": "Inbound"
+              }
+            ]
+          }
+        },
+        "group": {
+          "name": "network"
+        },
+        "labels": [],
+        "name": "d79-nsg",
+        "type": "microsoft.network/networksecuritygroups",
+        "uid": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg"
+      }
+    ],
+    "category_name": "Findings",
+    "category_uid": 2,
+    "class_name": "Detection Finding",
+    "class_uid": 2004,
+    "cloud": {
+      "account": {
+        "name": "floci-az local",
+        "type": "Azure AD Account",
+        "type_id": 6,
+        "uid": "00000000-0000-0000-0000-000000000001",
+        "labels": []
+      },
+      "org": {
+        "name": "Unknown tenant domain (missing AAD permissions)",
+        "uid": "00000000-0000-0000-0000-000000000002"
+      },
+      "provider": "azure",
+      "region": "westeurope"
+    },
+    "remediation": {
+      "desc": "Enforce **least privilege** for remote admin:\n- Remove `Allow` to `3389` from `0.0.0.0/0`\n- Limit access to fixed IPs or private networks\n- Prefer Azure Bastion, JIT, or VPN/ExpressRoute\n- Harden auth (strong keys, MFA) and monitor\n\nAdopt **zero trust** and **defense in depth**.",
+      "references": [
+        "https://hub.prowler.com/check/network_rdp_internet_access_restricted"
+      ]
+    },
+    "risk_details": "Exposed **RDP** enables Internet-wide **brute force** and **credential stuffing**, risking unauthorized console access.\n\nCompromise can cause data theft (**confidentiality**), tampering or malware deployment (**integrity**), VM lockout or disruption (**availability**), and **lateral movement** within the VNet.",
+    "time": 1795451559,
+    "time_dt": "2026-11-23T16:32:39.977341",
+    "type_uid": 200401,
+    "type_name": "Detection Finding: Create"
+  },
+  {
+    "message": "Security Group d79-nsg from subscription floci-az local (00000000-0000-0000-0000-000000000001) has SSH internet access allowed.",
+    "metadata": {
+      "event_code": "network_ssh_internet_access_restricted",
+      "product": {
+        "name": "Prowler",
+        "uid": "prowler",
+        "vendor_name": "Prowler",
+        "version": "5.50.0"
+      },
+      "profiles": [
+        "cloud",
+        "datetime"
+      ],
+      "tenant_uid": "00000000-0000-0000-0000-000000000002",
+      "version": "1.5.0"
+    },
+    "severity_id": 4,
+    "severity": "High",
+    "status": "New",
+    "status_code": "FAIL",
+    "status_detail": "Security Group d79-nsg from subscription floci-az local (00000000-0000-0000-0000-000000000001) has SSH internet access allowed.",
+    "status_id": 1,
+    "unmapped": {
+      "related_url": "",
+      "categories": [
+        "internet-exposed"
+      ],
+      "depends_on": [],
+      "related_to": [],
+      "additional_urls": [
+        "https://www.trendmicro.com/cloudoneconformity/knowledge-base/azure/Network/unrestricted-ssh-access.html",
+        "https://learn.microsoft.com/en-us/azure/security/fundamentals/network-best-practices#disable-rdpssh-access-to-azure-virtual-machines",
+        "https://learn.microsoft.com/en-us/security/benchmark/azure/security-controls-v3-network-security#ns-1-establish-network-segmentation-boundaries"
+      ],
+      "notes": "",
+      "compliance": {
+        "ProwlerThreatScore-1.0": [
+          "2.1.2"
+        ],
+        "NIS2": [
+          "2.3.1",
+          "6.7.2.b",
+          "6.7.2.l",
+          "11.1.1"
+        ],
+        "RBI-Cyber-Security-Framework": [
+          "annex_i_1_3",
+          "annex_i_5_1"
+        ],
+        "HIPAA": [
+          "164_308_a_1_ii_b",
+          "164_308_a_3_i",
+          "164_310_a_1",
+          "164_312_a_1",
+          "164_312_e_1"
+        ],
+        "C5-2025": [
+          "PS-03.02B",
+          "IAM-10.01B",
+          "IAM-10.02B",
+          "COS-03.01B",
+          "PI-01.01AC"
+        ],
+        "CCC-v2025.10": [
+          "CCC.Core.CN01.AR02",
+          "CCC.Core.CN05.AR05"
+        ],
+        "CIS-5.0": [
+          "7.2"
+        ],
+        "CIS-2.0": [
+          "6.2"
+        ],
+        "CIS-3.0": [
+          "7.2"
+        ],
+        "CIS-2.1": [
+          "6.2"
+        ],
+        "MITRE-ATTACK": [
+          "T1199",
+          "T1048",
+          "T1499",
+          "T1498",
+          "T1046"
+        ],
+        "CIS-4.0": [
+          "8.2"
+        ],
+        "PCI-4.0": [
+          "1.2.5.17",
+          "1.2.8.17",
+          "1.2.8.18",
+          "1.2.8.21",
+          "1.2.8.41",
+          "1.3.1.19",
+          "1.3.1.21",
+          "1.3.1.24",
+          "1.3.1.45",
+          "1.3.2.19",
+          "1.3.2.21",
+          "1.3.2.24",
+          "1.3.2.45",
+          "1.4.1.5",
+          "1.4.2.18",
+          "1.4.2.19",
+          "1.4.2.22",
+          "1.4.2.43",
+          "1.4.4.5",
+          "1.5.1.17",
+          "1.5.1.18",
+          "1.5.1.21",
+          "1.5.1.40",
+          "2.2.5.17",
+          "A1.1.3.17",
+          "A1.1.3.18",
+          "A1.1.3.21",
+          "A1.1.3.40"
+        ],
+        "SOC2": [
+          "cc_6_6"
+        ],
+        "ENS-RD2022": [
+          "mp.com.1.az.nw.2"
+        ],
+        "CIS-6.0": [
+          "7.2"
+        ],
+        "ISO27001-2022": [
+          "A.8.14",
+          "A.8.20",
+          "A.8.21",
+          "A.8.22"
+        ],
+        "SecNumCloud-3.2": [
+          "9.6",
+          "9.7",
+          "13.2"
+        ]
+      },
+      "scan_id": "01a20940-a029-74b8-82da-1a7b31c95596",
+      "provider_uid": "00000000-0000-0000-0000-000000000001",
+      "provider": "azure"
+    },
+    "activity_name": "Create",
+    "activity_id": 1,
+    "finding_info": {
+      "analytic": {
+        "category": "network",
+        "name": "Network security group does not allow inbound SSH (TCP port 22) from the Internet",
+        "type": "Rule",
+        "type_id": 1,
+        "uid": "network_ssh_internet_access_restricted"
+      },
+      "created_time": 1795451559,
+      "created_time_dt": "2026-11-23T16:32:39.977341",
+      "desc": "**Azure NSG** inbound rules that allow **SSH** on `TCP 22` from `0.0.0.0/0`, `Internet`, or `*` are identified, including rules where port ranges include `22` and protocol is `TCP` or `*`.\n\nIndicates NSGs exposing SSH to the Internet.",
+      "attacks": [
+        {
+          "tactic": {
+            "name": "Initial Access"
+          },
+          "technique": {
+            "name": "Trusted Relationship",
+            "src_url": "https://attack.mitre.org/techniques/T1199/",
+            "uid": "T1199"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Exfiltration"
+          },
+          "technique": {
+            "name": "Exfiltration Over Alternative Protocol",
+            "src_url": "https://attack.mitre.org/techniques/T1048/",
+            "uid": "T1048"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Impact"
+          },
+          "technique": {
+            "name": "Endpoint Denial of Service",
+            "src_url": "https://attack.mitre.org/techniques/T1499/",
+            "uid": "T1499"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Impact"
+          },
+          "technique": {
+            "name": "Network Denial of Service",
+            "src_url": "https://attack.mitre.org/techniques/T1498/",
+            "uid": "T1498"
+          }
+        },
+        {
+          "tactic": {
+            "name": "Discovery"
+          },
+          "technique": {
+            "name": "Network Service Discovery",
+            "src_url": "https://attack.mitre.org/techniques/T1046/",
+            "uid": "T1046"
+          }
+        }
+      ],
+      "title": "Network security group does not allow inbound SSH (TCP port 22) from the Internet",
+      "types": [],
+      "uid": "prowler-azure-network_ssh_internet_access_restricted-00000000-0000-0000-0000-000000000001-westeurope-d79-nsg"
+    },
+    "resources": [
+      {
+        "cloud_partition": "AzureCloud",
+        "region": "westeurope",
+        "data": {
+          "details": "",
+          "metadata": {
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg",
+            "name": "d79-nsg",
+            "location": "westeurope",
+            "security_rules": [
+              {
+                "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg/securityRules/ssh-any",
+                "name": "ssh-any",
+                "destination_port_range": "22",
+                "protocol": "Tcp",
+                "source_address_prefix": "*",
+                "access": "Allow",
+                "direction": "Inbound"
+              }
+            ]
+          }
+        },
+        "group": {
+          "name": "network"
+        },
+        "labels": [],
+        "name": "d79-nsg",
+        "type": "microsoft.network/networksecuritygroups",
+        "uid": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg"
+      }
+    ],
+    "category_name": "Findings",
+    "category_uid": 2,
+    "class_name": "Detection Finding",
+    "class_uid": 2004,
+    "cloud": {
+      "account": {
+        "name": "floci-az local",
+        "type": "Azure AD Account",
+        "type_id": 6,
+        "uid": "00000000-0000-0000-0000-000000000001",
+        "labels": []
+      },
+      "org": {
+        "name": "Unknown tenant domain (missing AAD permissions)",
+        "uid": "00000000-0000-0000-0000-000000000002"
+      },
+      "provider": "azure",
+      "region": "westeurope"
+    },
+    "remediation": {
+      "desc": "Apply **least privilege** on SSH:\n- Remove public rules to `TCP 22` from `0.0.0.0/0`\n- Allowlist specific admin IPs or management subnets\n- Prefer **Azure Bastion**, **JIT access**, or **VPN/ExpressRoute** for admin\n- Use key-based auth, disable passwords, and remove unnecessary public IPs\n\nAdopt **defense in depth** with logging and periodic reviews.",
+      "references": [
+        "https://hub.prowler.com/check/network_ssh_internet_access_restricted"
+      ]
+    },
+    "risk_details": "Public **SSH** access weakens **confidentiality** and **integrity**. Open `22` invites brute force and key theft, enabling remote shell control, persistence, and **lateral movement**. Attackers can pivot into VNets, exfiltrate data, deploy crypto-miners, and impact **availability**.",
+    "time": 1795451559,
+    "time_dt": "2026-11-23T16:32:39.977341",
+    "type_uid": 200401,
+    "type_name": "Detection Finding: Create"
+  }
+]

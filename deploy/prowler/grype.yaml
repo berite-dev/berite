@@ -1,6 +1,6 @@
 # grype ignore list for berite-prowler. Gate: grype -c deploy/prowler/grype.yaml docker:berite-prowler:5.50.0 --fail-on high
-# Each rule is one CVE in one package version, so it stops matching when the base image ships a newer sqlite-libs.
-# Drop this file when Alpine 3.24 has sqlite >= 3.54 and the base digest is bumped.
+# Each rule is one CVE in one package version, so it stops matching when the image gets a newer package.
+# Drop this file when Alpine 3.24 has sqlite >= 3.54 and openssl > 3.5.9-r1 and the base digest is bumped.
 ignore:
   - vulnerability: CVE-2026-119373
     package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
@@ -14,28 +14,35 @@ ignore:
   - vulnerability: CVE-2026-119586
     package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
     reason: "sqlite3 CLI .recover; no Alpine fix yet; the image ships no sqlite3 CLI"
-  # OpenSSL 3.5.9: 4 CVEs x libssl3/libcrypto3. Drop when Alpine ships openssl 3.5.10.
-  - vulnerability: CVE-2026-95692
-    package: { name: libssl3, version: 3.5.9-r0, type: apk }
-    reason: &ossl "no Alpine fix yet; only Python's _ssl/_hashlib link it (TLS client, digests); no AES-GCM-SIV, CMS or QUIC use; cryptography bundles its own OpenSSL 4.0.1"
-  - vulnerability: CVE-2026-95692
-    package: { name: libcrypto3, version: 3.5.9-r0, type: apk }
-    reason: *ossl
-  - vulnerability: CVE-2026-88823
-    package: { name: libssl3, version: 3.5.9-r0, type: apk }
-    reason: *ossl
-  - vulnerability: CVE-2026-88823
-    package: { name: libcrypto3, version: 3.5.9-r0, type: apk }
-    reason: *ossl
-  - vulnerability: CVE-2026-107496
-    package: { name: libssl3, version: 3.5.9-r0, type: apk }
-    reason: *ossl
-  - vulnerability: CVE-2026-107496
-    package: { name: libcrypto3, version: 3.5.9-r0, type: apk }
-    reason: *ossl
-  - vulnerability: CVE-2026-95691
-    package: { name: libssl3, version: 3.5.9-r0, type: apk }
-    reason: *ossl
-  - vulnerability: CVE-2026-95691
-    package: { name: libcrypto3, version: 3.5.9-r0, type: apk }
-    reason: *ossl
+  # OpenSSL 3.5.9-r1: 5 CVEs x libssl3/libcrypto3, no Alpine fix yet. At scan time only Python's _ssl and _hashlib link
+  # it (an HTTPS client); cryptography bundles its own OpenSSL 4.0.1.
+  - vulnerability: CVE-2026-124709
+    package: { name: libssl3, version: 3.5.9-r1, type: apk }
+    reason: &quic "OpenSSL's QUIC stack; Python 3.12's ssl has no QUIC API and no QUIC library (aioquic, qh3) is installed"
+  - vulnerability: CVE-2026-124709
+    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
+    reason: *quic
+  - vulnerability: CVE-2026-107494
+    package: { name: libssl3, version: 3.5.9-r1, type: apk }
+    reason: *quic
+  - vulnerability: CVE-2026-107494
+    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
+    reason: *quic
+  - vulnerability: CVE-2026-121482
+    package: { name: libssl3, version: 3.5.9-r1, type: apk }
+    reason: &cms "CMS/PKCS#7 SignedData verification with CRL checks; Python's ssl never verifies CMS, and cryptography uses its own OpenSSL 4.0.1"
+  - vulnerability: CVE-2026-121482
+    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
+    reason: *cms
+  - vulnerability: CVE-2026-84786
+    package: { name: libssl3, version: 3.5.9-r1, type: apk }
+    reason: &dane "DANE-enabled TLS client; Python's ssl has no DANE API"
+  - vulnerability: CVE-2026-84786
+    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
+    reason: *dane
+  - vulnerability: CVE-2026-107493
+    package: { name: libssl3, version: 3.5.9-r1, type: apk }
+    reason: &pemstack "needs a caller passing its own stack to PEM_X509_INFO_read_bio_ex; Python loads CAs (also BERITE_AZURE_CA_FILE via REQUESTS_CA_BUNDLE/SSL_CERT_FILE) through OpenSSL's file loader, which passes none"
+  - vulnerability: CVE-2026-107493
+    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
+    reason: *pemstack

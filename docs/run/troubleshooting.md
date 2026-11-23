@@ -44,7 +44,7 @@ Some failures are retried automatically; while a retry is pending, the scan is `
 | `cloud_not_configured` | The worker has no credentials for that cloud provider. No retry. | Set them, see [Cloud accounts](../use/cloud-accounts.md). |
 | `cloud_network` | The cloud network is missing or not internal. No retry. | Run `docker compose up -d`. |
 | `cloud_auth` | The cloud provider rejected the credentials, or they expired. No retry. | Renew them and restart the worker. |
-| `cloud_unreachable` | The cloud scanner could not reach the provider's sign-in or API hosts. No retry. | Check that `cloud` is in `COMPOSE_PROFILES` and that the server has internet access. |
+| `cloud_unreachable` | The cloud scanner could not reach the provider's sign-in or API hosts, or the endpoint in `BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL` or `BERITE_GCP_ENDPOINT_URL`, or the TLS certificate didn't verify. No retry. Nothing is marked fixed. | Check that `cloud` is in `COMPOSE_PROFILES` and that the server has internet access. With an endpoint setting, check that the emulator runs and is on the cloud network, and that `BERITE_AZURE_CA_FILE` is that emulator's CA (`CERTIFICATE_VERIFY_FAILED` in the scan's error). |
 
 Scheduled rescans skip an asset whose last scan failed in a way a rescan can't fix (for example `image_missing` or `repo_deleted`), until a scan you start by hand succeeds.
 
@@ -86,6 +86,15 @@ Read it with `docker compose logs worker` (or `api`), fix `.env`, and run `docke
 | `BERITE_API_TOKEN is required` | Set the token in `.env`. |
 | `BERITE_FINGERPRINT_KEY: want >= 32 bytes as hex` | Make one with `openssl rand -hex 32`. |
 | `BERITE_AWS_ACCESS_KEY_ID and BERITE_AWS_SECRET_ACCESS_KEY: set both or neither` | Set both AWS keys, or empty both. |
+| `BERITE_AZURE_TENANT_ID, BERITE_AZURE_CLIENT_ID, BERITE_AZURE_CLIENT_SECRET: set all three or none` | Set all three Azure settings, or empty all three. |
+| `BERITE_AZURE_ENDPOINT_URL: want https://<host>[:port] of an Azure-compatible API` | Use `https://`, no path, and a port from 1 to 65535 or none, for example `https://floci-az:4577`. |
+| `BERITE_AZURE_ENDPOINT_URL needs BERITE_AZURE_TENANT_ID, …` | Set the three Azure settings too, or empty `BERITE_AZURE_ENDPOINT_URL`. |
+| `BERITE_AZURE_CA_FILE needs BERITE_AZURE_ENDPOINT_URL` | The CA file is only for an emulator. Empty `BERITE_AZURE_CA_FILE` to scan real Azure. |
+| `BERITE_AZURE_CA_FILE: want the absolute path of a PEM CA file the worker can read` | Give the absolute path of a file that starts with `-----BEGIN CERTIFICATE-----` and that `SCAN_UID` can read. |
+| `BERITE_GCP_ENDPOINT_URL: want http(s)://<host>[:port] of a GCP-compatible API` | Drop the path, for example `http://floci-gcp:4588`. |
+| `BERITE_GCP_ENDPOINT_URL needs BERITE_GCP_CREDENTIALS_FILE` | Set the key file too, or empty `BERITE_GCP_ENDPOINT_URL`. |
+| `BERITE_GCP_CREDENTIALS_FILE: want …` | Give the absolute path of a service account key (JSON with `"type": "service_account"`) that `SCAN_UID` can read. Other key types (`external_account`, `authorized_user`) are refused. |
+| `BERITE_GCP_CREDENTIALS_FILE: the key's token_uri must be …` | Without an endpoint setting, the key's `token_uri` must be `https://oauth2.googleapis.com/token`; with `BERITE_GCP_ENDPOINT_URL`, it must start with that endpoint and `/`. |
 | `schema is at …, this binary needs …` | The `migrate` job didn't run. Start with `docker compose up -d --wait`, not by starting `api` alone. |
 
 `docker compose up` itself stops early when a required value is missing, with a message such as `set BERITE_API_TOKEN in .env`.

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-17
+revision_date: 2026-11-23
 ---
 
 # Coverage gaps
@@ -36,7 +36,7 @@ Here `flask` had no exact version, so nobody could say which flask is installed 
 | `code` | A Python file Bandit couldn't parse, a Go package gosec couldn't load (if it couldn't load any of the Go code, the gap is "Whole scan" and gosec's results are missing), Ruby inside templates and `Rakefile`s, or a code scanner whose report went over Berite's limit (32 MB or 20,000 findings), or whose report had one very long flagged line ("Bandit's report had a string over 1 MB" or "a value over 4 MB"): all its results are missing from that scan, and its earlier findings stay open | Fix the syntax error, or vendor Go dependencies. For a report over the limit, keep `BERITE_SAST_MIN_SEVERITY` at `medium` or higher |
 | `reachability` | A Go module govulncheck couldn't load offline, or whose govulncheck report went over 32 MB, or had a string over 1 MB or a value over 4 MB | Vendor its dependencies (`go mod vendor`) |
 | `ignore_file` | `.beriteignore` lines that were not applied: a pattern that matches half or more of the scanned files (`*`, `*.*`, `/`), a line Berite can't read, or the whole file when it is over 64 KiB, binary or a symlink | Name the folders or files to ignore, see [Triage](triage.md#lines-that-are-not-applied) |
-| `cloud` | A cloud service the scanner couldn't read, with the error, such as `AccessDeniedException` | Grant the read-only policies in [Cloud accounts](cloud-accounts.md) |
+| `cloud` | A cloud service the scanner couldn't read, with the error, such as `AccessDeniedException`, or a Google Cloud service whose API is turned off in the project ("sqladmin API disabled") | Grant the read-only policies in [Cloud accounts](cloud-accounts.md). For a turned-off API, nothing: that service isn't in use there |
 
 For Rust, an `.rs` file that Opengrep can parse only in part gets a `code` gap, and its earlier findings stay open. Berite leaves Cargo's build output and vendored crates out of the code check: `target/` and `vendor/` next to a `Cargo.toml`, and `.cargo/`. One Rust `code` gap names these folders, and findings already in them stay open.
 

@@ -97,12 +97,17 @@ Off until you set credentials. Read [Cloud accounts](../use/cloud-accounts.md) f
 | `BERITE_AWS_ACCESS_KEY_ID`, `BERITE_AWS_SECRET_ACCESS_KEY` | worker | empty (off) | Keys of a read-only IAM user. Set both or neither; half set, the worker refuses to start. |
 | `BERITE_AWS_SESSION_TOKEN` | worker | empty | For temporary keys. When they expire, scans fail with `cloud_auth`. |
 | `BERITE_AWS_ROLE_ARN` | worker | empty | A role (`arn:aws:iam::<account>:role/<name>`) the scanner assumes with the keys above. |
-| `BERITE_AWS_ENDPOINT_URL` | worker | empty (real AWS) | An AWS-compatible API, for tests against an emulator. |
+| `BERITE_AWS_ENDPOINT_URL` | worker | empty (real AWS) | An AWS-compatible API on the cloud network, for tests against an emulator, for example `http://floci:4566`. |
+| `BERITE_AZURE_TENANT_ID`, `BERITE_AZURE_CLIENT_ID`, `BERITE_AZURE_CLIENT_SECRET` | worker | empty (off) | A read-only service principal. Set all three or none. |
+| `BERITE_AZURE_ENDPOINT_URL` | worker | empty (real Azure) | An Azure-compatible API on the cloud network, for tests against an emulator, for example `https://floci-az:4577`. HTTPS only: the Azure libraries send tokens over TLS only. Needs the three Azure settings above. |
+| `BERITE_AZURE_CA_FILE` | worker, docker-guard | empty | Absolute path of the PEM file of that emulator's CA, for example `/etc/berite/floci-az-ca.pem`. Only with `BERITE_AZURE_ENDPOINT_URL`. Azure scans then trust this CA instead of the public ones; no other scan does. |
+| `BERITE_GCP_CREDENTIALS_FILE` | worker, docker-guard | empty (off) | Absolute path of a service account key (JSON, `"type": "service_account"`), mode `0400`, owned by `SCAN_UID`. Its `token_uri` must be Google's token endpoint, as in a key Google issues (`https://oauth2.googleapis.com/token`). |
+| `BERITE_GCP_ENDPOINT_URL` | worker | empty (real Google Cloud) | A GCP-compatible API on the cloud network, for tests against an emulator, for example `http://floci-gcp:4588`. The key file's `token_uri` must then be under it (`http://floci-gcp:4588/token`). Needs `BERITE_GCP_CREDENTIALS_FILE`. |
 | `BERITE_CLOUD_MIN_INTERVAL` | api | `1h` | No new cloud scan of a provider within this long after its last one finished; `0` turns it off. Not passed by Compose. |
 | `BERITE_CLOUD_NETWORK` | worker, docker-guard | `berite_cloud` | The internal Docker network the cloud scanner joins. Compose creates it. |
-| `BERITE_CLOUD_PROXY` | worker | `http://cloud-proxy:3128` in Compose | The allow-list proxy the cloud scanner goes through. Set it empty only for an emulator on the cloud network. |
+| `BERITE_CLOUD_PROXY` | worker | `http://cloud-proxy:3128` in Compose | The allow-list proxy the cloud scanner goes through. A provider with an endpoint setting doesn't use it. |
 
-Coming soon: Azure and GCP. The worker already reads `BERITE_AZURE_TENANT_ID`, `BERITE_AZURE_CLIENT_ID`, `BERITE_AZURE_CLIENT_SECRET` and `BERITE_GCP_CREDENTIALS_FILE`, but they have not been tested against a live account yet.
+An endpoint setting is only a scheme, a host and a port from 1 to 65535 (or none): no path, query, user or fragment. It is for an emulator container on `BERITE_CLOUD_NETWORK`: that provider's scans reach it directly, never through `cloud-proxy`. Nothing outside that network can be reached, so a real cloud endpoint or a store on your LAN fails the scan with `cloud_unreachable`. Every container attached to that network can be reached by those scans. The worker refuses to start when an endpoint setting has the wrong form or lacks its credentials, when `BERITE_AZURE_CA_FILE` is set without `BERITE_AZURE_ENDPOINT_URL` or holds no PEM certificate, or when the GCP key file is not a service account key or its `token_uri` is neither Google's (`https://oauth2.googleapis.com/token`) nor, with `BERITE_GCP_ENDPOINT_URL`, under that endpoint. The messages are in [Troubleshooting](troubleshooting.md#the-worker-or-api-doesnt-start).
 
 ## Scanner images
 

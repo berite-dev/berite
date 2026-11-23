@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-05
+revision_date: 2026-11-23
 ---
 
 # These docs
@@ -40,7 +40,7 @@ Use pages show the app first, then the API. Each screenshot is in `docs/assets/s
 <a href="../assets/screens/scans-list-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scans-list-mobile-dark.webp 1.5x"><img src="../assets/screens/scans-list-dark.webp#only-dark" alt="What the screenshot shows, in words"></picture></a>
 ```
 
-Take them from a demo install with public data only, never a real one: open-source demo apps such as OWASP Juice Shop and NodeGoat, a public image, an AWS emulator. No token, secret or home directory may show. Then, with the Playwright of the end-to-end tests:
+Take them from a demo install with public data only, never a real one: open-source demo apps such as OWASP Juice Shop and NodeGoat, a public image, an AWS, Azure or Google Cloud emulator. No token, secret or home directory may show. Then, with the Playwright of the end-to-end tests:
 
 ```sh
 cd tests/e2e && npm ci && npx playwright install chromium && cd ../..

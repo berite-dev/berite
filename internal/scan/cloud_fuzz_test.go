@@ -13,9 +13,9 @@ import (
 // doesn't parse, or a record that doesn't end must set blind; and a log that isn't blind accounts for every ERROR or
 // CRITICAL record in its gaps.
 func FuzzProwlerLog(f *testing.F) {
-	for _, name := range []string{"testdata/prowler/aws-floci.log", "testdata/prowler/aws-malformed.log"} {
-		if b, err := os.ReadFile(name); err == nil {
-			f.Add(string(b), uint8(0))
+	for name, p := range map[string]uint8{"aws-floci.log": 0, "aws-malformed.log": 0, "azure-floci.log": 1, "gcp-floci.log": 2} { // p: provider below
+		if b, err := os.ReadFile("testdata/prowler/" + name); err == nil {
+			f.Add(string(b), p)
 		}
 	}
 	head := `{"timestamp": "2026-10-30 07:09:17,690", "filename": "x.py:1", "level": "ERROR", "module": "`
@@ -94,7 +94,7 @@ func FuzzProwlerLog(f *testing.F) {
 // (a cut-off or trailing-garbage report fails the scan, never reads as fewer results = a silent pass); every FAIL it
 // counts reaches add with a check id and account.
 func FuzzProwler(f *testing.F) {
-	for _, name := range []string{"testdata/prowler/aws-floci.ocsf.json", "testdata/prowler/azure-shape.ocsf.json", "testdata/prowler/gcp-shape.ocsf.json"} {
+	for _, name := range []string{"testdata/prowler/aws-floci.ocsf.json", "testdata/prowler/azure-floci.ocsf.json", "testdata/prowler/gcp-floci.ocsf.json"} {
 		if b, err := os.ReadFile(name); err == nil {
 			f.Add(b)
 		}

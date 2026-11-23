@@ -3,7 +3,7 @@
 # lists what is left out). Upstream prowlercloud/prowler:5.50.0 (Debian + PowerShell + Trivy + zizmor + the dev deps
 # in its venv) is 4.5 GB; this one is Alpine, no compiler.
 # Build: docker compose build prowler (or: docker build -t berite-prowler:5.50.0 deploy/prowler)
-# Gate:  grype -c deploy/prowler/grype.yaml docker:berite-prowler:5.50.0 --fail-on high (ignores: 4 sqlite-libs CVEs, no Alpine fix)
+# Gate:  grype -c deploy/prowler/grype.yaml docker:berite-prowler:5.50.0 --fail-on high (ignores: 4 sqlite-libs + 5 openssl CVEs, no Alpine fix)
 # Pins: base image by digest; apk packages by version; Prowler (prowler.txt), its deps (requirements.txt), the two C
 #   sdists (native.txt) and the build tools (build.txt) by version and sha256. Regenerate: the command in
 #   requirements.in; `uv pip compile prowler.in --no-deps --generate-hashes` and
@@ -11,8 +11,9 @@
 # The worker runs it as the vuln-DB uid on a read-only root with HOME=/tmp and the report dir bound at /out.
 
 FROM python:3.12.16-alpine3.24@sha256:e6dae589c1c05976188fd3bd019afd091445fc533ed2ea29001beddc7368a9c8 AS base
-# Alpine fixes the base digest lacks: zlib CVE-2026-4738 (critical), krb5-libs (9 high). Drop with the next base bump.
-RUN apk add --no-cache zlib=1.4-r0 krb5-libs=1.22.3-r0
+# Alpine fixes the base digest lacks: zlib CVE-2026-4738 (critical), krb5-libs (9 high), openssl 3.5.9-r1 (4 CVEs).
+# Drop with the next base bump.
+RUN apk add --no-cache zlib=1.4-r0 krb5-libs=1.22.3-r0 libssl3=3.5.9-r1 libcrypto3=3.5.9-r1
 
 # lz4 + zstd: C, no musllinux cp312 wheel, imported by the Alibaba SLS SDK that prowler/__main__.py loads. Compiled
 # here from their hash-checked sdists with the hash-pinned build tools and no build isolation (nothing unpinned).
@@ -38,6 +39,24 @@ RUN set -e; export PIP_NO_CACHE_DIR=1 PIP_ROOT_USER_ACTION=ignore PIP_DISABLE_PI
       -r /tmp/requirements.txt -r /tmp/prowler.txt; \
     pip uninstall -y setuptools setuptools-scm vcs-versioning wheel pkgconfig pip; \
     rm -r /tmp/*.txt /tmp/wheels /usr/local/lib/python3.12/ensurepip
+# Emulator endpoints: the worker sets BERITE_AZURE_ENDPOINT_URL / BERITE_GCP_ENDPOINT_URL only with an override
+# (tests: Floci); unset, every line below does what upstream does. Why each patch:
+# 1. Prowler hard-codes Azure's ARM, Graph and Logs hosts per cloud (regions.py): the override replaces all three.
+# 2. MSAL asks login.microsoftonline.com about any login host it doesn't know (instance discovery) before a token.
+# 3. Every GCP client comes from a discovery doc with a *.googleapis.com root and no client_options from Prowler.
+RUN set -e; cd /usr/local/lib/python3.12/site-packages; \
+    sed -i 's|^\(AZURE_GENERIC_[A-Z_]*\) = \("https://[^"]*"\)$|\1 = __import__("os").environ.get("BERITE_AZURE_ENDPOINT_URL", \2)  # Berite|' \
+      prowler/providers/azure/lib/regions/regions.py; \
+    [ "$(grep -c '^AZURE_GENERIC_[A-Z_]* = __import__("os").environ.get("BERITE_AZURE_ENDPOINT_URL", "https://[a-z.]*")  # Berite$' \
+      prowler/providers/azure/lib/regions/regions.py)" = 3 ]; \
+    sed -i 's|^\( *\)# set Authority of a Microsoft Entra endpoint$|\1disable_instance_discovery=bool(os.environ.get("BERITE_AZURE_ENDPOINT_URL")),  # Berite|' \
+      prowler/providers/azure/azure_provider.py; \
+    grep -q '^ *disable_instance_discovery=bool(os.environ.get("BERITE_AZURE_ENDPOINT_URL")),  # Berite$' prowler/providers/azure/azure_provider.py; \
+    sed -i 's|^    base = urllib.parse.urljoin(service\["rootUrl"\], service\["servicePath"\])$|    base = urllib.parse.urljoin(os.environ.get("BERITE_GCP_ENDPOINT_URL", service["rootUrl"]), service["servicePath"])  # Berite|' \
+      googleapiclient/discovery.py; \
+    grep -q '^    base = urllib.parse.urljoin(os.environ.get("BERITE_GCP_ENDPOINT_URL", service\["rootUrl"\]), service\["servicePath"\])  # Berite$' \
+      googleapiclient/discovery.py; \
+    python3 -m compileall -q prowler/providers/azure/lib/regions/regions.py prowler/providers/azure/azure_provider.py googleapiclient/discovery.py
 ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1
 WORKDIR /
 USER 65534:65534

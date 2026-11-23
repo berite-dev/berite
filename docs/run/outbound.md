@@ -18,10 +18,17 @@ All of them are HTTPS on port 443 unless a port is named.
 | `github.com`, and your GitLab host (`gitlab.com` unless `BERITE_GITLAB_URL` says otherwise) | Clone containers, through `git-proxy` | `COMPOSE_PROFILES=git` | Off |
 | `api.github.com`, and your GitLab host | The `worker`'s pull request feedback, through `git-api-proxy` | `COMPOSE_PROFILES=git` and a provider token | Off |
 | AWS API hosts: `<service>[.<region>].amazonaws.com` for the services the cloud scanner reads, `<bucket>.s3[.<region>].amazonaws.com`, `<account>.s3-control.<region>.amazonaws.com` and `<account>.ddb.<region>.amazonaws.com` | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and AWS keys | Off |
+| Azure: `login.microsoftonline.com`, `management.azure.com`, `graph.microsoft.com`, `api.loganalytics.io` and `<vault>.vault.azure.net` | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and the Azure service principal | Off |
+| Google Cloud: `<name>.googleapis.com`, one label before `googleapis.com` (sign-in, API discovery and each service the cloud scanner reads) | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and a GCP key file | Off |
 | Your web app targets (`BERITE_DAST_TARGETS`) | The web app scanners (ZAP, Nuclei, Artemis) | the allow-list | Off. Targets must be containers on the internal DAST network, so this traffic never leaves the host. |
 | The sources the Dockerfiles pin: Docker Hub, `gcr.io`, `ghcr.io`, `pypi.org` and `files.pythonhosted.org`, `dl-cdn.alpinelinux.org`, `proxy.golang.org`, `registry.npmjs.org`, GitHub release downloads and source archives (`codeload.github.com`) | Your Docker daemon and the build steps | `docker compose build` or `up --build` | Only when you build |
 
-Coming soon: Azure (`login.microsoftonline.com`, `management.azure.com`, `graph.microsoft.com`, `api.loganalytics.io`, `<vault>.vault.azure.net`) and GCP (`<name>.googleapis.com`), through the same `cloud-proxy`, when their credentials are set.
+An endpoint setting (`BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL` or `BERITE_GCP_ENDPOINT_URL`) is for an emulator container on `BERITE_CLOUD_NETWORK`, for tests. That provider's scans reach it directly, never through `cloud-proxy`. Nothing outside that network can be reached: a real cloud endpoint or an S3-compatible store on your LAN fails the scan with `cloud_unreachable`. But every container attached to that network can be reached by those scans, so attach only the emulators. A host Prowler still has built in fails there instead of going out: Azure scans look up the tenant name on `graph.microsoft.com`, which shows up as a coverage gap on `azure_provider`. `GET /v1/outbound` lists only the endpoint hosts; with both emulator settings of the [Configuration](configuration.md#cloud-accounts) examples:
+
+```json
+{"host":"floci-az:4577","feature":"Azure cloud scans (Prowler)","internal":false}
+{"host":"floci-gcp:4588","feature":"GCP cloud scans (Prowler)","internal":false}
+```
 
 The proxies refuse everything not on their list with `403` before they connect anywhere: other host names (also look-alikes such as `github.com.evil` or a trailing dot), IP addresses, other ports and plain HTTP. They log one line per request (client, method, host and port), never headers, so never a token.
 
