@@ -99,6 +99,8 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 				if _, err := CheckTarget(s.DASTTargets, *d.target); err != nil {
 					continue
 				}
+				// today's BERITE_DAST_ARTEMIS, not the last scan's: a run switched off since would be refused
+				d.names = s.dastNames()
 			}
 			if d.repoID != nil {
 				if repos[*d.repoID] {

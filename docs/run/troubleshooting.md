@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-16
+revision_date: 2026-11-23
 ---
 
 # Troubleshooting
@@ -20,17 +20,18 @@ Some failures are retried automatically; while a retry is pending, the scan is `
 | `vulndb_stale` | The vulnerability data is older than `BERITE_VULNDB_MAX_AGE`, or was written by an older Berite version. No retry. | Run `docker compose run --rm dbupdate`. Set up the [daily update](vulnerability-data.md#update-every-day). |
 | `path_rejected` | The folder is no longer a directory under the scan root, for example because it was replaced by a symlink. No retry. | Check the folder, then scan again. |
 | `scanner_failed` | A scanner exited with an error. No retry. | The worker log names the scanner and its message. |
-| `scanner_incomplete` | Nuclei didn't run all its checks, so nothing was marked fixed. No retry. | Look at the worker log; scan again. |
-| `scanner_oom` | A scanner hit its memory limit (1 GiB, or 4 GiB for cloud scans). No retry. | Scan a smaller folder or repository. |
-| `sandbox_error` | A scanner container could not start. A message "scanner image … not built" means an image is missing; one with `docker-guard:` means the guard refused it. | Check that Docker runs. For a missing image: `docker compose build`. For the guard: [A scan fails with `docker-guard: …`](#a-scan-fails-with-docker-guard). |
-| `timeout` | The scan ran past `BERITE_SCAN_TIMEOUT` (15 minutes by default). | Raise the limit or scan something smaller. |
+| `scanner_incomplete` | Nuclei or Artemis didn't finish all its checks (for Artemis: a task crashed or ended with an error), so nothing was marked fixed. No retry. | Look at the worker log; scan again. |
+| `scanner_oom` | A scanner hit its memory limit (1 GiB, or 4 GiB for cloud scans and Artemis). No retry. | Scan a smaller folder or repository. |
+| `sandbox_error` | A scanner container could not start, or the worker stopped during the scan. A message "scanner image … not built" means an image is missing; one with `docker-guard:` means the guard refused it; `terminated signal received` means the worker was stopped or restarted. | Check that Docker runs. For a missing image: `docker compose build`. For the guard: [A scan fails with `docker-guard: …`](#a-scan-fails-with-docker-guard). After a worker restart: scan again (with `BERITE_DAST_ARTEMIS=inject` the scan is not retried, so the payloads are not sent twice). |
+| `timeout` | The scan ran past `BERITE_SCAN_TIMEOUT` (15 minutes by default). No retry for a web app scan: it would send the same requests again. | Raise the limit or scan something smaller. |
 | `interrupted` | The worker stopped before the scan finished, for example during a restart. | Scan again. |
 | `internal_error` | Berite hit an error it doesn't classify. | The worker log has the details. Scan again; if it repeats, report it. |
 | `git_unsupported` | The folder is a Git worktree or submodule checkout, or uses a Git index Berite can't read. | Scan the main checkout, or scan with `include_untracked`. |
 | `git_copy_failed` | A tracked file in the folder could not be read. | Check the files' permissions. |
 | `target_rejected` | The web app is no longer on `BERITE_DAST_TARGETS`. No retry. | Add it back, restart `api` and `worker`, scan again. |
+| `dast_artemis` | The scan asks for an Artemis run the worker's `BERITE_DAST_ARTEMIS` no longer allows, for example after the setting was turned down while the scan was queued. No retry. | Scan again: a new scan, and the next scheduled rescan, use the current setting. Set the same `BERITE_DAST_ARTEMIS` for `api` and `worker`. |
 | `dast_network` | The DAST network is missing, not internal, or holds a container that is not an allow-listed target. No retry. | The worker log names the container. Remove it from the network. |
-| `request_cap` | The web app scan reached `BERITE_DAST_MAX_REQUESTS`. No retry. | Raise the limit. |
+| `request_cap` | The web app scan ran past its window of `BERITE_DAST_MAX_REQUESTS` / `BERITE_DAST_RATE` seconds. No retry. | Raise the limit. |
 | `git_network` | The clone network is missing or not internal. No retry. | Run `docker compose up -d` so Compose creates it. |
 | `clone_failed` | The repository could not be cloned: wrong branch or commit, a private repository without a token, or the `git` profile is off. | Check the ref and the token. Set `COMPOSE_PROFILES=git`. |
 | `clone_timeout` | The clone took over 5 minutes, or crawled at under 1 KB/s for a minute. No retry. | Check that the Git host is reachable, or scan a smaller repository. |

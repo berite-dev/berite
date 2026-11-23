@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-16
+revision_date: 2026-11-23
 ---
 
 # Security model
@@ -13,8 +13,8 @@ The worker starts every scanner as its own container with these settings, set in
 - **No network** for code, dependency, secret, license and image scans. The web app, repository-clone and cloud scanners are the exceptions; each joins its own internal network, described below.
 - **Read-only root file system**, with a small `tmpfs` at `/tmp`.
 - **No Linux capabilities** (`cap_drop: ALL`) and **no privilege escalation** (`no-new-privileges`).
-- **Not root**: the scanner runs as `SCAN_UID`, the owner of the scan root.
-- **Limits**: 1 GiB of memory (4 GiB for the cloud scanner), 2 CPUs and 256 processes (1024 for the cloud scanner). A scanner that runs out of memory fails the scan with `scanner_oom`.
+- **Not root**: the scanner runs as `SCAN_UID`, the owner of the scan root. Artemis runs as its image's own non-root user (uid 65532), which its PostgreSQL needs.
+- **Limits**: 1 GiB of memory (4 GiB for the cloud scanner and Artemis), 2 CPUs and 256 processes (1024 for the cloud scanner and Artemis). A scanner that runs out of memory fails the scan with `scanner_oom`.
 - **Read-only input**: the folder, image export or SBOM it scans, and the vulnerability data, are mounted read-only.
 - **Pinned images only**: the worker starts only the images named in its settings, which Compose builds from pinned sources. It never pulls from a registry.
 
@@ -24,7 +24,7 @@ The worker starts every scanner as its own container with these settings, set in
 
 | Scanner | Network | What it can reach |
 |---|---|---|
-| Web app scanners (ZAP, Nuclei) | `berite_dast`: internal, and its gateway has no address | Only containers on that network. Before each scan, the worker checks that every other container there is an allow-listed target and refuses to scan if not. The host and its ports are unreachable. |
+| Web app scanners (ZAP, Nuclei, Artemis) | `berite_dast`: internal, and its gateway has no address | Only containers on that network. Before each scan, the worker checks that every other container there is an allow-listed target and refuses to scan if not. The host and its ports are unreachable. Artemis sends every request through a proxy in its own sandbox that refuses any origin but the target's, and its database and queue listen only inside that sandbox. |
 | Repository clone (git) | `berite_git`: internal, gateway without an address | Only `git-proxy`, which lets through `github.com` and your GitLab host. Not `api.github.com`, so code in a clone can't use your token against the API. |
 | Cloud scanner (Prowler) | `berite_cloud`: internal, gateway without an address | Only `cloud-proxy`, which lets through the cloud provider's API hosts for the providers you configured. No cloud metadata endpoint. |
 
@@ -63,6 +63,7 @@ The guard itself still holds the socket, so an attacker who found a flaw in it w
 - Keep `BERITE_SCAN_ROOT` writable only by people you trust. It is mounted into containers at the same path, and a folder swapped for a symlink at the wrong moment could point a scan elsewhere.
 - Prefer rootless Docker or Podman.
 - Scan only web apps you own or have written permission to test.
+- With `BERITE_DAST_ARTEMIS=inject`, Artemis sends SQL, path traversal and shell command payloads that can change or delete data: use it only on a disposable test copy of an app you own.
 - Give repository and cloud tokens the least access that works; see [Repositories](../use/repositories.md#tokens) and [Cloud accounts](../use/cloud-accounts.md).
 
 ## Reverse proxy

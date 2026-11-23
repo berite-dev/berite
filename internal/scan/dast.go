@@ -31,12 +31,27 @@ import (
 	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
-// DAST: ZAP baseline (passive) and Nuclei against a target whose origin is in BERITE_DAST_TARGETS. Both run in
-// the usual sandbox, but on BERITE_DAST_NETWORK (an internal docker network, checked before every scan) instead of
-// no network, with their data (Nuclei templates, ZAP add-ons) from `berite dbupdate`.
+// DAST: ZAP baseline (passive) and Nuclei against a target whose origin is in BERITE_DAST_TARGETS, then the Artemis
+// runs BERITE_DAST_ARTEMIS turns on. All run in the usual sandbox, but on BERITE_DAST_NETWORK (an internal docker
+// network, checked before every scan) instead of no network, with their data (Nuclei templates, ZAP add-ons) from
+// `berite dbupdate`.
 
-// dastScanners is stored in scan.scanner for a dast scan.
+// dastScanners is stored in scan.scanner for a dast scan with Artemis off; dastNames adds its runs.
 const dastScanners = "zap,nuclei"
+
+// ArtemisModes are the values of BERITE_DAST_ARTEMIS; dastNames has the runs each one adds.
+var ArtemisModes = []string{"off", "detect", "inject"}
+
+// dastNames is what a dast scan created now runs, stored in scan.scanner; the worker runs exactly that list.
+func (s *Service) dastNames() string {
+	switch s.DASTArtemis {
+	case "detect":
+		return dastScanners + "," + artemis.name
+	case "inject":
+		return dastScanners + "," + artemis.name + "," + artemisInject.name
+	}
+	return dastScanners
+}
 
 // errDASTDisabled is the 400 for any target while BERITE_DAST_TARGETS is empty.
 var errDASTDisabled = errors.New("DAST disabled")
@@ -247,6 +262,97 @@ func nucleiDone(stderr string) error {
 	return &classErr{"scanner_incomplete", errors.New("nuclei printed no final stats")}
 }
 
+// Artemis 4.0.0 (BSD-3-Clause, CERT Polska), our own build (deploy/artemis), driven by its run.py. Every request
+// goes through run.py's proxy, which refuses any other origin. Not its other modules: they scan more than one origin
+// (ports, subdomains, DNS, mail), ask third parties (Shodan, NVD, WHOIS) or guess passwords. Not robots either:
+// Artemis has no reporter for it, so it never yields a finding.
+var artemis = scanner{
+	name:    "artemis",
+	title:   "Artemis",
+	image:   "berite-artemis:4.0.0",
+	cmd:     []string{"bruter,vcs,directory_index"},
+	kind:    "dast",
+	version: "4.0.0",
+	memory:  4 << 30, // the guard's cap; a run peaks near 650 MiB
+	done:    artemisDone,
+}
+
+// artemisInject is Artemis' injection checks, a run of its own so that only scans that ran them fix their findings
+// (finish). They send SQL, path traversal and shell payloads, so only BERITE_DAST_ARTEMIS=inject runs them. Not its
+// ORM check: ~11,000 requests per crawled URL is far past BERITE_DAST_MAX_REQUESTS.
+var artemisInject = scanner{
+	name:    "artemis-inject",
+	title:   "Artemis injection checks",
+	image:   "berite-artemis:4.0.0",
+	cmd:     []string{"sql_injection_detector,lfi_detector,command_injection_detector"},
+	kind:    "dast",
+	version: "4.0.0",
+	memory:  4 << 30,
+	done:    artemisDone,
+}
+
+// artemisUser is the uid the Artemis image is built for: PostgreSQL wants a passwd entry, which a sandbox uid lacks.
+const artemisUser = "65532:65532"
+
+// artemisDone fails a run whose stats line (run.py's last stderr line) is missing, counted no task, or shows a
+// crashed task or an error result: checks Artemis did not finish must not turn findings fixed.
+func artemisDone(stderr string) error {
+	lines := strings.Split(stderr, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		var st struct {
+			Tasks                                       *int
+			Crashed, Errors, Reports, Requests, Refused int
+		}
+		if json.Unmarshal([]byte(lines[i]), &st) != nil || st.Tasks == nil {
+			continue
+		}
+		if *st.Tasks == 0 || st.Crashed > 0 || st.Errors > 0 {
+			return &classErr{"scanner_incomplete", fmt.Errorf("artemis finished %d tasks, %d crashed, %d with an error: %s",
+				*st.Tasks, st.Crashed, st.Errors, scrub(stderr))}
+		}
+		slog.Info("artemis done", "tasks", *st.Tasks, "reports", st.Reports, "requests", st.Requests, "refused", st.Refused)
+		return nil
+	}
+	return &classErr{"scanner_incomplete", errors.New("artemis printed no final stats")}
+}
+
+// parseArtemis reads run.py's stdout for the scanner named name: one JSON line per Artemis report, its severity from
+// Artemis' own map.
+func parseArtemis(name string) func(io.Reader, func(dastReport)) error {
+	return func(r io.Reader, add func(dastReport)) error {
+		dec := json.NewDecoder(r)
+		for {
+			var rep struct{ Module, Type, Severity, URL, Reason, Param, Evidence string }
+			if err := dec.Decode(&rep); err == io.EOF {
+				return nil
+			} else if err != nil {
+				return err
+			}
+			sev := rep.Severity
+			if !slices.Contains([]string{"high", "medium", "low"}, sev) {
+				sev = "info"
+			}
+			add(dastReport{scanner: name, ruleID: rep.Module + ":" + rep.Type, title: artemisTitle(rep.Type), description: scrub(strings.TrimSpace(rep.Reason)), // its URLs are the target's
+				severity: sev, url: rep.URL, param: rep.Param, evidence: rep.Evidence})
+		}
+	}
+}
+
+// artemisTitle is an Artemis report type in words, without its qualifier: exposed_sql_dump is "Exposed SQL dump",
+// sql_injection:core "SQL injection".
+func artemisTitle(typ string) string {
+	typ, _, _ = strings.Cut(typ, ":")
+	words := strings.Fields(strings.ReplaceAll(typ, "_", " "))
+	for i, w := range words {
+		if slices.Contains([]string{"lfi", "php", "rce", "sql"}, w) {
+			words[i] = strings.ToUpper(w)
+		} else if i == 0 {
+			words[i] = strings.ToUpper(w[:1]) + w[1:]
+		}
+	}
+	return strings.Join(words, " ")
+}
+
 // dastReport is one tool report of one issue at one URL.
 type dastReport struct {
 	scanner, ruleID, title, description, solution, severity, url, method, param, evidence string
@@ -357,8 +463,25 @@ var missingHeader = map[string]string{
 	"zap:90004-1": "cross-origin-resource-policy", "zap:90004-2": "cross-origin-embedder-policy", "zap:90004-3": "cross-origin-opener-policy",
 }
 
-// class is the vuln class of a report (fingerprint part) and the parameter it is about.
+// sameAsNuclei gives an Artemis report the class of the Nuclei template that reports the same issue, so both on one
+// URL template are one finding with two sources, and Nuclei's findings keep their keys. shortcut: only the pairs a
+// fixture showed; add more when real scans show doubles.
+var sameAsNuclei = map[string]string{
+	"vcs:exposed_version_control_folder": "git-config",
+	"bruter:exposed_password_file":       "htpasswd-detection",
+	"bruter:exposed_sql_dump":            "mysql-dump",
+}
+
+// class is the vuln class of a report (fingerprint part) and the parameter of its key.
 func (r *dastReport) class() (class, param string) {
+	// vcs' report is also SVN's (.svn/wc.db), which git-config never reports
+	if n, ok := sameAsNuclei[r.ruleID]; ok && r.scanner == artemis.name && !strings.HasSuffix(r.url, "/.svn/wc.db") {
+		return "nuclei:" + n, r.param
+	}
+	// Sampled checks: the injection ones report a batch probe ("") or the minimised parameter, at random.
+	if r.scanner == artemisInject.name || strings.HasPrefix(r.ruleID, "directory_index:") {
+		return r.scanner + ":" + r.ruleID, ""
+	}
 	h := missingHeader[r.scanner+":"+r.ruleID]
 	if m, ok := strings.CutPrefix(r.ruleID, "http-missing-security-headers:"); ok && r.scanner == "nuclei" {
 		h = m
@@ -367,6 +490,20 @@ func (r *dastReport) class() (class, param string) {
 		return "missing-header:" + h, h
 	}
 	return r.scanner + ":" + r.ruleID, r.param
+}
+
+// dastBatch upserts found, one row per source.
+func (s *Service) dastBatch(scanID int64, origin, target string, found []dastFinding) *pgx.Batch {
+	batch := &pgx.Batch{}
+	for _, f := range found {
+		k := s.fingerprint(key("dast", origin, f.template, f.keyParam, f.class))
+		for _, src := range f.sources {
+			batch.Queue(upsertFinding, upArgs(up{key: k, kind: "dast", scanner: src.scanner, ruleID: f.ruleID, title: f.title,
+				severity: f.severity, sourceID: src.id, description: f.description, resolution: f.solution, refs: f.refs,
+				url: f.url, method: f.method, parameter: f.param, evidence: f.evidence}, target, scanID)...)
+		}
+	}
+	return batch
 }
 
 // idSegment matches path segments that are ids, not routes: numbers, UUIDs, long hex (hashes, object ids).
@@ -386,8 +523,8 @@ func pathTemplate(p string) string {
 // dastFinding is one deduped dast finding with the scanners that reported it (first report's rule id each).
 type dastFinding struct {
 	dastReport
-	class, template string
-	sources         []report
+	class, template, keyParam string
+	sources                   []report
 }
 
 var sevRank = map[string]int{"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
@@ -417,10 +554,12 @@ func mergeDAST(origin string, reps []dastReport) (out []dastFinding, raw int) {
 		i, ok := at[k]
 		if !ok {
 			at[k], i = len(out), len(out)
-			r.param = param
-			out = append(out, dastFinding{dastReport: r, class: class, template: k[0]})
+			r.param = cmp.Or(param, r.param)
+			out = append(out, dastFinding{dastReport: r, class: class, template: k[0], keyParam: param})
 			if strings.HasPrefix(class, "missing-header:") {
 				out[i].ruleID = class
+			} else if id, ok := strings.CutPrefix(class, "nuclei:"); ok { // Artemis' report of a Nuclei finding: Nuclei's id
+				out[i].ruleID = id
 			}
 		}
 		f := &out[i]
@@ -903,11 +1042,25 @@ func stranger(members []docker.Member, allowed []string) string {
 	return ""
 }
 
-// runDAST is the dast scan of target (as stored by Create): re-checked against the worker's allow-list, the data
-// guard and the network, then ZAP and Nuclei, dedupe, upsert, SARIF, finish (fixed = not seen on this target again).
-func (s *Service) runDAST(ctx context.Context, scanID int64, target string) error {
+// runDAST is the dast scan of target (as stored by Create) by the scanners in names (scan.scanner): re-checked
+// against the worker's allow-list and BERITE_DAST_ARTEMIS, the data guard and the network, then ZAP, Nuclei and the
+// Artemis runs, dedupe, upsert, SARIF, finish (fixed = not seen on this target again by the scanners that ran).
+func (s *Service) runDAST(ctx context.Context, scanID int64, target, names string) error {
 	if t, err := CheckTarget(s.DASTTargets, target); err != nil || t != target {
 		return &classErr{"target_rejected", fmt.Errorf("target rejected by the worker: %v", err)}
+	}
+	var runs []*scanner
+	allowed := strings.Split(s.dastNames(), ",")
+	for _, sc := range []*scanner{&artemis, &artemisInject} {
+		if !slices.Contains(strings.Split(names, ","), sc.name) {
+			continue
+		}
+		// not target_rejected, which stops rescans: the next rescan records this worker's setting
+		if !slices.Contains(allowed, sc.name) {
+			return &classErr{"dast_artemis", fmt.Errorf("the scan asks for %s, but this worker's BERITE_DAST_ARTEMIS is %q",
+				sc.name, cmp.Or(s.DASTArtemis, "off"))}
+		}
+		runs = append(runs, sc)
 	}
 	if err := CheckDAST(s.VulnDB, s.VulnDBMaxAge, time.Now()); err != nil {
 		return err
@@ -950,26 +1103,43 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target string) erro
 	}
 	steps(ctx).end(zp.title)
 
-	// Nuclei sends at most DASTRate requests a second; stopping it after DASTMaxRequests/DASTRate seconds caps the
-	// requests per scan. A scan cut short there fails (request_cap): a partial run must not mark anything fixed.
+	// Nuclei and Artemis send at most DASTRate requests a second; stopping each run after DASTMaxRequests/DASTRate
+	// seconds caps its requests. A run cut short there fails (request_cap): a partial run must not mark anything fixed.
 	window := time.Duration(s.DASTMaxRequests/max(s.DASTRate, 1)) * time.Second
-	nctx, cancel := context.WithTimeout(ctx, window)
-	defer cancel()
+	windowed := func(sc *scanner, spec docker.Spec, parse func(io.Reader, func(dastReport)) error) error {
+		wctx, cancel := context.WithTimeout(ctx, window)
+		defer cancel()
+		steps(ctx).start(sc.title)
+		if err := s.sandboxed(wctx, sc, spec, capped(parse, add)); err != nil {
+			if ctx.Err() == nil && errors.Is(wctx.Err(), context.DeadlineExceeded) {
+				return &classErr{"request_cap", fmt.Errorf("%s still running after %s = BERITE_DAST_MAX_REQUESTS %d / BERITE_DAST_RATE %d",
+					sc.name, window, s.DASTMaxRequests, s.DASTRate)}
+			}
+			return err
+		}
+		steps(ctx).end(sc.title)
+		return nil
+	}
 	nu := nuclei
 	nu.cmd = append(slices.Clip(nuclei.cmd), "-rl", strconv.Itoa(s.DASTRate), "-u", target)
 	spec = docker.Spec{User: user, Network: s.DASTNetwork, Mounts: []docker.Mount{
 		{Type: "bind", Source: filepath.Join(dast, "nuclei-templates"), Target: "/templates", ReadOnly: true}, docker.Tmp}}
-	steps(ctx).start(nu.title)
-	if err := s.sandboxed(nctx, &nu, spec, capped(parseNuclei, add)); err != nil {
-		if ctx.Err() == nil && errors.Is(nctx.Err(), context.DeadlineExceeded) {
-			return &classErr{"request_cap", fmt.Errorf("nuclei still running after %s = BERITE_DAST_MAX_REQUESTS %d / BERITE_DAST_RATE %d",
-				window, s.DASTMaxRequests, s.DASTRate)}
-		}
+	if err := windowed(&nu, spec, parseNuclei); err != nil {
 		return err
 	}
-	steps(ctx).end(nu.title)
+
+	// Artemis takes no path, so it scans from the origin's root.
+	origin, _ := originOf(target)
+	for _, sc := range runs {
+		run := *sc
+		run.cmd = append(slices.Clip(sc.cmd), origin+"/", strconv.Itoa(s.DASTRate))
+		spec = docker.Spec{User: artemisUser, Network: s.DASTNetwork, Pids: 1024, Mounts: []docker.Mount{docker.Tmp}}
+		if err := windowed(&run, spec, parseArtemis(run.name)); err != nil {
+			return err
+		}
+	}
 	if len(reps) > maxDASTReports {
-		return &classErr{"scanner_failed", fmt.Errorf("over %d reports from ZAP + Nuclei", maxDASTReports)}
+		return &classErr{"scanner_failed", fmt.Errorf("over %d reports from the web app scanners", maxDASTReports)}
 	}
 	// A stop-at-first-match template reports whichever of its paths answers first (swagger.json or .yaml), so
 	// it is one finding per site, like ZAP's.
@@ -987,17 +1157,8 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target string) erro
 		tpls.Close()
 	}
 
-	origin, _ := originOf(target)
 	found, raw := mergeDAST(origin, reps)
-	batch := &pgx.Batch{}
-	for _, f := range found {
-		k := s.fingerprint(key("dast", origin, f.template, f.param, f.class))
-		for _, src := range f.sources {
-			batch.Queue(upsertFinding, upArgs(up{key: k, kind: "dast", scanner: src.scanner, ruleID: f.ruleID, title: f.title,
-				severity: f.severity, sourceID: src.id, description: f.description, resolution: f.solution, refs: f.refs,
-				url: f.url, method: f.method, parameter: f.param, evidence: f.evidence}, target, scanID)...)
-		}
-	}
+	batch := s.dastBatch(scanID, origin, target, found)
 	if err := s.saving(ctx, scanID); err != nil {
 		return err
 	}

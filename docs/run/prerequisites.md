@@ -11,7 +11,7 @@ Berite runs on one Linux server with Docker. You need shell access with permissi
 | | Minimum | Why |
 |---|---|---|
 | CPU | x86_64 (amd64), 2 cores | Berite is built and tested on x86_64 only. ARM64 (aarch64) isn't supported yet: the code-rules scanner image uses Opengrep's x86_64 build. Each scanner container gets up to 2 CPUs. |
-| Memory | 2 GB; 6 GB for cloud scans | Scanners run one at a time, each capped at 1 GiB. The cloud scanner is capped at 4 GiB. The database, `api` and `worker` together are capped at under 400 MiB. |
+| Memory | 2 GB; 6 GB for cloud scans | Scanners run one at a time, each capped at 1 GiB. The cloud scanner and Artemis are capped at 4 GiB. The database, `api` and `worker` together are capped at under 400 MiB. |
 | Disk | 20 GB free | See below. |
 
 Disk space, as measured on a fresh install:

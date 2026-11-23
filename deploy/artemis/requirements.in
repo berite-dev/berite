@@ -1,0 +1,28 @@
+# The packages Artemis 4.0.0's bruter, vcs, directory_index and injection modules, Karton's router, its migrations and
+# its reporters import; not its web UI and API, its other modules' libraries or its test tools. httpx and
+# cryptography stay out on purpose: dnspython and redis import them only if installed, for DNS over HTTPS and TLS.
+# Off upstream's pins in constraints.txt (keep on a re-export), the lowest fixed versions grype names (all High):
+#   aiohttp 3.14.3 -> 3.14.4, urllib3 2.6.3 -> 2.8.0, dnspython 2.8.0 -> 2.9.2, soupsieve 2.9.2 -> 4.0.0,
+#   certifi 2026.7.22 -> 2026.10.18.
+# Regenerate (versions held to upstream's requirements.txt in constraints.txt):
+#   uv pip compile requirements.in -c constraints.txt --generate-hashes --python-version 3.13 \
+#     --python-platform x86_64-unknown-linux-musl -o requirements.txt
+alembic
+beautifulsoup4
+chardet
+dnspython
+karton-core
+more-itertools
+multiprocessing-logging
+psycopg2-binary
+publicsuffixlist
+pydantic
+python-decouple
+PyYAML
+redis
+requests
+SQLAlchemy
+timeout-decorator
+uro
+validators
+whoisdomain

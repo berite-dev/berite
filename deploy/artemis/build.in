@@ -1,0 +1,5 @@
+# Build tools for the two pure-Python requirements published only as sdists (timeout-decorator, uro), installed
+# before them and removed after, so the image needs no build isolation download.
+#   uv pip compile build.in -c constraints.txt --generate-hashes --only-binary :all: --python-version 3.13 \
+#     --python-platform x86_64-unknown-linux-musl -o build.txt
+setuptools

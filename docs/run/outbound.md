@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-05
+revision_date: 2026-11-23
 ---
 
 # What leaves your network
@@ -18,8 +18,8 @@ All of them are HTTPS on port 443 unless a port is named.
 | `github.com`, and your GitLab host (`gitlab.com` unless `BERITE_GITLAB_URL` says otherwise) | Clone containers, through `git-proxy` | `COMPOSE_PROFILES=git` | Off |
 | `api.github.com`, and your GitLab host | The `worker`'s pull request feedback, through `git-api-proxy` | `COMPOSE_PROFILES=git` and a provider token | Off |
 | AWS API hosts: `<service>[.<region>].amazonaws.com` for the services the cloud scanner reads, `<bucket>.s3[.<region>].amazonaws.com`, `<account>.s3-control.<region>.amazonaws.com` and `<account>.ddb.<region>.amazonaws.com` | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and AWS keys | Off |
-| Your web app targets (`BERITE_DAST_TARGETS`) | The web app scanners (ZAP, Nuclei) | the allow-list | Off. Targets must be containers on the internal DAST network, so this traffic never leaves the host. |
-| The sources the Dockerfiles pin: Docker Hub, `gcr.io`, `ghcr.io`, `pypi.org` and `files.pythonhosted.org`, `dl-cdn.alpinelinux.org`, `proxy.golang.org`, `registry.npmjs.org`, GitHub release downloads | Your Docker daemon and the build steps | `docker compose build` or `up --build` | Only when you build |
+| Your web app targets (`BERITE_DAST_TARGETS`) | The web app scanners (ZAP, Nuclei, Artemis) | the allow-list | Off. Targets must be containers on the internal DAST network, so this traffic never leaves the host. |
+| The sources the Dockerfiles pin: Docker Hub, `gcr.io`, `ghcr.io`, `pypi.org` and `files.pythonhosted.org`, `dl-cdn.alpinelinux.org`, `proxy.golang.org`, `registry.npmjs.org`, GitHub release downloads and source archives (`codeload.github.com`) | Your Docker daemon and the build steps | `docker compose build` or `up --build` | Only when you build |
 
 Coming soon: Azure (`login.microsoftonline.com`, `management.azure.com`, `graph.microsoft.com`, `api.loganalytics.io`, `<vault>.vault.azure.net`) and GCP (`<name>.googleapis.com`), through the same `cloud-proxy`, when their credentials are set.
 

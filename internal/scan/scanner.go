@@ -99,7 +99,7 @@ func (f *stdlibFix) flush() error {
 }
 
 // sarifTools is every scanner that produces findings, in the order of a SARIF result's properties.sources.
-var sarifTools = []*scanner{&gitleaks, &grype, &osv, &trivy, &grant, &zap, &nuclei, &bandit, &gosec, &opengrep, &prowler}
+var sarifTools = []*scanner{&gitleaks, &grype, &osv, &trivy, &grant, &zap, &nuclei, &artemis, &artemisInject, &bandit, &gosec, &opengrep, &prowler}
 
 // SandboxImages is every image a sandbox can run: per scanner name the override in images (BERITE_*_IMAGE, as the
 // worker and dbupdate read them) or else the default. docker-guard creates containers from these only.

@@ -34,6 +34,7 @@ x-images: &images
   BERITE_GRANT_IMAGE: ${BERITE_GRANT_IMAGE:-berite-grant:0.8.0}
   BERITE_ZAP_IMAGE: ${BERITE_ZAP_IMAGE:-berite-zap:2.17.0}
   BERITE_NUCLEI_IMAGE: ${BERITE_NUCLEI_IMAGE:-berite-nuclei:3.11.1}
+  BERITE_ARTEMIS_IMAGE: ${BERITE_ARTEMIS_IMAGE:-berite-artemis:4.0.0}
   BERITE_BANDIT_IMAGE: ${BERITE_BANDIT_IMAGE:-berite-bandit:1.9.4}
   BERITE_GOSEC_IMAGE: ${BERITE_GOSEC_IMAGE:-berite-gosec:2.30.0}
   BERITE_OPENGREP_IMAGE: ${BERITE_OPENGREP_IMAGE:-berite-opengrep:2.0.0}
@@ -165,6 +166,16 @@ services:
     image: berite-zap:2.17.0 # 856 MB: JRE 17 + /zap + Python
     command: [sh, -c, "java -version && python3 -c 'import zapv2, yaml' && test -x /zap/zap-baseline.py"]
     mem_limit: 128m # this check only starts `java -version`
+  # Opt-in third DAST scanner (BERITE_DAST_ARTEMIS), built only with COMPOSE_PROFILES=artemis. The worker does not
+  # wait for it; a scan that needs the missing image fails with sandbox_error.
+  artemis:
+    <<: *scanner
+    profiles: [artemis]
+    build: deploy/artemis
+    image: berite-artemis:4.0.0
+    command: [--check]
+    mem_limit: 256m
+    tmpfs: [/tmp]
   nuclei:
     <<: *oneshot
     build: deploy/nuclei
@@ -369,6 +380,7 @@ services:
       BERITE_SOURCE_URL: ${BERITE_SOURCE_URL:-https://github.com/berite-dev/berite}
       BERITE_BLOB_DIR: ${BERITE_BLOB_DIR}
       BERITE_DAST_TARGETS: ${BERITE_DAST_TARGETS:-} # DAST allow-list (origins); empty = DAST off. Same value on worker
+      BERITE_DAST_ARTEMIS: ${BERITE_DAST_ARTEMIS:-off} # off | detect | inject: the Artemis runs a new scan gets. Same on worker
       # The api checks repo URLs against BERITE_GITLAB_URL and verifies webhooks; it never gets a provider token.
       # Empty secret = that /v1/hooks/* route answers 404.
       BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-}
@@ -429,10 +441,11 @@ services:
       BERITE_RESCAN_INTERVAL: ${BERITE_RESCAN_INTERVAL:-}
       # Lowest severity a Bandit/gosec/Opengrep result needs to become a finding (low|medium|high)
       BERITE_SAST_MIN_SEVERITY: ${BERITE_SAST_MIN_SEVERITY:-medium}
-      # DAST: allow-list (same as api), the network the scanners get (= networks.dast below; the worker refuses
-      # it unless it is internal), Nuclei's rate and request cap (its window = max/rate seconds; keep
-      # BERITE_SCAN_TIMEOUT above ~7 min + that window).
+      # DAST: allow-list and Artemis runs (same as api), the network the scanners get (= networks.dast below; the
+      # worker refuses it unless it is internal), the rate and request cap of Nuclei and of each Artemis run (each
+      # one's window = max/rate seconds; keep BERITE_SCAN_TIMEOUT above ~7 min + one window per such run).
       BERITE_DAST_TARGETS: ${BERITE_DAST_TARGETS:-}
+      BERITE_DAST_ARTEMIS: ${BERITE_DAST_ARTEMIS:-off}
       BERITE_DAST_NETWORK: ${BERITE_DAST_NETWORK:-berite_dast}
       BERITE_DAST_RATE: ${BERITE_DAST_RATE:-50}
       BERITE_DAST_MAX_REQUESTS: ${BERITE_DAST_MAX_REQUESTS:-30000}
