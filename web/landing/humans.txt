@@ -1,16 +1,18 @@
 /* TEAM */
-	Founder: [efe: name/contact]
+	Founder: Çağrı Efe Günay
 	Contact: hello@berite.dev
 
 /* THANKS */
 	The open-source projects listed in /lawyers.txt
 
 /* SITE */
-	Last update: 2026/10/27
+	Last update: 2026/11/24
 	Language: English
 	Doctype: HTML5
 	Standards: HTML5, CSS, WCAG 2.2 AA, RFC 9116 (security.txt)
 	Components: none (no framework, no build step, no third-party requests)
 	Fonts: system fonts; JetBrains Mono for headings (SIL OFL 1.1)
-	Software: Go, PostgreSQL, Penpot, Playwright, axe-core, Nu Html Checker
+	Software: Go, PostgreSQL, Vue (Berite); Zensical (docs)
+	Tools: Penpot, Playwright, axe-core, Nu Html Checker
+	Hosting: Cloudflare
 	Source: https://github.com/berite-dev/berite (AGPL-3.0-only)
