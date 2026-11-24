@@ -1,7 +1,6 @@
 /* Berite app. Style: "data terminal" (dark, dense, icon rail), colours from tokens.css.
    Colour goes on data: severity is the only strong colour; brand blue marks actions and selection. */
-:root { --rule: #1b2640; --rail: 56px; --gap: 16px; --pad: 32px; --row: 44px; --control-h: 34px; }
-@media (prefers-color-scheme: light) { :root { --rule: #e2e7f0; } }
+:root { --rule: light-dark(#e2e7f0, #1b2640); --rail: 56px; --gap: 16px; --pad: 32px; --row: 44px; --control-h: 34px; }
 
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; }
@@ -20,8 +19,9 @@ code, .mono { font-family: var(--mono); font-size: 13px; font-variant-numeric: t
 .rail { position: sticky; top: 0; height: 100svh; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 0; border-right: 1px solid var(--border); }
 .mark { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 12px; color: var(--brand); }
 .mark svg { width: 32px; height: 32px; }
-.mark .on-light { display: none; }
-@media (prefers-color-scheme: light) { .mark .on-dark { display: none; } .mark .on-light { display: inline; } }
+/* one master per theme; fill follows color-scheme, so a forced theme picks the right one too */
+.mark .on-dark { fill: light-dark(transparent, currentColor); }
+.mark .on-light { fill: light-dark(currentColor, transparent); }
 .nav { position: relative; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--muted); text-decoration: none; cursor: pointer; }
 .nav svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .nav span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -30,7 +30,18 @@ code, .mono { font-family: var(--mono); font-size: 13px; font-variant-numeric: t
 .nav[aria-current="page"] { color: var(--text); background: var(--raised); }
 .nav[aria-current="page"]::after { content: ""; position: absolute; right: -9px; top: 8px; bottom: 8px; width: 2px; background: var(--brand); }
 .nav.bottom { margin-top: auto; }
-.canvas { min-width: 0; padding: 28px var(--pad) 40px; }
+.canvas { min-width: 0; padding: 28px var(--pad) 40px; container: canvas / inline-size; } /* the form and table breakpoints follow the canvas, so the open rail moves them too */
+
+/* the open rail: labels beside the icons; the icons and the mark keep their x, the canvas narrows */
+.shell { transition: grid-template-columns 160ms ease-out; }
+.rail { overflow-x: hidden; } /* labels stay inside while the rail widens */
+@media (min-width: 701px) {
+  .shell.open { --rail: 184px; }
+  .shell.open .rail { align-items: stretch; padding: 12px 8px; }
+  .shell.open .nav { display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: auto; padding: 0 10px; }
+  .shell.open .nav svg { flex: none; }
+  .shell.open .nav span { position: static; width: auto; height: auto; overflow: hidden; clip-path: none; text-overflow: ellipsis; }
+}
 
 /* ---------- title row ---------- */
 .title-row { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--gap); margin-bottom: 20px; }
@@ -86,6 +97,8 @@ tbody tr.is-selected td:first-child { box-shadow: inset 2px 0 var(--brand); }
 tbody tr:hover .rowbtn { text-decoration: underline; text-underline-offset: 3px; }
 /* Location gives way first (its path ellipsizes) and sub-lines may break, so the table fits beside the detail rail */
 .work .c-loc { width: 22%; max-width: 0; }
+/* between the stacked layout and ~1176 px, beside the detail rail Location shrank to an empty column under a clipped header; the detail shows it */
+@container canvas (min-width: 981px) and (max-width: 1175px) { .work .c-loc { display: none; } }
 .work td .sub { overflow-wrap: anywhere; }
 .c-loc .mono { display: block; max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-loc .tail { direction: rtl; text-align: left; } /* a long path is cut at its start, so file:line stays visible; <bdi> keeps the text LTR */
@@ -136,8 +149,8 @@ td .sub.phone { display: none; }
 .signin .note { color: var(--text); }
 .signin .btn { justify-self: start; margin-top: 8px; }
 
-/* ---------- tablet: the detail stacks under the list ---------- */
-@media (max-width: 1100px) {
+/* ---------- tablet: the detail stacks under the list (980 = the canvas at a 1100px window, rail closed) ---------- */
+@container canvas (max-width: 980px) {
   .work { grid-template-columns: minmax(0, 1fr); }
   .detail { position: static; max-height: none; }
 }
@@ -154,6 +167,10 @@ td .sub.phone { display: none; }
   .rail:has(.nav) .mark { display: none; }
   .nav span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; font-size: var(--fs-small); line-height: 14px; }
   .nav.bottom { margin-top: 0; }
+  .rail .toggle { display: none; } /* the bottom bar always shows its labels */
+  /* the theme switch: icon only, as five labels already fill a 360px bar; its name stays in aria-label */
+  .nav.theme { flex: 0 0 44px; }
+  .nav.theme span { display: none; }
   .nav[aria-current="page"]::after { right: 8px; left: 8px; top: auto; bottom: -4px; width: auto; height: 2px; }
   .canvas { padding: 20px var(--pad) 80px; }
   .ledger { grid-template-columns: repeat(3, minmax(0, 1fr)); } /* 5 cards in 2 rows: the list starts higher */
@@ -170,11 +187,20 @@ td .sub.phone { display: none; }
   .has-detail .list { display: none; }
   .btn { height: 44px; }
 }
+/* under 360px the six bar items don't fit: the bar scrolls sideways, so every label stays whole and nothing overlaps */
+@media (max-width: 359px) {
+  .rail { justify-content: flex-start; overflow-x: auto; }
+  .nav { flex: none; }
+}
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
 /* ---------- scans: the start form sits in the title row, where the screen's main job is ---------- */
-.start { display: grid; grid-template-columns: auto minmax(260px, 320px) auto; align-items: center; gap: 4px 8px; } /* 260: the mode row sets the form's width, so this min is the field's width (an image ref or URL fits) */
-.start label { color: var(--muted); }
+/* label | control | button. Each control is as wide as what it holds and the last column takes the rest, so the button
+   never stretches; the label column is as wide as the longest label ("Branch or commit"), so switching modes moves nothing */
+.start { flex: none; display: grid; grid-template-columns: minmax(120px, max-content) auto 1fr; justify-items: start; align-items: center; gap: 4px 8px; } /* flex none: the heading gives way, never the mode row */
+.start label { justify-self: end; color: var(--muted); }
+.start .input, .start .file { width: 320px; max-width: 100%; } /* an image ref, a URL or a path fits */
+.start .select { max-width: 100%; }
 .start .hint, .start .field-error { grid-column: 2 / -1; width: 0; min-width: 100%; font-size: var(--fs-small); line-height: 18px; } /* width 0: notes wrap to the form, never widen it */
 /* the scan modes are toggle buttons, so the input's own label stays the only "Directory" label */
 /* nowrap: six modes would wrap and clip at 1280; the row's width holds the form open and the heading wraps instead */
@@ -229,23 +255,25 @@ td.mono.n { white-space: nowrap; }
 .btn.icon { width: 28px; height: 28px; padding: 0; }
 .btn.icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; }
 
-@media (max-width: 1100px) {
+@container canvas (max-width: 980px) {
   .title-row { flex-wrap: wrap; align-items: flex-start; }
-  .start { grid-template-columns: auto minmax(0, 1fr) auto; width: 100%; }
+  .start { width: 100%; }
+  .start label { justify-self: start; }
   .start .seg { grid-column: 1 / -1; } /* full-width form: the row starts at its left edge, so it fits at 768 */
   .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .kpis > div:nth-child(4) { border-left: 0; }
   .kpis > div:nth-child(n + 4) { border-top: 1px solid var(--border); }
   .c-wide { display: none; }
 }
-/* six modes don't fit one row below ~745px; 3 + 3 cells, the 1px gap draws the dividers */
-@media (max-width: 760px) {
+/* six modes need ~624px; below that 3 + 3 cells, the 1px gap draws the dividers (668: the canvas of a 700px phone) */
+@container canvas (max-width: 668px) {
   .start .seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; justify-self: stretch; overflow: hidden; background: var(--control); }
   .start .seg button { border: 0; border-radius: 0; background: var(--surface); white-space: normal; } /* 44px phone cells hold 2 lines */
   .start .seg button[aria-pressed="true"], .start .seg button:hover { background: var(--raised); }
 }
 @media (max-width: 700px) {
-  .start { grid-template-columns: minmax(0, 1fr) auto; }
+  .start { grid-template-columns: minmax(0, 1fr) auto; justify-items: stretch; } /* phone: full-width 44px controls */
+  .start .input, .start .file { width: auto; }
   .start label { grid-column: 1 / -1; }
   .start .hint, .start .field-error, .start .seg { grid-column: 1 / -1; }
   .seg button { height: 44px; }
@@ -347,7 +375,6 @@ textarea.input { display: block; width: 100%; height: auto; padding: 8px 10px; f
 .network tbody th { width: 40%; padding: 10px 10px 10px 16px; color: var(--text); font-size: var(--fs-body); font-weight: 500; white-space: normal; vertical-align: top; border-bottom: 1px solid var(--rule); }
 .network li { padding: 2px 0; overflow-wrap: anywhere; }
 .start .span { grid-column: 2 / -1; }
-.start .select { max-width: none; width: 100%; }
 .start .hint.span-all { grid-column: 1 / -1; }
 @media (max-width: 700px) {
   .start .span { grid-column: 1 / -1; }
@@ -363,7 +390,7 @@ textarea.input { display: block; width: 100%; height: auto; padding: 8px 10px; f
 }
 
 /* ---------- SAST: SARIF file picker in the start form; "not reported" line on scan detail ---------- */
-.start .file { min-width: 0; width: 100%; color: var(--muted); font-size: var(--fs-small); }
+.start .file { color: var(--muted); font-size: var(--fs-small); }
 .file::file-selector-button { height: 28px; margin-right: 10px; padding: 0 12px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
 .file::file-selector-button:hover { background: var(--raised); }
 .unreported { margin-bottom: var(--gap); padding: 12px 16px; color: var(--muted); overflow-wrap: anywhere; }

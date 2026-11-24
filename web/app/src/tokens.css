@@ -1,5 +1,5 @@
 /* Berite colour and type tokens ("Vault blue"): the source for the app and the landing page.
-   Dark is the default and the best-tuned theme; light only through prefers-color-scheme.
+   Dark is the default and the best-tuned theme; light follows the system unless the rail's theme switch forces one.
    Brand blue is for actions and selection only, never a severity. Check contrast with web/app/contrast.mjs. */
 @font-face {
   font-family: "JetBrains Mono";
@@ -8,23 +8,24 @@
   font-display: swap;
 }
 
+/* each colour is light-dark(light, dark): color-scheme picks the half, so a forced theme needs no second copy */
 :root {
-  color-scheme: dark;
-  --bg: #0a1020;
-  --surface: #111a2e;
-  --raised: #18233b;
-  --border: #2a3a5c;    /* decorative edges and row rules */
-  --control: #6a7c9f;   /* input and button edges: 3:1 or more on bg, surface and raised */
-  --text: #e6edf3;
-  --muted: #93a4bd;
-  --brand: #6ea8ff;
-  --on-brand: #08101f;
+  color-scheme: light dark; /* follow the system */
+  --bg: light-dark(#f3f6fb, #0a1020);
+  --surface: light-dark(#ffffff, #111a2e);
+  --raised: light-dark(#e8edf6, #18233b);
+  --border: light-dark(#d3dbe8, #2a3a5c);    /* decorative edges and row rules */
+  --control: light-dark(#6b7a93, #6a7c9f);   /* input and button edges: 3:1 or more on bg, surface and raised */
+  --text: light-dark(#0a1020, #e6edf3);
+  --muted: light-dark(#4a5873, #93a4bd);
+  --brand: light-dark(#1f5fd1, #6ea8ff);
+  --on-brand: light-dark(#ffffff, #08101f);
   --focus: var(--brand);
-  --sev-critical: #ff7a7a;
-  --sev-high: #ff9f5a;
-  --sev-medium: #f2d04b;
-  --sev-low: #a9b4c2;
-  --fixed: #5bd68a;
+  --sev-critical: light-dark(#b3261e, #ff7a7a);
+  --sev-high: light-dark(#a3480a, #ff9f5a);
+  --sev-medium: light-dark(#7a5f00, #f2d04b);
+  --sev-low: light-dark(#566173, #a9b4c2);
+  --fixed: light-dark(#17733c, #5bd68a);
   --danger: var(--sev-critical);
 
   --font: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", sans-serif;
@@ -32,23 +33,5 @@
   --fs-title: 22px; --fs-section: 16px; --fs-kpi: 22px; --fs-body: 14px; --fs-small: 13px;
   --radius: 6px;
 }
-
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --bg: #f3f6fb;
-    --surface: #ffffff;
-    --raised: #e8edf6;
-    --border: #d3dbe8;
-    --control: #6b7a93;
-    --text: #0a1020;
-    --muted: #4a5873;
-    --brand: #1f5fd1;
-    --on-brand: #ffffff;
-    --sev-critical: #b3261e;
-    --sev-high: #a3480a;
-    --sev-medium: #7a5f00;
-    --sev-low: #566173;
-    --fixed: #17733c;
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
