@@ -57,7 +57,7 @@ test('TC-39 /lawyers.txt, /humans.txt, /.well-known/security.txt → 200 text/pl
   }
 });
 
-// No forms: the notice says it collects nothing, names the one record (server logs) and gives the contact address.
+// No forms: the notice says it collects nothing, names the host that keeps the server logs and gives the contact address.
 test('TC-52 privacy notice: no forms, no cookies, no analytics; server logs explained (D59)', async ({ request }) => {
   const text = (await (await request.get('/privacy.html')).text()).replace(/<[^>]+>/g, ' ');
   expect(text).toMatch(/no forms/i);
@@ -65,6 +65,7 @@ test('TC-52 privacy notice: no forms, no cookies, no analytics; server logs expl
   expect(text).toMatch(/no analytics/i);
   expect(text).toContain('hello@berite.dev');
   expect(text).toMatch(/server log/i);
+  expect(text).toContain('Cloudflare');
 });
 
 test('TC-12 no directory listings for asset directories', async ({ request }) => {

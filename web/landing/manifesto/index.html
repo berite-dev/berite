@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manifesto · Berite</title>
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0a1020" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3f6fb" media="(prefers-color-scheme: light)">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:image" content="https://berite.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Berite: Multiple scanners in one install">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="top">
+  <a class="word" href="/" translate="no"><picture><source srcset="/lockup-light.svg" media="(prefers-color-scheme: light)"><img src="/lockup-dark.svg" alt="Berite" width="96" height="36"></picture></a>
+  <nav aria-label="Main"><ul>
+    <li><a href="/#how">How a scan runs</a></li>
+    <li><a href="/#features">Features</a></li>
+    <li><a href="/#self-host">Self-host</a></li>
+    <li><a href="/#quick-start">Quick start</a></li>
+    <li><a href="/manifesto/" aria-current="page">Manifesto</a></li>
+    <li><a href="/blog/">Blog</a></li>
+  </ul></nav>
+</header>
+
+<main id="main">
+  <section class="page" aria-labelledby="page-title">
+    <div class="page-text">
+      <h1 id="page-title">Manifesto</h1>
+      <p class="lead">Security testing should be for everyone.</p>
+      <p>Today every job needs its own product: a self-hosted SAST tool, a vulnerability scanner in CI/CD, an expensive web security platform that locks you in, and one more for compliance. Why should we manage and pay for all of them separately in the age of AI and open source?</p>
+      <p>Actually, we don’t have to!</p>
+      <p>Everyone deserves a place where they can build their applications and test their security safely. That’s why we built Berite.</p>
+
+      <h2>FOSS</h2>
+      <p>Humanity rises on shared knowledge.</p>
+      <p>That’s why Berite is free/libre and open-source software, licensed under the AGPLv3.</p>
+      <p>We didn’t reinvent the wheel. Berite bundles community-driven, proven open-source security tools and gives you and your coding agents one set of results.</p>
+
+      <h2>Local-first</h2>
+      <p>We build from anywhere in the world.</p>
+      <p>Wars, censorship, privacy violations and internet shutdowns make local-first software matter more every day. Berite runs on your own machine and listens on localhost only. Your code, your findings and your cloud credentials stay with you. By default, the only thing that leaves your network is the daily vulnerability data download, and you can do even that offline.</p>
+
+      <h2>Accessibility</h2>
+      <p>We contribute to the world through our differences.</p>
+      <p>In every line of code and every prompt we write, we aim for a design everyone can use comfortably. Our CI checks the app and the website against WCAG 2.2 AA.</p>
+
+      <h2>LLM-friendly</h2>
+      <p>AI is part of how we build now.</p>
+      <p>It lets anyone create software for their own needs, and all that software needs security testing too. Berite has an API and an MCP endpoint for your coding agents, whether they run on a local open-source model or an AI subscription. MCP stays off until you turn it on, and you decide whether agents can only read results or can also start scans.</p>
+
+      <h2>Sustainable</h2>
+      <p>We back our sustainability claims with numbers.</p>
+      <p>Berite’s always-on services use under 100 MB of memory when idle, and the app image is about 40 MB. Scanners run one at a time, each in its own container that exits when the scan is done. Repository, cloud and web app scans, and the MCP endpoint stay off until you turn them on, so only what you need runs.</p>
+      <p>Our code policy:</p>
+      <ul>
+        <li>Every container, including each scanner run, has a memory, CPU and process limit.</li>
+        <li>We use the Go standard library first and add a dependency only when it saves real code.</li>
+        <li>Berite’s app, website and docs load every file from their own site: no external scripts, web fonts or analytics.</li>
+        <li>We use AI with care: a person reviews, understands and tests every AI-assisted change, and each pull request says whether AI was used.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <p class="foot-what">Berite, free software (AGPLv3)</p>
+  <ul>
+    <li><a href="/manifesto/">Manifesto</a></li>
+    <li><a href="/blog/">Blog</a></li>
+    <li><a href="/humans.txt">Humans.txt</a></li>
+    <li><a href="/lawyers.txt">Lawyers.txt</a></li>
+    <li><a href="/.well-known/security.txt">Security.txt</a></li>
+    <li><a href="/v1/meta">Source code</a></li>
+    <li><a href="/privacy.html#contact">Contact</a></li>
+  </ul>
+  <p class="foot-end">2026 · <a href="/privacy.html">Privacy</a> · <a href="/accessibility.html">Accessibility</a></p>
+</footer>
+</body>
+</html>
