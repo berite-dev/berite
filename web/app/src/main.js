@@ -1,3 +1,4 @@
+import { applyTheme, savedTheme } from './theme.js'
 import { createApp, nextTick } from 'vue'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import App from './App.vue'
@@ -8,6 +9,8 @@ import Repos from './views/Repos.vue'
 import Network from './views/Network.vue'
 import './tokens.css'
 import './app.css'
+
+applyTheme(savedTheme) // before the first render, so a forced theme never flashes the system one
 
 const router = createRouter({
   history: createWebHashHistory(), // hash mode: the Go server needs no SPA fallback route
