@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // gitRepo makes a work tree with tracked, ignored, untracked, symlinked and deleted files, staged in an index of
@@ -98,6 +100,29 @@ func TestCopyTracked(t *testing.T) {
 	var ce *classErr
 	if _, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false); !errors.As(err, &ce) || ce.class != "git_unsupported" {
 		t.Errorf(".git file: %v", err)
+	}
+}
+
+// A FIFO at .git/index fails the scan at once instead of blocking the worker on the open.
+func TestCopyTrackedFIFOIndex(t *testing.T) {
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, ".git"), 0o700)
+	if err := syscall.Mkfifo(filepath.Join(dir, ".git", "index"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, _ := os.OpenRoot(dir)
+	defer root.Close()
+	done := make(chan error, 1)
+	go func() { _, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false); done <- err }()
+	select {
+	case err := <-done:
+		if ce := (*classErr)(nil); !errors.As(err, &ce) || ce.class != "git_unsupported" {
+			t.Errorf("FIFO index: %v, want git_unsupported", err)
+		}
+	case <-time.After(time.Second):
+		w, _ := os.OpenFile(filepath.Join(dir, ".git", "index"), os.O_WRONLY|syscall.O_NONBLOCK, 0) // let the goroutine go
+		w.Close()
+		t.Fatal("copyTracked blocked on a FIFO .git/index")
 	}
 }
 

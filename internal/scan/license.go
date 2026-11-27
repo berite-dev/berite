@@ -117,7 +117,7 @@ func licenseFindings(reps []licReport, hasData map[string]bool, deny []string, o
 		}
 		gaps[i].Count++
 		if len(gaps[i].Examples) < 5 {
-			gaps[i].Examples = addName(gaps[i].Examples, l.name)
+			gaps[i].Examples = addName(gaps[i].Examples, nil, l.name)
 		}
 	}
 	return hits, gaps
@@ -138,7 +138,7 @@ func ownPackages(root *os.Root, reps []licReport) map[string]bool {
 			slog.Warn("license: open npm lockfile", "path", l.file, "err", err)
 			continue
 		}
-		names, err := npmLocalNames(f)
+		names, err := npmLocalNames(io.LimitReader(f, maxManifest)) // a cut file is read up to there, like the manifests
 		f.Close()
 		if err != nil { // what was read is kept
 			slog.Warn("license: read npm lockfile", "path", l.file, "err", err)
@@ -155,6 +155,7 @@ func ownPackages(root *os.Root, reps []licReport) map[string]bool {
 // them. It stops after "packages", so the legacy "dependencies" tree that follows is never read.
 func npmLocalNames(r io.Reader) ([]string, error) {
 	var names []string
+	seen := map[string]bool{}
 	dec := json.NewDecoder(r)
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return nil, fmt.Errorf("not a JSON object: %v", err)
@@ -170,7 +171,7 @@ func npmLocalNames(r io.Reader) ([]string, error) {
 			if err := dec.Decode(&n); err != nil {
 				return names, err
 			}
-			names = addName(names, n)
+			names = addName(names, seen, n)
 		case "packages":
 			if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 				return names, fmt.Errorf("packages: not an object: %v", err)
@@ -189,9 +190,9 @@ func npmLocalNames(r io.Reader) ([]string, error) {
 				}
 				key := k.(string)
 				if i := strings.LastIndex(key, "node_modules/"); i < 0 {
-					names = addName(names, cmp.Or(e.Name, path.Base(key)))
+					names = addName(names, seen, cmp.Or(e.Name, path.Base(key)))
 				} else if e.Link {
-					names = addName(names, key[i+len("node_modules/"):])
+					names = addName(names, seen, key[i+len("node_modules/"):])
 				}
 			}
 			return names, nil

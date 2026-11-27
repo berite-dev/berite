@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -121,7 +122,7 @@ func TestCoverageGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	got := coverageGaps(root, sbomIndex{pypi: map[string]map[string]bool{"server/requirements.txt": {"pyyaml": true}, "pinned/requirements.txt": {"a": true}},
+	got, _ := coverageGaps(context.Background(), root, sbomIndex{pypi: map[string]map[string]bool{"server/requirements.txt": {"pyyaml": true}, "pinned/requirements.txt": {"a": true}},
 		maven: map[string][]string{"m/pom.xml": {"junit:junit"}}})
 	files := []string{}
 	for _, g := range got {
@@ -143,7 +144,7 @@ func TestCoverageGaps(t *testing.T) {
 	}
 	empty, _ := os.OpenRoot(t.TempDir())
 	defer empty.Close()
-	if g := coverageGaps(empty, sbomIndex{}); g == nil || len(g) != 0 { // [] in the API, never null, for a done scan
+	if g, _ := coverageGaps(context.Background(), empty, sbomIndex{}); g == nil || len(g) != 0 { // [] in the API, never null, for a done scan
 		t.Errorf("no manifests: %#v", g)
 	}
 }

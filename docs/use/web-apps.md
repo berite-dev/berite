@@ -35,7 +35,9 @@ With the API (`$auth` is set as in [API → Authentication](../api/index.md#auth
 curl -s -H "$auth" -H 'Content-Type: application/json' -d '{"target":"http://app:8080/"}' http://127.0.0.1:8080/v1/scans
 ```
 
-A URL that isn't on the allow-list is refused before any request is sent. With an empty list, every web app scan gets `{"error":"DAST disabled"}`.
+A URL that isn't on the allow-list is refused before any request is sent. With an empty list, every web app scan gets `{"error":"DAST disabled"}`. A URL with a comma in it is refused too, with `{"error":"a comma is not allowed in the target (write it as %2C)"}`: write a comma in a path as `%2C`.
+
+The scanners send requests only to the target's origin (scheme, host and port). When the app redirects somewhere else, another host or another port on the same host, that request is refused inside the scanner's sandbox and never sent.
 
 !!! warning "Not verified yet"
     The web app scan steps on this page weren't run on our fresh test install; only the "DAST disabled" answer was.

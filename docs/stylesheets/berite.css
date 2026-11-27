@@ -106,6 +106,34 @@
   }
 }
 
+/* A closed panel must leave the Tab order: the nav drawer below 76.25em, the "On this page" list below 60em.
+   The theme sets visibility on nested lists too, so they are hidden as well.
+   visibility waits for the theme's slide or fade to end; opening shows it at once. */
+@media screen and (max-width: 76.234375em) {
+  [data-md-toggle="drawer"]:not(:checked) ~ .md-container .md-sidebar--primary,
+  [data-md-toggle="drawer"]:not(:checked) ~ .md-container .md-sidebar--primary .md-nav {
+    visibility: hidden;
+    transition: transform 0.2s cubic-bezier(0.5, 0, 0.5, 0), box-shadow 0.2s, visibility 0s 0.2s;
+  }
+}
+@media screen and (max-width: 59.984375em) {
+  .md-sidebar--secondary [type="checkbox"]:not(:checked) ~ .md-sidebar__inner {
+    visibility: hidden;
+    transition: transform 0s 0.25s, opacity 0.25s, visibility 0s 0.25s;
+  }
+}
+/* The menu and "On this page" buttons are labels that a11y-fixes.js makes focusable. */
+.md-header__button[for="__drawer"]:focus-visible,
+.md-sidebar-button:focus-visible {
+  outline: 2px solid var(--md-accent-fg-color);
+  outline-offset: 2px;
+}
+/* The theme rings the label next to the focused radio, which is the hidden one when the other theme is active. */
+form[data-md-component="palette"]:has(.md-option:focus-visible) label:not([hidden]) {
+  outline-style: auto;
+  outline-color: var(--md-accent-fg-color);
+}
+
 /* Screenshots are links to the full-size file (docs/contribute/docs.md). The theme hides only the <img> of the other
    colour scheme; hide its whole link too, so no empty link stays in the tab order. */
 [data-md-color-scheme="default"] a:has(> picture > img[src$="#only-dark"]),

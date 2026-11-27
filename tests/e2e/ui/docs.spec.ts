@@ -1,10 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { contrast } from '../helpers';
 
 test.describe.configure({ timeout: 60_000 });
 
 // The public docs at /docs/ (Zensical): axe, CSP + no third-party requests, internal links.
-const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
+const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 // 4 page types: landing grid, numbered steps + admonitions, wide reference tables, API page with long code blocks.
 const DOC_PAGES = ['/docs/', '/docs/run/install/', '/docs/run/configuration/', '/docs/api/scans/'];
 
@@ -39,7 +40,10 @@ for (const scheme of ['dark', 'light'] as const) {
       await page.waitForLoadState('networkidle');
       if (path === 'search') await openSearch(page);
       const { violations } = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
-      expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
+      // A search result is named by its visible title; its path and snippet are the description, so 2.5.3 holds.
+      const result = (id: string, target: unknown[]) => id === 'label-content-name-mismatch' && /-results-\d+$/.test(String(target.at(-1)));
+      const found = violations.map((v) => ({ ...v, nodes: v.nodes.filter((n) => !result(v.id, n.target)) })).filter((v) => v.nodes.length);
+      expect(found.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
       expect(await w.csp()).toEqual([]);
       expect(w.thirdParty).toEqual([]);
     });
@@ -90,4 +94,98 @@ test('DOCS-TABLES /docs/api/scans/ at 1440: no table is wider than its column', 
   }));
   expect(tables.length).toBeGreaterThan(1);
   expect(tables.filter((w) => w > column + 0.5), `column ${column}px`).toEqual([]);
+});
+
+/** Presses Tab until `test` holds for the focused element; false after `max` presses. */
+async function tabTo(page: Page, test: (el: Element) => boolean, max = 40) {
+  for (let i = 0; i < max; i++) {
+    await page.keyboard.press('Tab');
+    if (await page.evaluate(`(${test})(document.activeElement)`)) return true;
+  }
+  return false;
+}
+
+// Below the drawer and the "On this page" breakpoints both panels are hidden; their links must not take focus there.
+for (const scheme of ['dark', 'light'] as const) {
+  test(`docs at 390px, ${scheme}: no Tab stop is off-screen or covered`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto('/docs/run/configuration/'); // long page: a full nav section and 8 "On this page" links
+    const bad: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press('Tab');
+      await page.waitForTimeout(50); // let the browser scroll the focused element into view
+      const problem = await page.evaluate(() => {
+        const el = document.activeElement!;
+        const r = el.getBoundingClientRect();
+        const name = `${el.tagName} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40)}"`;
+        if (r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) return `${name} off-screen at ${Math.round(r.x)},${Math.round(r.y)}`;
+        const x = Math.min(Math.max(r.x + r.width / 2, 0), innerWidth - 1);
+        const y = Math.min(Math.max(r.y + r.height / 2, 0), innerHeight - 1);
+        const hit = document.elementFromPoint(x, y);
+        const labels = [...((el as HTMLInputElement).labels ?? [])];
+        if (hit && !el.contains(hit) && !hit.contains(el) && !labels.some((l) => l.contains(hit)))
+          return `${name} covered by ${hit.tagName}.${hit.className}`;
+        return '';
+      });
+      if (problem) bad.push(problem);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  test(`docs at 390px, ${scheme}: the menu button opens and closes the nav drawer from the keyboard`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto('/docs/run/configuration/');
+    const button = page.getByRole('button', { name: 'Navigation' });
+    expect(await tabTo(page, (el) => el.matches('label[for="__drawer"]'), 3), 'menu button reached by Tab').toBe(true);
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(await button.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe('none');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#__drawer')).toBeChecked();
+    await expect(button).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('.md-sidebar--primary :focus')).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#__drawer')).not.toBeChecked();
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+  });
+}
+
+// The focused theme toggle shows the theme's accent ring in both schemes, at 3:1 or more against the header.
+test('docs: the focused theme toggle has a 3:1 ring in light and dark', async ({ page }) => {
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto('/docs/');
+    expect(await tabTo(page, (el) => el.matches('[name="__palette"]'))).toBe(true);
+    const { style, ring, header } = await page.evaluate(() => {
+      const s = getComputedStyle(document.querySelector('form[data-md-component="palette"] label:not([hidden])')!);
+      return { style: s.outlineStyle, ring: s.outlineColor, header: getComputedStyle(document.querySelector('.md-header')!).backgroundColor };
+    });
+    expect(style, scheme).not.toBe('none');
+    expect(contrast(ring, header), `${scheme}: ${ring} on ${header}`).toBeGreaterThanOrEqual(3);
+  }
+});
+
+// The theme radios' names must say what selecting them does; the theme reuses one name for two different controls.
+test('docs: each theme radio is named for the scheme it selects, from a light or dark system', async ({ page }) => {
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto('/docs/');
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    expect(await tabTo(page, (el) => el.matches('[name="__palette"]'))).toBe(true);
+    const seen: string[] = [];
+    for (const key of ['Space', 'ArrowDown', 'ArrowDown']) { // select, then move to the other radio and back
+      await page.keyboard.press(key);
+      const { name, now } = await page.evaluate(() => ({
+        name: document.activeElement!.getAttribute('aria-label') ?? '',
+        now: document.body.getAttribute('data-md-color-scheme') === 'slate' ? 'dark' : 'light',
+      }));
+      seen.push(`${scheme} system, ${key}: "${name}" -> ${now}`);
+      expect(name.toLowerCase(), seen.join('; ')).toContain(now);
+      expect(name.toLowerCase(), seen.join('; ')).not.toContain(now === 'dark' ? 'light' : 'dark');
+    }
+  }
 });

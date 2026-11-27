@@ -80,6 +80,8 @@ const GAP_GROUPS = [
   { check: 'code', id: 'gaps-code-h', title: 'Code not checked', one: 'error', many: 'errors', head: ['place', 'places'] },
   // a Go module govulncheck could not load offline; its findings stay listed with reachability unknown
   { check: 'reachability', id: 'gaps-reach-h', title: 'Reachability not checked', one: 'module', many: 'modules' },
+  // a file with inline Trivy ignore comments; its IaC findings stay open
+  { check: 'iac', id: 'gaps-iac-h', title: 'IaC not fully checked', one: 'ignore comment', many: 'ignore comments', head: ['file', 'files'] },
   // a cloud service Prowler could not (fully) read, per service and reason; count = its failed calls
   { check: 'cloud', id: 'gaps-cloud-h', title: 'Cloud checks not run', one: 'failed call', many: 'failed calls', head: ['service', 'services'] },
   // bad or over-broad lines, or a file too large/unreadable (count 1), so "problem" rather than "line"

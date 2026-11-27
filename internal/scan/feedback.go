@@ -208,6 +208,35 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 	}); err != nil {
 		return "", "", "", err
 	}
+	// An iac gap (an inline Trivy ignore, or a file too big to check for one) lets the author hide what Trivy would
+	// report, so it is an error too, until the repo moves the ignore to .beriteignore.
+	rows, err = s.Pool.Query(ctx, `SELECT x->>'file', x->>'reason', count(*) OVER () FROM scan, jsonb_array_elements(coalesce(coverage_gaps, '[]')) x
+		WHERE id = $1 AND x->>'check' = 'iac' LIMIT 5`, scanID)
+	if err != nil {
+		return "", "", "", err
+	}
+	var file string
+	var nIaC int
+	first := true
+	if _, err := pgx.ForEachRow(rows, []any{&file, &reason, &nIaC}, func() error {
+		if len(blinded) == 0 {
+			b.WriteString("\n\n**Not checked**, so this status is an error:")
+		}
+		if file == "." {
+			fmt.Fprintf(&b, "\n- %s", reason)
+		} else {
+			fmt.Fprintf(&b, "\n- %s %s", mdText(file, 80), reason)
+		}
+		if first {
+			first, blinded = false, append(blinded, "Trivy may miss misconfigurations ("+strconv.Itoa(nIaC)+" IaC gaps, "+Inert(file, 60)+")")
+		}
+		return nil
+	}); err != nil {
+		return "", "", "", err
+	}
+	if nIaC > 5 {
+		fmt.Fprintf(&b, "\n- and %d more IaC gaps, listed in the scan", nIaC-5)
+	}
 	if len(blinded) > 0 {
 		state, desc = "error", strings.Join(blinded, "; ")+"; "+desc
 		if r := []rune(desc); len(r) > 140 { // GitHub's limit for a status description

@@ -676,5 +676,5 @@ func purlParts(p string) (name, version string) {
 	}
 	name, _ = url.PathUnescape(rest)
 	version, _ = url.PathUnescape(version)
-	return name, version
+	return scan.Inert(name, maxField), scan.Inert(version, maxField) // decoding can bring back hidden runes
 }

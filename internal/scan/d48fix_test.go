@@ -185,12 +185,13 @@ func TestCheckGoVulnDB(t *testing.T) {
 }
 
 // TestCleanupBlob: cleanup removes what a dead attempt left in the scan dir (image tarball, Syft's tmp,
-// writeFile's .tmp-*), and keeps the scan's own files.
+// writeFile's .tmp-*, the unpacked layers), and keeps the scan's own files.
 func TestCleanupBlob(t *testing.T) {
 	s := &Service{BlobDir: t.TempDir()}
 	dir := filepath.Join(s.BlobDir, "scans", "7")
 	os.MkdirAll(filepath.Join(dir, "tmp", "layer"), 0o700)
-	for _, f := range []string{"image.tar", ".tmp-123", ".tmp-456", "sbom.cdx.json", "tmp/layer/x"} {
+	os.MkdirAll(filepath.Join(dir, "layers"), 0o700)
+	for _, f := range []string{"image.tar", ".tmp-123", ".tmp-456", "sbom.cdx.json", "tmp/layer/x", "layers/x"} {
 		os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o600)
 	}
 	s.cleanup(7)

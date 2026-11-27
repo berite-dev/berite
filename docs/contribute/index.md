@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-16
+revision_date: 2026-11-27
 ---
 
 # Contribute
@@ -95,5 +95,6 @@ Releases come from these messages. On every push to `main`, [semantic-release](h
 - [Architecture](architecture.md): how the pieces fit.
 - [Adding a scanner](scanners.md) and [Code rules](rules.md).
 - [These docs](docs.md): build and preview them.
+- [Accessibility](accessibility.md): the WCAG 2.2 AA check on PRs, and how to run it yourself.
 - [AI policy](ai-policy.md): using AI tools in your contribution.
 - [Code of conduct](code-of-conduct.md).

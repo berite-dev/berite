@@ -124,7 +124,7 @@ func TestParseReports(t *testing.T) {
 	if _, err := parseGrype(strings.NewReader(grypeJSON), add); err != nil {
 		t.Fatal(err)
 	}
-	if err := parseOSV(strings.NewReader(osvJSON), add); err != nil {
+	if err := parseOSV(strings.NewReader(osvJSON), nil, add); err != nil {
 		t.Fatal(err)
 	}
 	if len(rs) != 4 {
@@ -141,7 +141,7 @@ func TestParseReports(t *testing.T) {
 		t.Errorf("merged: %+v", fs)
 	}
 	// osv-scanner exit 128 (no packages) writes nothing; null arrays are empty.
-	if err := parseOSV(strings.NewReader(""), add); err != nil {
+	if err := parseOSV(strings.NewReader(""), nil, add); err != nil {
 		t.Error("empty osv output:", err)
 	}
 	if _, err := parseGrype(strings.NewReader(`{"matches":null}`), add); err != nil || len(rs) != 4 {
@@ -149,6 +149,77 @@ func TestParseReports(t *testing.T) {
 	}
 	if _, err := parseGrype(strings.NewReader(`{"matches":[{"vulnerability":`), add); err == nil {
 		t.Error("truncated report accepted")
+	}
+}
+
+// rustReports runs osvSBOM and parseOSV on a Cargo.lock SBOM and the real OSV-Scanner 2.7.1 report for it (atty
+// 0.2.14: one unmaintained and one unsound RustSec notice; smallvec 1.6.0: a CVSS 9.8 RustSec advisory), plus extra (Grype) reports.
+func rustReports(t *testing.T, extra ...report) []depFinding {
+	t.Helper()
+	comp := func(name, version string) string {
+		return fmt.Sprintf(`{"name":"%s","version":"%s","purl":"pkg:cargo/%[1]s@%[2]s","properties":[{"name":"syft:location:0:path","value":"/rust/Cargo.lock"}]}`, name, version)
+	}
+	_, locs, _, err := osvSBOM(strings.NewReader(`{"components":[`+comp("atty", "0.2.14")+","+comp("smallvec", "1.6.0")+`]}`), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open("testdata/osv-rustsec.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	rs := extra
+	if err := parseOSV(f, locs, func(r report) { rs = append(rs, r) }); err != nil {
+		t.Fatal(err)
+	}
+	return merge(rs)
+}
+
+func findingWith(fs []depFinding, id string) depFinding {
+	for _, f := range fs {
+		if slices.Contains(f.ids, id) {
+			return f
+		}
+	}
+	return depFinding{}
+}
+
+// TestOSVOnlyFindingFile: a finding only OSV-Scanner reports carries the lockfile the SBOM names (its report names
+// only the SBOM), and merging with Grype's report of the same vuln keeps one finding with one file.
+func TestOSVOnlyFindingFile(t *testing.T) {
+	fs := rustReports(t, report{scanner: "grype", id: "GHSA-g98v-hv3f-hcfr", purl: "pkg:cargo/atty@0.2.14", severity: "low",
+		title: "atty potential unaligned read", file: "rust/Cargo.lock", files: []string{"rust/Cargo.lock"}})
+	if len(fs) != 3 {
+		t.Fatalf("%d findings, want 3: %+v", len(fs), fs)
+	}
+	for _, f := range fs {
+		if f.file != "rust/Cargo.lock" || !slices.Equal(f.files, []string{"rust/Cargo.lock"}) {
+			t.Errorf("%s: file %q files %v", f.vulnID, f.file, f.files)
+		}
+	}
+	if f := findingWith(fs, "RUSTSEC-2021-0145"); len(f.sources) != 2 || f.vulnID != "GHSA-g98v-hv3f-hcfr" {
+		t.Errorf("unsound notice not merged with grype's GHSA: %+v", f)
+	}
+}
+
+// TestRustSecNoticeLow: RustSec's informational advisories (unmaintained, unsound) are low and say so in the
+// title; a real CVSS score from any source still decides the severity.
+func TestRustSecNoticeLow(t *testing.T) {
+	fs := rustReports(t)
+	for id, want := range map[string]string{
+		"RUSTSEC-2024-0375": "Unmaintained crate (RustSec notice): `atty` is unmaintained",
+		"RUSTSEC-2021-0145": "Unsound code (RustSec notice): Potential unaligned read",
+	} {
+		if f := findingWith(fs, id); f.severity != "low" || f.title != want {
+			t.Errorf("%s: %s %q, want low %q", id, f.severity, f.title, want)
+		}
+	}
+	if f := findingWith(fs, "RUSTSEC-2021-0003"); f.severity != "critical" || strings.Contains(f.title, "notice") {
+		t.Errorf("CVSS-rated advisory: %s %q", f.severity, f.title)
+	}
+	fs = rustReports(t, report{scanner: "grype", id: "GHSA-g98v-hv3f-hcfr", purl: "pkg:cargo/atty@0.2.14", severity: "high"})
+	if f := findingWith(fs, "RUSTSEC-2021-0145"); f.severity != "high" {
+		t.Errorf("a rated source must win over the notice's low: %s", f.severity)
 	}
 }
 
@@ -171,7 +242,7 @@ func TestOSVSBOM(t *testing.T) {
 		`{"name":"stdlib","purl":"pkg:golang/stdlib@1.27.3"},{"name":"x","purl":"npm/x@1"}],` +
 		`"dependencies":[{"ref":"pkg:github/actions/download-artifact@v3"}],"x":[1,{"y":null}]}`
 	var out strings.Builder
-	gaps, _, err := osvSBOM(strings.NewReader(in), &out)
+	gaps, _, _, err := osvSBOM(strings.NewReader(in), &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,10 +277,10 @@ func TestOSVSBOM(t *testing.T) {
 	}
 	// An empty SBOM stays valid; a truncated one is an error.
 	out.Reset()
-	if gaps, _, err := osvSBOM(strings.NewReader(`{"components":[]}`), &out); err != nil || len(gaps) != 0 || out.String() != `{"components":[]}` {
+	if gaps, _, _, err := osvSBOM(strings.NewReader(`{"components":[]}`), &out); err != nil || len(gaps) != 0 || out.String() != `{"components":[]}` {
 		t.Errorf("empty: %v %v %s", gaps, err, out.String())
 	}
-	if _, _, err := osvSBOM(strings.NewReader(`{"components":[{"purl":"pkg:npm/a@1"}`), io.Discard); err == nil {
+	if _, _, _, err := osvSBOM(strings.NewReader(`{"components":[{"purl":"pkg:npm/a@1"}`), io.Discard); err == nil {
 		t.Error("truncated SBOM accepted")
 	}
 }
@@ -243,7 +314,7 @@ func TestFixVersions(t *testing.T) {
 		if _, err := parseGrype(strings.NewReader(c.grype), add); err != nil {
 			t.Fatal(c.name, err)
 		}
-		if err := parseOSV(strings.NewReader(c.osv), add); err != nil {
+		if err := parseOSV(strings.NewReader(c.osv), nil, add); err != nil {
 			t.Fatal(c.name, err)
 		}
 		fs := merge(rs)
@@ -257,7 +328,7 @@ func TestFixVersions(t *testing.T) {
 	// PyPI names compare by PEP 503 (OSV's record may spell it differently from the SBOM).
 	var rs []report
 	parseOSV(strings.NewReader(`{"results":[{"packages":[{"package":{"name":"PyYAML","version":"5.3","ecosystem":"PyPI"},
-		"vulnerabilities":[{"id":"PYSEC-1","affected":[{"package":{"name":"pyyaml","ecosystem":"PyPI"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"5.4"}]}]}]}]}]}]}`),
+		"vulnerabilities":[{"id":"PYSEC-1","affected":[{"package":{"name":"pyyaml","ecosystem":"PyPI"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"5.4"}]}]}]}]}]}]}`), nil,
 		func(r report) { rs = append(rs, r) })
 	if len(rs) != 1 || !slices.Equal(rs[0].fixedIn, []string{"5.4"}) {
 		t.Errorf("PyPI name match: %+v", rs)

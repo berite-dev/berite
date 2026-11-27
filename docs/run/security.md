@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-23
+revision_date: 2026-11-27
 ---
 
 # Security model
@@ -25,7 +25,7 @@ The worker starts every scanner as its own container with these settings, set in
 | Scanner | Network | What it can reach |
 |---|---|---|
 | Web app scanners (ZAP, Nuclei, Artemis) | `berite_dast`: internal, and its gateway has no address | Only containers on that network. Before each scan, the worker checks that every other container there is an allow-listed target and refuses to scan if not. The host and its ports are unreachable. Artemis sends every request through a proxy in its own sandbox that refuses any origin but the target's, and its database and queue listen only inside that sandbox. |
-| Repository clone (git) | `berite_git`: internal, gateway without an address | Only `git-proxy`, which lets through `github.com` and your GitLab host. Not `api.github.com`, so code in a clone can't use your token against the API. |
+| Repository clone (git) | `berite_git`: internal, gateway without an address | Only `git-proxy`, which lets through `github.com` and your GitLab host. git reads your provider token from a read-only file in this sandbox. On GitHub, the proxy refuses `api.github.com`, so the token can't reach the API from there. On GitLab, the API is on the clone host, so it can. Give the token only the scopes in [Tokens](../use/repositories.md#tokens): read-only for cloning, plus the check scopes only if you want pull and merge request checks. |
 | Cloud scanner (Prowler) | `berite_cloud`: internal, gateway without an address | Only `cloud-proxy`, which lets through the cloud provider's API hosts for the providers you configured. No cloud metadata endpoint. |
 
 The worker checks that each of these networks exists and is `internal` before it uses it. If not, the scan fails (`dast_network`, `git_network` or `cloud_network`).

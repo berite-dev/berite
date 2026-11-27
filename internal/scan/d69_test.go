@@ -78,7 +78,7 @@ func TestGrypeDistro(t *testing.T) {
 			t.Errorf("grypeDistro(%q) = %q, want %q", in, got, want)
 		}
 	}
-	_, distro, err := osvSBOM(strings.NewReader(`{"components":[{"name":"adduser","purl":"pkg:deb/debian/adduser@3.118"},`+
+	_, _, distro, err := osvSBOM(strings.NewReader(`{"components":[{"name":"adduser","purl":"pkg:deb/debian/adduser@3.118"},`+
 		`{"type":"operating-system","name":"debian","version":"10.13"},{"type":"operating-system","name":"x","version":"1"}]}`), &strings.Builder{})
 	if err != nil || distro != "debian:10.13" {
 		t.Errorf("osvSBOM distro %q, %v", distro, err)

@@ -89,6 +89,10 @@ func CheckTarget(allowed []string, target string) (string, error) {
 	if !slices.Contains(allowed, u.Scheme+"://"+u.Host) {
 		return "", fmt.Errorf("target origin %s is not in BERITE_DAST_TARGETS", u.Scheme+"://"+u.Host)
 	}
+	// Nuclei reads a comma in -u as a list of targets; checked on the canonical form, which can decode %2C
+	if strings.Contains(u.String(), ",") {
+		return "", errors.New("a comma is not allowed in the target (write it as %2C)")
+	}
 	return u.String(), nil
 }
 
@@ -176,12 +180,12 @@ func originOf(raw string) (origin, path string) {
 // overridden by the plan), and runs via zap.sh -autorun, whose exit 2 = plan warnings is not an error. -silent stops
 // every call home and add-on update; the passive beta rules the stable image lacks come from dbupdate (/addons).
 // ZAP takes its home dir from /etc/passwd, so -dir points it at the tmpfs; the report goes to stdout, the script's
-// own output to stderr. "$1" = target, "$2" = spider minutes, "$3" = the target host as a ZAP regex (never
+// own output to stderr. "$1" = target, "$2" = spider minutes, "$3" = the target's canonical origin (never
 // interpolated into the script). -host 127.0.0.1: ZAP's key-less API must not listen where the target can reach it,
-// whatever image runs. Every request to another host goes through an upstream proxy on 127.0.0.1:9009 that answers
-// 403 to all, so a redirect off the target (which ZAP follows) never reaches another container on the network, and a
-// root that redirects elsewhere (SSO) still gets spidered. The image has no registry: compose builds it (deploy/zap),
-// it is never pulled.
+// whatever image runs. Every request goes through a proxy on 127.0.0.1:9009 that forwards only to the target's
+// scheme, host and port and answers 403 to anything else, so a redirect off the target (which ZAP follows), to
+// another host or another port of the same host, never gets there, and a root that redirects elsewhere (SSO) still
+// gets spidered. The image has no registry: compose builds it (deploy/zap), it is never pulled.
 var zap = scanner{
 	name:  "zap",
 	title: "ZAP",
@@ -189,31 +193,76 @@ var zap = scanner{
 	cmd: []string{"sh", "-c", `set -e
 mkdir -p /home/zap/.ZAP/plugin
 cp /addons/*.zap /home/zap/.ZAP/plugin/
-python3 -c "import http.server as s
+python3 - "$3" <<'EOF' &
+import http.server as s, select, socket, sys, urllib.parse as up
+o = up.urlsplit(sys.argv[1])
+origin = (o.scheme, o.hostname, o.port)
+def relay(a, b):
+    with b:
+        while True:
+            ready = select.select([a, b], [], [], 120)[0]
+            if not ready:
+                return
+            for x in ready:
+                d = x.recv(65536)
+                if not d:
+                    return
+                (b if x is a else a).sendall(d)
 class H(s.BaseHTTPRequestHandler):
-    def do_GET(self): self.send_error(403, 'off-target')
-    do_HEAD = do_POST = do_PUT = do_DELETE = do_OPTIONS = do_PATCH = do_CONNECT = do_GET
     def log_message(self, *a): pass
-s.ThreadingHTTPServer(('127.0.0.1', 9009), H).serve_forever()" &
+    def do_CONNECT(self):
+        h, _, p = self.path.rpartition(':')
+        if not p.isdigit() or ('https', h.strip('[]').lower(), int(p)) != origin:
+            return self.send_error(403, 'off-target')
+        try:
+            u = socket.create_connection((o.hostname, o.port), 30)
+        except OSError:
+            return self.send_error(502)
+        self.send_response(200, 'Connection established')
+        self.end_headers()
+        relay(self.connection, u)
+        self.close_connection = True
+    def do_GET(self):
+        t = up.urlsplit(self.path)
+        try:
+            to = (t.scheme, (t.hostname or '').lower(), t.port or 80)
+        except ValueError:
+            to = None
+        if t.scheme != 'http' or to != origin:
+            return self.send_error(403, 'off-target')
+        try:
+            u = socket.create_connection((o.hostname, o.port), 30)
+        except OSError:
+            return self.send_error(502)
+        head = [self.command + ' ' + up.urlunsplit(('', '', t.path or '/', t.query, '')) + ' HTTP/1.1']
+        head += [k + ': ' + v for k, v in self.headers.items() if k.lower() not in ('connection', 'keep-alive', 'proxy-connection', 'proxy-authorization')]
+        head.append('Connection: close')
+        u.sendall(('\r\n'.join(head) + '\r\n\r\n').encode('latin-1'))
+        n = int(self.headers.get('Content-Length') or 0)  # shortcut: no chunked request bodies; the spider only GETs
+        while n > 0:
+            d = self.rfile.read(min(n, 65536))
+            if not d:
+                break
+            u.sendall(d)
+            n -= len(d)
+        with u:
+            while d := u.recv(65536):
+                self.wfile.write(d)
+        self.close_connection = True
+    do_HEAD = do_POST = do_PUT = do_DELETE = do_OPTIONS = do_PATCH = do_GET
+s.ThreadingHTTPServer(('127.0.0.1', 9009), H).serve_forever()
+EOF
 zap-baseline.py --plan-only -t "$1" -m "$2" -I -J report.json >&2
 python3 -c "import yaml
 p = yaml.safe_load(open('/zap/wrk/zap.yaml'))
 [j['parameters'].update(processForm=False, postForm=False, threadCount=2) for j in p['jobs'] if j['type'] == 'spider']
 yaml.safe_dump(p, open('/zap/wrk/zap.yaml', 'w'))"
 zap.sh -cmd -autorun /zap/wrk/zap.yaml -silent -host 127.0.0.1 -dir /home/zap/.ZAP -Xmx640m \
--config network.connection.httpProxy.enabled=true -config network.connection.httpProxy.host=127.0.0.1 -config network.connection.httpProxy.port=9009 \
--config "network.connection.httpProxy.exclusions.exclusion(0).host=$3" -config "network.connection.httpProxy.exclusions.exclusion(0).enabled=true" >&2 || [ $? = 2 ]
+-config network.connection.httpProxy.enabled=true -config network.connection.httpProxy.host=127.0.0.1 -config network.connection.httpProxy.port=9009 >&2 || [ $? = 2 ]
 cat /zap/wrk/report.json`, "sh"},
 	env:     []string{"HOME=/home/zap"},
 	kind:    "dast",
 	version: "2.17.0",
-}
-
-// zapHost is the "$3" of zap: host as an anchored regex. normHost allows only [a-z0-9_.-] or an IP, and [.] needs no
-// backslash, which zap-baseline's shlex split would eat.
-func zapHost(target string) string {
-	u, _ := url.Parse(target)
-	return "^" + strings.ReplaceAll(u.Hostname(), ".", "[.]") + "$"
 }
 
 // Detection-only Nuclei: a template runs only if one of its tags is a detection tag, none is an attack tag
@@ -603,6 +652,8 @@ var redactions = []struct {
 	{regexp.MustCompile(`-----BEGIN[ A-Z0-9]*PRIVATE KEY-----[\s\S]*?(?:-----END[ A-Z0-9]*PRIVATE KEY-----|\z)`), "[redacted private key]", nil},
 	{regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@"'<>]*:)[^\s/@"'<>]+@`), "${1}[redacted]@", nil},
 	{regexp.MustCompile(`\bxox[a-z]-[A-Za-z0-9-]+`), "[redacted]", nil},
+	// Slack and Teams webhook URLs: the path is the secret, in segments too short for the opaque rule
+	{regexp.MustCompile(`(?i)\b(hooks\.slack\.com/(?:services|workflows|triggers)/|\.webhook\.office\.com/webhookb2/)[^\s"'<>]+`), "${1}[redacted]", nil},
 	{regexp.MustCompile(`(?i)\b(set-cookie|cookie|authorization|proxy-authorization|x-api-key|x-auth-token|x-csrf-token)(["']?\s*:\s*)[^\r\n]*`), "$1$2[redacted]", nil},
 	{regexp.MustCompile(`(?i)\b(bearer\s+)[A-Za-z0-9._~+/-]+=*`), "${1}[redacted]", nil},
 	{regexp.MustCompile(`eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*`), "[redacted]", nil},
@@ -613,10 +664,12 @@ var redactions = []struct {
 	{regexp.MustCompile(`\b([\w.-]+:)[^\s@/"'<>]+@((?:tcp|udp|unix)?[(/])`), "${1}[redacted]@${2}", nil},
 	// mysql -p<password>, <password>…</password>, Setenv("PASSWORD", "…") / dict.get("token", "…")
 	{regexp.MustCompile(`\b(mysql\w*\s[^\r\n]*?\s-p)\S+`), "${1}[redacted]", nil},
+	// curl/wget -u user:password (also -sSu, -u :token), --user, --proxy-user: the user stays
+	{regexp.MustCompile(`((?:^|[\s"'])(?:-[A-Za-z]*u[ 	]*|--(?:proxy-)?user[ 	=]+)["']?[^\s:"']*:)[^\s"']+`), "${1}[redacted]", nil},
 	{regexp.MustCompile(`(?i)(<(?:` + secretKeys + `)(?:\s[^<>]*)?>)[^<]+`), "${1}[redacted]", nil},
 	{regexp.MustCompile(`(?i)((?:` + secretKeys + `)["']\s*,\s*)(` + literal + `)`), "", keyValue},
-	// A space-separated flag value (--password V, -token V), any rule
-	{regexp.MustCompile(`(?i)((?:^|\s)--?(?:` + secretKeys + `)[ 	]+)(?:` + literal + `|\S+)`), "${1}[redacted]", nil},
+	// A space-separated flag value (--password V, -token V, --http-password V), any rule
+	{regexp.MustCompile(`(?i)((?:^|\s)--?(?:[a-z]+-)*(?:` + secretKeys + `)[ 	]+)(?:` + literal + `|\S+)`), "${1}[redacted]", nil},
 	// key = value in Go (=, :=, var k T =), Python (=, k: T =, dict "k": v), YAML/JSON (k: v), env (K=v) and URLs: the
 	// value goes, the key stays. A quoted value is redacted to its own closing quote (escapes, triple quotes); an
 	// unquoted one to the next space or delimiter, so a call keeps its arguments: password := os.Getenv("PW") →
@@ -625,8 +678,23 @@ var redactions = []struct {
 	{regexp.MustCompile(`(?i)((?:` + secretKeys + `)["'\]]*(?:\s*:\s*[\w.\[\]*|]+\s+|\s+[\w.\[\]*]+)?\s*(?:=>|[:=!]?=|:)\s*)` +
 		`(?:(` + literal + `)|((?:[^\s"'\x60&;,<>()=][^\s"'\x60&;,<>()]*[^\s"'\x60&;,<>():]|[^\s"'\x60&;,<>()=:])` + valuePart + `*)` +
 		`([\s"'\x60&;,<>()]|\z))`), "", keyValue},
-	{regexp.MustCompile(`[A-Za-z0-9+/_-]{32,}={0,2}`), "[redacted]", nil},
+	// Any long opaque string. A host + path (a Go module path, github.com/o/r/internal/x) is checked per segment, so
+	// its slashes don't join short names into one; a long segment still goes.
+	{regexp.MustCompile(`\b((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?:/[\w.~+-]*)+)|` + opaque), "", func(m []string) string {
+		if m[1] == "" {
+			return "[redacted]"
+		}
+		seg := strings.Split(m[1], "/")
+		for i := range seg {
+			seg[i] = longOpaque.ReplaceAllString(seg[i], "[redacted]")
+		}
+		return strings.Join(seg, "/")
+	}},
 }
+
+const opaque = `[A-Za-z0-9+/_-]{32,}={0,2}`
+
+var longOpaque = regexp.MustCompile(opaque)
 
 // secretKeys are the key names whose value is a secret (gosec G101's own pattern included: pw, cred, bearer).
 const secretKeys = `(?:pass(?:word|wd|phrase)?|pwd?|secret|private[_-]?key|cred|bearer|token|api[_-]?key|access[_-]?key)[\w-]*|` +
@@ -1092,7 +1160,8 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 	}
 
 	zp := zap
-	zp.cmd = append(slices.Clip(zap.cmd), target, "1", zapHost(target)) // spider 1 minute
+	origin, _ := originOf(target)
+	zp.cmd = append(slices.Clip(zap.cmd), target, "1", origin) // spider 1 minute
 	spec := docker.Spec{User: user, Network: s.DASTNetwork, Mounts: []docker.Mount{
 		{Type: "bind", Source: filepath.Join(dast, "zap-addons"), Target: "/addons", ReadOnly: true}, docker.Tmp,
 		{Type: "tmpfs", Target: "/home/zap", TmpfsOptions: &docker.Tmpfs{Mode: 0o1777}},
@@ -1129,7 +1198,6 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 	}
 
 	// Artemis takes no path, so it scans from the origin's root.
-	origin, _ := originOf(target)
 	for _, sc := range runs {
 		run := *sc
 		run.cmd = append(slices.Clip(sc.cmd), origin+"/", strconv.Itoa(s.DASTRate))

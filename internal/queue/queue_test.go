@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"testing"
 	"time"
@@ -88,4 +89,16 @@ func TestWorker(t *testing.T) {
 		t.Errorf("ErrNoRetry job: %d attempts left, want 0", finalLeft)
 	}
 	pool.Exec(ctx, "DELETE FROM job WHERE kind LIKE 'test.%'")
+}
+
+// The retry wait stays between 30 s and about 4 h for any attempts value a row could hold.
+func TestRetryDelay(t *testing.T) {
+	for _, n := range []int{math.MinInt, -1, 0, 1, 2, 3, 10, 11, 63, 64, 1000, math.MaxInt} {
+		if d := retryDelay(n); d < 30*time.Second || d > 8*time.Hour {
+			t.Errorf("retryDelay(%d) = %s", n, d)
+		}
+	}
+	if retryDelay(1) != 30*time.Second || retryDelay(3) != 120*time.Second {
+		t.Errorf("retryDelay(1), (3) = %s, %s; want 30s, 2m", retryDelay(1), retryDelay(3))
+	}
 }

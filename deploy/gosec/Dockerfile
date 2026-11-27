@@ -13,7 +13,8 @@ FROM golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b
 ARG GOSEC_VERSION=v2.30.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+# No cache mounts: every build on the builder shares an id-less cache, so another project could plant code in it.
+RUN \
     go install -trimpath -ldflags="-s -w -X main.Version=${GOSEC_VERSION#v}" \
       github.com/securego/gosec/v2/cmd/gosec@${GOSEC_VERSION}
 # The release toolchain's binaries are static. Keep what `go list -export` needs; scanned code gets the same std.
