@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-16
+revision_date: 2026-11-27
 ---
 
 # Webhooks
@@ -50,11 +50,11 @@ $ curl -s -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8
 | `202 {"id": …}` | A scan is queued. A repeat of an event whose scan is still waiting gets that scan's id. |
 | `202 {"id": …, "status": "duplicate"}` | Berite already got this delivery in the last 30 days |
 | `204` | Nothing to do: another event, another branch, or a repository that isn't registered |
-| `400` | The body isn't JSON, or the event has no commit sha or pull request number, or an invalid target branch name |
+| `400` | The body isn't JSON, or the event has no commit sha or pull request number, or an invalid target branch name, or (GitHub) the body took over 5 s to arrive |
 | `401` | Wrong signature or token |
 | `404` | The secret isn't set |
 | `413` | The body is over 1 MiB |
-| `429` | The repository already has 5 queued scans |
+| `429` | The repository already has 5 queued scans, or (GitHub, with `Retry-After`) 4 other GitHub deliveries are being read; GitHub signs the body, so Berite reads only a few unchecked ones at a time |
 
 A push to the default branch scans that branch. A pull or merge request is scanned on its own and gets a [check](../use/repositories.md#pull-and-merge-request-checks). Changing its target branch (GitHub `edited`, GitLab `update`) scans it again, even while a scan of the same commit is still waiting.
 

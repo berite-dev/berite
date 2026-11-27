@@ -37,5 +37,6 @@ taint twin where one exists (TP from the taint rule, wider recall from the patte
 | tls-verify-disabled | pattern | HIGH / LOW | `VERIFY_NONE`, `verify: false`, `verify_ssl: false` (not under `development?`) |
 | cookie-insecure | pattern | MEDIUM / HIGH | session/cookie with `httponly: false` or `secure: false` |
 | xml-external-entities | pattern | HIGH / HIGH | Nokogiri/LibXML `NOENT`/`DTDLOAD`, `config.noent` |
+| compound-hash | pattern | LOW / MEDIUM | `def hash` mixing values with `^`, `+`, `*` or `\|` instead of `[...].hash` |
 
 Known gaps: Ruby inside ERB `<% %>` tags is not parsed (regex only); taint stays inside one file.

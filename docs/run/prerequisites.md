@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-16
+revision_date: 2026-11-27
 ---
 
 # Prerequisites
@@ -25,6 +25,18 @@ Disk space, as measured on a fresh install:
 
 !!! warning "Not verified yet"
     The CPU and memory minimums come from the limits Berite sets on its containers, not from a test on a small machine.
+
+### Scan files
+
+Berite keeps the SBOM and SARIF files of every finished scan, pull and merge request scans included, in `BERITE_BLOB_DIR/scans/<scan id>`. Nothing deletes them. To free the space, delete old ones; their findings stay, and only those scans' export links answer `404`. Files of a failed scan are never served. For example, the files of scans older than 90 days, with your `BERITE_BLOB_DIR` (the `clones` folder next to `scans` belongs to the worker):
+
+```sh
+find /home/you/berite-data/blobs/scans -mindepth 1 -maxdepth 1 -type d -mtime +90 -exec rm -r {} +
+```
+
+## One worker
+
+Run one `worker` per database, as the shipped `compose.yaml` does. Two workers that save scans of the same repository at the same time can mark a finding fixed that both scans reported.
 
 ## Software
 

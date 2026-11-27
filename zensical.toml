@@ -58,6 +58,7 @@ nav = [
     "contribute/scanners.md",
     "contribute/rules.md",
     "contribute/docs.md",
+    "contribute/accessibility.md",
     "contribute/ai-policy.md",
     "contribute/code-of-conduct.md",
   ] },

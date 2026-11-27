@@ -27,7 +27,11 @@ type report struct {
 	severity string
 	fixedIn  []string // fix versions above the reported version
 	exploit  exploit  // Grype only; OSV-Scanner's stay null
+	notice   string   // what an informational advisory is (rustsecNotices); "" = a vulnerability
 }
+
+// rustsecNotices labels RustSec's informational advisories, which warn about a crate rather than report a flaw.
+var rustsecNotices = map[string]string{"unmaintained": "Unmaintained crate (RustSec notice)", "unsound": "Unsound code (RustSec notice)"}
 
 // exploit is a dependency finding's exploit data from Grype's DB: CISA KEV, FIRST EPSS and Grype's 0–100 risk.
 // nil = not rated (only a scanner without this data reported it), never 0 or false.
@@ -60,6 +64,7 @@ type depFinding struct {
 	pkg, vulnID           string // versionless purl + canonical vuln id: the fingerprint parts
 	purl                  string // first reported purl, with version (shown to users)
 	title, file, severity string
+	notice                string   // the first report's notice label: prefixes the title
 	fixedIn               []string // union of the reports' fix versions, sorted by cmpVersion
 	sources               []report // at most one per scanner
 	ids                   []string // every id and alias of its reports (matched against govulncheck's)
@@ -112,7 +117,7 @@ func merge(reports []report) []depFinding {
 		if r.title != "" && (f.title == "" || len(r.title) < len(f.title)) { // shortest = the summary, not a paragraph
 			f.title = r.title
 		}
-		f.file = cmp.Or(f.file, r.file)
+		f.file, f.notice = cmp.Or(f.file, r.file), cmp.Or(f.notice, r.notice)
 		f.files = append(f.files, r.files...)
 		f.fixedIn = append(f.fixedIn, r.fixedIn...)
 		f.exploit.max(r.exploit)
@@ -126,6 +131,9 @@ func merge(reports []report) []depFinding {
 		slices.Sort(out[n].files)
 		out[n].files = slices.Compact(out[n].files)
 		out[n].title = cmp.Or(out[n].title, out[n].vulnID)
+		if out[n].notice != "" {
+			out[n].title = out[n].notice + ": " + out[n].title
+		}
 		slices.SortFunc(out[n].fixedIn, cmpVersion)
 		out[n].fixedIn = slices.CompactFunc(out[n].fixedIn, func(a, b string) bool { return cmpVersion(a, b) == 0 })
 	}
@@ -352,9 +360,10 @@ func grypeMatch(dec *json.Decoder, add func(report)) error {
 	return nil
 }
 
-// parseOSV streams OSV-Scanner's JSON report (`--format json`) and returns one report per package × vuln.
-// MAL- (malicious package) entries are kept and rated critical.
-func parseOSV(r io.Reader, add func(report)) error {
+// parseOSV streams OSV-Scanner's JSON report (`--format json`) and returns one report per package × vuln, located
+// by locs (purl → files, from osvSBOM: the report only names the SBOM). MAL- (malicious package) entries are kept
+// and rated critical; a RustSec informational advisory (unmaintained, unsound) is low unless a CVSS rates it.
+func parseOSV(r io.Reader, locs map[string][]string, add func(report)) error {
 	br := bufio.NewReader(r)
 	if _, err := br.Peek(1); err == io.EOF {
 		return nil // exit 128 "no package sources found" writes nothing; the exit code is checked by the caller
@@ -371,8 +380,11 @@ func parseOSV(r io.Reader, add func(report)) error {
 				Aliases  []string `json:"aliases"`
 				Summary  string   `json:"summary"`
 				Affected []struct {
-					Package osvPackage `json:"package"`
-					Ranges  []struct {
+					Package  osvPackage `json:"package"`
+					Specific struct {
+						Informational any `json:"informational"` // RustSec: "unmaintained", "unsound", "notice"
+					} `json:"database_specific"`
+					Ranges []struct {
 						Type   string              `json:"type"`
 						Events []map[string]string `json:"events"`
 					} `json:"ranges"`
@@ -391,24 +403,20 @@ func parseOSV(r io.Reader, add func(report)) error {
 		}
 		// shortcut: OSV-Scanner fills purl from the SBOM, which Syft always sets; the fallback is rough.
 		purl := cmp.Or(p.Package.PURL, "pkg:"+strings.ToLower(p.Package.Ecosystem)+"/"+p.Package.Name)
+		// shortcut: keyed on the SBOM's exact purl, which OSV-Scanner 2.7 echoes; match by name and version if one rewrites it.
+		files, file := locs[p.Package.PURL], ""
+		if len(files) > 0 {
+			file = files[0]
+		}
 		for _, v := range p.Vulns {
-			sev := ""
-			for _, g := range p.Groups {
-				if slices.Contains(g.IDs, v.ID) {
-					sev = cvssSeverity(g.MaxSeverity)
-				}
-			}
-			if sev == "" {
-				word, _ := v.Specific.Severity.(string)
-				sev = wordSeverity(word)
-			}
-			if strings.HasPrefix(v.ID, "MAL-") {
-				sev = "critical"
-			}
 			var fixes []string // the "fixed" events of this package's ranges; a GIT range fixes at a commit, not a version
+			notice := ""
 			for _, a := range v.Affected {
 				if a.Package.key() != p.Package.key() {
 					continue
+				}
+				if s, _ := a.Specific.Informational.(string); s != "" && strings.HasPrefix(v.ID, "RUSTSEC-") {
+					notice = cmp.Or(rustsecNotices[s], "RustSec notice")
 				}
 				for _, rg := range a.Ranges {
 					for _, e := range rg.Events {
@@ -418,8 +426,23 @@ func parseOSV(r io.Reader, add func(report)) error {
 					}
 				}
 			}
+			sev := ""
+			for _, g := range p.Groups {
+				if slices.Contains(g.IDs, v.ID) {
+					sev = cvssSeverity(g.MaxSeverity)
+				}
+			}
+			switch {
+			case strings.HasPrefix(v.ID, "MAL-"):
+				sev = "critical"
+			case sev == "" && notice != "":
+				sev = "low"
+			case sev == "":
+				word, _ := v.Specific.Severity.(string)
+				sev = wordSeverity(word)
+			}
 			add(report{scanner: osv.name, id: v.ID, aliases: v.Aliases, purl: purl, title: v.Summary, severity: sev,
-				fixedIn: fixesAbove(p.Package.Version, fixes)})
+				fixedIn: fixesAbove(p.Package.Version, fixes), notice: notice, files: files, file: file})
 		}
 		return nil
 	}, "results", "packages")
@@ -449,26 +472,27 @@ func grypeDistro(osID string) string {
 
 // osvSBOM copies the CycloneDX SBOM r to w with only the components of osvTypes and without the dependency graph
 // (it would name the dropped ones). It returns one vulnerabilities gap per file and ecosystem of what it kept: what
-// is left unchecked by OSV-Scanner if it fails, and the first operating-system component as "name:version" ("" =
-// none), for grypeDistro.
-func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, string, error) {
+// is left unchecked by OSV-Scanner if it fails, each kept purl's locations (for parseOSV), and the first
+// operating-system component as "name:version" ("" = none), for grypeDistro.
+func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, map[string][]string, string, error) {
 	dec := json.NewDecoder(r)
 	bw := bufio.NewWriter(w)
 	gaps := map[[2]string]*coverageGap{}
+	locs := map[string][]string{}
 	distro := ""
 	if err := expect(dec, json.Delim('{')); err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	bw.WriteByte('{')
 	for n := 0; dec.More(); {
 		t, err := dec.Token()
 		if err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
 		var v json.RawMessage
 		if t == "dependencies" {
 			if err := dec.Decode(&v); err != nil {
-				return nil, "", err
+				return nil, nil, "", err
 			}
 			continue
 		}
@@ -480,18 +504,18 @@ func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, string, error) {
 		bw.WriteByte(':')
 		if t != "components" {
 			if err := dec.Decode(&v); err != nil {
-				return nil, "", err
+				return nil, nil, "", err
 			}
 			bw.Write(v)
 			continue
 		}
 		if err := expect(dec, json.Delim('[')); err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
 		bw.WriteByte('[')
 		for kept := 0; dec.More(); {
 			if err := dec.Decode(&v); err != nil {
-				return nil, "", err
+				return nil, nil, "", err
 			}
 			var c struct {
 				Type, Name, Version string
@@ -518,6 +542,7 @@ func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, string, error) {
 					files = append(files, cmp.Or(strings.TrimPrefix(p.Value, "/"), "."))
 				}
 			}
+			locs[c.PURL] = append(locs[c.PURL], files...)
 			if len(files) == 0 {
 				files = append(files, ".")
 			}
@@ -534,12 +559,12 @@ func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, string, error) {
 			}
 		}
 		if err := expect(dec, json.Delim(']')); err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
 		bw.WriteByte(']')
 	}
 	if err := expect(dec, json.Delim('}')); err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	bw.WriteByte('}')
 	out := make([]coverageGap, 0, len(gaps))
@@ -549,7 +574,7 @@ func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, string, error) {
 	slices.SortFunc(out, func(a, b coverageGap) int {
 		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Ecosystem, b.Ecosystem))
 	})
-	return out, distro, bw.Flush()
+	return out, locs, distro, bw.Flush()
 }
 
 func expect(dec *json.Decoder, d json.Delim) error {

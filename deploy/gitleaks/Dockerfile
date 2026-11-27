@@ -11,7 +11,8 @@ RUN go telemetry off
 WORKDIR /src
 # A throwaway main module, so MVS can lift the vulnerable deps Gitleaks pins (grype: x/text High, xz Medium,
 # brotli Critical GO-2026-6888, compress High GO-2026-6865).
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+# No cache mounts: every build on the builder shares an id-less cache, so another project could plant code in it.
+RUN \
     go mod init berite.local/gitleaks && \
     go get github.com/zricethezav/gitleaks/v8@${GITLEAKS_VERSION} \
       golang.org/x/text@v0.41.0 github.com/ulikunitz/xz@v0.5.15 github.com/andybalholm/brotli@v1.2.7 \

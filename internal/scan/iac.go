@@ -2,6 +2,7 @@ package scan
 
 import (
 	"archive/tar"
+	"bytes"
 	"cmp"
 	"compress/gzip"
 	"context"
@@ -10,10 +11,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -67,13 +70,84 @@ func parseTrivy(r io.Reader, add func(iacReport)) (checks int, err error) {
 			if m.Status != "" && m.Status != "FAIL" { // only failures are reported without --include-non-failures
 				continue
 			}
-			add(iacReport{ruleID: strings.ToUpper(m.ID), title: m.Title, message: m.Message, resolution: m.Resolution,
+			// a Dockerfile check quotes its RUN line, which can hold a secret
+			add(iacReport{ruleID: strings.ToUpper(m.ID), title: scrub(capText(m.Title)), message: scrub(capText(m.Message)), resolution: m.Resolution,
 				severity: wordSeverity(m.Severity), file: strings.TrimPrefix(res.Target, "/src/"), resource: m.CauseMetadata.Resource,
 				line: m.CauseMetadata.StartLine, refs: m.References})
 		}
 		return nil
 	}, "Results")
 	return checks, err
+}
+
+// trivyIgnore is an inline Trivy or tfsec ignore comment: Trivy has no flag to turn them off, and a PR author controls
+// them. Trivy splits every line on spaces and trims # / * from each word, so any word starting with the token counts,
+// in a comment or not. The token is the gap example.
+var trivyIgnore = regexp.MustCompile(`(?m)(?:^|\s)[#/*]*((?:trivy|tfsec):[\w:*.,/-]{0,100})`)
+
+const (
+	trivyIgnoreReason = "has an inline Trivy ignore comment, so Trivy may hide misconfigurations in it: its earlier findings stay open, and new ones may be missing"
+	trivyBigReason    = "is over 4 MB, so Berite could not check it for inline Trivy ignore comments: its earlier findings stay open, and new ones may be missing"
+)
+
+// trivyIgnoreGaps lists the files under root (.git skipped) that Trivy reads as IaC and that can hold comments, with an
+// inline Trivy ignore comment (one iac gap per file, count = its comments) or over maxManifest bytes (count 0, since
+// Trivy reads all of it). Their files are blind for Trivy, so nothing in them turns fixed; past capGaps' budget the
+// rest fold into one "." gap, and then Trivy is blind for the whole scan. It stops when ctx ends.
+func trivyIgnoreGaps(ctx context.Context, root *os.Root) ([]coverageGap, error) {
+	var gaps []coverageGap
+	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			return nil
+		}
+		name := strings.ToLower(d.Name())
+		switch {
+		case d.IsDir() && name == ".git":
+			return fs.SkipDir
+		case !d.Type().IsRegular():
+			return nil
+		case !slices.Contains([]string{".tf", ".tofu", ".tfvars", ".hcl", ".yaml", ".yml", ".tpl"}, path.Ext(name)) &&
+			!strings.Contains(name, "dockerfile") && !strings.Contains(name, "containerfile"):
+			return nil // JSON has no comments; docs and code are not IaC
+		}
+		f, err := root.Open(p)
+		if err != nil {
+			slog.Warn("trivy ignore walk", "path", p, "err", err)
+			return nil
+		}
+		b, _ := io.ReadAll(io.LimitReader(f, maxManifest+1))
+		f.Close()
+		if len(b) > maxManifest {
+			gaps = append(gaps, coverageGap{File: p, Check: "iac", Examples: []string{}, Reason: trivyBigReason})
+			return nil
+		}
+		if !bytes.Contains(b, []byte("trivy:")) && !bytes.Contains(b, []byte("tfsec:")) { // the cheap test first
+			return nil
+		}
+		if g := ignoreGap(p, b); g.Count > 0 {
+			gaps = append(gaps, g)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return capGaps(gaps), nil
+}
+
+// ignoreGap is file's iac gap for the inline Trivy ignore comments in b (Count 0: none).
+func ignoreGap(file string, b []byte) coverageGap {
+	g := coverageGap{File: file, Check: "iac", Examples: []string{}, Reason: trivyIgnoreReason}
+	for _, m := range trivyIgnore.FindAllSubmatch(b, -1) {
+		g.Count++
+		if len(g.Examples) < maxGapExamples {
+			g.Examples = addName(g.Examples, nil, scrub(string(m[1]))) // the token is the author's text
+		}
+	}
+	return g
 }
 
 // mergeIaC folds Trivy's reports into one per fingerprint (check + file + resource). Every distinct message is kept,

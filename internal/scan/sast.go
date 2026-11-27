@@ -175,16 +175,22 @@ func newSAST(r sastReport, code string) sastReport {
 		norm.WriteString(w)
 	}
 	r.norm = cmp.Or(norm.String(), r.title)
-	if len(code) > maxCode { // the partial last word goes too, so no cut-off secret is left unredacted
-		code = strings.TrimRightFunc(code[:maxCode], func(c rune) bool { return !unicode.IsSpace(c) })
-	}
-	code = inert(code)
+	code = inert(capText(code))
 	if credentialRule(r) { // the flagged literal is the secret, whatever key (if any) it hides behind
 		code, r.title, r.description = blankLiterals(code), blankLiterals(r.title), blankLiterals(r.description)
 	}
 	r.snippet = redact(code)
 	r.title, r.description = shortTitle(scrub(r.title)), scrub(r.description)
 	return r
+}
+
+// capText cuts s to maxCode bytes for redaction (redact is slow on 1 MiB); the partial last word goes too, so no
+// cut-off secret is left unredacted.
+func capText(s string) string {
+	if len(s) <= maxCode {
+		return s
+	}
+	return strings.TrimRightFunc(s[:maxCode], func(c rune) bool { return !unicode.IsSpace(c) })
 }
 
 // credentialRule: a hard-coded credential finding, by rule (gosec G101, Bandit B105–B107) or by CWE (259, 321,

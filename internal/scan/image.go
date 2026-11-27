@@ -7,12 +7,15 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -22,12 +25,17 @@ import (
 
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/queue"
+	"github.com/berite-dev/berite/internal/sarif"
 	"github.com/berite-dev/berite/internal/web"
 )
 
 // Container images: an image already in the host's Docker is exported (docker save, read-only API call), and the
-// tarball goes through Syft → Grype + OSV-Scanner in the sandbox like a dir's SBOM. Never pulled from a registry.
-const imageScanners = "syft,grype,osv-scanner"
+// tarball goes through Syft → Grype + OSV-Scanner in the sandbox like a dir's SBOM, Gitleaks on every layer and the
+// image config, Trivy on the image config. Never pulled from a registry.
+const imageScanners = "gitleaks,syft,grype,osv-scanner,trivy"
+
+// imageConfig is the file and finding location of the image config (ENV, labels, history) in an image scan.
+const imageConfig = "image config"
 
 // Defaults of BERITE_IMAGE_MAX_BYTES / BERITE_IMAGE_MAX_FILES (0 on the Service = these): the cap on the export and on
 // what Syft would unpack from its layers (the export holds compressed layers, so it alone is no cap).
@@ -91,7 +99,8 @@ func (s *Service) createImage(w http.ResponseWriter, r *http.Request, raw string
 
 // runImage scans the local image ref: exported by its ID (the digest stored on the scan, so the tarball is the image
 // that was recorded), SBOM by Syft from the tarball, matched by Grype + OSV-Scanner. Asset = ref, so a rescan of a
-// rebuilt image fixes and reopens like any asset. No secrets/IaC/licence/code checks on images yet.
+// rebuilt image fixes and reopens like any asset. Secrets (Gitleaks) and image config checks (Trivy) run on the
+// tarball too; no licence or code checks on images yet.
 func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error {
 	if err := CheckVulnDB(s.VulnDB, s.VulnDBMaxAge, time.Now()); err != nil {
 		return err
@@ -161,7 +170,6 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	}); err != nil {
 		return err
 	}
-	os.Remove(tar)
 	if err := os.Chmod(sbom, 0o644); err != nil {
 		return err
 	}
@@ -169,11 +177,18 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 		return err
 	}
 	steps(ctx).end(sy.title)
+	os.RemoveAll(tmp) // Syft's copy of the layers: the secrets step unpacks its own
 	queueUpsert, flush := s.upserter(ctx, scanID, "", ref)
+	n, imgGaps, err := s.imageChecks(ctx, ref, blob, tar, user, maxBytes, queueUpsert)
+	if err != nil {
+		return err
+	}
+	os.Remove(tar)
 	raw, osvGaps, eolGaps, err := s.matchDeps(ctx, sbom, dbUser, ref, queueUpsert, nil)
 	if err != nil {
 		return err
 	}
+	raw += n
 	if err := s.saving(ctx, scanID); err != nil {
 		return err
 	}
@@ -183,10 +198,284 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	if err := s.keepOSVOpen(ctx, scanID, ref, osvGaps); err != nil {
 		return err
 	}
+	if len(imgGaps) > 0 {
+		if err := s.keepOpen(ctx, scanID, ref, map[string][]string{trivy.name: {imageConfig}}); err != nil {
+			return err
+		}
+	}
 	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif"), eolGaps...); err != nil {
 		return err
 	}
-	return s.finish(ctx, scanID, ref, raw, nil, slices.Concat(osvGaps, eolGaps))
+	return s.finish(ctx, scanID, ref, raw, nil, slices.Concat(osvGaps, eolGaps, imgGaps))
+}
+
+// imageChecks runs the secret and image config checks on the exported image tarball tar and queues their findings on
+// asset. Gitleaks reads each layer on its own (unpackLayers), so a secret a later layer deletes is still found; Trivy
+// reads only the image config (the layers' files are Gitleaks'), offline on the checks bundle. user runs both, like
+// Syft. raw counts their reports. gaps: Trivy could not fully check the image config, so its findings there stay open.
+func (s *Service) imageChecks(ctx context.Context, asset, blob, tar, user string, maxBytes int64, queueUpsert func(up) error) (raw int, gaps []coverageGap, err error) {
+	dir := filepath.Join(blob, "layers")
+	defer os.RemoveAll(dir)
+	labels, err := unpackLayers(tar, dir, maxBytes, os.Getuid() == 0)
+	if err != nil {
+		return 0, nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer root.Close()
+	gl := gitleaks
+	spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true}}}
+	steps(ctx).start(gl.title)
+	if err := s.sandboxed(ctx, &gl, spec, func(r io.Reader) error {
+		return sarif.Each(r, func(res *sarif.Result) error {
+			raw++
+			return queueUpsert(s.imageSecret(asset, root, labels, res))
+		})
+	}); err != nil {
+		return 0, nil, err
+	}
+	steps(ctx).end(gl.title)
+	b, err := root.ReadFile(imageConfig)
+	if err != nil {
+		return 0, nil, err
+	}
+	var cfg struct {
+		History []struct {
+			CreatedBy string `json:"created_by"`
+		}
+	}
+	json.Unmarshal(b, &cfg) // a config Trivy can't read fails its run below
+	var lines []string
+	for _, h := range cfg.History {
+		lines = append(lines, h.CreatedBy)
+	}
+	// Trivy rebuilds a Dockerfile from these lines and honours the image author's inline ignore comments in it.
+	if g := ignoreGap(imageConfig, []byte(strings.Join(lines, "\n"))); g.Count > 0 {
+		gaps = append(gaps, g)
+	}
+	os.RemoveAll(dir) // one unpacked copy of the image on disk at a time
+
+	tv := trivy
+	tv.cmd = []string{"image", "--input", "/in/image.tar", "--scanners", "", "--image-config-scanners", "misconfig",
+		"--skip-check-update", "--skip-version-check", "--skip-db-update", "--offline-scan", "--disable-telemetry",
+		"--cache-dir", "/cache", "--cache-backend", "memory", "--format", "json", "--exit-code", "0"}
+	parseErr := false
+	tv.done = func(stderr string) error { // Trivy only logs a history it can't rebuild (not with --quiet) and reports 0 checks
+		// a history of comments only (debian:13) has nothing to check; the quote can't come from the image (escaped)
+		parseErr = strings.Contains(stderr, "Failed to parse file") && !strings.Contains(stderr, `err="dockerfile parse error: file with no instructions"`)
+		return nil
+	}
+	spec = docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: tar, Target: "/in/image.tar", ReadOnly: true},
+		{Type: "bind", Source: filepath.Join(s.VulnDB, "trivy"), Target: "/cache", ReadOnly: true}, docker.Tmp}}
+	var ups []up
+	n, checks := 0, 0
+	steps(ctx).start(tv.title)
+	if err := s.sandboxed(ctx, &tv, spec, func(r io.Reader) error {
+		var err error
+		ups, n, checks, err = s.imageIaC(r, asset)
+		return err
+	}); err != nil {
+		return 0, nil, err
+	}
+	if parseErr {
+		gaps = append(gaps, coverageGap{File: imageConfig, Check: "iac", Examples: []string{}, Reason: trivyParseReason})
+	} else if checks == 0 {
+		if err := s.iacBlind(ctx, asset, nil); err != nil {
+			return 0, nil, err
+		}
+	}
+	steps(ctx).end(tv.title)
+	for _, u := range ups {
+		if err := queueUpsert(u); err != nil {
+			return 0, nil, err
+		}
+	}
+	return raw + n, gaps, nil
+}
+
+const trivyParseReason = "Trivy could not parse the image history, so image config checks did not run: their earlier findings stay open"
+
+// imageSecret maps a Gitleaks result on unpackLayers' tree (root) to its finding on asset, fingerprinted like a
+// folder's secret (path + SHA-256 of the secret) on the path as the image has it, not its layer, so a rebuild that
+// moves it to another layer keeps the finding. The layer goes to resource; the image config has no line (one JSON line).
+func (s *Service) imageSecret(asset string, root *os.Root, labels []string, res *sarif.Result) up {
+	uri, _ := res.Location()
+	n, file, _ := strings.Cut(strings.TrimPrefix(uri, "/src/"), "/")
+	resource := ""
+	if i, err := strconv.Atoi(n); err == nil && i >= 1 && i <= len(labels) && file != "" {
+		if lr, err := root.OpenRoot(n); err == nil {
+			defer lr.Close()
+			root, resource = lr, labels[i-1]
+			res.Locations[0].PhysicalLocation.ArtifactLocation.URI = "/src/" + file
+		}
+	}
+	f := normalize(&gitleaks, asset, root, res)
+	u := up{key: s.fingerprint(f.key), kind: gitleaks.kind, scanner: gitleaks.name, ruleID: f.ruleID, title: f.title, file: f.file,
+		line: f.line, severity: f.severity, resource: resource}
+	if resource != "" {
+		u.file = "/" + f.file
+	} else {
+		u.line = 0
+	}
+	return u
+}
+
+// imageIaC maps Trivy's image config report to iac findings on asset, keyed like a file's (check + file + resource)
+// with file "image config" and no line: Trivy's line points into a Dockerfile it rebuilt from the history. raw counts
+// Trivy's reports, checks is parseTrivy's.
+func (s *Service) imageIaC(r io.Reader, asset string) (ups []up, raw, checks int, err error) {
+	var reps []iacReport
+	checks, err = parseTrivy(r, func(m iacReport) {
+		m.file, m.line = imageConfig, 0
+		reps = append(reps, m)
+	})
+	for _, m := range mergeIaC(reps) {
+		ups = append(ups, up{key: s.fingerprint(key("iac", asset, m.ruleID, m.file, m.resource)), kind: "iac", scanner: trivy.name,
+			ruleID: m.ruleID, title: m.title, file: m.file, severity: m.severity, description: m.message, resource: m.resource,
+			resolution: m.resolution, refs: m.refs})
+	}
+	return ups, len(reps), checks, err
+}
+
+// unpackLayers writes each layer of the image tarball file into dst/<n>/ (n = its place in the image, from 1) and the
+// image config into dst/"image config", for Gitleaks. Regular files only, through os.Root, at most maxBytes in all
+// (imageSize already checked the layers against it); whiteouts, links and devices are skipped. toNobody chowns the
+// tree to 65534 for a root worker, which never runs a scanner as root. labels name the layers for findings.
+func unpackLayers(file, dst string, maxBytes int64, toNobody bool) (labels []string, err error) {
+	bad := func(format string, a ...any) error {
+		return &classErr{"image_unsupported", fmt.Errorf("%w: "+format, append([]any{queue.ErrNoRetry}, a...)...)}
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var man []struct {
+		Config string
+		Layers []string
+	}
+	tr := tarpkg.NewReader(f)
+	for { // manifest.json can come last (a containerd export): find it first, then read the blobs
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		} else if err != nil {
+			return nil, bad("image tarball: %w", err)
+		}
+		if h.Name == "manifest.json" {
+			if err := json.NewDecoder(io.LimitReader(tr, maxManifest)).Decode(&man); err != nil {
+				return nil, bad("manifest.json: %w", err)
+			}
+			break
+		}
+	}
+	if len(man) != 1 {
+		return nil, bad("manifest.json lists %d images, want 1", len(man))
+	}
+	at := map[string]int{} // blob → its first place; a blob listed twice is unpacked once
+	labels = make([]string, len(man[0].Layers))
+	for i, l := range man[0].Layers {
+		if _, ok := at[l]; !ok {
+			at[l] = i + 1
+		}
+		labels[i] = fmt.Sprintf("layer %d of %d", i+1, len(labels))
+	}
+	if err := os.Mkdir(dst, 0o700); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dst)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	write := func(name string, r io.Reader) error {
+		if err := root.MkdirAll(path.Dir(name), 0o700); err != nil {
+			return err
+		}
+		out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(out, r)
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		return err
+	}
+	left := maxBytes
+	tr = tarpkg.NewReader(f)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		} else if err != nil {
+			return nil, bad("image tarball: %w", err)
+		}
+		if h.Name == man[0].Config {
+			b, _ := io.ReadAll(io.LimitReader(tr, maxManifest+1))
+			if len(b) > maxManifest {
+				return nil, bad("image config over %d bytes", maxManifest)
+			}
+			var cfg struct {
+				RootFS struct {
+					DiffIDs []string `json:"diff_ids"`
+				} `json:"rootfs"`
+			}
+			if json.Unmarshal(b, &cfg) == nil && len(cfg.RootFS.DiffIDs) == len(labels) {
+				for i, d := range cfg.RootFS.DiffIDs {
+					labels[i] += ", " + d[:min(len(d), len("sha256:")+12)]
+				}
+			}
+			if err := write(imageConfig, bytes.NewReader(b)); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		n, ok := at[h.Name]
+		if !ok {
+			continue
+		}
+		br := bufio.NewReader(tr)
+		var r io.Reader = br
+		if magic, _ := br.Peek(2); bytes.Equal(magic, []byte{0x1f, 0x8b}) { // imageSize already refused zstd
+			if r, err = gzip.NewReader(br); err != nil {
+				return nil, bad("layer %d: %w", n, err)
+			}
+		}
+		layer := tarpkg.NewReader(r)
+		for {
+			e, err := layer.Next()
+			if err == io.EOF {
+				break
+			} else if err != nil {
+				return nil, bad("layer %d: %w", n, err)
+			}
+			name := path.Clean("/" + e.Name)[1:]
+			if e.Typeflag != tarpkg.TypeReg || name == "" || strings.HasPrefix(path.Base(name), ".wh.") {
+				continue
+			}
+			if left -= e.Size; left < 0 {
+				return nil, &classErr{"image_too_large", fmt.Errorf("%w: image layers unpack to over BERITE_IMAGE_MAX_BYTES (%d)", queue.ErrNoRetry, maxBytes)}
+			}
+			if err := write(strconv.Itoa(n)+"/"+name, layer); err != nil {
+				return nil, bad("layer %d: %s: %w", n, name, err)
+			}
+		}
+	}
+	if toNobody {
+		err = filepath.WalkDir(dst, func(p string, _ fs.DirEntry, err error) error {
+			if err == nil {
+				err = os.Lchown(p, 65534, 65534)
+			}
+			return err
+		})
+	}
+	return labels, err
 }
 
 // imageSize reads the exported image tarball and fails image_too_large if its layers would unpack to more than

@@ -55,7 +55,7 @@ func planned(typ, names string, cloud, image, target, ref *string) int {
 	case typ == "import", cloud != nil:
 		return 1 // SARIF import; Prowler
 	case image != nil:
-		return 4 // Image export, Syft, Grype, OSV-Scanner
+		return 6 // Image export, Syft, Gitleaks, Trivy, Grype, OSV-Scanner
 	case target != nil:
 		return strings.Count(names, ",") + 1 // ZAP, Nuclei, then the Artemis runs it has
 	case ref != nil:

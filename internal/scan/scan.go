@@ -799,6 +799,7 @@ func (s *Service) FailStale(ctx context.Context) (int64, error) {
 	for _, id := range ids {
 		s.cleanup(id) // its last attempt died: nothing removed its clone or copy
 		s.dropStaged(id)
+		s.feedback(ctx, id) // a PR/MR's status would otherwise stay pending (no-op for other scans)
 	}
 	return int64(len(ids)), err
 }
@@ -821,6 +822,7 @@ func (s *Service) cleanup(id int64) {
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "src"))
 		os.Remove(filepath.Join(s.BlobDir, "scans", n, "image.tar"))
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "tmp"))
+		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "layers"))             // the unpacked image, secrets included
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "prowler"))            // Prowler's report and log
 		tmps, _ := filepath.Glob(filepath.Join(s.BlobDir, "scans", n, ".tmp-*")) // writeFile's, if an attempt died mid-write
 		for _, t := range tmps {
@@ -1010,8 +1012,12 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 
 	// 1. Secrets: Gitleaks on the dir.
 	sc := gitleaks
+	spec, err := sandbox(&sc, dir, user, droot)
+	if err != nil {
+		return err
+	}
 	steps(ctx).start(sc.title)
-	if err := s.sandboxed(ctx, &sc, sandbox(&sc, dir, user, droot), func(r io.Reader) error {
+	if err := s.sandboxed(ctx, &sc, spec, func(r io.Reader) error {
 		if err := checkDir(); err != nil {
 			return err
 		}
@@ -1087,7 +1093,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	// 4. IaC misconfigurations: Trivy config on the dir, offline, with the checks bundle from dbupdate.
 	// Fingerprint: asset + check id + file + resource address; no line, so edits above don't reopen it.
 	tv := trivy
-	spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true},
+	spec = docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true},
 		{Type: "bind", Source: filepath.Join(s.VulnDB, "trivy"), Target: "/cache", ReadOnly: true}, tmpfs}}
 	var iacs []iacReport // shortcut: held for the per-fingerprint merge; a few hundred per repo
 	checks := 0
@@ -1106,6 +1112,10 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		if err := s.iacBlind(ctx, asset+suffix, droot); err != nil {
 			return err
 		}
+	}
+	iacGaps, err := trivyIgnoreGaps(ctx, droot)
+	if err != nil {
+		return err
 	}
 	steps(ctx).end(tv.title)
 	raw += len(iacs)
@@ -1163,7 +1173,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 				return err
 			}
 		}
-		depGaps = coverageGaps(droot, idx)
+		if depGaps, err = coverageGaps(ctx, droot, idx); err != nil {
+			return err
+		}
 	}
 	// 6. SAST: Bandit on Python files, gosec on Go modules; what they could not check at all stays open.
 	sastRaw, codeGaps, blind, notReported, err := s.runSAST(ctx, asset, suffix, dir, user, droot, checkDir, queueUpsert)
@@ -1203,6 +1215,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 			blind[sc] = []string{"."}
 		}
 	}
+	for _, g := range iacGaps {
+		blind[tv.name] = append(blind[tv.name], g.File)
+	}
 	if err := s.keepOpen(ctx, scanID, asset+suffix, blind); err != nil {
 		return err
 	}
@@ -1215,7 +1230,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	if asset != src {
 		tracked = nil // a clone has no untracked files: the scan saw the whole repo at that commit
 	}
-	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, ignoreGaps))
+	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, ignoreGaps, iacGaps))
 }
 
 // upserter batches finding upserts of scan scanID on asset (keys get suffix); flush sends them. Nothing is
@@ -1347,9 +1362,7 @@ func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int
 			unchecked += g.Count
 		}
 	}
-	if gaps == nil {
-		gaps = []coverageGap{}
-	}
+	gaps = capGaps(gaps) // after the count: unchecked_dependencies stays exact
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE finding f SET status = 'fixed', fixed_at = now()
 			WHERE f.asset = $1 AND f.status = 'open' AND f.last_seen_scan_id <> $2
@@ -1384,7 +1397,7 @@ func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int
 
 // iacBlind fails a scan in which Trivy ran no check at all while a file with open iac findings is still there: that
 // is a broken checks bundle, not a fix, so nothing may turn fixed. Not retried. Findings in deleted files
-// still get fixed.
+// still get fixed. root nil (an image): its config is always there, so any open iac finding fails it.
 func (s *Service) iacBlind(ctx context.Context, path string, root *os.Root) error {
 	rows, _ := s.Pool.Query(ctx, `SELECT DISTINCT file FROM finding WHERE asset = $1 AND kind = 'iac' AND status = 'open'`, path)
 	files, err := pgx.CollectRows(rows, pgx.RowTo[string])
@@ -1392,9 +1405,12 @@ func (s *Service) iacBlind(ctx context.Context, path string, root *os.Root) erro
 		return err
 	}
 	for _, f := range files {
-		if _, err := root.Stat(f); err == nil {
-			return &classErr{"vulndb_missing", fmt.Errorf("trivy ran 0 checks, but %s has open iac findings: checks bundle broken? (run `berite dbupdate`)", f)}
+		if root != nil {
+			if _, err := root.Stat(f); err != nil {
+				continue
+			}
 		}
+		return &classErr{"vulndb_missing", fmt.Errorf("trivy ran 0 checks, but %s has open iac findings: checks bundle broken? (run `berite dbupdate`)", f)}
 	}
 	return nil
 }
@@ -1408,13 +1424,14 @@ func (s *Service) iacBlind(ctx context.Context, path string, root *os.Root) erro
 func (s *Service) match(ctx context.Context, sbom, dbUser string) (reports []report, osvGaps, eolGaps []coverageGap, err error) {
 	osvIn := filepath.Join(filepath.Dir(sbom), "osv.cdx.json")
 	var distro string
+	var locs map[string][]string
 	if err := writeFile(osvIn, func(w io.Writer) error {
 		f, err := os.Open(sbom)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		osvGaps, distro, err = osvSBOM(f, w)
+		osvGaps, locs, distro, err = osvSBOM(f, w)
 		return err
 	}); err != nil {
 		return nil, nil, nil, &classErr{"scanner_failed", fmt.Errorf("osv-scanner SBOM: %w", err)}
@@ -1434,7 +1451,7 @@ func (s *Service) match(ctx context.Context, sbom, dbUser string) (reports []rep
 		in    string
 		parse func(io.Reader) error
 	}{{&gr, "grype", sbom, func(r io.Reader) (err error) { eolGaps, err = parseGrype(r, add); return err }},
-		{&osv, "osv", osvIn, func(r io.Reader) error { return parseOSV(r, add) }}} {
+		{&osv, "osv", osvIn, func(r io.Reader) error { return parseOSV(r, locs, add) }}} {
 		spec := docker.Spec{User: dbUser, Mounts: []docker.Mount{
 			{Type: "bind", Source: m.in, Target: "/in/sbom.cdx.json", ReadOnly: true},
 			{Type: "bind", Source: filepath.Join(s.VulnDB, m.db), Target: "/db", ReadOnly: true}, docker.Tmp}}

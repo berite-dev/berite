@@ -271,7 +271,9 @@ func (s *Service) createCloud(w http.ResponseWriter, r *http.Request, provider s
 				return err
 			}
 			if err := tx.QueryRow(r.Context(), `SELECT coalesce(extract(epoch FROM max(finished_at) + $2::float8 * interval '1 second' - now()), -1)
-				FROM scan WHERE cloud = $1 AND status = 'done'`, provider, s.CloudMinInterval.Seconds()).Scan(&wait); err != nil || wait > 0 {
+				-- a run that reached the account counts, even if it did not finish
+				FROM scan WHERE cloud = $1 AND (status = 'done' OR status IN ('canceled', 'failed') AND started_at IS NOT NULL)`,
+				provider, s.CloudMinInterval.Seconds()).Scan(&wait); err != nil || wait > 0 {
 				return err
 			}
 			status = "queued"

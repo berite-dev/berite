@@ -44,7 +44,8 @@ func copyTracked(src *os.Root, dst string, chown bool) (tracked []string, err er
 	if chown {
 		os.Lchown(dst, 65534, 65534)
 	}
-	idx, err := src.Open(".git/index")
+	// O_NONBLOCK: a FIFO there must not hang the worker; only a regular file is read.
+	idx, err := src.OpenFile(".git/index", os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return tracked, nil // fresh repo, nothing tracked yet
 	}
@@ -54,6 +55,9 @@ func copyTracked(src *os.Root, dst string, chown bool) (tracked []string, err er
 	defer idx.Close()
 	if fi, err = idx.Stat(); err != nil {
 		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, bad(".git/index is not a regular file")
 	}
 	out, err := os.OpenRoot(dst)
 	if err != nil {

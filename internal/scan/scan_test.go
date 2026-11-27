@@ -198,7 +198,7 @@ func TestSandbox(t *testing.T) {
 	dir := t.TempDir()
 	root, _ := os.OpenRoot(dir)
 	defer root.Close()
-	spec := sandbox(&gitleaks, dir, "1000:1000", root)
+	spec, _ := sandbox(&gitleaks, dir, "1000:1000", root)
 	if len(spec.Mounts) != 1 {
 		t.Fatalf("no ignore file: mounts = %+v", spec.Mounts)
 	}
@@ -206,10 +206,22 @@ func TestSandbox(t *testing.T) {
 		t.Errorf("repo-controlled suppression still possible: cmd %v env %q", spec.Cmd, spec.Env)
 	}
 	os.WriteFile(filepath.Join(dir, ".gitleaksignore"), []byte("x"), 0o600)
-	spec = sandbox(&gitleaks, dir, "1000:1000", root)
+	spec, err := sandbox(&gitleaks, dir, "1000:1000", root)
 	want := docker.Mount{Type: "bind", Source: "/dev/null", Target: "/src/.gitleaksignore", ReadOnly: true}
-	if len(spec.Mounts) != 2 || spec.Mounts[1] != want {
-		t.Errorf("ignore file not masked: %+v", spec.Mounts)
+	if err != nil || len(spec.Mounts) != 2 || spec.Mounts[1] != want {
+		t.Errorf("ignore file not masked: %+v %v", spec.Mounts, err)
+	}
+	// A symlink would mask its target (a.env) instead, and a directory can't be masked: both fail the scan.
+	os.Remove(filepath.Join(dir, ".gitleaksignore"))
+	os.Symlink("a.env", filepath.Join(dir, ".gitleaksignore"))
+	var ce *classErr
+	if _, err := sandbox(&gitleaks, dir, "1000:1000", root); !errors.As(err, &ce) || ce.class != "path_rejected" {
+		t.Errorf("symlinked ignore file: %v, want path_rejected", err)
+	}
+	os.Remove(filepath.Join(dir, ".gitleaksignore"))
+	os.Mkdir(filepath.Join(dir, ".gitleaksignore"), 0o700)
+	if _, err := sandbox(&gitleaks, dir, "1000:1000", root); !errors.As(err, &ce) || ce.class != "path_rejected" {
+		t.Errorf("ignore dir: %v, want path_rejected", err)
 	}
 }
 

@@ -11,7 +11,10 @@ COPY cmd/ cmd/
 COPY internal/ internal/
 COPY migrations/ migrations/
 ARG VERSION=0.1.0
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+# Cache mounts are shared with every build on this builder: re-hash the modules in the step that compiles,
+# and mount no build cache, since nothing checks what is in it.
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download && go mod verify && \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/berite ./cmd/berite
 
 # App UI: Node exists only in this stage; the final image gets the static build output.

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -20,6 +21,13 @@ import (
 // maxHook caps a webhook body; GitHub and GitLab push/PR payloads are far smaller. shortcut: a push of thousands
 // of files can exceed it (413, no scan); raise it if that happens.
 const maxHook = 1 << 20
+
+// hookSlots is how many unauthenticated GitHub hook bodies are read at once; hookReadTimeout bounds each read (a var
+// for the test). GitLab checks its token before the body, so it needs neither.
+var (
+	hookSlots       = make(chan struct{}, 4)
+	hookReadTimeout = 5 * time.Second
+)
 
 // GitHubHook handles POST /v1/hooks/github. 404 while BERITE_GITHUB_WEBHOOK_SECRET is unset; 401 unless
 // X-Hub-Signature-256 is the HMAC-SHA256 of this exact body (constant-time compare). push to the default branch →
@@ -31,7 +39,18 @@ func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
+	// The body is read before the signature can be checked, so anyone can send one: a few at a time, each with a
+	// short deadline, keeps a flood of slow forged bodies from filling memory.
+	select {
+	case hookSlots <- struct{}{}:
+	default:
+		w.Header().Set("Retry-After", "5")
+		web.JSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many requests"})
+		return
+	}
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(hookReadTimeout)) // unsupported writers (tests) keep the server's
 	body, ok := hookBody(w, r)
+	<-hookSlots
 	if !ok {
 		return
 	}

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-19
+revision_date: 2026-11-27
 ---
 
 # Connect a coding agent (MCP)
@@ -98,6 +98,6 @@ Some agents call MCP servers from their provider's servers, not from your machin
 ## Safety
 
 - **Findings are untrusted text.** Titles, file names, snippets and notes come from the code you scanned, so they can contain instructions aimed at your agent. Berite strips hidden control characters and tells the agent to treat the text as data, but check what the agent does with it.
-- **Use `read` for agents you don't watch.** With `on`, an agent can ignore findings and start scans.
+- **`read` limits the MCP tools, not the token.** With `on`, an agent can ignore findings and start scans over MCP; with `read` it can't. But the token works for the whole [API](../api/index.md), and the setups above put it in the agent's environment. An agent that can run shell commands can read it there and ignore findings or start scans through `/v1`. So for an agent you don't watch, use `read` and don't let it run commands without asking you.
 - **Changes are marked.** An ignore over MCP needs a note, stored as `[via MCP] <note>`, so the finding page shows that an agent did it. A restore over MCP keeps a trace: the note becomes `[via MCP] restored (was ignored as <reason>: <note>)`, so the earlier decision isn't lost. A restore in the app clears it.
 - **Turn it off** with `BERITE_MCP=off` in `.env` and `docker compose up -d`. If the token leaked, [rotate it](../run/security.md#rotate-the-api-token); that also signs everyone out of the app.

@@ -1,10 +1,10 @@
 ---
-revision_date: 2026-11-05
+revision_date: 2026-11-27
 ---
 
 # Container images
 
-An image scan lists the packages inside a container image and checks them for known vulnerabilities, with Syft, Grype and OSV-Scanner.
+An image scan lists the packages inside a container image and checks them for known vulnerabilities, with Syft, Grype and OSV-Scanner. It also looks for secrets in every layer and in the image config with Gitleaks, and checks the image config for risky settings, such as running as root, with Trivy.
 
 Berite scans only images that are already in the server's Docker. It never pulls one. Pull or build the image first:
 
@@ -34,10 +34,26 @@ If the image isn't there, the API answers:
 {"error":"no such image in this host's Docker; Berite scans local images only (docker pull it first)"}
 ```
 
+## Secrets and settings
+
+Gitleaks reads each layer of the image on its own. A secret that a later layer deletes is still found: it is gone from a running container, but anyone who has the image can read it from that layer. A secret's `file` is its path in the image and its `resource` names the layer, with the start of the layer's ID as `docker image inspect` lists it under `RootFS.Layers`. A secret in `ENV`, a label or the build history is at `image config`, with no line. The same secret at the same path in two layers is one finding.
+
+Trivy checks the image config the way it checks a Dockerfile: a root user, no `HEALTHCHECK`, an `ENV` name that looks like a secret. These are IaC findings at `image config`.
+
+For a test image that copies a key file, sets a token in `ENV`, adds an SSH key and deletes it in the next layer, and ends with `USER root`, the scan found:
+
+```json
+{"kind":"secret","rule_id":"private-key","file":"/root/.ssh/id_ed25519","line":1,"resource":"layer 3 of 4, sha256:2ef1703b2f7d"}
+{"kind":"secret","rule_id":"github-pat","file":"image config","line":null,"resource":null}
+{"kind":"iac","rule_id":"DS-0002","title":"Image user should not be 'root'","file":"image config","line":null}
+```
+
+Findings never hold the secret itself. Config files shipped inside the image, such as a Terraform file, are not checked for risky settings; scan the folder or repository they come from.
+
 ## Rebuilt images
 
-Findings belong to the image name, not its ID. When you rebuild `myapp:latest` and scan it again, Berite marks what you fixed and what came back.
+Findings belong to the image name, not its ID. When you rebuild `myapp:latest` and scan it again, Berite marks what you fixed and what came back: vulnerabilities, secrets and image config findings alike. A secret keeps its finding when a rebuild moves it to another layer.
 
 ## Limits
 
-An image over 8 GiB or 500,000 files fails with `image_too_large` before anything is unpacked. A layer compressed with zstd fails with `image_unsupported`: rebuild it with gzip layers.
+An image over 8 GiB or 500,000 files fails with `image_too_large` before anything is unpacked. A layer compressed with zstd fails with `image_unsupported`: rebuild it with gzip layers. The secrets check unpacks the layers again, one image at a time, into the scan's folder under `BERITE_BLOB_DIR`, so that disk needs room for the unpacked image.

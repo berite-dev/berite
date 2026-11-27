@@ -11,7 +11,8 @@ ARG GRANT_VERSION=v0.8.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
 WORKDIR /src
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+# No cache mounts: every build on the builder shares an id-less cache, so another project could plant code in it.
+RUN \
     go mod init berite.local/grant && \
     go get github.com/anchore/grant/cmd/grant@${GRANT_VERSION} && \
     go build -trimpath -o /out/grant -ldflags="-s -w -X main.version=${GRANT_VERSION#v}" \

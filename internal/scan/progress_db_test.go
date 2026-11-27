@@ -152,7 +152,7 @@ func TestProgressE2E(t *testing.T) {
 	}
 	checkPolls(t, "second retry", polls, "done", Progress{Total: 10, Done: 10, Running: []string{}})
 
-	// Image scan: Image export, Syft, Grype, OSV-Scanner.
+	// Image scan: Image export, Syft, Gitleaks, Trivy, Grype, OSV-Scanner.
 	ref := "berite-d71-test/" + strings.ToLower(randHex(4)) + ":app"
 	repo, tag, _ := strings.Cut(ref, ":")
 	dockerAPI(t, ctx, "POST", "/images/alpine:3.22/tag?repo="+url.QueryEscape(repo)+"&tag="+tag, nil, nil)
@@ -172,7 +172,7 @@ func TestProgressE2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("image scan: %v", err)
 	}
-	checkPolls(t, "image scan", polls, "done", Progress{Total: 4, Done: 4, Running: []string{}})
+	checkPolls(t, "image scan", polls, "done", Progress{Total: 6, Done: 6, Running: []string{}})
 
 	// SARIF import: one check.
 	if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, type) VALUES ($1, 'import', 'import') RETURNING id`, app).Scan(&id); err != nil {

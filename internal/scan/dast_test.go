@@ -72,7 +72,10 @@ func TestCheckTarget(t *testing.T) {
 		{"juice-shop:3000", ""},
 		{"http://juice-shop:0/", ""},
 		{"http://juice-shop:65536/", ""},
-		{"http://juice-shop:/", ""}, // empty port
+		{"http://juice-shop:/", ""},                                              // empty port
+		{"http://juice-shop:3000/x,http://juice-shop:3001/,juice-shop:3002", ""}, // a comma: Nuclei's target list
+		{"http://juice-shop:3000/%2Chttp:%2F%2Fjuice-shop:3001%2F^", ""},         // … that the canonical form decodes
+		{"http://juice-shop:3000/a%2Cb", "http://juice-shop:3000/a%2Cb"},         // an escaped one stays
 		{"", ""},
 		{"http://" + strings.Repeat("a", 2048) + "/", ""},
 	} {
@@ -327,6 +330,21 @@ func TestRedact(t *testing.T) {
 	if got := redact(`<form action="/login" method="post">`); got != `<form action="/login" method="post">` {
 		t.Errorf("harmless evidence changed: %q", got)
 	}
+	pw := strings.Repeat("q7", 6)
+	for in, want := range map[string]string{ // curl/wget user:password flags; the user stays
+		"curl -fsSL -u deploy:" + pw + " https://h.invalid/":   "curl -fsSL -u deploy:[redacted] https://h.invalid/",
+		"curl -udeploy:" + pw:                                  "curl -udeploy:[redacted]",
+		"curl --user 'deploy:" + pw + "' x":                    "curl --user 'deploy:[redacted]' x",
+		"curl --proxy-user=p:" + pw:                            "curl --proxy-user=p:[redacted]",
+		"curl -sSu deploy:" + pw + " x":                        "curl -sSu deploy:[redacted] x",
+		"curl -u :" + pw + " x":                                "curl -u :[redacted] x",
+		"wget --http-password " + pw + " x":                    "wget --http-password [redacted] x",
+		"sort -u list.txt && curl --user-agent a:b https://x/": "sort -u list.txt && curl --user-agent a:b https://x/",
+	} {
+		if got := redact(in); got != want {
+			t.Errorf("redact(%q) = %q, want %q", in, got, want)
+		}
+	}
 	long := redact(strings.Repeat("é ", 400))
 	if utf8.RuneCountInString(long) != maxEvidence || !strings.HasSuffix(long, "…") || !utf8.ValidString(long) {
 		t.Errorf("long evidence: %d characters", utf8.RuneCountInString(long))
@@ -536,14 +554,6 @@ func TestDASTArtemisMode(t *testing.T) {
 		var ce *classErr
 		if refused := errors.As(err, &ce) && ce.class == "dast_artemis"; refused != c.refused || err == nil {
 			t.Errorf("%q running %s: %v, want refused %t", c.mode, c.names, err, c.refused)
-		}
-	}
-}
-
-func TestZapHost(t *testing.T) {
-	for in, want := range map[string]string{"http://juice-shop:3000/rest": "^juice-shop$", "http://172.23.0.3:80/": "^172[.]23[.]0[.]3$"} {
-		if got := zapHost(in); got != want {
-			t.Errorf("%s: %s, want %s", in, got, want)
 		}
 	}
 }

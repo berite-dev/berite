@@ -1,11 +1,12 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { TOKEN, signIn } from './app-helpers';
+import { contrast } from '../helpers';
 
 // The app UI at /app/: axe WCAG 2.2 AA on every view in dark + light at 1280 and 375 px, the keyboard flow,
 // and CSP (`default-src 'self'` from the Go server: no violations, no third-party requests).
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:8090 npx playwright test ui/app-a11y --project chromium --no-deps
-const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
+const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
@@ -134,4 +135,27 @@ test('APP-CSP the app runs under the server’s CSP: header set, 0 violations, 0
   await page.locator('tbody .rowbtn').first().click();
   expect(problems).toEqual([]);
   expect(await page.locator('style, [style]').count(), 'no inline styles in the DOM').toBe(0);
+});
+
+// The selected scan mode needs a cue of 3:1 or more (fill against the group, or its own mark against its fill).
+test('Scans: the selected "What to scan" mode stands out at 3:1 in dark and light, wide and phone', async ({ page }) => {
+  await signIn(page, '#/scans');
+  for (const scheme of ['dark', 'light'] as const) {
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 860 });
+      await page.emulateMedia({ colorScheme: scheme });
+      const web = page.getByRole('group', { name: 'What to scan' }).getByRole('button', { name: 'Web app URL' });
+      await web.click();
+      await page.mouse.move(0, 0); // no hover state
+      await expect(web).toHaveAttribute('aria-pressed', 'true');
+      const c = await web.evaluate((el) => {
+        const bg = (e: Element) => getComputedStyle(e).backgroundColor;
+        const other = el.parentElement!.querySelector('[aria-pressed="false"]')!;
+        const group = bg(other) === 'rgba(0, 0, 0, 0)' ? bg(el.parentElement!) : bg(other);
+        return { on: bg(el), group, mark: getComputedStyle(el).boxShadow.match(/rgba?\([^)]*\)/)?.[0] ?? bg(el) };
+      });
+      const cue = Math.max(contrast(c.on, c.group), contrast(c.mark, c.on));
+      expect(cue, `${scheme} ${width}px: ${JSON.stringify(c)}`).toBeGreaterThanOrEqual(3);
+    }
+  }
 });

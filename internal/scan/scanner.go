@@ -7,7 +7,10 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"strconv"
@@ -131,16 +134,24 @@ var gitleaks = scanner{
 	version:  "8.30.1",
 }
 
-// sandbox is the container spec for one scan of path (root = path opened with os.OpenRoot).
-func sandbox(sc *scanner, path, user string, root *os.Root) docker.Spec {
+// sandbox is the container spec for one scan of path (root = path opened with os.OpenRoot). A masked file that is
+// not a regular file fails the scan: the runtime would mount over a symlink's target and hide that file instead.
+func sandbox(sc *scanner, path, user string, root *os.Root) (docker.Spec, error) {
 	mounts := []docker.Mount{{Type: "bind", Source: path, Target: "/src", ReadOnly: true}}
 	for _, name := range sc.mask {
-		// Lstat: a symlinked ignore file is masked too (the runtime mounts over its target inside /src).
-		if fi, err := root.Lstat(name); err == nil && !fi.IsDir() {
-			mounts = append(mounts, docker.Mount{Type: "bind", Source: "/dev/null", Target: "/src/" + name, ReadOnly: true})
+		fi, err := root.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
+		if err != nil {
+			return docker.Spec{}, &classErr{"path_rejected", err}
+		}
+		if !fi.Mode().IsRegular() {
+			return docker.Spec{}, &classErr{"path_rejected", fmt.Errorf("%s is a symlink or not a regular file", name)}
+		}
+		mounts = append(mounts, docker.Mount{Type: "bind", Source: "/dev/null", Target: "/src/" + name, ReadOnly: true})
 	}
-	return docker.Spec{Image: sc.image, Cmd: sc.cmd, Env: sc.env, User: user, Mounts: mounts}
+	return docker.Spec{Image: sc.image, Cmd: sc.cmd, Env: sc.env, User: user, Mounts: mounts}, nil
 }
 
 // finding is one normalized result, ready for the finding upsert.

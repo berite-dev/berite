@@ -85,7 +85,8 @@ func TestMain(m *testing.M) {
 // TestFixContextKinds: how_to_fix and the package name per kind, from the row alone.
 func TestFixContextKinds(t *testing.T) {
 	for p, want := range map[string][2]string{"pkg:npm/%40babel/core@7.0.0?x=1#a": {"@babel/core", "7.0.0"},
-		"pkg:golang/github.com/x/y@v1.2.3": {"github.com/x/y", "v1.2.3"}, "pkg:pypi/django": {"django", ""}, "nonsense": {"", ""}} {
+		"pkg:golang/github.com/x/y@v1.2.3": {"github.com/x/y", "v1.2.3"}, "pkg:pypi/django": {"django", ""}, "nonsense": {"", ""},
+		"pkg:maven/a/b@2.1-%F3%A0%81%A9%E2%80%AE%1B%5B2J": {"a/b", "2.1-   [2J"}} { // a tag char, RLO and ESC, hidden in percent-encoding
 		if n, v := purlParts(p); n != want[0] || v != want[1] {
 			t.Errorf("purlParts(%s) = %q %q", p, n, v)
 		}

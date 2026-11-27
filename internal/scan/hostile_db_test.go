@@ -1,0 +1,274 @@
+package scan
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/berite-dev/berite/internal/queue"
+	"github.com/berite-dev/berite/migrations"
+)
+
+// TestTrivyIgnoreE2E: a commit that only adds an inline Trivy or tfsec ignore token to a misconfigured Terraform rule
+// (a comment, words before it, a block comment, a string) makes the real Trivy drop the finding, and so does one past
+// the walk's read cap; it must stay open, with an iac gap naming the file. Needs DATABASE_URL, BERITE_VULNDB_DIR (with
+// the Trivy checks bundle) and Docker.
+func TestTrivyIgnoreE2E(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := e2eService(t, root)
+	tf := `resource "aws_security_group_rule" "r" {
+  type              = "ingress"
+  cidr_blocks       = ["0.0.0.0/0"]
+  from_port         = 22
+  to_port           = 22
+  protocol          = "tcp"
+  security_group_id = "x"
+  description       = "ssh"
+}
+`
+	const id = "aws-ec2-no-public-ingress-sgr"
+	pad := strings.Repeat("# padding\n", maxManifest/10+1)
+	for _, c := range []struct{ name, before, after, example string }{
+		{"plain", tf, "#tfsec:ignore:" + id + "\n" + tf, "tfsec:ignore:" + id},
+		{"text", tf, "# reviewed by ops trivy:ignore:" + id + "\n" + tf, "trivy:ignore:" + id},
+		{"block", tf, "/*\ntrivy:ignore:" + id + " */\n" + tf, "trivy:ignore:" + id},
+		{"str", tf, strings.Replace(tf, `["0.0.0.0/0"]`, `["0.0.0.0/0", " trivy:ignore:`+id+` "]`, 1), "trivy:ignore:" + id},
+		{"big", pad + tf, pad + "#tfsec:ignore:" + id + "\n" + tf, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo := filepath.Join(root, c.name)
+			os.MkdirAll(repo, 0o700)
+			write := func(body string) {
+				if err := os.WriteFile(filepath.Join(repo, "main.tf"), []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			open := func() (n int) {
+				s.Pool.QueryRow(ctx, "SELECT count(*) FROM finding WHERE asset = $1 AND kind = 'iac' AND file = 'main.tf' AND status = 'open'", repo).Scan(&n)
+				return n
+			}
+			write(c.before)
+			sc := runScan(t, ctx, s, repo, false)
+			before := open()
+			if sc.Status != "done" || before == 0 {
+				t.Fatalf("scan 1: %+v, %d open iac findings in main.tf", sc, before)
+			}
+			write(c.after)
+			sc2 := runScan(t, ctx, s, repo, false)
+			var gaps []coverageGap
+			json.Unmarshal(sc2.CoverageGaps, &gaps)
+			var gap *coverageGap
+			for i, g := range gaps {
+				if g.Check == "iac" {
+					gap = &gaps[i]
+				}
+			}
+			t.Logf("scan 2: by kind %s, fixed %d, %d open in main.tf (was %d), gaps %s", sc2.ByKind, *sc2.FixedFindings, open(), before, sc2.CoverageGaps)
+			if sc2.Status != "done" || *sc2.FixedFindings != 0 || open() != before {
+				t.Errorf("the ignore token fixed findings: %+v", sc2)
+			}
+			want := []string{c.example}
+			if c.example == "" {
+				want = []string{}
+			}
+			if gap == nil || gap.File != "main.tf" || gap.Count != len(want) || !slices.Equal(gap.Examples, want) {
+				t.Errorf("iac gap %+v, want example %q", gap, want)
+			}
+		})
+	}
+}
+
+// TestDASTOffTargetE2E runs the real ZAP and Nuclei against a target whose root redirects to another port of the
+// same host, which is not on the allow-list: that port gets no request, and the target is still spidered. A target
+// with a comma (Nuclei's list separator) is refused by the worker before any scanner runs. Needs DATABASE_URL,
+// BERITE_VULNDB_DIR with dast/ from dbupdate, and Docker. Sends no request off this host.
+func TestDASTOffTargetE2E(t *testing.T) {
+	s, ctx := e2eService(t, t.TempDir())
+	network, gateway := dastNetwork(t, ctx)
+	listen := func(h http.HandlerFunc) net.Listener {
+		ln, err := net.Listen("tcp", net.JoinHostPort(gateway, "0"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := &httptest.Server{Listener: ln, Config: &http.Server{Handler: h}}
+		srv.Start()
+		t.Cleanup(srv.Close)
+		return ln
+	}
+	var offHits, targetHits atomic.Int64
+	off := listen(func(w http.ResponseWriter, r *http.Request) {
+		offHits.Add(1)
+		t.Logf("off-target port got %s %s", r.Method, r.URL)
+	})
+	ln := listen(func(w http.ResponseWriter, r *http.Request) {
+		targetHits.Add(1)
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "http://"+off.Addr().String()+"/redir", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<html><body><a href="/a">a</a></body></html>`)
+	})
+	target := "http://" + ln.Addr().String() + "/"
+	comma := target + "x," + "http://" + off.Addr().String() + "/"
+	t.Cleanup(func() {
+		c := context.Background()
+		s.Pool.Exec(c, "DELETE FROM finding WHERE asset = ANY($1)", []string{target, comma})
+		s.Pool.Exec(c, "DELETE FROM scan WHERE path = ANY($1)", []string{target, comma})
+	})
+	var err error
+	if s.DASTTargets, err = ParseTargets("http://" + ln.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	s.DASTNetwork, s.DASTRate, s.DASTMaxRequests = network, 150, 150*600
+	s.Root = ""
+
+	sc := runDASTScan(t, ctx, s, target)
+	var zapFindings int
+	s.Pool.QueryRow(ctx, "SELECT count(*) FROM finding f JOIN finding_source fs ON fs.finding_id = f.id WHERE f.asset = $1 AND fs.scanner = 'zap'", target).Scan(&zapFindings)
+	t.Logf("scan %d: %s, target got %d requests, off-target port %d, %d findings from ZAP", sc.ID, sc.Status, targetHits.Load(), offHits.Load(), zapFindings)
+	if sc.Status != "done" || offHits.Load() != 0 || targetHits.Load() < 2 || zapFindings == 0 {
+		t.Errorf("redirect to another port: scan %s, off-target port got %d requests, target %d, ZAP findings %d (want done, 0, ≥ 2, > 0)",
+			sc.Status, offHits.Load(), targetHits.Load(), zapFindings)
+	}
+
+	var sid int64
+	s.Pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, target) VALUES ($1, $2, $1) RETURNING id", comma, dastScanners).Scan(&sid)
+	err = s.RunJob(ctx, fmt.Appendf(nil, `{"scan_id":%d}`, sid))
+	var st, class string
+	s.Pool.QueryRow(ctx, "SELECT status, error FROM scan WHERE id = $1", sid).Scan(&st, &class)
+	if !errors.Is(err, queue.ErrNoRetry) || st != "failed" || class != "target_rejected" || offHits.Load() != 0 {
+		t.Errorf("comma target: err %v, scan %s %s, off-target port got %d requests (want failed target_rejected, 0)", err, st, class, offHits.Load())
+	}
+}
+
+// A PR/MR head whose IaC file carries an inline Trivy ignore can't pass the check: the status is error and the
+// comment names the file. Without the gap the same scan is a success.
+func TestPRStatusIaCGap(t *testing.T) {
+	s, ctx, owner := gitDBService(t)
+	var repoID int64
+	s.Pool.QueryRow(ctx, `INSERT INTO repo (provider, url) VALUES ('github', $1) RETURNING id`, "https://github.com/"+owner+"/app").Scan(&repoID)
+	for _, tc := range []struct{ gaps, state string }{
+		{`[{"file":"infra/main.tf","check":"iac","count":1,"examples":["trivy:ignore:*"],"reason":"` + trivyIgnoreReason + `"}]`, "error"},
+		{`[]`, "success"},
+	} {
+		var id int64
+		sha := randHex(20)
+		if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, repo_id, ref, commit_sha, pr, status, coverage_gaps)
+			VALUES ($1, $2, $3, $4, $4, 5, 'done', $5) RETURNING id`, "https://github.com/"+owner+"/app", scanners, repoID, sha, tc.gaps).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		state, desc, body, err := s.summary(ctx, id, "done", nil, sha, "")
+		if err != nil || state != tc.state || strings.Contains(body, "main.tf") != (tc.state == "error") ||
+			tc.state == "error" && !strings.Contains(desc, "Trivy may miss") {
+			t.Errorf("gaps %s: state %s (%s), err %v\n%s", tc.gaps, state, desc, err, body)
+		}
+	}
+}
+
+// finish stores at most about maxGapsJSON of gaps, whatever the scan found; the migration trims rows stored before.
+func TestFinishCapsGaps(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := e2eService(t, root)
+	var gaps []coverageGap
+	for i := range 20000 {
+		gaps = append(gaps, coverageGap{File: strconv.Itoa(i) + ".js", Check: "code", Ecosystem: "JavaScript", Count: 1, Examples: []string{}, Reason: "could not be parsed"})
+	}
+	gaps = append(gaps, coverageGap{File: ".", Check: "code", Ecosystem: "Python", Examples: []string{}, Reason: "Bandit's report was over 64 MB"})
+	var id int64
+	s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, status) VALUES ($1, 'gitleaks', 'running') RETURNING id`, root+"/big").Scan(&id)
+	if err := s.finish(ctx, id, root+"/big", 0, nil, gaps); err != nil {
+		t.Fatal(err)
+	}
+	check := func(what string) {
+		var stored []coverageGap
+		if err := s.Pool.QueryRow(ctx, `SELECT coverage_gaps FROM scan WHERE id = $1`, id).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(stored)
+		n := 0
+		for _, g := range stored {
+			n += g.Count
+		}
+		if len(b) > maxGapsJSON || n != 20000 || !slices.ContainsFunc(stored, func(g coverageGap) bool { return g.Ecosystem == "Python" }) {
+			t.Errorf("%s: %d bytes, %d gaps, count %d", what, len(b), len(stored), n)
+		}
+	}
+	check("finish")
+	big, _ := json.Marshal(gaps)
+	s.Pool.Exec(ctx, `UPDATE scan SET coverage_gaps = $2 WHERE id = $1`, id, big)
+	sql, err := fs.ReadFile(migrations.FS, "0022_coverage_gaps_cap.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, string(sql)); err != nil {
+		t.Fatal(err)
+	}
+	check("migration")
+}
+
+// FailStale ends a PR/MR scan whose last attempt died and posts its error status, so the check doesn't stay pending.
+func TestFailStaleFeedback(t *testing.T) {
+	s, ctx, owner := gitDBService(t)
+	token, project := "fake-"+randHex(16), owner+"/app"
+	f := fakeForge(t, "github", token, project, 5)
+	h := s.host("github")
+	h.API, h.Token = f.URL, token
+	var repoID, id int64
+	s.Pool.QueryRow(ctx, `INSERT INTO repo (provider, url) VALUES ('github', $1) RETURNING id`, "https://github.com/"+project).Scan(&repoID)
+	sha := randHex(20)
+	s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, repo_id, ref, commit_sha, pr, status, started_at) VALUES ($1, $2, $3, $4, $4, 5, 'running', now())
+		RETURNING id`, "https://github.com/"+project, scanners, repoID, sha).Scan(&id)
+	s.Pool.Exec(ctx, `INSERT INTO job (kind, payload, attempts, max_attempts, locked_until) VALUES ($1, $2, 3, 3, now() - interval '1 second')`,
+		JobKind, fmt.Sprintf(`{"scan_id": %d}`, id))
+	if _, err := s.FailStale(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.statuses) != 1 || f.statuses[0]["state"] != "error" || f.creates+f.edits != 1 {
+		t.Errorf("provider got statuses %v and %d comments, want one error status and one comment", f.statuses, f.creates+f.edits)
+	}
+}
+
+// A cloud run that started counts for BERITE_CLOUD_MIN_INTERVAL even if it was canceled or failed: it already
+// reached the account.
+func TestCloudIntervalStartedRuns(t *testing.T) {
+	s, ctx := cloudDBService(t)
+	var err error
+	if s.Clouds, err = ParseClouds(func(k string) string {
+		return map[string]string{"BERITE_AWS_ACCESS_KEY_ID": "a", "BERITE_AWS_SECRET_ACCESS_KEY": "b"}[k]
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReportClouds(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.CloudMinInterval = time.Hour
+	for _, end := range []string{"canceled", "failed"} {
+		_, id := create(t, s, `{"cloud": "aws"}`)
+		s.Pool.Exec(ctx, `UPDATE scan SET status = $2, started_at = now() - interval '30 seconds', finished_at = now() WHERE id = $1`, id, end)
+		if c, _ := create(t, s, `{"cloud": "aws"}`); c != http.StatusTooManyRequests {
+			t.Errorf("after a %s run that started: %d, want 429", end, c)
+		}
+		s.Pool.Exec(ctx, `UPDATE scan SET started_at = NULL WHERE id = $1`, id) // never started: no wait
+		if c, nid := create(t, s, `{"cloud": "aws"}`); c != http.StatusAccepted {
+			t.Errorf("after a %s run that never started: %d, want 202", end, c)
+		} else {
+			s.Pool.Exec(ctx, `UPDATE scan SET status = 'canceled', finished_at = now() WHERE id = $1`, nid)
+		}
+	}
+}

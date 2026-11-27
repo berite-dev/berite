@@ -55,6 +55,8 @@ With the API, `GET /v1/findings`. For example, Grype reported the requests 2.19.
 
 `fixed_in` lists the versions that fix it. An empty list means no fix is known yet.
 
+Some Rust advisories are notices, not known vulnerabilities: a crate nobody maintains, or unsound code. They are low findings, titled for example "Unmaintained crate (RustSec notice): `atty` is unmaintained". If another source rates the same problem higher, its severity counts.
+
 ## Status
 
 | Status | Meaning |

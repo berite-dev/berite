@@ -1,0 +1,53 @@
+# Berite rule pack, Ruby. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ruby.compound-hash
+    message: >-
+      This `hash` method mixes its fields by hand (^, +, * or |). Such sums and XORs collide easily (x ^ y is 0
+      whenever x == y, and swapping two fields gives the same value), so many keys land in one bucket and a Hash or
+      Set keyed on input that someone else controls slows down to a crawl.
+    severity: LOW
+    languages: [ruby]
+    metadata:
+      cwe: ["CWE-407"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Return the hash of an array of the fields, e.g. `def hash = [self.class, @x, @y].hash`, and keep `eql?`
+        comparing the same fields.
+    patterns:
+      - pattern: |
+          def hash
+            ...
+          end
+      - pattern-either:
+          - pattern: |
+              def hash
+                ...
+                <... $A ^ $B ...>
+                ...
+              end
+          - pattern: |
+              def hash
+                ...
+                <... $A + $B ...>
+                ...
+              end
+          - pattern: |
+              def hash
+                ...
+                <... $A * $B ...>
+                ...
+              end
+          - pattern: |
+              def hash
+                ...
+                <... $A | $B ...>
+                ...
+              end
+      # an operator inside an array (or any argument) that is then hashed as a whole is delegation, not mixing
+      - pattern-not: |
+          def hash
+            ...
+            [...].hash
+          end

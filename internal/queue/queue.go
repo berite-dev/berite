@@ -162,11 +162,17 @@ func (w *Worker) runOne(ctx context.Context) (ran bool, err error) {
 		return true, err
 	}
 	slog.Error("job failed", "id", id, "kind", kind, "attempt", attempts, "max", maxTries, "err", err)
-	backoff := time.Duration(30<<(attempts-1)) * time.Second // 30s, 60s, 120s...
+	backoff := retryDelay(attempts)
 	_, uerr := w.Pool.Exec(octx, `UPDATE job SET locked_until = NULL, last_error = $2, run_at = now() + make_interval(secs => $3),
 		attempts = CASE WHEN $4 THEN max_attempts ELSE attempts END
 		WHERE id = $1`, id, truncate(err.Error(), 1000), backoff.Seconds(), errors.Is(err, ErrNoRetry))
 	return true, uerr
+}
+
+// retryDelay is the wait before retry n: 30s, 60s, 120s… up to about 4 h; the shift is clamped so a bad row can't
+// make it negative or overflow.
+func retryDelay(attempts int) time.Duration {
+	return time.Duration(30<<(min(max(attempts, 1), 10)-1)) * time.Second
 }
 
 func truncate(s string, n int) string {

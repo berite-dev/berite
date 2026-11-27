@@ -10,7 +10,8 @@ ARG GRYPE_VERSION=v0.122.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
 WORKDIR /src
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+# No cache mounts: every build on the builder shares an id-less cache, so another project could plant code in it.
+RUN \
     go mod init berite.local/grype && \
     go get github.com/anchore/grype/cmd/grype@${GRYPE_VERSION} && \
     go build -trimpath -o /out/grype -ldflags="-s -w -X main.version=${GRYPE_VERSION#v}" \

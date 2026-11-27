@@ -3,6 +3,7 @@ package scan
 import (
 	"bufio"
 	"cmp"
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -62,38 +64,58 @@ const maxManifest = 4 << 20
 
 // coverageGaps walks the dir the scanners saw for manifests with dependencies they did not check: requirements
 // files against the SBOM, lockfile-less manifests of other ecosystems and pom.xml dependencies Syft could not
-// resolve. One entry per file. A file that cannot be read is logged.
-func coverageGaps(root *os.Root, idx sbomIndex) []coverageGap {
-	gaps := []coverageGap{}
-	fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+// resolve. One entry per file. A file that cannot be read is logged. Lockfiles are noted in the same walk, so a deep
+// tree costs one pass and not a lookup per ancestor; it stops when ctx ends. shortcut: os.Root opens each dir from the
+// root, so a walk costs depth² opens (seconds at the deepest path Linux allows); walk with per-dir roots if that matters.
+func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) ([]coverageGap, error) {
+	var files []string         // manifests, in walk order
+	locks := map[string]bool{} // every lockfile path
+	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
 		case err != nil:
 			slog.Warn("coverage walk", "path", p, "err", err)
 			return nil
 		case d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules"):
 			return fs.SkipDir
-		case !d.Type().IsRegular():
-			return nil
+		case lockNames[d.Name()]:
+			locks[p] = true
 		}
-		name := d.Name()
+		name, ext := d.Name(), path.Ext(d.Name())
+		if _, ok := lockManifests[name]; d.Type().IsRegular() && (ok || name == "pom.xml" || ext == ".csproj" || ext == ".fsproj" ||
+			ext == ".vbproj" || strings.Contains(name, "requirements") && ext == ".txt") {
+			files = append(files, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	gaps := []coverageGap{}
+	memo := map[string]bool{}
+	for _, p := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		name := path.Base(p)
 		switch ext := path.Ext(name); {
 		case strings.Contains(name, "requirements") && ext == ".txt":
 			if g, ok := readGap(root, p, func(r io.Reader) (coverageGap, error) { return requirementsGap(r, idx.pypi[p]) }); ok {
 				gaps = append(gaps, g)
 			}
-		case name == "pom.xml" && len(idx.maven[p]) > 0:
-			ex := idx.maven[p][:min(5, len(idx.maven[p]))]
-			gaps = append(gaps, coverageGap{File: p, Ecosystem: "Maven", Count: len(idx.maven[p]), Examples: ex, Reason: mavenReason, Fix: "pin"})
+		case name == "pom.xml":
+			if len(idx.maven[p]) > 0 {
+				ex := idx.maven[p][:min(5, len(idx.maven[p]))]
+				gaps = append(gaps, coverageGap{File: p, Ecosystem: "Maven", Count: len(idx.maven[p]), Examples: ex, Reason: mavenReason, Fix: "pin"})
+			}
 		default:
-			if ext == ".fsproj" || ext == ".vbproj" {
-				ext = ".csproj"
+			if ext == ".fsproj" || ext == ".vbproj" || ext == ".csproj" {
+				name = ".csproj"
 			}
 			m, ok := lockManifests[name]
-			if !ok && ext == ".csproj" {
-				m, ok = lockManifests[ext]
-			}
-			if !ok || hasLock(root, path.Dir(p), m.locks) {
-				return nil
+			if !ok || hasLock(locks, memo, name, path.Dir(p), m.locks) {
+				continue
 			}
 			if g, ok := readGap(root, p, func(r io.Reader) (coverageGap, error) {
 				names, err := m.deps(r)
@@ -105,13 +127,23 @@ func coverageGaps(root *os.Root, idx sbomIndex) []coverageGap {
 				gaps = append(gaps, g)
 			}
 		}
-		return nil
-	})
+	}
 	for i := range gaps {
 		gaps[i].Check = "vulnerabilities"
 	}
-	return gaps
+	return gaps, nil
 }
+
+// lockNames is every lockfile name in lockManifests.
+var lockNames = func() map[string]bool {
+	m := map[string]bool{}
+	for _, v := range lockManifests {
+		for _, l := range v.locks {
+			m[l] = true
+		}
+	}
+	return m
+}()
 
 // readGap opens p under root and runs read on its first maxManifest bytes; ok = a gap with a count > 0.
 func readGap(root *os.Root, p string, read func(io.Reader) (coverageGap, error)) (g coverageGap, ok bool) {
@@ -129,19 +161,60 @@ func readGap(root *os.Root, p string, read func(io.Reader) (coverageGap, error))
 	return g, g.Count > 0
 }
 
-// hasLock reports whether one of locks exists in dir or a dir above it, up to the scanned root.
-func hasLock(root *os.Root, dir string, locks []string) bool {
-	for {
-		for _, l := range locks {
-			if _, err := root.Stat(path.Join(dir, l)); err == nil {
-				return true
-			}
-		}
-		if dir == "." {
-			return false
-		}
-		dir = path.Dir(dir)
+// hasLock reports whether one of names is a lockfile (in locks) in dir or a dir above it, up to the scanned root.
+// memo keeps the answer per manifest kind and dir, so each dir is looked at once.
+func hasLock(locks, memo map[string]bool, kind, dir string, names []string) bool {
+	k := kind + "\x00" + dir
+	if v, ok := memo[k]; ok {
+		return v
 	}
+	v := slices.ContainsFunc(names, func(l string) bool { return locks[path.Join(dir, l)] }) ||
+		dir != "." && hasLock(locks, memo, kind, path.Dir(dir), names)
+	memo[k] = v
+	return v
+}
+
+// maxGapsJSON caps a scan's stored coverage gaps, in JSON bytes: a hostile tree can give one gap per file, and the API
+// reads the row whole.
+const maxGapsJSON = 64 << 10
+
+// capGaps keeps every whole-scan (".") gap, then the per-file ones in order while the JSON fits in maxGapsJSON (less
+// room for the folds); the rest fold into one "." gap per check whose count adds up theirs.
+func capGaps(gaps []coverageGap) []coverageGap {
+	size := 2 // []
+	for _, g := range gaps {
+		if g.File == "." {
+			size += jsonLen(g) + 1
+		}
+	}
+	out := []coverageGap{}
+	folds := map[string]int{} // check → index in out
+	files := map[int]int{}    // index in out → files folded into it
+	for _, g := range gaps {
+		if n := jsonLen(g) + 1; g.File == "." || size+n <= maxGapsJSON-4<<10 {
+			if g.File != "." {
+				size += n
+			}
+			out = append(out, g)
+			continue
+		}
+		i, ok := folds[g.Check]
+		if !ok {
+			i, folds[g.Check] = len(out), len(out)
+			out = append(out, coverageGap{File: ".", Check: g.Check, Examples: []string{}})
+		}
+		out[i].Count += g.Count
+		files[i]++
+	}
+	for i, n := range files {
+		out[i].Reason = fmt.Sprintf("and %d more files with gaps like the ones listed: Berite does not list them all, to keep the scan small", n)
+	}
+	return out
+}
+
+func jsonLen(g coverageGap) int {
+	b, _ := json.Marshal(g)
+	return len(b)
 }
 
 // requirementsGap checks one pip requirements file against its SBOM entries. The fix hint is "pin" unless every
@@ -289,11 +362,16 @@ func uncheckedRequirements(r io.Reader, inSBOM map[string]bool) (count, urls int
 		}
 		count++
 		if len(examples) < 5 {
-			examples = append(examples, name[:min(len(name), 100)])
+			// a URL install can carry credentials, in a token form scrub does not know
+			name = scrub(urlUserinfo.ReplaceAllString(name, "${1}[redacted]@"))
+			examples = append(examples, strings.ToValidUTF8(name[:min(len(name), 100)], ""))
 		}
 	}
 	return count, urls, examples, sc.Err()
 }
+
+// urlUserinfo is the user[:password]@ of a URL.
+var urlUserinfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@]+@`)
 
 // editable returns the target of an "-e <target>" / "--editable[=]<target>" line; ok = it is one.
 func editable(req string) (target string, ok bool) {
@@ -314,10 +392,14 @@ func cutComment(s string) string {
 	return s
 }
 
-// addName appends name once.
-func addName(names []string, name string) []string {
-	if name == "" || slices.Contains(names, name) {
+// addName appends name once. seen is the parse's set of names already added, so a huge manifest stays linear; nil
+// searches names, for lists of a few examples.
+func addName(names []string, seen map[string]bool, name string) []string {
+	if name == "" || seen[name] || seen == nil && slices.Contains(names, name) {
 		return names
+	}
+	if seen != nil {
+		seen[name] = true
 	}
 	return append(names, name)
 }
@@ -327,6 +409,7 @@ func addName(names []string, name string) []string {
 func jsonDeps(keys ...string) func(io.Reader) ([]string, error) {
 	return func(r io.Reader) ([]string, error) {
 		var names []string
+		seen := map[string]bool{}
 		dec := json.NewDecoder(r)
 		if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 			return nil, fmt.Errorf("not a JSON object: %v", err)
@@ -355,7 +438,7 @@ func jsonDeps(keys ...string) func(io.Reader) ([]string, error) {
 					return names, err
 				}
 				if name := n.(string); keys[0] != "require" || strings.Contains(name, "/") {
-					names = addName(names, name)
+					names = addName(names, seen, name)
 				}
 			}
 			if _, err := dec.Token(); err != nil { // '}'
@@ -374,6 +457,7 @@ func jsonDeps(keys ...string) func(io.Reader) ([]string, error) {
 // shortcut: multi-line inline tables (TOML 1.1) and keys with dots are not read; add a TOML parser if real files need it.
 func tomlDeps(r io.Reader) ([]string, error) {
 	var names []string
+	seen := map[string]bool{}
 	sc := bufio.NewScanner(r)
 	section, inArray := "", false
 	for sc.Scan() {
@@ -382,7 +466,7 @@ func tomlDeps(r io.Reader) ([]string, error) {
 			section = strings.Trim(line, "[] ")
 			segs := strings.Split(section, ".")
 			if len(segs) > 1 && depTable(segs[len(segs)-2]) { // [dependencies.rand]
-				names = addName(names, strings.Trim(segs[len(segs)-1], `"'`))
+				names = addName(names, seen, strings.Trim(segs[len(segs)-1], `"'`))
 			}
 			continue
 		}
@@ -397,10 +481,10 @@ func tomlDeps(r io.Reader) ([]string, error) {
 			}
 			inArray = !strings.Contains(line, "]")
 			for _, s := range quoted(line) {
-				names = addName(names, pep508Name(s))
+				names = addName(names, seen, pep508Name(s))
 			}
 		case isKV && depTable(segs[len(segs)-1]) && key != "python" && !strings.ContainsAny(key, " ."):
-			names = addName(names, key)
+			names = addName(names, seen, key)
 		}
 	}
 	return names, sc.Err()
@@ -442,6 +526,7 @@ func pep508Name(req string) string {
 // setupCfgDeps lists [options] install_requires and [options.extras_require] requirements (one per indented line).
 func setupCfgDeps(r io.Reader) ([]string, error) {
 	var names []string
+	seen := map[string]bool{}
 	sc := bufio.NewScanner(r)
 	section, inList := "", false
 	for sc.Scan() {
@@ -452,13 +537,13 @@ func setupCfgDeps(r io.Reader) ([]string, error) {
 		case strings.HasPrefix(line, "["):
 			section, inList = strings.Trim(line, "[] "), false
 		case indented && inList:
-			names = addName(names, pep508Name(line))
+			names = addName(names, seen, pep508Name(line))
 		case !indented && line != "":
 			key, val, _ := strings.Cut(line, "=")
 			key = strings.TrimSpace(key)
 			inList = section == "options" && key == "install_requires" || section == "options.extras_require"
 			if inList {
-				names = addName(names, pep508Name(val)) // a value on the same line
+				names = addName(names, seen, pep508Name(val)) // a value on the same line
 			}
 		}
 	}
@@ -468,12 +553,13 @@ func setupCfgDeps(r io.Reader) ([]string, error) {
 // gemfileDeps lists `gem "name"` lines.
 func gemfileDeps(r io.Reader) ([]string, error) {
 	var names []string
+	seen := map[string]bool{}
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if rest, ok := strings.CutPrefix(line, "gem"); ok && rest != "" && (rest[0] == ' ' || rest[0] == '(') {
 			if q := quoted(rest); len(q) > 0 {
-				names = addName(names, q[0])
+				names = addName(names, seen, q[0])
 			}
 		}
 	}
@@ -488,6 +574,7 @@ var gradleConfigs = []string{"implementation", "api", "compileOnly", "runtimeOnl
 // version-catalog references (libs.x, no quotes) are skipped.
 func gradleDeps(r io.Reader) ([]string, error) {
 	var names []string
+	seen := map[string]bool{}
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -496,7 +583,7 @@ func gradleDeps(r io.Reader) ([]string, error) {
 				if q := quoted(rest); len(q) > 0 && strings.Count(q[0], ":") >= 1 && !strings.HasPrefix(q[0], ":") {
 					g, a, _ := strings.Cut(q[0], ":")
 					a, _, _ = strings.Cut(a, ":")
-					names = addName(names, g+":"+a)
+					names = addName(names, seen, g+":"+a)
 				}
 				break
 			}
@@ -508,6 +595,7 @@ func gradleDeps(r io.Reader) ([]string, error) {
 // nugetDeps lists the PackageReference Include names of a .csproj (streamed XML tokens).
 func nugetDeps(r io.Reader) ([]string, error) {
 	var names []string
+	seen := map[string]bool{}
 	dec := xml.NewDecoder(r)
 	for {
 		t, err := dec.Token()
@@ -520,7 +608,7 @@ func nugetDeps(r io.Reader) ([]string, error) {
 		if se, ok := t.(xml.StartElement); ok && se.Name.Local == "PackageReference" {
 			for _, a := range se.Attr {
 				if a.Name.Local == "Include" {
-					names = addName(names, a.Value)
+					names = addName(names, seen, a.Value)
 				}
 			}
 		}

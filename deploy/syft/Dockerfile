@@ -10,7 +10,8 @@ ARG SYFT_VERSION=v1.57.2
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
 WORKDIR /src
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+# No cache mounts: every build on the builder shares an id-less cache, so another project could plant code in it.
+RUN \
     go mod init berite.local/syft && \
     go get github.com/anchore/syft/cmd/syft@${SYFT_VERSION} && \
     go build -trimpath -o /out/syft -ldflags="-s -w -X main.version=${SYFT_VERSION#v}" \

@@ -11,7 +11,8 @@ ARG OSV_VERSION=v2.7.1
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
 WORKDIR /src
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+# No cache mounts: every build on the builder shares an id-less cache, so another project could plant code in it.
+RUN \
     go mod init berite.local/osv-scanner && \
     go get github.com/google/osv-scanner/v2/cmd/osv-scanner@${OSV_VERSION} && \
     go build -trimpath -o /out/osv-scanner -ldflags="-s -w" github.com/google/osv-scanner/v2/cmd/osv-scanner

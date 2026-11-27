@@ -85,7 +85,7 @@ func TestImageScanE2E(t *testing.T) {
 	}
 	open := func() (ids []string) {
 		var out struct{ Findings []findingRow }
-		json.Unmarshal(call(t, s.Findings, "/v1/findings?limit=1000&kind=dependency").Body.Bytes(), &out)
+		json.Unmarshal(call(t, s.Findings, "/v1/findings?limit=1000").Body.Bytes(), &out)
 		for _, f := range out.Findings {
 			if f.Asset == ref && f.Status == "open" {
 				ids = append(ids, f.RuleID)

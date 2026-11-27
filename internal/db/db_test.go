@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Needs a throwaway Postgres with the berite_api/berite_worker roles (docs/contribute).
@@ -41,7 +42,7 @@ func TestRuntimeGrants(t *testing.T) {
 	}
 	want := []string{
 		"berite_api cloud_provider SELECT", "berite_api finding SELECT", "berite_api finding_source SELECT", "berite_api git_provider SELECT",
-		"berite_api hook_delivery DELETE", "berite_api hook_delivery INSERT", "berite_api hook_delivery SELECT", "berite_api import_result INSERT", "berite_api job INSERT",
+		"berite_api hook_delivery DELETE", "berite_api hook_delivery INSERT", "berite_api hook_delivery SELECT", "berite_api import_result INSERT",
 		"berite_api repo DELETE", "berite_api repo INSERT", "berite_api repo SELECT", "berite_api scan INSERT", "berite_api scan SELECT",
 		"berite_api schema_migrations SELECT",
 		"berite_worker cloud_provider INSERT", "berite_worker cloud_provider SELECT", "berite_worker cloud_provider UPDATE",
@@ -79,5 +80,36 @@ func TestRuntimeGrants(t *testing.T) {
 	})
 	if err != rollback {
 		t.Errorf("worker deleting a finding with a source row: %v", err)
+	}
+	// The api enqueues with kind, payload and max_attempts only, and no row can hold a negative attempt count.
+	rows, _ = pool.Query(ctx, `SELECT column_name FROM information_schema.column_privileges
+		WHERE grantee = 'berite_api' AND table_name = 'job' AND privilege_type = 'INSERT' ORDER BY 1`)
+	if cols, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(cols, []string{"kind", "max_attempts", "payload"}) {
+		t.Errorf("api INSERT columns on job: %v %v", cols, err)
+	}
+	for sql, want := range map[string]string{
+		"INSERT INTO job (kind, payload, max_attempts) VALUES ('grants-test', '{}', 1)":  "",
+		"INSERT INTO job (kind, payload, attempts) VALUES ('grants-test', '{}', -1)":     "42501", // permission denied
+		"INSERT INTO job (kind, payload, max_attempts) VALUES ('grants-test', '{}', 0)":  "23514", // check violation
+		"INSERT INTO job (kind, payload, max_attempts) VALUES ('grants-test', '{}', 11)": "23514",
+	} {
+		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "SET LOCAL ROLE berite_api"); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, sql); err != nil {
+				return err
+			}
+			return rollback
+		})
+		code, pe := "", (*pgconn.PgError)(nil)
+		if errors.As(err, &pe) {
+			code = pe.Code
+		} else if err != rollback {
+			code = err.Error()
+		}
+		if code != want {
+			t.Errorf("as berite_api: %s: %v, want code %q", sql, err, want)
+		}
 	}
 }

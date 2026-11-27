@@ -13,7 +13,8 @@ FROM golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b
 ARG KATANA_VERSION=v1.7.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+# No cache mounts: every build on the builder shares an id-less cache, so another project could plant code in it.
+RUN \
     dir=$(go mod download -json github.com/projectdiscovery/katana@${KATANA_VERSION} | sed -n 's/^\t"Dir": "\(.*\)",$/\1/p') && \
     cp -r "$dir" /src && chmod -R u+w /src && cd /src && \
     # the lowest fixed versions grype names, as deploy/nuclei; x/net 0.62 also pulls a fixed x/text

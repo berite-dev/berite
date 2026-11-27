@@ -11,7 +11,8 @@ FROM golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b
 ARG GOVULNCHECK_VERSION=v1.10.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+# No cache mounts: every build on the builder shares an id-less cache, so another project could plant code in it.
+RUN \
     go install -trimpath -ldflags="-s -w" golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}
 # Same trim as deploy/gosec (keep the two in step): `go list` wants compile, asm and link (package main) for tool IDs.
 RUN tool=pkg/tool/$(go env GOHOSTOS)_$(go env GOHOSTARCH) && cd /usr/local/go && \
