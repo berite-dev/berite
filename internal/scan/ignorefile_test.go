@@ -160,7 +160,7 @@ func TestIgnoreOverBroad(t *testing.T) {
 	}
 }
 
-// TestBeriteIgnoreOwn: Berite's own .beriteignore (3 fixture folders, ~17 % of the tree's files) applies with no gap,
+// TestBeriteIgnoreOwn: Berite's own .beriteignore (2 rules: the rule-pack folders and the scanner test data) applies with no gap,
 // while "*.*" on the same tree is over-broad. Common narrow patterns pass on it too.
 func TestBeriteIgnoreOwn(t *testing.T) {
 	root, err := os.OpenRoot("../..")
@@ -173,7 +173,7 @@ func TestBeriteIgnoreOwn(t *testing.T) {
 	if err != nil || data == nil || len(files) < 500 || len(files) > maxShareFiles {
 		t.Fatalf("%d files, .beriteignore %v %v", len(files), data, err)
 	}
-	if rules, gaps := parseIgnore(*data, files); len(rules) != 3 || gaps != nil {
+	if rules, gaps := parseIgnore(*data, files); len(rules) != 2 || gaps != nil {
 		t.Errorf("Berite's own file: %d rules, gaps %+v", len(rules), gaps)
 	}
 	for _, p := range []string{"rules/", "**/*.ts", "docs/**", "a*", "*.go", "internal/scan/testdata/", "vendor/"} {

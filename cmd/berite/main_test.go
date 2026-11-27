@@ -100,6 +100,60 @@ func TestExportRoutes(t *testing.T) {
 	}
 }
 
+// An unknown /v1/ path is a JSON 404 for any method, a known path with a wrong method keeps its 405, and the
+// landing site's 404 stays HTML. GET /v1/findings/{id} checks the token, then the id, before any DB access.
+func TestAPINotFound(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "404.html"), []byte("<!doctype html><title>Page not found</title>"), 0o644)
+	static, err := web.Static(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /", static)
+	routeV1(mux, &scan.Service{}, func(h http.HandlerFunc) http.HandlerFunc {
+		return web.RequireHost([]string{"localhost"}, web.RequireToken("tok", h))
+	})
+	h := apiNotFound(mux)
+	for _, c := range []struct {
+		method, path, auth string
+		code               int
+		ctype, body        string
+	}{
+		{"GET", "/v1/nope", "", 404, "application/json", `{"error":"not found"}`},
+		{"GET", "/v1/nope", "Bearer tok", 404, "application/json", `{"error":"not found"}`},
+		{"POST", "/v1/nope", "Bearer tok", 404, "application/json", `{"error":"not found"}`},
+		{"DELETE", "/v1/scans/7/nope", "", 404, "application/json", `{"error":"not found"}`},
+		{"GET", "/v1/", "", 404, "application/json", `{"error":"not found"}`},
+		{"GET", "/v1/imports", "", 404, "application/json", `{"error":"not found"}`}, // POST-only: no landing page
+		{"DELETE", "/v1/scans", "", 405, "", ""},                                     // known path, wrong method
+		{"PUT", "/v1/findings/7", "", 405, "", ""},
+		{"GET", "/v1/findings/7", "", 401, "application/json", `{"error":"unauthorized"}`},
+		{"GET", "/v1/findings/7", "Bearer wrong", 401, "application/json", `{"error":"unauthorized"}`},
+		{"GET", "/v1/findings/x", "Bearer tok", 400, "application/json", `{"error":"id must be a positive integer"}`},
+		{"GET", "/v1/findings/0", "Bearer tok", 400, "application/json", ""},
+		{"GET", "/v1/findings/-3", "Bearer tok", 400, "application/json", ""},
+		{"GET", "/v1/findings/1.5", "Bearer tok", 400, "application/json", ""},
+		{"GET", "/v1/findings/99999999999999999999", "Bearer tok", 400, "application/json", ""},
+		{"GET", "/nope", "", 404, "text/html; charset=utf-8", "<!doctype html><title>Page not found</title>"},
+		{"GET", "/docs/nope", "", 404, "text/html; charset=utf-8", ""},
+		{"GET", "/app/nope", "", 404, "text/html; charset=utf-8", ""},
+		{"GET", "/blog/nope", "", 404, "text/html; charset=utf-8", ""},
+		{"GET", "/v1nope", "", 404, "text/html; charset=utf-8", ""},
+	} {
+		r := httptest.NewRequest(c.method, "http://localhost"+c.path, nil)
+		if c.auth != "" {
+			r.Header.Set("Authorization", c.auth)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != c.code || c.ctype != "" && w.Header().Get("Content-Type") != c.ctype ||
+			c.body != "" && strings.TrimSpace(w.Body.String()) != c.body {
+			t.Errorf("%s %s (%q): %d %q %s", c.method, c.path, c.auth, w.Code, w.Header().Get("Content-Type"), w.Body)
+		}
+	}
+}
+
 // PATCH /v1/findings/{id}: token, JSON only, 400 for a bad status/reason/note, 404 for an unknown id, 200 + the
 // finding; "open" clears the triage fields. Needs a throwaway Postgres (DATABASE_URL).
 func TestTriageRoute(t *testing.T) {
@@ -176,6 +230,34 @@ func TestTriageRoute(t *testing.T) {
 			t.Errorf("%s %s: %d %s, want %d %s", c.path, c.body[:min(len(c.body), 60)], w.Code, w.Body, c.code, c.status)
 		}
 	}
+	// GET /v1/findings/{id} is the list's item for that id, triage included; an unknown id is a JSON 404
+	if _, err := pool.Exec(ctx, `UPDATE finding SET status = 'ignored', ignored_reason = 'false_positive', ignored_note = 'n',
+		ignored_at = now() WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) (int, string, map[string]any) {
+		r := httptest.NewRequest("GET", "http://localhost"+path, nil)
+		r.Header.Set("Authorization", "Bearer tok")
+		w := httptest.NewRecorder()
+		apiNotFound(mux).ServeHTTP(w, r)
+		var out map[string]any
+		json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, w.Header().Get("Content-Type"), out
+	}
+	code, ctype, one := get(path)
+	_, _, list := get("/v1/findings?status=all&limit=1&before=" + strconv.FormatInt(id+1, 10))
+	items, _ := list["findings"].([]any)
+	if code != 200 || ctype != "application/json" || len(items) != 1 || one["ignored_reason"] != "false_positive" {
+		t.Fatalf("GET %s: %d %q %v; list %v", path, code, ctype, one, list)
+	}
+	a, _ := json.Marshal(one)
+	b, _ := json.Marshal(items[0])
+	if string(a) != string(b) {
+		t.Errorf("GET %s differs from its list item:\n%s\n%s", path, a, b)
+	}
+	if code, ctype, out := get("/v1/findings/999999999999"); code != 404 || ctype != "application/json" || out["error"] != "not found" {
+		t.Errorf("unknown id: %d %q %v", code, ctype, out)
+	}
 }
 
 // A done scan's files are served with their media type. A scan that is not done is 404 even when its files
@@ -230,6 +312,26 @@ func TestRescanInterval(t *testing.T) {
 	for _, v := range []string{"1d", "30s", "0", "-1h", "abc", "24"} {
 		if _, err := rescanInterval(v); err == nil || !strings.Contains(err.Error(), "BERITE_RESCAN_INTERVAL") {
 			t.Errorf("%q accepted: %v", v, err)
+		}
+	}
+}
+
+// BERITE_GO_MODCACHE: empty = off; a clean absolute path; where it exists, only a Go module cache (cache/download),
+// never a broader dir such as a home; one that doesn't exist here passes (the guard leaves it out).
+func TestGoModCache(t *testing.T) {
+	dir := t.TempDir()
+	cache, home := filepath.Join(dir, "go", "pkg", "mod"), filepath.Join(dir, "home")
+	os.MkdirAll(filepath.Join(cache, "cache", "download"), 0o700)
+	os.MkdirAll(home, 0o700)
+	os.WriteFile(filepath.Join(home, "cache"), nil, 0o600) // cache/download can't be a dir under a file
+	for v, want := range map[string]string{"": "", cache: cache, dir + "/nope": dir + "/nope"} {
+		if p, err := goModCache(v); err != nil || p != want {
+			t.Errorf("%q: %q %v", v, p, err)
+		}
+	}
+	for _, v := range []string{"go/pkg/mod", cache + "/", dir + "/go/../go/pkg/mod", home, dir, "/"} {
+		if p, err := goModCache(v); err == nil || p != "" || !strings.Contains(err.Error(), "BERITE_GO_MODCACHE") {
+			t.Errorf("%q accepted: %q %v", v, p, err)
 		}
 	}
 }

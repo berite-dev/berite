@@ -868,10 +868,20 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 		}
 		var ogGaps []coverageGap // opengrep's own, kept back until it finished
 		parseGap := addGap
-		if t.sc == &ogs {
+		sc := t.sc
+		switch t.sc {
+		case &ogs:
 			parseGap = func(g coverageGap) { ogGaps = append(ogGaps, g) }
+		case &gosec:
+			sc = s.goModCache(gosec, &spec)
+			parseGap = func(g coverageGap) {
+				if g.Reason == gosecTypesGap || g.Reason == gosecLoadGap { // a missing module: the cache would close it
+					g.Fix = s.goFix()
+				}
+				addGap(g)
+			}
 		}
-		err := s.sandboxed(sctx, t.sc, spec, func(r io.Reader) error {
+		err := s.sandboxed(sctx, sc, spec, func(r io.Reader) error {
 			if err := checkDir(); err != nil {
 				return err
 			}

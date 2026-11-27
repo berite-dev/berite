@@ -175,6 +175,8 @@ export function gapHint(gaps) {
   const fixes = Object.keys(GAP_FIX).filter((k) => gaps.some((g) => (g.fix ?? 'pin') === k)).map((k) => GAP_FIX[k])
   return fixes.length ? `${fixes.join(' or ').replace(/^./, (c) => c.toUpperCase())}, then scan again.` : ''
 }
+// a gap's own fix sentence (Go gaps), once per panel; split on backticks so odd parts render as <code>
+export const gapSentences = (gaps) => [...new Set(gaps.map((g) => g.fix ?? '').filter((f) => f.includes(' ')))].map((f) => `${f}.`.split('`'))
 
 /** "13 dependencies not checked" (coverage gaps), '' when the scan checked them all or predates the count. */
 export const unchecked = (s) => (s.unchecked_dependencies ? `${plural(s.unchecked_dependencies, 'dependency', 'dependencies')} not checked` : '')

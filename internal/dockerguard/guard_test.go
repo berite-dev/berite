@@ -66,20 +66,23 @@ func setup(t *testing.T) (*Guard, *fakeDocker, string, string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	root, blob, vdb, out := filepath.Join(dir, "scan"), filepath.Join(dir, "blob"), filepath.Join(dir, "vdb"), filepath.Join(dir, "out")
-	for _, d := range []string{root + "/repo", root + "-evil", blob + "/clones/1", vdb + "/grype.new", vdb + "/grype", out} {
+	gomod := filepath.Join(dir, "gomod") // a Go module cache (BERITE_GO_MODCACHE)
+	for _, d := range []string{root + "/repo", root + "-evil", blob + "/clones/1", vdb + "/grype.new", vdb + "/grype", out,
+		gomod + "/cache/download", gomod + "/example.test/lib@v1.0.0"} {
 		os.MkdirAll(d, 0o700)
 	}
 	os.WriteFile(blob+"/clones/1.token", nil, 0o600)
 	os.Symlink(out, root+"/link")
 	os.Symlink(root+"/repo", root+"/inlink")
 	os.Symlink(out, vdb+"/evil.new")
+	os.Symlink(out, gomod+"/example.test/evil@v1.0.0")
 	f := &fakeDocker{}
 	up := rt(func(r *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
 		f.serve(w, r)
 		return w.Result(), nil
 	})
-	g := New(up, []string{"berite-gitleaks:8.30.1"}, []string{"berite_dast", "berite_open"}, []string{root, "/dev/null"},
+	g := New(up, []string{"berite-gitleaks:8.30.1"}, []string{"berite_dast", "berite_open"}, []string{root, gomod, "/dev/null"},
 		Vol{blob, "p_blobs"}, Vol{vdb, "p_vulndb"}, []string{vdb + "/grype.new", vdb + "/evil.new"})
 	g.deny = []int{975} // the guard's docker group in compose
 	return g, f, root, blob, out
@@ -132,7 +135,9 @@ func TestCreate(t *testing.T) {
 		return string(b)
 	}
 	realRoot, _ := filepath.EvalSymlinks(root)
-	vdb := filepath.Dir(out) + "/vdb"
+	vdb, gomod := filepath.Dir(out)+"/vdb", filepath.Dir(out)+"/gomod"
+	realGomod, _ := filepath.EvalSymlinks(gomod)
+	os.MkdirAll(gomod+"-evil", 0o700)
 	for _, c := range []struct {
 		name string
 		mod  func(map[string]any)
@@ -162,6 +167,14 @@ func TestCreate(t *testing.T) {
 		{name: "nobody", mod: top("User", "65534:65534"), code: 200},
 		{name: "uid 2^31-1", mod: top("User", "2147483647:1000"), code: 200},
 		{name: "lookalike prefix of the scan root", mod: mount(root+"-evil", true), code: 403},
+		// the Go module cache: read-only binds only, resolved, never a way out of it
+		{name: "ro Go module cache", mod: mount(gomod, true), code: 200,
+			fwd: `{"Type":"bind","Source":"` + realGomod + `","Target":"/src","ReadOnly":true}`},
+		{name: "ro module dir under the Go module cache", mod: mount(gomod+"/example.test/lib@v1.0.0", true), code: 200},
+		{name: "Go module cache writable", mod: mount(gomod, false), code: 403},
+		{name: "module dir under the Go module cache writable", mod: mount(gomod+"/example.test/lib@v1.0.0", false), code: 403},
+		{name: "symlink out of the Go module cache", mod: mount(gomod+"/example.test/evil@v1.0.0", true), code: 403},
+		{name: "lookalike prefix of the Go module cache", mod: mount(gomod+"-evil", true), code: 403},
 		{name: "privileged", mod: hc("Privileged", true), code: 403},
 		{name: "CapAdd", mod: hc("CapAdd", []string{"SYS_ADMIN"}), code: 403},
 		{name: "CapDrop missing", mod: hc("CapDrop", nil), code: 403},
@@ -261,6 +274,18 @@ func TestBusy(t *testing.T) {
 	big["Env"] = []string{strings.Repeat("x", maxBody)}
 	if w := do(g, "POST", "/v1.45/containers/create", enc(big)); w.Code != 403 {
 		t.Fatalf("body over maxBody: %d", w.Code)
+	}
+}
+
+// TestMissingRoot: a read-only root that doesn't exist when the guard starts (a Go module cache not created yet) is
+// left out, so a bind under it is refused even once it exists.
+func TestMissingRoot(t *testing.T) {
+	gomod := filepath.Join(t.TempDir(), "gomod")
+	g := New(nil, nil, nil, []string{gomod}, Vol{}, Vol{}, nil)
+	os.MkdirAll(gomod+"/example.test/lib@v1.0.0", 0o700)
+	m := mount{Mount: docker.Mount{Type: "bind", Source: gomod + "/example.test/lib@v1.0.0", Target: "/gomodcache", ReadOnly: true}}
+	if err := g.mount(&m); len(g.ro) != 0 || err == nil {
+		t.Fatalf("ro %v, mount err %v", g.ro, err)
 	}
 }
 

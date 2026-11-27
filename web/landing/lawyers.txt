@@ -485,7 +485,7 @@ Alpine Linux 3.24
              xz 5.8, 0BSD; bzip2, bzip2-1.0.6; libffi, MIT; ncurses, X11;
              libuuid, BSD-3-Clause), GNU readline 8.3 and gdbm 1.26
              (GPL-3.0-or-later), libgcc and libstdc++ 15.2 (as above),
-             Valkey 9.0.7 (BSD-3-Clause AND BSD-2-Clause AND MIT),
+             Valkey 9.0.8 (BSD-3-Clause AND BSD-2-Clause AND MIT),
              PostgreSQL 18.7 (PostgreSQL) with ICU 78 (ICU), libxml2 (MIT),
              lz4 (BSD-2-Clause AND GPL-2.0-or-later), zstd (BSD-3-Clause OR
              GPL-2.0-or-later) and liburing (LGPL-2.1-or-later OR MIT), and

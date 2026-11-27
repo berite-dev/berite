@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-23
+revision_date: 2026-11-27
 ---
 
 # Configuration
@@ -55,6 +55,7 @@ You set these once during the [install](install.md).
 | `BERITE_RESCAN_INTERVAL` | api, worker | empty (off) | Rescan every asset whose last finished scan is older than this, for example `24h`. At least `1m`. See [Scheduled rescans](../use/rescans.md). |
 | `BERITE_SAST_MIN_SEVERITY` | worker | `medium` | Lowest severity a code finding from Bandit, gosec or Opengrep needs to be stored: `low`, `medium` or `high`. Lower results are only counted. Doesn't apply to SARIF imports. |
 | `BERITE_LICENSE_DENY` | worker | `BUSL-1.1,SSPL-1.0,Elastic-2.0,Commons-Clause` | Licences that make a medium finding, comma-separated SPDX ids. Empty means the default; a single `,` denies nothing. |
+| `BERITE_GO_MODCACHE` | worker, docker-guard | empty (off) | Absolute host path of a Go module cache, the folder `go env GOMODCACHE` prints (for example `/home/you/go/pkg/mod`). The Go code check, the Go reachability check and the licence check then read it read-only, offline, so Go modules whose dependencies are in it are fully checked and their licences are read. Berite never downloads into it: run `go mod download` in a project on the host to fill it. Every scan, including repository and pull request scans, can read every module in it, and a scanned project's `go.mod` can reference any of them, so code-check gaps can quote their constants. Use a cache that holds only the modules of the projects Berite scans, for example `/srv/berite/gomod` filled with `GOMODCACHE=/srv/berite/gomod go mod download` in each project; `docker-guard` refuses a folder without `cache/download`, and Compose refuses to start when the path doesn't exist. |
 | `BERITE_IMAGE_MAX_BYTES` | worker | `8589934592` (8 GiB) | Largest container image an image scan takes, checked on the export and on the unpacked layers. Bigger fails with `image_too_large`. Not passed by Compose. |
 | `BERITE_IMAGE_MAX_FILES` | worker | `500000` | Most files an image's layers may hold together. More fails with `image_too_large`. Not passed by Compose. |
 
@@ -127,7 +128,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_GOVULNCHECK_IMAGE` | `berite-govulncheck:1.10.0` |
 | `BERITE_ZAP_IMAGE` | `berite-zap:2.17.0` |
 | `BERITE_NUCLEI_IMAGE` | `berite-nuclei:3.11.1` |
-| `BERITE_ARTEMIS_IMAGE` | `berite-artemis:4.0.0` (built only with `artemis` in `COMPOSE_PROFILES`) |
+| `BERITE_ARTEMIS_IMAGE` | `berite-artemis:4.0.0-b1` (built only with `artemis` in `COMPOSE_PROFILES`) |
 | `BERITE_GIT_IMAGE` | `berite-git:2.54.0` |
 | `BERITE_PROWLER_IMAGE` | `berite-prowler:5.50.0` |
 

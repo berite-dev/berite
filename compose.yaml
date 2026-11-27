@@ -34,7 +34,7 @@ x-images: &images
   BERITE_GRANT_IMAGE: ${BERITE_GRANT_IMAGE:-berite-grant:0.8.0}
   BERITE_ZAP_IMAGE: ${BERITE_ZAP_IMAGE:-berite-zap:2.17.0}
   BERITE_NUCLEI_IMAGE: ${BERITE_NUCLEI_IMAGE:-berite-nuclei:3.11.1}
-  BERITE_ARTEMIS_IMAGE: ${BERITE_ARTEMIS_IMAGE:-berite-artemis:4.0.0}
+  BERITE_ARTEMIS_IMAGE: ${BERITE_ARTEMIS_IMAGE:-berite-artemis:4.0.0-b1}
   BERITE_BANDIT_IMAGE: ${BERITE_BANDIT_IMAGE:-berite-bandit:1.9.4}
   BERITE_GOSEC_IMAGE: ${BERITE_GOSEC_IMAGE:-berite-gosec:2.30.0}
   BERITE_OPENGREP_IMAGE: ${BERITE_OPENGREP_IMAGE:-berite-opengrep:2.0.0}
@@ -172,7 +172,7 @@ services:
     <<: *scanner
     profiles: [artemis]
     build: deploy/artemis
-    image: berite-artemis:4.0.0
+    image: berite-artemis:4.0.0-b1
     command: [--check]
     mem_limit: 256m
     tmpfs: [/tmp]
@@ -318,6 +318,7 @@ services:
       BERITE_BLOB_DIR: ${BERITE_BLOB_DIR}
       BERITE_GCP_CREDENTIALS_FILE: ${BERITE_GCP_CREDENTIALS_FILE:-}
       BERITE_AZURE_CA_FILE: ${BERITE_AZURE_CA_FILE:-}
+      BERITE_GO_MODCACHE: ${BERITE_GO_MODCACHE:-}
       BERITE_DAST_NETWORK: ${BERITE_DAST_NETWORK:-berite_dast}
       BERITE_GIT_NETWORK: ${BERITE_GIT_NETWORK:-berite_git}
       BERITE_CLOUD_NETWORK: ${BERITE_CLOUD_NETWORK:-berite_cloud}
@@ -329,6 +330,8 @@ services:
       - blobs:${BERITE_BLOB_DIR}:ro
       - ${BERITE_GCP_CREDENTIALS_FILE:-/dev/null}:${BERITE_GCP_CREDENTIALS_FILE:-/run/berite-no-gcp-key}:ro
       - ${BERITE_AZURE_CA_FILE:-/dev/null}:${BERITE_AZURE_CA_FILE:-/run/berite-no-azure-ca}:ro
+      # The guard resolves the Go module cache's real path; a typo fails `up` instead of creating an empty dir.
+      - { type: bind, source: "${BERITE_GO_MODCACHE:-/dev/null}", target: "${BERITE_GO_MODCACHE:-/run/berite-no-go-modcache}", read_only: true, bind: { create_host_path: false } }
     healthcheck:
       test: [CMD, /berite, healthcheck]
       interval: 60s
@@ -453,6 +456,8 @@ services:
       BERITE_DAST_MAX_REQUESTS: ${BERITE_DAST_MAX_REQUESTS:-30000}
       # Licenses that make a medium finding; empty = default BUSL-1.1,SSPL-1.0,Elastic-2.0,Commons-Clause; "," = none
       BERITE_LICENSE_DENY: ${BERITE_LICENSE_DENY:-}
+      # A host Go module cache (go env GOMODCACHE) gosec, govulncheck and Syft read offline; = docker-guard's. Empty = off
+      BERITE_GO_MODCACHE: ${BERITE_GO_MODCACHE:-}
       BERITE_VULNDB_DIR: ${BERITE_VULNDB_DIR}
       BERITE_VULNDB_MAX_AGE: ${BERITE_VULNDB_MAX_AGE:-48h} # older DB → scans fail with vulndb_stale
       BERITE_BLOB_DIR: ${BERITE_BLOB_DIR}

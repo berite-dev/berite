@@ -27,7 +27,7 @@ type coverageGap struct {
 	Count     int      `json:"count"`
 	Examples  []string `json:"examples"` // first ≤ 5 names, file order
 	Reason    string   `json:"reason"`
-	Fix       string   `json:"fix"` // "pin": exact versions would fix it; "lockfile": a lockfile would; "": nothing to pin (URLs, -e)
+	Fix       string   `json:"fix"` // "pin": exact versions would fix it; "lockfile": a lockfile would; "": nothing to pin (URLs, -e); Go gaps a module cache would close: a sentence (goFix)
 	blind     bool     // code: the scanner did not check File at all, so its earlier findings there stay open
 }
 

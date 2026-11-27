@@ -170,6 +170,9 @@ func run(ctx context.Context, role string) error {
 		if os.Getenv("BERITE_OPENGREP_RULES") != "" {
 			svc.OpengrepRules = absEnv("BERITE_OPENGREP_RULES", "")
 		}
+		if svc.GoModCache, err = goModCache(os.Getenv("BERITE_GO_MODCACHE")); err != nil {
+			return err
+		}
 		svc.DASTNetwork = env("BERITE_DAST_NETWORK", "berite_dast")
 		svc.GitHub.Token, svc.GitLab.Token = os.Getenv("BERITE_GITHUB_TOKEN"), os.Getenv("BERITE_GITLAB_TOKEN")
 		svc.GitNetwork, svc.CloneDir = env("BERITE_GIT_NETWORK", "berite_git"), absEnv("BERITE_CLONE_DIR", "/var/lib/berite/clones")
@@ -317,7 +320,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           web.Headers(mux),
+		Handler:           web.Headers(apiNotFound(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -351,12 +354,39 @@ func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) ht
 	mux.HandleFunc("GET /v1/scans/{id}/spdx", v1(svc.SPDX))
 	mux.HandleFunc("GET /v1/scans/{id}/sarif", v1(svc.SARIF))
 	mux.HandleFunc("GET /v1/findings", v1(svc.Findings))
+	mux.HandleFunc("GET /v1/findings/{id}", v1(svc.Finding))
 	mux.HandleFunc("PATCH /v1/findings/{id}", v1(svc.Triage))
 	mux.HandleFunc("POST /v1/imports", v1(svc.Import))
 	mux.HandleFunc("POST /v1/repos", v1(svc.CreateRepo))
 	mux.HandleFunc("GET /v1/repos", v1(svc.ListRepos))
 	mux.HandleFunc("DELETE /v1/repos/{id}", v1(svc.DeleteRepo))
 	mux.HandleFunc("GET /v1/outbound", v1(svc.Outbound))
+}
+
+// apiNotFound answers JSON 404 for a /v1/ path no API route has, where the mux would answer with the landing
+// site's HTML 404 or a 405 that only "GET /" allows; a known path with a wrong method keeps the mux's 405.
+func apiNotFound(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			if _, pat := mux.Handler(r); pat == "GET /" || pat == "" && !apiPath(mux, r) {
+				web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// apiPath reports whether a route other than "GET /" takes r's path with some method.
+func apiPath(mux *http.ServeMux, r *http.Request) bool {
+	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+		p := *r
+		p.Method = m
+		if _, pat := mux.Handler(&p); pat != "" && pat != "GET /" {
+			return true
+		}
+	}
+	return false
 }
 
 // images is BERITE_*_IMAGE by scanner name ("" = the scanner's default image).
@@ -382,12 +412,36 @@ func dockerGuard(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("docker-guard: %w", err)
 	}
+	modcache, err := goModCache(os.Getenv("BERITE_GO_MODCACHE"))
+	if err != nil {
+		return err
+	}
 	g := dockerguard.New(up, scan.SandboxImages(images()),
 		[]string{env("BERITE_DAST_NETWORK", "berite_dast"), env("BERITE_GIT_NETWORK", "berite_git"), env("BERITE_CLOUD_NETWORK", "berite_cloud")},
 		[]string{os.Getenv("BERITE_SCAN_ROOT"), os.Getenv("BERITE_OPENGREP_RULES"), os.Getenv("BERITE_GCP_CREDENTIALS_FILE"),
-			os.Getenv("BERITE_AZURE_CA_FILE"), "/dev/null"},
+			os.Getenv("BERITE_AZURE_CA_FILE"), modcache, "/dev/null"},
 		vols[0], vols[1], []string{filepath.Join(vulndb, "grype.new")})
 	return dockerguard.Serve(ctx, env("BERITE_GUARD_SOCKET", "/run/docker-guard/docker.sock"), g)
+}
+
+// goModCache checks BERITE_GO_MODCACHE ("" = off): a clean absolute path and, where this process sees it (the guard),
+// a Go module cache (it has cache/download). Every subpath of it becomes readable to the sandboxes, so a home dir or
+// / must never pass. A path that doesn't exist here passes: the worker doesn't mount it, the guard leaves it out.
+func goModCache(p string) (string, error) {
+	if p == "" {
+		return "", nil
+	}
+	bad := errors.New("BERITE_GO_MODCACHE: want the absolute host path of a Go module cache (`go env GOMODCACHE`), or unset")
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+		return "", bad
+	}
+	if _, err := os.Stat(p); err != nil {
+		return p, nil
+	}
+	if fi, err := os.Stat(filepath.Join(p, "cache", "download")); err != nil || !fi.IsDir() {
+		return "", fmt.Errorf("%w: %s has no cache/download dir", bad, p)
+	}
+	return p, nil
 }
 
 // rescanInterval parses BERITE_RESCAN_INTERVAL: "" = off (0), else a Go duration of at least 1m.
