@@ -1,9 +1,8 @@
 # Berite's own .beriteignore: Berite ignores sast, iac, dependency and license findings in these paths.
 # Secrets are never ignored by this file.
 
-# Rule-pack test fixtures: every `// ruleid:` line is vulnerable on purpose, so the rules have something to catch.
-rules/js/
-rules/ruby/
+# Rule-pack test fixtures, one folder per language: every `ruleid:` line is vulnerable on purpose, so the rules have something to catch.
+rules/*/
 
 # Scanner test data: deliberately vulnerable code, lockfiles and IaC that the Go tests feed to the scanners.
 internal/scan/testdata/

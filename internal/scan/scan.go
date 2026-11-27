@@ -53,7 +53,9 @@ type Service struct {
 	SASTMinSeverity string
 	// BERITE_OPENGREP_RULES (worker): a host dir mounted read-only over the image's /rules; "" = the image's rule pack.
 	OpengrepRules string
-	Tool          sarif.Tool // tool.driver of the SARIF export: Berite's name, version, source URL (as /v1/meta)
+	// BERITE_GO_MODCACHE (worker): a host Go module cache mounted read-only into gosec, govulncheck and Syft; "" = off.
+	GoModCache string
+	Tool       sarif.Tool // tool.driver of the SARIF export: Berite's name, version, source URL (as /v1/meta)
 	// DAST. DASTTargets (api + worker): canonical origins from BERITE_DAST_TARGETS, empty = DAST off. DASTArtemis
 	// (api + worker): BERITE_DAST_ARTEMIS, one of ArtemisModes ("" = off). Worker only: the internal docker network
 	// the scanners join, the requests per second and per scanner run of Nuclei and Artemis.
@@ -385,7 +387,7 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 	stream(w, rows, "scans", func() (any, error) { return &sc, sc.scan(rows, root, s.RescanInterval) })
 }
 
-// findingRow is a finding as the API returns it (GET /v1/findings items, PATCH /v1/findings/{id}).
+// findingRow is a finding as the API returns it (GET /v1/findings items, GET and PATCH /v1/findings/{id}).
 // fingerprint is the value SARIF's partialFingerprints carries (fingerprintCol); omitted where SARIF omits it.
 type findingRow struct {
 	ID            int64           `json:"id"`
@@ -522,6 +524,27 @@ func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
 	}
 	var f findingRow
 	stream(w, rows, "findings", func() (any, error) { return &f, f.scan(rows) })
+}
+
+// Finding handles GET /v1/findings/{id}: one finding, the same object as a GET /v1/findings item.
+func (s *Service) Finding(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "id must be a positive integer"})
+		return
+	}
+	var f findingRow
+	err = f.scan(s.Pool.QueryRow(r.Context(), `SELECT `+findingCols+` FROM finding f WHERE f.id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	if err != nil {
+		slog.Error("get finding", "id", id, "err", err)
+		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return
+	}
+	web.JSON(w, http.StatusOK, &f)
 }
 
 // Triage handles PATCH /v1/findings/{id} {"status": "ignored"|"open", "reason": …, "note": …}. Ignoring needs a
@@ -1013,7 +1036,8 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	depOOM := false // Syft ran out of memory
 	if err := writeFile(sbom, func(w io.Writer) error {
 		spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true}, tmpfs}}
-		return s.sandboxed(ctx, &sy, spec, func(r io.Reader) error {
+		sc := s.goModCache(sy, &spec)
+		return s.sandboxed(ctx, sc, spec, func(r io.Reader) error {
 			if err := checkDir(); err != nil {
 				return err
 			}
@@ -1118,6 +1142,14 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		steps(ctx).end(gr.title)
 		var hits []licHit
 		hits, licGaps = licenseFindings(reps, idx.licensed, s.LicenseDeny, ownPackages(droot, reps))
+		for i, g := range licGaps {
+			if g.Ecosystem == "Go" {
+				licGaps[i].Fix = s.goFix()
+				if s.GoModCache != "" {
+					licGaps[i].Reason = goLicenseMissingReason
+				}
+			}
+		}
 		for _, l := range hits {
 			raw++
 			lic, title := cmp.Or(l.license, "unknown"), "No license found for "+l.name

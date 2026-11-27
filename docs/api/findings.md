@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-16
+revision_date: 2026-11-27
 ---
 
 # Findings
@@ -77,6 +77,25 @@ An unknown filter value answers `400` and names the allowed ones:
 {"error":"kind must be secret, dependency, iac, license, dast, sast, cloud or all"}
 ```
 
+## Get a finding
+
+`GET /v1/findings/{id}` returns one finding with its triage: the same object as one item of the list.
+
+```sh
+curl -s -H "$auth" http://127.0.0.1:8080/v1/findings/1289
+```
+
+```json
+{"id":1289,"asset":"/home/you/code/app","kind":"secret","scanner":"gitleaks","rule_id":"github-pat","title":"GitHub personal access token","file":"config.go","line":12,"severity":"high","status":"ignored","ignored_reason":"false_positive","ignored_note":"test fixture","ignored_at":"2026-11-27T01:44:23.767979+03:00"}
+```
+
+(Shortened: the answer has every field of a list item.)
+
+| Answer | Why |
+|---|---|
+| `400 {"error":"id must be a positive integer"}` | The id is not a whole number from 1 up |
+| `404 {"error":"not found"}` | No such finding |
+
 ## Ignore or restore a finding
 
 `PATCH /v1/findings/{id}` changes a finding's status and returns the updated finding.
@@ -103,5 +122,3 @@ To restore it, send `{"status":"open"}`. It goes back to open, or to fixed if no
 |---|---|
 | `400 {"error":"reason must be false_positive or accepted_risk"}` | Ignored without a valid reason |
 | `404 {"error":"not found"}` | No such finding |
-
-There is no route for a single finding; filter the list instead.

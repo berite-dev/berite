@@ -476,8 +476,6 @@ func getScan(s *Server, ctx context.Context, args json.RawMessage) (any, error) 
 	return rest(ctx, s.svc.Get, http.MethodGet, "/v1/scans/"+id, nil, "id", id)
 }
 
-// finding is GET /v1/findings?before=<id+1>&limit=1&status=all: there is no GET /v1/findings/{id}, and this is the
-// list's own query and row, so get_finding adds no REST route and no second copy of the columns.
 func (s *Server) finding(ctx context.Context, args json.RawMessage) (map[string]any, error) {
 	id, err := idArg(args)
 	if err != nil {
@@ -487,17 +485,7 @@ func (s *Server) finding(ctx context.Context, args json.RawMessage) (map[string]
 }
 
 func (s *Server) findingByID(ctx context.Context, id string) (map[string]any, error) {
-	n, _ := strconv.ParseInt(id, 10, 64)
-	out, err := rest(ctx, s.svc.Findings, http.MethodGet, "/v1/findings?status=all&limit=1&before="+strconv.FormatInt(n+1, 10), nil)
-	if err != nil {
-		return nil, err
-	}
-	if rows, _ := out["findings"].([]any); len(rows) == 1 {
-		if f, _ := rows[0].(map[string]any); f["id"] == json.Number(id) {
-			return f, nil
-		}
-	}
-	return nil, toolError("not found")
+	return rest(ctx, s.svc.Finding, http.MethodGet, "/v1/findings/"+id, nil, "id", id)
 }
 
 func getFinding(s *Server, ctx context.Context, args json.RawMessage) (any, error) {

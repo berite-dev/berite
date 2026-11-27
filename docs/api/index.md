@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-19
+revision_date: 2026-11-27
 ---
 
 # API
@@ -39,7 +39,7 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 |---|---|
 | `400` | The request is invalid; the message says why, for example `{"error":"path does not exist"}` |
 | `401` | Missing or wrong token |
-| `404` | No such scan, finding or repository |
+| `404` | No such scan, finding, repository or route: `{"error":"not found"}` |
 | `415` | Wrong `Content-Type` |
 | `421` | `Host` not in `BERITE_ALLOWED_HOSTS` |
 | `429` | Too many at once; wait for the number of seconds in `Retry-After` |
@@ -55,6 +55,7 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 | [`GET /v1/scans/{id}/spdx`](scans.md#exports) | SPDX SBOM |
 | [`GET /v1/scans/{id}/sarif`](scans.md#exports) | SARIF findings |
 | [`GET /v1/findings`](findings.md#list-findings) | List findings |
+| [`GET /v1/findings/{id}`](findings.md#get-a-finding) | One finding |
 | [`PATCH /v1/findings/{id}`](findings.md#ignore-or-restore-a-finding) | Ignore or restore a finding |
 | [`POST /v1/imports`](imports.md) | Import a SARIF file |
 | [`POST /v1/repos`](repos.md#register-a-repository) | Register a repository |

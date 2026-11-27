@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, all, download, isLive, stateWord, usePoll } from '../api.js'
-import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp } from '../format.js'
+import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 
 const route = useRoute()
@@ -165,6 +165,7 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
       <section v-for="grp in gapGroups" :key="grp.check" class="panel pad gaps" :aria-labelledby="grp.id">
         <h2 :id="grp.id">{{ grp.title }}: {{ plural(grp.total, ...(grp.head ?? [grp.one, grp.many])) }}</h2>
         <p v-if="grp.check === 'vulnerabilities' && gapHint(grp.gaps)">{{ gapHint(grp.gaps) }}</p>
+        <p v-for="parts in gapSentences(grp.gaps)" :key="parts.join('`')"><template v-for="(t, i) in parts" :key="i"><code v-if="i % 2">{{ t }}</code><template v-else>{{ t }}</template></template></p>
         <!-- per reason, then per service; a service whose checks reported nothing keeps its findings open -->
         <template v-if="grp.check === 'cloud'">
           <p>These services could not be (fully) read, so their checks may have missed problems. Their open findings stay open until a scan reads them.</p>

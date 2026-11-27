@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-23
+revision_date: 2026-11-27
 ---
 
 # Coverage gaps
@@ -32,9 +32,9 @@ Here `flask` had no exact version, so nobody could say which flask is installed 
 | `check` | What wasn't checked | Usual fix |
 |---|---|---|
 | `vulnerabilities` | Declared dependencies without an exact version, for example a `package.json` without a lockfile or a `requirements.txt` line without `==` <br>Also, for an image or tree on an end-of-life Linux distribution (for example Ubuntu 18.04 or Debian 10), one gap with `file: "."`, `ecosystem` set to the distribution (`"ubuntu 18.04"`; Alpine by its branch, `"alpine 3.18"`) and `count` set to its OS packages (deb, apk, rpm; npm, PyPI and other language packages use their own advisories and aren't counted): they were checked, but the distribution no longer publishes security fixes or advisories, so newer vulnerabilities in them stay unknown | Pin the version (`fix: "pin"`) or commit a lockfile (`fix: "lockfile"`). For an end-of-life distribution (`fix: ""`), move to a supported release, for example a newer base image |
-| `licenses` | A lockfile with no license data, such as `yarn.lock`, `go.mod` or `requirements.txt` | None in Berite; the file format doesn't carry licenses |
-| `code` | A Python file Bandit couldn't parse, a Go package gosec couldn't load (if it couldn't load any of the Go code, the gap is "Whole scan" and gosec's results are missing), Ruby inside templates and `Rakefile`s, or a code scanner whose report went over Berite's limit (32 MB or 20,000 findings), or whose report had one very long flagged line ("Bandit's report had a string over 1 MB" or "a value over 4 MB"): all its results are missing from that scan, and its earlier findings stay open | Fix the syntax error, or vendor Go dependencies. For a report over the limit, keep `BERITE_SAST_MIN_SEVERITY` at `medium` or higher |
-| `reachability` | A Go module govulncheck couldn't load offline, or whose govulncheck report went over 32 MB, or had a string over 1 MB or a value over 4 MB | Vendor its dependencies (`go mod vendor`) |
+| `licenses` | A lockfile with no license data, such as `yarn.lock`, `go.mod` or `requirements.txt` | None in Berite for most formats; the file doesn't carry licenses. For `go.mod`, `fix` names the step: set `BERITE_GO_MODCACHE` (see below), or, when it is set, run `go mod download` so the modules are in the cache |
+| `code` | A Python file Bandit couldn't parse, a Go package gosec couldn't load (if it couldn't load any of the Go code, the gap is "Whole scan" and gosec's results are missing), Ruby inside templates and `Rakefile`s, or a code scanner whose report went over Berite's limit (32 MB or 20,000 findings), or whose report had one very long flagged line ("Bandit's report had a string over 1 MB" or "a value over 4 MB"): all its results are missing from that scan, and its earlier findings stay open | Fix the syntax error. For a Go package whose modules are missing, vendor them, or follow `fix` (see below). For a report over the limit, keep `BERITE_SAST_MIN_SEVERITY` at `medium` or higher |
+| `reachability` | A Go module govulncheck couldn't load offline, or whose govulncheck report went over 32 MB, or had a string over 1 MB or a value over 4 MB | Vendor its dependencies (`go mod vendor`), or follow `fix` (see below) |
 | `ignore_file` | `.beriteignore` lines that were not applied: a pattern that matches half or more of the scanned files (`*`, `*.*`, `/`), a line Berite can't read, or the whole file when it is over 64 KiB, binary or a symlink | Name the folders or files to ignore, see [Triage](triage.md#lines-that-are-not-applied) |
 | `cloud` | A cloud service the scanner couldn't read, with the error, such as `AccessDeniedException`, or a Google Cloud service whose API is turned off in the project ("sqladmin API disabled") | Grant the read-only policies in [Cloud accounts](cloud-accounts.md). For a turned-off API, nothing: that service isn't in use there |
 
@@ -43,3 +43,21 @@ For Rust, an `.rs` file that Opengrep can parse only in part gets a `code` gap, 
 `unchecked_dependencies` on the scan counts only the `vulnerabilities` gaps.
 
 Findings in a file or service with a gap stay as they were. Berite won't mark them fixed just because nothing was checked.
+
+## Go modules and the module cache
+
+Scanners run offline, so a Go module whose dependencies aren't vendored can't be fully loaded: gosec can't type-check the packages that import them (a `code` gap), govulncheck can't load the module (a `reachability` gap, and its findings' `reachable` stays `null`), and `go.mod` carries no licenses (a `licenses` gap). An admin can point Berite at a Go module cache on the host with [`BERITE_GO_MODCACHE`](../run/configuration.md#scans); the three checks then read the dependencies from it, read-only.
+
+These gaps say in `fix` what to do. With `BERITE_GO_MODCACHE` unset:
+
+```json
+"fix": "Set BERITE_GO_MODCACHE (worker and docker-guard) to a Go module cache that holds this module's dependencies, for example the path `go env GOMODCACHE` prints, then scan again"
+```
+
+With it set, a module that still has a gap needs modules that aren't in the cache yet:
+
+```json
+"fix": "Run `go mod download` in this module on the host whose module cache BERITE_GO_MODCACHE points at, then scan again"
+```
+
+The `licenses` gap of such a `go.mod` then has the reason "these Go modules are not in the Go module cache (or it holds no license file for them), so their licenses were not checked". Berite doesn't report a Go module without a license file as a license finding: it can't tell that apart from a module missing from the cache.

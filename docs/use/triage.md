@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-16
+revision_date: 2026-11-27
 ---
 
 # Triage
@@ -43,15 +43,14 @@ When a folder is full of findings on purpose, such as test fixtures or deliberat
 # Berite's own .beriteignore: Berite ignores sast, iac, dependency and license findings in these paths.
 # Secrets are never ignored by this file.
 
-# Rule-pack test fixtures: every `// ruleid:` line is vulnerable on purpose, so the rules have something to catch.
-rules/js/
-rules/ruby/
+# Rule-pack test fixtures, one folder per language: every `ruleid:` line is vulnerable on purpose, so the rules have something to catch.
+rules/*/
 
 # Scanner test data: deliberately vulnerable code, lockfiles and IaC that the Go tests feed to the scanners.
 internal/scan/testdata/
 ```
 
-On a scan of Berite itself with default settings, these three lines ignore 310 findings and take the open findings from 363 to 53.
+On a scan of Berite itself with default settings, these two lines ignore 399 findings and take the open findings from 462 to 63.
 
 Put the file at the root of the folder or repository you scan. Berite reads only that one file, not `.beriteignore` files in subfolders. In a Git work tree, a folder scan reads the file only once Git tracks it, like every other file it scans: `git add` it first, or scan with [`include_untracked`](scans.md#folders-and-git).
 

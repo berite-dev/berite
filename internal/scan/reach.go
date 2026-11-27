@@ -37,6 +37,40 @@ var govulncheck = scanner{
 	version: "1.10.0",
 }
 
+// goModCacheDir is where gosec, govulncheck and Syft see BERITE_GO_MODCACHE, read-only.
+const goModCacheDir = "/gomodcache"
+
+// The fix of a gap a Go module cache would close: turn the cache on, or fill it on the host.
+const (
+	goFixSetCache = "Set BERITE_GO_MODCACHE (worker and docker-guard) to a Go module cache that holds this module's dependencies, for example the path `go env GOMODCACHE` prints, then scan again"
+	goFixDownload = "Run `go mod download` in this module on the host whose module cache BERITE_GO_MODCACHE points at, then scan again"
+	// a license gap of Go modules while the cache is on: Syft found no license file for them in it
+	goLicenseMissingReason = "these Go modules are not in the Go module cache (or it holds no license file for them), so their licenses were not checked"
+)
+
+func (s *Service) goFix() string {
+	if s.GoModCache == "" {
+		return goFixSetCache
+	}
+	return goFixDownload
+}
+
+// goModCache mounts BERITE_GO_MODCACHE read-only into spec and points the tool of sc at it (sc as is when unset).
+// The go command keeps GOPROXY=off and its default -mod: it reads the cache, downloads nothing, and a module with a
+// vendor dir still loads from there (-mod=mod would ignore vendor/ and turn it into a gap).
+func (s *Service) goModCache(sc scanner, spec *docker.Spec) *scanner {
+	if s.GoModCache == "" {
+		return &sc
+	}
+	spec.Mounts = append(spec.Mounts, docker.Mount{Type: "bind", Source: s.GoModCache, Target: goModCacheDir, ReadOnly: true})
+	add := []string{"GOMODCACHE=" + goModCacheDir}
+	if sc.name == syft.name {
+		add = []string{"SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true", "SYFT_GOLANG_LOCAL_MOD_CACHE_DIR=" + goModCacheDir}
+	}
+	sc.env = append(slices.Clip(sc.env), add...)
+	return &sc
+}
+
 const (
 	maxGoModules       = 20 // govulncheck runs per scan; the rest are one gap
 	reachGapReason     = "govulncheck could not load this Go module offline (its dependencies are not vendored, or it needs a newer Go), so whether its vulnerable code is called is unknown"
@@ -126,7 +160,8 @@ func (s *Service) reachability(ctx context.Context, dir string, droot *os.Root, 
 		spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true},
 			{Type: "bind", Source: db, Target: "/db", ReadOnly: true}, docker.Tmp}}
 		var res map[string]bool
-		err := s.sandboxed(ctx, &gv, spec, func(r io.Reader) error {
+		sc := s.goModCache(gv, &spec)
+		err := s.sandboxed(ctx, sc, spec, func(r io.Reader) error {
 			if err := checkDir(); err != nil {
 				return err
 			}
@@ -147,6 +182,7 @@ func (s *Service) reachability(ctx context.Context, dir string, droot *os.Root, 
 		}
 		if err != nil {
 			gap(m, reachExample(err.Error()), reachGapReason, 1)
+			gaps[len(gaps)-1].Fix = s.goFix()
 			continue
 		}
 		byMod[m] = res

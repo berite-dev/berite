@@ -216,7 +216,10 @@ test('D35-05 scan detail: per-kind counts, vulnerabilities + licenses gap groups
   await expect(panel).toBeVisible();
   await expect(panel.locator('li')).toHaveCount(lic.length);
   for (const g of lic) await expect(panel).toContainText(`${g.reason[0].toUpperCase()}${g.reason.slice(1)}.`);
-  await expect(panel).not.toContainText('then scan again'); // nothing to pin or add for license data
+  // non-Go license gaps have nothing to pin or add; only Go gaps' module-cache sentences say "then scan again", each once
+  const says = [...new Set(lic.map((g) => g.fix ?? '').filter((f) => f.includes(' ')))];
+  await expect(panel.locator('p', { hasText: 'then scan again' })).toHaveCount(says.length);
+  for (const f of says) await expect(panel.locator('p', { hasText: `${f.replaceAll('`', '')}.` })).toHaveCount(1);
   if (vul.length) await expect(page.getByRole('region', { name: `Vulnerabilities not checked: ${s.unchecked_dependencies} dependencies` })).toBeVisible();
   await axe0(page, 'scan detail with both gap groups');
   if (OUT) await page.screenshot({ path: `${OUT}/d35-scan-gaps-1280.png`, fullPage: true });
@@ -231,4 +234,23 @@ test('D35-05 scan detail: per-kind counts, vulnerabilities + licenses gap groups
   await expect(vp).not.toContainText('Pin exact versions');
   for (const g of gaps) await expect(vp).toContainText(`${g.reason[0].toUpperCase()}${g.reason.slice(1)}.`);
   await axe0(page, 'scan detail with lockfile gaps');
+});
+
+test('D35-06 a Go code gap shows its fix sentence once, the backtick part as code; axe dark + light', async ({ page }) => {
+  const fix = "Set BERITE_GO_MODCACHE (worker and docker-guard) to a Go module cache that holds this module's dependencies, for example the path `go env GOMODCACHE` prints, then scan again";
+  const reason = 'gosec could not type-check this package offline (module dependencies are not downloaded): its AST rules ran, its SSA-based checks did not, and type-based rules may miss findings';
+  const gap = (file: string) => ({ file, check: 'code', ecosystem: 'Go', count: 1, examples: ['could not import example.com/dep'], reason, fix });
+  const T0 = '2026-11-27T08:00:00Z';
+  const scan = { id: 1, path: 'goapp', status: 'done', type: 'scan', scanner: 'gosec', created_at: T0, started_at: T0, finished_at: T0,
+    findings: 0, new_findings: 0, fixed_findings: 0, raw_findings: 0, dup_ratio: null, coverage_gaps: [gap('cmd/app'), gap('internal/db')] };
+  // a stubbed scan, so the test needs no Go module in the scan root
+  await page.route(/\/v1\/scans\/1$/, (r) => r.fulfill({ json: scan }));
+  await page.route(/\/v1\/findings(\?|$)/, (r) => r.fulfill({ json: { findings: [] } }));
+  await signIn(page, '#/scans/1');
+  const panel = page.getByRole('region', { name: 'Code not checked: 2 places' });
+  const line = panel.locator('p', { hasText: 'then scan again' });
+  await expect(line).toHaveCount(1); // two gaps, one sentence
+  await expect(line).toHaveText(`${fix.replaceAll('`', '')}.`);
+  await expect(line.locator('code')).toHaveText('go env GOMODCACHE');
+  await axe0(page, 'scan with a Go code gap');
 });

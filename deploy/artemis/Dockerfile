@@ -2,8 +2,8 @@
 # Berite's Artemis image: CERT Polska's Artemis 4.0.0 (BSD-3-Clause), which upstream runs as 54 root containers, cut
 # down to one non-root sandbox per scan run: the six modules Berite runs, Valkey and PostgreSQL for run.py to start on
 # loopback, and katana for the injection checks' crawl.
-# Build: COMPOSE_PROFILES=artemis docker compose build artemis (or: docker build -t berite-artemis:4.0.0 deploy/artemis)
-# Gate:  grype -c deploy/artemis/grype.yaml docker:berite-artemis:4.0.0 --fail-on high
+# Build: COMPOSE_PROFILES=artemis docker compose build artemis (or: docker build -t berite-artemis:4.0.0-b1 deploy/artemis)
+# Gate:  grype -c deploy/artemis/grype.yaml docker:berite-artemis:4.0.0-b1 --fail-on high
 # Pins: base images by digest; apk packages by version; Artemis by sha256; its Python packages (requirements.txt) and
 #   the build tools for its two sdist-only ones (build.txt) by version and sha256, regenerated as requirements.in and
 #   build.in say; katana by version, verified by the go command against go.sum / sum.golang.org.
@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 FROM python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
 # coreutils: Artemis captures each task's output with `stdbuf -o0 tee` (busybox has no stdbuf). Alpine fixes the base
 # digest lacks: zlib CVE-2026-4738 (critical), OpenSSL 3.5.9-r1 (4 high). Drop them with the next base bump.
-RUN apk add --no-cache valkey=9.0.7-r0 postgresql18=18.7-r0 postgresql18-client=18.7-r0 coreutils=9.11-r0 \
+RUN apk add --no-cache valkey=9.0.8-r0 postgresql18=18.7-r0 postgresql18-client=18.7-r0 coreutils=9.11-r0 \
       zlib=1.4-r0 libssl3=3.5.9-r1 libcrypto3=3.5.9-r1
 COPY build.txt requirements.txt /tmp/
 # timeout-decorator and uro exist only as sdists: they build with build.txt's tools and no isolation, so nothing

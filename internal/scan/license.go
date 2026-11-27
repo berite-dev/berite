@@ -97,7 +97,8 @@ func licenseFindings(reps []licReport, hasData map[string]bool, deny []string, o
 		if own[l.file+"\x00"+l.name] {
 			continue
 		}
-		if hasData[l.file] {
+		// a Go module's license comes only from the module cache: none there means not checked, not unlicensed
+		if hasData[l.file] && (l.typ != "go-module" || !unknownLicense(l.license)) {
 			if rule, sev, ok := licensePolicy(l.license, deny); ok {
 				hits = append(hits, licHit{l, rule, sev})
 			}
