@@ -209,7 +209,8 @@ type scanRow struct {
 	CloudAccounts []string        `json:"cloud_accounts"`
 	CloudResults  json.RawMessage `json:"cloud_results"`
 	Scanner       string          `json:"scanner"`
-	Type          string          `json:"type"`              // scan | import (a SARIF upload; scanner = its tool names)
+	Type          string          `json:"type"`              // scan | import (a SARIF upload; scanner = its tool names) | sbom (an SBOM upload)
+	SBOM          json.RawMessage `json:"sbom"`              // sbom: {"format", "spec_version", "product", "version", "components", "without_purl", "previous_components" (the product's last SBOM's, null = its first), "warning" (over half fewer)}; null otherwise
 	Untracked     bool            `json:"include_untracked"` // false: a git work tree was scanned as tracked files only
 	Status        string          `json:"status"`
 	Error         *string         `json:"error"`
@@ -234,15 +235,15 @@ type scanRow struct {
 }
 
 const scanCols = `id, CASE WHEN target IS NULL AND ref IS NULL AND image IS NULL AND cloud IS NULL THEN path END, target, CASE WHEN ref IS NOT NULL THEN path END, repo_id, ref, commit_sha, pr,
-	image, image_digest, cloud, cloud_accounts, cloud_results, scanner, type, include_untracked, status, error, findings, findings_by_kind, new_findings, fixed_findings, reopened_findings, raw_findings,
+	image, image_digest, cloud, cloud_accounts, cloud_results, scanner, type, sbom, include_untracked, status, error, findings, findings_by_kind, new_findings, fixed_findings, reopened_findings, raw_findings,
 	round(raw_findings::numeric / NULLIF(COALESCE(reported_findings, findings), 0), 2)::float8, unchecked_dependencies, coverage_gaps, sast_not_reported, ignore_file, progress, created_at, started_at, finished_at,
-	CASE WHEN type = 'scan' AND pr IS NULL AND (ref IS NULL OR repo_id IS NOT NULL) AND (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (` + permanentFailures + `))
-		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type = 'scan' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled') THEN finished_at END`
+	CASE WHEN type <> 'import' AND pr IS NULL AND (ref IS NULL OR repo_id IS NOT NULL) AND (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (` + permanentFailures + `))
+		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type <> 'import' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled') THEN finished_at END`
 
 // scan reads one row of scanCols; interval is BERITE_RESCAN_INTERVAL (0 = off).
 func (sc *scanRow) scan(row pgx.Row, root string, interval time.Duration) error {
 	var last *time.Time // finished_at of the asset's last scan, if this is it
-	err := row.Scan(&sc.ID, &sc.Path, &sc.Target, &sc.Repo, &sc.RepoID, &sc.Ref, &sc.Commit, &sc.PR, &sc.Image, &sc.ImageDigest, &sc.Cloud, &sc.CloudAccounts, &sc.CloudResults, &sc.Scanner, &sc.Type, &sc.Untracked, &sc.Status, &sc.Error,
+	err := row.Scan(&sc.ID, &sc.Path, &sc.Target, &sc.Repo, &sc.RepoID, &sc.Ref, &sc.Commit, &sc.PR, &sc.Image, &sc.ImageDigest, &sc.Cloud, &sc.CloudAccounts, &sc.CloudResults, &sc.Scanner, &sc.Type, &sc.SBOM, &sc.Untracked, &sc.Status, &sc.Error,
 		&sc.Findings, &sc.ByKind, &sc.NewFindings, &sc.FixedFindings,
 		&sc.Reopened, &sc.RawFindings, &sc.DupRatio, &sc.Unchecked, &sc.CoverageGaps, &sc.NotReported, &sc.IgnoreFile, &sc.Progress, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt, &last)
 	if sc.NextRescanAt = nil; last != nil && interval > 0 {
@@ -365,18 +366,24 @@ func stream(w http.ResponseWriter, rows pgx.Rows, name string, next func() (any,
 	io.WriteString(w, "]}\n")
 }
 
-// List handles GET /v1/scans?limit=100&before=<id>&status=queued|running|done|failed|canceled, newest first.
+// List handles GET /v1/scans?limit=100&before=<id>&status=queued|running|done|failed|canceled&type=scan|import|sbom,
+// newest first.
 func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 	limit, before, ok := page(w, r)
 	if !ok {
 		return
 	}
-	status := r.URL.Query().Get("status")
+	status, typ := r.URL.Query().Get("status"), r.URL.Query().Get("type")
 	if status != "" && !slices.Contains([]string{"queued", "running", "done", "failed", "canceled"}, status) {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "status must be queued, running, done, failed or canceled"})
 		return
 	}
-	rows, err := s.Pool.Query(r.Context(), `SELECT `+scanCols+` FROM scan WHERE id < $1 AND ($3 = '' OR status = $3) ORDER BY id DESC LIMIT $2`, before, limit, status)
+	if typ != "" && !slices.Contains([]string{"scan", "import", "sbom"}, typ) {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "type must be scan, import or sbom"})
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `SELECT `+scanCols+` FROM scan WHERE id < $1 AND ($3 = '' OR status = $3) AND ($4 = '' OR type = $4)
+		ORDER BY id DESC LIMIT $2`, before, limit, status, typ)
 	if err != nil {
 		slog.Error("list scans", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
@@ -602,7 +609,7 @@ func (s *Service) Triage(w http.ResponseWriter, r *http.Request) {
 	web.JSON(w, http.StatusOK, &f)
 }
 
-// SBOM handles GET /v1/scans/{id}/sbom: the CycloneDX JSON Syft built for that scan.
+// SBOM handles GET /v1/scans/{id}/sbom: the scan's CycloneDX JSON (Syft's, or for an SBOM import Berite's normalised copy).
 func (s *Service) SBOM(w http.ResponseWriter, r *http.Request) {
 	s.serveBlob(w, r, "sbom.cdx.json", "application/vnd.cyclonedx+json")
 }
@@ -673,6 +680,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 		ScanID int64    `json:"scan_id"`
 		Tools  []string `json:"tools"` // import: the SARIF runs' tool names
 		Base   string   `json:"base"`  // PR/MR: its target branch, whose .beriteignore applies; "" = the default branch
+		From   int64    `json:"from"`  // sbom rescan: the scan whose stored SBOM is re-matched; 0 = an upload
 	}
 	if err := json.Unmarshal(payload, &p); err != nil {
 		return err
@@ -720,6 +728,8 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	switch {
 	case typ == "import":
 		err = s.runImport(ctx, p.ScanID, importAsset(path, ref), p.Tools)
+	case typ == "sbom":
+		err = s.runSBOM(ctx, p.ScanID, path, p.From)
 	case cloud != nil:
 		err = s.runCloud(ctx, p.ScanID, *cloud)
 	case image != nil:
@@ -747,7 +757,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 		if errors.Is(err, queue.ErrNoRetry) {
 			status = "failed"
 		} else if strings.HasPrefix(class, "vulndb_") || slices.Contains([]string{"path_rejected", "target_rejected", "dast_network", "dast_artemis", "request_cap",
-			"scanner_oom", "scanner_incomplete", "scanner_failed", "repo_deleted", "repo_rejected", "git_network", "image_missing", "image_too_large", "image_unsupported",
+			"scanner_oom", "scanner_incomplete", "scanner_failed", "repo_deleted", "repo_rejected", "git_network", "image_missing", "image_too_large", "image_unsupported", "sbom_missing",
 			"cloud_not_configured", "cloud_network", "cloud_auth", "cloud_unreachable"}, class) ||
 			class == "timeout" && target != nil { // a dast retry repeats its requests (and active checks) and hits the same limit
 			err = fmt.Errorf("%w: %w", queue.ErrNoRetry, err)
@@ -768,7 +778,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 			os.RemoveAll(filepath.Join(s.BlobDir, "scans", strconv.FormatInt(p.ScanID, 10)))
 			status, err = "failed", nil
 		}
-		if status == "failed" && typ == "import" {
+		if status == "failed" && typ != "scan" {
 			s.dropStaged(p.ScanID)
 		}
 		if status == "failed" && pr != nil {
@@ -804,10 +814,16 @@ func (s *Service) FailStale(ctx context.Context) (int64, error) {
 	return int64(len(ids)), err
 }
 
-// dropStaged deletes a failed import's staged results: nothing reads them again, and plain is unkeyed.
+// dropStaged deletes a failed import's staged results and SBOM components: nothing reads them again, and plain is unkeyed.
 func (s *Service) dropStaged(id int64) {
-	if _, err := s.Pool.Exec(context.Background(), "DELETE FROM import_result WHERE scan_id = $1", id); err != nil {
-		slog.Error("drop staged import results", "id", id, "err", err)
+	for _, t := range []string{"import_result", "import_component"} {
+		tag, err := s.Pool.Exec(context.Background(), "DELETE FROM "+t+" WHERE scan_id = $1", id)
+		if err != nil {
+			slog.Error("drop staged "+t, "id", id, "err", err)
+		} else if t == "import_component" && tag.RowsAffected() > 0 && s.BlobDir != "" {
+			// its copy was never written: a file there is a past scan's with the same id, which a rescan would re-match
+			os.Remove(filepath.Join(s.BlobDir, "scans", strconv.FormatInt(id, 10), "sbom.cdx.json"))
+		}
 	}
 }
 
@@ -1162,14 +1178,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		}
 		for _, l := range hits {
 			raw++
-			lic, title := cmp.Or(l.license, "unknown"), "No license found for "+l.name
-			if l.rule == "license-denied" {
-				title = l.license + " is on the license deny list (" + l.name + ")"
-			}
-			// shortcut: a package missing from the SBOM index gets a rough purl; Grant reads that same SBOM, so it is not expected.
-			purl := cmp.Or(idx.purls[l.typ+":"+l.name+"@"+l.version], "pkg:"+l.typ+"/"+l.name+"@"+l.version)
-			if err := queueUpsert(up{key: s.fingerprint(key("license", asset, versionless(purl), lic)), kind: "license", scanner: gr.name,
-				ruleID: l.rule, title: title, file: l.file, severity: l.severity, purl: purl, license: lic}); err != nil {
+			if err := queueUpsert(s.licenseUp(asset, idx.purls[l.typ+":"+l.name+"@"+l.version], l)); err != nil {
 				return err
 			}
 		}
@@ -1231,6 +1240,18 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		tracked = nil // a clone has no untracked files: the scan saw the whole repo at that commit
 	}
 	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, ignoreGaps, iacGaps))
+}
+
+// licenseUp is the license finding of policy hit l on asset; purl is the package's from the SBOM ("" = unknown).
+func (s *Service) licenseUp(asset, purl string, l licHit) up {
+	lic, title := cmp.Or(l.license, "unknown"), "No license found for "+l.name
+	if l.rule == "license-denied" {
+		title = l.license + " is on the license deny list (" + l.name + ")"
+	}
+	// shortcut: a package missing from the SBOM index gets a rough purl; Grant reads that same SBOM, so it is not expected.
+	purl = cmp.Or(purl, "pkg:"+l.typ+"/"+l.name+"@"+l.version)
+	return up{key: s.fingerprint(key("license", asset, versionless(purl), lic)), kind: "license", scanner: grant.name,
+		ruleID: l.rule, title: title, file: l.file, severity: l.severity, purl: purl, license: lic}
 }
 
 // upserter batches finding upserts of scan scanID on asset (keys get suffix); flush sends them. Nothing is
@@ -1345,7 +1366,9 @@ func upArgs(u up, asset string, scanID int64) []any {
 // fixed. tracked != nil (a tracked-only scan of a work tree) limits that to findings from the SBOM (dependency,
 // license: the whole asset) and findings in tracked files, so a finding in an untracked file is never fixed by a scan
 // blind to it. Ignored findings are never fixed or counted. gaps are the declared dependencies it could not check.
-// Scope by scan type: an import fixes only sast findings of its own tools (scan.scanner), any other scan never fixes
+// Scope by scan type: an import fixes only sast findings of its own tools (scan.scanner), an sbom scan (its asset is
+// one product, sbom://<product>, holding only dependency and license findings) what its SBOM no longer lists, any
+// other scan never fixes
 // an imported (non-Bandit, non-gosec) sast finding, nor a Bandit/gosec one under BERITE_SAST_MIN_SEVERITY (not
 // reported, so left as it is). A dast scan fixes a finding only if every scanner that reported it ran (scan.scanner):
 // the Artemis runs are opt-in, so switching one off must not close its findings.

@@ -40,6 +40,7 @@ nav = [
     "use/web-apps.md",
     "use/cloud-accounts.md",
     "use/container-images.md",
+    "use/sbom-import.md",
     "use/rescans.md",
     "use/mcp.md",
   ] },

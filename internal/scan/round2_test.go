@@ -157,7 +157,7 @@ func TestLicenseMergedLocations(t *testing.T) {
 // Policy table: per file, license data decides between findings and a "licenses" gap; own packages never count.
 func TestLicenseFindings(t *testing.T) {
 	r := func(file, typ, name, version, license string) licReport {
-		return licReport{typ, name, version, license, file}
+		return licReport{typ, name, version, license, file, ""}
 	}
 	reps := []licReport{
 		// bun.lock: no license data at all → one gap, no findings; a package Grant lists twice counts once

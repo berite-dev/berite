@@ -1,0 +1,141 @@
+package scan
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http/httptest"
+	"os"
+	"runtime"
+	"runtime/debug"
+	"runtime/metrics"
+	"runtime/pprof"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// TestSBOMScanBig: the worker matches a ~45 MiB SBOM at every import cap (names and versions 8 MiB in total, 2 KiB
+// purls, licences 4 MiB and 100,000 in total, every other component without one: a low finding each) under the
+// worker's GOMEMLIMIT of 48 MiB, with its live heap growing at most 32 MiB. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker
+// and the scanner images.
+func TestSBOMScanBig(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := e2eService(t, root)
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(48 << 20))
+	tag := "bbig-" + randHex(4)
+	t.Cleanup(func() {
+		c := context.Background()
+		s.Pool.Exec(c, "DELETE FROM finding WHERE asset LIKE $1", "sbom://"+tag+"%")
+		s.Pool.Exec(c, "DELETE FROM job WHERE payload->>'scan_id' IN (SELECT id::text FROM scan WHERE path LIKE $1)", "sbom://"+tag+"%")
+		s.Pool.Exec(c, "DELETE FROM scan WHERE path LIKE $1", "sbom://"+tag+"%")
+	})
+	pad := strings.Repeat("b", 1900)
+	prof := os.Getenv("BERITE_TEST_HEAP_PROFILE") // a path: the heap profile at each new peak, per variant
+	for _, v := range []struct {
+		name string
+		comp func(n int) string // "" = the SBOM is complete
+	}{
+		{"names", func(n int) string { // 16,000 × 512 bytes of name and version
+			if n >= 16_000 {
+				return ""
+			}
+			lic := ""
+			if n%2 == 0 {
+				lic = `{"license":{"id":"MIT"}}`
+			}
+			return fmt.Sprintf(`{"name":"n%06d%s","version":"%s","purl":"pkg:npm/p%06d%s@1","licenses":[%s]}`, n, strings.Repeat("a", 250),
+				strings.Repeat("v", 255), n, pad, lic)
+		}},
+		{"licences", func(n int) string { // 240 × 32 licences of 490 characters, then 10 short ones on every other one, to 100,000
+			if n >= 21_000 {
+				return ""
+			}
+			var ls []string
+			for i := range 32 {
+				if n < 240 {
+					ls = append(ls, `{"license":{"name":"`+strconv.Itoa(i)+strings.Repeat("x", 490)+`"}}`)
+				} else if n%2 == 0 && i < 10 && (n-240)/2*10+i < 100_000-240*32 {
+					ls = append(ls, `{"license":{"name":"L`+strconv.Itoa(i)+`"}}`)
+				}
+			}
+			return fmt.Sprintf(`{"name":"p%06d","version":"1","purl":"pkg:npm/p%06d%s@1","licenses":[%s]}`, n, n, pad, strings.Join(ls, ","))
+		}},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			pr, pw := io.Pipe()
+			size := 0
+			go func() { // written as it is read: the test holds none of it
+				pw.Write([]byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[`))
+				for n := 0; ; n++ {
+					c := v.comp(n)
+					if c == "" {
+						break
+					}
+					if n > 0 {
+						c = "," + c
+					}
+					size += len(c)
+					pw.Write([]byte(c))
+				}
+				pw.Write([]byte("]}"))
+				pw.Close()
+			}()
+			r := httptest.NewRequest("POST", "/v1/imports?name="+tag+"-"+v.name, pr)
+			r.Header.Set("Content-Type", "application/vnd.cyclonedx+json")
+			w := httptest.NewRecorder()
+			s.Import(w, r)
+			var out struct{ ID, Components int64 }
+			if json.Unmarshal(w.Body.Bytes(), &out); w.Code != 202 {
+				t.Fatalf("import: %d %s", w.Code, w.Body)
+			}
+			s.Pool.Exec(ctx, "DELETE FROM job WHERE payload->>'scan_id' = $1", strconv.FormatInt(out.ID, 10)) // run here, not by a worker
+			runtime.GC()
+			// live heap as of the last GC: under GOMEMLIMIT the heap in use also holds garbage the GC can still take
+			sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+			metrics.Read(sample)
+			base := sample[0].Value.Uint64()
+			var peak, inuse atomic.Uint64
+			done := make(chan struct{})
+			go func() {
+				sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+				var m runtime.MemStats
+				for {
+					metrics.Read(sample)
+					if l := sample[0].Value.Uint64(); l > peak.Load()+2<<20 && prof != "" { // the heap at its new peak
+						if f, err := os.Create(prof + "-" + v.name); err == nil {
+							pprof.Lookup("heap").WriteTo(f, 0)
+							f.Close()
+						}
+					}
+					peak.Store(max(peak.Load(), sample[0].Value.Uint64()))
+					runtime.ReadMemStats(&m)
+					inuse.Store(max(inuse.Load(), m.HeapInuse))
+					select {
+					case <-done:
+						return
+					case <-time.After(5 * time.Millisecond):
+					}
+				}
+			}()
+			start := time.Now()
+			err := s.RunJob(ctx, []byte(fmt.Sprintf(`{"scan_id":%d}`, out.ID)))
+			close(done)
+			grew := peak.Load() - min(base, peak.Load())
+			var status string
+			var findings int
+			s.Pool.QueryRow(ctx, "SELECT status, (SELECT count(*) FROM finding WHERE asset = $2) FROM scan WHERE id = $1", out.ID, "sbom://"+tag+"-"+v.name).Scan(&status, &findings)
+			t.Logf("%s: %d MiB, %d components: %s in %s, %d findings; live heap %d MiB before, at most %d MiB more; heap in use at most %d MiB",
+				v.name, size>>20, out.Components, status, time.Since(start).Round(time.Millisecond), findings, base>>20, grew>>20, inuse.Load()>>20)
+			if err != nil || status != "done" {
+				t.Fatalf("scan %d: %s %v", out.ID, status, err)
+			}
+			if grew > 32<<20 {
+				t.Errorf("the worker's live heap grew %d MiB", grew>>20)
+			}
+		})
+	}
+}

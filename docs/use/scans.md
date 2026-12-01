@@ -1,10 +1,10 @@
 ---
-revision_date: 2026-11-23
+revision_date: 2026-11-29
 ---
 
 # Scans
 
-A scan is one run of Berite's scanners against one thing: a folder, a repository, an image, a web app or a cloud account.
+A scan is one run of Berite's scanners against one thing: a folder, a repository, an image, a web app or a cloud account. An import runs Berite's checks on a file another tool made: a SARIF file or an SBOM.
 
 ## Start a scan
 
@@ -45,6 +45,13 @@ In the app, open **Scans**, pick what to scan, fill in the field and select **St
 
     The AWS account, Azure subscriptions or Google Cloud projects of the worker's read-only credentials, see [Cloud accounts](cloud-accounts.md).
 
+=== "Import SBOM"
+
+    <a href="../assets/screens/scan-start-sbom-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-sbom-mobile-light.webp 1.5x"><img src="../assets/screens/scan-start-sbom-light.webp#only-light" alt="The Start scan form with Import SBOM selected, the file shop-api-1.6.0.cdx.json chosen and shop-api typed under Product"></picture></a>
+    <a href="../assets/screens/scan-start-sbom-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-sbom-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-start-sbom-dark.webp#only-dark" alt="The Start scan form with Import SBOM selected, the file shop-api-1.6.0.cdx.json chosen and shop-api typed under Product"></picture></a>
+
+    A CycloneDX or SPDX JSON file of a product you can't scan yourself, see [Import an SBOM](sbom-import.md). Select **Import** instead of **Start scan**.
+
 With the API, send the same choice as `POST /v1/scans` (`$auth` is set as in [API → Authentication](../api/index.md#authentication)):
 
 ```sh
@@ -59,17 +66,18 @@ curl -s -H "$auth" -H 'Content-Type: application/json' -d '{"path":"myrepo"}' ht
 | Web app URL | `{"target":"http://app:8080/"}` |
 | Cloud account | `{"cloud":"aws"}` |
 | Import SARIF | `POST /v1/imports`, see [below](#import-results-from-another-tool) |
+| Import SBOM | `POST /v1/imports`, see [Import an SBOM](sbom-import.md#import-with-the-api) |
 
 The API answers `202` with `{"id":1,"status":"queued"}` and the scan's URL in `Location`.
 
 ## The scans list
 
-**Scans** lists every scan, newest first, with its status, open, new and fixed findings and how long it took. Select a row to open the scan.
+**Scans** lists every scan, newest first, with its status, open, new and fixed findings and how long it took. An SBOM import shows as the product followed by **(SBOM)**, for example **shop-api (SBOM)**. Select a row to open the scan.
 
 <a href="../assets/screens/scans-list-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scans-list-mobile-light.webp 1.5x"><img src="../assets/screens/scans-list-light.webp#only-light" alt="The Scans page: the Start scan form and a list of scans of nodegoat, juice-shop, go-demo, an image, an AWS account and a web app, with their status and finding counts"></picture></a>
 <a href="../assets/screens/scans-list-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scans-list-mobile-dark.webp 1.5x"><img src="../assets/screens/scans-list-dark.webp#only-dark" alt="The Scans page: the Start scan form and a list of scans of nodegoat, juice-shop, go-demo, an image, an AWS account and a web app, with their status and finding counts"></picture></a>
 
-With the API: `GET /v1/scans`.
+With the API: `GET /v1/scans`, or `GET /v1/scans?type=sbom` for SBOM imports only.
 
 A scan is `queued`, then `running`, then `done` or `failed`. A failed scan has an error class that says why, such as `vulndb_stale` or `repo_too_large`. [Troubleshooting](../run/troubleshooting.md) lists them all.
 
@@ -97,9 +105,12 @@ With the API, `GET /v1/scans/{id}`. The main numbers:
 | `coverage_gaps` | What the scan couldn't check: see [Coverage gaps](coverage-gaps.md) |
 | `sast_not_reported` | Code findings below the severity threshold, counted but not stored. A tool set to `null` in `by_tool` wasn't counted: its results are missing from the scan, and a coverage gap says why |
 | `ignore_file` | What the repository's `.beriteignore` did: `patterns` applied, findings it `ignored`, lines not applied (`gaps`). `null` without the file: see [Triage](triage.md#ignore-whole-folders-with-beriteignore) |
+| `sbom` | For an SBOM import: the product, its version, the format and the number of components, see [Import an SBOM](sbom-import.md#what-an-import-reports). `null` for every other scan |
 
 Ignored findings are never counted. On our test project, the first scan merged 20 scanner reports into 10 findings (`dup_ratio` 2).
 
 ## Import results from another tool
 
 If you already run a scanner Berite doesn't, such as CodeQL or Semgrep, import its SARIF 2.1.0 file. In the app, pick **Import SARIF**, choose the file (up to 20 MiB) and the folder or repository it belongs to. Each result becomes a `sast` finding. A later import from the same tool marks its missing results as fixed. See [Imports](../api/imports.md) for the API.
+
+To check the components of software you can't scan, such as a vendor's product, import its SBOM instead: see [Import an SBOM](sbom-import.md).

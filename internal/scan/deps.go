@@ -542,8 +542,9 @@ func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, map[string][]string, stri
 					files = append(files, cmp.Or(strings.TrimPrefix(p.Value, "/"), "."))
 				}
 			}
-			locs[c.PURL] = append(locs[c.PURL], files...)
-			if len(files) == 0 {
+			if len(files) > 0 { // a key per purl without one would hold every purl of a big SBOM import
+				locs[c.PURL] = append(locs[c.PURL], files...)
+			} else {
 				files = append(files, ".")
 			}
 			slices.Sort(files)

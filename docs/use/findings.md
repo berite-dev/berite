@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-23
+revision_date: 2026-11-29
 ---
 
 # Findings
@@ -75,6 +75,7 @@ A scan marks a finding fixed only if it could have seen it. Some examples:
 - A scan of the `feature` branch never fixes a finding on `main`. Each branch, tag or pull request keeps its own findings.
 - A web app scan fixes findings only after Nuclei and Artemis ran all their checks, and only findings that every scanner which reported them checked again: turning Artemis or its injection checks off leaves their findings open.
 - A cloud service the scanner couldn't read keeps its open findings open.
+- An [imported SBOM](sbom-import.md) fixes only findings of its own product, and only those it no longer lists. Their location is the whole SBOM (`file` is `.`).
 
 ## Filter the list
 

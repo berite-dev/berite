@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-27
+revision_date: 2026-11-29
 ---
 
 # What Berite checks
@@ -16,6 +16,8 @@ Berite doesn't write its own scanners. It runs well-known open-source ones, each
 | `dast` | DAST | ZAP 2.17.0, Nuclei 3.11.1, optionally Artemis 4.0.0 | Problems a running web app shows from the outside; with Artemis, also exposed files and, if you turn them on, injection flaws. Off by default, see [Web apps](web-apps.md). |
 | `cloud` | Cloud | Prowler 5.50.0 | Risky settings in a cloud account, see [Cloud accounts](cloud-accounts.md) |
 
+An [imported SBOM](sbom-import.md) gets only the `dependency` and `license` checks: Grype and OSV-Scanner match its components, Grant reads its licenses. The SBOM already lists the packages, so Syft only converts it for the SPDX export, and there are no files for the other checks.
+
 ## Reachability for Go
 
 For Go modules, govulncheck 1.10.0 checks whether your code calls the vulnerable function of a dependency. The finding then says **Reachable** or **Not reachable**. Other findings have no verdict. In **Findings**, the **Reachability** filter shows only one verdict; the finding's details say what govulncheck found.
@@ -29,7 +31,7 @@ With the API: `GET /v1/findings?kind=dependency&reachable=true` (or `false`, `un
 
 By default these licenses are denied: `BUSL-1.1`, `SSPL-1.0`, `Elastic-2.0` and `Commons-Clause`. A package under one of them is a medium finding. A package with no license data at all is a low finding. Your administrator can change the list with `BERITE_LICENSE_DENY`.
 
-Grant needs license data in your lockfile. npm's `package-lock.json` (version 2 or later) and `composer.lock` have it. Many others, such as `yarn.lock` or `requirements.txt`, don't, and the scan lists them as a [coverage gap](coverage-gaps.md).
+Grant needs license data in your lockfile. npm's `package-lock.json` (version 2 or later) and `composer.lock` have it. Many others, such as `yarn.lock` or `requirements.txt`, don't, and the scan lists them as a [coverage gap](coverage-gaps.md). An imported SBOM with no license data at all is one such gap too.
 
 ## Code rules
 

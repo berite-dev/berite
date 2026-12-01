@@ -271,8 +271,9 @@ func TestReachabilityE2E(t *testing.T) {
 }
 
 // TestRescanDB: Rescan enqueues one copy of the last scan per due asset (dir, repo+ref, image, allowed DAST
-// target) and nothing for an asset scanned recently, one with a queued scan, a deleted repo, a DAST target no longer
-// allowed, PR scans or imports; a second call enqueues nothing (the copies are queued). next_rescan_at is the last
+// target, SBOM import: an sbom scan re-matching the last one's stored SBOM) and nothing for an asset scanned recently,
+// one with a queued scan, a deleted repo, a DAST target no longer allowed, an SBOM whose stored copy is gone, PR scans
+// or SARIF imports; a second call enqueues nothing (the copies are queued). next_rescan_at is the last
 // finished scan + the interval, only on an asset's newest scan. Needs DATABASE_URL.
 func TestRescanDB(t *testing.T) {
 	root := t.TempDir()
@@ -297,7 +298,9 @@ func TestRescanDB(t *testing.T) {
 	}
 	alias, admin := "sha256:"+strings.Repeat(strings.ToLower(randHex(4)), 16)[:64], "http://shop.test:3000/admin"
 	imgGone := "berite-d48-rescan/" + strings.ToLower(randHex(4)) + ":gone"
-	paths := []any{repoURL, img, "http://shop.test:3000/", gone, pushURL, busyURL, alias, admin, imgGone}
+	// SBOM imports: one due (re-matched from its stored SBOM), one whose stored SBOM is gone
+	sbomP, sbomGone := "sbom://berite-rescan-"+randHex(4), "sbom://berite-rescan-gone-"+randHex(4)
+	paths := []any{repoURL, img, "http://shop.test:3000/", gone, pushURL, busyURL, alias, admin, imgGone, sbomP, sbomGone}
 	t.Cleanup(func() {
 		c := context.Background()
 		s.Pool.Exec(c, "DELETE FROM job WHERE payload->>'scan_id' IN (SELECT id::text FROM scan WHERE path LIKE $1 OR path = ANY($2))", root+"/%", paths)
@@ -342,6 +345,10 @@ func TestRescanDB(t *testing.T) {
 	ins(admin, old, "done", `$1 target, NULL::bigint repo_id, NULL::text ref, NULL::int pr, NULL::text image, NULL::text type, NULL::bool untracked`)
 	s.Pool.Exec(ctx, "UPDATE scan SET error = 'image_missing' WHERE id = $1", ins(imgGone, old, "failed", imgCols))
 	s.Pool.Exec(ctx, "UPDATE scan SET error = 'timeout' WHERE id = $1", ins(p("slow"), old, "failed", none))
+	sbomCols := `NULL::text target, NULL::bigint repo_id, NULL::text ref, NULL::int pr, NULL::text image, 'sbom' type, NULL::bool untracked`
+	sbomID := ins(sbomP, old, "done", sbomCols)
+	s.Pool.Exec(ctx, `UPDATE scan SET scanner = 'grype,osv-scanner,grant', sbom = '{"product": "p", "components": 3, "previous_components": 9, "warning": "w"}' WHERE id = $1`, sbomID)
+	s.Pool.Exec(ctx, "UPDATE scan SET error = 'sbom_missing' WHERE id = $1", ins(sbomGone, old, "failed", sbomCols))
 	var before int64
 	s.Pool.QueryRow(ctx, "SELECT max(id) FROM scan").Scan(&before)
 	n, err := s.Rescan(ctx, time.Hour)
@@ -357,11 +364,19 @@ func TestRescanDB(t *testing.T) {
 		got = append(got, strings.TrimPrefix(v, root+"/"))
 	}
 	want := []string{"dir - - - true queued 1", "slow - - - false queued 1", admin + " - - " + admin + " false queued 1",
-		alias + " - " + alias + " - false queued 1", repoURL + " main - - false queued 1", pushURL + " HEAD - - false queued 1"}
+		alias + " - " + alias + " - false queued 1", repoURL + " main - - false queued 1", pushURL + " HEAD - - false queued 1",
+		sbomP + " - - - false queued 1"}
 	slices.Sort(want)
 	slices.Sort(got)
-	if n != 6 || !slices.Equal(got, want) {
+	if n != 7 || !slices.Equal(got, want) {
 		t.Errorf("rescans %d: %q, want %q", n, got, want)
+	}
+	// the SBOM's rescan is an sbom scan of the same product that re-matches the last one's stored SBOM (job "from")
+	var typ, scanner, sb, from string
+	if err := s.Pool.QueryRow(ctx, `SELECT type, scanner, sbom::text, (SELECT payload->>'from' FROM job WHERE payload->>'scan_id' = scan.id::text)
+		FROM scan WHERE path = $1 AND id > $2`, sbomP, before).Scan(&typ, &scanner, &sb, &from); err != nil ||
+		typ != "sbom" || scanner != "grype,osv-scanner,grant" || sb != `{"product": "p", "components": 3}` || from != strconv.FormatInt(sbomID, 10) {
+		t.Errorf("sbom rescan: %v %s %s %s from %s, want from %d", err, typ, scanner, sb, from, sbomID)
 	}
 	if n, err := s.Rescan(ctx, time.Hour); err != nil || n != 0 {
 		t.Errorf("second pass: %d %v", n, err)
@@ -376,7 +391,8 @@ func TestRescanDB(t *testing.T) {
 			if sc.NextRescanAt == nil || sc.NextRescanAt.Sub(*sc.FinishedAt) != time.Hour {
 				t.Errorf("fresh: next %v", sc.NextRescanAt)
 			}
-		case sc.Path != nil && *sc.Path == "dir", sc.Path != nil && *sc.Path == "imported", sc.Image != nil && *sc.Image == imgGone:
+		case sc.Path != nil && *sc.Path == "dir", sc.Path != nil && *sc.Path == "imported", sc.Image != nil && *sc.Image == imgGone,
+			sc.Path != nil && *sc.Path == sbomGone:
 			if sc.NextRescanAt != nil {
 				t.Errorf("%s %d (%s): next %v", *cmp.Or(sc.Path, sc.Image), sc.ID, sc.Status, sc.NextRescanAt)
 			}

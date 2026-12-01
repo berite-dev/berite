@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-23
+revision_date: 2026-12-01
 ---
 
 # Troubleshooting
@@ -21,7 +21,7 @@ Some failures are retried automatically; while a retry is pending, the scan is `
 | `path_rejected` | The folder is no longer a directory under the scan root, for example because it was replaced by a symlink. No retry. | Check the folder, then scan again. |
 | `scanner_failed` | A scanner exited with an error. No retry. | The worker log names the scanner and its message. |
 | `scanner_incomplete` | Nuclei or Artemis didn't finish all its checks (for Artemis: a task crashed or ended with an error), so nothing was marked fixed. No retry. | Look at the worker log; scan again. |
-| `scanner_oom` | A scanner hit its memory limit (1 GiB, or 4 GiB for cloud scans and Artemis). No retry. | Scan a smaller folder or repository. |
+| `scanner_oom` | A scanner hit its memory limit (1 GiB, or 4 GiB for cloud scans and Artemis). No retry. | Scan a smaller folder or repository. For an SBOM import, split the SBOM. |
 | `sandbox_error` | A scanner container could not start, or the worker stopped during the scan. A message "scanner image … not built" means an image is missing; one with `docker-guard:` means the guard refused it; `terminated signal received` means the worker was stopped or restarted. | Check that Docker runs. For a missing image: `docker compose build`. For the guard: [A scan fails with `docker-guard: …`](#a-scan-fails-with-docker-guard). After a worker restart: scan again (with `BERITE_DAST_ARTEMIS=inject` the scan is not retried, so the payloads are not sent twice). |
 | `timeout` | The scan ran past `BERITE_SCAN_TIMEOUT` (15 minutes by default). No retry for a web app scan: it would send the same requests again. | Raise the limit or scan something smaller. |
 | `interrupted` | The worker stopped before the scan finished, for example during a restart. | Scan again. |
@@ -41,6 +41,7 @@ Some failures are retried automatically; while a retry is pending, the scan is `
 | `image_missing` | The image was gone from the host's Docker when the scan started. No retry. | Pull or build it again. |
 | `image_too_large` | The image is over `BERITE_IMAGE_MAX_BYTES` or `BERITE_IMAGE_MAX_FILES`. No retry. | Scan a smaller image. |
 | `image_unsupported` | A layer is compressed with zstd or damaged. No retry. | Rebuild the image with gzip layers. |
+| `sbom_missing` | A scheduled rescan of an [imported SBOM](../use/sbom-import.md) found no stored copy of it, for example because `BERITE_BLOB_DIR` was emptied. Nothing was checked. No retry, and no more rescans of that product. | Import the product's SBOM again. |
 | `cloud_not_configured` | The worker has no credentials for that cloud provider. No retry. | Set them, see [Cloud accounts](../use/cloud-accounts.md). |
 | `cloud_network` | The cloud network is missing or not internal. No retry. | Run `docker compose up -d`. |
 | `cloud_auth` | The cloud provider rejected the credentials, or they expired. No retry. | Renew them and restart the worker. |
