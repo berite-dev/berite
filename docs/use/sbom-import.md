@@ -41,13 +41,13 @@ Add `?name=shop-api` to set the product yourself. [Imports](../api/imports.md#sb
 
 A file can be up to 50 MiB and 100,000 components, with at most 8 MiB of groups, names and versions, 100,000 license ids and 4 MiB of license text in all. CycloneDX XML, SPDX tag-value and SPDX 3 are refused with a message that says which format to export instead.
 
-An SBOM with several thousand vulnerable components can be too big for the vulnerability check: the scan ends `failed` with `scanner_oom`, the app says a scanner ran out of memory, and nothing is marked fixed. The worker log names the scanner. Split the SBOM, for example one per image or service, and import each part under its own product.
+An SBOM with more than about 20,000 vulnerability matches can be too big for the vulnerability check. That is several thousand vulnerable packages, or several old Linux kernel packages, which match about 8,000 each. Then the scan ends `failed` with `scanner_oom`, the app says a scanner ran out of memory, and nothing is marked fixed. The worker log names the scanner. Split the SBOM, for example one per image or service, and import each part under its own product.
 
 Berite keeps only each component's type, group, name, version, package URL, CPE and licenses. Nested components count as components. File entries are left out, and so is the product itself. The file you sent isn't stored, and Berite never fetches a URL it names.
 
 ## Name the product
 
-The product is `?name=` (the **Product** field in the app). Without it, Berite takes the name the SBOM gives its subject: `metadata.component.name` in CycloneDX, the package the document describes in SPDX. The product's version comes from the same place and is shown, but it isn't part of the product.
+The product is `?name=` (the **Product** field in the app). Without it, Berite takes the name the SBOM gives its subject: `metadata.component.name` in CycloneDX, the package the document describes in SPDX. The product's version comes from the same place and is shown, but it isn't part of the product. A container image named `name:tag` with no version, as Trivy names it, gives the product `name` and the version `tag`, so the next tag adds a version of the same product.
 
 An SBOM made from a folder often names the folder, such as `/src`. Berite refuses that name, so give one:
 
@@ -117,7 +117,7 @@ In the API it is `sbom.warning`: "This SBOM lists 1 component, the last one list
 
 ## Scheduled rescans of a product
 
-Berite keeps its own copy of each product's last SBOM. With [scheduled rescans](rescans.md) on, it matches that copy against the latest vulnerability data again, without a new upload, so new vulnerabilities in old components still show up.
+Berite keeps its own copy of each product's last SBOM. With [scheduled rescans](rescans.md) on, it matches that copy against the latest vulnerability data again, without a new upload, so new vulnerabilities in old components still show up. After an import that failed, for example with `scanner_oom`, the rescans use the last SBOM before it whose scan finished.
 
 ## Download Berite's copy
 

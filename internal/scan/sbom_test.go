@@ -102,6 +102,16 @@ func TestReadSBOMValid(t *testing.T) {
 		{"cyclonedx: metadata.component's oci purl", "CycloneDX", `{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"container",
 			"name":"bkimminich/juice-shop","version":"v20.3.0","purl":"pkg:oci/bkimminich%2Fjuice-shop@sha256%3A7e43?tag=v20.3.0"}},"components":[{"name":"a"}]}`,
 			sbomDoc{Format: "CycloneDX", SpecVersion: "1.6", Product: "bkimminich/juice-shop", Version: "v20.3.0"}, []sbomComponent{{typ: "library", name: "a", licenses: []string{}}}},
+		// Trivy names an image name:tag with no version: the tag is the version, so the next tag is the same product
+		{"trivy cyclonedx: the image's tag in its name", "CycloneDX", `{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"container",
+			"name":"127.0.0.1:5000/bkimminich/juice-shop:v20.3.0"}},"components":[{"name":"a"}]}`,
+			sbomDoc{Format: "CycloneDX", SpecVersion: "1.6", Product: "127.0.0.1:5000/bkimminich/juice-shop", Version: "v20.3.0"}, []sbomComponent{{typ: "library", name: "a", licenses: []string{}}}},
+		{"trivy cyclonedx: an image by digest", "CycloneDX", `{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"container",
+			"name":"alpine@sha256:7e43"}},"components":[{"name":"a"}]}`,
+			sbomDoc{Format: "CycloneDX", SpecVersion: "1.6", Product: "alpine", Version: "sha256:7e43"}, []sbomComponent{{typ: "library", name: "a", licenses: []string{}}}},
+		{"an application's name keeps its colon", "CycloneDX", `{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application",
+			"name":"shop:api"}},"components":[{"name":"a"}]}`,
+			sbomDoc{Format: "CycloneDX", SpecVersion: "1.6", Product: "shop:api"}, []sbomComponent{{typ: "library", name: "a", licenses: []string{}}}},
 	} {
 		doc, got, err := readSBOMString(t, c.format, c.body)
 		if err != nil {
@@ -118,6 +128,12 @@ func TestReadSBOMValid(t *testing.T) {
 	if err != nil || len(got) != 16 || len(doc.describes) != 1 || got[0].ref != doc.describes[0] || got[0].typ != "container" ||
 		got[15].typ != "operating-system" || got[15].name != "alpine" || got[1].purl != "pkg:apk/alpine/alpine-baselayout@3.2.0-r6?arch=x86_64&distro=3.12.0" {
 		t.Errorf("trivy spdx: %v %+v %+v", err, doc, got)
+	}
+	// a subpath is a path inside the package: kept, with its leading and trailing / ignored as the purl spec says
+	for _, p := range []string{"pkg:golang/google.golang.org/genproto#googleapis/api/annotations", "pkg:npm/a@1#/dist/x/"} {
+		if !validPURL(p) {
+			t.Errorf("%s refused", p)
+		}
 	}
 }
 
@@ -167,6 +183,10 @@ func TestReadSBOMRefused(t *testing.T) {
 		{"purl with backslashes", "CycloneDX", cdx(`{"name":"a","purl":"pkg:npm/..\\..\\etc@1"}`), "components[0].purl is not a valid package URL"},
 		{"purl with a control character", "CycloneDX", cdx(`{"name":"a","purl":"pkg:npm/a\u0000b@1"}`), "components[0].purl is not a valid package URL"},
 		{"purl with a bidi override", "CycloneDX", cdx(`{"name":"a","purl":"pkg:npm/a\u202eb@1"}`), "components[0].purl is not a valid package URL"},
+		{"purl with an encoded NUL", "CycloneDX", cdx(`{"name":"a","purl":"pkg:npm/a%00b@1"}`), "components[0].purl is not a valid package URL"},
+		{"purl with an encoded bidi override", "CycloneDX", cdx(`{"name":"a","purl":"pkg:npm/a%E2%80%AEb@1"}`), "components[0].purl is not a valid package URL"},
+		{"purl with an overlong encoded ..", "CycloneDX", cdx(`{"name":"a","purl":"pkg:npm/%c0%ae%c0%ae/etc@1"}`), "components[0].purl is not a valid package URL"},
+		{"purl subpath leaving its package", "CycloneDX", cdx(`{"name":"a","purl":"pkg:npm/a@1#../../etc/passwd"}`), "components[0].purl is not a valid package URL"},
 		{"purl without a type", "CycloneDX", cdx(`{"name":"a","purl":"pkg:/a@1"}`), "components[0].purl is not a valid package URL"},
 		{"not a cpe", "CycloneDX", cdx(`{"name":"a","cpe":"file:///etc/passwd"}`), "components[0].cpe is not a valid CPE"},
 		{"nested error names its path", "CycloneDX", cdx(`{"name":"a"},{"name":"b","components":[{"name":"c","purl":"x"}]}`), "components[1].components[0].purl is not a valid package URL"},
@@ -253,7 +273,7 @@ func TestWriteCDX(t *testing.T) {
 			t.Errorf("copy has %q: %s", bad, out)
 		}
 	}
-	for _, want := range []string{`"specVersion":"1.6"`, `"metadata":{"component":{"name":"acme-gateway","type":"application","version":"2.4.1"}}`,
+	for _, want := range []string{`"specVersion":"1.6"`, `"metadata":{"component":{"name":"acme-gateway","type":"file","version":"2.4.1"}}`,
 		`{"license":{"id":"MIT"}}`, `{"expression":"MIT OR Apache-2.0"}`, `{"license":{"name":"Acme Licence"}}`,
 		// the matchers read a scoped npm package's name, and a Maven groupId, from group
 		`"group":"@types","name":"ws"`, `"group":"org.example","name":"log4j-core"`} {

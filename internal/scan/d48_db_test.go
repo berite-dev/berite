@@ -348,6 +348,8 @@ func TestRescanDB(t *testing.T) {
 	sbomCols := `NULL::text target, NULL::bigint repo_id, NULL::text ref, NULL::int pr, NULL::text image, 'sbom' type, NULL::bool untracked`
 	sbomID := ins(sbomP, old, "done", sbomCols)
 	s.Pool.Exec(ctx, `UPDATE scan SET scanner = 'grype,osv-scanner,grant', sbom = '{"product": "p", "components": 3, "previous_components": 9, "warning": "w"}' WHERE id = $1`, sbomID)
+	// a later import too big for its matchers: rescanning it would fail the same way, so the last good SBOM is re-matched
+	s.Pool.Exec(ctx, `UPDATE scan SET error = 'scanner_oom', sbom = '{"product": "p", "components": 20000}' WHERE id = $1`, ins(sbomP, old, "failed", sbomCols))
 	s.Pool.Exec(ctx, "UPDATE scan SET error = 'sbom_missing' WHERE id = $1", ins(sbomGone, old, "failed", sbomCols))
 	var before int64
 	s.Pool.QueryRow(ctx, "SELECT max(id) FROM scan").Scan(&before)

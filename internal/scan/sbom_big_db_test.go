@@ -16,6 +16,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // TestSBOMScanBig: the worker matches a ~45 MiB SBOM at every import cap (names and versions 8 MiB in total, 2 KiB
@@ -139,3 +142,70 @@ func TestSBOMScanBig(t *testing.T) {
 		})
 	}
 }
+
+// TestSBOMScanBatches: an SBOM scan sends its finding upserts in batches of at most 1,000, so the worker never holds
+// (and encodes) one batch of every finding. One old Debian kernel package gives Grype over 4,000 matches. Needs
+// DATABASE_URL, BERITE_VULNDB_DIR, Docker and the scanner images.
+func TestSBOMScanBatches(t *testing.T) {
+	s, ctx := e2eService(t, t.TempDir())
+	cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sizes := &batchSizes{}
+	cfg.ConnConfig.Tracer = sizes
+	if s.Pool, err = pgxpool.NewWithConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Pool.Close) // after the cleanup below, which runs first
+	tag := "bbatch-" + randHex(4)
+	t.Cleanup(func() {
+		c := context.Background()
+		s.Pool.Exec(c, "DELETE FROM finding WHERE asset = $1", "sbom://"+tag)
+		s.Pool.Exec(c, "DELETE FROM job WHERE payload->>'scan_id' IN (SELECT id::text FROM scan WHERE path = $1)", "sbom://"+tag)
+		s.Pool.Exec(c, "DELETE FROM scan WHERE path = $1", "sbom://"+tag)
+	})
+	r := httptest.NewRequest("POST", "/v1/imports?name="+tag, strings.NewReader(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[
+		{"type":"operating-system","name":"debian","version":"11"},
+		{"name":"linux","version":"5.10.237-1","purl":"pkg:deb/debian/linux@5.10.237-1?distro=debian-11"}]}`))
+	r.Header.Set("Content-Type", "application/vnd.cyclonedx+json")
+	w := httptest.NewRecorder()
+	s.Import(w, r)
+	var out struct{ ID int64 }
+	if json.Unmarshal(w.Body.Bytes(), &out); w.Code != 202 {
+		t.Fatalf("import: %d %s", w.Code, w.Body)
+	}
+	s.Pool.Exec(ctx, "DELETE FROM job WHERE payload->>'scan_id' = $1", strconv.FormatInt(out.ID, 10)) // run here, not by a worker
+	sizes.max.Store(0)
+	err = s.RunJob(ctx, []byte(fmt.Sprintf(`{"scan_id":%d}`, out.ID)))
+	var status string
+	var findings int
+	s.Pool.QueryRow(ctx, "SELECT status, (SELECT count(*) FROM finding WHERE asset = $2) FROM scan WHERE id = $1", out.ID, "sbom://"+tag).Scan(&status, &findings)
+	t.Logf("scan %d: %s, %d findings, largest batch %d", out.ID, status, findings, sizes.max.Load())
+	switch {
+	case err != nil || status != "done":
+		t.Fatalf("scan %d: %s %v", out.ID, status, err)
+	case findings <= 1000:
+		t.Fatalf("%d findings: too few to test the batches", findings)
+	case sizes.max.Load() > 1000:
+		t.Errorf("a batch of %d upserts, want at most 1,000", sizes.max.Load())
+	}
+}
+
+// batchSizes is a pgx tracer that keeps the length of the largest batch sent.
+type batchSizes struct{ max atomic.Int64 }
+
+func (b *batchSizes) TraceBatchStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceBatchStartData) context.Context {
+	for n := int64(d.Batch.Len()); ; {
+		if m := b.max.Load(); n <= m || b.max.CompareAndSwap(m, n) {
+			return ctx
+		}
+	}
+}
+
+func (b *batchSizes) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+func (b *batchSizes) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData)     {}
+func (b *batchSizes) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+func (b *batchSizes) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData)     {}

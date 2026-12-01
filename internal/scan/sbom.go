@@ -56,7 +56,7 @@ type sbomDoc struct {
 	Product     string `json:"product"`
 	Version     string `json:"version"` // of the product, as the SBOM gives it; not in the asset
 	Components  int    `json:"components"`
-	WithoutPURL int    `json:"without_purl"`
+	WithoutPURL int    `json:"without_purl"` // the operating system aside: Grype reads the distro from it, no package
 	describes   []string
 }
 
@@ -152,6 +152,13 @@ func (p *sbomReader) cyclonedx(doc *sbomDoc) error {
 				c, err := p.cdxComponent("metadata.component") // the product itself, not one of its components
 				if c != nil {
 					doc.Product, doc.Version = c.name, c.version
+					// Trivy names an image name:tag (or name@digest) and gives no version: the tag is the version, so a new tag
+					// is a version of the same product
+					if j := strings.LastIndexByte(c.name, '/') + 1; c.typ == "container" && c.version == "" {
+						if i := j + strings.IndexAny(c.name[j:], ":@"); i > j {
+							doc.Product, doc.Version = c.name[:i], c.name[i+1:]
+						}
+					}
 				}
 				return err
 			})
@@ -524,19 +531,23 @@ func plainRef(s string, n int) bool {
 var purlType = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9.+-]*$`)
 
 // validPURL: pkg:<type>/<namespace and name>[@version][?qualifiers][#subpath] with no "." or ".." path segment
-// (percent-decoded too), so nothing that reads it as a path leaves its namespace.
+// (percent-decoded too) in the name or the subpath, so nothing that reads it as a path leaves its namespace, and
+// no decoded segment hides a control, invisible or invalid UTF-8 character.
 func validPURL(s string) bool {
 	rest, ok := strings.CutPrefix(s, "pkg:")
 	typ, rest, slash := strings.Cut(rest, "/")
 	if !ok || !slash || !purlType.MatchString(typ) || !plainRef(s, maxSBOMRef) {
 		return false
 	}
-	if i := strings.IndexAny(rest, "?#"); i >= 0 {
-		rest = rest[:i]
+	rest, sub, _ := strings.Cut(rest, "#")
+	rest, _, _ = strings.Cut(rest, "?")
+	segs := strings.Split(rest, "/")
+	if sub = strings.Trim(sub, "/"); sub != "" { // the spec ignores a subpath's leading and trailing /
+		segs = append(segs, strings.Split(sub, "/")...)
 	}
-	for _, seg := range strings.Split(rest, "/") {
+	for _, seg := range segs {
 		// an encoded / or \ would make one segment several to whatever decodes it as a path
-		if u, err := url.PathUnescape(seg); err != nil || u == "." || u == ".." || u == "" || strings.ContainsAny(u, `/\`) {
+		if u, err := url.PathUnescape(seg); err != nil || u == "." || u == ".." || u == "" || strings.ContainsAny(u, `/\`) || !plainRef(u, maxSBOMRef) {
 			return false
 		}
 	}
@@ -762,7 +773,7 @@ func (s *Service) importSBOM(w http.ResponseWriter, r *http.Request, format stri
 		// Duplicates staged once; the described packages are the product, and SPDX FILE packages no matcher reads.
 		if err := tx.QueryRow(ctx, `WITH c AS (SELECT DISTINCT type, grp, name, version, purl, cpe, licenses FROM sbom_upload WHERE ref <> ALL($3) AND type <> 'file'),
 			s AS (INSERT INTO scan (path, scanner, type, sbom) SELECT $1, $2, 'sbom', jsonb_build_object('format', $4::text, 'spec_version', $5::text,
-				'product', $6::text, 'version', $7::text, 'components', count(*), 'without_purl', count(*) FILTER (WHERE purl IS NULL)) FROM c RETURNING id, sbom),
+				'product', $6::text, 'version', $7::text, 'components', count(*), 'without_purl', count(*) FILTER (WHERE purl IS NULL AND type <> 'operating-system')) FROM c RETURNING id, sbom),
 			i AS (INSERT INTO import_component (scan_id, type, grp, name, version, purl, cpe, licenses) SELECT s.id, c.* FROM s, c)
 			SELECT id, (sbom->>'components')::int, (sbom->>'without_purl')::int FROM s`,
 			sbomAsset(doc.Product), strings.Join([]string{grype.name, osv.name, grant.name}, ","), append([]string{}, doc.describes...),
@@ -839,11 +850,23 @@ func (s *Service) runSBOM(ctx context.Context, scanID int64, asset string, from 
 		return err
 	}
 	queueUpsert, flush := s.upserter(ctx, scanID, "", asset)
-	q := func(u up) error { u.file = cmp.Or(u.file, "."); return queueUpsert(u) } // the SBOM has no files: the whole of it
-	raw, osvGaps, eolGaps, err := s.matchDeps(ctx, sbom, dbUser, asset, q, nil)
+	queued := 0
+	// Used only after saving, so it may send: in batches of 1,000, since a big SBOM's findings would cost the worker
+	// its memory in one. The SBOM has no files: a finding's file is the whole of it.
+	q := func(u up) error {
+		if queued++; queued%1000 == 0 {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		u.file = cmp.Or(u.file, ".")
+		return queueUpsert(u)
+	}
+	reports, osvGaps, eolGaps, err := s.match(ctx, sbom, dbUser)
 	if err != nil {
 		return err
 	}
+	raw := len(reports)
 	gr := grant
 	spec := docker.Spec{User: "65534:65534", Mounts: []docker.Mount{{Type: "bind", Source: sbom, Target: "/in/sbom.cdx.json", ReadOnly: true}, docker.Tmp}}
 	var reps []licReport
@@ -854,7 +877,7 @@ func (s *Service) runSBOM(ctx context.Context, scanID int64, asset string, from 
 		return err
 	}
 	steps(ctx).end(gr.title)
-	// Grant lists metadata.component too: the product itself is no package of it
+	// A copy stored before the product was written as a file has Grant list the product: it is no package of itself
 	hits, licGaps := licenseFindings(reps, map[string]bool{"": inv.licensed}, s.LicenseDeny, map[string]bool{"\x00" + doc.Product: true})
 	for i := range licGaps {
 		licGaps[i].File, licGaps[i].Ecosystem, licGaps[i].Reason = ".", "", sbomNoLicenseReason // the whole SBOM, not Grant's file and package type
@@ -862,9 +885,12 @@ func (s *Service) runSBOM(ctx context.Context, scanID int64, asset string, from 
 	if err := s.saving(ctx, scanID); err != nil {
 		return err
 	}
-	// Licence hits are queued in batches of 1,000, with their purls from a second read of the stored SBOM: holding
-	// every hit's upsert and purl at once costs a big SBOM's worker its memory. Grant names a scoped npm package
-	// @scope/name and gives a Maven groupId apart, so both are keyed group/name@version, as sbomInventory reads them.
+	if err := s.queueDeps(asset, reports, q, nil); err != nil {
+		return err
+	}
+	// Licence hits are queued with their purls from a second read of the stored SBOM: holding every hit's upsert and
+	// purl at once costs a big SBOM's worker its memory. Grant names a scoped npm package @scope/name and gives a
+	// Maven groupId apart, so both are keyed group/name@version, as sbomInventory reads them.
 	byKey := map[string][]licHit{}
 	for _, l := range hits {
 		k := l.name + "@" + l.version
@@ -875,11 +901,7 @@ func (s *Service) runSBOM(ctx context.Context, scanID int64, asset string, from 
 	}
 	put := func(purl string, ls []licHit) error {
 		for _, l := range ls {
-			if raw++; raw%1000 == 0 {
-				if err := flush(); err != nil {
-					return err
-				}
-			}
+			raw++
 			if err := q(s.licenseUp(asset, purl, l)); err != nil {
 				return err
 			}
@@ -1008,7 +1030,8 @@ var bareDistro = regexp.MustCompile(`^(pkg:(?:apk|deb|rpm)/([a-z0-9][a-z0-9._-]*
 // upload. Without its group a scoped npm package is matched as its unscoped namesake (@types/ws as ws).
 func writeCDX(w io.Writer, doc *sbomDoc, next func() (*sbomComponent, error)) error {
 	bw := bufio.NewWriter(w)
-	product, _ := json.Marshal(map[string]string{"type": "application", "name": doc.Product, "version": doc.Version})
+	// type file, as Syft writes a folder: Syft's SPDX export names only a file or container product, else "unknown"
+	product, _ := json.Marshal(map[string]string{"type": "file", "name": doc.Product, "version": doc.Version})
 	fmt.Fprintf(bw, `{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{"component":%s},"components":[`, product)
 	enc := json.NewEncoder(bw)
 	for n := 0; ; n++ {
