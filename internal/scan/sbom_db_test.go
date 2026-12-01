@@ -144,8 +144,9 @@ func TestSBOMImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, hdr = post("name="+tag+"-alpine", "application/spdx+json", string(trivy))
-	id, path, sbom = accepted("spdx", code, out, hdr, 15, 1)
-	want = map[string]any{"format": "SPDX", "spec_version": "2.3", "product": tag + "-alpine", "version": "", "components": float64(15), "without_purl": float64(1)}
+	id, path, sbom = accepted("spdx", code, out, hdr, 15, 0)
+	// the operating system has no purl but isn't an unchecked package: Grype reads the distro from it
+	want = map[string]any{"format": "SPDX", "spec_version": "2.3", "product": tag + "-alpine", "version": "", "components": float64(15), "without_purl": float64(0)}
 	got := staged(id)
 	if path != "sbom://"+tag+"-alpine" || !reflect.DeepEqual(sbom, want) || len(got) != 15 {
 		t.Errorf("spdx: %s %v %+v", path, sbom, got)

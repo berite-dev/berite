@@ -1283,6 +1283,11 @@ func (s *Service) matchDeps(ctx context.Context, sbom, dbUser, asset string, que
 	if err != nil {
 		return 0, nil, nil, err
 	}
+	return len(reports), osvGaps, eolGaps, s.queueDeps(asset, reports, queueUpsert, reach)
+}
+
+// queueDeps queues one dependency finding per merged report on asset.
+func (s *Service) queueDeps(asset string, reports []report, queueUpsert func(up) error, reach func(depFinding) *bool) error {
 	for _, f := range merge(reports) {
 		k := s.fingerprint(key("dependency", asset, f.pkg, f.vulnID))
 		var r *bool
@@ -1297,11 +1302,11 @@ func (s *Service) matchDeps(ctx context.Context, sbom, dbUser, asset string, que
 			if err := queueUpsert(up{key: k, kind: "dependency", scanner: src.scanner, ruleID: f.vulnID, title: f.title, file: f.file,
 				severity: f.severity, purl: f.purl, sourceID: src.id, fixedIn: f.fixedIn, reachable: r, confidence: conf, description: desc,
 				exploit: f.exploit}); err != nil {
-				return 0, nil, nil, err
+				return err
 			}
 		}
 	}
-	return len(reports), osvGaps, eolGaps, nil
+	return nil
 }
 
 // bundledNote explains a low-confidence malware match on a package.json that was not installed from the registry.

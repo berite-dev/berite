@@ -68,7 +68,9 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 				WHEN repo_id IS NOT NULL AND (ref = 'HEAD' OR ref ~ '^([0-9a-f]{40}|[0-9a-f]{64})$') THEN 'repo ' || repo_id
 				ELSE 'path ' || path || ' ' || coalesce(ref, '') END AS unit FROM last) u
 			ORDER BY unit, id DESC)
-		SELECT path, scanner, include_untracked, target, repo_id, CASE WHEN unit LIKE 'repo %' THEN 'HEAD' ELSE ref END, image, cloud, CASE WHEN type = 'sbom' THEN id END FROM cur
+		-- an SBOM import re-matches the newest SBOM a scan finished on: one that failed (scanner_oom) would fail again
+		SELECT path, scanner, include_untracked, target, repo_id, CASE WHEN unit LIKE 'repo %' THEN 'HEAD' ELSE ref END, image, cloud,
+			CASE WHEN type = 'sbom' THEN coalesce((SELECT max(p.id) FROM scan p WHERE p.path = cur.path AND p.type = 'sbom' AND p.status = 'done'), id) END FROM cur
 		WHERE (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (`+permanentFailures+`)) AND finished_at < now() - $1::interval AND (ref IS NULL OR repo_id IS NOT NULL)
 		AND NOT EXISTS (SELECT 1 FROM scan q WHERE q.path = cur.path AND q.ref IS NOT DISTINCT FROM cur.ref AND q.status IN ('queued', 'running'))
 		-- a repo with a queued scan gets no rescan, so rescans never fill its webhook queue (maxQueuedHooks)

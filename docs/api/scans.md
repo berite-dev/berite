@@ -120,7 +120,7 @@ A pull request scan reads its target branch's file; if that branch has none, `pa
 |---|---|
 | `format`, `spec_version` | `CycloneDX` 1.4 to 1.7, or `SPDX` 2.2 or 2.3 |
 | `product`, `version` | The product, and its version as the SBOM gives it (`""` if none) |
-| `components`, `without_purl` | Components Berite kept, and how many of them have no package URL |
+| `components`, `without_purl` | Components Berite kept, and how many of them have no package URL (not counting an `operating-system` component, which names the distribution) |
 | `previous_components` | `components` of the product's last SBOM; `null` for its first |
 | `warning` | Only when this SBOM lists fewer than half of `previous_components`: findings it no longer lists were still marked fixed. See [Import an SBOM](../use/sbom-import.md#the-next-version) |
 

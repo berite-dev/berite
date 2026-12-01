@@ -15,7 +15,7 @@ Your administrator turns them on with `BERITE_RESCAN_INTERVAL`, for example `24h
 - A repository is rescanned on its default branch, not commit by commit.
 - A repository that already has a queued scan, for example from a webhook, gets no extra rescan.
 - Something whose last scan failed because it can't be scanned as it is (the image is gone, the folder was removed, the repository was deleted, it's too large) isn't rescanned until a scan you start by hand succeeds.
-- An imported SBOM is rescanned from Berite's stored copy of the product's last SBOM, matched against the latest vulnerability data; nobody uploads it again. If that copy is gone (`sbom_missing`), import the SBOM again.
+- An imported SBOM is rescanned from Berite's stored copy of the product's last SBOM, matched against the latest vulnerability data; nobody uploads it again. It uses the newest SBOM whose scan finished: an SBOM whose import failed, for example with `scanner_oom`, is skipped. If that copy is gone (`sbom_missing`), import the SBOM again.
 
 !!! warning "Not verified yet"
     Scheduled rescans weren't run on our fresh test install. Rescans of imported SBOMs were: with `BERITE_RESCAN_INTERVAL=1m`, each product got a new `sbom` scan with the same components a minute after its last one.

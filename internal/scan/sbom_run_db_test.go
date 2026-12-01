@@ -175,6 +175,11 @@ func TestSBOMScanE2E(t *testing.T) {
 		!bytes.Contains(spdxOut, []byte("minimist")) || !bytes.Contains(sarifOut, []byte("pkg:npm/lodash@4.17.20")) {
 		t.Errorf("exports: cdx %.200s\nspdx %.200s\nsarif %.200s", cdxOut, spdxOut, sarifOut)
 	}
+	// the SPDX export names the product, as the CycloneDX one does (not Syft's "unknown")
+	var spdxDoc struct{ Name string }
+	if json.Unmarshal(spdxOut, &spdxDoc); spdxDoc.Name != tag+"-gw" {
+		t.Errorf("SPDX export named %q, want %q", spdxDoc.Name, tag+"-gw")
+	}
 
 	// v2 without lodash (4 of 5 components): lodash fixed on this product only, no warning
 	v2 := upload("name="+tag+"-gw", "application/vnd.cyclonedx+json", v("1.1", mini, pad, blob, tool))
