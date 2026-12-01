@@ -9,7 +9,7 @@ test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
-const MODES = ['Directory', 'Web app URL', 'Container image', 'Repository', 'Cloud account', 'Import SARIF'];
+const MODES = ['Directory', 'Web app URL', 'Container image', 'Repository', 'Cloud account', 'Import SARIF', 'Import SBOM'];
 // a closed select keeps this much beside its text for the arrow; an option in a group is indented in the list
 const ARROW = 24;
 const GROUP_INDENT = 16;

@@ -54,6 +54,8 @@ func planned(typ, names string, cloud, image, target, ref *string) int {
 	switch {
 	case typ == "import", cloud != nil:
 		return 1 // SARIF import; Prowler
+	case typ == "sbom":
+		return 4 // Syft (the SPDX export), Grype, OSV-Scanner, Grant
 	case image != nil:
 		return 6 // Image export, Syft, Gitleaks, Trivy, Grype, OSV-Scanner
 	case target != nil:

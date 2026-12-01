@@ -50,6 +50,7 @@ const S = {
   get cloud() { return scan((s) => s.cloud, 'a cloud account') },
   get azure() { return scan((s) => s.cloud === 'azure', 'an Azure subscription') },
   get gaps() { return scan((s) => s.path === 'juice-shop', 'juice-shop') },
+  get sbomDrop() { return scan((s) => s.sbom?.warning, 'an SBOM import with the component-drop warning') },
 }
 // Which finding each detail shot opens: the first row on screen that passes the test (so it is visible in the list).
 const F = {
@@ -101,6 +102,11 @@ const SHOTS = {
   get 'scan-start-image'() { return ['/scans', ['.title-row'], start('Container image', S.image.image)] },
   get 'scan-start-webapp'() { return ['/scans', ['.title-row'], start('Web app URL', S.dast.target)] },
   'scan-start-cloud': ['/scans', ['.title-row'], start('Cloud account')],
+  'scan-start-sbom': ['/scans', ['.title-row'], async (p) => {
+    await start('Import SBOM')(p)
+    await p.locator('#scan-file').setInputFiles({ name: 'shop-api-1.6.0.cdx.json', mimeType: 'application/json', buffer: Buffer.from('{"bomFormat":"CycloneDX","specVersion":"1.6"}') })
+    await p.locator('#scan-product').fill('shop-api')
+  }],
   'scans-list': ['/scans', ['.title-row', '.list']],
   get 'scan-counts'() { return [`/scans/${S.code.id}`, ['.crumb', '.kpis']] },
   get 'scan-gaps'() { return [`/scans/${S.gaps.id}`, ['.kpis', '.gaps']] },
@@ -108,6 +114,7 @@ const SHOTS = {
   get 'scan-image'() { return [`/scans/${S.image.id}`, ['.crumb', '.pair']] },
   get 'scan-cloud'() { return [`/scans/${S.cloud.id}`, ['.crumb', '.pair'], null, ['.pair']] }, // on a phone the coverage gaps sit between them
   get 'scan-cloud-azure'() { return [`/scans/${S.azure.id}`, ['.crumb', '.pair'], null, ['.pair']] },
+  get 'scan-sbom'() { return [`/scans/${S.sbomDrop.id}`, ['.crumb', '.kpis']] },
   repos: ['/repos', ['.title-row', '.list']],
   network: ['/network', ['.title-row', '.note']],
 }

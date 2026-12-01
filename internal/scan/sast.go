@@ -1025,13 +1025,26 @@ var (
 // Import handles POST /v1/imports?path=<dir under BERITE_SCAN_ROOT> or ?repo_id=N[&ref=R] with a SARIF 2.1.0 body
 // (≤ 20 MiB). The api validates and normalises every result into import_result and queues a scan of type import; the
 // worker turns them into sast findings on that asset (runImport). 202 {"id", "status", "results"}; 400 invalid
-// SARIF or parameters; 413 over 20 MiB.
+// SARIF or parameters; 413 over 20 MiB. A CycloneDX or SPDX JSON Content-Type is an SBOM import (importSBOM).
 func (s *Service) Import(w http.ResponseWriter, r *http.Request) {
-	if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct != "application/json" && ct != "application/sarif+json" {
-		web.JSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/sarif+json or application/json"})
+	switch ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct {
+	case "application/vnd.cyclonedx+json":
+		s.importSBOM(w, r, "CycloneDX")
+		return
+	case "application/spdx+json":
+		s.importSBOM(w, r, "SPDX")
+		return
+	case "application/json", "application/sarif+json": // application/json stays SARIF for existing clients
+	default:
+		web.JSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": cmp.Or(unsupportedSBOM[ct],
+			"Content-Type must be application/sarif+json, application/json, application/vnd.cyclonedx+json or application/spdx+json")})
 		return
 	}
 	q := r.URL.Query()
+	if q.Has("name") {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "name is for SBOM imports; a SARIF import takes path or repo_id (+ ref)"})
+		return
+	}
 	var path, asset string
 	var repoID *int64
 	var ref *string

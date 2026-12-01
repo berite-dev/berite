@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-16
+revision_date: 2026-12-01
 ---
 
 # Exports
@@ -31,3 +31,5 @@ curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1/sarif -o findings.sarif
 - **SARIF:** load it into DefectDojo or GitHub code scanning. Ignored findings come with a suppression and your reason: `kind` `external` when you ignored them in Berite, `inSource` when the repository's `.beriteignore` did. See [Triage](triage.md#in-exports).
 
 A web app result in SARIF points at its URL, not a file. Scans made before SPDX export existed have only the CycloneDX file; the SPDX button explains that.
+
+For an [imported SBOM](sbom-import.md), **Download SBOM** gives Berite's copy, normalised from your upload: CycloneDX 1.6 with the product and the components Berite checked (type, group, name, version, package URL, CPE and licenses), nothing else from your file. The SPDX file is converted from that copy.

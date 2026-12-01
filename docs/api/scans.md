@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-23
+revision_date: 2026-11-29
 ---
 
 # Scans
@@ -57,6 +57,7 @@ Errors you'll meet:
   "cloud_results": null,
   "scanner": "gitleaks,syft,grype,osv-scanner,trivy,grant,bandit,gosec,opengrep,govulncheck",
   "type": "scan",
+  "sbom": null,
   "include_untracked": false,
   "status": "done",
   "error": null,
@@ -98,9 +99,47 @@ Errors you'll meet:
 
 A pull request scan reads its target branch's file; if that branch has none, `patterns` is `0`.
 
+### SBOM imports
+
+`type` is `scan` for a scan you started, `import` for a [SARIF import](imports.md#sarif) and `sbom` for an [SBOM import](imports.md#sbom). An SBOM import's `path` is `sbom://` and the product, and its `sbom` field says what the file held (`null` for every other scan):
+
+```json
+"sbom": {
+  "format": "CycloneDX",
+  "product": "shop-api",
+  "version": "1.6.0",
+  "warning": "This SBOM lists 1 component, the last one listed 3. Findings missing from it were marked fixed.",
+  "components": 1,
+  "spec_version": "1.6",
+  "without_purl": 0,
+  "previous_components": 3
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `format`, `spec_version` | `CycloneDX` 1.4 to 1.7, or `SPDX` 2.2 or 2.3 |
+| `product`, `version` | The product, and its version as the SBOM gives it (`""` if none) |
+| `components`, `without_purl` | Components Berite kept, and how many of them have no package URL |
+| `previous_components` | `components` of the product's last SBOM; `null` for its first |
+| `warning` | Only when this SBOM lists fewer than half of `previous_components`: findings it no longer lists were still marked fixed. See [Import an SBOM](../use/sbom-import.md#the-next-version) |
+
+A scheduled rescan of a product is a new `sbom` scan of the stored SBOM, without an upload.
+
 ## List scans
 
-`GET /v1/scans` returns `{"scans":[…]}`, newest first, each scan in the shape above. It takes `limit` and `before`:
+`GET /v1/scans` returns `{"scans":[…]}`, newest first, each scan in the shape above. Filter with `status` (`queued`, `running`, `done`, `failed` or `canceled`) and `type` (`scan`, `import` or `sbom`):
+
+```console
+$ curl -s -H "$auth" 'http://127.0.0.1:8080/v1/scans?type=sbom' | jq -r '.scans[] | [.id, .path, .status, .sbom.version, .sbom.components] | @tsv'
+5	sbom://shop-api	done	1.6.0	1
+4	sbom://shop-api	done	1.5.0	3
+3	sbom://shop-web	done		2
+2	sbom://base-image	done		15
+1	sbom://shop-api	done	1.4.0	4
+```
+
+It takes `limit` and `before` for paging:
 
 ```console
 $ curl -s -H "$auth" 'http://127.0.0.1:8080/v1/scans?limit=0'
@@ -111,7 +150,7 @@ $ curl -s -H "$auth" 'http://127.0.0.1:8080/v1/scans?limit=0'
 
 | Route | Content type | Format |
 |---|---|---|
-| `GET /v1/scans/{id}/sbom` | `application/vnd.cyclonedx+json` | CycloneDX 1.7 |
+| `GET /v1/scans/{id}/sbom` | `application/vnd.cyclonedx+json` | CycloneDX 1.7; for an SBOM import, Berite's normalised copy in CycloneDX 1.6 |
 | `GET /v1/scans/{id}/spdx` | `application/spdx+json` | SPDX 2.3 |
 | `GET /v1/scans/{id}/sarif` | `application/sarif+json` | SARIF 2.1.0 |
 

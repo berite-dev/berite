@@ -42,14 +42,14 @@ func TestRuntimeGrants(t *testing.T) {
 	}
 	want := []string{
 		"berite_api cloud_provider SELECT", "berite_api finding SELECT", "berite_api finding_source SELECT", "berite_api git_provider SELECT",
-		"berite_api hook_delivery DELETE", "berite_api hook_delivery INSERT", "berite_api hook_delivery SELECT", "berite_api import_result INSERT",
+		"berite_api hook_delivery DELETE", "berite_api hook_delivery INSERT", "berite_api hook_delivery SELECT", "berite_api import_component INSERT", "berite_api import_result INSERT",
 		"berite_api repo DELETE", "berite_api repo INSERT", "berite_api repo SELECT", "berite_api scan INSERT", "berite_api scan SELECT",
 		"berite_api schema_migrations SELECT",
 		"berite_worker cloud_provider INSERT", "berite_worker cloud_provider SELECT", "berite_worker cloud_provider UPDATE",
 		"berite_worker finding DELETE", "berite_worker finding INSERT", "berite_worker finding SELECT", "berite_worker finding UPDATE",
 		"berite_worker finding_source INSERT", "berite_worker finding_source SELECT", "berite_worker finding_source UPDATE",
 		"berite_worker git_provider INSERT", "berite_worker git_provider SELECT", "berite_worker git_provider UPDATE",
-		"berite_worker import_result DELETE", "berite_worker import_result SELECT",
+		"berite_worker import_component DELETE", "berite_worker import_component SELECT", "berite_worker import_result DELETE", "berite_worker import_result SELECT",
 		"berite_worker job DELETE", "berite_worker job INSERT", "berite_worker job SELECT", "berite_worker job UPDATE", "berite_worker repo SELECT",
 		"berite_worker scan INSERT", "berite_worker scan SELECT", "berite_worker scan UPDATE", "berite_worker schema_migrations SELECT",
 	}

@@ -6,13 +6,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/berite-dev/berite/internal/queue"
 )
 
 // Scheduled rescans: with BERITE_RESCAN_INTERVAL set, the worker checks once a minute for assets (a dir, a repo
 // at a ref, an image, a DAST target) whose last scan finished (done, or failed for a reason a rescan could fix) longer
 // than the interval ago and has no queued/running scan, and enqueues a copy of that last scan. PR/MR scans and SARIF
-// imports are never rescanned. A repo's commit shas (push webhooks) are rescanned as one HEAD scan, one
-// image's aliases and one DAST origin's paths as one scan each.
+// imports are never rescanned; an SBOM import's rescan re-matches its stored SBOM, with no new upload. A repo's commit
+// shas (push webhooks) are rescanned as one HEAD scan, one image's aliases and one DAST origin's paths as one scan each.
 
 // MinRescanInterval is the smallest BERITE_RESCAN_INTERVAL: below it the worker would do little but rescan.
 const MinRescanInterval = time.Minute
@@ -21,7 +23,7 @@ const MinRescanInterval = time.Minute
 // removed, dir or repo gone, target no longer allowed, over a size cap): it is not rescanned, and shows no next rescan,
 // until a scan by hand ends otherwise. Any other failure (DB out of date, timeout, scanner error) is rescanned.
 const permanentFailures = `'image_missing', 'image_too_large', 'image_unsupported', 'path_rejected', 'target_rejected', 'cloud_not_configured',
-	'repo_deleted', 'repo_rejected', 'repo_too_large'`
+	'repo_deleted', 'repo_rejected', 'repo_too_large', 'sbom_missing'`
 
 // RunRescans enqueues due rescans every minute until ctx ends; nothing when RescanInterval is 0.
 func (s *Service) RunRescans(ctx context.Context) {
@@ -56,8 +58,8 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 		// ref. Due if that newest scan is done, or failed for a reason a rescan could fix, longer than the
 		// interval ago.
 		rows, err := tx.Query(ctx, `WITH last AS (
-			SELECT DISTINCT ON (path, coalesce(ref, '')) id, path, scanner, include_untracked, target, repo_id, ref, image, image_digest, cloud, status, error, finished_at
-			FROM scan WHERE type = 'scan' AND pr IS NULL AND status <> 'canceled' ORDER BY path, coalesce(ref, ''), id DESC -- a canceled scan is no last scan
+			SELECT DISTINCT ON (path, coalesce(ref, '')) id, path, scanner, include_untracked, target, repo_id, ref, image, image_digest, cloud, status, error, finished_at, type
+			FROM scan WHERE type <> 'import' AND pr IS NULL AND status <> 'canceled' ORDER BY path, coalesce(ref, ''), id DESC -- a canceled scan is no last scan
 		), cur AS (
 			SELECT DISTINCT ON (unit) * FROM (SELECT *, CASE
 				WHEN image IS NOT NULL THEN 'image ' || coalesce(image_digest, -- a queued or failed scan has no ID yet: the asset's last known one
@@ -66,7 +68,7 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 				WHEN repo_id IS NOT NULL AND (ref = 'HEAD' OR ref ~ '^([0-9a-f]{40}|[0-9a-f]{64})$') THEN 'repo ' || repo_id
 				ELSE 'path ' || path || ' ' || coalesce(ref, '') END AS unit FROM last) u
 			ORDER BY unit, id DESC)
-		SELECT path, scanner, include_untracked, target, repo_id, CASE WHEN unit LIKE 'repo %' THEN 'HEAD' ELSE ref END, image, cloud FROM cur
+		SELECT path, scanner, include_untracked, target, repo_id, CASE WHEN unit LIKE 'repo %' THEN 'HEAD' ELSE ref END, image, cloud, CASE WHEN type = 'sbom' THEN id END FROM cur
 		WHERE (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (`+permanentFailures+`)) AND finished_at < now() - $1::interval AND (ref IS NULL OR repo_id IS NOT NULL)
 		AND NOT EXISTS (SELECT 1 FROM scan q WHERE q.path = cur.path AND q.ref IS NOT DISTINCT FROM cur.ref AND q.status IN ('queued', 'running'))
 		-- a repo with a queued scan gets no rescan, so rescans never fill its webhook queue (maxQueuedHooks)
@@ -80,11 +82,12 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 			untracked               bool
 			target, ref, img, cloud *string
 			repoID                  *int64
+			sbom                    *int64 // an SBOM import: its last scan, whose stored SBOM is re-matched
 		}
 		var todo []due
 		for rows.Next() {
 			var d due
-			if err := rows.Scan(&d.path, &d.names, &d.untracked, &d.target, &d.repoID, &d.ref, &d.img, &d.cloud); err != nil {
+			if err := rows.Scan(&d.path, &d.names, &d.untracked, &d.target, &d.repoID, &d.ref, &d.img, &d.cloud, &d.sbom); err != nil {
 				rows.Close()
 				return err
 			}
@@ -107,6 +110,18 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 					continue
 				}
 				repos[*d.repoID] = true
+			}
+			if d.sbom != nil { // no new upload: the copy re-matches the stored SBOM against today's data
+				var id int64
+				if err := tx.QueryRow(ctx, `INSERT INTO scan (path, scanner, type, sbom) SELECT path, scanner, type, sbom - 'previous_components' - 'warning'
+					FROM scan WHERE id = $1 RETURNING id`, *d.sbom).Scan(&id); err != nil {
+					return err
+				}
+				if err := queue.Enqueue(ctx, tx, JobKind, map[string]int64{"scan_id": id, "from": *d.sbom}); err != nil {
+					return err
+				}
+				n++
+				continue
 			}
 			if _, err := s.enqueue(ctx, tx, d.path, d.names, d.untracked, d.target, d.repoID, d.ref, nil, d.img, d.cloud, ""); err != nil {
 				return err

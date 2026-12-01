@@ -283,6 +283,10 @@ func TestOSVSBOM(t *testing.T) {
 	if _, _, _, err := osvSBOM(strings.NewReader(`{"components":[{"purl":"pkg:npm/a@1"}`), io.Discard); err == nil {
 		t.Error("truncated SBOM accepted")
 	}
+	// No locations (an SBOM import): no purl kept in memory for parseOSV, so a big SBOM costs the worker nothing here.
+	if _, locs, _, err := osvSBOM(strings.NewReader(`{"components":[{"purl":"pkg:npm/a@1"},{"purl":"pkg:npm/b@1"}]}`), io.Discard); err != nil || len(locs) != 0 {
+		t.Errorf("locations: %v %v, want none", locs, err)
+	}
 }
 
 // Fix versions: Grype's fix.versions and OSV's "fixed" events of this package's ranges, filtered to versions

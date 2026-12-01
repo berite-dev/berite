@@ -57,9 +57,12 @@ export const startScan = async (body) => (await api('/v1/scans', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })).json()
 
-/** POST /v1/imports?path=… or ?repo_id=… with a SARIF file as the body: `{id, status, results}`. */
-export const importSarif = async (query, file) => (await api(`/v1/imports?${new URLSearchParams(query)}`, {
-  method: 'POST', headers: { 'Content-Type': 'application/sarif+json' }, body: file,
+/**
+ * POST /v1/imports with a file as the body; the Content-Type says what it is. SARIF (?path=… or ?repo_id=…):
+ * `{id, status, results}`; CycloneDX or SPDX JSON (?name=… optional): `{id, status, product, components, without_purl}`.
+ */
+export const importFile = async (query, file, type = 'application/sarif+json') => (await api(`/v1/imports?${new URLSearchParams(query)}`, {
+  method: 'POST', headers: { 'Content-Type': type }, body: file,
 })).json()
 
 /** POST /v1/repos: the repo, new (201) or the one already registered (200). */

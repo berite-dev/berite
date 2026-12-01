@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, all, download, isLive, stateWord, usePoll } from '../api.js'
-import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp } from '../format.js'
+import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 
 const route = useRoute()
@@ -45,7 +45,7 @@ watch(() => route.params.id, (id) => { if (id) load() }, { immediate: true })
 const done = computed(() => scan.value?.status === 'done')
 const mcpIgnored = computed(() => found.value?.filter((f) => viaMcp(f) === 'ignored').length ?? 0)
 const exports = [
-  { key: 'sbom', label: 'Download SBOM', what: 'CycloneDX JSON: every component the scan found.', ext: 'cdx.json' },
+  { key: 'sbom', label: 'Download SBOM', what: 'CycloneDX JSON: every component the scan found.', upload: 'CycloneDX JSON: Berite’s copy, normalised from your upload; the components it matched.', ext: 'cdx.json' },
   // converted from the CycloneDX SBOM when the scan finishes; older scans have none (404)
   { key: 'spdx', label: 'Download SPDX', what: 'SPDX 2.3 JSON: the same components, for tools that read SPDX.', ext: 'spdx.json', gone: 'This scan is from before SPDX exports, so it has the CycloneDX SBOM only. Scan again to get an SPDX file.' },
   { key: 'sarif', label: 'Download SARIF', what: 'SARIF 2.1.0: this scan’s findings, one result per finding with the scanners that found it.', ext: 'sarif' },
@@ -141,6 +141,7 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
           <span v-else-if="!error" class="skel" />
         </p>
         <ScanProgress v-if="scan" :scan="scan" return-focus="scan-state" @update="(s) => { scan = s; kick() }" @refresh="() => fetchScan().then(kick, () => {})" />
+        <p v-if="scan?.sbom" class="sub">{{ sbomText(scan.sbom) }}</p>
       </div>
     </div>
 
@@ -148,7 +149,12 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
 
     <template v-else>
       <div v-if="scan?.status === 'failed'" class="failure panel" role="alert">
-        <strong>{{ errorText(scan.error) }}</strong>
+        <strong>{{ errorText(scan.error, scan.type) }}</strong>
+      </div>
+      <!-- an SBOM with under half the components of the product's last one: what it fixed may be a broken export -->
+      <div v-if="scan?.sbom?.warning" class="failure caution panel">
+        <strong>{{ scan.sbom.warning }}</strong>
+        <span>If this SBOM is incomplete, import a complete one under the same product: those findings then come back, reopened.</span>
       </div>
 
       <dl class="kpis panel" aria-label="Counts">
@@ -188,7 +194,7 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
         </template>
         <ul v-else>
           <li v-for="g in grp.gaps" :key="g.file + g.reason">
-            <span v-if="g.file === '.'">Whole scan <span class="muted">· {{ g.ecosystem }}</span></span>
+            <span v-if="g.file === '.'">Whole scan<span v-if="g.ecosystem" class="muted"> · {{ g.ecosystem }}</span></span>
             <span v-else><span class="mono">{{ g.file }}</span> <span class="muted">· {{ plural(g.count, `${g.ecosystem ?? ''} ${grp.one}`.trim(), `${g.ecosystem ?? ''} ${grp.many}`.trim()) }}</span></span>
             <span>{{ g.reason[0].toUpperCase() + g.reason.slice(1) }}.</span>
             <span class="muted">{{ g.examples.join(', ') }}{{ more(g, grp) }}</span>
@@ -210,7 +216,7 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
             <li v-for="x in shownExports" :key="x.key">
               <button class="btn" :class="{ primary: x === shownExports[0] }" type="button" :disabled="!done || !!saving"
                 :aria-describedby="`${x.key}-what`" @click="save(x)">{{ saving === x.key ? 'Downloading…' : x.label }}</button>
-              <span :id="`${x.key}-what`" class="muted">{{ x.what }}</span>
+              <span :id="`${x.key}-what`" class="muted">{{ (scan?.sbom && x.upload) || x.what }}</span>
             </li>
           </ul>
           <p v-if="scan && !done" class="muted note">{{ ['failed', 'canceled'].includes(scan.status) ? `A ${scan.status} scan has nothing to export.` : 'The exports are ready when the scan is done.' }}</p>
@@ -256,7 +262,7 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
           <RouterLink v-if="repo && found?.length" :to="{ path: '/findings', query: { repo, status: 'all' } }">View all in Findings</RouterLink>
         </div>
         <p v-if="foundError" class="pad-x field-error" role="alert">{{ foundError }} <button class="link" type="button" @click="loadFound(scan.id)">Retry</button></p>
-        <p v-else-if="found && !found.length" class="pad-x muted">None. A later scan of this {{ scan.target ? 'URL' : scan.repo ? 'repository' : scan.image ? 'image' : scan.cloud ? 'account' : 'directory' }} has seen them since, or this scan found nothing.</p>
+        <p v-else-if="found && !found.length" class="pad-x muted">None. A later scan of this {{ scan.target ? 'URL' : scan.repo ? 'repository' : scan.image ? 'image' : scan.cloud ? 'account' : scan.sbom ? 'product' : 'directory' }} has seen them since, or this scan found nothing.</p>
         <table v-else>
           <caption class="sr-only">Up to 8 of the findings this scan was the last to report, most severe first.</caption>
           <thead><tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col" class="c-loc">Location</th><th scope="col" class="c-src">Reported by</th></tr></thead>

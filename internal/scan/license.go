@@ -32,6 +32,7 @@ const DefaultLicenseDeny = "BUSL-1.1,SSPL-1.0,Elastic-2.0,Commons-Clause"
 // licReport is one package × one license Grant listed for it ("" = Grant found none).
 type licReport struct {
 	typ, name, version, license, file string
+	group                             string // a Maven groupId; Grant puts an npm scope in name
 }
 
 // parseGrant streams `grant list -o json`: one report per package, location and license, one with license "" for a
@@ -40,9 +41,9 @@ type licReport struct {
 func parseGrant(r io.Reader, add func(licReport)) error {
 	return jsonstream.Each(r, func(dec *json.Decoder) error {
 		var p struct {
-			Name, Type, Version string
-			Licenses            []struct{ ID, Name string }
-			Locations           []string
+			Name, Type, Version, Group string
+			Licenses                   []struct{ ID, Name string }
+			Locations                  []string
 		}
 		if err := dec.Decode(&p); err != nil {
 			return err
@@ -52,7 +53,7 @@ func parseGrant(r io.Reader, add func(licReport)) error {
 			files = []string{""}
 		}
 		for _, f := range files {
-			rp := licReport{typ: p.Type, name: p.Name, version: p.Version, file: strings.TrimPrefix(f, "/")}
+			rp := licReport{typ: p.Type, name: p.Name, version: p.Version, file: strings.TrimPrefix(f, "/"), group: p.Group}
 			if len(p.Licenses) == 0 {
 				add(rp)
 			}

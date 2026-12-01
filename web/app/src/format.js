@@ -92,8 +92,8 @@ export const prTag = (url, n) => `${url.split('/')[2] === 'github.com' ? '#' : '
 /** A repo scan's ref, + its PR: "0c5d8e1 #12" */
 export const refText = (s) => shortRef(s.ref) + (s.pr ? ` ${prTag(s.repo, s.pr)}` : '')
 
-/** What a scan looked at: the directory, a DAST scan's target URL, an image ref, or a repo scan's owner/repo@ref, + its PR; `scans` tells twin repos apart. */
-export const scanLabel = (s, scans = []) => s.path ?? s.target ?? s.image ?? (s.cloud ? cloudLabel(s.cloud, s.cloud_accounts) : null) ?? (s.repo ? `${fullName(s.repo)}@${refText(s)}${twin(s.repo, scans.map((x) => x.repo))}` : '')
+/** What a scan looked at: the directory, a DAST scan's target URL, an image ref, an SBOM's product, or a repo scan's owner/repo@ref, + its PR; `scans` tells twin repos apart. */
+export const scanLabel = (s, scans = []) => (s.sbom ? `${s.sbom.product} (SBOM)` : null) ?? s.path ?? s.target ?? s.image ?? (s.cloud ? cloudLabel(s.cloud, s.cloud_accounts) : null) ?? (s.repo ? `${fullName(s.repo)}@${refText(s)}${twin(s.repo, scans.map((x) => x.repo))}` : '')
 
 /**
  * Repository label for a finding's asset. Findings carry the absolute asset path, scans the path relative to the
@@ -223,9 +223,12 @@ const ERRORS = {
   image_unsupported: 'A layer of this image is compressed with zstd or is damaged, so Berite can’t read it and nothing was scanned. Rebuild the image with gzip layers, then scan again.',
   cloud_not_configured: 'The worker has no credentials for this cloud provider, so nothing was checked. Set them on the worker (see “Cloud accounts” in the docs), restart it, then scan again.',
   cloud_network: 'The cloud scan network (BERITE_CLOUD_NETWORK) is missing or not internal, so the scanner did not start. Fix that on the worker, then scan again.',
+  sbom_missing: 'The stored SBOM this rescan re-matches is gone, so nothing was checked. Import the product’s SBOM again.',
   cloud_auth: 'The cloud provider rejected the worker’s credentials, or they have expired. Renew them on the worker, restart it, then scan again.',
 }
-export const errorText = (e) => ERRORS[e] ?? 'The scan failed. The worker log has the details; scan again.'
+// An SBOM import has no folder to make smaller; the docs say to split the SBOM.
+const SBOM_OOM = 'A scanner ran out of memory in its sandbox. The worker log names it; split the SBOM, for example one per image or service, and import each part under its own product.'
+export const errorText = (e, type) => (type === 'sbom' && e === 'scanner_oom' ? SBOM_OOM : ERRORS[e]) ?? 'The scan failed. The worker log has the details; scan again.'
 
 // providers as GET /v1/repos reports them: token_set comes from the worker (null = none has reported yet)
 const PROVIDERS = { github: ['GitHub', 'BERITE_GITHUB_TOKEN', 'BERITE_GITHUB_WEBHOOK_SECRET'], gitlab: ['GitLab', 'BERITE_GITLAB_TOKEN', 'BERITE_GITLAB_WEBHOOK_SECRET'] }
@@ -241,6 +244,19 @@ export const webhookText = (p) => (p.webhook ? 'Webhooks on.' : `Webhooks off: s
 /** "Import · semgrep" for a SARIF upload (an import's scanner is its tool names, comma-separated), '' for a scan. */
 export const importText = (s) => (s.type === 'import' ? `Import · ${s.scanner === 'import' ? 'SARIF' : s.scanner.split(',').join(', ')}` : '')
 
+/** "acme-gateway 2.4.1 · CycloneDX 1.6 · 1,234 components (12 without a package URL, not checked)" */
+export const sbomText = ({ product, version, format, spec_version: spec, components, without_purl: bare }) =>
+  `${[product, version].filter(Boolean).join(' ')} · ${format} ${spec} · ${plural(components, 'component')}${bare ? ` (${bare.toLocaleString('en')} without a package URL, not checked)` : ''}`
+
+/**
+ * The Content-Type of an SBOM upload, from its first bytes: the API reads the format from it. Whichever key comes first
+ * wins (SPDX 3 JSON-LD names spdx only in its @context); anything else goes as CycloneDX, so the API's 400 says what's wrong.
+ */
+export function sbomType(head) {
+  const at = (re) => head.search(re) >>> 0 // not found (-1) becomes the largest index
+  return at(/"spdxVersion"|spdx\.org\/rdf/) < at(/"bomFormat"/) ? 'application/spdx+json' : 'application/vnd.cyclonedx+json'
+}
+
 /** https://cwe.mitre.org/… for "CWE-78"; null for anything else, so scanner data never becomes a link target. */
 export const cweUrl = (c) => (/^CWE-\d+$/.test(c) ? `https://cwe.mitre.org/data/definitions/${c.slice(4)}.html` : null)
 
@@ -251,8 +267,8 @@ export function dedent(code) {
   return lines.map((l) => l.slice(Math.min(cut, /^[ \t]*/.exec(l)[0].length))).join('\n')
 }
 
-/** "3.4 MiB" for a file picked for upload; the API's cap is 20 MiB. */
+/** "3.4 MiB" for a file picked for upload (the API's caps: SARIF 20 MiB, SBOM 50 MiB). */
 export const bytes = (n) => (n < 1024 ? `${n}\u00a0B` : n < 1048576 ? `${(n / 1024).toFixed(1)}\u00a0KiB` : `${(n / 1048576).toFixed(1)}\u00a0MiB`) // nbsp: "9.4 KiB" never breaks
 
-/** berite-tow-on-demand-scan-89 */
-export const fileStem = (s) => `berite-${scanLabel(s).replace(/^(https?:)?\/+/, '').replace(/[^\w.-]+/g, '_') || 'root'}-scan-${s.id}`
+/** berite-tow-on-demand-scan-89; an SBOM import's product without the "(SBOM)" */
+export const fileStem = (s) => `berite-${(s.sbom?.product ?? scanLabel(s)).replace(/^(https?:)?\/+/, '').replace(/[^\w.-]+/g, '_') || 'root'}-scan-${s.id}`

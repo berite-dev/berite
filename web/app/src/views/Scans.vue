@@ -1,15 +1,15 @@
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { all, api, startScan, importSarif, isLive, stateWord, usePoll } from '../api.js'
-import { when, whenShort, duration, plural, errorText, unchecked, scanLabel, providerName, tokenText, twin, importText, bytes, shortDigest, CLOUDS, cloudName } from '../format.js'
+import { all, api, startScan, importFile, isLive, stateWord, usePoll } from '../api.js'
+import { when, whenShort, duration, plural, errorText, unchecked, scanLabel, providerName, tokenText, twin, importText, bytes, shortDigest, CLOUDS, cloudName, sbomType } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 
 const router = useRouter()
 const scans = ref(null) // null = loading
 const error = ref('')
 const mode = ref('path') // 'path' = a directory, 'target' = a web app URL (DAST), 'image' = a local image ref, 'cloud' = a cloud account, 'repo_id' = a registered repo; also the API's field name
-const path = ref('') // the directory, the URL, or the repo's branch/commit
+const path = ref('') // the directory, the URL, the repo's branch/commit, or the SBOM's product
 const cloud = ref('aws')
 const repoId = ref('')
 const repoData = ref(null) // GET /v1/repos, loaded on mount
@@ -17,14 +17,21 @@ const startError = ref('')
 const starting = ref(false)
 const mine = ref(0) // the scan started from this screen; its progress goes to the live line
 const live = ref('')
-watch([mode, cloud], () => { startError.value = ''; path.value = '' })
-const MODES = [['path', 'Directory'], ['target', 'Web app URL'], ['image', 'Container image'], ['repo_id', 'Repository'], ['cloud', 'Cloud account'], ['import', 'Import SARIF']]
+// file too: the next mode's file input starts empty, so its hint must not name the last file
+watch([mode, cloud], () => { startError.value = ''; path.value = ''; file.value = null })
+const MODES = [['path', 'Directory'], ['target', 'Web app URL'], ['image', 'Container image'], ['repo_id', 'Repository'], ['cloud', 'Cloud account'], ['import', 'Import SARIF'], ['sbom', 'Import SBOM']]
 const FIELD = { path: 'Directory', target: 'URL', image: 'Image' }
 // Import SARIF: a file from any tool, into a directory ('' = type one) or a registered repo (its default branch)
-const MAX_SARIF = 20 * 1048576 // the API's cap (413 above it)
+// Import SBOM: a CycloneDX or SPDX JSON file, under a product ('' = the name inside the SBOM)
+const MAX = { import: 20 * 1048576, sbom: 50 * 1048576 } // the API's caps (413 above them)
 const file = ref(null)
 const into = ref('')
-const pickFile = (e) => { file.value = e.target.files[0] ?? null; startError.value = file.value?.size > MAX_SARIF ? `This file is ${bytes(file.value.size)}; the limit is 20\u00a0MiB.` : '' }
+const pickFile = (e) => {
+  file.value = e.target.files[0] ?? null
+  startError.value = file.value?.size > MAX[mode.value] ? `This file is ${bytes(file.value.size)}; the limit is ${MAX[mode.value] / 1048576}\u00a0MiB.` : ''
+}
+// the API's product errors go to the Product field, the rest to the file
+const productError = computed(() => /under Product|file: name must|existing product/.test(startError.value))
 const repo = computed(() => repoData.value?.repos.find((r) => r.id === repoId.value))
 // the token state, said before the scan, not after a failed clone
 const repoNote = computed(() => {
@@ -38,7 +45,7 @@ const label = (s) => scanLabel(s, scans.value ?? [])
 function line(s) {
   const of = `${s.type === 'import' ? 'Import' : 'Scan'} ${s.id} of ${label(s)}`
   if (s.status === 'done') return `${of} finished in ${duration(s.started_at, s.finished_at)}: ${plural(s.findings ?? 0, 'open finding')}, ${(s.new_findings ?? 0).toLocaleString('en')} new${s.reopened_findings ? `, ${s.reopened_findings.toLocaleString('en')} reopened` : ''}.${unchecked(s) ? ` ${unchecked(s)}.` : ''}`
-  if (s.status === 'failed') return `${of} failed. ${errorText(s.error)}`
+  if (s.status === 'failed') return `${of} failed. ${errorText(s.error, s.type)}`
   if (s.status === 'canceled') return `${of} was canceled${s.progress ? ` at ${s.progress.done} of ${s.progress.total} checks` : ''}.`
   // this is the polite live line, so it names `done` only; it changes when a check ends, never every poll
   if (s.status === 'running' && s.progress && isLive(s)) return `${of} is running: ${s.progress.done} of ${s.progress.total} checks done.`
@@ -78,6 +85,7 @@ onMounted(() => { load(); loadRepos() })
 async function submit() {
   const p = path.value.trim()
   if (mode.value === 'import') return submitImport(p)
+  if (mode.value === 'sbom') return submitSbom(p)
   const body = mode.value === 'repo_id' ? repo.value && { repo_id: repoId.value, ...(p && { ref: p }) } : mode.value === 'cloud' ? { cloud: cloud.value } : p && { [mode.value]: p }
   if (!body || starting.value) return
   starting.value = true
@@ -100,11 +108,11 @@ async function submit() {
 
 async function submitImport(p) {
   const r = repoData.value?.repos?.find((x) => x.id === into.value)
-  if (!file.value || (!r && !p) || file.value.size > MAX_SARIF || starting.value) return
+  if (!file.value || (!r && !p) || file.value.size > MAX.import || starting.value) return
   starting.value = true
   startError.value = ''
   try {
-    const { id, results } = await importSarif(r ? { repo_id: r.id } : { path: p }, file.value)
+    const { id, results } = await importFile(r ? { repo_id: r.id } : { path: p }, file.value)
     mine.value = id
     path.value = ''
     await refresh()
@@ -119,7 +127,30 @@ async function submitImport(p) {
   }
 }
 
-const known = computed(() => (mode.value === 'repo_id' ? [] : [...new Set((scans.value ?? []).map((s) => s[mode.value === 'import' ? 'path' : mode.value]).filter((p) => p && !p.startsWith('/')))]))
+async function submitSbom(name) {
+  if (!file.value || file.value.size > MAX.sbom || starting.value) return
+  starting.value = true
+  startError.value = ''
+  try {
+    const type = sbomType(await file.value.slice(0, 65536).text())
+    const { id, product, components, without_purl: bare } = await importFile(name ? { name } : {}, file.value, type)
+    mine.value = id
+    path.value = ''
+    await refresh()
+    live.value = `Import ${id} of ${file.value.name} as ${product}: ${plural(components, 'component')}${bare ? `, ${bare.toLocaleString('en')} without a package URL` : ''}, queued.`
+    kick()
+  } catch (e) {
+    // the API's 400 at the field ("invalid SBOM: specVersion must be …"); an SBOM that names no product needs the field
+    // an SBOM naming a product that has imports: Product gets that name, so a second Import adds it as a version on purpose
+    path.value = e.message.match(/^this SBOM names an existing product, (.*); pass \?name=\1 to add a version of it$/)?.[1] ?? path.value
+    if (e.status !== 401) startError.value = `Couldn't import the file: ${e.message.replace(/^give \?name=: (.*)/, '$1. Type a name under Product').replace(/; pass \?name=.* to add a version of it$/, '. Product now has its name: import again to add this file as a version of it')}.`
+  } finally {
+    starting.value = false
+  }
+}
+
+// earlier values for the field's datalist: an SBOM import's products, else the paths or refs of the other scans
+const known = computed(() => (mode.value === 'repo_id' ? [] : [...new Set((scans.value ?? []).map((s) => (mode.value === 'sbom' ? s.sbom?.product : !s.sbom && s[mode.value === 'import' ? 'path' : mode.value])).filter((p) => p && !p.startsWith('/')))]))
 const summary = computed(() => {
   const s = scans.value?.[0]
   if (!s) return 'No scans yet.'
@@ -181,6 +212,18 @@ const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
           </template>
           <button class="btn primary" type="submit" :disabled="starting">{{ starting ? 'Importing…' : 'Import' }}</button>
           <p id="scan-path-hint" class="hint"><template v-if="file">{{ file.name }}: {{ bytes(file.size) }}. </template>SARIF 2.1.0 from any tool (CodeQL, Semgrep, …), .sarif or .json, up to 20&nbsp;MiB. Its results become Code findings.</p>
+        </template>
+        <template v-else-if="mode === 'sbom'">
+          <label for="scan-file">SBOM file</label>
+          <input id="scan-file" type="file" name="sbom" class="file span" accept=".json,application/vnd.cyclonedx+json,application/spdx+json" required
+            aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError && !productError ? 'true' : null" @change="pickFile">
+          <label for="scan-product">Product</label>
+          <input id="scan-product" v-model="path" name="name" class="input" list="scan-paths" autocomplete="off" spellcheck="false" maxlength="200"
+            aria-describedby="scan-path-hint scan-start-error" :aria-invalid="productError ? 'true' : null">
+          <datalist id="scan-paths"><option v-for="p in known" :key="p" :value="p" /></datalist>
+          <button class="btn primary" type="submit" :disabled="starting">{{ starting ? 'Importing…' : 'Import' }}</button>
+          <p id="scan-path-hint" class="hint"><template v-if="file">{{ file.name }}: {{ bytes(file.size) }}. </template>CycloneDX or SPDX JSON, up to 50&nbsp;MiB. An empty Product takes the name inside the SBOM, if no import has that name yet.
+            Give every version of a product the same name, without the version: the next SBOM then marks what it no longer lists as fixed.</p>
         </template>
         <template v-else-if="mode === 'cloud'">
           <label for="scan-cloud">Provider</label>
