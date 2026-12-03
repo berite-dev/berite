@@ -51,6 +51,7 @@ const S = {
   get azure() { return scan((s) => s.cloud === 'azure', 'an Azure subscription') },
   get gaps() { return scan((s) => s.path === 'juice-shop', 'juice-shop') },
   get sbomDrop() { return scan((s) => s.sbom?.warning, 'an SBOM import with the component-drop warning') },
+  get vex() { return scan((s) => s.vex?.files && s.vex.documents, 'a folder scan with a VEX file and an uploaded VEX document') },
 }
 // Which finding each detail shot opens: the first row on screen that passes the test (so it is visible in the list).
 const F = {
@@ -63,6 +64,7 @@ const F = {
   reachable: (f) => f.reachable === true,
   ignored: (f) => f.status === 'ignored' && f.ignored_reason !== 'ignore_file', // ignore_file ones have no Restore
   ignoreFile: (f) => f.ignored_reason === 'ignore_file',
+  vex: (f) => f.ignored_reason === 'vex' && f.vex?.source === 'upload',
 }
 const byId = new Map(findings.map((f) => [String(f.id), f]))
 const select = (test, then) => async (p) => {
@@ -115,6 +117,10 @@ const SHOTS = {
   get 'scan-cloud'() { return [`/scans/${S.cloud.id}`, ['.crumb', '.pair'], null, ['.pair']] }, // on a phone the coverage gaps sit between them
   get 'scan-cloud-azure'() { return [`/scans/${S.azure.id}`, ['.crumb', '.pair'], null, ['.pair']] },
   get 'scan-sbom'() { return [`/scans/${S.sbomDrop.id}`, ['.crumb', '.kpis']] },
+  get 'scan-vex'() { return [`/scans/${S.vex.id}`, ['section[aria-labelledby="gaps-vex-h"]', 'p.unreported']] },
+  // the panel sits under the findings table, below 2400 px on a phone: a taller viewport keeps it above the fixed bar
+  get 'scan-vex-docs'() { return [`/scans/${S.vex.id}`, ['.vexdocs'], (p) => p.setViewportSize({ width: p.viewportSize().width, height: 4000 })] },
+  'finding-vex': ['/findings?status=ignored&via=vex', [...detail, '.detail .triage'], select(F.vex)],
   repos: ['/repos', ['.title-row', '.list']],
   network: ['/network', ['.title-row', '.note']],
 }

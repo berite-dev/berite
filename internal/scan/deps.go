@@ -67,7 +67,7 @@ type depFinding struct {
 	notice                string   // the first report's notice label: prefixes the title
 	fixedIn               []string // union of the reports' fix versions, sorted by cmpVersion
 	sources               []report // at most one per scanner
-	ids                   []string // every id and alias of its reports (matched against govulncheck's)
+	ids                   []string // every id and alias of its reports, sorted, once (govulncheck and VEX match on them)
 	files                 []string // every location of its reports, sorted (each Go module's verdict counts)
 	exploit               exploit  // the max over its reports
 }
@@ -127,7 +127,8 @@ func merge(reports []report) []depFinding {
 	}
 	for n := range out {
 		out[n].vulnID = canonical(ids[n])
-		out[n].ids = ids[n]
+		slices.Sort(ids[n])
+		out[n].ids = slices.Compact(ids[n])
 		slices.Sort(out[n].files)
 		out[n].files = slices.Compact(out[n].files)
 		out[n].title = cmp.Or(out[n].title, out[n].vulnID)

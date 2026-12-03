@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-29
+revision_date: 2026-12-03
 ---
 
 # Scans
@@ -98,6 +98,14 @@ Errors you'll meet:
 ```
 
 A pull request scan reads its target branch's file; if that branch has none, `patterns` is `0`.
+
+`vex` is `null` unless the scanned folder, repository, image or SBOM product has [VEX](../use/vex.md) statements, from its files or uploaded. With them, it counts what VEX did in this scan:
+
+```json
+"vex": {"files": 1, "ignored": 2, "affected": 1, "documents": 2, "unmatched": 0, "statements": 6, "versionless": 1, "under_investigation": 1}
+```
+
+[VEX → What a scan reports](../use/vex.md#what-a-scan-reports) explains each field. A VEX file Berite couldn't read, and a statement that tried to ignore malware, are coverage gaps with check `vex`.
 
 ### SBOM imports
 

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-27
+revision_date: 2026-12-03
 ---
 
 # API
@@ -57,7 +57,10 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 | [`GET /v1/findings`](findings.md#list-findings) | List findings |
 | [`GET /v1/findings/{id}`](findings.md#get-a-finding) | One finding |
 | [`PATCH /v1/findings/{id}`](findings.md#ignore-or-restore-a-finding) | Ignore or restore a finding |
-| [`POST /v1/imports`](imports.md) | Import a SARIF file |
+| [`POST /v1/imports`](imports.md) | Import a SARIF file or an SBOM |
+| [`POST /v1/vex`](vex.md#upload-a-document) | Upload a VEX document |
+| [`GET /v1/vex`](vex.md#list-documents) | List an asset's VEX documents |
+| [`DELETE /v1/vex/{id}`](vex.md#delete-a-document) | Delete a VEX document |
 | [`POST /v1/repos`](repos.md#register-a-repository) | Register a repository |
 | [`GET /v1/repos`](repos.md#list-repositories) | List repositories and providers |
 | [`DELETE /v1/repos/{id}`](repos.md#remove-a-repository) | Remove a repository |

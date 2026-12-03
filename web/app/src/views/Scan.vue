@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { api, all, download, isLive, stateWord, usePoll } from '../api.js'
 import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
+import VexPanel from '../components/VexPanel.vue'
 
 const route = useRoute()
 const scan = ref(null) // null = loading
@@ -29,14 +30,16 @@ const kick = usePoll(fetchScan, () => scan.value && isLive(scan.value))
 
 // what the scan found: the findings whose latest sighting is this scan, most severe first
 const found = ref(null) // null = loading
+const allFound = ref(null) // every finding: the VEX panel counts what a document's delete reopens
 const foundError = ref('')
 async function loadFound(id) {
   found.value = null
   foundError.value = ''
   if (!id) return
   try {
-    const rows = (await all('/v1/findings', 'findings')).filter((f) => f.last_seen_scan_id === id)
-    if (scan.value?.id === id) found.value = rows.sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || b.id - a.id)
+    const every = await all('/v1/findings', 'findings')
+    const rows = every.filter((f) => f.last_seen_scan_id === id)
+    if (scan.value?.id === id) { found.value = rows.sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || b.id - a.id); allFound.value = every }
   } catch (e) { if (e.status !== 401) foundError.value = `Couldn't load the findings: ${e.message}.` }
 }
 watch(() => scan.value?.status === 'done' && scan.value.id, loadFound)
@@ -86,6 +89,8 @@ const GAP_GROUPS = [
   { check: 'cloud', id: 'gaps-cloud-h', title: 'Cloud checks not run', one: 'failed call', many: 'failed calls', head: ['service', 'services'] },
   // bad or over-broad lines, or a file too large/unreadable (count 1), so "problem" rather than "line"
   { check: 'ignore_file', id: 'gaps-ignore-h', title: '.beriteignore not fully applied', one: 'problem', many: 'problems' },
+  // a VEX file that could not be read, or statements that would ignore malware (count = the malware findings)
+  { check: 'vex', id: 'gaps-vex-h', title: 'VEX not fully applied', one: 'problem', many: 'problems' },
 ]
 const gapGroups = computed(() => GAP_GROUPS.map((grp) => {
   const gaps = (scan.value?.coverage_gaps ?? []).filter((g) => (g.check ?? 'vulnerabilities') === grp.check).sort((a, b) => (b.file === '.') - (a.file === '.') || b.count - a.count) // a whole-scan gap (a tool that didn't run) first
@@ -127,6 +132,20 @@ function notReported(n) {
   ].filter(Boolean).join(' ')
 }
 const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? {}).includes(null))
+
+// "When this scan ran, 2 findings were ignored by VEX (1 file, 1 document, 3 statements, 1 matched nothing)." + what stays
+// open and how broad it is; an upload or delete since then changes the findings, not this scan's counts
+function vexLine(v) {
+  const from = [v.files && plural(v.files, 'file'), v.documents && plural(v.documents, 'document'), plural(v.statements, 'statement'),
+    v.unmatched && `${v.unmatched.toLocaleString('en')} matched nothing`].filter(Boolean).join(', ')
+  const open = [v.affected && `${v.affected.toLocaleString('en')} affected`, v.under_investigation && `${v.under_investigation.toLocaleString('en')} under investigation`].filter(Boolean)
+  return [`When this scan ran, ${plural(v.ignored, 'finding')} ${v.ignored === 1 ? 'was' : 'were'} ignored by VEX (${from}).`,
+    open.length ? `${open.join(' and ')} stayed open.` : '',
+    // a versionless statement still applies after an upgrade into a vulnerable version, so it is said out loud
+    v.versionless ? `${plural(v.versionless, 'statement')} ${v.versionless === 1 ? 'covers' : 'cover'} every version of a package.` : ''].filter(Boolean).join(' ')
+}
+// the asset the VEX panel lists documents for; a web app and a cloud account have no dependency findings
+const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value.cloud ? scan.value.path ?? scan.value.repo ?? scan.value.image : null))
 </script>
 
 <template>
@@ -204,6 +223,8 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
 
       <!-- null = no .beriteignore; a PR scan whose default branch has none gets {patterns: 0} -->
       <p v-if="scan?.ignore_file && (scan.ignore_file.patterns || scan.ignore_file.gaps)" class="panel unreported">{{ plural(scan.ignore_file.ignored, 'finding') }} ignored by .beriteignore ({{ plural(scan.ignore_file.patterns, 'pattern') }}).</p>
+      <!-- null = the asset has no VEX at all; the counts are this scan's, an upload since then shows in the findings -->
+      <p v-if="scan?.vex" class="panel unreported">{{ vexLine(scan.vex) }}{{ scan.vex.ignored && repo ? ' ' : '' }}<RouterLink v-if="scan.vex.ignored && repo" :to="{ path: '/findings', query: { repo, via: 'vex', status: 'ignored' } }">Show {{ scan.vex.ignored === 1 ? 'it' : 'them' }}</RouterLink></p>
       <!-- of the findings last seen in this scan, the ones an agent ignored over MCP -->
       <p v-if="mcpIgnored" class="panel unreported">{{ plural(mcpIgnored, 'finding') }} last seen in this scan {{ mcpIgnored === 1 ? 'was' : 'were' }} ignored over MCP by an agent. <RouterLink :to="{ path: '/findings', query: { repo, via: 'mcp', status: 'ignored' } }">Show {{ mcpIgnored === 1 ? 'it' : 'them' }}</RouterLink></p>
       <!-- Bandit/gosec results under BERITE_SAST_MIN_SEVERITY are not stored; say how many, never hide it -->
@@ -280,6 +301,8 @@ const hasNotReported = (n) => !!n && (n.count > 0 || Object.values(n.by_tool ?? 
           </tbody>
         </table>
       </section>
+
+      <VexPanel v-if="vexAsset" :asset="vexAsset" :tree="!!(scan.repo || (scan.path && !scan.sbom))" :findings="allFound" @change="loadFound(scan.id)" />
     </template>
   </div>
 </template>

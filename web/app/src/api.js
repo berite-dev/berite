@@ -72,6 +72,13 @@ export const addRepo = async (url) => (await api('/v1/repos', {
 /** DELETE /v1/repos/{id}: its scans and findings stay. */
 export const removeRepo = (id) => api(`/v1/repos/${id}`, { method: 'DELETE' })
 
+/** POST /v1/vex?asset=…: an OpenVEX or CycloneDX VEX document, applied at once; `{id, statements, matched, ignored, unmatched}`. */
+export const uploadVex = async (asset, file, type) => (await api(`/v1/vex?${new URLSearchParams({ asset })}`, {
+  method: 'POST', headers: { 'Content-Type': type }, body: file,
+})).json()
+/** DELETE /v1/vex/{id}: the findings it ignored reopen at once. */
+export const deleteVex = (id) => api(`/v1/vex/${id}`, { method: 'DELETE' })
+
 /** PATCH /v1/findings/{id}: `{status: 'ignored', reason, note}` or `{status: 'open'}`; returns the finding. */
 export const triage = async (id, body) => (await api(`/v1/findings/${id}`, {
   method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),

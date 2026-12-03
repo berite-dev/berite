@@ -133,10 +133,15 @@ export function blocks(text) {
 
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`
 
-// triage reasons, as the UI says them; ignore_file is set by a .beriteignore pattern, never by the Ignore form
-export const REASONS = { false_positive: 'false positive', accepted_risk: 'accepted risk', ignore_file: '.beriteignore' }
-/** A finding's status as its row says it: "ignored by .beriteignore", else the status. */
-export const statusText = (f) => (f.ignored_reason === 'ignore_file' ? 'ignored by .beriteignore' : f.status)
+// triage reasons, as the UI says them; ignore_file and vex are set by a file or a VEX statement, never by the Ignore form
+export const REASONS = { false_positive: 'false positive', accepted_risk: 'accepted risk', ignore_file: '.beriteignore', vex: 'VEX' }
+/** A finding's status as its row says it: "ignored by .beriteignore" / "ignored by VEX", else the status. */
+export const statusText = (f) => (['ignore_file', 'vex'].includes(f.ignored_reason) ? `ignored by ${REASONS[f.ignored_reason]}` : f.status)
+
+/** A VEX statement's status as people read it (OpenVEX words; CycloneDX states arrive already mapped). */
+export const vexStatus = (v) => ({ not_affected: 'Not affected', fixed: 'Fixed', affected: 'Affected', under_investigation: 'Under investigation' })[v.status] ?? v.status
+/** The asset VEX documents are stored on: a repo's PR (#pr/12) and branch (@ref) assets use the repo's own. */
+export const vexBase = (asset) => (/^https:\/\//.test(asset) ? asset.replace(/#pr\/\d+$|@.*$/, '') : asset)
 /** Triage an agent made over MCP, from the note's mark: 'ignored' ("[via MCP] <note>"), 'restored' (the trace
  * "[via MCP] restored (was ignored as …)" an MCP restore leaves on an open or fixed finding; a REST restore clears it), else ''. */
 export const viaMcp = (f) => (!f.ignored_note?.startsWith('[via MCP] ') || f.ignored_reason === 'ignore_file' ? ''

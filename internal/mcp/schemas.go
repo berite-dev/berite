@@ -57,6 +57,7 @@ const findingSchema = `{"type":"object","required":["id","asset","kind","scanner
 	`,"reopened_at":` + strNull + `,"reopen_count":{"type":"integer"},"fixed_in":` + strs +
 	`,"ignored_reason":` + strNull + `,"ignored_note":` + strNull + `,"ignored_at":` + strNull + `,"fingerprint":` + str +
 	`,"sources":{"type":"array","items":{"type":"object","properties":{"scanner":` + str + `,"rule_id":` + str + `}}}` +
+	`,"aliases":` + strs + `,"vex":` + objNull +
 	`,"description":` + strNull + `,"resource":` + strNull + `,"resolution":` + strNull + `,"references":` + strs +
 	`,"license":` + strNull + `,"url":` + strNull + `,"method":` + strNull + `,"parameter":` + strNull + `,"evidence":` + strNull +
 	`,"cwe":` + strs + `,"snippet":` + strNull + `,"confidence":` + strNull + `,"reachable":` + boolNul +
@@ -73,7 +74,7 @@ const scanSchema = `{"type":"object","required":["id","status","type","created_a
 	`,"findings":` + intNull + `,"findings_by_kind":` + objNull + `,"new_findings":` + intNull + `,"fixed_findings":` + intNull +
 	`,"reopened_findings":` + intNull + `,"raw_findings":` + intNull + `,"dup_ratio":` + numNull +
 	`,"unchecked_dependencies":` + intNull + `,"coverage_gaps":{"type":["array","null"]},"sast_not_reported":` + objNull +
-	`,"ignore_file":` + objNull +
+	`,"ignore_file":` + objNull + `,"vex":` + objNull +
 	`,"progress":{"type":["object","null"],"properties":{"total":{"type":"integer"},"done":{"type":"integer"},"running":` + strs +
 	`,"updated_at":` + str + `}}` +
 	`,"created_at":` + str + `,"started_at":` + strNull + `,"finished_at":` + strNull + `,"next_rescan_at":` + strNull + `}}`

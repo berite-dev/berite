@@ -115,6 +115,7 @@ func TestBundledMalware(t *testing.T) {
 	}{
 		"npm docs":       {f("pkg:npm/npm-cli-docs", "Malware in npm-cli-docs", mal, "usr/local/lib/node_modules/npm/docs/package.json"), true},
 		"ghsa only":      {f("pkg:npm/npm-cli-docs", "Malware in npm-cli-docs", []string{"GHSA-mwpr-cgch-q8vc"}, "usr/lib/node_modules/npm/docs/package.json"), true},
+		"malicious code": {f("pkg:npm/npm-cli-docs", "Malicious code in npm-cli-docs (npm)", []string{"GHSA-mwpr-cgch-q8vc"}, "usr/lib/node_modules/npm/docs/package.json"), true},
 		"installed":      {f("pkg:npm/npm-cli-docs", "Malware in npm-cli-docs", mal, "app/node_modules/npm-cli-docs/package.json"), false},
 		"installed root": {f("pkg:npm/evil", "Malware in evil", mal, "node_modules/evil/package.json"), false},
 		"scoped":         {f("pkg:npm/@evil/x", "Malware in @evil/x", mal, "node_modules/@evil/x/package.json"), false},

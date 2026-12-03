@@ -95,7 +95,11 @@ func TestRepoScanE2E(t *testing.T) {
 	os.WriteFile(filepath.Join(work, "config.py"), []byte("aws_access_key_id = \"AKIA"+string(key)+"\"\n"), 0o644)
 	git(work, "rm", "-q", "package-lock.json", "package.json")
 	os.WriteFile(filepath.Join(work, ignoreName), []byte("*.py\nconfig.py\n"), 0o644) // the PR's own file: never read for the PR scan
-	for _, f := range []string{"README.md", "NOTICE", "CHANGES"} {                    // so *.py is under half the branch's files
+	// The PR's own VEX file, which would hide its findings if a PR scan read it.
+	os.MkdirAll(filepath.Join(work, ".vex"), 0o755)
+	os.WriteFile(filepath.Join(work, ".vex/hide.json"), []byte(openVEXDoc("https://example.com/vex/hide", 1, "2026-11-01T00:00:00Z",
+		ovStmt("CVE-2021-23337", "pkg:npm/lodash@4.17.15", "not_affected", ""))), 0o644)
+	for _, f := range []string{"README.md", "NOTICE", "CHANGES"} { // so *.py is under half the branch's files
 		os.WriteFile(filepath.Join(work, f), []byte(f+"\n"), 0o644)
 	}
 	git(work, "add", ".")
@@ -176,8 +180,8 @@ func TestRepoScanE2E(t *testing.T) {
 	pull := []byte(fmt.Sprintf(`{"action":"opened","number":9,"pull_request":{"head":{"sha":%q},"base":{"ref":"release"}},"repository":{"html_url":%q,"default_branch":"main"}}`, prSHA, repoURL))
 	sc2 := runRepoScan(s.GitHubHook, string(pull), map[string]string{"X-GitHub-Event": "pull_request", "X-Hub-Signature-256": ghSig(s.GitHubSecret, pull)})
 	if sc2.Status != "done" || *sc2.Commit != prSHA || sc2.PR == nil || *sc2.PR != 9 || byKind(sc2)["secret"] != 1 || byKind(sc2)["dependency"] != 0 ||
-		*sc2.NewFindings != 1 || *sc2.FixedFindings != 0 || string(sc2.IgnoreFile) != `{"gaps":0,"ignored":0,"patterns":2}` {
-		t.Errorf("PR scan: %+v %s", sc2, sc2.ByKind)
+		*sc2.NewFindings != 1 || *sc2.FixedFindings != 0 || string(sc2.IgnoreFile) != `{"gaps":0,"ignored":0,"patterns":2}` || string(sc2.VEX) != "null" {
+		t.Errorf("PR scan: %+v %s, vex %s (the head's .vex/ must not be read)", sc2, sc2.ByKind, sc2.VEX)
 	}
 	var open, onMain int
 	s.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind = 'dependency'), count(*) FILTER (WHERE kind = 'secret') FROM finding
@@ -197,9 +201,10 @@ func TestRepoScanE2E(t *testing.T) {
 	sc2b := runRepoScan(s.Create, fmt.Sprintf(`{"repo_id":%d,"ref":"feature"}`, repo.ID), nil)
 	var onFeature int
 	s.Pool.QueryRow(ctx, `SELECT count(*) FROM finding WHERE asset = $1 AND kind = 'secret' AND status = 'open'`, repoURL+"@feature").Scan(&onFeature)
-	// A branch scan (not a PR) reads its own .beriteignore: 2 patterns.
-	if sc2b.Status != "done" || *sc2b.NewFindings != 1 || onFeature != 1 || string(sc2b.IgnoreFile) != `{"gaps":0,"ignored":0,"patterns":2}` {
-		t.Errorf("feature scan: %+v, %d secrets on %s@feature", sc2b, onFeature, repoURL)
+	// A branch scan (not a PR) reads its own .beriteignore and VEX files: 2 patterns, 1 VEX file.
+	if sc2b.Status != "done" || *sc2b.NewFindings != 1 || onFeature != 1 || string(sc2b.IgnoreFile) != `{"gaps":0,"ignored":0,"patterns":2}` ||
+		!strings.Contains(string(sc2b.VEX), `"files":1,`) {
+		t.Errorf("feature scan: %+v, %d secrets on %s@feature, vex %s", sc2b, onFeature, repoURL, sc2b.VEX)
 	}
 
 	// 3. main again: lodash stays, nothing fixed, reopened or new (the secret is on the PR's and the branch's assets only).
@@ -213,8 +218,11 @@ func TestRepoScanE2E(t *testing.T) {
 	// default branch: same commit), with main's tree; the head's own stays in the tree, unread.
 	dir, commit, base, ignore, err := s.clone(ctx, 1<<40, &s.GitHub, repoURL, "feature", "HEAD", "HEAD")
 	if err != nil || commit != prSHA || base || len(ignore) != 1 || ignore[0].data == nil || *ignore[0].data != "vendor/\n" ||
-		strings.Join(ignore[0].files, " ") != ".beriteignore package-lock.json package.json" {
+		strings.Join(ignore[0].files, " ") != ".beriteignore package-lock.json package.json" || len(ignore[0].vex) != 0 {
 		t.Fatalf("clone: %q base=%v ignore=%+v %v", commit, base, ignore, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".vex/hide.json")); err != nil {
+		t.Errorf("the head's .vex/hide.json is not in the clone: %v", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, ignoreName)); string(b) != "*.py\nconfig.py\n" {
 		t.Errorf("the head's .beriteignore in the clone: %q", b)

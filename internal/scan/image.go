@@ -195,6 +195,10 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	if err := flush(); err != nil {
 		return err
 	}
+	vexGaps, err := s.scanVEX(ctx, scanID, ref, ref, nil) // uploads only: an image has no repo files
+	if err != nil {
+		return err
+	}
 	if err := s.keepOSVOpen(ctx, scanID, ref, osvGaps); err != nil {
 		return err
 	}
@@ -206,7 +210,7 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif"), eolGaps...); err != nil {
 		return err
 	}
-	return s.finish(ctx, scanID, ref, raw, nil, slices.Concat(osvGaps, eolGaps, imgGaps))
+	return s.finish(ctx, scanID, ref, raw, nil, slices.Concat(osvGaps, eolGaps, imgGaps, vexGaps))
 }
 
 // imageChecks runs the secret and image config checks on the exported image tarball tar and queues their findings on

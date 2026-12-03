@@ -172,9 +172,9 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 	}
 	// New findings the target branch's .beriteignore hid are named too, so code added under an ignored folder
 	// is seen in review (they do not change the state: the file is the repo's own decision).
-	var hidden int
-	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM finding f WHERE last_seen_scan_id = $1 AND status = 'ignored'
-		AND ignored_reason = 'ignore_file' AND `+notOnBase, scanID).Scan(&hidden); err != nil {
+	var hidden, byVEX int
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE ignored_reason = 'ignore_file'), count(*) FILTER (WHERE ignored_reason = 'vex')
+		FROM finding f WHERE last_seen_scan_id = $1 AND status = 'ignored' AND `+notOnBase, scanID).Scan(&hidden, &byVEX); err != nil {
 		return "", "", "", err
 	}
 	desc = fmt.Sprintf("%d new (%d critical/high), %d open", fresh[""], fresh["critical"]+fresh["high"], open[""])
@@ -182,6 +182,10 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 	if hidden > 0 {
 		desc += fmt.Sprintf(", %d ignored by .beriteignore", hidden)
 		fmt.Fprintf(&b, " **%d new ignored by .beriteignore.**", hidden)
+	}
+	if byVEX > 0 { // the target branch's VEX files or an upload: visible in review like .beriteignore
+		desc += fmt.Sprintf(", %d ignored by VEX", byVEX)
+		fmt.Fprintf(&b, " **%d new ignored by VEX.**", byVEX)
 	}
 	// A SAST tool whose results are missing (by_tool null: over a cap, or Opengrep unfinished) can't vouch for
 	// the PR/MR, so the status is error (as when the scan fails, it blocks a required check) and names the tool; its

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-27
+revision_date: 2026-12-03
 ---
 
 # Triage
@@ -106,6 +106,14 @@ Remove the line, or add a `!` line, and scan again. The findings it covered go b
 
 The app has no **Restore** button for these findings. Restoring one with the API lasts only until the next scan, which ignores it again while the pattern is there. Findings you ignored by hand are never touched by the file.
 
+## Ignored by a VEX statement
+
+A VEX document from a vendor or your team can say that a vulnerability doesn't affect a package, or that it is fixed. Berite then ignores the matching dependency findings with the reason `vex`, from a `.openvex.json` or `.vex/` file in the repository, an uploaded document or an imported SBOM. See [VEX](vex.md).
+
+Their status reads **ignored by VEX**, and the list shows a **VEX** tag. To list them, set **Triage** to **Ignored by VEX** and **Status** to **Ignored**. Like `.beriteignore`, there is no **Restore** button: change the statement instead.
+
+VEX is applied before `.beriteignore`, so a statement can take over a finding that the file ignores; the file never takes one VEX ignored. Findings you ignored by hand are never touched by VEX.
+
 ## In exports
 
 The next scan's SARIF export keeps ignored findings, marked as suppressed with your reason and note:
@@ -121,3 +129,5 @@ Findings ignored by `.beriteignore` have `"kind": "inSource"`, because the decis
 ```
 
 DefectDojo, for example, imports those as inactive false positives. The export reflects the state at the end of the scan, so ignore first, then scan again.
+
+Findings ignored by VEX say `vex`, the status, the justification and the statement; `kind` is `inSource` for a repository file and `external` for an upload or an SBOM. See [Exports](exports.md#vex-in-sarif).

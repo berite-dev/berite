@@ -58,6 +58,7 @@ type sbomDoc struct {
 	Components  int    `json:"components"`
 	WithoutPURL int    `json:"without_purl"` // the operating system aside: Grype reads the distro from it, no package
 	describes   []string
+	vex         *vexJSON // CycloneDX: its vulnerabilities with an analysis (embedded VEX); nil = none
 }
 
 // sbomComponent is one normalised component; ref is its SPDXID (SPDX only), group its CycloneDX group (an npm scope,
@@ -102,6 +103,9 @@ func normaliseSBOM(r io.Reader, format string, add func(*sbomComponent) error) (
 	}
 	if err == nil {
 		if _, err = p.dec.Token(); err == io.EOF {
+			if len(p.vex.Vulnerabilities) > 0 {
+				p.vex.BOMFormat, doc.vex = "CycloneDX", &p.vex
+			}
 			return doc, nil
 		} else if err == nil {
 			err = invalidSBOM("trailing data after the JSON value")
@@ -137,18 +141,52 @@ type sbomReader struct {
 	// SPDX packages whose purl failed validPURL, as {SPDXID, path}: only a described one may (spdxPackage)
 	badPURL [][2]string
 	add     func(*sbomComponent) error
+	vex     vexJSON // CycloneDX: the embedded VEX, and the bom-refs it may name
+	refText int     // bytes of vex.refs, against maxSBOMNameText
 }
 
 func (p *sbomReader) cyclonedx(doc *sbomDoc) error {
 	var format string
-	err := p.object("the SBOM", []string{"bomFormat", "specVersion", "metadata", "components"}, func(k string) (err error) {
+	err := p.object("the SBOM", []string{"bomFormat", "specVersion", "metadata", "components", "serialNumber", "version", "vulnerabilities"}, func(k string) (err error) {
 		switch k {
 		case "bomFormat":
 			format, err = p.str(k)
 		case "specVersion":
 			doc.SpecVersion, err = p.str(k)
+		case "serialNumber":
+			p.vex.SerialNumber, err = p.str(k)
+		case "version":
+			if p.dec.Decode(&p.vex.Version) != nil {
+				return invalidSBOM("version must be an integer")
+			}
+		case "vulnerabilities": // embedded VEX: only those with an analysis are kept
+			i := -1
+			return jsonstream.Array(p.dec, func() error {
+				i++
+				var v cdxVuln
+				switch {
+				case p.dec.Decode(&v) != nil:
+					return invalidSBOM("vulnerabilities[%d] is not a CycloneDX vulnerability", i)
+				case v.Analysis.State == "":
+					return nil
+				case len(p.vex.Vulnerabilities) == maxVEXStatements:
+					return invalidSBOM("more than %d vulnerabilities with an analysis (VEX)", maxVEXStatements)
+				}
+				p.vex.Vulnerabilities = append(p.vex.Vulnerabilities, v)
+				return nil
+			})
 		case "metadata":
-			return p.object("metadata", []string{"component"}, func(string) error {
+			return p.object("metadata", []string{"component", "timestamp", "authors"}, func(k string) error {
+				switch k {
+				case "timestamp":
+					p.vex.Metadata.Timestamp, err = p.str("metadata.timestamp")
+					return err
+				case "authors":
+					if p.dec.Decode(&p.vex.Metadata.Authors) != nil {
+						return invalidSBOM("metadata.authors must be an array of objects")
+					}
+					return nil
+				}
 				c, err := p.cdxComponent("metadata.component") // the product itself, not one of its components
 				if c != nil {
 					doc.Product, doc.Version = c.name, c.version
@@ -197,8 +235,11 @@ func (p *sbomReader) cdxComponents(at string) error {
 
 func (p *sbomReader) cdxComponent(at string) (*sbomComponent, error) {
 	c := &sbomComponent{}
-	err := p.object(at, []string{"type", "group", "name", "version", "purl", "cpe", "licenses", "components"}, func(k string) (err error) {
+	var bomRef string
+	err := p.object(at, []string{"type", "group", "name", "version", "purl", "cpe", "licenses", "components", "bom-ref"}, func(k string) (err error) {
 		switch k {
+		case "bom-ref":
+			bomRef, err = p.str(at + ".bom-ref")
 		case "type":
 			c.typ, err = p.str(at + ".type")
 		case "group":
@@ -224,7 +265,18 @@ func (p *sbomReader) cdxComponent(at string) (*sbomComponent, error) {
 	if at == "metadata.component" { // the product itself is never matched, and an image's purl encodes its / (pkg:oci/a%2Fb)
 		c.purl = ""
 	}
-	return c, sbomCheck(at, c)
+	if err := sbomCheck(at, c); err != nil {
+		return nil, err
+	}
+	// A VEX statement may name a component by a bom-ref that is no purl. shortcut: past the names' budget they are
+	// not kept, and such statements count as unmatched.
+	if bomRef != "" && c.purl != "" && !strings.HasPrefix(bomRef, "pkg:") && p.refText+len(bomRef)+len(c.purl) <= maxSBOMNameText {
+		if p.vex.refs == nil {
+			p.vex.refs = map[string]string{}
+		}
+		p.vex.refs[bomRef], p.refText = c.purl, p.refText+len(bomRef)+len(c.purl)
+	}
+	return c, nil
 }
 
 // cdxLicenses reads licenses[]: each entry's license.id, else license.name, or its expression.
@@ -577,6 +629,7 @@ type sbomGuard struct {
 	first             byte
 	raw, out          int64 // bytes read from r, bytes passed on
 	rerr              error
+	opens, maxOpens   int // objects and arrays begun; 0 = no cap
 }
 
 var (
@@ -632,6 +685,9 @@ func (g *sbomGuard) Read(p []byte) (int, error) {
 				case '{', '[':
 					if g.depth++; g.depth > maxSBOMDepth {
 						return 0, errSBOMDeep
+					}
+					if g.opens++; g.maxOpens > 0 && g.opens > g.maxOpens {
+						return 0, invalidSBOM("more than %d JSON objects and arrays", g.maxOpens)
 					}
 				case '}', ']':
 					g.depth--
@@ -780,16 +836,32 @@ func (s *Service) importSBOM(w http.ResponseWriter, r *http.Request, format stri
 			doc.Format, doc.SpecVersion, doc.Product, doc.Version).Scan(&id, &doc.Components, &doc.WithoutPURL); err != nil {
 			return err
 		}
+		// The product's VEX is its latest SBOM's: an earlier one's goes, also when this one has none.
+		if _, err := tx.Exec(ctx, `DELETE FROM vex_document WHERE asset = $1 AND source = 'sbom'`, sbomAsset(doc.Product)); err != nil {
+			return err
+		}
+		if doc.vex != nil {
+			d, err := doc.vex.doc(time.Now())
+			if err != nil {
+				return err
+			}
+			d.DocID = cmp.Or(d.DocID, "sbom scan "+strconv.FormatInt(id, 10))
+			// an upload that already holds the id stays; this document is then not stored
+			if _, err := storeVEX(ctx, tx, sbomAsset(doc.Product), "sbom", &id, d); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
 		return queue.Enqueue(ctx, tx, JobKind, map[string]int64{"scan_id": id})
 	})
 	var se *sbomError
+	var ve *vexError
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooBig):
 		web.JSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "SBOM body over 50 MiB"})
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		web.JSON(w, http.StatusRequestTimeout, map[string]string{"error": fmt.Sprintf("upload too slow: the body must arrive within %d s", int(timeout.Seconds()))})
-	case errors.As(err, &se), errors.Is(err, errSBOMNoProduct), errors.Is(err, errSBOMBadProduct), errors.Is(err, errSBOMTaken):
+	case errors.As(err, &se), errors.As(err, &ve), errors.Is(err, errSBOMNoProduct), errors.Is(err, errSBOMBadProduct), errors.Is(err, errSBOMTaken):
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case err != nil:
 		slog.Error("sbom import", "err", err)
@@ -933,6 +1005,10 @@ func (s *Service) runSBOM(ctx context.Context, scanID int64, asset string, from 
 	if err := flush(); err != nil {
 		return err
 	}
+	vexGaps, err := s.scanVEX(ctx, scanID, asset, asset, nil) // uploads and the VEX embedded in the product's last SBOM
+	if err != nil {
+		return err
+	}
 	if err := s.keepOSVOpen(ctx, scanID, asset, osvGaps); err != nil {
 		return err
 	}
@@ -953,7 +1029,7 @@ func (s *Service) runSBOM(ctx context.Context, scanID int64, asset string, from 
 	if _, err := s.Pool.Exec(ctx, "UPDATE scan SET sbom = sbom || $2 WHERE id = $1", scanID, extra); err != nil {
 		return err
 	}
-	return s.finish(ctx, scanID, asset, raw, nil, slices.Concat(inv.gaps, osvGaps, eolGaps, licGaps))
+	return s.finish(ctx, scanID, asset, raw, nil, slices.Concat(inv.gaps, osvGaps, eolGaps, licGaps, vexGaps))
 }
 
 // storeSBOM writes the scan's sbom.cdx.json: from the staged components of an upload, which are deleted then, or for a
