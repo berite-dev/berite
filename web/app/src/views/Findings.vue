@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, all, triage } from '../api.js'
-import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase } from '../format.js'
+import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase } from '../format.js'
 
 // the severity cards: DAST's info findings get one too, so the cards add up to the list
 const LEDGER = [...SEVERITIES, 'info']
@@ -237,6 +237,7 @@ async function back() {
             <option value="dast">DAST</option>
             <option value="sast">Code</option>
             <option value="cloud">Cloud</option>
+            <option value="crypto">Crypto</option>
           </select>
         </label>
         <!-- govulncheck's verdict on Go dependency findings; the default lists every finding -->
@@ -394,6 +395,11 @@ async function back() {
                 <dt>{{ cloud[1] }}</dt><dd class="mono">{{ selected.repo }}</dd>
                 <dt>{{ cloud[3] }}</dt><dd class="mono">{{ selected.region || '—' }}</dd>
               </template>
+              <!-- an image's certificate, key or algorithm: the description's lines as rows, the layer as the Layer row -->
+              <template v-else-if="selected.kind === 'crypto'">
+                <template v-for="([k, v], i) in cryptoRows(selected)" :key="i"><dt>{{ k }}</dt><dd :class="{ mono: !['Asset', 'Details'].includes(k) }">{{ v }}</dd></template>
+                <template v-if="selected.confidence"><dt>Confidence</dt><dd>{{ selected.confidence[0].toUpperCase() + selected.confidence.slice(1) }}: found only in a dependency’s test folder, so it is likely test data.</dd></template>
+              </template>
               <template v-else><dt>Location</dt><dd class="mono">{{ selected.loc || '—' }}</dd></template>
               <template v-if="selected.kind === 'sast'">
                 <template v-if="selected.cwe?.length">
@@ -404,9 +410,9 @@ async function back() {
                 <!-- the flagged code (redacted, ≤ 500 chars): text interpolation only, never v-html -->
                 <template v-if="selected.snippet"><dt>Code</dt><dd><pre class="evidence"><code>{{ dedent(selected.snippet) }}</code></pre></dd></template>
               </template>
-              <template v-if="selected.resource && selected.kind !== 'cloud'"><dt>Resource</dt><dd class="mono">{{ selected.resource }}</dd></template>
+              <template v-if="selected.resource && !['cloud', 'crypto'].includes(selected.kind)"><dt>Resource</dt><dd class="mono">{{ selected.resource }}</dd></template>
               <!-- scanner text: "* " lines as a list, by text interpolation only, never v-html -->
-              <template v-for="[label, text] in [['What’s wrong', selected.kind !== 'cloud' && selected.description], [selected.kind === 'cloud' ? 'Remediation' : 'Resolution', selected.resolution]]" :key="label">
+              <template v-for="[label, text] in [['What’s wrong', !['cloud', 'crypto'].includes(selected.kind) && selected.description], [selected.kind === 'cloud' ? 'Remediation' : 'Resolution', selected.resolution]]" :key="label">
                 <template v-if="text">
                   <dt>{{ label }}</dt>
                   <dd class="lines"><template v-for="(b, i) in blocks(selected.kind === 'cloud' ? plainMd(text) : text)" :key="i"><ul v-if="b.items" class="bullets"><li v-for="(t, j) in b.items" :key="j">{{ t }}</li></ul><p v-else>{{ b.text }}</p></template></dd>
@@ -428,7 +434,7 @@ async function back() {
               </template>
             </template>
             <template v-if="selected.kind === 'sast'"><dt>Reported by</dt><dd class="mono">{{ selected.sources.map((s) => s.scanner).join(', ') || selected.scanner }}</dd></template>
-            <template v-if="selected.kind !== 'cloud'"><dt>{{ selected.kind === 'dast' ? 'Target' : 'Repository' }}</dt><dd class="mono">{{ selected.repo }}</dd></template>
+            <template v-if="selected.kind !== 'cloud'"><dt>{{ selected.kind === 'dast' ? 'Target' : selected.kind === 'crypto' ? 'Image' : 'Repository' }}</dt><dd class="mono">{{ selected.repo }}</dd></template>
             <dt>Kind</dt><dd>{{ kindName(selected.kind) }}</dd>
             <dt>Status</dt>
             <dd>

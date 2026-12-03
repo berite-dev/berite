@@ -52,6 +52,7 @@ const S = {
   get gaps() { return scan((s) => s.path === 'juice-shop', 'juice-shop') },
   get sbomDrop() { return scan((s) => s.sbom?.warning, 'an SBOM import with the component-drop warning') },
   get vex() { return scan((s) => s.vex?.files && s.vex.documents, 'a folder scan with a VEX file and an uploaded VEX document') },
+  get crypto() { return scan((s) => s.crypto?.private_keys, 'an image scan with private keys in its crypto inventory') },
 }
 // Which finding each detail shot opens: the first row on screen that passes the test (so it is visible in the list).
 const F = {
@@ -65,6 +66,7 @@ const F = {
   ignored: (f) => f.status === 'ignored' && f.ignored_reason !== 'ignore_file', // ignore_file ones have no Restore
   ignoreFile: (f) => f.ignored_reason === 'ignore_file',
   vex: (f) => f.ignored_reason === 'vex' && f.vex?.source === 'upload',
+  crypto: (f) => f.rule_id === 'berite.crypto.cert-expiring',
 }
 const byId = new Map(findings.map((f) => [String(f.id), f]))
 const select = (test, then) => async (p) => {
@@ -121,6 +123,8 @@ const SHOTS = {
   // the panel sits under the findings table, below 2400 px on a phone: a taller viewport keeps it above the fixed bar
   get 'scan-vex-docs'() { return [`/scans/${S.vex.id}`, ['.vexdocs'], (p) => p.setViewportSize({ width: p.viewportSize().width, height: 4000 })] },
   'finding-vex': ['/findings?status=ignored&via=vex', [...detail, '.detail .triage'], select(F.vex)],
+  get 'scan-crypto'() { return [`/scans/${S.crypto.id}`, ['.kpis', 'p.unreported']] },
+  'finding-crypto': ['/findings?kind=crypto', detail, select(F.crypto)],
   repos: ['/repos', ['.title-row', '.list']],
   network: ['/network', ['.title-row', '.note']],
 }

@@ -172,7 +172,7 @@ func TestProgressE2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("image scan: %v", err)
 	}
-	checkPolls(t, "image scan", polls, "done", Progress{Total: 6, Done: 6, Running: []string{}})
+	checkPolls(t, "image scan", polls, "done", Progress{Total: 7, Done: 7, Running: []string{}})
 
 	// SARIF import: one check.
 	if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, type) VALUES ($1, 'import', 'import') RETURNING id`, app).Scan(&id); err != nil {

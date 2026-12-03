@@ -116,7 +116,7 @@ test('D48-02 image scan detail: Image + Image ID, image note, Download SPDX = th
   await expect(dd(main, 'Image')).toHaveText(IMAGE);
   await expect(dd(main, 'Image ID')).toHaveText(s!.image_digest!.slice(7, 19));
   await expect(dd(main, 'Image ID')).toHaveAttribute('title', s!.image_digest!);
-  await expect(main).toContainText('secrets, IaC, licenses and code are not checked in images yet');
+  await expect(main).toContainText('Licenses and code are not checked in images yet.');
   const btn = page.getByRole('button', { name: 'Download SPDX' });
   await expect(page.getByRole('button', { name: 'Download SBOM' })).toBeVisible();
   await tabTo(page, btn);

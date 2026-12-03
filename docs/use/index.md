@@ -33,5 +33,6 @@ Everything you can do in the app, you can also do with the [API](../api/index.md
 - [Exports](exports.md): SBOM and SARIF files.
 - [Repositories and pull requests](repositories.md), [Web apps](web-apps.md), [Cloud accounts](cloud-accounts.md), [Container images](container-images.md) and [Scheduled rescans](rescans.md).
 - [Import an SBOM](sbom-import.md): check the components of software you can't scan yourself.
+- [Crypto findings](crypto.md): private keys, weak keys and expiring certificates in a container image.
 - [VEX](vex.md): apply a vendor's or your own statements on which vulnerabilities affect you.
 - [Connect a coding agent (MCP)](mcp.md): let Claude Code, Codex or another agent read and fix your findings.

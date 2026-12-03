@@ -31,8 +31,8 @@ import (
 
 // Container images: an image already in the host's Docker is exported (docker save, read-only API call), and the
 // tarball goes through Syft → Grype + OSV-Scanner in the sandbox like a dir's SBOM, Gitleaks on every layer and the
-// image config, Trivy on the image config. Never pulled from a registry.
-const imageScanners = "gitleaks,syft,grype,osv-scanner,trivy"
+// image config, Trivy on the image config and its crypto inventory. Never pulled from a registry.
+const imageScanners = "gitleaks,syft,grype,osv-scanner,trivy,trivy-crypto"
 
 // imageConfig is the file and finding location of the image config (ENV, labels, history) in an image scan.
 const imageConfig = "image config"
@@ -99,8 +99,9 @@ func (s *Service) createImage(w http.ResponseWriter, r *http.Request, raw string
 
 // runImage scans the local image ref: exported by its ID (the digest stored on the scan, so the tarball is the image
 // that was recorded), SBOM by Syft from the tarball, matched by Grype + OSV-Scanner. Asset = ref, so a rescan of a
-// rebuilt image fixes and reopens like any asset. Secrets (Gitleaks) and image config checks (Trivy) run on the
-// tarball too; no licence or code checks on images yet.
+// rebuilt image fixes and reopens like any asset. Secrets (Gitleaks), image config checks and the crypto inventory
+// (Trivy) run on the tarball too; the crypto assets are appended to the CycloneDX export. No licence or code checks
+// on images yet.
 func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error {
 	if err := CheckVulnDB(s.VulnDB, s.VulnDBMaxAge, time.Now()); err != nil {
 		return err
@@ -179,7 +180,7 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	steps(ctx).end(sy.title)
 	os.RemoveAll(tmp) // Syft's copy of the layers: the secrets step unpacks its own
 	queueUpsert, flush := s.upserter(ctx, scanID, "", ref)
-	n, imgGaps, err := s.imageChecks(ctx, ref, blob, tar, user, maxBytes, queueUpsert)
+	n, imgGaps, cr, err := s.imageChecks(ctx, ref, blob, tar, user, maxBytes, queueUpsert)
 	if err != nil {
 		return err
 	}
@@ -189,10 +190,16 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 		return err
 	}
 	raw += n
+	if err := mergeCrypto(sbom, cr.comps); err != nil { // after the match and the SPDX export: those read Syft's SBOM only
+		return err
+	}
 	if err := s.saving(ctx, scanID); err != nil {
 		return err
 	}
 	if err := flush(); err != nil {
+		return err
+	}
+	if _, err := s.Pool.Exec(ctx, "UPDATE scan SET crypto = $2 WHERE id = $1", scanID, cr.inv); err != nil {
 		return err
 	}
 	vexGaps, err := s.scanVEX(ctx, scanID, ref, ref, nil) // uploads only: an image has no repo files
@@ -202,10 +209,17 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	if err := s.keepOSVOpen(ctx, scanID, ref, osvGaps); err != nil {
 		return err
 	}
-	if len(imgGaps) > 0 {
-		if err := s.keepOpen(ctx, scanID, ref, map[string][]string{trivy.name: {imageConfig}}); err != nil {
-			return err
+	blind := map[string][]string{}
+	for _, g := range imgGaps {
+		if g.Check == "iac" {
+			blind[trivy.name] = []string{imageConfig}
 		}
+	}
+	if len(cr.open) > 0 { // the crypto gaps' paths
+		blind[trivyCrypto.name] = cr.open
+	}
+	if err := s.keepOpen(ctx, scanID, ref, blind); err != nil {
+		return err
 	}
 	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif"), eolGaps...); err != nil {
 		return err
@@ -213,37 +227,46 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	return s.finish(ctx, scanID, ref, raw, nil, slices.Concat(osvGaps, eolGaps, imgGaps, vexGaps))
 }
 
-// imageChecks runs the secret and image config checks on the exported image tarball tar and queues their findings on
-// asset. Gitleaks reads each layer on its own (unpackLayers), so a secret a later layer deletes is still found; Trivy
-// reads only the image config (the layers' files are Gitleaks'), offline on the checks bundle. user runs both, like
-// Syft. raw counts their reports. gaps: Trivy could not fully check the image config, so its findings there stay open.
-func (s *Service) imageChecks(ctx context.Context, asset, blob, tar, user string, maxBytes int64, queueUpsert func(up) error) (raw int, gaps []coverageGap, err error) {
+// imageChecks runs the secret, image config and crypto checks on the exported image tarball tar and queues their
+// findings on asset. Gitleaks reads each layer on its own (unpackLayers), so a secret a later layer deletes is still
+// found; Trivy reads only the image config (the layers' files are Gitleaks'), offline on the checks bundle, and the
+// crypto assets (cryptoRun). user runs them, like Syft. raw counts their reports. gaps: Trivy could not fully check
+// the image config (check iac) or the crypto assets (check crypto), so its findings there stay open. A private key is
+// reported once: by the crypto rules where Trivy read it, else by Gitleaks (a key file without a .pem/.key name, a
+// file a later layer deleted or overwrote, a key type Trivy skips).
+func (s *Service) imageChecks(ctx context.Context, asset, blob, tar, user string, maxBytes int64, queueUpsert func(up) error) (raw int, gaps []coverageGap, cr cryptoResult, err error) {
 	dir := filepath.Join(blob, "layers")
 	defer os.RemoveAll(dir)
 	labels, err := unpackLayers(tar, dir, maxBytes, os.Getuid() == 0)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, cr, err
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, cr, err
 	}
 	defer root.Close()
 	gl := gitleaks
 	spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true}}}
+	var keys []up // Gitleaks' private keys, held until the crypto run says which it reports itself
 	steps(ctx).start(gl.title)
 	if err := s.sandboxed(ctx, &gl, spec, func(r io.Reader) error {
 		return sarif.Each(r, func(res *sarif.Result) error {
 			raw++
-			return queueUpsert(s.imageSecret(asset, root, labels, res))
+			u := s.imageSecret(asset, root, labels, res)
+			if u.ruleID == "private-key" {
+				keys = append(keys, u)
+				return nil
+			}
+			return queueUpsert(u)
 		})
 	}); err != nil {
-		return 0, nil, err
+		return 0, nil, cr, err
 	}
 	steps(ctx).end(gl.title)
 	b, err := root.ReadFile(imageConfig)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, cr, err
 	}
 	var cfg struct {
 		History []struct {
@@ -259,6 +282,7 @@ func (s *Service) imageChecks(ctx context.Context, asset, blob, tar, user string
 	if g := ignoreGap(imageConfig, []byte(strings.Join(lines, "\n"))); g.Count > 0 {
 		gaps = append(gaps, g)
 	}
+	files, more := cryptoFiles(dir)
 	os.RemoveAll(dir) // one unpacked copy of the image on disk at a time
 
 	tv := trivy
@@ -281,22 +305,31 @@ func (s *Service) imageChecks(ctx context.Context, asset, blob, tar, user string
 		ups, n, checks, err = s.imageIaC(r, asset)
 		return err
 	}); err != nil {
-		return 0, nil, err
+		return 0, nil, cr, err
 	}
 	if parseErr {
 		gaps = append(gaps, coverageGap{File: imageConfig, Check: "iac", Examples: []string{}, Reason: trivyParseReason})
 	} else if checks == 0 {
 		if err := s.iacBlind(ctx, asset, nil); err != nil {
-			return 0, nil, err
+			return 0, nil, cr, err
 		}
 	}
 	steps(ctx).end(tv.title)
-	for _, u := range ups {
-		if err := queueUpsert(u); err != nil {
-			return 0, nil, err
+	cr, err = s.cryptoRun(ctx, asset, tar, user, labels, files, more)
+	if err != nil {
+		return 0, nil, cr, err
+	}
+	for _, u := range keys {
+		if !cr.keyFiles[u.file+"\n"+u.resource] {
+			ups = append(ups, u)
 		}
 	}
-	return raw + n, gaps, nil
+	for _, u := range slices.Concat(ups, cr.ups) {
+		if err := queueUpsert(u); err != nil {
+			return 0, nil, cr, err
+		}
+	}
+	return raw + n + len(cr.ups), append(gaps, cr.gaps...), cr, nil
 }
 
 const trivyParseReason = "Trivy could not parse the image history, so image config checks did not run: their earlier findings stay open"

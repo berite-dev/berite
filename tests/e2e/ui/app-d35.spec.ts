@@ -112,7 +112,7 @@ test('D35-01 kind filter: ?kind=iac|license|all deep links, combinable with stat
   await expect(count(page)).toHaveText(new RegExp(` of ${all.length.toLocaleString('en')}$`));
 
   // the select writes the URL (shareable), the options name the new kinds
-  await expect(kindBox(page).locator('option')).toHaveText(['All kinds', 'Secrets', 'Dependencies', 'IaC', 'Licenses', 'DAST', 'Code', 'Cloud'].map((t) => new RegExp(t)));
+  await expect(kindBox(page).locator('option')).toHaveText(['All kinds', 'Secrets', 'Dependencies', 'IaC', 'Licenses', 'DAST', 'Code', 'Cloud', 'Crypto'].map((t) => new RegExp(t)));
   await kindBox(page).selectOption('license');
   await expect(page).toHaveURL(/kind=license/);
 });

@@ -13,8 +13,8 @@ With the API, they are `GET /v1/scans/{id}/sbom`, `/spdx` and `/sarif`.
 
 | Button | Format | Content type | What's in it |
 |---|---|---|---|
-| Download SBOM | CycloneDX 1.7 JSON | `application/vnd.cyclonedx+json` | Every component (package) the scan found |
-| Download SPDX | SPDX 2.3 JSON | `application/spdx+json` | The same components, for tools that read SPDX |
+| Download SBOM | CycloneDX 1.7 JSON | `application/vnd.cyclonedx+json` | Every component (package) the scan found. For an image, also its certificates, keys and algorithms (a CBOM), see [below](#crypto-assets-in-the-sbom) |
+| Download SPDX | SPDX 2.3 JSON | `application/spdx+json` | The same packages, for tools that read SPDX, without the certificates, keys and algorithms |
 | Download SARIF | SARIF 2.1.0 | `application/sarif+json` | The scan's findings, one result per finding, with the scanners and their versions |
 
 With the API (`$auth` is set as in [API → Authentication](../api/index.md#authentication)):
@@ -33,6 +33,16 @@ curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1/sarif -o findings.sarif
 A web app result in SARIF points at its URL, not a file. Scans made before SPDX export existed have only the CycloneDX file; the SPDX button explains that.
 
 For an [imported SBOM](sbom-import.md), **Download SBOM** gives Berite's copy, normalised from your upload: CycloneDX 1.6 with the product and the components Berite checked (type, group, name, version, package URL, CPE and licenses), nothing else from your file. The SPDX file is converted from that copy.
+
+## Crypto assets in the SBOM
+
+For an image scan, the CycloneDX file also lists the image's [crypto inventory](crypto.md): each certificate, key and algorithm is a component of type `cryptographic-asset`, with the paths it was found at and their layers. Trust-store certificates are in it too; key values never are. One of them:
+
+```json
+{"bom-ref":"crypto:algorithm:oid:1.2.840.10040.4.1:key-size%3D2048%2Csubgroup-size%3D224","type":"cryptographic-asset","name":"DSA-2048","evidence":{"occurrences":[{"location":"app/tls/dsa.crt","additionalContext":"aquasecurity:trivy:LayerDiffID=sha256:880eed258109f5e2e709930543ff53c183cc8723f4b017f3023bcdaba2f30161"}]},"cryptoProperties":{"assetType":"algorithm","algorithmProperties":{"primitive":"signature","parameterSetIdentifier":"2048-224","algorithmFamily":"DSA","classicalSecurityLevel":112,"nistQuantumSecurityLevel":0},"oid":"1.2.840.10040.4.1"}}
+```
+
+On the scan page, the buttons say so: **Download SBOM** adds the image's certificates, keys and algorithms (CBOM), and **Download SPDX** has the same components without the CBOM. The SARIF file has crypto findings like any other finding.
 
 ## VEX in SARIF
 

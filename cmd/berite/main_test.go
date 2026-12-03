@@ -84,7 +84,7 @@ func TestExportRoutes(t *testing.T) {
 	for _, q := range []string{"kind=secrets", "kind=IAC", "kind=code", "status=open&kind=x"} {
 		w = httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", "/v1/findings?"+q, nil))
-		if w.Code != 400 || !strings.Contains(w.Body.String(), "kind must be secret, dependency, iac, license, dast, sast, cloud or all") {
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "kind must be secret, dependency, iac, license, dast, sast, cloud, crypto or all") {
 			t.Errorf("%s: %d %s", q, w.Code, w.Body)
 		}
 	}

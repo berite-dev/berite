@@ -73,7 +73,7 @@ func TestKinds(t *testing.T) {
 	}
 	var byKind map[string]int
 	if err := pool.QueryRow(ctx, "SELECT findings_by_kind FROM scan WHERE id = $1", scan1).Scan(&byKind); err != nil ||
-		len(byKind) != 7 || byKind["cloud"] != 0 || byKind["dast"] != 0 || byKind["sast"] != 0 || byKind["secret"] != 1 || byKind["dependency"] != 1 || byKind["iac"] != 1 || byKind["license"] != 1 {
+		len(byKind) != 8 || byKind["cloud"] != 0 || byKind["crypto"] != 0 || byKind["dast"] != 0 || byKind["sast"] != 0 || byKind["secret"] != 1 || byKind["dependency"] != 1 || byKind["iac"] != 1 || byKind["license"] != 1 {
 		t.Errorf("findings_by_kind %v %v", byKind, err)
 	}
 

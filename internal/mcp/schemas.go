@@ -17,7 +17,7 @@ const listScansIn = `{"type":"object","properties":{` +
 
 const listFindingsIn = `{"type":"object","properties":{` +
 	`"status":{"type":"string","enum":["open","fixed","ignored","all"],"description":"default all"},` +
-	`"kind":{"type":"string","enum":["secret","dependency","iac","license","dast","sast","cloud","all"]},` +
+	`"kind":{"type":"string","enum":["secret","dependency","iac","license","dast","sast","cloud","crypto","all"]},` +
 	`"reachable":{"type":"string","enum":["true","false","unknown"],"description":"govulncheck's verdict on Go dependencies"},` +
 	`"kev":{"type":"boolean","description":"true: only vulnerabilities in CISA's Known Exploited Vulnerabilities catalog"},` +
 	`"sort":{"type":"string","enum":["risk"],"description":"risk: highest risk first (unrated last); default newest first"},` +
@@ -74,7 +74,7 @@ const scanSchema = `{"type":"object","required":["id","status","type","created_a
 	`,"findings":` + intNull + `,"findings_by_kind":` + objNull + `,"new_findings":` + intNull + `,"fixed_findings":` + intNull +
 	`,"reopened_findings":` + intNull + `,"raw_findings":` + intNull + `,"dup_ratio":` + numNull +
 	`,"unchecked_dependencies":` + intNull + `,"coverage_gaps":{"type":["array","null"]},"sast_not_reported":` + objNull +
-	`,"ignore_file":` + objNull + `,"vex":` + objNull +
+	`,"ignore_file":` + objNull + `,"vex":` + objNull + `,"crypto":` + objNull +
 	`,"progress":{"type":["object","null"],"properties":{"total":{"type":"integer"},"done":{"type":"integer"},"running":` + strs +
 	`,"updated_at":` + str + `}}` +
 	`,"created_at":` + str + `,"started_at":` + strNull + `,"finished_at":` + strNull + `,"next_rescan_at":` + strNull + `}}`
