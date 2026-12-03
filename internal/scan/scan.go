@@ -225,6 +225,7 @@ type scanRow struct {
 	CoverageGaps  json.RawMessage `json:"coverage_gaps"`          // [coverageGap]; null until done
 	NotReported   json.RawMessage `json:"sast_not_reported"`      // {"count", "by_tool": {"bandit", "gosec", "opengrep"} (a tool null: its results are missing), "min_severity"}; null: no Bandit/gosec run (dast, import)
 	IgnoreFile    json.RawMessage `json:"ignore_file"`            // {"patterns", "ignored", "gaps"}: .beriteignore's applied patterns, findings it ignored, lines not applied; null: none
+	VEX           json.RawMessage `json:"vex"`                    // vexSummary: what VEX did in this scan; null: the asset has no VEX at all
 	Progress      json.RawMessage `json:"progress"`               // Progress of the last attempt, kept after it ends; null: no attempt yet, or before 0019
 	CreatedAt     time.Time       `json:"created_at"`
 	StartedAt     *time.Time      `json:"started_at"`
@@ -236,7 +237,7 @@ type scanRow struct {
 
 const scanCols = `id, CASE WHEN target IS NULL AND ref IS NULL AND image IS NULL AND cloud IS NULL THEN path END, target, CASE WHEN ref IS NOT NULL THEN path END, repo_id, ref, commit_sha, pr,
 	image, image_digest, cloud, cloud_accounts, cloud_results, scanner, type, sbom, include_untracked, status, error, findings, findings_by_kind, new_findings, fixed_findings, reopened_findings, raw_findings,
-	round(raw_findings::numeric / NULLIF(COALESCE(reported_findings, findings), 0), 2)::float8, unchecked_dependencies, coverage_gaps, sast_not_reported, ignore_file, progress, created_at, started_at, finished_at,
+	round(raw_findings::numeric / NULLIF(COALESCE(reported_findings, findings), 0), 2)::float8, unchecked_dependencies, coverage_gaps, sast_not_reported, ignore_file, vex, progress, created_at, started_at, finished_at,
 	CASE WHEN type <> 'import' AND pr IS NULL AND (ref IS NULL OR repo_id IS NOT NULL) AND (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (` + permanentFailures + `))
 		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type <> 'import' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled') THEN finished_at END`
 
@@ -245,7 +246,7 @@ func (sc *scanRow) scan(row pgx.Row, root string, interval time.Duration) error 
 	var last *time.Time // finished_at of the asset's last scan, if this is it
 	err := row.Scan(&sc.ID, &sc.Path, &sc.Target, &sc.Repo, &sc.RepoID, &sc.Ref, &sc.Commit, &sc.PR, &sc.Image, &sc.ImageDigest, &sc.Cloud, &sc.CloudAccounts, &sc.CloudResults, &sc.Scanner, &sc.Type, &sc.SBOM, &sc.Untracked, &sc.Status, &sc.Error,
 		&sc.Findings, &sc.ByKind, &sc.NewFindings, &sc.FixedFindings,
-		&sc.Reopened, &sc.RawFindings, &sc.DupRatio, &sc.Unchecked, &sc.CoverageGaps, &sc.NotReported, &sc.IgnoreFile, &sc.Progress, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt, &last)
+		&sc.Reopened, &sc.RawFindings, &sc.DupRatio, &sc.Unchecked, &sc.CoverageGaps, &sc.NotReported, &sc.IgnoreFile, &sc.VEX, &sc.Progress, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt, &last)
 	if sc.NextRescanAt = nil; last != nil && interval > 0 {
 		sc.NextRescanAt = new(last.Add(interval))
 	}
@@ -415,11 +416,13 @@ type findingRow struct {
 	ReopenedAt    *time.Time      `json:"reopened_at"`    // last time a scan found it again after it was fixed
 	Reopens       int             `json:"reopen_count"`   // times it came back after being fixed
 	FixedIn       []string        `json:"fixed_in"`       // versions that fix it, sorted; [] = no fix known
-	IgnoredReason *string         `json:"ignored_reason"` // false_positive | accepted_risk while ignored; ignore_file: by .beriteignore
+	IgnoredReason *string         `json:"ignored_reason"` // false_positive | accepted_risk while ignored; ignore_file: by .beriteignore; vex: by a VEX statement
 	IgnoredNote   *string         `json:"ignored_note"`
 	IgnoredAt     *time.Time      `json:"ignored_at"`
 	FP            *string         `json:"fingerprint,omitempty"`
 	Sources       json.RawMessage `json:"sources"` // [{"scanner","rule_id"}], one per scanner
+	Aliases       []string        `json:"aliases"` // dependency: every id and alias of its sources, sorted; [] otherwise
+	VEX           json.RawMessage `json:"vex"`     // vexView: the VEX statement that applies to it now, any status; null = none
 	// iac (description … references) and license fields; null / [] for other kinds
 	Description *string  `json:"description"` // iac: what is wrong at this resource
 	Resource    *string  `json:"resource"`    // resource address, e.g. aws_instance.app[0]; null if the check has none
@@ -458,14 +461,14 @@ const findingCols = `f.id, f.asset, f.kind, f.scanner, f.rule_id, f.title, f.fil
 	f.severity, f.status, f.first_seen, f.last_seen, f.last_seen_scan_id, f.fixed_at, f.reopened_at, f.reopen_count, f.fixed_in,
 	f.ignored_reason, f.ignored_note, f.ignored_at, ` + fingerprintCol + `,
 	(SELECT coalesce(json_agg(json_build_object('scanner', s.scanner, 'rule_id', s.rule_id) ORDER BY s.scanner), '[]')
-		FROM finding_source s WHERE s.finding_id = f.id), f.description, f.resource, f.resolution, f.refs, f.license,
+		FROM finding_source s WHERE s.finding_id = f.id), f.aliases, f.vex, f.description, f.resource, f.resolution, f.refs, f.license,
 	f.url, f.method, f.parameter, f.evidence, f.cwe, f.snippet, f.confidence, f.reachable, f.account, f.region, f.service, f.compliance,
 	f.kev, f.kev_ransomware, to_char(f.kev_added, 'YYYY-MM-DD'), f.epss, f.epss_percentile, f.risk`
 
 func (f *findingRow) scan(row pgx.Row) error {
 	return row.Scan(&f.ID, &f.Asset, &f.Kind, &f.Scanner, &f.RuleID, &f.Title, &f.File, &f.Line, &f.PURL, &f.Severity, &f.Status,
 		&f.FirstSeen, &f.LastSeen, &f.LastScanID, &f.FixedAt, &f.ReopenedAt, &f.Reopens, &f.FixedIn,
-		&f.IgnoredReason, &f.IgnoredNote, &f.IgnoredAt, &f.FP, &f.Sources, &f.Description, &f.Resource, &f.Resolution, &f.References, &f.License,
+		&f.IgnoredReason, &f.IgnoredNote, &f.IgnoredAt, &f.FP, &f.Sources, &f.Aliases, &f.VEX, &f.Description, &f.Resource, &f.Resolution, &f.References, &f.License,
 		&f.URL, &f.Method, &f.Parameter, &f.Evidence, &f.CWE, &f.Snippet, &f.Confidence, &f.Reachable, &f.Account, &f.Region, &f.Service, &f.Compliance,
 		&f.KEV, &f.KEVRansomware, &f.KEVAdded, &f.EPSS, &f.EPSSPercentile, &f.Risk)
 }
@@ -887,12 +890,12 @@ func (s *Service) Rekey(ctx context.Context) (int, error) {
 const upsertFinding = `WITH f AS (
 	INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, line, severity, purl, first_seen_scan_id, last_seen_scan_id, fixed_in,
 		description, resource, resolution, refs, license, url, method, parameter, evidence, cwe, snippet, confidence, reachable,
-		account, region, service, compliance, kev, kev_ransomware, kev_added, epss, epss_percentile, risk)
+		account, region, service, compliance, kev, kev_ransomware, kev_added, epss, epss_percentile, risk, aliases)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8::int, 0), $9, NULLIF($10, ''), $11, $11, coalesce($13::text[], '{}'),
 		NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''), coalesce($17::text[], '{}'), NULLIF($18, ''),
 		NULLIF($19, ''), NULLIF($20, ''), NULLIF($21, ''), NULLIF($22, ''), coalesce($23::text[], '{}'), NULLIF($24, ''), NULLIF($25, ''), $26::boolean,
 		NULLIF($27, ''), NULLIF($28, ''), NULLIF($29, ''), NULLIF($30, '')::jsonb,
-		$31::boolean, $32::boolean, NULLIF($33, '')::date, $34::float8, $35::float8, $36::float8)
+		$31::boolean, $32::boolean, NULLIF($33, '')::date, $34::float8, $35::float8, $36::float8, coalesce($37::text[], '{}'))
 	ON CONFLICT (key) DO UPDATE SET last_seen = now(), last_seen_scan_id = EXCLUDED.last_seen_scan_id,
 		line = EXCLUDED.line, title = EXCLUDED.title, severity = EXCLUDED.severity, file = EXCLUDED.file, purl = EXCLUDED.purl,
 		fixed_in = EXCLUDED.fixed_in, description = EXCLUDED.description, resource = EXCLUDED.resource,
@@ -902,7 +905,7 @@ const upsertFinding = `WITH f AS (
 		account = EXCLUDED.account, region = EXCLUDED.region, service = EXCLUDED.service, compliance = EXCLUDED.compliance,
 		-- refreshed on every scan (EPSS changes daily)
 		kev = EXCLUDED.kev, kev_ransomware = EXCLUDED.kev_ransomware, kev_added = EXCLUDED.kev_added,
-		epss = EXCLUDED.epss, epss_percentile = EXCLUDED.epss_percentile, risk = EXCLUDED.risk,
+		epss = EXCLUDED.epss, epss_percentile = EXCLUDED.epss_percentile, risk = EXCLUDED.risk, aliases = EXCLUDED.aliases,
 		status = CASE WHEN finding.status = 'fixed' THEN 'open' ELSE finding.status END,
 		fixed_at = NULL,
 		-- a fixed finding that comes back is reopened, not silently open again
@@ -1201,6 +1204,25 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	if err := flush(); err != nil {
 		return err
 	}
+	// VEX first, so a per-CVE statement wins over a .beriteignore path pattern. A PR/MR scan reads the VEX files of
+	// the same branches as its .beriteignore, never its own.
+	var vexTrees [][]vexFile
+	for _, b := range baseIgnore {
+		vexTrees = append(vexTrees, b.vex)
+	}
+	if baseIgnore == nil {
+		own := readVEXFiles(droot)
+		for _, name := range []string{vexFileName, vexDirName} { // copyTracked skips symlinks: one is still refused
+			if fi, err := root.Lstat(name); droot != root && err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+				own = append(own, vexFile{name: name, err: errors.New("a symlink, not a regular file or folder")})
+			}
+		}
+		vexTrees = [][]vexFile{own}
+	}
+	vexGaps, err := s.scanVEX(ctx, scanID, asset, asset+suffix, vexTrees)
+	if err != nil {
+		return err
+	}
 	// .beriteignore: a PR/MR scan's comes from its target branch (baseIgnore), never its own, and its share from that
 	// branch's tree; else the tree's, as the scanners saw it (a tracked-only scan: the tracked copy). copyTracked skips
 	// symlinks: one is still refused.
@@ -1239,7 +1261,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	if asset != src {
 		tracked = nil // a clone has no untracked files: the scan saw the whole repo at that commit
 	}
-	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, ignoreGaps, iacGaps))
+	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, vexGaps, ignoreGaps, iacGaps))
 }
 
 // licenseUp is the license finding of policy hit l on asset; purl is the package's from the SBOM ("" = unknown).
@@ -1301,7 +1323,7 @@ func (s *Service) queueDeps(asset string, reports []report, queueUpsert func(up)
 		for _, src := range f.sources {
 			if err := queueUpsert(up{key: k, kind: "dependency", scanner: src.scanner, ruleID: f.vulnID, title: f.title, file: f.file,
 				severity: f.severity, purl: f.purl, sourceID: src.id, fixedIn: f.fixedIn, reachable: r, confidence: conf, description: desc,
-				exploit: f.exploit}); err != nil {
+				exploit: f.exploit, aliases: f.ids}); err != nil {
 				return err
 			}
 		}
@@ -1314,14 +1336,23 @@ const bundledNote = "This package.json sits inside another package's folder, not
 	"shipped inside that package (e.g. npm's own docs/ folder), not installed from the registry under this name. The malware " +
 	"advisory names the registry package. Check the folder; it is kept open and at its severity until you triage it."
 
-// bundledMalware reports a malware match (MAL- id, or a GHSA titled "Malware in …") on an npm package whose every location
+// malwareTitle: the titles GitHub gives malware advisories ("Malicious code in", "Embedded malware in", "Malicious
+// Package in", ...), whose GHSA id often has no MAL- alias. Broad on purpose: a false match only keeps a VEX-covered
+// finding open, or marks a bundled package.json match low confidence.
+func malwareTitle(title string) bool {
+	t := strings.ToLower(title)
+	return strings.Contains(t, "malware") || strings.Contains(t, "malicious code") || strings.Contains(t, "malicious package") ||
+		strings.Contains(t, "malicious version")
+}
+
+// bundledMalware reports a malware match (MAL- id, or a GHSA titled as malwareTitle says) on an npm package whose every location
 // is a package.json that is not a node_modules/<folder>/ (or node_modules/@scope/<folder>/) of its own: a file inside
 // another package's tree (e.g. npm 6 bundles docs/package.json, named npm-cli-docs, and the registry package of
 // that name is malware). Such a finding gets confidence low and a note, never hidden. An install under an npm
 // alias (node_modules/<alias>/) still counts as installed.
 func bundledMalware(f depFinding) bool {
 	if !strings.HasPrefix(f.pkg, "pkg:npm/") || len(f.files) == 0 || !slices.ContainsFunc(f.ids, func(id string) bool { return strings.HasPrefix(id, "MAL-") }) &&
-		!strings.HasPrefix(f.title, "Malware in ") {
+		!malwareTitle(f.title) {
 		return false
 	}
 	for _, file := range f.files {
@@ -1353,10 +1384,11 @@ type up struct {
 	description, resource, resolution, license                        string
 	url, method, parameter, evidence                                  string // dast
 	cwe                                                               []string
-	snippet, confidence                                               string  // sast
-	reachable                                                         *bool   // Go dependency: govulncheck's verdict, nil = unknown
-	account, region, service, compliance                              string  // cloud; compliance = JSON object
-	exploit                                                           exploit // dependency: Grype's KEV/EPSS/risk; zero = null
+	snippet, confidence                                               string   // sast
+	reachable                                                         *bool    // Go dependency: govulncheck's verdict, nil = unknown
+	account, region, service, compliance                              string   // cloud; compliance = JSON object
+	exploit                                                           exploit  // dependency: Grype's KEV/EPSS/risk; zero = null
+	aliases                                                           []string // dependency: every id and alias of its sources
 }
 
 // upArgs are upsertFinding's arguments for u, reported on asset by scan scanID.
@@ -1364,7 +1396,7 @@ func upArgs(u up, asset string, scanID int64) []any {
 	return []any{u.key, asset, u.kind, u.scanner, u.ruleID, u.title, u.file, u.line, u.severity, u.purl, scanID,
 		cmp.Or(u.sourceID, u.ruleID), u.fixedIn, u.description, u.resource, u.resolution, u.refs, u.license,
 		u.url, u.method, u.parameter, u.evidence, u.cwe, u.snippet, u.confidence, u.reachable, u.account, u.region, u.service, u.compliance,
-		u.exploit.kev, u.exploit.ransomware, u.exploit.added, u.exploit.epss, u.exploit.pct, u.exploit.risk}
+		u.exploit.kev, u.exploit.ransomware, u.exploit.added, u.exploit.epss, u.exploit.pct, u.exploit.risk, u.aliases}
 }
 
 // finish closes a successful scan of path. Anything open that the scan could have seen but no longer reports is
@@ -1514,13 +1546,22 @@ func (s *Service) writeSARIF(ctx context.Context, scanID int64, dst string, eolG
 	for i, t := range sarifTools {
 		names[i], versions[t.name] = t.name, t.version
 	}
+	var vex json.RawMessage // the scan's VEX summary for the run's properties, stored before this
+	if err := s.Pool.QueryRow(ctx, `SELECT vex FROM scan WHERE id = $1`, scanID).Scan(&vex); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
 	rows, err := s.Pool.Query(ctx, `SELECT f.rule_id, f.title, CASE WHEN f.kind = 'dast' THEN f.url ELSE f.file END, coalesce(f.line, 0), f.severity, coalesce(f.purl, ''),
 		coalesce(`+fingerprintCol+`, ''), f.fixed_in,
-		CASE WHEN f.status = 'ignored' THEN f.ignored_reason || coalesce(': ' || f.ignored_note, '') ELSE '' END,
+		CASE WHEN f.status <> 'ignored' THEN ''
+			WHEN f.ignored_reason = 'vex' THEN 'vex: ' || coalesce(f.vex->>'status', '') || coalesce(' (' || nullif(f.vex->>'justification', '') || ')', '') ||
+				coalesce(': ' || nullif(f.vex->>'statement', ''), '')
+			ELSE f.ignored_reason || coalesce(': ' || f.ignored_note, '') END,
+		f.ignored_reason = 'vex' AND f.vex->>'source' NOT IN ('upload', 'sbom'), -- a repo VEX file is in the source
 		json_agg(json_build_object('scanner', fs.scanner, 'ruleId', fs.rule_id) ORDER BY array_position($2::text[], fs.scanner)),
 		coalesce(f.resource, f.parameter, ''), f.kind, coalesce(f.description, ''),
 		jsonb_strip_nulls(jsonb_build_object('kev', f.kev, 'kev_ransomware', f.kev_ransomware, 'kev_added', f.kev_added,
-			'epss', f.epss, 'epss_percentile', f.epss_percentile, 'risk', f.risk)) -- {} for other findings
+			'epss', f.epss, 'epss_percentile', f.epss_percentile, 'risk', f.risk,
+			'vex', CASE WHEN f.vex->>'status' IN ('affected', 'under_investigation') THEN jsonb_build_object('status', f.vex->'status', 'action', f.vex->'action') END)) -- {} for other findings
 		FROM finding_source fs JOIN finding f ON f.id = fs.finding_id
 		WHERE fs.last_seen_scan_id = $1 GROUP BY f.id ORDER BY f.id`, scanID, names)
 	if err != nil {
@@ -1532,9 +1573,11 @@ func (s *Service) writeSARIF(ctx context.Context, scanID int64, dst string, eolG
 		for rows.Next() {
 			var o sarif.Out
 			var sev, resource, kind, desc string
-			if serr = rows.Scan(&o.RuleID, &o.Message, &o.URI, &o.Line, &sev, &o.Package, &o.Fingerprint, &o.FixedIn, &o.Suppressed, &o.Sources, &resource, &kind, &desc, &o.Props); serr != nil {
+			var inSource *bool
+			if serr = rows.Scan(&o.RuleID, &o.Message, &o.URI, &o.Line, &sev, &o.Package, &o.Fingerprint, &o.FixedIn, &o.Suppressed, &inSource, &o.Sources, &resource, &kind, &desc, &o.Props); serr != nil {
 				return
 			}
+			o.InSource = inSource != nil && *inSource
 			for i := range o.Sources {
 				o.Sources[i].Version = versions[o.Sources[i].Scanner]
 			}
@@ -1553,9 +1596,15 @@ func (s *Service) writeSARIF(ctx context.Context, scanID int64, dst string, eolG
 		}
 	}
 	if err := writeFile(dst, func(w io.Writer) error {
-		var props map[string]any
+		props := map[string]any{}
 		if len(eolGaps) > 0 {
-			props = map[string]any{"coverage_gaps": eolGaps}
+			props["coverage_gaps"] = eolGaps
+		}
+		if vex != nil {
+			props["vex"] = vex
+		}
+		if len(props) == 0 {
+			props = nil
 		}
 		return cmp.Or(sarif.Write(w, s.Tool, props, results), serr, rows.Err())
 	}); err != nil {

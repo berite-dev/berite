@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-27
+revision_date: 2026-12-03
 ---
 
 # Findings
@@ -69,7 +69,7 @@ One finding from that list:
 }
 ```
 
-Every finding has the same fields; the ones that don't apply to its kind are `null` or empty. `url`, `method`, `parameter` and `evidence` are for web app findings; `account`, `region`, `service` and `compliance` for cloud findings; `snippet`, `cwe` and `confidence` for code findings.
+Every finding has the same fields; the ones that don't apply to its kind are `null` or empty. `url`, `method`, `parameter` and `evidence` are for web app findings; `account`, `region`, `service` and `compliance` for cloud findings; `snippet`, `cwe` and `confidence` for code findings. Dependency findings also have `aliases` and `vex`, see [VEX → On findings](vex.md#on-findings).
 
 An unknown filter value answers `400` and names the allowed ones:
 
@@ -114,7 +114,7 @@ curl -s -X PATCH -H "$auth" -H 'Content-Type: application/json' \
 
 (Shortened: the answer has every field shown above.)
 
-`ignored_reason` is `false_positive` or `accepted_risk` for findings ignored this way, and `ignore_file` for findings the repository's `.beriteignore` ignored; their `ignored_note` names the pattern and its line, such as `"rules/js/ (line 5)"`. `?status=ignored` lists both. You can't set `ignore_file` yourself, and restoring such a finding lasts only until the next scan; see [Triage](../use/triage.md#ignore-whole-folders-with-beriteignore).
+`ignored_reason` is `false_positive` or `accepted_risk` for findings ignored this way, `ignore_file` for findings the repository's `.beriteignore` ignored, and `vex` for findings a [VEX](vex.md) statement ignored. An `ignore_file` finding's `ignored_note` names the pattern and its line, such as `"rules/js/ (line 5)"`; a `vex` finding's has the statement's justification and words, such as `"inline_mitigations_already_exist: argv is parsed from constants only."`. `?status=ignored` lists them all. You can't set `ignore_file` or `vex` yourself, and restoring such a finding lasts only until the next scan; see [Triage](../use/triage.md#ignore-whole-folders-with-beriteignore).
 
 To restore it, send `{"status":"open"}`. It goes back to open, or to fixed if no scan has seen it since it was fixed.
 

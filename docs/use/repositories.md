@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-17
+revision_date: 2026-12-03
 ---
 
 # Repositories and pull requests
@@ -27,7 +27,7 @@ When a webhook reports a pull request (GitHub) or merge request (GitLab), Berite
 - sets one commit status named `berite`: failed when the change brings a new critical or high finding that the default branch doesn't have, passed otherwise;
 - keeps one summary comment up to date with the open and new findings by severity, and the top 5 new ones.
 
-New findings that the repository's `.beriteignore` ignored are counted in both and listed in the comment, but don't fail the check. The file comes from the branch the pull request targets, checked against the default branch's; see [Triage](triage.md#pull-requests-use-the-target-branchs-file).
+New findings that the repository's `.beriteignore` ignored are counted in both and listed in the comment, but don't fail the check. The file comes from the branch the pull request targets, checked against the default branch's; see [Triage](triage.md#pull-requests-use-the-target-branchs-file). New findings that [VEX](vex.md#pull-requests-use-the-target-branchs-files) ignored are counted the same way, with VEX files also from the target branch.
 
 If a code scanner's results are missing from the scan (its report went over a limit, see [Coverage gaps](coverage-gaps.md#kinds-of-gap), Opengrep didn't finish, or gosec could load none of the Go code), Berite can't vouch for the change. The status is then an error (GitHub `error`, GitLab `failed`), which blocks a required check like a failed scan does. Its description names the tool first, for example `Bandit's results are missing (report had over 20000 findings); 0 new (0 critical/high), 0 open`, and the comment lists each such tool under **Not checked**. With the API, that tool is `null` in the scan's `sast_not_reported.by_tool`.
 

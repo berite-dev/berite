@@ -123,7 +123,7 @@ td .sub.phone { display: none; }
 .detail dt { color: var(--muted); font-size: var(--fs-small); line-height: 20px; }
 .detail dd { overflow-wrap: anywhere; }
 /* the risk's why on its own line, in the text colour; the KEV badge in text colour, never a severity's */
-.detail .risk .why { display: block; margin-top: 2px; font-size: var(--fs-small); }
+.detail .risk .why, .detail .vex .why { display: block; margin-top: 2px; font-size: var(--fs-small); }
 .tag.kev { color: var(--text); font-weight: 500; }
 .detail h3 { margin: 20px 0 8px; }
 .sources li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--rule); }
@@ -439,4 +439,24 @@ progress:indeterminate { animation: prog-wait 1.2s ease-in-out infinite alternat
   .prog.compact { display: flex; margin: 4px 0 0; }
   .prog.compact .btn { height: 44px; }
   .prog.compact .link { display: inline-flex; align-items: center; min-height: 44px; } /* a thumb-sized target on the phone */
+}
+
+/* ---------- VEX documents of a scan's asset (VexPanel.vue): one row per document, the upload form under them ---------- */
+.vexdocs { margin-top: var(--gap); }
+.vexdocs > p { max-width: 90ch; }
+.vexdocs > * + p { margin-top: 8px; }
+.vex-docs { margin-top: 14px; }
+.vex-docs li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--rule); }
+.vex-doc { display: grid; gap: 2px; flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
+.vex-docs .confirm .field-error { flex-basis: 100%; }
+.vex-tree { font-size: var(--fs-small); line-height: 18px; }
+.vex-up { display: grid; grid-template-columns: max-content minmax(0, 320px) auto; justify-content: start; justify-items: start; align-items: center; gap: 4px 8px; margin-top: 16px; }
+.vex-up label { color: var(--muted); }
+.vex-up .file { width: 100%; color: var(--muted); font-size: var(--fs-small); }
+.vex-up .hint, .vex-up .field-error { grid-column: 2 / -1; width: 0; min-width: 100%; font-size: var(--fs-small); line-height: 18px; } /* width 0: notes wrap, never widen the button */
+@media (max-width: 700px) {
+  .vex-up { grid-template-columns: minmax(0, 1fr); }
+  .vex-up .hint, .vex-up .field-error { grid-column: 1; }
+  .vex-up .btn { justify-self: start; }
+  .vex-docs li > .btn { width: 100%; }
 }

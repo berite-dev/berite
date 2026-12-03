@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-01
+revision_date: 2026-12-03
 ---
 
 # Import an SBOM
@@ -114,6 +114,10 @@ An incomplete SBOM would mark real findings fixed. So when an SBOM lists fewer t
 <a href="../assets/screens/scan-sbom-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-sbom-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-sbom-dark.webp#only-dark" alt="Scan 5 of shop-api (SBOM): shop-api 1.6.0, CycloneDX 1.6, 1 component, and a warning that this SBOM lists 1 component where the last one listed 3, so findings missing from it were marked fixed; 1 finding fixed by this scan"></picture></a>
 
 In the API it is `sbom.warning`: "This SBOM lists 1 component, the last one listed 3. Findings missing from it were marked fixed." The fixes still happen. If the SBOM was incomplete, import a complete one under the same product: the findings come back, reopened.
+
+## VEX inside the SBOM
+
+A CycloneDX SBOM can say, in its `vulnerabilities[]`, which vulnerabilities don't affect the product. Berite applies those statements to the product's findings, and the next SBOM replaces them. See [VEX](vex.md#inside-an-imported-sbom).
 
 ## Scheduled rescans of a product
 

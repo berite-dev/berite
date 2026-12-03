@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-01
+revision_date: 2026-12-03
 ---
 
 # Imports
@@ -64,9 +64,12 @@ It answers `202 Accepted`, with the scan's URL in `Location`. `product` is the p
 
 The scan's `path` is `sbom://` followed by the product, and its [`sbom` field](scans.md#sbom-imports) says what the file held. A later SBOM with the same product marks the findings it no longer lists as fixed, on that product only.
 
+A CycloneDX SBOM can carry VEX: `vulnerabilities[]` entries with an `analysis`. Berite stores them as one document of the product (`source` `sbom` in [`GET /v1/vex`](vex.md#list-documents)) and applies them; the product's next SBOM replaces them. See [VEX](../use/vex.md#inside-an-imported-sbom).
+
 | Answer | Why |
 |---|---|
 | `400 {"error":"invalid SBOM: …"}` | Not a valid file of that format. For example `invalid SBOM: specVersion must be 1.4, 1.5, 1.6 or 1.7`, or, for a CycloneDX file sent as `application/spdx+json`, `invalid SBOM: spdxVersion must be SPDX-2.2 or SPDX-2.3` |
+| `400 {"error":"invalid VEX: …"}` | The SBOM's `vulnerabilities[]` are not valid VEX, for example `invalid VEX: vulnerabilities[0].analysis.state must be one of not_affected, false_positive, resolved, resolved_with_pedigree, exploitable, in_triage`. Nothing is stored |
 | `400 {"error":"give ?name=: this SBOM names no product"}` | Add `name` |
 | `400 {"error":"this SBOM names an existing product, shop-api; pass ?name=shop-api to add a version of it"}` | No `name`, and the product the SBOM names has an SBOM import already. Add `name` to add the file as that product's next version. Without this check, anyone's SBOM could mark a product's findings fixed by naming it |
 | `400 {"error":"give ?name=: the SBOM's product name is not usable (1-200 characters, no control characters, no leading /)"}` | The SBOM names a path, such as `/src`. Add `name` |

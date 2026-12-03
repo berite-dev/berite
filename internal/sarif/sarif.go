@@ -82,6 +82,7 @@ type Out struct {
 	Fingerprint string   // Berite's finding fingerprint; "" = none
 	FixedIn     []string // versions that fix a dependency finding (properties.fixed_in); empty = none known
 	Suppressed  string   // the finding is ignored: suppressions[0].justification "<reason>: <note>"; "" = not
+	InSource    bool     // the ignore comes from a file in the scanned source (a repo VEX file): suppression kind inSource
 	Sources     []Source
 	Resource    string         // a cloud finding's resource ARN/id: logicalLocations kind "resource"; "" = none
 	Props       map[string]any // more result properties (kev, epss, risk, …); nil = none
@@ -181,7 +182,7 @@ func result(o Out) any {
 	}
 	if o.Suppressed != "" { // external: decided in Berite, not in the source; accepted: importers dismiss it
 		kind := "external"
-		if strings.HasPrefix(o.Suppressed, "ignore_file") { // the repo's .beriteignore, which is in the source
+		if o.InSource || strings.HasPrefix(o.Suppressed, "ignore_file") { // the repo's .beriteignore, which is in the source
 			kind = "inSource"
 		}
 		r.Suppressions = []suppression{{kind, "accepted", o.Suppressed}}

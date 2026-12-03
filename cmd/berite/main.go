@@ -361,6 +361,9 @@ func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) ht
 	mux.HandleFunc("GET /v1/repos", v1(svc.ListRepos))
 	mux.HandleFunc("DELETE /v1/repos/{id}", v1(svc.DeleteRepo))
 	mux.HandleFunc("GET /v1/outbound", v1(svc.Outbound))
+	mux.HandleFunc("POST /v1/vex", v1(svc.PostVEX))
+	mux.HandleFunc("GET /v1/vex", v1(svc.ListVEX))
+	mux.HandleFunc("DELETE /v1/vex/{id}", v1(svc.DeleteVEX))
 }
 
 // apiNotFound answers JSON 404 for a /v1/ path no API route has, where the mux would answer with the landing

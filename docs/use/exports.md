@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-01
+revision_date: 2026-12-03
 ---
 
 # Exports
@@ -28,8 +28,25 @@ curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1/sarif -o findings.sarif
 ## Where to use them
 
 - **SBOM:** keep it with a release, hand it to a customer, or load it into Dependency-Track.
-- **SARIF:** load it into DefectDojo or GitHub code scanning. Ignored findings come with a suppression and your reason: `kind` `external` when you ignored them in Berite, `inSource` when the repository's `.beriteignore` did. See [Triage](triage.md#in-exports).
+- **SARIF:** load it into DefectDojo or GitHub code scanning. Ignored findings come with a suppression and your reason: `kind` `external` when you ignored them in Berite, `inSource` when the repository's `.beriteignore` did. See [Triage](triage.md#in-exports). Findings ignored by VEX, too: see below.
 
 A web app result in SARIF points at its URL, not a file. Scans made before SPDX export existed have only the CycloneDX file; the SPDX button explains that.
 
 For an [imported SBOM](sbom-import.md), **Download SBOM** gives Berite's copy, normalised from your upload: CycloneDX 1.6 with the product and the components Berite checked (type, group, name, version, package URL, CPE and licenses), nothing else from your file. The SPDX file is converted from that copy.
+
+## VEX in SARIF
+
+A finding that a [VEX](vex.md) statement ignored has a suppression whose justification is `vex`, the status, the justification and the statement. Its `kind` is `inSource` when the statement comes from a file in the repository, and `external` when it comes from an upload or an SBOM:
+
+```json
+{"ruleId":"CVE-2021-23337","suppressions":[{"kind":"inSource","status":"accepted","justification":"vex: not_affected (vulnerable_code_not_in_execute_path): We never call _.template."}]}
+{"ruleId":"CVE-2021-44906","suppressions":[{"kind":"external","status":"accepted","justification":"vex: fixed: Patched in our build of minimist."}]}
+```
+
+A finding that an `affected` or `under_investigation` statement keeps open has no suppression, but its `properties` carry the statement's status and action:
+
+```json
+{"ruleId":"CVE-2020-8203","properties":{"vex":{"action":"update","status":"affected"}}}
+```
+
+The run's `properties.vex` is the scan's [VEX summary](vex.md#what-a-scan-reports). (Shortened: these are the VEX parts of each result.)

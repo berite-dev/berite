@@ -250,6 +250,9 @@ const gitImage = "berite-git:2.54.0"
 // the mode of its root .beriteignore ("" = none) and, for a regular file only (not a symlink), its size and first $6
 // bytes (the one blob git then fetches lazily). shortcut: the blob
 // itself is not size-checked before that fetch; it comes from the target branch, which the PR author cannot write.
+// Then its VEX files: the count of `<mode> <path>` lines for .openvex.json, .vex and (≤ maxVEXFiles+1) .json files and
+// folders right inside .vex/, and after each line its size and first maxVEXFile+1 bytes, or "-" for a folder, a
+// symlink, a name git quotes, or once the section has sent over maxVEXTree bytes.
 // $1 = clone URL, $2 = ref, $3 = max bytes, $4 = max files, $5 = branches or "", $6 = max .beriteignore bytes + 1,
 // $7 = $2 if it may name a branch, else "".
 var cloneScript = `set -e
@@ -280,15 +283,40 @@ for b in $5; do
   case "$m" in 100644|100755) git cat-file blob FETCH_HEAD:.beriteignore | head -c "$6" >/tmp/ign ;; esac
   wc -c </tmp/ign
   cat /tmp/ign
+  git -c core.quotePath=false ls-tree --format='%(objectmode) %(path)' FETCH_HEAD -- ` + vexFileName + ` ` + vexDirName + ` >/tmp/vex
+  if grep -qx '040000 ` + vexDirName + `' /tmp/vex; then
+    git -c core.quotePath=false ls-tree --format='%(objectmode) %(path)' FETCH_HEAD -- ` + vexDirName + `/ | awk '$1 == "040000" || /\.json$/' | head -n ` + strconv.Itoa(maxVEXFiles+1) + ` >>/tmp/vex
+  fi
+  wc -l </tmp/vex
+  t=0
+  while IFS= read -r l; do
+    printf '%s\n' "$l"
+    n=-
+    case "$l" in
+    *[!A-Za-z0-9._/\ -]*) ;;
+    "100644 "*|"100755 "*)
+      if [ "$t" -le ` + strconv.Itoa(maxVEXTree) + ` ]; then
+        git cat-file blob "FETCH_HEAD:${l#* }" | head -c ` + strconv.Itoa(maxVEXFile+1) + ` >/tmp/v
+        n=$(wc -c </tmp/v)
+        t=$((t + n))
+      fi ;;
+    esac
+    printf '%s\n' $n
+    [ "$n" = - ] || cat /tmp/v
+  done </tmp/vex
 done
 rm -rf .git`
 
 const baseMarker = "--- base .beriteignore"
 
-// baseTree is one cloneScript section: a branch's commit, its sampled files and its root .beriteignore.
+// vexName is a VEX file name cloneScript reads (its case pattern); others, and any name git quotes, are a gap.
+var vexName = regexp.MustCompile(`^[A-Za-z0-9._/ -]+$`)
+
+// baseTree is one cloneScript section: a branch's commit, its sampled files, its root .beriteignore and VEX files.
 type baseTree struct {
 	commit, mode, data string
 	files              []string
+	vex                []vexFile
 }
 
 // parseBases reads cloneScript's sections (out starts at the first baseMarker line); an error if one is cut short.
@@ -327,6 +355,40 @@ func parseBases(out string) ([]baseTree, error) {
 			return nil, bad
 		}
 		b.data, out = out[:n], out[n:]
+		count, _ = line()
+		n, err = strconv.Atoi(strings.TrimSpace(count))
+		if err != nil || n < 0 || n > maxVEXFiles+3 { // .openvex.json, .vex, its entries
+			return nil, bad
+		}
+		for range n {
+			l, _ := line()
+			size, ok := line()
+			mode, p, _ := strings.Cut(l, " ")
+			f := vexFile{name: p}
+			switch k, err := strconv.Atoi(strings.TrimSpace(size)); {
+			case !ok || size != "-" && (err != nil || k < 0 || k > len(out)):
+				return nil, bad
+			case mode == "040000" && p == vexDirName: // the folder itself
+				continue
+			case p == vexDirName:
+				f.err = errors.New("not a folder")
+			case mode == "040000":
+				f.err = errors.New("a folder: only files right inside .vex/ are read")
+			case mode != "100644" && mode != "100755":
+				f.err = fmt.Errorf("not a regular file (git mode %s)", mode)
+			case size == "-" && !vexName.MatchString(p):
+				f.err = errVEXName
+			case size == "-":
+				f.err = fmt.Errorf("not read: the branch's VEX files are over %d MiB together", maxVEXTree>>20)
+			default:
+				f.data = out[:k]
+			}
+			if size != "-" {
+				k, _ := strconv.Atoi(strings.TrimSpace(size))
+				out = out[k:]
+			}
+			b.vex = append(b.vex, f)
+		}
 		bases = append(bases, b)
 	}
 	return bases, nil
@@ -462,8 +524,10 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 			strings.Join(ignoreRefs, " "), strconv.Itoa(maxIgnoreBytes + 1), name},
 		Env: env, User: fmt.Sprintf("%d:%d", uid, gid), Network: s.GitNetwork, Mounts: mounts}, func(r io.Reader) error {
 		var err error
-		// the head's lines, then per branch: its section's lines, ≤ maxShareFiles quoted paths, ≤ maxIgnoreBytes+1 bytes
-		out, err = io.ReadAll(io.LimitReader(r, int64(4096+len(ignoreRefs)*(256+maxShareFiles*(4*maxSharePath+3)+maxIgnoreBytes+1))))
+		// the head's lines, then per branch: its section's lines, ≤ maxShareFiles quoted paths, ≤ maxIgnoreBytes+1 bytes,
+		// its VEX lines (a git path is ≤ 4096 bytes) and ≤ maxVEXTree plus one file's bytes
+		out, err = io.ReadAll(io.LimitReader(r, int64(4096+len(ignoreRefs)*(256+maxShareFiles*(4*maxSharePath+3)+maxIgnoreBytes+1+
+			(maxVEXFiles+3)*(4*4096+32)+maxVEXTree+maxVEXFile+1))))
 		return err
 	})
 	msg := redact(hide(stderr, h.Token))
@@ -492,7 +556,7 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 			if i > 0 && b.commit == bases[i-1].commit { // the target is the default branch: one file
 				continue
 			}
-			src := ignoreSrc{files: b.files}
+			src := ignoreSrc{files: b.files, vex: b.vex}
 			switch b.mode {
 			case "": // none on that branch: 0 patterns
 				src.data = new("")

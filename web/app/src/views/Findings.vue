@@ -1,8 +1,8 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { all, triage } from '../api.js'
-import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp } from '../format.js'
+import { api, all, triage } from '../api.js'
+import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase } from '../format.js'
 
 // the severity cards: DAST's info findings get one too, so the cards add up to the list
 const LEDGER = [...SEVERITIES, 'info']
@@ -57,7 +57,7 @@ const reachKey = (r) => (r.kind !== 'dependency' ? '' : r.reachable == null ? 'u
 const scoped = computed(() => rows.value.filter((r) =>
   (!q.value.repo || r.repo === q.value.repo) && (!q.value.kind || r.kind === q.value.kind) &&
   (!q.value.reachable || reachKey(r) === q.value.reachable) && (q.value.kev !== 'true' || r.kev === true) &&
-  (q.value.via !== 'mcp' || viaMcp(r)) && (q.value.status === 'all' || r.status === q.value.status)))
+  (q.value.via === 'vex' ? r.ignored_reason === 'vex' : q.value.via !== 'mcp' || viaMcp(r)) && (q.value.status === 'all' || r.status === q.value.status)))
 // security: a mass ignore by an agent must not just vanish from the open view; counted over every finding
 const mcpIgnored = computed(() => rows.value.filter((r) => viaMcp(r) === 'ignored').length)
 const counts = computed(() => Object.fromEntries(LEDGER.map((s) => [s, scoped.value.filter((r) => r.severity === s).length])))
@@ -113,6 +113,23 @@ const vulnIds = (f) => [...new Set([f.rule_id, ...f.sources.map((s) => s.rule_id
 // what the provider calls the account, resource id and region (Azure: subscription, resource ID, location)
 const cloud = computed(() => CLOUDS[selected.value?.asset] ?? ['', 'Account', 'Resource', 'Region'])
 const compliance = computed(() => Object.entries(selected.value?.compliance ?? {}))
+
+// the VEX row's author and version come from the asset's document list, fetched once per asset
+const vexDocs = ref({})
+watch(() => selected.value?.vex?.document_id != null && vexBase(selected.value.asset), async (a) => {
+  if (!a || vexDocs.value[a]) return
+  try {
+    const { documents } = await (await api(`/v1/vex?${new URLSearchParams({ asset: a })}`)).json()
+    vexDocs.value = { ...vexDocs.value, [a]: documents }
+  } catch { /* the row then names the source without its author */ }
+}, { immediate: true })
+const vexDoc = computed(() => { const v = selected.value?.vex; return v && vexDocs.value[vexBase(selected.value.asset)]?.find((d) => d.id === v.document_id) })
+// a not_affected or fixed statement on an open finding was refused: VEX never ignores malware (a MAL- id or alias)
+const vexRefused = computed(() => {
+  const f = selected.value
+  if (f?.status !== 'open' || !['not_affected', 'fixed'].includes(f.vex?.status)) return ''
+  return [f.rule_id, ...(f.aliases ?? [])].some((a) => a.startsWith('MAL-')) ? 'Not applied: VEX never ignores malware.' : 'Not applied, so it stays open.'
+})
 
 // short fingerprint (8 characters) of the open finding, with a copy of the full value
 const fp = computed(() => selected.value?.fingerprint?.replace(/^h1:/, '') ?? '')
@@ -246,11 +263,12 @@ async function back() {
             <option value="all">Any status</option>
           </select>
         </label>
-        <!-- findings an agent ignored or restored over MCP (the note's "[via MCP] " mark) -->
+        <!-- findings an agent ignored or restored over MCP (the note's "[via MCP] " mark), or that a VEX statement ignores -->
         <label class="filter">Triage
           <select class="select" :value="q.via" @change="setQ({ via: $event.target.value, f: '' })">
             <option value="">Any</option>
             <option value="mcp">Via MCP</option>
+            <option value="vex">Ignored by VEX</option>
           </select>
         </label>
         <!-- the default stays most severe first; ?sort=risk as the API spells it -->
@@ -287,7 +305,7 @@ async function back() {
                 <td><span class="sev" :class="sevClass(f.severity)">{{ f.severity }}</span></td>
                 <td>
                   <button class="rowbtn" type="button" :aria-label="rowNames.get(f.id)" :aria-current="selected?.id === f.id ? 'true' : null" @click.stop="pick(f)">{{ findingTitle(f) }}</button>
-                  <span class="sub mono">{{ kindName(f.kind) }}<template v-if="f.kev"> · <span class="tag kev">Known exploited</span><template v-if="f.kev_ransomware"> · <span class="nobr">ransomware</span></template></template><template v-if="epssText(f)"> · <span class="nobr">{{ epssText(f) }}</span></template><template v-if="f.title !== f.rule_id && f.kind !== 'license'"> · <span v-if="f.kind === 'cloud'"><!-- check ids run to 60 characters; break after _ --><template v-for="(p, i) in f.rule_id.split(/(?<=_)/)" :key="i"><wbr v-if="i">{{ p }}</template></span><span v-else :class="{ nobr: f.kind !== 'dast' }">{{ f.rule_id }}</span></template><template v-if="rowNote(f)"> · <span :class="{ nobr: !['iac', 'cloud'].includes(f.kind) }"><!-- an IaC resource breaks after . or _ before mid-word --><template v-for="(p, i) in ['iac', 'cloud'].includes(f.kind) ? rowNote(f).split(/(?<=[._])/) : [rowNote(f)]" :key="i"><wbr v-if="i">{{ p }}</template></span></template><template v-if="reachText(f)"> · <span v-if="f.reachable" class="tag">Reachable</span><span v-else class="nobr">Not reachable</span></template><template v-if="f.status === 'open' && f.reopen_count"> · <span class="tag">Reopened</span></template><template v-if="viaMcp(f)"> · <span class="tag">{{ viaMcp(f) === 'ignored' ? 'Ignored' : 'Restored' }} via MCP</span></template></span>
+                  <span class="sub mono">{{ kindName(f.kind) }}<template v-if="f.kev"> · <span class="tag kev">Known exploited</span><template v-if="f.kev_ransomware"> · <span class="nobr">ransomware</span></template></template><template v-if="epssText(f)"> · <span class="nobr">{{ epssText(f) }}</span></template><template v-if="f.title !== f.rule_id && f.kind !== 'license'"> · <span v-if="f.kind === 'cloud'"><!-- check ids run to 60 characters; break after _ --><template v-for="(p, i) in f.rule_id.split(/(?<=_)/)" :key="i"><wbr v-if="i">{{ p }}</template></span><span v-else :class="{ nobr: f.kind !== 'dast' }">{{ f.rule_id }}</span></template><template v-if="rowNote(f)"> · <span :class="{ nobr: !['iac', 'cloud'].includes(f.kind) }"><!-- an IaC resource breaks after . or _ before mid-word --><template v-for="(p, i) in ['iac', 'cloud'].includes(f.kind) ? rowNote(f).split(/(?<=[._])/) : [rowNote(f)]" :key="i"><wbr v-if="i">{{ p }}</template></span></template><template v-if="reachText(f)"> · <span v-if="f.reachable" class="tag">Reachable</span><span v-else class="nobr">Not reachable</span></template><template v-if="f.status === 'open' && f.reopen_count"> · <span class="tag">Reopened</span></template><template v-if="f.ignored_reason === 'vex'"> · <span class="tag">VEX</span></template><template v-if="viaMcp(f)"> · <span class="tag">{{ viaMcp(f) === 'ignored' ? 'Ignored' : 'Restored' }} via MCP</span></template></span>
                   <span class="sub mono phone">{{ f.loc || '—' }} · <template v-if="f.kind === 'cloud'">{{ f.repo }} · {{ f.region }}</template><template v-else>{{ sourcesText(f) }}</template><template v-if="f.status !== 'open'"> · {{ statusText(f) }}</template></span>
                 </td>
                 <td class="c-loc">
@@ -349,6 +367,17 @@ async function back() {
                 <dd>{{ reachText(selected) }}: {{ selected.reachable ? 'govulncheck found a call path from this module to the vulnerable code.' : 'govulncheck found no call from this module to the vulnerable code. It stays listed, since a later change can call it.' }}</dd>
               </template>
               <dt>Package URL</dt><dd class="mono">{{ selected.purl }}</dd>
+              <!-- the statement that applies now, whatever its status; its words come from the VEX author, so text only -->
+              <template v-if="selected.vex">
+                <dt>VEX</dt>
+                <dd class="vex">
+                  {{ vexStatus(selected.vex) }}<template v-if="selected.vex.justification"> · <span class="mono"><template v-for="(p, i) in selected.vex.justification.split(/(?<=_)/)" :key="i"><wbr v-if="i">{{ p }}</template></span></template>
+                  <span v-if="vexRefused" class="why warn">{{ vexRefused }}</span>
+                  <span v-if="selected.vex.statement" class="why">“{{ selected.vex.statement }}”</span>
+                  <span v-if="selected.vex.action" class="why">Action: {{ selected.vex.action }}</span>
+                  <span class="why muted">From <template v-if="vexDoc">{{ vexDoc.author || 'an unnamed author' }}, document v{{ vexDoc.version }}<template v-if="vexDoc.source === 'sbom'"> in the imported SBOM</template></template><template v-else-if="selected.vex.source === 'upload'">an uploaded document</template><template v-else-if="selected.vex.source === 'sbom'">the imported SBOM</template><span v-else class="mono">{{ selected.vex.source }}</span> · <span class="mono">{{ when(selected.vex.timestamp).slice(0, 10) }}</span></span>
+                </dd>
+              </template>
             </template>
             <template v-else>
               <template v-if="selected.kind === 'dast'">
@@ -404,13 +433,14 @@ async function back() {
             <dt>Status</dt>
             <dd>
               <span v-if="selected.status === 'fixed'" class="fixed">fixed <span class="mono">{{ when(selected.fixed_at) }}</span></span>
-              <span v-else>{{ statusText(selected) }}<template v-if="selected.ignored_reason && selected.ignored_reason !== 'ignore_file'">, as {{ REASONS[selected.ignored_reason] }}</template></span>
+              <span v-else>{{ statusText(selected) }}<template v-if="selected.ignored_reason && !['ignore_file', 'vex'].includes(selected.ignored_reason)">, as {{ REASONS[selected.ignored_reason] }}</template></span>
             </dd>
             <template v-if="selected.status === 'ignored'">
               <dt>Ignored</dt><dd class="mono">{{ when(selected.ignored_at) }}</dd>
               <!-- an ignore_file finding's note is "<pattern> (line N)" -->
               <template v-if="selected.ignored_note && selected.ignored_reason === 'ignore_file'"><dt>Pattern</dt><dd class="mono">{{ selected.ignored_note }}</dd></template>
-              <template v-else-if="selected.ignored_note"><dt>Note</dt><dd>{{ selected.ignored_note }}</dd></template>
+              <!-- a vex finding's note repeats the VEX row's justification and statement -->
+              <template v-else-if="selected.ignored_note && selected.ignored_reason !== 'vex'"><dt>Note</dt><dd>{{ selected.ignored_note }}</dd></template>
             </template>
             <!-- the trace an MCP restore keeps on the open or fixed finding, with the decision it undid -->
             <template v-else-if="viaMcp(selected) === 'restored'"><dt>Restored over MCP</dt><dd>{{ selected.ignored_note }}</dd></template>
@@ -432,6 +462,11 @@ async function back() {
           <div class="triage">
             <!-- the next scan ignores it again while the pattern is there, so no Restore button -->
             <p v-if="selected.ignored_reason === 'ignore_file'" class="hint">Edit .beriteignore to restore it: remove or change that line, and the next scan reopens it.</p>
+            <!-- every scan applies VEX again, so a Restore would not last; the hint names where the statement lives -->
+            <p v-else-if="selected.ignored_reason === 'vex'" class="hint">Change or delete the VEX statement to restore it:
+              <template v-if="!['upload', 'sbom'].includes(selected.vex?.source)">edit <span class="mono">{{ selected.vex?.source ?? 'the VEX file' }}</span>, and the next scan reopens it.</template>
+              <template v-else>delete its document on the page of <RouterLink :to="`/scans/${selected.last_seen_scan_id}`">scan {{ selected.last_seen_scan_id }}</RouterLink>, or {{ selected.vex.source === 'sbom' ? 'import the product’s next SBOM without it' : 'upload a newer version without it' }}, and it reopens at once.</template>
+            </p>
             <template v-else-if="selected.status === 'ignored'">
               <button id="restore-btn" class="btn" type="button" :disabled="busy" aria-describedby="restore-what" @click="setStatus({ status: 'open' })">{{ busy ? 'Restoring…' : 'Restore' }}</button>
               <p id="restore-what" class="hint">Makes it open again, so it counts in scans.</p>

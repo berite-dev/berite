@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-29
+revision_date: 2026-12-03
 ---
 
 # Findings
@@ -55,6 +55,8 @@ With the API, `GET /v1/findings`. For example, Grype reported the requests 2.19.
 
 `fixed_in` lists the versions that fix it. An empty list means no fix is known yet.
 
+A dependency finding also has `aliases`, the ids its sources gave the vulnerability, such as `["CVE-2021-44906", "GHSA-xvch-5gv4-984h"]`, and `vex`, the [VEX](vex.md) statement that applies to it, or `null`. In the app, that statement is the finding's **VEX** row.
+
 Some Rust advisories are notices, not known vulnerabilities: a crate nobody maintains, or unsound code. They are low findings, titled for example "Unmaintained crate (RustSec notice): `atty` is unmaintained". If another source rates the same problem higher, its severity counts.
 
 ## Status
@@ -63,7 +65,7 @@ Some Rust advisories are notices, not known vulnerabilities: a crate nobody main
 |---|---|
 | `open` | The last scan that could see it reported it |
 | `fixed` | A later scan of the same thing didn't report it |
-| `ignored` | Someone marked it as a false positive or an accepted risk, see [Triage](triage.md) |
+| `ignored` | Someone marked it as a false positive or an accepted risk, or a `.beriteignore` file or a [VEX](vex.md) statement ignored it, see [Triage](triage.md) |
 
 A fixed finding that comes back is **reopened**: it is open again, and its `reopen_count` goes up. It counts under `reopened_findings` in that scan, not under `new_findings`.
 
@@ -79,7 +81,7 @@ A scan marks a finding fixed only if it could have seen it. Some examples:
 
 ## Filter the list
 
-In **Findings**, select a severity in the row of counts at the top, and filter by repository, kind, reachability and status above the list. When nothing matches, **Show all** clears the filters. The filters stay in the page's URL, so you can share a filtered list.
+In **Findings**, select a severity in the row of counts at the top, and filter by repository, kind, reachability and status above the list. **Triage** set to **Ignored by VEX**, with **Status** set to **Ignored**, lists the findings a [VEX](vex.md) statement ignored. When nothing matches, **Show all** clears the filters. The filters stay in the page's URL, so you can share a filtered list.
 
 <a href="../assets/screens/findings-list-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/findings-list-mobile-light.webp 1.5x"><img src="../assets/screens/findings-list-light.webp#only-light" alt="The Findings page: open findings counted by severity, the Repository, Kind, Reachability and Status filters above a list of open findings with severity, location and the scanners that reported them"></picture></a>
 <a href="../assets/screens/findings-list-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/findings-list-mobile-dark.webp 1.5x"><img src="../assets/screens/findings-list-dark.webp#only-dark" alt="The Findings page: open findings counted by severity, the Repository, Kind, Reachability and Status filters above a list of open findings with severity, location and the scanners that reported them"></picture></a>

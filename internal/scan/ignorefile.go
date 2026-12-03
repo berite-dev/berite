@@ -292,14 +292,20 @@ func parseIgnore(data string, files []string) (rules []ignoreRule, gaps []covera
 // more). O_NONBLOCK so a FIFO there cannot hang the scan; anything but a regular file is an error, a symlink too
 // (os.Root follows in-root links and ignores O_NOFOLLOW, so the name's own Lstat must be the opened file).
 func readIgnoreFile(root *os.Root) (*string, error) {
-	f, err := root.OpenFile(ignoreName, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
-	if errors.Is(err, fs.ErrNotExist) {
-		if fi, lerr := root.Lstat(ignoreName); lerr == nil && fi.Mode()&fs.ModeSymlink != 0 {
-			return nil, errors.New("a symlink, not a regular file") // a dangling one
-		}
-		return nil, nil
-	}
+	return readTreeFile(root, ignoreName, maxIgnoreBytes)
+}
+
+// readTreeFile reads the file name under root as readIgnoreFile does, at most max+1 bytes.
+func readTreeFile(root *os.Root, name string, max int64) (*string, error) {
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
+		// a dangling symlink, or one out of the tree that os.Root refuses before O_NOFOLLOW: say so, not the raw error
+		if fi, lerr := root.Lstat(name); lerr == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			return nil, errors.New("a symlink, not a regular file")
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	defer f.Close()
@@ -307,10 +313,10 @@ func readIgnoreFile(root *os.Root) (*string, error) {
 	if err != nil || !fi.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
 	}
-	if li, err := root.Lstat(ignoreName); err != nil || !os.SameFile(fi, li) {
+	if li, err := root.Lstat(name); err != nil || !os.SameFile(fi, li) {
 		return nil, errors.New("a symlink, not a regular file")
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxIgnoreBytes+1))
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err
 	}
@@ -352,10 +358,11 @@ func treeFiles(root *os.Root) (files []string) {
 
 // ignoreSrc is one .beriteignore to apply and the tree its over-broad share is measured on.
 type ignoreSrc struct {
-	data  *string  // nil: there is none
-	err   error    // it could not be read: a gap, nothing applied
-	files []string // its tree's files (treeFiles, or the branch's from cloneScript)
-	label string   // the gaps' file: "" = .beriteignore
+	data  *string   // nil: there is none
+	err   error     // it could not be read: a gap, nothing applied
+	files []string  // its tree's files (treeFiles, or the branch's from cloneScript)
+	label string    // the gaps' file: "" = .beriteignore
+	vex   []vexFile // the same branch's VEX files, which a PR/MR scan reads from there too
 }
 
 // applyIgnoreFile applies srcs (one; a PR/MR into another branch: the target's, then the default branch's)
