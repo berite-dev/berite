@@ -57,7 +57,7 @@ func planned(typ, names string, cloud, image, target, ref *string) int {
 	case typ == "sbom":
 		return 4 // Syft (the SPDX export), Grype, OSV-Scanner, Grant
 	case image != nil:
-		return 6 // Image export, Syft, Gitleaks, Trivy, Grype, OSV-Scanner
+		return 7 // Image export, Syft, Gitleaks, Trivy, Crypto inventory, Grype, OSV-Scanner
 	case target != nil:
 		return strings.Count(names, ",") + 1 // ZAP, Nuclei, then the Artemis runs it has
 	case ref != nil:

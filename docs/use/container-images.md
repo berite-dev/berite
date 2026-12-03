@@ -1,10 +1,10 @@
 ---
-revision_date: 2026-11-27
+revision_date: 2026-12-03
 ---
 
 # Container images
 
-An image scan lists the packages inside a container image and checks them for known vulnerabilities, with Syft, Grype and OSV-Scanner. It also looks for secrets in every layer and in the image config with Gitleaks, and checks the image config for risky settings, such as running as root, with Trivy.
+An image scan lists the packages inside a container image and checks them for known vulnerabilities, with Syft, Grype and OSV-Scanner. It also looks for secrets in every layer and in the image config with Gitleaks, and checks the image config for risky settings, such as running as root, with Trivy. Trivy also lists the image's certificates and keys, and Berite checks them: see [Crypto findings](crypto.md).
 
 Berite scans only images that are already in the server's Docker. It never pulls one. Pull or build the image first:
 
@@ -48,11 +48,13 @@ For a test image that copies a key file, sets a token in `ENV`, adds an SSH key 
 {"kind":"iac","rule_id":"DS-0002","title":"Image user should not be 'root'","file":"image config","line":null}
 ```
 
+A private key in a file whose name ends in `.pem`, `.der`, `.crt`, `.cer` or `.key` is a [crypto finding](crypto.md), not a secret; under another name, such as `/root/.ssh/id_rsa`, it stays a secret. Either way it is reported once, unless the crypto check couldn't run: then the secrets check reports it too. A key that a later layer overwrites at the same path is a secret on its own layer, since the crypto check sees only the image's final files.
+
 Findings never hold the secret itself. Config files shipped inside the image, such as a Terraform file, are not checked for risky settings; scan the folder or repository they come from.
 
 ## Rebuilt images
 
-Findings belong to the image name, not its ID. When you rebuild `myapp:latest` and scan it again, Berite marks what you fixed and what came back: vulnerabilities, secrets and image config findings alike. A secret keeps its finding when a rebuild moves it to another layer.
+Findings belong to the image name, not its ID. When you rebuild `myapp:latest` and scan it again, Berite marks what you fixed and what came back: vulnerabilities, secrets, image config and crypto findings alike. A secret or a crypto finding stays the same finding when a rebuild moves it to another layer.
 
 ## Limits
 

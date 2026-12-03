@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, all, download, isLive, stateWord, usePoll } from '../api.js'
-import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText } from '../format.js'
+import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText, cryptoText } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 import VexPanel from '../components/VexPanel.vue'
 
@@ -48,9 +48,9 @@ watch(() => route.params.id, (id) => { if (id) load() }, { immediate: true })
 const done = computed(() => scan.value?.status === 'done')
 const mcpIgnored = computed(() => found.value?.filter((f) => viaMcp(f) === 'ignored').length ?? 0)
 const exports = [
-  { key: 'sbom', label: 'Download SBOM', what: 'CycloneDX JSON: every component the scan found.', upload: 'CycloneDX JSON: Berite’s copy, normalised from your upload; the components it matched.', ext: 'cdx.json' },
+  { key: 'sbom', label: 'Download SBOM', what: 'CycloneDX JSON: every component the scan found.', upload: 'CycloneDX JSON: Berite’s copy, normalised from your upload; the components it matched.', image: 'CycloneDX JSON: every component the scan found, and the image’s certificates, keys and algorithms (CBOM).', ext: 'cdx.json' },
   // converted from the CycloneDX SBOM when the scan finishes; older scans have none (404)
-  { key: 'spdx', label: 'Download SPDX', what: 'SPDX 2.3 JSON: the same components, for tools that read SPDX.', ext: 'spdx.json', gone: 'This scan is from before SPDX exports, so it has the CycloneDX SBOM only. Scan again to get an SPDX file.' },
+  { key: 'spdx', label: 'Download SPDX', what: 'SPDX 2.3 JSON: the same components, for tools that read SPDX.', image: 'SPDX 2.3 JSON: the same components without the CBOM, for tools that read SPDX.', ext: 'spdx.json', gone: 'This scan is from before SPDX exports, so it has the CycloneDX SBOM only. Scan again to get an SPDX file.' },
   { key: 'sarif', label: 'Download SARIF', what: 'SARIF 2.1.0: this scan’s findings, one result per finding with the scanners that found it.', ext: 'sarif' },
 ]
 // a DAST scan, a SARIF import and a cloud scan have no SBOM (the API answers 404); SARIF is their only export
@@ -91,6 +91,8 @@ const GAP_GROUPS = [
   { check: 'ignore_file', id: 'gaps-ignore-h', title: '.beriteignore not fully applied', one: 'problem', many: 'problems' },
   // a VEX file that could not be read, or statements that would ignore malware (count = the malware findings)
   { check: 'vex', id: 'gaps-vex-h', title: 'VEX not fully applied', one: 'problem', many: 'problems' },
+  // a crypto run that didn't finish or read (blind), or assets in a format it can't read; earlier crypto findings stay open
+  { check: 'crypto', id: 'gaps-crypto-h', title: 'Crypto not fully checked', one: 'problem', many: 'problems', head: ['problem', 'problems'] },
 ]
 const gapGroups = computed(() => GAP_GROUPS.map((grp) => {
   const gaps = (scan.value?.coverage_gaps ?? []).filter((g) => (g.check ?? 'vulnerabilities') === grp.check).sort((a, b) => (b.file === '.') - (a.file === '.') || b.count - a.count) // a whole-scan gap (a tool that didn't run) first
@@ -216,7 +218,8 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
             <span v-if="g.file === '.'">Whole scan<span v-if="g.ecosystem" class="muted"> · {{ g.ecosystem }}</span></span>
             <span v-else><span class="mono">{{ g.file }}</span> <span class="muted">· {{ plural(g.count, `${g.ecosystem ?? ''} ${grp.one}`.trim(), `${g.ecosystem ?? ''} ${grp.many}`.trim()) }}</span></span>
             <span>{{ g.reason[0].toUpperCase() + g.reason.slice(1) }}.</span>
-            <span class="muted">{{ g.examples.join(', ') }}{{ more(g, grp) }}</span>
+            <!-- a blind crypto run's one example is the cause its reason already names -->
+            <span class="muted">{{ g.examples.filter((e) => grp.check !== 'crypto' || !g.reason.includes(e)).join(', ') }}{{ more(g, grp) }}</span>
           </li>
         </ul>
       </section>
@@ -225,6 +228,8 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
       <p v-if="scan?.ignore_file && (scan.ignore_file.patterns || scan.ignore_file.gaps)" class="panel unreported">{{ plural(scan.ignore_file.ignored, 'finding') }} ignored by .beriteignore ({{ plural(scan.ignore_file.patterns, 'pattern') }}).</p>
       <!-- null = the asset has no VEX at all; the counts are this scan's, an upload since then shows in the findings -->
       <p v-if="scan?.vex" class="panel unreported">{{ vexLine(scan.vex) }}{{ scan.vex.ignored && repo ? ' ' : '' }}<RouterLink v-if="scan.vex.ignored && repo" :to="{ path: '/findings', query: { repo, via: 'vex', status: 'ignored' } }">Show {{ scan.vex.ignored === 1 ? 'it' : 'them' }}</RouterLink></p>
+      <!-- null = not an image scan, or a crypto run that didn't finish (its gap says why); trust stores are counted, not checked -->
+      <p v-if="scan?.crypto" class="panel unreported">{{ cryptoText(scan.crypto) }}</p>
       <!-- of the findings last seen in this scan, the ones an agent ignored over MCP -->
       <p v-if="mcpIgnored" class="panel unreported">{{ plural(mcpIgnored, 'finding') }} last seen in this scan {{ mcpIgnored === 1 ? 'was' : 'were' }} ignored over MCP by an agent. <RouterLink :to="{ path: '/findings', query: { repo, via: 'mcp', status: 'ignored' } }">Show {{ mcpIgnored === 1 ? 'it' : 'them' }}</RouterLink></p>
       <!-- Bandit/gosec results under BERITE_SAST_MIN_SEVERITY are not stored; say how many, never hide it -->
@@ -237,14 +242,14 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
             <li v-for="x in shownExports" :key="x.key">
               <button class="btn" :class="{ primary: x === shownExports[0] }" type="button" :disabled="!done || !!saving"
                 :aria-describedby="`${x.key}-what`" @click="save(x)">{{ saving === x.key ? 'Downloading…' : x.label }}</button>
-              <span :id="`${x.key}-what`" class="muted">{{ (scan?.sbom && x.upload) || x.what }}</span>
+              <span :id="`${x.key}-what`" class="muted">{{ (scan?.sbom && x.upload) || (scan?.crypto && x.image) || x.what }}</span>
             </li>
           </ul>
           <p v-if="scan && !done" class="muted note">{{ ['failed', 'canceled'].includes(scan.status) ? `A ${scan.status} scan has nothing to export.` : 'The exports are ready when the scan is done.' }}</p>
           <p v-else-if="scan?.target" class="muted note">No SBOM: a web app scan tests the running app, not the components it is built from.</p>
           <p v-else-if="scan?.cloud" class="muted note">No SBOM: a cloud scan checks the account’s settings, not the components of any software.</p>
           <p v-else-if="scan?.type === 'import'" class="muted note">No SBOM: an import brings in another tool’s findings, not the components of the code.</p>
-          <p v-else-if="scan?.image" class="muted note">An image scan checks its packages for known vulnerabilities; secrets, IaC, licenses and code are not checked in images yet.</p>
+          <p v-else-if="scan?.image" class="muted note">An image scan checks its packages for known vulnerabilities, its layers for secrets, its config for misconfigurations, and its certificates and keys. Licenses and code are not checked in images yet.</p>
           <p v-else-if="scan?.repo" class="muted note">Berite deleted the clone when the scan finished; the findings and these exports stay.</p>
           <p class="field-error" role="alert">{{ saveError }}</p>
         </section>

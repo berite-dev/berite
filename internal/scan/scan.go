@@ -37,7 +37,7 @@ const JobKind = "scan.run"
 const scanners = "gitleaks,syft,grype,osv-scanner,trivy,grant,bandit,gosec,opengrep,govulncheck"
 
 // Kinds are the finding kinds a scan produces, the values GET /v1/findings?kind= accepts.
-var Kinds = []string{"secret", "dependency", "iac", "license", "dast", "sast", "cloud"}
+var Kinds = []string{"secret", "dependency", "iac", "license", "dast", "sast", "cloud", "crypto"}
 
 type Service struct {
 	Pool         *pgxpool.Pool
@@ -226,6 +226,7 @@ type scanRow struct {
 	NotReported   json.RawMessage `json:"sast_not_reported"`      // {"count", "by_tool": {"bandit", "gosec", "opengrep"} (a tool null: its results are missing), "min_severity"}; null: no Bandit/gosec run (dast, import)
 	IgnoreFile    json.RawMessage `json:"ignore_file"`            // {"patterns", "ignored", "gaps"}: .beriteignore's applied patterns, findings it ignored, lines not applied; null: none
 	VEX           json.RawMessage `json:"vex"`                    // vexSummary: what VEX did in this scan; null: the asset has no VEX at all
+	Crypto        json.RawMessage `json:"crypto"`                 // image: cryptoInventory {certificates, keys, private_keys, algorithms, trust_store, trivy_version}; null: no image, or a blind crypto run (a crypto gap says why)
 	Progress      json.RawMessage `json:"progress"`               // Progress of the last attempt, kept after it ends; null: no attempt yet, or before 0019
 	CreatedAt     time.Time       `json:"created_at"`
 	StartedAt     *time.Time      `json:"started_at"`
@@ -237,7 +238,7 @@ type scanRow struct {
 
 const scanCols = `id, CASE WHEN target IS NULL AND ref IS NULL AND image IS NULL AND cloud IS NULL THEN path END, target, CASE WHEN ref IS NOT NULL THEN path END, repo_id, ref, commit_sha, pr,
 	image, image_digest, cloud, cloud_accounts, cloud_results, scanner, type, sbom, include_untracked, status, error, findings, findings_by_kind, new_findings, fixed_findings, reopened_findings, raw_findings,
-	round(raw_findings::numeric / NULLIF(COALESCE(reported_findings, findings), 0), 2)::float8, unchecked_dependencies, coverage_gaps, sast_not_reported, ignore_file, vex, progress, created_at, started_at, finished_at,
+	round(raw_findings::numeric / NULLIF(COALESCE(reported_findings, findings), 0), 2)::float8, unchecked_dependencies, coverage_gaps, sast_not_reported, ignore_file, vex, crypto, progress, created_at, started_at, finished_at,
 	CASE WHEN type <> 'import' AND pr IS NULL AND (ref IS NULL OR repo_id IS NOT NULL) AND (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (` + permanentFailures + `))
 		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type <> 'import' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled') THEN finished_at END`
 
@@ -246,7 +247,7 @@ func (sc *scanRow) scan(row pgx.Row, root string, interval time.Duration) error 
 	var last *time.Time // finished_at of the asset's last scan, if this is it
 	err := row.Scan(&sc.ID, &sc.Path, &sc.Target, &sc.Repo, &sc.RepoID, &sc.Ref, &sc.Commit, &sc.PR, &sc.Image, &sc.ImageDigest, &sc.Cloud, &sc.CloudAccounts, &sc.CloudResults, &sc.Scanner, &sc.Type, &sc.SBOM, &sc.Untracked, &sc.Status, &sc.Error,
 		&sc.Findings, &sc.ByKind, &sc.NewFindings, &sc.FixedFindings,
-		&sc.Reopened, &sc.RawFindings, &sc.DupRatio, &sc.Unchecked, &sc.CoverageGaps, &sc.NotReported, &sc.IgnoreFile, &sc.VEX, &sc.Progress, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt, &last)
+		&sc.Reopened, &sc.RawFindings, &sc.DupRatio, &sc.Unchecked, &sc.CoverageGaps, &sc.NotReported, &sc.IgnoreFile, &sc.VEX, &sc.Crypto, &sc.Progress, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt, &last)
 	if sc.NextRescanAt = nil; last != nil && interval > 0 {
 		sc.NextRescanAt = new(last.Add(interval))
 	}
@@ -473,7 +474,7 @@ func (f *findingRow) scan(row pgx.Row) error {
 		&f.KEV, &f.KEVRansomware, &f.KEVAdded, &f.EPSS, &f.EPSSPercentile, &f.Risk)
 }
 
-// Findings handles GET /v1/findings?limit=100&before=<id>&status=open|fixed|ignored|all&kind=secret|dependency|iac|license|dast|sast|all
+// Findings handles GET /v1/findings?limit=100&before=<id>&status=open|fixed|ignored|all&kind=secret|dependency|iac|license|dast|sast|cloud|crypto|all
 // &reachable=true|false|unknown&kev=true&sort=risk, newest first, each with the scanners that reported it. No status/kind
 // or "all" = every one; no reachable = every one, unreachable included (nothing is hidden by default).
 // kev=true keeps findings in CISA KEV; sort=risk orders by risk (highest first, not rated last), then newest
@@ -1447,7 +1448,7 @@ func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int
 					'dependency', count(*) FILTER (WHERE status = 'open' AND kind = 'dependency'),
 					'iac', count(*) FILTER (WHERE status = 'open' AND kind = 'iac'), 'license', count(*) FILTER (WHERE status = 'open' AND kind = 'license'),
 					'dast', count(*) FILTER (WHERE status = 'open' AND kind = 'dast'), 'sast', count(*) FILTER (WHERE status = 'open' AND kind = 'sast'),
-					'cloud', count(*) FILTER (WHERE status = 'open' AND kind = 'cloud')),
+					'cloud', count(*) FILTER (WHERE status = 'open' AND kind = 'cloud'), 'crypto', count(*) FILTER (WHERE status = 'open' AND kind = 'crypto')),
 				count(*) -- open + ignored: the dup_ratio divisor, so triage alone never looks like a merge
 				FROM finding WHERE last_seen_scan_id = $1)
 			WHERE id = $1`, scanID, raw, tag.RowsAffected(), unchecked, gaps)

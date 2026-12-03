@@ -26,7 +26,7 @@ function urlPath(f) {
 
 /** Where a finding lives: file:line for code, package@version for a dependency, method + URL path for DAST. */
 // the UI word for kind `sast` is "Code"; every other kind shows as the API spells it
-export const kindName = (k) => ({ sast: 'Code', cloud: 'Cloud' }[k] ?? k)
+export const kindName = (k) => ({ sast: 'Code', cloud: 'Cloud', crypto: 'Crypto' }[k] ?? k)
 export const where = (f) => (f.kind === 'dast' ? urlPath(f) : f.kind === 'cloud' ? shortResource(f.resource) : f.purl ? pkg(f.purl) : f.line && f.file ? `${f.file}:${f.line}` : f.file || '')
 
 // cloud providers as the UI names them, with what each calls its account, resource id and region
@@ -155,6 +155,26 @@ export const licenseWhy = (f) => (f.rule_id === 'license-denied'
   ? `${f.license} is on the license deny list (BERITE_LICENSE_DENY on the worker; by default the source-available licenses BUSL-1.1, SSPL-1.0, Elastic-2.0 and Commons-Clause).`
   : `${f.file || 'The lockfile'} lists this package without a license, so Berite can’t tell what it may be used under. Check the package’s own license.`)
 
+// what a crypto finding's rule looks at; weak-key and dsa judge the algorithm a key or certificate uses
+const CRYPTO_ASSETS = { 'cert-expired': 'Certificate', 'cert-expiring': 'Certificate', 'private-key': 'Private key', 'private-key-encrypted': 'Encrypted private key', 'weak-key': 'Key algorithm', dsa: 'Key algorithm' }
+const CRYPTO_LABELS = { Certificate: 'Subject', 'Classical security level': 'Security level' }
+/**
+ * A crypto finding's detail rows [label, value]: its asset, the "Label: value" lines of its description (a
+ * certificate's "Valid from A until B" as two dates), its path, other paths and layer. Text only.
+ */
+export function cryptoRows(f) {
+  const rows = [], also = []
+  for (const line of (f.description ?? '').split('\n').filter(Boolean)) {
+    const valid = /^Valid from (\S+) until (\S+)$/.exec(line), [, k, v] = /^([^:]{1,40}): (.+)$/.exec(line) ?? []
+    if (valid) rows.push(['Valid from', valid[1].replace(/T.*/, '')], ['Valid until', valid[2].replace(/T.*/, '')]) // UTC dates, as the title's
+    else if (k === 'Also at') also.push([k, v])
+    else rows.push(k ? [CRYPTO_LABELS[k] ?? k, v] : ['Details', line])
+  }
+  return [['Asset', CRYPTO_ASSETS[f.rule_id.replace(/^berite\.crypto\./, '')] ?? 'Crypto asset'], ...rows, ['Path', f.file || '—'], ...also, ['Layer', f.resource || '—']]
+}
+/** "Crypto inventory: 3 certificates, 3 keys (2 private), 3 algorithms · 150 trust-store certificates not checked." (scan.crypto) */
+export const cryptoText = (c) => `Crypto inventory: ${plural(c.certificates, 'certificate')}, ${plural(c.keys, 'key')}${c.private_keys ? ` (${c.private_keys.toLocaleString('en')} private)` : ''}, ${plural(c.algorithms, 'algorithm')}${c.trust_store ? ` · ${plural(c.trust_store, 'trust-store certificate')} not checked` : ''}.`
+
 /** A finding's name. Prowler's check title states the passing state ("S3 bucket is not publicly accessible…"), so a
  * cloud finding is named by its own failure message (status_extended, the API's `description`). */
 export const findingTitle = (f) => (f.kind !== 'cloud' ? f.title : f.description?.trim() || `Failed: ${f.title}`)
@@ -170,7 +190,7 @@ export function rowNote(f) {
 }
 
 /** A scan's open findings per kind (findings_by_kind), e.g. "2 secrets, 13 dependencies"; zero kinds are left out. */
-const KINDS = [['secret', 'secret'], ['dependency', 'dependency', 'dependencies'], ['iac', 'IaC', 'IaC'], ['license', 'license', 'licenses'], ['dast', 'DAST finding', 'DAST findings'], ['sast', 'code finding', 'code findings'], ['cloud', 'cloud finding', 'cloud findings']]
+const KINDS = [['secret', 'secret'], ['dependency', 'dependency', 'dependencies'], ['iac', 'IaC', 'IaC'], ['license', 'license', 'licenses'], ['dast', 'DAST finding', 'DAST findings'], ['sast', 'code finding', 'code findings'], ['cloud', 'cloud finding', 'cloud findings'], ['crypto', 'crypto finding', 'crypto findings']]
 // nbsp inside an item, so "29 IaC" never breaks across lines
 export const byKind = (s) => KINDS.filter(([k]) => s.findings_by_kind?.[k]).map(([k, one, many]) => plural(s.findings_by_kind[k], one, many).replace(' ', '\u00a0')).join(', ')
 

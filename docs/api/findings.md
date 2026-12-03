@@ -11,7 +11,7 @@ revision_date: 2026-12-03
 | Parameter | Values |
 |---|---|
 | `status` | `open`, `fixed`, `ignored` or `all` |
-| `kind` | `secret`, `dependency`, `iac`, `license`, `dast`, `sast`, `cloud` or `all` |
+| `kind` | `secret`, `dependency`, `iac`, `license`, `dast`, `sast`, `cloud`, `crypto` or `all` |
 | `reachable` | `true`, `false` or `unknown` (Go reachability; every non-Go finding is `unknown`) |
 | `limit`, `before` | Paging, see [Requests](index.md#requests) |
 
@@ -69,12 +69,12 @@ One finding from that list:
 }
 ```
 
-Every finding has the same fields; the ones that don't apply to its kind are `null` or empty. `url`, `method`, `parameter` and `evidence` are for web app findings; `account`, `region`, `service` and `compliance` for cloud findings; `snippet`, `cwe` and `confidence` for code findings. Dependency findings also have `aliases` and `vex`, see [VEX → On findings](vex.md#on-findings).
+Every finding has the same fields; the ones that don't apply to its kind are `null` or empty. `url`, `method`, `parameter` and `evidence` are for web app findings; `account`, `region`, `service` and `compliance` for cloud findings; `snippet`, `cwe` and `confidence` for code findings. A [crypto finding](../use/crypto.md#with-the-api) has what was found in `description`, the image layer in `resource`, and `confidence` `low` when it was found only in a dependency's test folder. Dependency findings also have `aliases` and `vex`, see [VEX → On findings](vex.md#on-findings).
 
 An unknown filter value answers `400` and names the allowed ones:
 
 ```json
-{"error":"kind must be secret, dependency, iac, license, dast, sast, cloud or all"}
+{"error":"kind must be secret, dependency, iac, license, dast, sast, cloud, crypto or all"}
 ```
 
 ## Get a finding

@@ -107,6 +107,17 @@ A pull request scan reads its target branch's file; if that branch has none, `pa
 
 [VEX → What a scan reports](../use/vex.md#what-a-scan-reports) explains each field. A VEX file Berite couldn't read, and a statement that tried to ignore malware, are coverage gaps with check `vex`.
 
+### Image scans
+
+An image scan's `crypto` field is its crypto inventory, and `findings_by_kind` counts its `crypto` findings:
+
+```json
+"findings_by_kind": {"iac": 2, "dast": 0, "sast": 0, "cloud": 0, "crypto": 8, "secret": 1, "license": 0, "dependency": 0},
+"crypto": {"keys": 6, "algorithms": 6, "trust_store": 1, "certificates": 4, "private_keys": 4, "trivy_version": "0.76.2"}
+```
+
+`crypto` is `null` for other scans, and when the crypto check couldn't run; then a coverage gap with check `crypto` says why. [Crypto findings](../use/crypto.md#with-the-api) explains each field.
+
 ### SBOM imports
 
 `type` is `scan` for a scan you started, `import` for a [SARIF import](imports.md#sarif) and `sbom` for an [SBOM import](imports.md#sbom). An SBOM import's `path` is `sbom://` and the product, and its `sbom` field says what the file held (`null` for every other scan):

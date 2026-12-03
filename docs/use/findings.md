@@ -33,6 +33,13 @@ In the app, open **Findings** and select a finding. Its details open on the righ
     <a href="../assets/screens/finding-cloud-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-cloud-mobile-light.webp 1.5x"><img src="../assets/screens/finding-cloud-light.webp#only-light" alt="A cloud finding: the public S3 bucket check, with the service, bucket ARN, account, region and remediation"></picture></a>
     <a href="../assets/screens/finding-cloud-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-cloud-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-cloud-dark.webp#only-dark" alt="A cloud finding: the public S3 bucket check, with the service, bucket ARN, account, region and remediation"></picture></a>
 
+=== "Crypto"
+
+    <a href="../assets/screens/finding-crypto-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-crypto-mobile-light.webp 1.5x"><img src="../assets/screens/finding-crypto-light.webp#only-light" alt="A crypto finding in an image: a certificate that expires on 2026-12-20, with its subject, issuer, dates, path and layer"></picture></a>
+    <a href="../assets/screens/finding-crypto-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-crypto-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-crypto-dark.webp#only-dark" alt="A crypto finding in an image: a certificate that expires on 2026-12-20, with its subject, issuer, dates, path and layer"></picture></a>
+
+    See [Crypto findings](crypto.md).
+
 With the API, `GET /v1/findings`. For example, Grype reported the requests 2.19.0 problem as `GHSA-x84v-xcm2-53pg` and OSV-Scanner as `PYSEC-2018-28`. Both are the same CVE, so Berite shows one finding:
 
 ```json
@@ -77,6 +84,7 @@ A scan marks a finding fixed only if it could have seen it. Some examples:
 - A scan of the `feature` branch never fixes a finding on `main`. Each branch, tag or pull request keeps its own findings.
 - A web app scan fixes findings only after Nuclei and Artemis ran all their checks, and only findings that every scanner which reported them checked again: turning Artemis or its injection checks off leaves their findings open.
 - A cloud service the scanner couldn't read keeps its open findings open.
+- An image scan whose crypto check couldn't run keeps the image's open crypto findings open, see [Crypto findings](crypto.md#when-the-check-cant-run).
 - An [imported SBOM](sbom-import.md) fixes only findings of its own product, and only those it no longer lists. Their location is the whole SBOM (`file` is `.`).
 
 ## Filter the list
