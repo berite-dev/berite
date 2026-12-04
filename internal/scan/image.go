@@ -430,6 +430,7 @@ func unpackLayers(file, dst string, maxBytes int64, toNobody bool) (labels []str
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
+	sw := &syncWriter{all: true} // the byte count runs across files: a layer is mostly small ones
 	write := func(name string, r io.Reader) error {
 		if err := root.MkdirAll(path.Dir(name), 0o700); err != nil {
 			return err
@@ -438,7 +439,8 @@ func unpackLayers(file, dst string, maxBytes int64, toNobody bool) (labels []str
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(out, r)
+		sw.f = out
+		_, err = io.Copy(sw, r)
 		if cerr := out.Close(); err == nil {
 			err = cerr
 		}

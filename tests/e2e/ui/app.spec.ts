@@ -83,7 +83,8 @@ test('APP-02 start a scan → live status → scan detail → SBOM + SARIF → f
   if (await page.getByRole('link', { name: 'View all in Findings' }).count()) {
     await page.getByRole('link', { name: 'View all in Findings' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Findings' })).toBeVisible();
-    await expect(page.getByLabel('Repository')).toHaveValue(SCAN_PATH);
+    // the asset filter: "Repository" on a stack of directories only, "Asset" once images or targets are in it too (APP-06)
+    await expect(page.getByRole('combobox', { name: /^(Repository|Asset)\b/ })).toHaveValue(SCAN_PATH);
     await page.locator('tbody .rowbtn').first().click();
     await expect(page.locator('.detail dd.fp .mono')).toHaveText(/^[0-9a-f]{8}…$/);
     await expect(page.locator('.detail h3').first()).toHaveText(/^(Source|Merged from \d+ sources)$/); // "AI assist" is the second h3
@@ -110,6 +111,46 @@ test('APP-04 empty: no scans yet → one clear "start your first scan"', async (
   await expect(page.getByText('Start your first scan')).toBeVisible();
   await expect(page.getByLabel('Directory')).toBeVisible();
 });
+
+// the Findings header, asset filter and detail name what the findings are on: images (a scan's `image`) and SBOM
+// products (sbom://<product>) by their own word, mixed kinds by the neutral "Asset" in the filter. Stubbed /v1/findings + /v1/scans.
+const T0 = '2026-12-01T08:00:00Z';
+const fnd = (id: number, asset: string, severity: string, kind = 'dependency') => ({ id, asset, kind, severity, status: 'open',
+  scanner: 'grype', rule_id: `CVE-2026-${id}`, title: `CVE-2026-${id}`, file: 'lib/apk/db/installed', line: null, first_seen: T0,
+  last_seen: T0, last_seen_scan_id: 1, fingerprint: `h1:${String(id).padStart(16, '0')}`, reopen_count: 0, references: [],
+  description: '', sources: [{ scanner: 'grype', rule_id: `CVE-2026-${id}` }], purl: 'pkg:apk/alpine/openssl@3.3.2-r0', fixed_in: [] });
+const scan = (id: number, what: object) => ({ id, status: 'done', type: 'scan', created_at: T0, started_at: T0, finished_at: T0,
+  findings: 1, new_findings: 1, fixed_findings: 0, coverage_gaps: [], ...what });
+const IMG = [fnd(1, 'shop-api:1.4', 'high'), fnd(2, 'shop-api:1.4', 'medium', 'crypto'), fnd(3, 'shop-web:2.0', 'low')];
+const SBOM = [fnd(4, 'sbom://Shop', 'critical'), fnd(5, 'sbom://Shop', 'low')];
+const PATH = [fnd(6, '/scans/shop', 'medium')];
+const SCANS = [scan(1, { image: 'shop-api:1.4' }), scan(2, { image: 'shop-web:2.0' }),
+  scan(3, { sbom: { product: 'Shop' } }), scan(4, { path: 'shop' })];
+// each case: the header, the filter's label and first option, and [finding id, its detail's asset row, the asset]
+for (const [name, findings, header, label, all, detail] of [
+  ['image only', IMG, '3 open findings across 2 images; the most severe is high.', 'Image', 'All images',
+    [[1, 'Image', 'shop-api:1.4'], [2, 'Image', 'shop-api:1.4']]],
+  ['SBOM only', SBOM, '2 open findings across 1 SBOM product; the most severe is critical.', 'SBOM product', 'All SBOM products',
+    [[4, 'SBOM product', 'sbom://Shop']]],
+  ['mixed', [...PATH, ...IMG, ...SBOM], '6 open findings across 1 repository, 2 images and 1 SBOM product; the most severe is critical.', 'Asset', 'All assets',
+    [[6, 'Repository', 'shop'], [3, 'Image', 'shop-web:2.0'], [5, 'SBOM product', 'sbom://Shop']]],
+] as const) {
+  test(`APP-06 Findings header, asset filter and detail, ${name}: ${label} / ${all}`, async ({ page }) => {
+    await page.route(/\/v1\/findings(\?|$)/, (r) => r.fulfill({ json: { findings } }));
+    await page.route(/\/v1\/scans(\?|$)/, (r) => r.fulfill({ json: { scans: SCANS } }));
+    await signIn(page);
+    await expect(page.locator('.title-row p.sub').first()).toHaveText(header);
+    const filter = page.locator('label.filter').first();
+    expect(await filter.evaluate((l) => l.firstChild?.textContent?.trim())).toBe(label);
+    await expect(filter.locator('option').first()).toHaveText(all);
+    await expect(page.getByRole('combobox', { name: new RegExp(`^${label}`) })).toBeVisible();
+    for (const [id, dt, asset] of detail) {
+      await page.locator(`tr[data-id="${id}"] .rowbtn`).click();
+      await expect(page.locator(`aside.detail dt:text-is("${dt}") + dd`), `finding ${id}`).toHaveText(asset);
+      if (dt !== 'Repository') await expect(page.locator('aside.detail dt:text-is("Repository")'), `finding ${id}`).toHaveCount(0);
+    }
+  });
+}
 
 test('APP-05 API down: /readyz failing shows the banner, and it clears', async ({ page }) => {
   await signIn(page, '#/scans');
