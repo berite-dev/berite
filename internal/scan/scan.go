@@ -2,8 +2,10 @@
 package scan
 
 import (
+	"bufio"
 	"cmp"
 	"context"
+	"encoding/gob"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1277,23 +1280,61 @@ func (s *Service) licenseUp(asset, purl string, l licHit) up {
 		ruleID: l.rule, title: title, file: l.file, severity: l.severity, purl: purl, license: lic}
 }
 
-// upserter batches finding upserts of scan scanID on asset (keys get suffix); flush sends them. Nothing is
-// sent before flush, which runs after saving (so a canceled scan wrote no finding). shortcut: every upsert of a scan
-// is held until then (a few hundred bytes each, next to the reports already held); send in parts if that grows.
+// upserter queues finding upserts of scan scanID on asset (keys get suffix); flush sends them, 1,000 per batch. Nothing
+// is sent before flush, which runs after saving (so a canceled scan wrote no finding). The queue waits in an unlinked
+// file under BlobDir, not in memory: 20,000 findings under ~3 KB paths alone are over the worker's 64 MiB.
 func (s *Service) upserter(ctx context.Context, scanID int64, suffix, asset string) (queue func(up) error, flush func() error) {
-	batch := &pgx.Batch{}
+	var f *os.File
+	var w *bufio.Writer
+	var enc *gob.Encoder
+	n := 0
 	flush = func() error {
-		if batch.Len() == 0 {
+		if n == 0 {
 			return nil
 		}
-		err := s.Pool.SendBatch(ctx, batch).Close() // implicit transaction per batch; upserts are idempotent
-		batch = &pgx.Batch{}
-		return err
+		defer func() { f.Close(); f, n = nil, 0 }()
+		if err := w.Flush(); err != nil {
+			return err
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		dec := gob.NewDecoder(bufio.NewReader(f))
+		batch := &pgx.Batch{}
+		for i := range n {
+			var args []any
+			if err := dec.Decode(&args); err != nil {
+				return err
+			}
+			batch.Queue(upsertFinding, args...)
+			if batch.Len() == 1000 || i == n-1 {
+				if err := s.Pool.SendBatch(ctx, batch).Close(); err != nil { // implicit transaction per batch; upserts are idempotent
+					return err
+				}
+				batch = &pgx.Batch{}
+			}
+		}
+		return nil
 	}
 	queue = func(u up) error {
+		if f == nil {
+			var err error
+			if f, err = os.CreateTemp(s.BlobDir, ".upserts-*"); err != nil {
+				return err
+			}
+			os.Remove(f.Name()) // unlinked: nothing left behind if the scan ends without a flush
+			w = bufio.NewWriter(&syncWriter{f: f})
+			enc = gob.NewEncoder(w)
+		}
 		u.key += suffix
-		batch.Queue(upsertFinding, upArgs(u, asset, scanID)...)
-		return nil
+		args := upArgs(u, asset, scanID)
+		for i, a := range args {
+			if v := reflect.ValueOf(a); v.Kind() == reflect.Pointer && v.IsNil() {
+				args[i] = nil // gob can't encode a typed nil; both are NULL to Postgres
+			}
+		}
+		n++
+		return enc.Encode(args)
 	}
 	return queue, flush
 }

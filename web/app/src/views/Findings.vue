@@ -75,14 +75,18 @@ watch(() => shown.value.findIndex((r) => String(r.id) === q.value.f), (i) => {
   if (wide.value) nextTick(() => document.querySelector(`[data-id="${q.value.f}"]`)?.scrollIntoView({ block: 'nearest' }))
 })
 
-// a DAST finding's asset is a target (a URL), not a repository; a cloud finding's is a cloud account
-const SCOPES = [['repository', 'repositories'], ['target', 'targets'], ['cloud account', 'cloud accounts']]
-const scopeOf = (r) => (r.kind === 'dast' ? 1 : r.kind === 'cloud' ? 2 : 0)
+// a DAST finding's asset is a target (a URL), not a repository; a cloud finding's is a cloud account; an image scan's
+// is the image ref (a scan's `image`); an SBOM import's is sbom://<product>
+const SCOPES = [['repository', 'repositories'], ['target', 'targets'], ['cloud account', 'cloud accounts'], ['image', 'images'], ['SBOM product', 'SBOM products']]
+const images = computed(() => new Set(scans.value.map((s) => s.image).filter(Boolean)))
+const scopeOf = (r) => (r.kind === 'dast' ? 1 : r.kind === 'cloud' ? 2 : r.kind === 'crypto' || images.value.has(r.asset) ? 3 : r.asset.startsWith('sbom://') ? 4 : 0)
+const scopeWord = (k) => SCOPES[k][0].replace(/^./, (c) => c.toUpperCase())
 const assets = (rs, k) => new Set(rs.filter((r) => scopeOf(r) === k).map((r) => r.repo)).size
-const present = computed(() => { const k = [0, 1, 2].filter((i) => assets(rows.value, i)); return k.length ? k : [0] })
+const present = computed(() => { const k = SCOPES.map((_, i) => i).filter((i) => assets(rows.value, i)); return k.length ? k : [0] })
 const words = (xs, and) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} ${and} ${xs.at(-1)}` : xs[0])
-const scopeLabel = computed(() => words(present.value.map((k) => SCOPES[k][0]), 'or').replace(/^./, (c) => c.toUpperCase()))
-const scopeAll = computed(() => `All ${words(present.value.map((k) => SCOPES[k][1]), 'and')}`)
+// one kind names it; mixed kinds get the neutral word, as five kinds would not fit the filter's label
+const scopeLabel = computed(() => (present.value.length > 1 ? 'Asset' : scopeWord(present.value[0])))
+const scopeAll = computed(() => `All ${present.value.length > 1 ? 'assets' : SCOPES[present.value[0]][1]}`)
 
 const statusWord = { open: 'open', fixed: 'fixed', ignored: 'ignored', all: '' }
 const summary = computed(() => {
@@ -434,7 +438,7 @@ async function back() {
               </template>
             </template>
             <template v-if="selected.kind === 'sast'"><dt>Reported by</dt><dd class="mono">{{ selected.sources.map((s) => s.scanner).join(', ') || selected.scanner }}</dd></template>
-            <template v-if="selected.kind !== 'cloud'"><dt>{{ selected.kind === 'dast' ? 'Target' : selected.kind === 'crypto' ? 'Image' : 'Repository' }}</dt><dd class="mono">{{ selected.repo }}</dd></template>
+            <template v-if="selected.kind !== 'cloud'"><dt>{{ scopeWord(scopeOf(selected)) }}</dt><dd class="mono">{{ selected.repo }}</dd></template>
             <dt>Kind</dt><dd>{{ kindName(selected.kind) }}</dd>
             <dt>Status</dt>
             <dd>

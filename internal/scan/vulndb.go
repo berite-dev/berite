@@ -293,6 +293,28 @@ func downloadReq(hc *http.Client, req *http.Request, dst, sum string) error {
 	})
 }
 
+// syncWriter writes to f and flushes it to disk every 4 MiB: the worker's memory limit counts its dirty page cache
+// too, and a big write (an image export) outruns the kernel's writeback until the cgroup is OOM-killed. all flushes
+// every filesystem (sync(2)) instead, for writes spread over many small files.
+// shortcut: sync(2) also writes back other processes' data; use syncfs(2) once the syscall package has it everywhere.
+type syncWriter struct {
+	f   *os.File
+	n   int
+	all bool
+}
+
+func (w *syncWriter) Write(b []byte) (int, error) {
+	n, err := w.f.Write(b)
+	if w.n += n; err == nil && w.n >= 4<<20 {
+		if w.n = 0; w.all {
+			syscall.Sync()
+		} else {
+			err = w.f.Sync()
+		}
+	}
+	return n, err
+}
+
 // writeFile writes dst atomically: a temp file in the same dir, checked and renamed over dst only on success.
 func writeFile(dst string, fill func(io.Writer) error) error {
 	f, err := os.CreateTemp(filepath.Dir(dst), ".tmp-*")
@@ -300,7 +322,7 @@ func writeFile(dst string, fill func(io.Writer) error) error {
 		return err
 	}
 	defer os.Remove(f.Name()) // no-op after the rename
-	err = fill(f)
+	err = fill(&syncWriter{f: f})
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

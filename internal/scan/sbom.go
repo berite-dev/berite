@@ -922,15 +922,8 @@ func (s *Service) runSBOM(ctx context.Context, scanID int64, asset string, from 
 		return err
 	}
 	queueUpsert, flush := s.upserter(ctx, scanID, "", asset)
-	queued := 0
-	// Used only after saving, so it may send: in batches of 1,000, since a big SBOM's findings would cost the worker
-	// its memory in one. The SBOM has no files: a finding's file is the whole of it.
+	// The SBOM has no files: a finding's file is the whole of it.
 	q := func(u up) error {
-		if queued++; queued%1000 == 0 {
-			if err := flush(); err != nil {
-				return err
-			}
-		}
 		u.file = cmp.Or(u.file, ".")
 		return queueUpsert(u)
 	}
