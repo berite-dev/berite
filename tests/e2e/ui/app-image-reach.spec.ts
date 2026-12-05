@@ -5,14 +5,14 @@ import { TOKEN, signIn } from './app-helpers';
 
 // Container-image scans, the SPDX export, Go reachability badges + filter + gap group, and the next-rescan line in
 // the app UI. Isolated stack only: the image test starts one image scan. Needs a DB holding:
-//   BERITE_E2E_D48_IMAGE (default alpine:3.20.3)  an image in the host's Docker with a done image scan
-//   BERITE_E2E_D48_REACH (default qa-d48-reach)   a done dir scan with reachable true + false Go findings and a
-//                                                  "reachability" gap (a module that can't load offline)
+//   BERITE_E2E_REACH_IMAGE (default alpine:3.20.3)  an image in the host's Docker with a done image scan
+//   BERITE_E2E_REACH_PATH  (default qa-reach)       a done dir scan with reachable true + false Go findings and a
+//                                                    "reachability" gap (a module that can't load offline)
 // Env: BERITE_API_TOKEN, BERITE_SCAN_ROOT, optional BERITE_E2E_OUT (screenshots).
-// Run: npx playwright test ui/app-d48 --project chromium --no-deps --workers 1
+// Run: npx playwright test ui/app-image-reach --project chromium --no-deps --workers 1
 const ROOT = process.env.BERITE_SCAN_ROOT ?? '';
-const IMAGE = process.env.BERITE_E2E_D48_IMAGE ?? 'alpine:3.20.3';
-const REACH = process.env.BERITE_E2E_D48_REACH ?? 'qa-d48-reach';
+const IMAGE = process.env.BERITE_E2E_REACH_IMAGE ?? 'alpine:3.20.3';
+const REACH = process.env.BERITE_E2E_REACH_PATH ?? 'qa-reach';
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 const auth = { Authorization: `Bearer ${TOKEN}` };
 
@@ -67,8 +67,8 @@ const noHScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll').toBeLessThanOrEqual(0);
 const n = (x: number) => x.toLocaleString('en');
 
-test('D48-01 Container image mode, keyboard only: unknown ref → the API 400 at the field; a local ref → queued, list shows ref + 12-hex image ID', async ({ page }) => {
-  test.setTimeout(6 * 60_000); // the worker runs one scan at a time: with BERITE_E2E_D38_START set, a DAST scan is ahead (~3 min)
+test('Container image mode, keyboard only: unknown ref → the API 400 at the field; a local ref → queued, list shows ref + 12-hex image ID', async ({ page }) => {
+  test.setTimeout(6 * 60_000); // the worker runs one scan at a time: with BERITE_E2E_DAST_START set, a DAST scan is ahead (~3 min)
   await signIn(page, '#/scans');
   await ready(page);
   const mode = page.getByRole('button', { name: 'Container image' });
@@ -85,7 +85,7 @@ test('D48-01 Container image mode, keyboard only: unknown ref → the API 400 at
   await expect(field).toHaveAttribute('aria-invalid', 'true');
   await expect(field).toHaveAttribute('aria-describedby', /scan-start-error/);
   await axe0(page, 'image form with error');
-  if (OUT) await page.screenshot({ path: `${OUT}/d48-image-error-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/image-error-1280.png`, fullPage: true });
   // a bad reference never reaches Docker: the format 400
   await field.fill('../etc');
   await page.keyboard.press('Enter');
@@ -106,7 +106,7 @@ test('D48-01 Container image mode, keyboard only: unknown ref → the API 400 at
   await axe0(page, 'scans list with image scans');
 });
 
-test('D48-02 image scan detail: Image + Image ID, image note, Download SPDX = the API file (SPDX-2.3, same packages)', async ({ page }) => {
+test('image scan detail: Image + Image ID, image note, Download SPDX = the API file (SPDX-2.3, same packages)', async ({ page }) => {
   const s = await latestImage(page, IMAGE);
   expect(s, `a done image scan of ${IMAGE}`).toBeTruthy();
   const api = await get<{ spdxVersion: string; packages: unknown[] }>(page, `/v1/scans/${s!.id}/spdx`);
@@ -126,7 +126,7 @@ test('D48-02 image scan detail: Image + Image ID, image note, Download SPDX = th
   expect(doc.spdxVersion).toBe('SPDX-2.3');
   expect(doc.packages.length, 'same packages as GET /spdx').toBe(api.packages.length);
   await axe0(page, 'image scan detail');
-  if (OUT) await page.screenshot({ path: `${OUT}/d48-image-detail-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/image-detail-1280.png`, fullPage: true });
   await page.setViewportSize({ width: 375, height: 800 });
   await page.reload();
   await ready(page);
@@ -134,7 +134,7 @@ test('D48-02 image scan detail: Image + Image ID, image note, Download SPDX = th
   await axe0(page, 'image scan detail 375');
 });
 
-test('D48-03 Reachability filter: Any by default = every finding; Reachable / Not reachable / Unknown = the API; badges on rows and detail', async ({ page }) => {
+test('Reachability filter: Any by default = every finding; Reachable / Not reachable / Unknown = the API; badges on rows and detail', async ({ page }) => {
   test.setTimeout(180_000); // with a big DB (~5,000 findings) the 7 axe runs alone take ~90 s
   const all = await allFindings(page, 'status=all');
   const dep = all.filter((f) => f.kind === 'dependency');
@@ -166,7 +166,7 @@ test('D48-03 Reachability filter: Any by default = every finding; Reachable / No
     await page.goto(`/app/#/findings?status=all&f=${f.id}`);
     await expect(detail(page).getByRole('heading', { level: 2 })).toHaveText(f.title);
     await expect(dd(detail(page), 'Reachability')).toContainText(f.reachable ? 'Reachable: govulncheck found a call path' : 'Not reachable: govulncheck found no call');
-    if (OUT) await page.screenshot({ path: `${OUT}/d48-reach-${f.reachable}-1280.png`, fullPage: true });
+    if (OUT) await page.screenshot({ path: `${OUT}/image-reach-${f.reachable}-1280.png`, fullPage: true });
   }
   // unknown: no Reachability line at all (no guess)
   await page.goto(`/app/#/findings?status=all&f=${want.unknown[0].id}`);
@@ -180,7 +180,7 @@ test('D48-03 Reachability filter: Any by default = every finding; Reachable / No
   await axe0(page, 'findings reachable=false 375');
 });
 
-test('D48-04 "Reachability not checked" gap group names the module and the reason', async ({ page }) => {
+test('"Reachability not checked" gap group names the module and the reason', async ({ page }) => {
   const s = await latestDir(page, REACH);
   const gaps = (s?.coverage_gaps ?? []).filter((g) => g.check === 'reachability');
   expect(gaps.length, `${REACH} has a reachability gap`).toBeGreaterThan(0);
@@ -193,10 +193,10 @@ test('D48-04 "Reachability not checked" gap group names the module and the reaso
     await expect(panel).toContainText(g.reason.slice(1, 60));
   }
   await axe0(page, 'scan detail reachability gap');
-  if (OUT) await page.screenshot({ path: `${OUT}/d48-reach-gap-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/image-reach-gap-1280.png`, fullPage: true });
 });
 
-test('D48-05 Next rescan line: shown on an asset\'s latest scan only while rescans are on, = next_rescan_at', async ({ page }) => {
+test('Next rescan line: shown on an asset\'s latest scan only while rescans are on, = next_rescan_at', async ({ page }) => {
   const all = await scans(page);
   const on = all.find((s) => s.next_rescan_at);
   if (!on) {
@@ -225,5 +225,5 @@ test('D48-05 Next rescan line: shown on an asset\'s latest scan only while resca
   await ready(page);
   await expect(page.locator('main').getByText(/^Next rescan/).first()).toBeVisible();
   await axe0(page, 'repos with next rescan');
-  if (OUT) await page.screenshot({ path: `${OUT}/d48-repos-next-rescan-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/image-repos-next-rescan-1280.png`, fullPage: true });
 });

@@ -40,7 +40,7 @@ func TestDependencyAliasesStored(t *testing.T) {
 			t.Fatal(err)
 		}
 		queue, flush := s.upserter(ctx, id, "", asset)
-		if err := s.queueDeps(asset, reports, queue, nil); err != nil {
+		if err := s.queueDeps(asset, merge(reports), queue, nil); err != nil {
 			t.Fatal(err)
 		}
 		for _, u := range others {

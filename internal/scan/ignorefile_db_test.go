@@ -168,35 +168,35 @@ func TestReadIgnoreFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if s, err := readIgnoreFile(root); s != nil || err != nil {
+	if s, err := readTreeFile(root, ignoreName, maxIgnoreBytes); s != nil || err != nil {
 		t.Errorf("none: %v %v", s, err)
 	}
 	os.WriteFile(filepath.Join(dir, ignoreName), []byte("a/\n"), 0o600)
-	if s, err := readIgnoreFile(root); s == nil || *s != "a/\n" || err != nil {
+	if s, err := readTreeFile(root, ignoreName, maxIgnoreBytes); s == nil || *s != "a/\n" || err != nil {
 		t.Errorf("file: %v %v", s, err)
 	}
 	os.Remove(filepath.Join(dir, ignoreName))
 	os.Mkdir(filepath.Join(dir, ignoreName), 0o700)
-	if _, err := readIgnoreFile(root); err == nil {
+	if _, err := readTreeFile(root, ignoreName, maxIgnoreBytes); err == nil {
 		t.Error("folder: no error")
 	}
 	os.Remove(filepath.Join(dir, ignoreName))
 	if err := syscall.Mkfifo(filepath.Join(dir, ignoreName), 0o600); err != nil {
 		t.Skip(err)
 	}
-	if _, err := readIgnoreFile(root); err == nil || err.Error() != "not a regular file" {
+	if _, err := readTreeFile(root, ignoreName, maxIgnoreBytes); err == nil || err.Error() != "not a regular file" {
 		t.Errorf("FIFO: %v", err)
 	}
 	// A symlink is refused, to a file inside the root too (os.Root alone would follow it), and a dangling one.
 	os.Remove(filepath.Join(dir, ignoreName))
 	os.WriteFile(filepath.Join(dir, ".env"), []byte("TOKEN=x\n"), 0o600)
 	os.Symlink(".env", filepath.Join(dir, ignoreName))
-	if s, err := readIgnoreFile(root); s != nil || err == nil || err.Error() != "a symlink, not a regular file" {
+	if s, err := readTreeFile(root, ignoreName, maxIgnoreBytes); s != nil || err == nil || err.Error() != "a symlink, not a regular file" {
 		t.Errorf("symlink in the root: %v %v", s, err)
 	}
 	os.Remove(filepath.Join(dir, ignoreName))
 	os.Symlink("gone", filepath.Join(dir, ignoreName))
-	if s, err := readIgnoreFile(root); s != nil || err == nil {
+	if s, err := readTreeFile(root, ignoreName, maxIgnoreBytes); s != nil || err == nil {
 		t.Errorf("dangling symlink: %v %v", s, err)
 	}
 }

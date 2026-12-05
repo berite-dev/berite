@@ -631,10 +631,8 @@ func TestSASTCapE2E(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(app, "big.go"), []byte("package main\n\nimport \"strings\"\n\nfunc init() { "+n+"(\"x\") }\n\nfunc "+n+"(s string) { strings.ToUpper(s) }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// at 1 GiB compile survives when the host lends swap (measured: docker's default memory-swap is 2x); at 512 MiB it
-	// is killed every time and gosec itself still writes its report
-	defer func(m int64) { gosec.memory = m }(gosec.memory)
-	gosec.memory = 512 << 20
+	// Sandboxes get no swap (as in production), so this is the same on every host: at the default 1 GiB the compile is
+	// killed and gosec itself still writes its report
 	sc7 := runScan(t, ctx, s, app, true)
 	if sc7.Status != "done" || *sc7.FixedFindings != 0 || codeGaps(sc7)["Go:."] != gosecTreeGap || !maps.Equal(open(), six) ||
 		!strings.Contains(string(sc7.NotReported), `"gosec":null`) {

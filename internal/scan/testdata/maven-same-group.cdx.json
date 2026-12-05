@@ -1,0 +1,172 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.4",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "bom-ref": "1ee163377a0d00f9",
+      "type": "container",
+      "name": "penpotapp/backend",
+      "version": "2.18.3"
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:maven/args4j/args4j@2.33?package-id=ab007550056823f3",
+      "type": "library",
+      "group": "args4j",
+      "name": "args4j",
+      "version": "2.33",
+      "cpe": "cpe:2.3:a:args4j:args4j:2.33:*:*:*:*:*:*:*",
+      "purl": "pkg:maven/args4j/args4j@2.33",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "java-archive-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "java"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "java-archive"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "java-archive"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:264ba9c51c32a2a37cb306dce5db6dda3323b098fd0a9483f5b326c6510d3bcc"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/opt/penpot/backend/penpot.jar"
+        },
+        {
+          "name": "syft:metadata:-:artifactID",
+          "value": "args4j"
+        },
+        {
+          "name": "syft:metadata:-:groupID",
+          "value": "args4j"
+        },
+        {
+          "name": "syft:metadata:virtualPath",
+          "value": "/opt/penpot/backend/penpot.jar:args4j:args4j"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:maven/clojurewerkz/scrypt@1.2.0?package-id=511e00383c1c99d2",
+      "type": "library",
+      "group": "clojurewerkz",
+      "name": "scrypt",
+      "version": "1.2.0",
+      "cpe": "cpe:2.3:a:scrypt:scrypt:1.2.0:*:*:*:*:*:*:*",
+      "purl": "pkg:maven/clojurewerkz/scrypt@1.2.0",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "java-archive-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "java"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "java-archive"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "java-archive"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:264ba9c51c32a2a37cb306dce5db6dda3323b098fd0a9483f5b326c6510d3bcc"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/opt/penpot/backend/penpot.jar"
+        },
+        {
+          "name": "syft:metadata:-:artifactID",
+          "value": "scrypt"
+        },
+        {
+          "name": "syft:metadata:-:groupID",
+          "value": "clojurewerkz"
+        },
+        {
+          "name": "syft:metadata:virtualPath",
+          "value": "/opt/penpot/backend/penpot.jar:clojurewerkz:scrypt"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:maven/com.lambdaworks/scrypt@1.4.0?package-id=56f07998278392d2",
+      "type": "library",
+      "group": "com.lambdaworks",
+      "name": "scrypt",
+      "version": "1.4.0",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0",
+            "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+          }
+        }
+      ],
+      "cpe": "cpe:2.3:a:com.lambdaworks:scrypt:1.4.0:*:*:*:*:*:*:*",
+      "purl": "pkg:maven/com.lambdaworks/scrypt@1.4.0",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "java-archive-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "java"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "java-archive"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "java-archive"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:lambdaworks:scrypt:1.4.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:scrypt:scrypt:1.4.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:264ba9c51c32a2a37cb306dce5db6dda3323b098fd0a9483f5b326c6510d3bcc"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/opt/penpot/backend/penpot.jar"
+        },
+        {
+          "name": "syft:metadata:-:artifactID",
+          "value": "scrypt"
+        },
+        {
+          "name": "syft:metadata:-:groupID",
+          "value": "com.lambdaworks"
+        },
+        {
+          "name": "syft:metadata:virtualPath",
+          "value": "/opt/penpot/backend/penpot.jar:com.lambdaworks:scrypt"
+        }
+      ]
+    }
+  ]
+}

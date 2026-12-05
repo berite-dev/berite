@@ -80,7 +80,7 @@ func TestGuardScanE2E(t *testing.T) {
 	resp, err := hc.Post("http://docker/v1.45/containers/create", "application/json", strings.NewReader(
 		`{"Image":"`+SandboxImages(s.Images)[1]+`","User":"1000:1000","Labels":{"io.berite.sandbox":"1"},"HostConfig":{"Privileged":true,"Binds":["/:/host"]}}`))
 	if err != nil || resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("SEC-04 body: %v %v", resp, err)
+		t.Fatalf("privileged create with the host root: %v %v", resp, err)
 	}
 	resp.Body.Close()
 }
@@ -128,7 +128,7 @@ func TestGuardSwapE2E(t *testing.T) {
 		os.Mkdir(c.src, 0o700)
 		code, out := call("POST", "containers/create", `{"Image":"`+image+`","Cmd":["true"],"User":"1000:1000","NetworkDisabled":true,
 			"HostConfig":{"NetworkMode":"none","ReadonlyRootfs":true,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"],
-			"Memory":268435456,"NanoCpus":1000000000,"PidsLimit":64,"LogConfig":{"Type":"json-file"},
+			"Memory":268435456,"MemorySwap":268435456,"NanoCpus":1000000000,"PidsLimit":64,"LogConfig":{"Type":"json-file"},
 			"Mounts":[{"Type":"bind","Source":"`+c.src+`","Target":"/x","ReadOnly":false}]},"Labels":{"io.berite.sandbox":"1"}}`)
 		var ct struct{ Id string }
 		if json.Unmarshal([]byte(out), &ct); code != http.StatusCreated || ct.Id == "" {

@@ -1,6 +1,6 @@
 {
   "tool": "grant",
-  "version": "0.6.8",
+  "version": "0.8.0",
   "run": {
     "argv": [
       "grant",
@@ -26,7 +26,7 @@
           "summary": {
             "packages": {
               "cataloged": 0,
-              "total": 10,
+              "total": 8,
               "allowed": 0,
               "denied": 0,
               "ignored": 0,
@@ -42,29 +42,42 @@
           "findings": {
             "packages": [
               {
-                "id": "npm:dual@3.0.0",
-                "name": "dual",
+                "id": "npm:left-pad@1.3.0",
+                "name": "left-pad",
                 "type": "npm",
-                "version": "3.0.0",
+                "version": "1.3.0",
                 "decision": "unevaluated",
                 "licenses": [
                   {
-                    "id": "MIT",
+                    "id": "WTFPL",
                     "isDeprecatedLicenseId": false,
-                    "isOsiApproved": true,
-                    "detailsUrl": "https://spdx.org/licenses/MIT.json",
-                    "reference": "https://spdx.org/licenses/MIT.html",
+                    "isOsiApproved": false,
+                    "detailsUrl": "https://spdx.org/licenses/WTFPL.json",
+                    "reference": "https://spdx.org/licenses/WTFPL.html",
                     "seeAlso": [
-                      "https://opensource.org/license/mit/",
-                      "http://opensource.org/licenses/MIT"
+                      "http://www.wtfpl.net/about/",
+                      "http://sam.zoy.org/wtfpl/COPYING"
                     ],
                     "riskCategory": "Permissive (Low Risk)"
-                  },
+                  }
+                ],
+                "locations": [
+                  "/package-lock.json"
+                ]
+              },
+              {
+                "id": "npm:cc@1.0.0",
+                "name": "cc",
+                "type": "npm",
+                "version": "1.0.0",
+                "decision": "unevaluated",
+                "licenses": [
                   {
-                    "id": "Apache-2.0",
+                    "id": "Apache-2.0 WITH Commons-Clause",
+                    "name": "Apache-2.0 WITH Commons-Clause",
                     "isDeprecatedLicenseId": false,
-                    "isOsiApproved": true,
-                    "detailsUrl": "https://spdx.org/licenses/Apache-2.0.json",
+                    "isOsiApproved": false,
+                    "detailsUrl": "",
                     "reference": "https://spdx.org/licenses/Apache-2.0.html",
                     "seeAlso": [
                       "https://www.apache.org/licenses/LICENSE-2.0",
@@ -72,6 +85,77 @@
                       "https://opensource.org/license/apache-2-0"
                     ],
                     "riskCategory": "Permissive (Low Risk)"
+                  }
+                ],
+                "locations": []
+              },
+              {
+                "id": "npm:cc2@1.0.0",
+                "name": "cc2",
+                "type": "npm",
+                "version": "1.0.0",
+                "decision": "unevaluated",
+                "licenses": [
+                  {
+                    "id": "Commons Clause",
+                    "name": "Commons Clause",
+                    "isDeprecatedLicenseId": false,
+                    "isOsiApproved": false,
+                    "detailsUrl": ""
+                  }
+                ],
+                "locations": []
+              },
+              {
+                "id": "python:mydb@1.0.0",
+                "name": "mydb",
+                "type": "python",
+                "version": "1.0.0",
+                "decision": "unevaluated",
+                "licenses": [
+                  {
+                    "id": "BUSL-1.1",
+                    "isDeprecatedLicenseId": false,
+                    "isOsiApproved": false,
+                    "detailsUrl": "https://spdx.org/licenses/BUSL-1.1.json",
+                    "reference": "https://spdx.org/licenses/BUSL-1.1.html",
+                    "seeAlso": [
+                      "https://mariadb.com/bsl11/"
+                    ]
+                  }
+                ],
+                "locations": [
+                  "/requirements.txt"
+                ]
+              },
+              {
+                "id": "java-archive:es@7.0.0",
+                "name": "es",
+                "group": "org.elasticsearch",
+                "type": "java-archive",
+                "version": "7.0.0",
+                "decision": "unevaluated",
+                "licenses": [
+                  {
+                    "id": "SSPL-1.0",
+                    "isDeprecatedLicenseId": false,
+                    "isOsiApproved": false,
+                    "detailsUrl": "https://spdx.org/licenses/SSPL-1.0.json",
+                    "reference": "https://spdx.org/licenses/SSPL-1.0.html",
+                    "seeAlso": [
+                      "https://www.mongodb.com/licensing/server-side-public-license"
+                    ]
+                  },
+                  {
+                    "id": "Elastic-2.0",
+                    "isDeprecatedLicenseId": false,
+                    "isOsiApproved": false,
+                    "detailsUrl": "https://spdx.org/licenses/Elastic-2.0.json",
+                    "reference": "https://spdx.org/licenses/Elastic-2.0.html",
+                    "seeAlso": [
+                      "https://www.elastic.co/licensing/elastic-license",
+                      "https://github.com/elastic/elasticsearch/blob/master/licenses/ELASTIC-LICENSE-2.0.txt"
+                    ]
                   }
                 ],
                 "locations": []
@@ -127,148 +211,6 @@
                   }
                 ],
                 "locations": []
-              },
-              {
-                "id": "npm:cc@1.0.0",
-                "name": "cc",
-                "type": "npm",
-                "version": "1.0.0",
-                "decision": "unevaluated",
-                "licenses": [
-                  {
-                    "id": "Apache-2.0 WITH Commons-Clause",
-                    "name": "Apache-2.0 WITH Commons-Clause",
-                    "isDeprecatedLicenseId": false,
-                    "isOsiApproved": false,
-                    "detailsUrl": ""
-                  }
-                ],
-                "locations": []
-              },
-              {
-                "id": "npm:cc2@1.0.0",
-                "name": "cc2",
-                "type": "npm",
-                "version": "1.0.0",
-                "decision": "unevaluated",
-                "licenses": [
-                  {
-                    "id": "Commons Clause",
-                    "name": "Commons Clause",
-                    "isDeprecatedLicenseId": false,
-                    "isOsiApproved": false,
-                    "detailsUrl": ""
-                  }
-                ],
-                "locations": []
-              },
-              {
-                "id": "python:mydb@1.0.0",
-                "name": "mydb",
-                "type": "python",
-                "version": "1.0.0",
-                "decision": "unevaluated",
-                "licenses": [
-                  {
-                    "id": "BUSL-1.1",
-                    "isDeprecatedLicenseId": false,
-                    "isOsiApproved": false,
-                    "detailsUrl": "https://spdx.org/licenses/BUSL-1.1.json",
-                    "reference": "https://spdx.org/licenses/BUSL-1.1.html",
-                    "seeAlso": [
-                      "https://mariadb.com/bsl11/"
-                    ]
-                  }
-                ],
-                "locations": [
-                  "/requirements.txt"
-                ]
-              },
-              {
-                "id": "java-archive:es@7.0.0",
-                "name": "es",
-                "type": "java-archive",
-                "version": "7.0.0",
-                "decision": "unevaluated",
-                "licenses": [
-                  {
-                    "id": "Elastic-2.0",
-                    "isDeprecatedLicenseId": false,
-                    "isOsiApproved": false,
-                    "detailsUrl": "https://spdx.org/licenses/Elastic-2.0.json",
-                    "reference": "https://spdx.org/licenses/Elastic-2.0.html",
-                    "seeAlso": [
-                      "https://www.elastic.co/licensing/elastic-license",
-                      "https://github.com/elastic/elasticsearch/blob/master/licenses/ELASTIC-LICENSE-2.0.txt"
-                    ]
-                  },
-                  {
-                    "id": "SSPL-1.0",
-                    "isDeprecatedLicenseId": false,
-                    "isOsiApproved": false,
-                    "detailsUrl": "https://spdx.org/licenses/SSPL-1.0.json",
-                    "reference": "https://spdx.org/licenses/SSPL-1.0.html",
-                    "seeAlso": [
-                      "https://www.mongodb.com/licensing/server-side-public-license"
-                    ]
-                  }
-                ],
-                "locations": []
-              },
-              {
-                "id": "java-archive:es@7.0.0",
-                "name": "es",
-                "type": "java-archive",
-                "version": "7.0.0",
-                "decision": "unevaluated",
-                "licenses": [
-                  {
-                    "id": "Elastic-2.0",
-                    "isDeprecatedLicenseId": false,
-                    "isOsiApproved": false,
-                    "detailsUrl": "https://spdx.org/licenses/Elastic-2.0.json",
-                    "reference": "https://spdx.org/licenses/Elastic-2.0.html",
-                    "seeAlso": [
-                      "https://www.elastic.co/licensing/elastic-license",
-                      "https://github.com/elastic/elasticsearch/blob/master/licenses/ELASTIC-LICENSE-2.0.txt"
-                    ]
-                  },
-                  {
-                    "id": "SSPL-1.0",
-                    "isDeprecatedLicenseId": false,
-                    "isOsiApproved": false,
-                    "detailsUrl": "https://spdx.org/licenses/SSPL-1.0.json",
-                    "reference": "https://spdx.org/licenses/SSPL-1.0.html",
-                    "seeAlso": [
-                      "https://www.mongodb.com/licensing/server-side-public-license"
-                    ]
-                  }
-                ],
-                "locations": []
-              },
-              {
-                "id": "npm:left-pad@1.3.0",
-                "name": "left-pad",
-                "type": "npm",
-                "version": "1.3.0",
-                "decision": "unevaluated",
-                "licenses": [
-                  {
-                    "id": "WTFPL",
-                    "isDeprecatedLicenseId": false,
-                    "isOsiApproved": false,
-                    "detailsUrl": "https://spdx.org/licenses/WTFPL.json",
-                    "reference": "https://spdx.org/licenses/WTFPL.html",
-                    "seeAlso": [
-                      "http://www.wtfpl.net/about/",
-                      "http://sam.zoy.org/wtfpl/COPYING"
-                    ],
-                    "riskCategory": "Permissive (Low Risk)"
-                  }
-                ],
-                "locations": [
-                  "/package-lock.json"
-                ]
               },
               {
                 "id": "npm:@scope/thing@2.0.0",

@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // readSBOMString runs the normaliser on body and returns what it emitted.
@@ -112,6 +115,10 @@ func TestReadSBOMValid(t *testing.T) {
 		{"an application's name keeps its colon", "CycloneDX", `{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application",
 			"name":"shop:api"}},"components":[{"name":"a"}]}`,
 			sbomDoc{Format: "CycloneDX", SpecVersion: "1.6", Product: "shop:api"}, []sbomComponent{{typ: "library", name: "a", licenses: []string{}}}},
+		// a purl type is case-insensitive: stored lower case, as the matchers and gap checks look it up
+		{"purl type in capitals", "CycloneDX", cdx(`{"name":"django","version":"1.0","purl":"pkg:PyPI/Django@1.0"}`),
+			sbomDoc{Format: "CycloneDX", SpecVersion: "1.6", Product: "acme-gateway", Version: "2.4.1"},
+			[]sbomComponent{{typ: "library", name: "django", version: "1.0", purl: "pkg:pypi/Django@1.0", licenses: []string{}}}},
 	} {
 		doc, got, err := readSBOMString(t, c.format, c.body)
 		if err != nil {
@@ -373,6 +380,105 @@ func TestWriteCDXDistro(t *testing.T) {
 		_, comps, err := readSBOMString(t, "CycloneDX", b.String())
 		if err != nil || len(comps) != 1 || comps[0].purl != want {
 			t.Errorf("%s: %v %+v, want %s", in, err, comps, want)
+		}
+	}
+}
+
+// TestSBOMTrivyUpstream: Trivy keeps an OS package's source package in its properties, Syft in the purl's upstream
+// qualifier, which is the one Grype matches distro advisories by (libc6 by glibc). Fixture: real Trivy 0.76.2 CycloneDX
+// of python:3.14-slim, trimmed to 7 components. Only the source properties are read, and only a differing source
+// name is added, with its version when that differs too, as Syft writes it.
+func TestSBOMTrivyUpstream(t *testing.T) {
+	b, err := os.ReadFile("testdata/trivy-debian.cdx.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, comps, err := readSBOMString(t, "CycloneDX", string(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, c := range comps {
+		got[c.name] = c.purl
+	}
+	for name, want := range map[string]string{
+		"libc6":        "pkg:deb/debian/libc6@2.41-12%2Bdeb13u4?arch=amd64&distro=debian-13.7&upstream=glibc",
+		"libsqlite3-0": "pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7&upstream=sqlite3",
+		"bsdutils":     "pkg:deb/debian/bsdutils@2.41.5-0%2Bdeb13u1?arch=amd64&distro=debian-13.7&epoch=1&upstream=util-linux%402.41.5-0%2Bdeb13u1",
+		"libcap2":      "pkg:deb/debian/libcap2@2.75-10%2Bdeb13u1%2Bb3?arch=amd64&distro=debian-13.7&epoch=1", // same name
+		"adduser":      "pkg:deb/debian/adduser@3.152?arch=all&distro=debian-13.7",
+		"certifi":      "pkg:pypi/certifi@2026.10.19",
+	} {
+		if got[name] != want {
+			t.Errorf("%s: %s, want %s", name, got[name], want)
+		}
+	}
+	// a purl with its own upstream, a source name no purl can carry, and an apk purl without qualifiers
+	prop := func(n, v string) string { return `{"name":"aquasecurity:trivy:` + n + `","value":"` + v + `"}` }
+	_, comps, err = readSBOMString(t, "CycloneDX", cdx(`{"type":"library","name":"libssl3","version":"3.5.9-r0","purl":"pkg:apk/alpine/libssl3@3.5.9-r0?upstream=openssl",
+			"properties":[`+prop("SrcName", "other")+`]},
+		{"type":"library","name":"a","version":"1","purl":"pkg:deb/debian/a@1","properties":[`+prop("SrcName", strings.Repeat("x", maxSBOMRef))+`]},
+		{"type":"library","name":"libcrypto3","version":"3.5.9-r0","purl":"pkg:apk/alpine/libcrypto3@3.5.9-r0","properties":[`+prop("SrcName", "openssl")+`,`+
+		prop("SrcVersion", "3.5.9-r0")+`,{"name":"n","value":{"not":"a string"}}]},
+		{"type":"library","name":"x","version":"1","purl":"pkg:npm/x@1","properties":[`+prop("SrcName", "y")+`]}`))
+	if want := []string{"pkg:apk/alpine/libssl3@3.5.9-r0?upstream=openssl", "pkg:deb/debian/a@1", "pkg:apk/alpine/libcrypto3@3.5.9-r0?upstream=openssl",
+		"pkg:npm/x@1"}; err != nil || len(comps) != 4 || comps[0].purl != want[0] || comps[1].purl != want[1] || comps[2].purl != want[2] || comps[3].purl != want[3] {
+		t.Errorf("edge cases: %v %+v, want %v", err, comps, want)
+	}
+}
+
+// TestReadSBOMHeap: a 45 MiB upload whose version, authors or one vulnerability is one huge value is refused
+// before the decoder buffers that value whole, and one of many vulnerabilities once they pass a VEX document.s 5 MiB
+// (the api.s limit is 64 MB).
+func TestReadSBOMHeap(t *testing.T) {
+	const size = 45 << 20
+	head := `{"bomFormat":"CycloneDX","specVersion":"1.6",`
+	flood := func(prefix, item, suffix string) string {
+		return prefix + strings.Repeat(item, (size-len(prefix)-len(suffix))/len(item))[1:] + suffix
+	}
+	for _, c := range []struct{ name, body, err string }{
+		{"version", flood(head+`"version":[`, `,[]`, `]}`), "a JSON value with over 50000 items"},
+		{"authors", flood(head+`"metadata":{"authors":[`, `,{}`, `]}}`), "a JSON value with over 50000 items"},
+		{"affects", flood(head+`"vulnerabilities":[{"id":"CVE-1","analysis":{"state":"not_affected"},"affects":[`, `,{}`, `]}]}`), "a JSON value with over 50000 items"},
+		{"detail", flood(head+`"vulnerabilities":[{"id":"CVE-1","analysis":{"state":"not_affected"},"x":[`, `,"`+strings.Repeat("d", 1000)+`"`, `]}]}`), "a JSON value over 2 MiB"},
+		// 10,000 small ones with an analysis: each fits, all together would stay on the heap
+		{"many", flood(head+`"vulnerabilities":[`, `,{"id":"CVE-1","analysis":{"state":"not_affected","detail":"`+strings.Repeat("d", 4400)+`"}}`, `]}`), "(VEX) over 5 MiB"},
+	} {
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, _, err := readSBOMString(t, "CycloneDX", c.body)
+		runtime.ReadMemStats(&after)
+		alloc := after.TotalAlloc - before.TotalAlloc
+		t.Logf("%s: %.1f MiB allocated, %.200v", c.name, float64(alloc)/(1<<20), err)
+		if err == nil || !strings.Contains(err.Error(), c.err) || alloc > 16<<20 {
+			t.Errorf("%s: %.200v, want %q, with %d MiB allocated", c.name, err, c.err, alloc>>20)
+		}
+	}
+
+	// 4.4 MiB, every value under the caps, but a 3-byte {} version is a 48-byte struct: 34 vulnerabilities of 45,000
+	// held ~80 MiB. Each one's decode is garbage once refused, so this bounds the heap in use (a GC at every 1%
+	// growth), not the total allocated.
+	body := head + `"vulnerabilities":[` + strings.TrimSuffix(strings.Repeat(`{"id":"CVE-1","analysis":{"state":"not_affected"},"affects":[{"ref":"pkg:npm/a@1","versions":[`+
+		strings.TrimSuffix(strings.Repeat(`{},`, 45000), ",")+`]}]},`, 34), ",") + `]}`
+	defer debug.SetGCPercent(debug.SetGCPercent(1))
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	base, peak := m.HeapAlloc, m.HeapAlloc
+	done := make(chan error)
+	go func() { _, _, err := readSBOMString(t, "CycloneDX", body); done <- err }()
+	for {
+		select {
+		case err := <-done:
+			t.Logf("versions x34: %.1f MiB body, peak heap +%.1f MiB, %.200v", float64(len(body))/(1<<20), float64(peak-base)/(1<<20), err)
+			if err == nil || !strings.Contains(err.Error(), "(VEX) over 100000 items") || peak-base > 16<<20 {
+				t.Errorf("versions x34: %.200v, peak heap +%d MiB; want (VEX) over 100000 items under 16 MiB", err, (peak-base)>>20)
+			}
+			return
+		case <-time.After(time.Millisecond):
+			runtime.ReadMemStats(&m)
+			peak = max(peak, m.HeapAlloc)
 		}
 	}
 }

@@ -113,7 +113,9 @@ test('APP-04 empty: no scans yet → one clear "start your first scan"', async (
 });
 
 // the Findings header, asset filter and detail name what the findings are on: images (a scan's `image`) and SBOM
-// products (sbom://<product>) by their own word, mixed kinds by the neutral "Asset" in the filter. Stubbed /v1/findings + /v1/scans.
+// products (sbom://<product>) by their own word, mixed kinds by the neutral "Asset" in the filter. An SBOM product is
+// named "<product> (SBOM)" as on the Scans page (the detail's SBOM product row: the bare name), never by its stored
+// sbom:// asset. Stubbed /v1/findings + /v1/scans.
 const T0 = '2026-12-01T08:00:00Z';
 const fnd = (id: number, asset: string, severity: string, kind = 'dependency') => ({ id, asset, kind, severity, status: 'open',
   scanner: 'grype', rule_id: `CVE-2026-${id}`, title: `CVE-2026-${id}`, file: 'lib/apk/db/installed', line: null, first_seen: T0,
@@ -131,9 +133,9 @@ for (const [name, findings, header, label, all, detail] of [
   ['image only', IMG, '3 open findings across 2 images; the most severe is high.', 'Image', 'All images',
     [[1, 'Image', 'shop-api:1.4'], [2, 'Image', 'shop-api:1.4']]],
   ['SBOM only', SBOM, '2 open findings across 1 SBOM product; the most severe is critical.', 'SBOM product', 'All SBOM products',
-    [[4, 'SBOM product', 'sbom://Shop']]],
+    [[4, 'SBOM product', 'Shop']]],
   ['mixed', [...PATH, ...IMG, ...SBOM], '6 open findings across 1 repository, 2 images and 1 SBOM product; the most severe is critical.', 'Asset', 'All assets',
-    [[6, 'Repository', 'shop'], [3, 'Image', 'shop-web:2.0'], [5, 'SBOM product', 'sbom://Shop']]],
+    [[6, 'Repository', 'shop'], [3, 'Image', 'shop-web:2.0'], [5, 'SBOM product', 'Shop']]],
 ] as const) {
   test(`APP-06 Findings header, asset filter and detail, ${name}: ${label} / ${all}`, async ({ page }) => {
     await page.route(/\/v1\/findings(\?|$)/, (r) => r.fulfill({ json: { findings } }));
@@ -149,6 +151,8 @@ for (const [name, findings, header, label, all, detail] of [
       await expect(page.locator(`aside.detail dt:text-is("${dt}") + dd`), `finding ${id}`).toHaveText(asset);
       if (dt !== 'Repository') await expect(page.locator('aside.detail dt:text-is("Repository")'), `finding ${id}`).toHaveCount(0);
     }
+    // the header, the filter's options, the rows and the detail
+    await expect(page.locator('main')).not.toContainText('sbom://');
   });
 }
 

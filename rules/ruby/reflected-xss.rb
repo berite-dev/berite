@@ -87,3 +87,15 @@ def helper(params)
     "<li>#{i}</li>"
   end
 end
+
+# a block's or a lambda's own parameter named params is not the request's params
+class LocalParams
+  def run(items)
+    # ok: berite.ruby.reflected-xss
+    items.each { |params| "<b>#{params[:name]}</b>".html_safe }
+    # ok: berite.ruby.reflected-xss
+    handler = ->(params) { "<b>#{params[:name]}</b>".html_safe }
+    # ruleid: berite.ruby.reflected-xss
+    other = ->(item) { "<b>#{params[:name]}</b>".html_safe }
+  end
+end

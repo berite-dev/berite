@@ -8,10 +8,12 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
 // FuzzImport: an uploaded SARIF log (untrusted) never panics Import; what it hands on stays under the caps; an
-// accepted log is valid JSON nested at most MaxDepth deep; every refusal is an *InvalidError (a 400, never a 500);
+// accepted log is valid JSON nested at most jsonstream.MaxDepth deep; every refusal is an *InvalidError (a 400, never a 500);
 // and a body cut by the caller's MaxBytesReader is never accepted.
 func FuzzImport(f *testing.F) {
 	for _, name := range []string{"testdata/golden.sarif", "../scan/testdata/codeql.sarif", "../scan/testdata/semgrep.sarif"} {
@@ -34,7 +36,7 @@ func FuzzImport(f *testing.F) {
 	f.Fuzz(func(t *testing.T, b []byte) {
 		runs, results := 0, 0
 		err := Import(bytes.NewReader(b), func(tool string) error {
-			if runs++; strings.TrimSpace(tool) == "" || len(tool) > MaxString {
+			if runs++; strings.TrimSpace(tool) == "" || len(tool) > jsonstream.MaxString {
 				t.Fatalf("run with tool name of %d bytes", len(tool))
 			}
 			return nil
@@ -51,7 +53,7 @@ func FuzzImport(f *testing.F) {
 				strs = append(strs, rule.ID, rule.Name, rule.ShortDescription.Text, rule.HelpURI)
 			}
 			for _, s := range strs {
-				if len(s) > MaxString {
+				if len(s) > jsonstream.MaxString {
 					t.Fatalf("string of %d bytes handed on", len(s))
 				}
 			}
@@ -64,7 +66,7 @@ func FuzzImport(f *testing.F) {
 			if !json.Valid(b) {
 				t.Fatal("accepted a body that is not valid JSON")
 			}
-			if d := depth(b); d > MaxDepth {
+			if d := depth(b); d > jsonstream.MaxDepth {
 				t.Fatalf("accepted JSON nested %d deep", d)
 			}
 		} else if _, ok := errors.AsType[*InvalidError](err); !ok {

@@ -13,3 +13,15 @@ class SearchController < ApplicationController
     render json: [matcher, hits, exact, fixed]
   end
 end
+
+# a block's or a lambda's own parameter named params is not the request's params
+class LocalParams
+  def run(items)
+    # ok: berite.ruby.regex-injection
+    items.each { |params| Regexp.new(params[:pattern]) }
+    # ok: berite.ruby.regex-injection
+    handler = ->(params) { Regexp.new(params[:pattern]) }
+    # ruleid: berite.ruby.regex-injection
+    other = ->(item) { Regexp.new(params[:pattern]) }
+  end
+end

@@ -6,7 +6,7 @@ import { signIn } from './app-helpers';
 // states (queued, running, done, failed, null, stale), isLive from progress.updated_at, and the cancel confirm.
 // Stubbed /v1 (page.route), so any running Berite serves the app; only the token prompt is real.
 // Env: BERITE_API_TOKEN, optional BERITE_E2E_OUT (screenshots).
-// Run: npx playwright test ui/app-d71 --project chromium --no-deps --workers 1
+// Run: npx playwright test ui/app-progress-cancel --project chromium --no-deps --workers 1
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
 
@@ -61,7 +61,7 @@ async function axe0(page: Page, what: string) {
   await page.emulateMedia({ colorScheme: 'dark' });
 }
 
-test('D71-01 queued: indeterminate bar named "Queued"', async ({ page }) => {
+test('queued: indeterminate bar named "Queued"', async ({ page }) => {
   await stub(page, [scan(1, 'queued')]);
   await signIn(page, '#/scans/1');
   await ready(page);
@@ -73,7 +73,7 @@ test('D71-01 queued: indeterminate bar named "Queued"', async ({ page }) => {
   await axe0(page, 'queued');
 });
 
-test('D71-02 running 5 of 11: value/max, the label with the clock, a live region that only follows `done`', async ({ page }) => {
+test('running 5 of 11: value/max, the label with the clock, a live region that only follows `done`', async ({ page }) => {
   const s = scan(2, 'running', { progress: prog(5, ['Grype', 'Opengrep']) });
   await stub(page, [s]);
   await signIn(page, '#/scans/2');
@@ -98,7 +98,7 @@ test('D71-02 running 5 of 11: value/max, the label with the clock, a live region
   await expect(page.locator('#scan-state .state')).toHaveText('running');
 });
 
-test('D71-03 done: the bar goes, "Finished … after …" stays, nothing below moves', async ({ page }) => {
+test('done: the bar goes, "Finished … after …" stays, nothing below moves', async ({ page }) => {
   const s = scan(3, 'running', { progress: prog(10, [], 1, 10) });
   await stub(page, [s]);
   await signIn(page, '#/scans/3');
@@ -112,7 +112,7 @@ test('D71-03 done: the bar goes, "Finished … after …" stays, nothing below m
   await axe0(page, 'done');
 });
 
-test('D71-04 failed: no bar, today\'s error text', async ({ page }) => {
+test('failed: no bar, today\'s error text', async ({ page }) => {
   await stub(page, [scan(4, 'failed', { finished_at: ago(5), error: 'scanner_failed', progress: prog(5, ['Trivy'], 5, 10) })]);
   await signIn(page, '#/scans/4');
   await ready(page);
@@ -122,7 +122,7 @@ test('D71-04 failed: no bar, today\'s error text', async ({ page }) => {
   await axe0(page, 'failed');
 });
 
-test('D71-05 progress null (an older scan): today\'s text only, live by the old rule', async ({ page }) => {
+test('progress null (an older scan): today\'s text only, live by the old rule', async ({ page }) => {
   await stub(page, [scan(5, 'running')]);
   await signIn(page, '#/scans/5');
   await ready(page);
@@ -131,7 +131,7 @@ test('D71-05 progress null (an older scan): today\'s text only, live by the old 
   await axe0(page, 'null');
 });
 
-test('D71-06 stale: updated_at 3 min old → "no update", the last value stays, polling stops', async ({ page }) => {
+test('stale: updated_at 3 min old → "no update", the last value stays, polling stops', async ({ page }) => {
   // a 30 min old scan with a fresh heartbeat would be live; this one's heartbeat is stale
   await stub(page, [scan(6, 'running', { started_at: ago(1800), progress: prog(5, ['Bandit'], 180) })]);
   const polls: string[] = [];
@@ -147,7 +147,7 @@ test('D71-06 stale: updated_at 3 min old → "no update", the last value stays, 
   await axe0(page, 'stale');
 });
 
-test('D71-07 a 30 min scan with a fresh heartbeat is live (not "no update" at 20 min)', async ({ page }) => {
+test('a 30 min scan with a fresh heartbeat is live (not "no update" at 20 min)', async ({ page }) => {
   await stub(page, [scan(7, 'running', { started_at: ago(1800), progress: prog(9, ['Opengrep'], 2) })]);
   await signIn(page, '#/scans/7');
   await ready(page);
@@ -155,7 +155,7 @@ test('D71-07 a 30 min scan with a fresh heartbeat is live (not "no update" at 20
   await expect(label(page, 7)).toHaveText(/^9 of 11 checks done · running Opengrep · 30\smin\s\d+\ss$/);
 });
 
-test('D71-08 list: compact bars in the queued and running rows; Start scan shows one at once', async ({ page }) => {
+test('list: compact bars in the queued and running rows; Start scan shows one at once', async ({ page }) => {
   const scans = [scan(12, 'running', { progress: prog(5, ['Grype']) }), scan(11, 'queued'), scan(10, 'done', { ...DONE, progress: prog(10, [], 600, 10) }), scan(9, 'running', { started_at: ago(4000) })];
   await stub(page, scans);
   await signIn(page, '#/scans');
@@ -176,7 +176,7 @@ test('D71-08 list: compact bars in the queued and running rows; Start scan shows
   await axe0(page, 'list');
 });
 
-test('D73-01 cancel a queued scan: confirm with the safe choice focused, Esc is No, Yes → Canceled (neutral)', async ({ page }) => {
+test('cancel a queued scan: confirm with the safe choice focused, Esc is No, Yes → Canceled (neutral)', async ({ page }) => {
   await stub(page, [scan(20, 'queued')]);
   await signIn(page, '#/scans/20');
   await ready(page);
@@ -210,7 +210,7 @@ test('D73-01 cancel a queued scan: confirm with the safe choice focused, Esc is 
   await axe0(page, 'canceled');
 });
 
-test('D73-02 cancel a running scan: Canceling… until the poll says canceled at 5 of 11', async ({ page }) => {
+test('cancel a running scan: Canceling… until the poll says canceled at 5 of 11', async ({ page }) => {
   const s = scan(21, 'running', { progress: prog(5, ['Bandit']) });
   await stub(page, [s]);
   await signIn(page, '#/scans/21');
@@ -224,7 +224,7 @@ test('D73-02 cancel a running scan: Canceling… until the poll says canceled at
   await expect(bar(page)).toHaveCount(0);
 });
 
-test('D73-03 409 from a list row: the row refreshes to its real state', async ({ page }) => {
+test('409 from a list row: the row refreshes to its real state', async ({ page }) => {
   const scans = [scan(30, 'running', { progress: prog(10, [], 1, 10) })];
   await stub(page, scans, (s) => { Object.assign(s, { status: 'done', ...DONE }); return [409, { error: 'the scan has ended or is saving its results' }]; });
   await signIn(page, '#/scans');
@@ -239,7 +239,7 @@ test('D73-03 409 from a list row: the row refreshes to its real state', async ({
   await expect(page.locator('#scan-link-30')).toBeFocused();
 });
 
-test('D73-04 cancel a queued scan from the list: the row and the live line say canceled', async ({ page }) => {
+test('cancel a queued scan from the list: the row and the live line say canceled', async ({ page }) => {
   await stub(page, [scan(31, 'queued')]);
   await signIn(page, '#/scans');
   await ready(page);
@@ -252,7 +252,7 @@ test('D73-04 cancel a queued scan from the list: the row and the live line say c
   await axe0(page, 'list canceled');
 });
 
-test('D71-09 screenshots: running on the scan page and the list, 1440 and 390, dark and light', async ({ page }) => {
+test('screenshots: running on the scan page and the list, 1440 and 390, dark and light', async ({ page }) => {
   test.skip(!OUT, 'BERITE_E2E_OUT not set');
   const scans = [scan(42, 'running', { progress: prog(5, ['Grype', 'Opengrep']) }), scan(41, 'queued', { path: 'berite' }),
     scan(40, 'done', { ...DONE, path: 'shop', progress: prog(10, [], 900, 10) }), scan(39, 'canceled', { path: 'juice-shop', error: 'canceled', created_at: ago(3300), started_at: ago(3250), finished_at: ago(3000), progress: prog(4, ['Grype'], 3000, 10) }),

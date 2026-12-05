@@ -54,7 +54,8 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 			return err
 		}
 		// The newest scan per asset (path + ref), then per rescan unit: one per image ID (aliases of one image), per DAST
-		// origin, per repo's default branch (push shas and HEAD; never each historical sha) and per other path +
+		// target (its findings are the origin's, but only a scan of the target that saw one can fix it), per repo's
+		// default branch (push shas and HEAD; never each historical sha) and per other path +
 		// ref. Due if that newest scan is done, or failed for a reason a rescan could fix, longer than the
 		// interval ago.
 		rows, err := tx.Query(ctx, `WITH last AS (
@@ -64,7 +65,7 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 			SELECT DISTINCT ON (unit) * FROM (SELECT *, CASE
 				WHEN image IS NOT NULL THEN 'image ' || coalesce(image_digest, -- a queued or failed scan has no ID yet: the asset's last known one
 					(SELECT p.image_digest FROM scan p WHERE p.path = last.path AND p.image_digest IS NOT NULL ORDER BY p.id DESC LIMIT 1), path)
-				WHEN target IS NOT NULL THEN 'dast ' || coalesce(substring(target from '^[a-z]+://[^/]+'), target)
+				WHEN target IS NOT NULL THEN 'dast ' || target
 				WHEN repo_id IS NOT NULL AND (ref = 'HEAD' OR ref ~ '^([0-9a-f]{40}|[0-9a-f]{64})$') THEN 'repo ' || repo_id
 				ELSE 'path ' || path || ' ' || coalesce(ref, '') END AS unit FROM last) u
 			ORDER BY unit, id DESC)

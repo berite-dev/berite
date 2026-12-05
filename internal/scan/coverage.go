@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"path"
 	"regexp"
@@ -182,6 +183,12 @@ const maxGapsJSON = 64 << 10
 // room for the folds); the rest fold into one "." gap per check whose count adds up theirs. A "." gap is sized by
 // the input too (an SBOM's uploader), so it gets the budget first but not past it.
 func capGaps(gaps []coverageGap) []coverageGap {
+	for i := range gaps { // names from the tree: a NUL (\u0000) or invalid UTF-8 would make Postgres refuse the save
+		gaps[i].File, gaps[i].Reason = inert(gaps[i].File), inert(gaps[i].Reason) // a reason can quote source (Opengrep)
+		for j, e := range gaps[i].Examples {
+			gaps[i].Examples[j] = inert(e)
+		}
+	}
 	size := 2 // []
 	keep := make([]bool, len(gaps))
 	for _, whole := range []bool{true, false} {
@@ -236,10 +243,39 @@ func requirementsGap(r io.Reader, inSBOM map[string]bool) (coverageGap, error) {
 type sbomIndex struct {
 	pypi  map[string]map[string]bool // file → PEP 503 names of PyPI components recorded with a version
 	maven map[string][]string        // pom.xml → "group:artifact" of dependencies Syft could not resolve a version for
-	purls map[string]string          // Grant's package id "<syft type>:<name>@<version>" → the component's purl
+	purls map[string]string          // pkgKey of a component → its purl
 	// files where at least one component has a license; Syft keeps one component per location, Grant 0.7+
 	// merges them, so only the SBOM tells pnpm-lock.yaml's own data from a package-lock.json's.
 	licensed map[string]bool
+}
+
+// purlOf is the purl of the component Grant reported as l, "" if the SBOM has none. Keyed with the group (a Maven
+// groupId), as Grant names com.a:utils and org.b:utils both utils.
+func (idx sbomIndex) purlOf(l licReport) string {
+	return idx.purls[pkgKey(l.typ, l.group, l.name, l.version)]
+}
+
+func pkgKey(typ, group, name, version string) string {
+	if group != "" {
+		name = group + "/" + name
+	}
+	return typ + ":" + name + "@" + version
+}
+
+// grantGroup is the group Grant names a component's package by: for Maven, the purl's namespace when the SBOM gives no
+// group (an SPDX upload has none), and none when it equals the name (Grant lists args4j:args4j as args4j).
+func grantGroup(group, name, purl string) string {
+	rest, ok := strings.CutPrefix(purl, "pkg:maven/")
+	if !ok {
+		return group
+	}
+	if ns, _, ok := strings.Cut(rest, "/"); ok && group == "" {
+		group, _ = url.PathUnescape(ns)
+	}
+	if group == name {
+		return ""
+	}
+	return group
 }
 
 // readSBOM stream-reads a CycloneDX SBOM. Syft leaves out of the PyPI set what it cannot pin: ranges, bare
@@ -250,10 +286,10 @@ func readSBOM(r io.Reader) (sbomIndex, error) {
 		licensed: map[string]bool{}}
 	err := jsonstream.Each(r, func(dec *json.Decoder) error {
 		var c struct {
-			Name, Version string
-			PURL          string `json:"purl"`
-			Properties    []struct{ Name, Value string }
-			Licenses      []struct {
+			Name, Version, Group string
+			PURL                 string `json:"purl"`
+			Properties           []struct{ Name, Value string }
+			Licenses             []struct {
 				License    struct{ ID, Name string }
 				Expression string
 			}
@@ -266,7 +302,7 @@ func readSBOM(r io.Reader) (sbomIndex, error) {
 			if strings.HasPrefix(p.Name, "syft:location:") && strings.HasSuffix(p.Name, ":path") {
 				files = append(files, strings.TrimPrefix(p.Value, "/"))
 			} else if p.Name == "syft:package:type" && c.PURL != "" {
-				idx.purls[p.Value+":"+c.Name+"@"+c.Version] = c.PURL
+				idx.purls[pkgKey(p.Value, grantGroup(c.Group, c.Name, c.PURL), c.Name, c.Version)] = c.PURL
 			}
 		}
 		for _, l := range c.Licenses {
@@ -480,7 +516,7 @@ func tomlDeps(r io.Reader) ([]string, error) {
 			if !inArray {
 				line = val
 			}
-			inArray = !strings.Contains(line, "]")
+			inArray = !strings.Contains(line[strings.LastIndexAny(line, `"'`)+1:], "]") // "uvicorn[standard]" ends nothing
 			for _, s := range quoted(line) {
 				names = addName(names, seen, pep508Name(s))
 			}

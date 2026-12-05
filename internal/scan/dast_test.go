@@ -373,12 +373,12 @@ func TestCheckDAST(t *testing.T) {
 			os.WriteFile(filepath.Join(dir, "dast", "zap-addons", zapAddon), []byte("x"), 0o644)
 		}, "vulndb_missing", "does not match its pinned sha256"},
 		{"older release", func() { fakeDAST(t, dir, minTemplates, 0, "v10.0.0", true) }, "vulndb_stale", "this build pins " + nucleiTemplatesRelease},
-		{"not pruned (dbupdate before D38-01)", func() {
+		{"not pruned (from an older dbupdate)", func() {
 			fakeDAST(t, dir, minTemplates, 0, nucleiTemplatesRelease, true)
 			os.WriteFile(filepath.Join(dir, "dast", "metadata.json"), fmt.Appendf(nil, `{"Release":%q,"Digest":"sha256:%s","Templates":%d}`,
 				nucleiTemplatesRelease, nucleiTemplatesSHA256, minTemplates), 0o644)
 		}, "vulndb_stale", "pruning: false"},
-		{"template edited (D38-08)", func() {
+		{"template edited after dbupdate", func() {
 			fakeDAST(t, dir, minTemplates, 0, nucleiTemplatesRelease, true)
 			os.WriteFile(filepath.Join(dir, "dast", "nuclei-templates", "http", "t7.yaml"), []byte("method: POST"), 0o644)
 		}, "vulndb_missing", "do not match the digest"},
@@ -454,7 +454,7 @@ func TestAttacks(t *testing.T) {
 		{"matchers and extractors quote payloads", head + get + "    matchers:\n    - type: word\n      words:\n        - \"sleep(5)\"\n        - \"password=\"\n" +
 			"    extractors:\n      - type: regex\n        regex:\n          - \"https://interact.sh/[a-z]+\"\n", false},
 		{"HEAD and OPTIONS", head + "http:\n  - method: HEAD\n    path: [\"{{BaseURL}}\"]\n  - raw:\n      - |\n        OPTIONS / HTTP/1.1\n        Host: {{Hostname}}\n", false},
-		{"intrusive tag under metadata (BUG-29)", "id: CVE-2026-1890\ninfo:\n  name: X\n  metadata:\n    tags: cve,wordpress,intrusive\n" + get, true},
+		{"intrusive tag under metadata", "id: CVE-2026-1890\ninfo:\n  name: X\n  metadata:\n    tags: cve,wordpress,intrusive\n" + get, true},
 		{"attack tag at the top", strings.Replace(head, "tech,exposure", "exposure,sqli", 1) + get, true},
 		{"POST", head + strings.Replace(get, "GET", "post", 1), true},
 		{"raw PUT", head + "http:\n  - raw:\n      - |+\n        PUT /x HTTP/1.1\n        Host: {{Hostname}}\n", true},
@@ -588,5 +588,19 @@ func TestStopAtFirstMatch(t *testing.T) {
 		func(r dastReport) { got = append(got, r) })
 	if len(got) != 1 || got[0].url != "http://h:8000/api-docs" || got[0].tpl != "/templates/x.yaml" {
 		t.Errorf("parseNuclei: %+v", got)
+	}
+}
+
+// Nuclei's ssl templates report host:port, no scheme (real berite-nuclei 3.11.1 output against a local self-signed
+// server): read as https on that port, so they stay on the target's origin instead of being dropped.
+func TestNucleiSSLResults(t *testing.T) {
+	found, _ := mergeDAST("https://tls-target:443", parseFile(t, "testdata/nuclei-ssl.jsonl", parseNuclei))
+	var got []string
+	for _, f := range found {
+		got = append(got, f.ruleID+" "+f.url)
+	}
+	slices.Sort(got)
+	if want := []string{"self-signed-ssl https://tls-target:443/", "tls-version https://tls-target:443/"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

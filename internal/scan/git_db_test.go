@@ -317,11 +317,12 @@ func TestReposAndHooks(t *testing.T) {
 	push := func(after string) []byte {
 		return []byte(`{"ref":"refs/heads/main","after":"` + after + `",` + repoJSON + `}`)
 	}
-	if code, sc := gitHub("push", push(sha2)); code != 202 || sc.PR != nil || *sc.Ref != sha2 {
+	// A push queues HEAD: here it reuses the queued HEAD scan of POST /v1/scans.
+	if code, sc := gitHub("push", push(sha2)); code != 202 || sc.PR != nil || *sc.Ref != "HEAD" {
 		t.Errorf("push main: %d %+v", code, sc)
 	}
-	// A replay (or redelivery) of a queued or running scan's event answers with that scan; 4 scans are queued
-	// now (2 POST /v1/scans, the PR, the push), so one more event fits and the next gets 429.
+	// A replay (or redelivery) of a queued or running scan's event answers with that scan; 3 scans are queued
+	// now (2 POST /v1/scans, the PR), so two more events fit and the next gets 429.
 	replay := func(what string) {
 		t.Helper()
 		if code, again := gitHub("pull_request", pull); code != 202 || again.ID != prScan.ID {
@@ -330,14 +331,20 @@ func TestReposAndHooks(t *testing.T) {
 	}
 	replay("queued")
 	replay("queued")
+	opened := func(n int) []byte {
+		return fmt.Appendf(nil, `{"action":"opened","number":%d,"pull_request":{"head":{"sha":"%s"},"base":{"ref":"main"}},%s}`, n, randHex(20), repoJSON)
+	}
+	if code, _ := gitHub("pull_request", opened(8)); code != 202 {
+		t.Errorf("4th queued scan: %d", code)
+	}
 	// 20 concurrent deliveries of one new event: all 202 with one scan; it is the 5th queued, so the next event gets 429.
 	// shortcut: a smoke test, the race window is too small to fail reliably without the advisory lock.
 	codes, ids := make([]int, 20), make([]int64, 20)
-	fifth := push(randHex(20))
+	fifth := opened(9)
 	var wg sync.WaitGroup
 	for i := range codes {
 		wg.Go(func() {
-			code, b := req(s.GitHubHook, "POST", "/v1/hooks/x", string(fifth), map[string]string{"X-GitHub-Event": "push", "X-Hub-Signature-256": ghSig(s.GitHubSecret, fifth)})
+			code, b := req(s.GitHubHook, "POST", "/v1/hooks/x", string(fifth), map[string]string{"X-GitHub-Event": "pull_request", "X-Hub-Signature-256": ghSig(s.GitHubSecret, fifth)})
 			var out struct{ ID int64 }
 			json.Unmarshal(b, &out)
 			codes[i], ids[i] = code, out.ID
@@ -350,7 +357,7 @@ func TestReposAndHooks(t *testing.T) {
 			break
 		}
 	}
-	if code, _ := gitHub("push", push(randHex(20))); code != 429 {
+	if code, _ := gitHub("pull_request", opened(10)); code != 429 {
 		t.Errorf("6th queued scan: %d, want 429", code)
 	}
 	ownerPool.Exec(ctx, `UPDATE scan SET status = 'running' WHERE id = $1`, prScan.ID)
@@ -369,8 +376,8 @@ func TestReposAndHooks(t *testing.T) {
 	if code, id := gitHubID("pull_request", "a-new-delivery-id", pull); code != 202 || id != prScan.ID {
 		t.Errorf("replay with another delivery id: %d scan %d, want 202 scan %d", code, id, prScan.ID)
 	}
-	_, pushID := gitHubID("push", "delivery-6", push(randHex(20))) // 4 queued now, so it fits
-	ownerPool.Exec(ctx, `UPDATE scan SET status = 'done' WHERE repo_id = $1`, gh.ID)
+	ownerPool.Exec(ctx, `UPDATE scan SET status = 'done' WHERE repo_id = $1`, gh.ID) // no queued HEAD scan to reuse
+	_, pushID := gitHubID("push", "delivery-6", push(randHex(20)))
 	if code, id := gitHubID("push", "delivery-6", push(randHex(20))); code != 202 || id != pushID || id == 0 {
 		t.Errorf("same delivery id, other body: %d scan %d, want 202 scan %d", code, id, pushID)
 	}
@@ -455,7 +462,7 @@ func TestReposAndHooks(t *testing.T) {
 	} else if ownerPool.QueryRow(ctx, `SELECT payload->>'base' FROM job WHERE payload->>'scan_id' = $1`, strconv.FormatInt(sc.ID, 10)).Scan(&payload); payload != "main" {
 		t.Errorf("retargeted MR's job: base %q, want main", payload)
 	}
-	if code, sc := gitLab("Push Hook", `{"ref":"refs/heads/main","checkout_sha":"`+sha2+`",`+project+`}`); code != 202 || sc.PR != nil || *sc.Ref != sha2 {
+	if code, sc := gitLab("Push Hook", `{"ref":"refs/heads/main","checkout_sha":"`+sha2+`",`+project+`}`); code != 202 || sc.PR != nil || *sc.Ref != "HEAD" {
 		t.Errorf("GitLab push: %d %+v", code, sc)
 	}
 	// GitLab's delivery id is X-Gitlab-Event-UUID; remembered after the scan finished
@@ -480,7 +487,7 @@ func TestReposAndHooks(t *testing.T) {
 		t.Errorf("delete again: %d", code)
 	}
 	var orphan int64
-	if err := s.Pool.QueryRow(ctx, `SELECT id FROM scan WHERE path = $1 AND repo_id IS NULL ORDER BY id LIMIT 1`, gl.URL).Scan(&orphan); err != nil {
+	if err := s.Pool.QueryRow(ctx, `SELECT id FROM scan WHERE path = $1 AND repo_id IS NULL AND cancel_requested_at IS NULL ORDER BY id LIMIT 1`, gl.URL).Scan(&orphan); err != nil {
 		t.Fatalf("scans of a deleted repo: %v", err)
 	}
 	// Files of a killed attempt are removed before the repo lookup fails. Worker side.

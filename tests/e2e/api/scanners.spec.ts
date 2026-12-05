@@ -102,7 +102,7 @@ test.describe('scanner round 1 on a seeded multi-ecosystem repo', () => {
     }
   });
 
-  test('TC-56 GET /v1/scans/{id}/sarif: SARIF 2.1.0, one Berite run, one result per deduped finding with its sources (D32)', async ({ request }) => {
+  test('TC-56 GET /v1/scans/{id}/sarif: SARIF 2.1.0, one Berite run, one result per deduped finding with its sources', async ({ request }) => {
     const res = await request.get(`/v1/scans/${scan.id}/sarif`);
     expect(res.status()).toBe(200);
     expect(res.headers()['content-type']).toBe(CTYPE.sarif);

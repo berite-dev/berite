@@ -61,6 +61,7 @@ type createBody struct {
 		SecurityOpt    []string
 		Mounts         []mount
 		Memory         int64
+		MemorySwap     int64
 		NanoCpus       int64
 		PidsLimit      int64
 		LogConfig      struct{ Type string }
@@ -442,6 +443,8 @@ func (g *Guard) check(ctx context.Context, b *createBody) error {
 		return errors.New("A6: ReadonlyRootfs must be true")
 	case h.Memory <= 0 || h.Memory > maxMemory || h.PidsLimit <= 0 || h.PidsLimit > maxPids || h.NanoCpus <= 0 || h.NanoCpus > maxNanoCPUs:
 		return errors.New("A11: Memory, PidsLimit and NanoCpus must be set and within the caps")
+	case h.MemorySwap != h.Memory:
+		return errors.New("A11: MemorySwap must equal Memory (no swap)")
 	case h.LogConfig.Type != "json-file":
 		return errors.New("A12: LogConfig.Type must be json-file")
 	case b.Labels["io.berite.sandbox"] != "1":

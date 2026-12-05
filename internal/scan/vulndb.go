@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -295,8 +296,7 @@ func downloadReq(hc *http.Client, req *http.Request, dst, sum string) error {
 
 // syncWriter writes to f and flushes it to disk every 4 MiB: the worker's memory limit counts its dirty page cache
 // too, and a big write (an image export) outruns the kernel's writeback until the cgroup is OOM-killed. all flushes
-// every filesystem (sync(2)) instead, for writes spread over many small files.
-// shortcut: sync(2) also writes back other processes' data; use syncfs(2) once the syscall package has it everywhere.
+// f's whole filesystem (syncFS) instead, for writes spread over many small files.
 type syncWriter struct {
 	f   *os.File
 	n   int
@@ -307,12 +307,26 @@ func (w *syncWriter) Write(b []byte) (int, error) {
 	n, err := w.f.Write(b)
 	if w.n += n; err == nil && w.n >= 4<<20 {
 		if w.n = 0; w.all {
-			syscall.Sync()
+			syncFS(w.f)
 		} else {
 			err = w.f.Sync()
 		}
 	}
 	return n, err
+}
+
+// sysSyncfs is syncfs(2)'s number from the kernel's syscall tables (the syscall package has none for amd64); 0 = none.
+var sysSyncfs = map[string]uintptr{"amd64": 306, "arm64": 267}[runtime.GOARCH]
+
+// syncFS writes back the dirty pages of f's filesystem only, not every process's on the host like sync(2), which it
+// falls back to where syncfs(2) is missing or refused.
+func syncFS(f *os.File) {
+	if runtime.GOOS == "linux" && sysSyncfs != 0 {
+		if _, _, e := syscall.Syscall(sysSyncfs, f.Fd(), 0, 0); e == 0 {
+			return
+		}
+	}
+	syscall.Sync()
 }
 
 // writeFile writes dst atomically: a temp file in the same dir, checked and renamed over dst only on success.

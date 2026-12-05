@@ -1,10 +1,10 @@
 ---
-revision_date: 2026-12-03
+revision_date: 2026-12-05
 ---
 
 # Crypto findings
 
-A [container image](container-images.md) scan also lists the certificates, keys and algorithms in the image, its crypto inventory, and checks them: a private key that ships with the image, a key too weak to trust, a certificate that has expired or soon will. Every image scan does this; there is nothing to turn on. Folder, repository, web app and cloud scans don't.
+A [container image](container-images.md) scan also lists the certificates, keys and algorithms in the image, its crypto inventory, and checks them: a private key that ships with the image, a key too weak to trust, a certificate that has expired, soon will, or is signed with MD5 or SHA-1. Every image scan does this; there is nothing to turn on. Folder, repository, web app and cloud scans don't.
 
 ## What is checked
 
@@ -16,10 +16,11 @@ A [container image](container-images.md) scan also lists the certificates, keys 
 | `berite.crypto.dsa` | medium | A DSA key, which may only verify old signatures |
 | `berite.crypto.cert-expired` | medium | A certificate past its end date |
 | `berite.crypto.cert-expiring` | low | A certificate that expires within 30 days |
+| `berite.crypto.weak-signature` | high (MD5, MD4, MD2) or medium (SHA-1) | A certificate signed with a broken hash, so someone could forge another certificate with the same signature. A self-signed certificate is checked like any other |
 
-The finding's title says what was found, for example "Weak key: RSA-1024 (80-bit security, under 112)" or "Certificate CN=soon.shop.internal expires on 2026-12-20". Its resolution says what to do, for example "Renew the certificate before it expires, then rebuild the image."
+The finding's title says what was found, for example "Weak key: RSA-1024 (80-bit security, under 112)", "Certificate CN=soon.shop.internal expires on 2026-12-20" or "Certificate signed with SHA-1 (RSA-PKCS1-1.5-SHA-1): CN=legacy.shop.internal". Its resolution says what to do, for example "Renew the certificate before it expires, then rebuild the image." A certificate that is both expired and weakly signed has both findings.
 
-Berite reads files whose names end in `.pem`, `.der`, `.crt`, `.cer` or `.key`. A private key under another name, such as `/root/.ssh/id_rsa`, is a [secret finding](container-images.md#secrets-and-settings) instead, so each key is reported once. Findings never hold a key itself, only its type and size.
+Berite reads files whose names end in `.pem`, `.der`, `.crt`, `.cer` or `.key`. Files inside archives, such as a certificate packed in a Java JAR, aren't read. A private key under another name, such as `/root/.ssh/id_rsa`, is a [secret finding](container-images.md#secrets-and-settings) instead, so each key is reported once. Findings never hold a key itself, only its type and size.
 
 ## The 30-day window
 
@@ -100,7 +101,7 @@ $ curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1 | jq -c .crypto
 
 Then the scan has a coverage gap with check `crypto` and `file` `.`, and the image's open crypto findings stay open (with unread files, only those at them, below): Berite never marks one fixed when it couldn't look. In the app, it is the **Crypto not fully checked** panel. The reasons:
 
-- the check failed, ran out of memory, wrote a report over 8 MB or with over 5,000 crypto assets, or wrote it in a format this version of Berite doesn't read;
+- the check failed (the gap names the scanner's exit code and the end of its error), ran out of memory, wrote a report over 8 MB or with over 5,000 crypto assets, or wrote it in a format this version of Berite doesn't read;
 - some assets were in a format Berite doesn't read, such as a key type or an algorithm without the field its rule needs: the gap counts them and names up to 5;
 - some `.pem`, `.der`, `.crt`, `.cer` or `.key` files gave no crypto asset, because they are over 10 MB (the check skips those) or in an encoding it doesn't read: the gap counts them, says how many are over 10 MB, and names up to 5. Only findings at those files stay open; the others are fixed as usual once they are gone. Some images always have such files, such as the Go images' test files, and so does an image where a later layer deletes one;
 - the image has so many such files (over 1 MB of their paths) that Berite doesn't compare them with the report: the gap says how many it counted, and lists none;

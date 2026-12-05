@@ -6,7 +6,7 @@ import { signIn } from './app-helpers';
 // "Most urgent first" order (sort=risk) and the "Known exploited" filter (kev=true), both kept in the URL hash.
 // Stubbed /v1/findings + /v1/scans (page.route), so any running Berite serves the app; only the token prompt is real.
 // Env: BERITE_API_TOKEN, optional BERITE_E2E_OUT (screenshots).
-// Run: npx playwright test ui/app-d72 --project chromium --no-deps --workers 1
+// Run: npx playwright test ui/app-kev-epss --project chromium --no-deps --workers 1
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 const ASSET = '/scans/shop';
 const T0 = '2026-11-19T08:00:00Z';
@@ -54,7 +54,7 @@ async function axe0(page: Page, what: string) {
 
 test.beforeEach(async ({ page }) => { await stub(page); });
 
-test('D72-01 rows: kev + ransomware, kev only, EPSS only, all null; EPSS as a percent, never 0%', async ({ page }) => {
+test('rows: kev + ransomware, kev only, EPSS only, all null; EPSS as a percent, never 0%', async ({ page }) => {
   await signIn(page, '#/findings?kind=dependency');
   await ready(page);
   // the badge holds "Known exploited" only, so a 768px table keeps its Location column; "· ransomware" follows it
@@ -82,7 +82,7 @@ test('D72-01 rows: kev + ransomware, kev only, EPSS only, all null; EPSS as a pe
   await axe0(page, 'list');
 });
 
-test('D72-02 detail: risk with its why; not rated says why', async ({ page }) => {
+test('detail: risk with its why; not rated says why', async ({ page }) => {
   await signIn(page, '#/findings?f=11');
   await ready(page);
   await expect(risk(page)).toHaveText('100 / 100Known exploited (CISA KEV) · ransomware · EPSS >99% · Critical severity');
@@ -99,7 +99,7 @@ test('D72-02 detail: risk with its why; not rated says why', async ({ page }) =>
   await axe0(page, 'detail');
 });
 
-test('D72-03 order: default stays most severe first; "Most urgent first" = risk desc, not rated last', async ({ page }) => {
+test('order: default stays most severe first; "Most urgent first" = risk desc, not rated last', async ({ page }) => {
   await signIn(page);
   await ready(page);
   const order = page.getByRole('combobox', { name: 'Order' });
@@ -111,7 +111,7 @@ test('D72-03 order: default stays most severe first; "Most urgent first" = risk 
   await expect(page.locator('table caption')).toHaveText(/most urgent first/);
 });
 
-test('D72-04 "Known exploited" filter = kev true only; the ledger and count follow', async ({ page }) => {
+test('"Known exploited" filter = kev true only; the ledger and count follow', async ({ page }) => {
   await signIn(page);
   await ready(page);
   await page.getByRole('combobox', { name: 'Exploits' }).selectOption({ label: 'Known exploited' });
@@ -125,7 +125,7 @@ test('D72-04 "Known exploited" filter = kev true only; the ledger and count foll
   await expect(page.locator('.filters .count')).toHaveText('1–5 of 5');
 });
 
-test('D72-05 hash round-trip: kev=true&sort=risk survives a reload and a row pick; changing one keeps the other', async ({ page }) => {
+test('hash round-trip: kev=true&sort=risk survives a reload and a row pick; changing one keeps the other', async ({ page }) => {
   await signIn(page, '#/findings?kev=true&sort=risk');
   await ready(page);
   await expect(page.getByRole('combobox', { name: 'Exploits' })).toHaveValue('true');
@@ -142,7 +142,7 @@ test('D72-05 hash round-trip: kev=true&sort=risk survives a reload and a row pic
   expect(hash(page)).toContain('kev=true');
 });
 
-test('D69 c0 EOL gap: the whole-scan "vulnerabilities" gap reads in one item at 1440 and 390', async ({ page }) => {
+test('EOL gap: the whole-scan "vulnerabilities" gap reads in one item at 1440 and 390', async ({ page }) => {
   const gap = { file: '.', check: 'vulnerabilities', ecosystem: 'ubuntu 18.04', count: 89, fix: '',
     examples: ['apt', 'base-files', 'bash', 'bsdutils', 'coreutils'], reason: 'ubuntu 18.04 is end-of-life, so vulnerability data for its 89 packages is incomplete' };
   const scan = { ...SCANS[0], path: null, image: 'ubuntu:18.04', image_digest: 'sha256:' + 'a'.repeat(64), coverage_gaps: [gap], unchecked_dependencies: 89 };
@@ -163,7 +163,7 @@ test('D69 c0 EOL gap: the whole-scan "vulnerabilities" gap reads in one item at 
   await axe0(page, 'scan with EOL gap');
 });
 
-test('D72-06 screenshots: list with badges + detail at 1440 and 390, dark and light', async ({ page }) => {
+test('screenshots: list with badges + detail at 1440 and 390, dark and light', async ({ page }) => {
   test.skip(!OUT, 'BERITE_E2E_OUT not set');
   await signIn(page, '#/findings?kind=dependency&sort=risk&f=11');
   await ready(page);

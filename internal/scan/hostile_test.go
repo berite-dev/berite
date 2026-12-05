@@ -273,6 +273,28 @@ func TestCapGaps(t *testing.T) {
 	}
 }
 
+// Opengrep's parse error quotes the source text, and its gap's reason holds that message: hidden runes in it are
+// dropped before the scan stores it, as in the file name and examples.
+func TestCapGapsReasonInert(t *testing.T) {
+	hid := "\u200b\u202e\ufe0f\U000e0100\U000e0041\u3164\u034f"
+	path := "/src/b" + hid + ".js"
+	rep := map[string]any{"results": []any{}, "errors": []any{map[string]any{"level": "warn", "type": []any{"PartialParsing", []any{}},
+		"message": "Syntax error at line " + path + ":1:\n `x" + hid + "` was unexpected", "path": path}}, "paths": map[string]any{"scanned": []any{path}}}
+	b, _ := json.Marshal(rep)
+	var gaps []coverageGap
+	if err := parseOpengrep(bytes.NewReader(b), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	if gaps = capGaps(gaps); len(gaps) == 0 {
+		t.Fatal("no gap for the parse error")
+	}
+	for _, g := range gaps {
+		if strings.ContainsAny(g.Reason+g.File+strings.Join(g.Examples, ""), hid) {
+			t.Errorf("stored gap keeps hidden runes: %+q %+q %+q", g.File, g.Examples, g.Reason)
+		}
+	}
+}
+
 // Hundreds of IaC files with an inline ignore stay within the budget too, as one "." iac gap past it: Trivy is then
 // blind for the whole scan.
 func TestTrivyIgnoreGapsCap(t *testing.T) {
@@ -336,8 +358,8 @@ func TestCoverageGapsDeep(t *testing.T) {
 	}
 }
 
-// Forged GitHub deliveries that stall their body take at most the hook's few read slots: the next one gets 429 at
-// once, the stalled ones end at the read deadline, and then a signed delivery gets through.
+// Forged GitHub deliveries that stall their body take at most the hook's few read slots and end at the read
+// deadline; a signed delivery that comes in meanwhile waits for a slot and gets through, not a 429.
 func TestGitHubHookSlots(t *testing.T) {
 	s := &Service{GitHubSecret: fakeSecret(t, 16)}
 	defer func(d time.Duration) { hookReadTimeout = d }(hookReadTimeout)
@@ -371,8 +393,8 @@ func TestGitHubHookSlots(t *testing.T) {
 		resp.Body.Close()
 		return resp, time.Since(start)
 	}
-	if resp, took := ping(); resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" || took > 500*time.Millisecond {
-		t.Errorf("with every slot taken: %d Retry-After %q in %s, want 429 at once", resp.StatusCode, resp.Header.Get("Retry-After"), took)
+	if resp, took := ping(); resp.StatusCode != http.StatusNoContent || took > 2*hookReadTimeout {
+		t.Errorf("with every slot taken: %d in %s, want 204 once a stalled delivery's deadline frees a slot", resp.StatusCode, took)
 	}
 	for _, c := range stalled {
 		c.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -380,7 +402,7 @@ func TestGitHubHookSlots(t *testing.T) {
 			t.Errorf("stalled delivery: %v %v, want 400 at the read deadline", resp, err)
 		}
 	}
-	if resp, _ := ping(); resp.StatusCode != http.StatusNoContent {
-		t.Errorf("signed ping after the stall: %d, want 204", resp.StatusCode)
+	if resp, took := ping(); resp.StatusCode != http.StatusNoContent || took > 500*time.Millisecond {
+		t.Errorf("signed ping after the stall: %d in %s, want 204 at once", resp.StatusCode, took)
 	}
 }

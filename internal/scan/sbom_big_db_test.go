@@ -143,6 +143,87 @@ func TestSBOMScanBig(t *testing.T) {
 	}
 }
 
+// TestSBOMScanKernels: 5 versions of an old Debian 11 kernel give Grype ~40,000 matches. The worker held every one
+// until the merge and was OOM-killed at 64 MiB (the scan stuck running, retried per lease); now it merges them as they
+// come, into ~8,300 findings, and the scan is done. The same 5 under 5 package names can't merge: the scan fails
+// scanner_oom at the cap on what the merge holds, with no finding stored. The live heap grows at most 32 MiB under the
+// worker's GOMEMLIMIT. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the scanner images.
+func TestSBOMScanKernels(t *testing.T) {
+	s, ctx := e2eService(t, t.TempDir())
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(48 << 20))
+	tag := "bkern-" + randHex(4)
+	t.Cleanup(func() {
+		c := context.Background()
+		s.Pool.Exec(c, "DELETE FROM finding WHERE asset LIKE $1", "sbom://"+tag+"%")
+		s.Pool.Exec(c, "DELETE FROM job WHERE payload->>'scan_id' IN (SELECT id::text FROM scan WHERE path LIKE $1)", "sbom://"+tag+"%")
+		s.Pool.Exec(c, "DELETE FROM import_component WHERE scan_id IN (SELECT id FROM scan WHERE path LIKE $1)", "sbom://"+tag+"%")
+		s.Pool.Exec(c, "DELETE FROM scan WHERE path LIKE $1", "sbom://"+tag+"%")
+	})
+	for _, v := range []struct {
+		name string
+		comp func(i int, ver string) string
+		want string // status/error class
+	}{
+		{"versions", func(i int, ver string) string {
+			return fmt.Sprintf(`{"name":"linux","version":"%s","purl":"pkg:deb/debian/linux@%s?distro=debian-11"}`, ver, ver)
+		}, "done/"},
+		{"names", func(i int, ver string) string {
+			return fmt.Sprintf(`{"name":"linux-image-%d","version":"%s","purl":"pkg:deb/debian/linux-image-%d@%s?upstream=linux&distro=debian-11"}`, i, ver, i, ver)
+		}, "failed/scanner_oom"},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			comps := []string{`{"type":"operating-system","name":"debian","version":"11"}`}
+			for i, ver := range []string{"5.10.46-4", "5.10.70-1", "5.10.84-1", "5.10.92-1", "5.10.103-1"} {
+				comps = append(comps, v.comp(i, ver))
+			}
+			r := httptest.NewRequest("POST", "/v1/imports?name="+tag+"-"+v.name, strings.NewReader(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[`+
+				strings.Join(comps, ",")+`]}`))
+			r.Header.Set("Content-Type", "application/vnd.cyclonedx+json")
+			w := httptest.NewRecorder()
+			s.Import(w, r)
+			var out struct{ ID int64 }
+			if json.Unmarshal(w.Body.Bytes(), &out); w.Code != 202 {
+				t.Fatalf("import: %d %s", w.Code, w.Body)
+			}
+			s.Pool.Exec(ctx, "DELETE FROM job WHERE payload->>'scan_id' = $1", strconv.FormatInt(out.ID, 10)) // run here, not by a worker
+			runtime.GC()
+			sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+			metrics.Read(sample)
+			base := sample[0].Value.Uint64()
+			var peak atomic.Uint64
+			done := make(chan struct{})
+			go func() {
+				sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+				for {
+					metrics.Read(sample)
+					peak.Store(max(peak.Load(), sample[0].Value.Uint64()))
+					select {
+					case <-done:
+						return
+					case <-time.After(5 * time.Millisecond):
+					}
+				}
+			}()
+			start := time.Now()
+			err := s.RunJob(ctx, []byte(fmt.Sprintf(`{"scan_id":%d}`, out.ID)))
+			close(done)
+			grew := peak.Load() - min(base, peak.Load())
+			var status, class string
+			var raw, findings int
+			s.Pool.QueryRow(ctx, "SELECT status, coalesce(error, ''), coalesce(raw_findings, 0), (SELECT count(*) FROM finding WHERE asset = $2) FROM scan WHERE id = $1",
+				out.ID, "sbom://"+tag+"-"+v.name).Scan(&status, &class, &raw, &findings)
+			t.Logf("%s: %s/%s in %s (%v), %d matches, %d findings; live heap %d MiB before, at most %d MiB more", v.name, status, class,
+				time.Since(start).Round(time.Second), err, raw, findings, base>>20, grew>>20)
+			if status+"/"+class != v.want || v.want == "done/" && (raw < 30_000 || findings < 5_000 || findings > raw/3) || v.want != "done/" && findings != 0 {
+				t.Errorf("scan %d: %s/%s, %d matches, %d findings; want %s", out.ID, status, class, raw, findings, v.want)
+			}
+			if grew > 32<<20 {
+				t.Errorf("the worker's live heap grew %d MiB", grew>>20)
+			}
+		})
+	}
+}
+
 // TestSBOMScanBatches: an SBOM scan sends its finding upserts in batches of at most 1,000, so the worker never holds
 // (and encodes) one batch of every finding. One old Debian kernel package gives Grype over 4,000 matches. Needs
 // DATABASE_URL, BERITE_VULNDB_DIR, Docker and the scanner images.

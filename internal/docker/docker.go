@@ -256,6 +256,7 @@ func (c *Client) create(ctx context.Context, s Spec) (string, error) {
 			"SecurityOpt":    []string{"no-new-privileges"},
 			"Mounts":         s.Mounts,
 			"Memory":         cmp.Or(s.Memory, 1<<30),
+			"MemorySwap":     cmp.Or(s.Memory, 1<<30), // = Memory: no swap, like a Kubernetes pod, so a limit means the same on every host
 			"NanoCpus":       2_000_000_000,
 			"PidsLimit":      cmp.Or(s.Pids, 256),
 			"LogConfig":      map[string]any{"Type": "json-file"}, // logs API needs a readable driver

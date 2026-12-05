@@ -19,7 +19,7 @@ $ curl -s -H "$auth" -H 'Content-Type: text/plain' --data-binary @bom.xml http:/
 {"error":"Content-Type must be application/sarif+json, application/json, application/vnd.cyclonedx+json or application/spdx+json"}
 ```
 
-Berite takes one upload at a time. Another import during an upload answers `429` with `Retry-After`.
+Berite takes one upload at a time, imports and [VEX uploads](vex.md) together. Another one during an upload answers `429` with `Retry-After`.
 
 ## SARIF
 

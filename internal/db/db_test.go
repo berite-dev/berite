@@ -53,8 +53,7 @@ func TestRuntimeGrants(t *testing.T) {
 		"berite_worker import_component DELETE", "berite_worker import_component SELECT", "berite_worker import_result DELETE", "berite_worker import_result SELECT",
 		"berite_worker job DELETE", "berite_worker job INSERT", "berite_worker job SELECT", "berite_worker job UPDATE", "berite_worker repo SELECT",
 		"berite_worker scan INSERT", "berite_worker scan SELECT", "berite_worker scan UPDATE", "berite_worker schema_migrations SELECT",
-		"berite_worker vex_document DELETE", "berite_worker vex_document INSERT", "berite_worker vex_document SELECT",
-		"berite_worker vex_statement DELETE", "berite_worker vex_statement INSERT", "berite_worker vex_statement SELECT",
+		"berite_worker vex_document SELECT", "berite_worker vex_statement SELECT",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("grants:\n got %s\nwant %s", strings.Join(got, ", "), strings.Join(want, ", "))

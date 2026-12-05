@@ -20,13 +20,13 @@ func TestUncheckedRequirements(t *testing.T) {
 		examples    []string
 	}{
 		{"pins in the SBOM", "flask==3.0.2\nPyYAML == 6.0.3\nfoo===1.0\nzope.interface==6.0\n", 0, 0, nil},
-		{"BUG-17: pins Syft leaves out", "Django==4.2.7,!=4.2.6\nbar (==2.0)\n", 2, 0, []string{"Django", "bar"}},
+		{"pins Syft leaves out", "Django==4.2.7,!=4.2.6\nbar (==2.0)\n", 2, 0, []string{"Django", "bar"}},
 		{"ranges and bare names", "Flask>=3.0.2,<4\nrequests~=2.31\npytz\nx!=1.0\ny<2\n", 3, 0, []string{"pytz", "x", "y"}},
 		{"wildcard", "django==4.*\n", 1, 0, []string{"django"}},
 		{"comments and blanks", "# all pinned\n\n  # indented\nflask==3.0.2  # inline comment\nidna>=2 # why\n", 1, 0, []string{"idna"}},
 		{"options, -r, -c, hashes", "-r base.txt\n--requirement other.txt\n-c constraints.txt\n--index-url https://example.org/simple\n" +
 			"certifi==2024.2.2 \\\n    --hash=sha256:abc \\\n    --hash=sha256:def\nidna \\\n  >=3\n", 1, 0, []string{"idna"}},
-		{"BUG-18: editable URLs and paths count, the project itself does not",
+		{"editable URLs and paths count, the project itself does not",
 			"-e .\n-e ./\n-e .[dev]\n--editable .\n-e git+https://github.com/example/z.git#egg=z\n-e https://example.org/z.zip\n-e ../other\n--editable=./libs/x\n",
 			4, 4, []string{"git+https://github.com/example/z.git#egg=z", "https://example.org/z.zip", "../other", "./libs/x"}},
 		{"extras", "requests[security,socks]==2.31.0\nuvicorn[standard]>=0.29\ncelery[redis]\n", 2, 0, []string{"uvicorn", "celery"}},
@@ -168,6 +168,8 @@ func TestManifestDeps(t *testing.T) {
 		{"pyproject.toml", "[project]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n  \"requests>=2.31\",\n  \"flask[async]==3.0.0\", # web\n]\n" +
 			"[project.optional-dependencies]\ndev = [\"pytest>=8\", \"ruff\"]\n[dependency-groups]\nlint = [\"mypy\"]\n[tool.ruff]\nline-length = 100\n",
 			[]string{"requests", "flask", "pytest", "ruff", "mypy"}},
+		// extras in brackets don't end the list
+		{"pyproject.toml", "[project]\ndependencies = [\n  \"uvicorn[standard]>=0.30\",\n  'httpx[http2]',\n  \"fastapi\",\n]\n", []string{"uvicorn", "httpx", "fastapi"}},
 		{"pyproject.toml", "[tool.poetry]\nname = \"app2\"\n[tool.poetry.dependencies]\npython = \"^3.11\"\ndjango = \"^4.2\"\n" +
 			"[tool.poetry.group.dev.dependencies]\nblack = \"^24.0\"\n", []string{"django", "black"}},
 		{"pyproject.toml", "[tool.ruff]\nline-length = 100\n", nil},

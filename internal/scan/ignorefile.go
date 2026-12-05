@@ -288,14 +288,9 @@ func parseIgnore(data string, files []string) (rules []ignoreRule, gaps []covera
 	return rules, gaps
 }
 
-// readIgnoreFile reads root's .beriteignore: nil if there is none; at most maxIgnoreBytes+1 bytes (parseIgnore refuses
-// more). O_NONBLOCK so a FIFO there cannot hang the scan; anything but a regular file is an error, a symlink too
-// (os.Root follows in-root links and ignores O_NOFOLLOW, so the name's own Lstat must be the opened file).
-func readIgnoreFile(root *os.Root) (*string, error) {
-	return readTreeFile(root, ignoreName, maxIgnoreBytes)
-}
-
-// readTreeFile reads the file name under root as readIgnoreFile does, at most max+1 bytes.
+// readTreeFile reads the file name under root: nil if there is none; at most max+1 bytes (the parser refuses more).
+// O_NONBLOCK so a FIFO there cannot hang the scan; anything but a regular file is an error, a symlink too (os.Root
+// follows in-root links and ignores O_NOFOLLOW, so the name's own Lstat must be the opened file).
 func readTreeFile(root *os.Root, name string, max int64) (*string, error) {
 	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {

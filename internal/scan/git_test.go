@@ -244,6 +244,15 @@ func TestMDText(t *testing.T) {
 	if want := "a  b         c é"; got != want {
 		t.Errorf("Inert Cf = %q, want %q", got, want)
 	}
+	// The other default-ignorables, which can carry hidden text too: variation selectors (VS16, VS17, Mongolian FVS1),
+	// Hangul fillers, combining grapheme joiner. Inert spaces them, inert (stored text) drops them; both space LS/PS.
+	odd := "a\ufe0f\U000E0100\u180bb\u3164\u115f\uffa0c\u034fd\u2028e\u2029f"
+	if got, want := Inert(odd, 200), "a   b   c d e f"; got != want {
+		t.Errorf("Inert default-ignorables = %q, want %q", got, want)
+	}
+	if got, want := inert(odd), "abcd e f"; got != want {
+		t.Errorf("inert default-ignorables = %q, want %q", got, want)
+	}
 }
 
 // TestHookAuth: the checks before any DB access. 404 while the secret is unset; 401 for a missing, wrong or

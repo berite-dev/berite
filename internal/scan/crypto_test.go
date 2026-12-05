@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -101,6 +102,62 @@ func TestCryptoGolden(t *testing.T) {
 	later, _ := s.cryptoResult("fx:1", doc, nil, nil, false, goldenNow.Add(11*24*time.Hour))
 	if got := cryptoLines(later.ups); !slices.Contains(got, "berite.crypto.cert-expired /app/soon.crt medium ") {
 		t.Errorf("11 days later: %v", got)
+	}
+}
+
+// TestCryptoWeakSignature: the pinned Trivy's real output for an image with openssl-made certificates
+// (testdata/trivy-weaksig.cdx.json): MD5 signed ones (self-signed, and a leaf of a SHA-256 CA) are high, the SHA-1
+// signed one medium; the SHA-256 ones and the SHA-1 signed root in the trust store (counted) give nothing. An expired
+// SHA-1 certificate has both findings.
+func TestCryptoWeakSignature(t *testing.T) {
+	b, err := os.ReadFile("testdata/trivy-weaksig.cdx.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := parseCrypto(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{}
+	made := time.Date(2026, 12, 5, 2, 46, 9, 0, time.UTC)
+	r, err := s.cryptoResult("fx:2", doc, nil, nil, false, made)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"berite.crypto.weak-signature /etc/app/leaf-md5.crt high ",
+		"berite.crypto.weak-signature /etc/app/md5.crt high ",
+		"berite.crypto.weak-signature /etc/app/sha1.crt medium ",
+	}
+	if got := cryptoLines(r.ups); !slices.Equal(got, want) || r.inv == nil || r.inv.TrustStore != 1 || r.inv.Certificates != 5 || len(r.gaps) != 0 {
+		t.Errorf("findings:\n%s\nwant:\n%s\ninventory %+v, gaps %+v", strings.Join(got, "\n"), strings.Join(want, "\n"), r.inv, r.gaps)
+	}
+	for _, u := range r.ups {
+		if u.file == "/etc/app/sha1.crt" && (u.title != "Certificate signed with SHA-1 (RSA-PKCS1-1.5-SHA-1): CN=sha1-signed.example" || u.resolution == "") {
+			t.Errorf("sha1: %q %q", u.title, u.resolution)
+		}
+	}
+	// a long subject cut the hash off the title: it comes first now, and the description names it
+	long, err := parseCrypto(bytes.NewReader(bytes.ReplaceAll(b, []byte("CN=sha1-signed.example"), []byte("CN="+strings.Repeat("L", 200)))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lr, _ := s.cryptoResult("fx:2", long, nil, nil, false, made)
+	for _, u := range lr.ups {
+		if u.file == "/etc/app/sha1.crt" && (!strings.HasPrefix(u.title, "Certificate signed with SHA-1 (RSA-PKCS1-1.5-SHA-1): CN=LLL") ||
+			!strings.Contains(u.description, "\nSignature: SHA-1 (RSA-PKCS1-1.5-SHA-1)")) {
+			t.Errorf("sha1, long subject: %q %q", u.title, u.description)
+		}
+	}
+	later, _ := s.cryptoResult("fx:2", doc, nil, nil, false, made.AddDate(11, 0, 0))
+	keys := map[string]string{}
+	for _, u := range later.ups {
+		if u.file == "/etc/app/sha1.crt" {
+			keys[u.key] = u.ruleID
+		}
+	}
+	if len(keys) != 2 || !slices.Contains(slices.Collect(maps.Values(keys)), "berite.crypto.cert-expired") {
+		t.Errorf("11 years later, sha1.crt: %v", keys)
 	}
 }
 

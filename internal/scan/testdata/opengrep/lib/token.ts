@@ -1,4 +1,4 @@
-// Fixture for the Opengrep adapter tests (D46). Not run anywhere.
+// Fixture for the Opengrep adapter tests. Not run anywhere.
 import jwt from 'jsonwebtoken'
 
 export function resetLink (user: { id: number }) {

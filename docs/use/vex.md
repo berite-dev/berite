@@ -67,7 +67,7 @@ A file that Berite can't use is not applied at all, never in part, and shows up 
 - has a name with characters other than letters, digits, space and `. _ / -`;
 - is a symlink, or a folder inside `.vex/` (subfolders aren't read).
 
-Berite reads at most 32 files; the rest make one gap. This is the gap for a CSAF file in `.vex/`:
+Berite reads at most 32 files (the rest make one gap) and stops once the files it read pass 8 MiB together (each file left makes a gap). An empty statement (`{}`, or a CycloneDX vulnerability without an `analysis`) is skipped. This is the gap for a CSAF file in `.vex/`:
 
 ```json
 {"fix": "", "file": ".vex/advisory.json", "check": "vex", "count": 1, "reason": "This VEX file was not applied, so its statements ignore nothing", "examples": ["CSAF is not supported: use OpenVEX or CycloneDX VEX"], "ecosystem": ""}
@@ -109,6 +109,8 @@ A document uploaded for a repository covers all its branches and pull requests. 
 With the API, `POST /v1/vex?asset=…` with the file as the body. See [API → VEX](../api/vex.md).
 
 A document is known by its id (OpenVEX `@id`, CycloneDX `serialNumber`). To change one, upload it again with a higher `version`: it replaces the old one. The same or a lower version is refused.
+
+An upload is also refused when, together with the other documents of the folder, repository, image or product (uploaded and from an imported SBOM), it would pass 1,000 documents, or the limits of one document: 10,000 statements and 8 MiB stored (see [the limits](../api/vex.md)). Delete a document or merge several into one first. An SBOM import whose VEX would pass them is refused the same way.
 
 ### Inside an imported SBOM
 

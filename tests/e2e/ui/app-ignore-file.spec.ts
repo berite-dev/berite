@@ -4,12 +4,12 @@ import { TOKEN, signIn } from './app-helpers';
 
 // .beriteignore in the app UI: an ignore_file finding's detail (pattern + line, no Restore), the
 // Status filter's Ignored rows with their reason, and the scan's "N ignored by .beriteignore" + its gaps. Read-only.
-// Isolated stack only. Needs a done scan of BERITE_E2E_D60_PATH (default qa-d60) holding:
+// Isolated stack only. Needs a done scan of BERITE_E2E_IGNORE_FILE_PATH (default qa-ignore-file) holding:
 //   .beriteignore  "# …", "fixtures/" (line 2), "**" (over-broad), "[abc" (bad line)
 //   fixtures/app.py + src/app.py  the same Bandit findings (B404, B602, B307): fixtures/ ignored, src/ open
-// Env: BERITE_API_TOKEN, optional BERITE_E2E_D60_PATH, BERITE_E2E_OUT (screenshots).
-// Run: npx playwright test ui/app-d60 --project chromium --no-deps --workers 1
-const DIR = process.env.BERITE_E2E_D60_PATH ?? 'qa-d60';
+// Env: BERITE_API_TOKEN, optional BERITE_E2E_IGNORE_FILE_PATH, BERITE_E2E_OUT (screenshots).
+// Run: npx playwright test ui/app-ignore-file --project chromium --no-deps --workers 1
+const DIR = process.env.BERITE_E2E_IGNORE_FILE_PATH ?? 'qa-ignore-file';
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 const auth = { Authorization: `Bearer ${TOKEN}` };
 
@@ -45,7 +45,7 @@ async function everyLook(page: Page, name: string, check?: () => Promise<void>) 
   }
 }
 
-test('D60-01 an ignore_file finding: "ignored by .beriteignore", its pattern and line, no Restore, "Edit .beriteignore to restore it"', async ({ page }) => {
+test('an ignore_file finding: "ignored by .beriteignore", its pattern and line, no Restore, "Edit .beriteignore to restore it"', async ({ page }) => {
   await page.goto('/app/');
   const scan = await latest(page);
   expect(scan, `a done scan of ${DIR}`).toBeTruthy();
@@ -55,7 +55,7 @@ test('D60-01 an ignore_file finding: "ignored by .beriteignore", its pattern and
   await ready(page);
   const detail = page.locator('aside.detail');
   const dd = (dt: string) => detail.locator(`dt:text-is("${dt}") + dd`);
-  await everyLook(page, 'd60-finding', async () => {
+  await everyLook(page, 'ignore-finding', async () => {
     await expect(dd('Status')).toHaveText('ignored by .beriteignore');
     await expect(dd('Pattern')).toHaveText(f!.ignored_note!);
     await expect(dd('Pattern')).toHaveText('fixtures/ (line 2)');
@@ -66,7 +66,7 @@ test('D60-01 an ignore_file finding: "ignored by .beriteignore", its pattern and
   });
 });
 
-test('D60-02 Status = Ignored lists the file-ignored rows with their reason; Open lists only the same code outside fixtures/', async ({ page }) => {
+test('Status = Ignored lists the file-ignored rows with their reason; Open lists only the same code outside fixtures/', async ({ page }) => {
   await signIn(page, `#/findings?status=ignored&repo=${encodeURIComponent(DIR)}`); // repo filter: the list shows 100 rows
   await ready(page);
   const scan = (await latest(page))!;
@@ -79,7 +79,7 @@ test('D60-02 Status = Ignored lists the file-ignored rows with their reason; Ope
     await expect(row.locator('.c-status')).toContainText('ignored');
     await expect(row.locator('.c-status .sub')).toHaveText('.beriteignore');
   }
-  await everyLook(page, 'd60-ignored', async () => {
+  await everyLook(page, 'ignored', async () => {
     const row = page.locator(`tr[data-id="${ids[0]}"]`);
     // the reason stays visible on a phone, where the Status column is hidden
     const phone = (page.viewportSize()?.width ?? 0) <= 700;
@@ -100,13 +100,13 @@ test('D60-02 Status = Ignored lists the file-ignored rows with their reason; Ope
   expect(openNames.some((n) => n.includes('fixtures/app.py')), 'no fixtures/ row is open').toBe(false);
 });
 
-test('D60-03 Scan detail: "N findings ignored by .beriteignore", and its bad + over-broad lines as a coverage gap', async ({ page }) => {
+test('Scan detail: "N findings ignored by .beriteignore", and its bad + over-broad lines as a coverage gap', async ({ page }) => {
   await page.goto('/app/');
   const scan = (await latest(page))!;
   await signIn(page, `#/scans/${scan.id}`);
   await ready(page);
   const gaps = page.getByRole('region', { name: /^\.beriteignore not fully applied/ });
-  await everyLook(page, 'd60-scan', async () => {
+  await everyLook(page, 'ignore-scan', async () => {
     await expect(page.getByText(`${scan.ignore_file!.ignored} findings ignored by .beriteignore (1 pattern).`)).toBeVisible();
     await expect(gaps.getByRole('heading', { level: 2 })).toHaveText('.beriteignore not fully applied: 2 problems');
     await expect(gaps.locator('li')).toHaveCount(2);

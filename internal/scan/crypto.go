@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/berite-dev/berite/internal/docker"
+	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
 // Crypto assets of an image: Trivy's crypto inventory (CycloneDX cryptographic-asset components, experimental
@@ -27,10 +28,11 @@ var trivyCrypto = scanner{
 	name:  "trivy-crypto",
 	title: "Crypto inventory",
 	image: trivy.image,
-	// --ignorefile/--config "": a .trivyignore or trivy.yaml must not steer the run
+	// --ignorefile/--config "": a .trivyignore or trivy.yaml must not steer the run. --pkg-types os: the language
+	// analysers would want the Java DB for any JAR, which an offline run never has (and packages are dropped anyway).
 	cmd: []string{"image", "--input", "/in/image.tar", "--scanners", "crypto", "--format", "cyclonedx", "--quiet",
 		"--skip-db-update", "--skip-java-db-update", "--offline-scan", "--skip-version-check", "--disable-telemetry",
-		"--cache-dir", "/tmp/trivy", "--ignorefile", "", "--config", ""},
+		"--cache-dir", "/tmp/trivy", "--ignorefile", "", "--config", "", "--pkg-types", "os"},
 	kind:    "crypto",
 	version: trivy.version,
 }
@@ -102,10 +104,15 @@ type cryptoDoc struct {
 	version string
 }
 
-// badCrypto: Trivy's output is not the CycloneDX this Berite reads.
-type badCrypto struct{ what string }
+// badCrypto: Trivy's output is not the CycloneDX this Berite reads. err is the parse error, so an output that ends
+// early (Trivy failed) is told apart by io.EOF.
+type badCrypto struct {
+	what string
+	err  error
+}
 
 func (e *badCrypto) Error() string { return e.what }
+func (e *badCrypto) Unwrap() error { return e.err }
 
 // parseCrypto reads Trivy's CycloneDX crypto output strictly, one component at a time (the worker has 64 MiB):
 // CycloneDX 1.6 or 1.7, else a *badCrypto. Other components (Trivy adds the image's packages) are dropped. Over
@@ -115,8 +122,10 @@ func parseCrypto(r io.Reader) (cryptoDoc, error) {
 	var format, spec string
 	dec := json.NewDecoder(r)
 	err := func() error {
-		if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-			return fmt.Errorf("not a JSON object: %v", err)
+		if t, err := dec.Token(); err != nil {
+			return fmt.Errorf("not a JSON object: %w", err)
+		} else if t != json.Delim('{') {
+			return errors.New("not a JSON object")
 		}
 		for dec.More() {
 			k, err := dec.Token()
@@ -143,7 +152,7 @@ func parseCrypto(r io.Reader) (cryptoDoc, error) {
 			case "components":
 				err = cryptoComponents(dec, &out)
 			default:
-				err = skipValue(dec)
+				err = jsonstream.Skip(dec)
 			}
 			if err != nil {
 				return err
@@ -155,10 +164,10 @@ func parseCrypto(r io.Reader) (cryptoDoc, error) {
 	if oc := (*overCap)(nil); errors.As(err, &oc) {
 		return cryptoDoc{}, err
 	} else if err != nil {
-		return cryptoDoc{}, &badCrypto{clean("output is not CycloneDX JSON: "+err.Error(), 200)}
+		return cryptoDoc{}, &badCrypto{clean("output is not CycloneDX JSON: "+err.Error(), 200), err}
 	}
 	if format != "CycloneDX" || spec != "1.6" && spec != "1.7" {
-		return cryptoDoc{}, &badCrypto{clean(fmt.Sprintf("output is %q %q, not CycloneDX 1.6 or 1.7", format, spec), 200)}
+		return cryptoDoc{}, &badCrypto{clean(fmt.Sprintf("output is %q %q, not CycloneDX 1.6 or 1.7", format, spec), 200), nil}
 	}
 	return out, nil
 }
@@ -208,26 +217,6 @@ func cryptoComponents(dec *json.Decoder, out *cryptoDoc) error {
 // oneLine collapses all whitespace: a newline in a subject or path would forge a detail row in the app and SARIF.
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// skipValue reads the next value at dec token by token, so a big array or object is never held whole.
-func skipValue(dec *json.Decoder) error {
-	depth := 0
-	for {
-		t, err := dec.Token()
-		if err != nil {
-			return err
-		}
-		switch t {
-		case json.Delim('{'), json.Delim('['):
-			depth++
-		case json.Delim('}'), json.Delim(']'):
-			depth--
-		}
-		if depth == 0 {
-			return nil
-		}
-	}
-}
-
 // cryptoInventory is scan.crypto: the image's certificates, keys and algorithms outside trust stores (private keys
 // anywhere), and the trust-store certificates, which are inventoried but not checked.
 type cryptoInventory struct {
@@ -246,6 +235,12 @@ type cryptoInventory struct {
 // private key.
 func (s *Service) cryptoFindings(asset string, doc cryptoDoc, labels []string, now time.Time) (ups []up, inv cryptoInventory, unchecked []string, keyFiles map[string]bool) {
 	keyFiles = map[string]bool{}
+	algs := map[string]*cryptoAsset{} // a certificate names its signature algorithm by bom-ref
+	for i, c := range doc.assets {
+		if c.CryptoProperties.AssetType == "algorithm" {
+			algs[c.BOMRef] = &doc.assets[i]
+		}
+	}
 	for _, c := range doc.assets {
 		var occ, checked []string
 		layer := map[string]string{}
@@ -272,6 +267,7 @@ func (s *Service) cryptoFindings(asset string, doc cryptoDoc, labels []string, n
 			continue
 		}
 		var rule, sev, title string
+		var weak [3]string // a second rule of a certificate: rule, severity, title
 		var desc []string
 		at := checked // the paths a rule looks at: trust stores only inventoried
 		switch cp.AssetType {
@@ -291,14 +287,25 @@ func (s *Service) cryptoFindings(asset string, doc cryptoDoc, labels []string, n
 				continue
 			}
 			inv.Certificates++
-			subj := cmp.Or(p.SubjectName, c.Name)
+			subj, sig := cmp.Or(p.SubjectName, c.Name), ""
 			switch {
 			case until.Before(now):
 				rule, sev, title = "cert-expired", "medium", "Certificate "+subj+" expired on "+until.UTC().Format(time.DateOnly)
 			case until.Before(now.Add(expiringWithin)):
 				rule, sev, title = "cert-expiring", "low", "Certificate "+subj+" expires on "+until.UTC().Format(time.DateOnly)
 			}
+			for _, r := range p.RelatedCryptographicAssets {
+				if a := algs[r.Ref]; r.Type == "algorithm" && a != nil {
+					if w, ok := weakSignatures[a.CryptoProperties.OID]; ok { // the hash before the subject: a long one is cut at 120
+						sig = w[1] + " (" + a.Name + ")"
+						weak = [3]string{"weak-signature", w[0], "Certificate signed with " + sig + ": " + subj}
+					}
+				}
+			}
 			desc = []string{"Certificate: " + subj, "Issuer: " + p.IssuerName, "Valid from " + p.NotValidBefore + " until " + p.NotValidAfter}
+			if sig != "" {
+				desc = append(desc, "Signature: "+sig)
+			}
 		case "algorithm":
 			p := cp.AlgorithmProperties
 			bits, err := 0, error(nil)
@@ -357,7 +364,7 @@ func (s *Service) cryptoFindings(asset string, doc cryptoDoc, labels []string, n
 			bad()
 			continue
 		}
-		if rule == "" {
+		if rule == "" && weak[0] == "" {
 			continue
 		}
 		conf := ""
@@ -371,11 +378,30 @@ func (s *Service) cryptoFindings(asset string, doc cryptoDoc, labels []string, n
 			}
 			desc = append(desc, also)
 		}
-		ups = append(ups, up{key: s.fingerprint(key("crypto", asset, rule, c.BOMRef)), kind: "crypto", scanner: trivyCrypto.name,
-			ruleID: "berite.crypto." + rule, title: clean(title, 120), file: at[0], severity: sev, confidence: conf,
-			resource: layer[at[0]], description: strings.Join(desc, "\n"), resolution: cryptoFix[rule]})
+		for _, f := range [][3]string{{rule, sev, title}, weak} {
+			if f[0] == "" {
+				continue
+			}
+			ups = append(ups, up{key: s.fingerprint(key("crypto", asset, f[0], c.BOMRef)), kind: "crypto", scanner: trivyCrypto.name,
+				ruleID: "berite.crypto." + f[0], title: clean(f[2], 120), file: at[0], severity: f[1], confidence: conf,
+				resource: layer[at[0]], description: strings.Join(desc, "\n"), resolution: cryptoFix[f[0]]})
+		}
 	}
 	return ups, inv, unchecked, keyFiles
+}
+
+// weakSignatures are the certificate signature algorithms (by OID) whose hash lets a forger make another certificate
+// with the same signature: severity and hash. MD2, MD4 and MD5 collide in seconds; SHA-1 has had chosen-prefix
+// collisions since 2020.
+var weakSignatures = map[string][2]string{
+	"1.2.840.113549.1.1.2": {"high", "MD2"},     // md2WithRSAEncryption
+	"1.2.840.113549.1.1.3": {"high", "MD4"},     // md4WithRSAEncryption
+	"1.2.840.113549.1.1.4": {"high", "MD5"},     // md5WithRSAEncryption
+	"1.2.840.113549.1.1.5": {"medium", "SHA-1"}, // sha1WithRSAEncryption
+	"1.3.14.3.2.29":        {"medium", "SHA-1"}, // sha1WithRSASignature (OIW)
+	"1.2.840.10040.4.3":    {"medium", "SHA-1"}, // dsa-with-sha1
+	"1.3.14.3.2.27":        {"medium", "SHA-1"}, // dsaWithSHA1 (OIW)
+	"1.2.840.10045.4.1":    {"medium", "SHA-1"}, // ecdsa-with-SHA1
 }
 
 // cryptoFix is each crypto rule's fix hint (the finding's resolution).
@@ -386,6 +412,7 @@ var cryptoFix = map[string]string{
 	"dsa":                   "Replace the DSA key with an RSA (2048 bits or more) or elliptic-curve key.",
 	"cert-expired":          "Renew the certificate, or remove it from the image if nothing uses it.",
 	"cert-expiring":         "Renew the certificate before it expires, then rebuild the image.",
+	"weak-signature":        "Reissue the certificate signed with SHA-256 or stronger, then rebuild the image.",
 }
 
 // layerOf names the layer of a Trivy occurrence context ("aquasecurity:trivy:LayerDiffID=sha256:…") as
@@ -480,6 +507,17 @@ type cryptoResult struct {
 func (s *Service) cryptoRun(ctx context.Context, asset, tar, user string, labels []string, files map[string]bool, more bool) (cryptoResult, error) {
 	tc := trivyCrypto
 	tc.image = cmp.Or(s.Images[trivy.name], trivy.image) // one Trivy image setting for both Trivy runs
+	var failed string
+	tc.failed = func(exit int, stderr string) string {
+		// the end of Trivy's last line is its innermost error, the one that says why
+		e := strings.TrimSpace(inert(scrub(stderr)))
+		e = e[strings.LastIndexByte(e, '\n')+1:]
+		if r := []rune(e); len(r) > 200 {
+			e = "…" + string(r[len(r)-199:])
+		}
+		failed = fmt.Sprintf("Trivy exited %d: %s", exit, e)
+		return ""
+	}
 	spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: tar, Target: "/in/image.tar", ReadOnly: true}, docker.Tmp}}
 	var doc cryptoDoc
 	steps(ctx).start(tc.title)
@@ -502,7 +540,7 @@ func (s *Service) cryptoRun(ctx context.Context, asset, tar, user string, labels
 	case errors.As(err, &bad):
 		what = bad.what
 	case errors.As(err, &ce) && ce.class == "scanner_failed":
-		what = "Trivy failed"
+		what = cmp.Or(failed, "Trivy failed")
 	case errors.As(err, &ce) && ce.class == "scanner_oom":
 		what = "Trivy was killed at its memory limit"
 	case err != nil:
@@ -604,7 +642,7 @@ func mergeCrypto(sbom string, comps []byte) error {
 			return bad(err)
 		}
 		if k != "components" || at >= 0 {
-			if err := skipValue(dec); err != nil {
+			if err := jsonstream.Skip(dec); err != nil {
 				return bad(err)
 			}
 			continue
@@ -614,7 +652,7 @@ func mergeCrypto(sbom string, comps []byte) error {
 		}
 		n := 0
 		for ; dec.More(); n++ {
-			if err := skipValue(dec); err != nil {
+			if err := jsonstream.Skip(dec); err != nil {
 				return bad(err)
 			}
 		}

@@ -72,3 +72,15 @@ class DownloadsController < ApplicationController
     items.map { |item| File.read(params[:path]) }
   end
 end
+
+# a block's or a lambda's own parameter named params is not the request's params
+class LocalParams
+  def run(items)
+    # ok: berite.ruby.path-traversal
+    items.each { |params| File.read(params[:path]) }
+    # ok: berite.ruby.path-traversal
+    handler = ->(params) { File.read(params[:path]) }
+    # ruleid: berite.ruby.path-traversal
+    other = ->(item) { File.read(params[:path]) }
+  end
+end

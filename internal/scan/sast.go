@@ -203,10 +203,7 @@ func credentialRule(r sastReport) bool {
 func credentialCWE(c string) bool { return c == "CWE-259" || c == "CWE-321" || c == "CWE-798" }
 
 func shortTitle(s string) string {
-	if s = strings.Join(strings.Fields(s), " "); utf8.RuneCountInString(s) > maxTitle {
-		s = string([]rune(s)[:maxTitle-1]) + "…"
-	}
-	return s
+	return cut(strings.Join(strings.Fields(s), " "), maxTitle)
 }
 
 // parseBandit streams Bandit's JSON report: results become reports, errors (files it could not parse) gaps, and
@@ -530,42 +527,35 @@ func unparsedRuby(p string) bool {
 // deno), so its own list decides. One gap per directory and ecosystem; files are blind (an earlier version or #! line
 // may have been read, so their findings stay open).
 func unreadScripts(unread map[string]string) (gaps []coverageGap, files []string) {
-	byDir := map[[2]string]*coverageGap{}
-	for _, f := range slices.Sorted(maps.Keys(unread)) {
-		files = append(files, f)
-		k := [2]string{path.Dir(f), unread[f]}
-		if byDir[k] == nil {
-			byDir[k] = &coverageGap{File: k[0], Check: "code", Ecosystem: k[1], Reason: unreadScriptReason}
-		}
-		g := byDir[k]
-		g.Count++
-		if len(g.Examples) < maxGapExamples {
-			g.Examples = append(g.Examples, path.Base(f))
-		}
-	}
-	for _, k := range slices.SortedFunc(maps.Keys(byDir), func(a, b [2]string) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) }) {
-		gaps = append(gaps, *byDir[k])
-	}
-	return gaps, files
+	files = slices.Sorted(maps.Keys(unread))
+	return dirGaps(files, func(f string) (string, string) { return unread[f], unreadScriptReason }), files
 }
 
 // unparsedGaps: one non-blind code gap per directory and kind (ERB templates, HAML/Slim templates, other Ruby files)
 // for files the Ruby rules never read. Not blind: no Ruby rule ever reports on them, and the template rules read a
 // template whole (a non-UTF-8 one is a blind gap of its own), so nothing there can be wrongly fixed.
 func unparsedGaps(files []string) []coverageGap {
-	byDir := map[[2]string]*coverageGap{}
-	for _, f := range files {
-		reason := rubyExtGapReason
+	return dirGaps(files, func(f string) (string, string) {
 		switch path.Ext(f) {
 		case ".erb":
-			reason = erbGapReason
+			return "Ruby", erbGapReason
 		case ".haml", ".slim":
-			reason = templateGapReason
+			return "Ruby", templateGapReason
 		}
-		k := [2]string{path.Dir(f), reason}
+		return "Ruby", rubyExtGapReason
+	})
+}
+
+// dirGaps groups files into one code gap per directory and the ecosystem and reason what gives each, with the first
+// maxGapExamples names, sorted by directory, ecosystem and reason; nil for no files.
+func dirGaps(files []string, what func(f string) (ecosystem, reason string)) (gaps []coverageGap) {
+	byDir := map[[3]string]*coverageGap{}
+	for _, f := range files {
+		eco, reason := what(f)
+		k := [3]string{path.Dir(f), eco, reason}
 		g := byDir[k]
 		if g == nil {
-			g = &coverageGap{File: k[0], Check: "code", Ecosystem: "Ruby", Reason: k[1]}
+			g = &coverageGap{File: k[0], Check: "code", Ecosystem: eco, Reason: reason}
 			byDir[k] = g
 		}
 		g.Count++
@@ -573,8 +563,7 @@ func unparsedGaps(files []string) []coverageGap {
 			g.Examples = append(g.Examples, path.Base(f))
 		}
 	}
-	gaps := make([]coverageGap, 0, len(byDir))
-	for _, k := range slices.SortedFunc(maps.Keys(byDir), func(a, b [2]string) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) }) {
+	for _, k := range slices.SortedFunc(maps.Keys(byDir), func(a, b [3]string) int { return slices.Compare(a[:], b[:]) }) {
 		gaps = append(gaps, *byDir[k])
 	}
 	return gaps
@@ -782,7 +771,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 	unread := maps.Clone(scripts) // executable scripts until Opengrep lists them as scanned
 	listed := map[string]bool{}
 	parseOG := func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
-		return parseOpengrep(r, add, gap, func(p string) { delete(unread, p); listed[p] = true })
+		return parseOpengrep(r, add, gap, opengrepScanned(listed, unread))
 	}
 	blind = map[string][]string{}
 	nr = &sastNotReported{ByTool: map[string]*int{"bandit": new(int), "gosec": new(int), "opengrep": new(int)}, Min: s.sastMin()}
@@ -992,10 +981,24 @@ func (s *Service) unlistedFindings(ctx context.Context, asset string, root *os.R
 	return rows.Err()
 }
 
+// opengrepScanned takes a file Opengrep lists as scanned off unread and keeps it in listed only if unlistedFindings
+// may look it up (no extension): at the file cap all of them would hold tens of MiB.
+func opengrepScanned(listed map[string]bool, unread map[string]string) func(string) {
+	return func(p string) {
+		delete(unread, p)
+		if path.Ext(p) == "" {
+			listed[p] = true
+		}
+	}
+}
+
 // keepOpen marks the open findings of scanner in blind paths (files, or package dirs; "." = all) as seen by this
 // scan, so a scan that could not check them does not fix them.
 func (s *Service) keepOpen(ctx context.Context, scanID int64, asset string, blind map[string][]string) error {
 	for sc, paths := range blind {
+		for i, p := range paths { // a tree's raw name: Postgres refuses invalid UTF-8, a scanner's report has U+FFFD
+			paths[i] = strings.ToValidUTF8(p, "\uFFFD")
+		}
 		if _, err := s.Pool.Exec(ctx, `UPDATE finding SET last_seen_scan_id = $1
 			WHERE asset = $2 AND scanner = $3 AND status = 'open' AND last_seen_scan_id <> $1
 			AND EXISTS (SELECT 1 FROM unnest($4::text[]) p WHERE p IN ('.', file) OR starts_with(file, p || '/'))`,
@@ -1176,21 +1179,18 @@ func importTool(name string) string {
 
 // clean makes untrusted text storable and inert (see inert), whitespace trimmed, at most n characters.
 func clean(s string, n int) string {
-	if s = strings.TrimSpace(inert(s)); utf8.RuneCountInString(s) > n {
-		s = string([]rune(s)[:n-1]) + "…"
-	}
-	return s
+	return cut(strings.TrimSpace(inert(s)), n)
 }
 
-// inert makes text valid UTF-8 with control characters (incl. NUL and ESC) as spaces except newline/tab, and format
-// characters (bidi controls, zero-width space/joiner, BOM) and the other default-ignorables (Hangul fillers,
-// CGJ, variation selectors) removed: what is shown is what is stored.
+// inert makes text valid UTF-8 with control characters (incl. NUL and ESC) except newline/tab and U+2028/2029 as
+// spaces, and the hidden runes removed: what is shown is what is stored. Removed, not spaced like Inert does: stored
+// text feeds fingerprints, which must not change.
 func inert(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
-		case unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
+		case hidden(r):
 			return -1
-		case r != '\n' && r != '\t' && unicode.IsControl(r):
+		case r != '\n' && r != '\t' && unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
 			return ' '
 		}
 		return r
@@ -1281,7 +1281,7 @@ func importPath(uri string) string {
 		return ""
 	}
 	u.Path = strings.Map(func(r rune) rune { // an RLO would show "src/\u202eyp.exe" as src/exe.py
-		if unicode.Is(unicode.Cf, r) {
+		if hidden(r) || r == '\u2028' || r == '\u2029' {
 			return -1
 		}
 		return r

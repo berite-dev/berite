@@ -408,10 +408,10 @@ func TestCheckVulnDB(t *testing.T) {
 			os.WriteFile(filepath.Join(policy, "metadata.json"), []byte(`{"RegoFiles":580}`), 0o644)
 		}, "vulndb_missing", "no digest"},
 		{"partial: fewer files than dbupdate counted", func() { fakeBundle(t, dir, 579, 580) }, "vulndb_missing", "incomplete: 579 of 580"},
-		{"partial, pre-D37 metadata without a count", func() { fakeBundle(t, dir, minRegoFiles-1, 0) }, "vulndb_missing", "no RegoFiles"},
+		{"partial, older metadata without a count", func() { fakeBundle(t, dir, minRegoFiles-1, 0) }, "vulndb_missing", "no RegoFiles"},
 		{"ok", func() { fakeBundle(t, dir, 580, 580) }, "ok", ""},
 		// a bundle without a count fails even when its file count passes the 200 minimum
-		{"579 files, pre-D37 metadata without a count", func() { fakeBundle(t, dir, 579, 0) }, "vulndb_missing", "no RegoFiles"},
+		{"579 files, older metadata without a count", func() { fakeBundle(t, dir, 579, 0) }, "vulndb_missing", "no RegoFiles"},
 	} {
 		c.setup()
 		err := CheckVulnDB(dir, 48*time.Hour, now)

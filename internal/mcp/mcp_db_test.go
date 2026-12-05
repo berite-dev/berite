@@ -234,6 +234,17 @@ func TestToolsVsREST(t *testing.T) {
 	if _, e := mcpCall(t, s, "get_scan", `{"id":999999999}`); e != restErr(want) || e != "not found" {
 		t.Errorf("get_scan unknown: %q vs %q", e, restErr(want))
 	}
+	// an uploaded SBOM's scan fits the output schemas (mcpCall validates)
+	var sbomScan int64
+	if err := f.owner.QueryRow(f.ctx, `INSERT INTO scan (path, scanner, type, status) VALUES ($1, 'syft', 'sbom', 'done') RETURNING id`, f.app).Scan(&sbomScan); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := mcpCall(t, s, "get_scan", fmt.Sprintf(`{"id":%d}`, sbomScan)); field(got, "type") != "sbom" {
+		t.Errorf("get_scan sbom: %v", got)
+	}
+	if got, _ := mcpCall(t, s, "list_scans", `{"limit":1}`); field(got, "scans", "0", "type") != "sbom" {
+		t.Errorf("list_scans sbom: %v", got)
+	}
 
 	// findings: a dependency, two sast, one secret
 	dep := f.findingRow(t, ids[0], "dependency", "lodash: command injection", "package-lock.json", map[string]any{
@@ -259,6 +270,14 @@ func TestToolsVsREST(t *testing.T) {
 	}
 	if _, e := mcpCall(t, s, "list_findings", `{"kind":"code"}`); !strings.HasPrefix(e, "kind must be secret, dependency") {
 		t.Errorf("bad kind: %q", e)
+	}
+	// scan = GET /v1/findings?scan=<id>: what that scan saw last
+	byScan, _ := mcpCall(t, s, "list_findings", fmt.Sprintf(`{"kind":"sast","scan":%d}`, ids[0]))
+	_, w3 := twin(svc.Findings, "GET", fmt.Sprintf("/v1/findings?kind=sast&scan=%d", ids[0]), "")
+	none, _ := mcpCall(t, s, "list_findings", `{"scan":999999999}`)
+	rows, _ := field(byScan, "findings").([]any)
+	if empty, _ := field(none, "findings").([]any); !reflect.DeepEqual(rows, field(w3, "findings")) || len(rows) != 2 || len(empty) != 0 {
+		t.Errorf("list_findings scan: %v\nREST: %v\nunknown scan: %v", byScan, w3, none)
 	}
 
 	// get_finding = that row of GET /v1/findings; unknown → not found

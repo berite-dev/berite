@@ -4,7 +4,7 @@ import { api, uploadVex, deleteVex } from '../api.js'
 import { when, plural, bytes } from '../format.js'
 
 // The asset's VEX documents (uploads and SBOM-embedded ones), an upload form and a delete with a one-step confirm.
-// tree: the asset has a scanned tree, so its own VEX files apply too; findings: every finding (null = not loaded),
+// tree: the asset has a scanned tree, so its own VEX files apply too; findings: every ignored finding (null = not loaded),
 // to say how many findings a delete reopens.
 const props = defineProps({ asset: { type: String, required: true }, tree: Boolean, findings: { type: Array, default: null } })
 const emit = defineEmits(['change'])

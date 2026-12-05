@@ -1,0 +1,57 @@
+{
+  "run": {
+    "targets": [
+      {
+        "evaluation": {
+          "findings": {
+            "packages": [
+              {
+                "id": "java-archive:scrypt@1.4.0",
+                "name": "scrypt",
+                "group": "com.lambdaworks",
+                "type": "java-archive",
+                "version": "1.4.0",
+                "decision": "unevaluated",
+                "licenses": [
+                  {
+                    "id": "Apache License, Version 2.0",
+                    "name": "Apache License, Version 2.0",
+                    "isDeprecatedLicenseId": false,
+                    "isOsiApproved": false,
+                    "detailsUrl": ""
+                  }
+                ],
+                "locations": [
+                  "/opt/penpot/backend/penpot.jar"
+                ]
+              },
+              {
+                "id": "java-archive:args4j@2.33",
+                "name": "args4j",
+                "type": "java-archive",
+                "version": "2.33",
+                "decision": "unevaluated",
+                "licenses": [],
+                "locations": [
+                  "/opt/penpot/backend/penpot.jar"
+                ]
+              },
+              {
+                "id": "java-archive:scrypt@1.2.0",
+                "name": "scrypt",
+                "group": "clojurewerkz",
+                "type": "java-archive",
+                "version": "1.2.0",
+                "decision": "unevaluated",
+                "licenses": [],
+                "locations": [
+                  "/opt/penpot/backend/penpot.jar"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

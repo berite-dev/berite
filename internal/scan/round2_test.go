@@ -52,7 +52,88 @@ func TestParseTrivy(t *testing.T) {
 	}
 }
 
-// Recorded output of Grant 0.6.8 (`list … -o json`) on testdata/lic.cdx.json; policy table on what it listed.
+// Two Maven packages with one artifact id and version in different groups are two packages, with their own purls
+// and licence findings. Real Syft 1.57.2 + Grant 0.8.0 output on a pom.xml that declares com.a:utils:1.0 and
+// org.b:utils:1.0.
+func TestLicenseMavenGroups(t *testing.T) {
+	sb, err := os.ReadFile("testdata/maven-groups.cdx.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := readSBOM(bytes.NewReader(sb))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := os.Open("testdata/maven-groups-grant.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	s := &Service{}
+	got := map[string]up{}
+	if err := parseGrant(g, func(l licReport) {
+		got[l.group+":"+l.name] = s.licenseUp("/app", idx.purlOf(l), licHit{licReport: l, rule: "license-unknown"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, b := got["com.a:utils"], got["org.b:utils"]
+	if a.purl != "pkg:maven/com.a/utils@1.0" || b.purl != "pkg:maven/org.b/utils@1.0" || a.key == b.key {
+		t.Errorf("com.a:utils %s %s, org.b:utils %s %s: want each its own purl and finding key", a.purl, a.key, b.purl, b.key)
+	}
+}
+
+// Grant names a Maven package's group by its purl's namespace and leaves out a group equal to the name (args4j:args4j),
+// so both sides key it that way: an image's Syft SBOM, and the stored copy of an import, which has no group when the
+// upload was SPDX. Real Syft 1.57.2 CycloneDX of penpotapp/backend:2.18.3 trimmed to 3 Maven packages, and Grant
+// 0.8.0's output on it (the same names and groups as on the copies of its CycloneDX and SPDX imports).
+func TestLicenseMavenKeys(t *testing.T) {
+	sb, err := os.ReadFile("testdata/maven-same-group.cdx.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := readSBOM(bytes.NewReader(sb))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := os.ReadFile("testdata/maven-same-group-grant.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reps []licReport
+	if err := parseGrant(bytes.NewReader(g), func(l licReport) { reps = append(reps, l) }); err != nil || len(reps) != 3 {
+		t.Fatal(err, len(reps))
+	}
+	want := map[string]string{"args4j": "pkg:maven/args4j/args4j@2.33", "clojurewerkz:scrypt": "pkg:maven/clojurewerkz/scrypt@1.2.0",
+		"com.lambdaworks:scrypt": "pkg:maven/com.lambdaworks/scrypt@1.4.0"}
+	name := func(l licReport) string { return strings.TrimPrefix(l.group+":"+l.name, ":") }
+	for _, l := range reps {
+		if got := idx.purlOf(l); got != want[name(l)] {
+			t.Errorf("image scan: %s is %q, want %s", name(l), got, want[name(l)])
+		}
+	}
+	// the stored copies of a CycloneDX and an SPDX import of the same image, keyed as runSBOM keys Grant's reports
+	for format, comps := range map[string]string{
+		"CycloneDX": `{"type":"library","group":"args4j","name":"args4j","version":"2.33","purl":"pkg:maven/args4j/args4j@2.33"},
+			{"type":"library","group":"clojurewerkz","name":"scrypt","version":"1.2.0","purl":"pkg:maven/clojurewerkz/scrypt@1.2.0"},
+			{"type":"library","group":"com.lambdaworks","name":"scrypt","version":"1.4.0","purl":"pkg:maven/com.lambdaworks/scrypt@1.4.0"}`,
+		"SPDX": `{"type":"library","name":"args4j","version":"2.33","purl":"pkg:maven/args4j/args4j@2.33"},
+			{"type":"library","name":"scrypt","version":"1.2.0","purl":"pkg:maven/clojurewerkz/scrypt@1.2.0"},
+			{"type":"library","name":"scrypt","version":"1.4.0","purl":"pkg:maven/com.lambdaworks/scrypt@1.4.0"}`,
+	} {
+		purls := map[string]string{}
+		if _, err := sbomInventory(strings.NewReader(cdx(comps)), func(k, p string) error { purls[k] = p; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range reps {
+			if k := strings.TrimPrefix(l.group+"/"+l.name+"@"+l.version, "/"); purls[k] != want[name(l)] {
+				t.Errorf("%s import: %s is %q, want %s (keys %v)", format, k, purls[k], want[name(l)], purls)
+			}
+		}
+	}
+}
+
+// Recorded output of the pinned Grant 0.8.0 (`list … -o json`) on testdata/lic.cdx.json; policy table on what it
+// listed. It names es by its purl's group, org.elasticsearch.
 func TestParseGrantAndPolicy(t *testing.T) {
 	f, err := os.Open("testdata/grant-list.json")
 	if err != nil {
@@ -73,7 +154,7 @@ func TestParseGrantAndPolicy(t *testing.T) {
 	var lines []string
 	if err := parseGrant(f, func(l licReport) {
 		lines = append(lines, l.name+":"+l.license)
-		purl := idx.purls[l.typ+":"+l.name+"@"+l.version]
+		purl := idx.purlOf(l)
 		if purl == "" {
 			t.Errorf("%s:%s@%s not in the SBOM index", l.typ, l.name, l.version)
 		}
@@ -83,7 +164,7 @@ func TestParseGrantAndPolicy(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(lines) != 14 || lines[0] != "dual:MIT" || lines[13] != "@scope/thing:" {
+	if len(lines) != 10 || lines[0] != "left-pad:WTFPL" || lines[9] != "@scope/thing:" {
 		t.Errorf("grant lines %q", lines)
 	}
 	want := map[string]string{

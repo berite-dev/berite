@@ -45,3 +45,15 @@ class Web < Roda
     end
   end
 end
+
+# a block's or a lambda's own parameter named params is not the request's params
+class LocalParams
+  def run(items)
+    # ok: berite.ruby.open-redirect
+    items.each { |params| redirect_to params[:return_to] }
+    # ok: berite.ruby.open-redirect
+    handler = ->(params) { redirect_to params[:return_to] }
+    # ruleid: berite.ruby.open-redirect
+    other = ->(item) { redirect_to params[:return_to] }
+  end
+end

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -82,8 +83,16 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// TestFixContextKinds: how_to_fix and the package name per kind, from the row alone.
+// TestFixContextKinds: how_to_fix and the package name per kind, from the row alone; every answer fits get_fix_context's
+// outputSchema.
 func TestFixContextKinds(t *testing.T) {
+	doc, _ := jsonschema.UnmarshalJSON(strings.NewReader(fixOut))
+	c := jsonschema.NewCompiler()
+	c.AddResource("mem://fix", doc)
+	fixSchema, err := c.Compile("mem://fix")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for p, want := range map[string][2]string{"pkg:npm/%40babel/core@7.0.0?x=1#a": {"@babel/core", "7.0.0"},
 		"pkg:golang/github.com/x/y@v1.2.3": {"github.com/x/y", "v1.2.3"}, "pkg:pypi/django": {"django", ""}, "nonsense": {"", ""},
 		"pkg:maven/a/b@2.1-%F3%A0%81%A9%E2%80%AE%1B%5B2J": {"a/b", "2.1-   [2J"}} { // a tag char, RLO and ESC, hidden in percent-encoding
@@ -112,9 +121,17 @@ func TestFixContextKinds(t *testing.T) {
 			"kind": "dependency", "asset": "alpine:3.18", "purl": "pkg:apk/alpine/busybox@1.36.1-r2", "rule_id": "CVE-3", "fixed_in": []any{},
 			"file": "lib/apk/db/installed"},
 	} {
-		fc := fixContext(row)
+		// the fields every REST finding row has
+		full := map[string]any{"id": json.Number("1"), "rule_id": "r", "file": "", "title": "t", "severity": "high", "status": "open", "cwe": []any{}, "references": []any{}}
+		maps.Copy(full, row)
+		fc := fixContext(full)
 		if got := fc["how_to_fix"]; got != want {
 			t.Errorf("how_to_fix = %q, want %q", got, want)
+		}
+		js, _ := json.Marshal(fc)
+		inst, _ := jsonschema.UnmarshalJSON(bytes.NewReader(js))
+		if err := fixSchema.Validate(inst); err != nil {
+			t.Errorf("%s: outputSchema: %v", js, err)
 		}
 		if strings.HasPrefix(fmt.Sprint(row["purl"]), "pkg:deb") && field(fc, "dependency", "manifest") != nil {
 			t.Errorf("image package manifest: %v", field(fc, "dependency", "manifest"))
@@ -408,6 +425,7 @@ func TestToolCallErrors(t *testing.T) {
 		"bad cursor":        {"list_findings", `{"cursor":"eyJ4Ijox.fake"}`, "invalid cursor"},
 		"bad cursor 2":      {"list_scans", `{"cursor":"%%%"}`, "invalid cursor"},
 		"id zero":           {"get_scan", `{"id":0}`, "id must be"},
+		"scan zero":         {"list_findings", `{"scan":0}`, "scan must be a positive integer"}, // as REST's scan=0, not every finding
 		"id float":          {"get_finding", `{"id":1.5}`, "invalid arguments"},
 		"id too big":        {"get_fix_context", `{"id":9007199254740993}`, "id must be"},
 		"ignore no note":    {"set_finding_status", `{"id":1,"status":"ignored","reason":"false_positive"}`, "note is required"},
@@ -606,6 +624,11 @@ func TestListPage(t *testing.T) {
 		return m
 	}, nil), 50); err != errTooLarge {
 		t.Errorf("one row past maxREST: %v", err)
+	}
+	// scan.stream leaves the body unclosed when a row fails: an error, never a short last page
+	cutBody := func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"findings":[{"id":2}`+"\n,") }
+	if rows, cur, _, err := list(cutBody, 50); err == nil {
+		t.Errorf("cut body: %d rows, cursor %v, want an error", len(rows), cur)
 	}
 }
 

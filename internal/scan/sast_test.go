@@ -186,6 +186,8 @@ func TestImportPath(t *testing.T) {
 		"../x.py": "", "a/../../x.py": "", "%2e%2e/x.py": "", "..": "", ".": "", "": "", `C:\x\y.py`: "", `a\..\..\x`: "",
 		"a%00.py": "", "a%0a.py": "", strings.Repeat("a/", 600) + "x": "",
 		"src/\u202eyp.exe": "src/yp.exe", "src/%E2%80%AEyp.exe": "src/yp.exe", "a\u200b.py": "a.py", "..\u200b/x.py": "", "a%ff.py": "",
+		// not Cf, still hidden: variation selectors, a Hangul filler, CGJ, a Mongolian FVS, a line separator
+		"s\ufe0f\U000e0100\u3164\u034f\u180b\u2028.py": "s.py",
 	} {
 		if got := importPath(uri); got != want {
 			t.Errorf("importPath(%q) = %q, want %q", uri, got, want)
@@ -454,7 +456,7 @@ func TestParseOpengrep(t *testing.T) {
 	}
 	if secret.snippet != `app.use(session({ secret: '[redacted]' + '[redacted]', resave: [redacted]` || strings.Contains(secret.snippet+secret.description, "cookie-signing") ||
 		secret.severity != "medium" || !slices.Equal(secret.cwe, []string{"CWE-798"}) || !strings.Contains(secret.description, "Fix: Read the secret from the environment") {
-		t.Errorf("hardcoded secret (D43): %+v", secret)
+		t.Errorf("hardcoded secret redacted: %+v", secret)
 	}
 	if decode.severity != "medium" || decode.confidence != "low" || !slices.Equal(decode.cwe, []string{"CWE-345", "CWE-347"}) || decode.line != 10 {
 		t.Errorf("jwt decode: %+v", decode)
@@ -576,7 +578,7 @@ func TestSASTTargets(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "x.py"), []byte("# caf\xe9\n"), 0o600)
 	if _, _, og, unparsed, invalid, _, scripts := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Gemfile Rakefile a.html.haml plain show.html.erb]" ||
 		fmt.Sprint(invalid) != "[l1.rb show.html.erb]" || fmt.Sprint(scripts) != "map[tool:Ruby]" {
-		t.Errorf("D49-05/01: %v %v %v %v", og, unparsed, invalid, scripts)
+		t.Errorf("Ruby targets and unparsed files: %v %v %v %v", og, unparsed, invalid, scripts)
 	}
 }
 
@@ -868,4 +870,36 @@ func (s *sampled) Read(p []byte) (int, error) {
 		s.fn()
 	}
 	return n, err
+}
+
+// TestOpengrepListedRetained: Opengrep's list of the 300,000 files it scanned (a repo at the file cap) leaves little
+// on the heap; only extension-less files are kept, as only those are looked up for open findings.
+func TestOpengrepListedRetained(t *testing.T) {
+	const files = 300_000
+	var b strings.Builder
+	b.WriteString(`{"results": [], "errors": [], "paths": {"scanned": [`)
+	for i := range files {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if i%1000 == 0 {
+			fmt.Fprintf(&b, `"/src/bin/tool%06d"`, i)
+		} else {
+			fmt.Fprintf(&b, `"/src/packages/module-%03d/src/components/widget/Component%06d.tsx"`, i%500, i)
+		}
+	}
+	b.WriteString(`]}}`)
+	listed, unread := map[string]bool{}, map[string]string{"bin/tool000000": "Code"}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	err := parseOpengrep(strings.NewReader(b.String()), func(sastReport) {}, func(coverageGap) {}, opengrepScanned(listed, unread))
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	kept := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	t.Logf("report %.1f MiB, %d listed, heap %+.1f MiB", float64(b.Len())/(1<<20), len(listed), float64(kept)/(1<<20))
+	if err != nil || len(listed) != files/1000 || !listed["bin/tool001000"] || len(unread) != 0 || kept > 2<<20 {
+		t.Errorf("%v: %d listed, %d unread, %d bytes kept", err, len(listed), len(unread), kept)
+	}
+	runtime.KeepAlive(listed)
 }

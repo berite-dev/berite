@@ -46,7 +46,7 @@ var prowler = scanner{
 	kind:    "cloud",
 	version: "5.50.0",
 	memory:  4 << 30,
-	failed:  cloudFailed,
+	failed:  func(_ int, stderr string) string { return cloudFailed(stderr) },
 }
 
 const prowlerPids = 1024

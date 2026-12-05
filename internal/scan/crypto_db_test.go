@@ -2,6 +2,7 @@ package scan
 
 import (
 	tarpkg "archive/tar"
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -16,6 +17,9 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -331,5 +335,111 @@ func TestImageCryptoUnreadE2E(t *testing.T) {
 	dockerAPI(t, ctx, "POST", "/images/"+base+"/tag?repo="+repo+"&tag="+tag, nil, nil)
 	if g, st := scan(); !strings.Contains(g.Reason, "gave no crypto asset") || st != "fixed" {
 		t.Errorf("without it: gap %q, expired.crt %q (want fixed: Trivy read every other file)", g.Reason, st)
+	}
+}
+
+// TestImageKeysNotHeld: the image checks queue each of Gitleaks' private keys as it reads it. Holding them until the
+// crypto run decided which keys it reports itself took 61 of the worker's 64 MiB on an image with 20,000 keys. Here
+// 5,000 keys under ~3 KB paths (Trivy reads none: .txt names) and one server.key Trivy reads: the live heap never
+// grows by the held keys, and each key is still reported once. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the
+// Gitleaks and Trivy images.
+func TestImageKeysNotHeld(t *testing.T) {
+	const n = 5000
+	s, ctx := e2eService(t, t.TempDir())
+	deep := strings.Repeat(strings.Repeat("k", 250)+"/", 11)
+	rk, _ := rsa.GenerateKey(rand.Reader, 2048)
+	der, _ := x509.MarshalPKCS8PrivateKey(rk)
+	layer := []tarEntry{{name: "app/server.key", body: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))}}
+	for i := range n {
+		layer = append(layer, tarEntry{name: fmt.Sprintf("app/%s%05d.txt", deep, i), body: fakePrivateKey()})
+	}
+	img, _ := imageTar(t, "berite-keys-test:app", map[string]any{"architecture": "amd64", "os": "linux"}, layer)
+	blob := t.TempDir()
+	tar := filepath.Join(blob, "image.tar")
+	if err := os.WriteFile(tar, img, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	img, layer = nil, nil
+	heap := func() int64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapAlloc)
+	}
+	base, grew, calls := heap(), int64(0), 0
+	count := map[string]int{}
+	_, _, _, err := s.imageChecks(ctx, "berite-keys-test:app", blob, tar, fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), maxImageBytes, func(u up) error {
+		if calls++; calls%500 == 0 {
+			grew = max(grew, heap()-base)
+		}
+		count[u.scanner+" "+u.ruleID]++
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("queued %v; live heap grew at most %.1f MiB", count, float64(grew)/(1<<20))
+	if count["gitleaks private-key"] != n || count["trivy-crypto berite.crypto.private-key"] != 1 {
+		t.Errorf("want each key once: %d by Gitleaks, 1 by the crypto rules; got %v", n, count)
+	}
+	if grew > 6<<20 {
+		t.Errorf("live heap grew by %.1f MiB while queuing: the keys were held", float64(grew)/(1<<20))
+	}
+}
+
+// TestImageCryptoJava: an image with a Java archive gets its crypto inventory. Trivy's Java analysers want a Java DB
+// an offline run never has, so they are off for this run; with them on, Trivy fails, and the gap says how: its exit
+// code and the end of its error. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the scanner images.
+func TestImageCryptoJava(t *testing.T) {
+	s, ctx := e2eService(t, t.TempDir())
+	var jar bytes.Buffer
+	zw := zip.NewWriter(&jar)
+	for name, body := range map[string]string{"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\n", "com/example/A.class": "\xca\xfe\xba\xbe"} {
+		w, _ := zw.Create(name)
+		io.WriteString(w, body)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	k, _ := rsa.GenerateKey(rand.Reader, 2048)
+	now := time.Now()
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "expired.test"}, NotBefore: now.Add(-400 * 24 * time.Hour), NotAfter: now.Add(-30 * 24 * time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, _ := imageTar(t, "berite-java-test:app", map[string]any{"architecture": "amd64", "os": "linux"},
+		[]tarEntry{{name: "app/lib.jar", body: jar.String()}, {name: "app/expired.crt", body: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))}})
+	blob := t.TempDir()
+	tar := filepath.Join(blob, "image.tar")
+	if err := os.WriteFile(tar, img, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func() (rules []string, gaps []coverageGap) {
+		t.Helper()
+		_, _, cr, err := s.imageChecks(ctx, "berite-java-test:app", blob, tar, fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), maxImageBytes, func(u up) error {
+			if u.kind == "crypto" {
+				rules = append(rules, u.ruleID+" "+u.file)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rules, cr.gaps
+	}
+	if rules, gaps := run(); !slices.Contains(rules, "berite.crypto.cert-expired /app/expired.crt") || len(gaps) != 0 {
+		t.Errorf("crypto findings %v, gaps %+v: want the expired certificate and no gap", rules, gaps)
+	}
+	old := trivyCrypto.cmd
+	defer func() { trivyCrypto.cmd = old }()
+	if i := slices.Index(old, "--pkg-types"); i >= 0 {
+		trivyCrypto.cmd = slices.Delete(slices.Clone(old), i, i+2)
+	}
+	_, gaps := run()
+	if len(gaps) != 1 || !strings.Contains(gaps[0].Reason, "(Trivy exited 1: ") || !strings.Contains(gaps[0].Reason, "Java DB") {
+		t.Errorf("Java analysers on: gaps %+v, want one naming Trivy's exit code and error", gaps)
+	} else {
+		t.Log(gaps[0].Reason)
 	}
 }

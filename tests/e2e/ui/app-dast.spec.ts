@@ -6,14 +6,14 @@ import { TOKEN, signIn } from './app-helpers';
 // DAST in the app UI: URL scan form + errors at the field, DAST rows and detail (evidence as text, never rendered),
 // kind filter + deep links, scan list/detail with the target, keyboard only, axe 0 dark + light. Isolated stack
 // only, whose DB holds a done DAST scan with findings that have evidence, and whose BERITE_DAST_TARGETS does NOT
-// contain http://other:8001. Read-only unless BERITE_E2E_D38_START is an allow-listed URL (the form test scans it).
-// Env: BERITE_API_TOKEN, optional BERITE_E2E_D38_TARGET (the scan's target, default http://juice-shop:3000/),
-// BERITE_E2E_D38_START, BERITE_E2E_OUT (screenshots).
-// Run: npx playwright test ui/app-d38 --project chromium --no-deps --workers 1
-const TARGET = process.env.BERITE_E2E_D38_TARGET ?? 'http://juice-shop:3000/';
-const START = process.env.BERITE_E2E_D38_START ?? '';
+// contain http://other:8001. Read-only unless BERITE_E2E_DAST_START is an allow-listed URL (the form test scans it).
+// Env: BERITE_API_TOKEN, optional BERITE_E2E_DAST_TARGET (the scan's target, default http://juice-shop:3000/),
+// BERITE_E2E_DAST_START, BERITE_E2E_OUT (screenshots).
+// Run: npx playwright test ui/app-dast --project chromium --no-deps --workers 1
+const TARGET = process.env.BERITE_E2E_DAST_TARGET ?? 'http://juice-shop:3000/';
+const START = process.env.BERITE_E2E_DAST_START ?? '';
 const OUT = process.env.BERITE_E2E_OUT ?? '';
-const FID = process.env.BERITE_E2E_D38_FINDING ?? '';
+const FID = process.env.BERITE_E2E_DAST_FINDING ?? '';
 const auth = { Authorization: `Bearer ${TOKEN}` };
 
 type Finding = { id: number; asset: string; kind: string; status: string; severity: string; title: string; rule_id: string;
@@ -62,7 +62,7 @@ const dd = (page: Page, dt: string) => detail(page).locator(`dt:text-is("${dt}")
 const noHScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll').toBeLessThanOrEqual(0);
 
-test('D38-01 URL scan form: toggle, off-list and malformed URLs → the API 400 text at the field, nothing created', async ({ page }) => {
+test('URL scan form: toggle, off-list and malformed URLs → the API 400 text at the field, nothing created', async ({ page }) => {
   const n0 = (await scans(page)).length;
   await signIn(page, '#/scans');
   await ready(page);
@@ -89,7 +89,7 @@ test('D38-01 URL scan form: toggle, off-list and malformed URLs → the API 400 
     await expect(err.locator('b')).toHaveCount(0);
   }
   await axe0(page, 'scan form with a URL error');
-  if (OUT) await page.screenshot({ path: `${OUT}/d38-form-error-1280.png` });
+  if (OUT) await page.screenshot({ path: `${OUT}/dast-form-error-1280.png` });
   expect((await scans(page)).length, 'refused URLs create no scan').toBe(n0);
   if (START) {
     await input.fill(START);
@@ -101,9 +101,9 @@ test('D38-01 URL scan form: toggle, off-list and malformed URLs → the API 400 
   }
 });
 
-test('D38-02 DAST detail: URL, method, parameter, evidence as plain text (never rendered), rule, references', async ({ page }) => {
+test('DAST detail: URL, method, parameter, evidence as plain text (never rendered), rule, references', async ({ page }) => {
   const fs = (await findings(page, 'kind=dast&status=all')).filter((f) => f.asset === TARGET);
-  // BERITE_E2E_D38_FINDING: a finding whose evidence was set to hostile HTML
+  // BERITE_E2E_DAST_FINDING: a finding whose evidence was set to hostile HTML
   const f = fs.find((x) => x.id === Number(FID)) ?? fs.find((x) => x.evidence && /[<>]/.test(x.evidence) && x.references?.length);
   expect(f, 'a DAST finding with evidence').toBeTruthy();
   await page.addInitScript(() => { (window as unknown as { __xss: number }).__xss = 0; });
@@ -128,16 +128,16 @@ test('D38-02 DAST detail: URL, method, parameter, evidence as plain text (never 
   const row = page.locator('tbody tr', { has: page.locator('[aria-current="true"]') });
   await expect(row.locator('.rowbtn + .sub')).toContainText('dast');
   await axe0(page, 'DAST detail 1280');
-  if (OUT) await page.screenshot({ path: `${OUT}/d38-detail-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/dast-detail-1280.png`, fullPage: true });
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto(`/app/#/findings?kind=dast&status=all&f=${f!.id}`);
   await expect(dd(page, 'URL')).toHaveText(f!.url!);
   await noHScroll(page);
   await axe0(page, 'DAST detail 375');
-  if (OUT) await page.screenshot({ path: `${OUT}/d38-detail-375.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/dast-detail-375.png`, fullPage: true });
 });
 
-test('D38-03 kind filter: ?kind=dast deep link (+ severity, status), counts equal the API, the select writes the URL', async ({ page }) => {
+test('kind filter: ?kind=dast deep link (+ severity, status), counts equal the API, the select writes the URL', async ({ page }) => {
   const all = await findings(page, 'kind=dast&status=all');
   expect(all.length).toBeGreaterThan(0);
   expect(new Set(all.map((f) => f.kind))).toEqual(new Set(['dast']));
@@ -165,7 +165,7 @@ test('D38-03 kind filter: ?kind=dast deep link (+ severity, status), counts equa
   await expect(page).toHaveURL(/kind=dast/);
 });
 
-test('D38-04 keyboard only: Kind → DAST → first row → its detail → a reference link, focus always visible', async ({ page }) => {
+test('keyboard only: Kind → DAST → first row → its detail → a reference link, focus always visible', async ({ page }) => {
   await signIn(page, '#/findings?status=all');
   await ready(page);
   await tabTo(page, kindBox(page));
@@ -181,7 +181,7 @@ test('D38-04 keyboard only: Kind → DAST → first row → its detail → a ref
   if (await ref.count()) await tabTo(page, ref);
 });
 
-test('D38-05 scans list + scan detail show the target; DAST count; SARIF only; axe dark + light, 1280 + 375', async ({ page }) => {
+test('scans list + scan detail show the target; DAST count; SARIF only; axe dark + light, 1280 + 375', async ({ page }) => {
   const s = await dastScan(page);
   expect(s.path).toBeNull();
   expect(s.scanner).toBe('zap,nuclei');
@@ -205,7 +205,7 @@ test('D38-05 scans list + scan detail show the target; DAST count; SARIF only; a
   expect(results.filter((r) => !r.suppressions?.length).length, 'one unsuppressed SARIF result per open finding').toBe(s.findings_by_kind?.dast);
   expect(uris.every((u: string) => u.startsWith(TARGET.replace(/\/$/, ''))), 'SARIF locations are URLs on the target').toBe(true);
   await axe0(page, 'DAST scan detail 1280');
-  if (OUT) await page.screenshot({ path: `${OUT}/d38-scan-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/dast-scan-1280.png`, fullPage: true });
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto(`/app/#/scans/${s.id}`);
   await expect(page.locator('main')).toContainText(TARGET);

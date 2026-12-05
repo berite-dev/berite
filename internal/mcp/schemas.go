@@ -20,6 +20,7 @@ const listFindingsIn = `{"type":"object","properties":{` +
 	`"kind":{"type":"string","enum":["secret","dependency","iac","license","dast","sast","cloud","crypto","all"]},` +
 	`"reachable":{"type":"string","enum":["true","false","unknown"],"description":"govulncheck's verdict on Go dependencies"},` +
 	`"kev":{"type":"boolean","description":"true: only vulnerabilities in CISA's Known Exploited Vulnerabilities catalog"},` +
+	`"scan":{"type":"integer","minimum":1,"description":"a scan id: only the findings that scan saw last (last_seen_scan_id)"},` +
 	`"sort":{"type":"string","enum":["risk"],"description":"risk: highest risk first (unrated last); default newest first"},` +
 	`"limit":{"type":"integer","minimum":1,"maximum":200,"default":50},` + cursorArg + `},"additionalProperties":false}`
 
@@ -69,7 +70,7 @@ const scanSchema = `{"type":"object","required":["id","status","type","created_a
 	`"id":{"type":"integer"},"path":` + strNull + `,"target":` + strNull + `,"repo":` + strNull + `,"repo_id":` + intNull +
 	`,"ref":` + strNull + `,"commit":` + strNull + `,"pr":` + intNull + `,"image":` + strNull + `,"image_digest":` + strNull +
 	`,"cloud":` + strNull + `,"cloud_accounts":{"type":["array","null"],"items":{"type":"string"}},"cloud_results":` + objNull +
-	`,"scanner":` + str + `,"type":{"enum":["scan","import"]},"include_untracked":{"type":"boolean"}` +
+	`,"scanner":` + str + `,"type":{"enum":["scan","import","sbom"]},"include_untracked":{"type":"boolean"}` +
 	`,"status":{"enum":["queued","running","done","failed","canceled"]},"error":` + strNull +
 	`,"findings":` + intNull + `,"findings_by_kind":` + objNull + `,"new_findings":` + intNull + `,"fixed_findings":` + intNull +
 	`,"reopened_findings":` + intNull + `,"raw_findings":` + intNull + `,"dup_ratio":` + numNull +
@@ -101,6 +102,6 @@ const fixOut = `{"type":"object","required":["finding_id","kind","rule_id","titl
 	`,"description":` + strNull + `,"references":` + strs +
 	`,"fix_hint":{"type":["string","null"],"description":"the rule's or check's own fix text"}` +
 	`,"dependency":{"type":["object","null"],"required":["package","installed","fixed_in","manifest","advisories"],"properties":{` +
-	`"package":` + str + `,"installed":` + str + `,"purl":` + strNull + `,"fixed_in":` + strs + `,"manifest":` + str +
+	`"package":` + str + `,"installed":` + str + `,"purl":` + strNull + `,"fixed_in":` + strs + `,"manifest":` + strNull +
 	`,"advisories":{"type":"array","items":{"type":"object","properties":{"id":` + str + `,"url":` + str + `}}}}}` +
 	`,"how_to_fix":{"type":"string","description":"one plain sentence built from the fields above"}}}`

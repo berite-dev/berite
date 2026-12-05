@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,14 +28,14 @@ type scanner struct {
 	image    string // default; Service.Image (BERITE_GITLEAKS_IMAGE) overrides it
 	cmd      []string
 	env      []string
-	mask     []string                   // repo-root files hidden from the scanner (bound to /dev/null) if present
-	kind     string                     // finding kind
-	severity string                     // used when a SARIF result has no level
-	version  string                     // of the default image; SARIF properties.sources[].version (an image override keeps this value)
-	exits    []int                      // non-zero exit codes that still mean a complete scan
-	done     func(stderr string) error  // if set, checks a successful run's stderr tail (Nuclei: all templates ran)
-	failed   func(stderr string) string // if set, classes a failed run on its raw stderr tail ("" = scanner_failed)
-	memory   int64                      // sandbox memory cap in bytes, 0 = docker's default (1 GiB); tests lower it
+	mask     []string                             // repo-root files hidden from the scanner (bound to /dev/null) if present
+	kind     string                               // finding kind
+	severity string                               // used when a SARIF result has no level
+	version  string                               // of the default image; SARIF properties.sources[].version (an image override keeps this value)
+	exits    []int                                // non-zero exit codes that still mean a complete scan
+	done     func(stderr string) error            // if set, checks a successful run's stderr tail (Nuclei: all templates ran)
+	failed   func(exit int, stderr string) string // if set, classes a failed run on its exit code and raw stderr tail ("" = scanner_failed)
+	memory   int64                                // sandbox memory cap in bytes, 0 = docker's default (1 GiB); tests lower it
 }
 
 // Dependency scanners: Syft builds the CycloneDX SBOM of the dir, Grype and OSV-Scanner match that SBOM against the
@@ -121,18 +122,38 @@ func SandboxImages(images map[string]string) []string {
 // The scanned repo must not be able to switch the scan off: GITLEAKS_CONFIG_TOML beats (repo)/.gitleaks.toml, the
 // ignore-file path points at /dev/null, a repo .gitleaksignore is masked, and inline gitleaks:allow comments are
 // ignored.
+// The report is SARIF from gitleaksTemplate, not --report-format sarif: that one is built whole in memory, about
+// 40 KB per result, so about 24,000 results hit the 1 GiB sandbox limit; the template streams it.
 var gitleaks = scanner{
 	name:  "gitleaks",
 	title: "Gitleaks",
 	image: "berite-gitleaks:8.30.1",
 	cmd: []string{"dir", "/src", "--no-banner", "--redact", "--exit-code", "0", "--log-level", "warn",
-		"--report-format", "sarif", "--report-path", "/dev/stdout",
+		"--report-format", "template", "--report-template", "/in/sarif.tmpl", "--report-path", "/dev/stdout",
 		"--ignore-gitleaks-allow", "--gitleaks-ignore-path", "/dev/null"},
 	env:      []string{"GITLEAKS_CONFIG_TOML=[extend]\nuseDefault = true\n"},
 	mask:     []string{".gitleaksignore"},
 	kind:     "secret",
 	severity: "high",
 	version:  "8.30.1",
+}
+
+// gitleaksTemplate is the part of Gitleaks' SARIF that Berite reads (no secret, no snippet), as a Go template over
+// its findings.
+const gitleaksTemplate = `{"runs":[{"results":[{{range $i, $f := .}}{{if $i}},{{end}}
+{"ruleId":{{toJson $f.RuleID}},"locations":[{"physicalLocation":{"artifactLocation":{"uri":{{toJson $f.File}}},` +
+	`"region":{"startLine":{{$f.StartLine}},"startColumn":{{$f.StartColumn}},"endLine":{{$f.EndLine}},"endColumn":{{$f.EndColumn}}}}}]}{{end}}]}]}
+`
+
+// gitleaksMount writes gitleaksTemplate into the scan's blob dir and mounts it into spec; the caller removes the
+// returned file after the run. Readable by all: Gitleaks may run as the scanned dir's owner.
+func gitleaksMount(blob string, spec *docker.Spec) (string, error) {
+	p := filepath.Join(blob, "gitleaks.tmpl")
+	if err := os.WriteFile(p, []byte(gitleaksTemplate), 0o644); err != nil {
+		return p, err
+	}
+	spec.Mounts = append(spec.Mounts, docker.Mount{Type: "bind", Source: p, Target: "/in/sarif.tmpl", ReadOnly: true})
+	return p, os.Chmod(p, 0o644)
 }
 
 // sandbox is the container spec for one scan of path (root = path opened with os.OpenRoot). A masked file that is

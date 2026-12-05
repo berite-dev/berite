@@ -2,28 +2,35 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, all, triage } from '../api.js'
-import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase } from '../format.js'
+import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal } from '../format.js'
 
 // the severity cards: DAST's info findings get one too, so the cards add up to the list
 const LEDGER = [...SEVERITIES, 'info']
 
 const route = useRoute()
 const router = useRouter()
-const findings = ref(null) // null = loading
+const store = ref([]) // every finding loaded so far
+const got = ref([]) // the statuses loaded so far
 const scans = ref([])
 const error = ref('')
 const limit = ref(100)
 
+// open and ignored first (the default view; the count of MCP ignores reads ignored), fixed only once the view asks for it
 async function load() {
+  const want = ['open', 'ignored', ...(['fixed', 'all'].includes(q.value.status) ? ['fixed'] : [])].filter((s) => !got.value.includes(s))
+  if (!want.length) return
   error.value = ''
   try {
-    const [f, s] = await Promise.all([all('/v1/findings', 'findings'), all('/v1/scans', 'scans')])
+    const [s, ...f] = await Promise.all([got.value.length ? scans.value : all('/v1/scans', 'scans'), ...want.map((st) => all(`/v1/findings?status=${st}`, 'findings'))])
     scans.value = s
-    findings.value = f
+    // by id: a finding restored to fixed here is already in the list when the fixed ones arrive
+    store.value = [...new Map([...store.value, ...f.flat()].map((x) => [x.id, x])).values()]
+    got.value = [...got.value, ...want]
   } catch (e) {
     if (e.status !== 401) error.value = `Couldn't load findings: ${e.message}.`
   }
 }
+const findings = computed(() => (got.value.includes(['fixed', 'all'].includes(q.value.status) ? 'fixed' : 'open') ? store.value : null)) // null = loading
 
 // one wide layout keeps a finding open beside the list; on a phone the detail replaces the list
 const mq = matchMedia('(min-width: 701px)')
@@ -38,6 +45,7 @@ const q = computed(() => {
   if (v.kind === 'all') v.kind = '' // the API's word for every kind
   return v
 })
+watch(() => q.value.status, load)
 function setQ(patch) {
   const next = { ...route.query, ...patch }
   for (const k of Object.keys(next)) if (next[k] === '' || next[k] == null) delete next[k]
@@ -45,7 +53,7 @@ function setQ(patch) {
   return router.replace({ query: next })
 }
 
-const rows = computed(() => (findings.value ?? []).map((f) => ({ ...f, repo: assetOf(f, scans.value), loc: where(f) })))
+const rows = computed(() => store.value.map((f) => ({ ...f, repo: assetOf(f, scans.value), loc: where(f) })))
 const repos = computed(() => {
   const n = new Map()
   for (const r of rows.value) n.set(r.repo, (n.get(r.repo) ?? 0) + 1)
@@ -158,7 +166,7 @@ async function setStatus(body) {
   try {
     const next = await triage(id, body)
     await setQ({ f: String(id) }) // first: the status filter may hide it now, and the detail must stay on it
-    findings.value = findings.value.map((x) => (x.id === id ? next : x))
+    store.value = store.value.map((x) => (x.id === id ? next : x))
     form.value = null
     triageDone.value = next.status === 'ignored' ? `Ignored as ${REASONS[next.ignored_reason]}. Later scans keep it ignored.` : `Restored. It is ${next.status} again.`
     focusId(next.status === 'ignored' ? 'restore-btn' : 'ignore-btn')
@@ -206,7 +214,8 @@ async function back() {
 
     <p v-if="error" class="banner" role="alert">{{ error }} <button class="link" type="button" @click="load">Retry</button></p>
 
-    <template v-else-if="findings && !findings.length">
+    <!-- no scans: fixed findings aren't loaded in the open view, so an empty list alone doesn't mean none yet -->
+    <template v-else-if="findings && !findings.length && !scans.length">
       <div class="panel empty">
         <strong>No findings yet</strong>
         <p>Scan a repository, a web app or a cloud account, and its secrets, vulnerable dependencies, IaC misconfigurations, license issues, web vulnerabilities, code issues and cloud misconfigurations show up here.</p>
@@ -323,7 +332,7 @@ async function back() {
                   <span v-else class="mono muted">{{ sourcesText(f) }}</span>
                 </td>
                 <td class="c-seen n">
-                  <span class="mono">{{ when(f.last_seen) }}</span>
+                  <span class="mono">{{ when(f.last_seen) }}&nbsp;</span>
                   <span class="sub mono">first {{ when(f.first_seen).slice(0, 10) }}</span>
                 </td>
                 <td v-if="q.status !== 'open'" class="c-status">
@@ -355,7 +364,7 @@ async function back() {
               <dt>Package</dt><dd class="mono">{{ selected.loc }}</dd>
               <dt>License</dt><dd :class="{ mono: selected.license !== 'unknown' }">{{ licenseText(selected) }}</dd>
               <dt>Why</dt><dd>{{ licenseWhy(selected) }}</dd>
-              <dt>Found in</dt><dd class="mono">{{ selected.file || '—' }}</dd>
+              <dt>Found in</dt><dd class="mono">{{ reveal(selected.file) || '—' }}</dd>
               <dt>Package URL</dt><dd class="mono">{{ selected.purl }}</dd>
             </template>
             <template v-else-if="selected.purl">
@@ -438,7 +447,7 @@ async function back() {
               </template>
             </template>
             <template v-if="selected.kind === 'sast'"><dt>Reported by</dt><dd class="mono">{{ selected.sources.map((s) => s.scanner).join(', ') || selected.scanner }}</dd></template>
-            <template v-if="selected.kind !== 'cloud'"><dt>{{ scopeWord(scopeOf(selected)) }}</dt><dd class="mono">{{ selected.repo }}</dd></template>
+            <template v-if="selected.kind !== 'cloud'"><dt>{{ scopeWord(scopeOf(selected)) }}</dt><dd class="mono">{{ scopeOf(selected) === 4 ? selected.asset.slice(7) : selected.repo }}</dd></template>
             <dt>Kind</dt><dd>{{ kindName(selected.kind) }}</dd>
             <dt>Status</dt>
             <dd>

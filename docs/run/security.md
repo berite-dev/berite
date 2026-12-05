@@ -14,7 +14,7 @@ The worker starts every scanner as its own container with these settings, set in
 - **Read-only root file system**, with a small `tmpfs` at `/tmp`.
 - **No Linux capabilities** (`cap_drop: ALL`) and **no privilege escalation** (`no-new-privileges`).
 - **Not root**: the scanner runs as `SCAN_UID`, the owner of the scan root. Artemis runs as its image's own non-root user (uid 65532), which its PostgreSQL needs.
-- **Limits**: 1 GiB of memory (4 GiB for the cloud scanner and Artemis), 2 CPUs and 256 processes (1024 for the cloud scanner and Artemis). A scanner that runs out of memory fails the scan with `scanner_oom`.
+- **Limits**: 1 GiB of memory and no swap (4 GiB for the cloud scanner and Artemis), 2 CPUs and 256 processes (1024 for the cloud scanner and Artemis). A scanner that runs out of memory fails the scan with `scanner_oom`.
 - **Read-only input**: the folder, image export or SBOM it scans, and the vulnerability data, are mounted read-only.
 - **Pinned images only**: the worker starts only the images named in its settings, which Compose builds from pinned sources. It never pulls from a registry.
 
@@ -73,6 +73,7 @@ Berite listens on `127.0.0.1:8080` only. To use it from other machines, put a re
 1. Add the public host name to `BERITE_ALLOWED_HOSTS`, for example `localhost,127.0.0.1,::1,berite.example.org`. Otherwise the API answers `421`. The port doesn't matter.
 2. If you changed the port as in [Port 8080 is in use](troubleshooting.md#port-8080-is-in-use), point the proxy at the new port.
 3. Let request bodies of up to 20 MiB through on `/v1/imports`, for SARIF uploads. nginx allows 1 MiB by default: set `client_max_body_size 20m;`.
+4. If GitHub webhooks come in through it, let the proxy read each request body whole before it passes it on (nginx does by default, `proxy_request_buffering on`). Berite reads only 4 unsigned GitHub bodies at a time, so without that, a client that keeps about 16 bodies trickling in gets every delivery refused with `429`.
 
 There is one shared API token and no user accounts yet, so anyone who can reach the app and has the token can do everything. Put the app behind your VPN or single sign-on if more than a few people use it.
 

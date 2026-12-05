@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -73,8 +74,10 @@ func TestParseCycloneDXVEX(t *testing.T) {
 	    {"id": "CVE-2026-11", "analysis": {"state": "resolved", "justification": "code_not_reachable", "firstIssued": "2026-11-23T00:00:00Z"},
 	     "affects": [{"ref": "pkg:npm/ranged", "versions": [{"version": "1.0.0"}, {"range": "vers:npm/>=2.0.0|<3.0.0", "status": "unaffected"},
 	       {"range": ">=4"}, {"version": "5.0.0", "status": "affected"}, {}]}]},
-	    {"id": "CVE-2026-12", "analysis": {"state": "exploitable", "response": ["update", "workaround_available"]}, "affects": [{"ref": "pkg:npm/x@1.0.0"}]},
-	    {"id": "CVE-2026-13", "analysis": {"state": "in_triage"}, "affects": [{"ref": "pkg:npm/x@1.0.0"}]},
+	    {"id": "CVE-2026-12", "analysis": {"state": "exploitable", "response": ["update", "workaround_available"]}, "affects": [{"ref": "pkg:npm/x@1.0.0"},
+	       {"ref": "pkg:npm/y", "versions": [{"version": "2.0.0", "status": "unaffected"}, {"version": "1.5.0", "status": "affected"}]}]},
+	    {"id": "CVE-2026-13", "analysis": {"state": "in_triage"}, "affects": [{"ref": "pkg:npm/x@1.0.0"},
+	       {"ref": "pkg:npm/y", "versions": [{"range": "vers:npm/>=2.0.0", "status": "unaffected"}]}]},
 	    {"id": "CVE-2026-14", "affects": [{"ref": "pkg:npm/x@1.0.0"}]}
 	  ]}`)
 	if d.Format != "cyclonedx" || d.DocID != "urn:uuid:1111" || d.Version != 2 || d.Author != "Acme" {
@@ -92,14 +95,16 @@ func TestParseCycloneDXVEX(t *testing.T) {
 		"CVE-2026-11 pkg:npm/ranged@1.0.0  fixed code_not_reachable |  |  2026-11-23T00:00:00Z",
 		"CVE-2026-11 pkg:npm/ranged vers:npm/>=2.0.0|<3.0.0 fixed code_not_reachable |  |  2026-11-23T00:00:00Z",
 		"CVE-2026-12 pkg:npm/x@1.0.0  affected  |  | update, workaround_available 2026-11-22T00:00:00Z",
+		"CVE-2026-12 pkg:npm/y@1.5.0  affected  |  | update, workaround_available 2026-11-22T00:00:00Z",
 		"CVE-2026-13 pkg:npm/x@1.0.0  under_investigation  |  |  2026-11-22T00:00:00Z",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("statements:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	// "nothing" (no such bom-ref), a range that isn't vers, an "affected" version under a fixed state, an empty entry
-	if d.Unmatched != 4 {
-		t.Errorf("unmatched %d, want 4", d.Unmatched)
+	// "nothing" (no such bom-ref), a range that isn't vers, an "affected" version under a fixed state, an empty entry,
+	// and two "unaffected" versions under exploitable and in_triage states
+	if d.Unmatched != 6 {
+		t.Errorf("unmatched %d, want 6", d.Unmatched)
 	}
 	// No timestamp anywhere: the time the document was received.
 	d = mustVEX(t, `{"bomFormat": "CycloneDX", "vulnerabilities": [{"id": "CVE-1", "analysis": {"state": "in_triage"}, "affects": [{"ref": "pkg:npm/x"}]}]}`)
@@ -116,6 +121,7 @@ func TestParseVEXRefused(t *testing.T) {
 	for _, c := range []struct{ name, doc, want string }{
 		{"empty", "", "the body is empty"},
 		{"not JSON", "<bom/>", "malformed JSON"},
+		{"closes first", "]]],[[1,2],{}]", "malformed JSON"},
 		{"truncated", `{"@context": "https://openvex.dev/ns/v0.2.0", "statements": [`, "ends early"},
 		{"trailing data", ovex(stmt) + ` {}`, "trailing data"},
 		{"array", `[]`, "not a JSON object"},
@@ -129,9 +135,9 @@ func TestParseVEXRefused(t *testing.T) {
 		{"long document id", `{"bomFormat": "CycloneDX", "serialNumber": "` + strings.Repeat("a", 3000) + `"}`, "document id"},
 		{"deep nesting", strings.Repeat("[", 65) + strings.Repeat("]", 65), "nested deeper than 64"},
 		{"deep nesting inside", `{"bomFormat": "CycloneDX", "x": ` + strings.Repeat(`{"a":`, 70) + `1` + strings.Repeat("}", 70) + `}`, "nested deeper than 64"},
-		{"over 5 MiB", `{"bomFormat": "CycloneDX", "x": [` + strings.Repeat(`"ab",`, 1<<20) + `"ab"]}`, "over 5 MiB"},
+		{"over 5 MiB", `{"bomFormat": "CycloneDX", "x": [` + strings.Repeat(`"`+strings.Repeat("a", 1<<20-8)+`",`, 5) + `"ab"]}`, "over 5 MiB"},
 		{"long string", `{"bomFormat": "CycloneDX", "x": "` + strings.Repeat("a", 1<<20+1) + `"}`, "a JSON string over 1 MiB"},
-		{"too many values", ovex(`{"vulnerability": {"name": "CVE-1"}, "products": [` + strings.Repeat(`{},`, maxVEXValues) + `{}], "status": "affected"}`), "JSON objects and arrays"},
+		{"too many values", ovex(`{"vulnerability": {"name": "CVE-1"}, "products": [` + strings.Repeat(`{"a":[],"b":[]},`, maxVEXValues/3) + `{}], "status": "affected"}`), "JSON objects and arrays"},
 		{"too many statements", ovex(strings.TrimSuffix(strings.Repeat(stmt+",", maxVEXStatements+1), ",")), "more than 10000 statements"},
 	} {
 		_, err := parseVEX(strings.NewReader(c.doc), vexNow)
@@ -268,6 +274,48 @@ func TestParseVEXStoredBytesCap(t *testing.T) {
 	}
 }
 
+// A repo VEX file of ~100,000 empty entries (just under the array items cap) once decoded each into a full
+// statement struct, ~95 MiB for a 293 KiB file: entries are read one at a time and the empty ones dropped (2 MiB;
+// about 19 MiB of short-lived garbage under -race, hence the 32 MiB bound).
+func TestParseVEXEmptyEntries(t *testing.T) {
+	empties := strings.TrimSuffix(strings.Repeat("{},", maxVEXItems-10), ",")
+	for _, c := range []struct{ name, doc string }{
+		{"openvex", `{"@context": "https://openvex.dev/ns/v0.2.0", "@id": "x", "statements": [` + empties + `]}`},
+		{"cyclonedx", `{"bomFormat": "CycloneDX", "vulnerabilities": [` + empties + `]}`},
+	} {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		d, err := parseVEX(strings.NewReader(c.doc), vexNow)
+		runtime.ReadMemStats(&after)
+		t.Logf("%s: allocated %.1f MiB", c.name, float64(after.TotalAlloc-before.TotalAlloc)/(1<<20))
+		if mib := float64(after.TotalAlloc-before.TotalAlloc) / (1 << 20); err != nil || len(d.Statements) != 0 || mib > 32 {
+			t.Errorf("%s, %d KiB: %v, allocated %.1f MiB, want no error and under 32 MiB", c.name, len(c.doc)>>10, err, mib)
+		}
+	}
+}
+
+// A 5 MiB document of empty strings opens no object or array, yet each "" (3 bytes) decodes to a 16-byte string:
+// ~97 MiB before the 100-entry checks ran. Past maxVEXItems array items the body is refused before any decode.
+func TestParseVEXItemsHeap(t *testing.T) {
+	empties := strings.TrimSuffix(strings.Repeat(`"",`, (maxVEXBody-300)/3), ",")
+	for _, c := range []struct{ name, doc string }{
+		{"cyclonedx response", `{"bomFormat":"CycloneDX","vulnerabilities":[{"id":"CVE-1","analysis":{"state":"not_affected","response":[` + empties + `]},"affects":[{"ref":"pkg:npm/a@1"}]}]}`},
+		{"openvex aliases", `{"@context":"https://openvex.dev/ns/v0.2.0","@id":"x","statements":[{"vulnerability":{"name":"CVE-1","aliases":[` + empties + `]},"products":[{"@id":"pkg:npm/a@1"}],"status":"fixed"}]}`},
+	} {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		_, err := parseVEX(strings.NewReader(c.doc), vexNow)
+		runtime.ReadMemStats(&after)
+		mib := float64(after.TotalAlloc-before.TotalAlloc) / (1 << 20)
+		t.Logf("%s: allocated %.1f MiB, %v", c.name, mib, err)
+		if want := "invalid VEX: more than 100000 JSON array items"; err == nil || err.Error() != want || mib > 16 {
+			t.Errorf("%s: %v, allocated %.1f MiB; want %q under 16 MiB", c.name, err, mib, want)
+		}
+	}
+}
+
 // A timestamp after the document was received counts as the time it was received, so a far-future one can't beat
 // the statements that come after it; earlier ones stay.
 func TestVEXFutureTimestampClamped(t *testing.T) {
@@ -342,4 +390,22 @@ func TestMalwareTitle(t *testing.T) {
 			t.Errorf("malwareTitle(%q) = %v, want %v", title, got, want)
 		}
 	}
+}
+
+// vexDecide picks the statement that applies to a finding (nil = none): only dependency findings, the purl (its
+// version, or in its range; versionless = every version), and any of the finding's ids. Of several, the latest
+// timestamp wins and a tie goes to the safer status (affected, under_investigation, fixed, not_affected); a tie
+// on both keeps the first, so the result follows the statements' order.
+func vexDecide(stmts []vexStatement, kind, purl string, ids []string) *vexStatement {
+	if kind != "dependency" {
+		return nil
+	}
+	base, version := cutVersion(vexPURL(purl))
+	var best *vexStatement
+	for i := range stmts {
+		if s := &stmts[i]; s.matches(base, version, ids) && s.beats(best) {
+			best = s
+		}
+	}
+	return best
 }

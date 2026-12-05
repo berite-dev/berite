@@ -69,3 +69,15 @@ module Reports
     DB["SELECT * FROM reports WHERE month = '#{params[:month]}'"].all
   end
 end
+
+# a block's or a lambda's own parameter named params is not the request's params
+class LocalParams
+  def run(items)
+    # ok: berite.ruby.sql-injection
+    items.each { |params| Order.order(params[:sort]) }
+    # ok: berite.ruby.sql-injection
+    handler = ->(params) { Order.order(params[:sort]) }
+    # ruleid: berite.ruby.sql-injection
+    other = ->(item) { Order.order(params[:sort]) }
+  end
+end

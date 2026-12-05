@@ -235,3 +235,34 @@ func TestImageSecretsE2E(t *testing.T) {
 		t.Errorf("rebuilt image scan %+v", sc2)
 	}
 }
+
+// TestGitleaksManyResults: Gitleaks writes its report as it goes. Its own SARIF report, built whole in memory, got
+// Gitleaks killed at its 1 GiB limit on an image with about 40,000 results; here 2,500 results under ~3 KB paths
+// against a 128 MiB limit kill that one, and the streamed report reports every token. Needs DATABASE_URL,
+// BERITE_VULNDB_DIR, Docker and the Gitleaks and Trivy images.
+func TestGitleaksManyResults(t *testing.T) {
+	const n = 2500
+	s, ctx := e2eService(t, t.TempDir())
+	defer func(m int64) { gitleaks.memory = m }(gitleaks.memory)
+	gitleaks.memory = 128 << 20
+	deep := strings.Repeat(strings.Repeat("t", 250)+"/", 11)
+	var layer []tarEntry
+	for i := range n {
+		layer = append(layer, tarEntry{name: fmt.Sprintf("app/%s%05d.txt", deep, i), body: "token = ghp_" + randFrom(alnum, 36) + "\n"})
+	}
+	img, _ := imageTar(t, "berite-gl-test:app", map[string]any{"architecture": "amd64", "os": "linux"}, layer)
+	blob := t.TempDir()
+	tar := filepath.Join(blob, "image.tar")
+	if err := os.WriteFile(tar, img, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	count := map[string]int{}
+	_, _, _, err := s.imageChecks(ctx, "berite-gl-test:app", blob, tar, fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), maxImageBytes, func(u up) error {
+		count[u.scanner+" "+u.ruleID]++
+		return nil
+	})
+	t.Logf("queued %v", count)
+	if err != nil || count["gitleaks github-pat"] != n {
+		t.Errorf("err %v, %d github-pat results (want nil, %d)", err, count["gitleaks github-pat"], n)
+	}
+}

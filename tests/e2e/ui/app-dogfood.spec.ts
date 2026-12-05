@@ -81,7 +81,7 @@ test('DF-01 flow 1 on a real repo: token → start scan → live status → scan
   test.setTimeout(6 * 60_000);
   await signIn(page, '#/scans');
   const { id, line } = await uiScan(page, REPO);
-  // a scan with coverage gaps adds " N dependencies not checked." (app-d33.spec.ts checks the number)
+  // a scan with coverage gaps adds " N dependencies not checked." (app-triage.spec.ts checks the number)
   expect(line).toMatch(new RegExp(`^Scan ${id} of ${REPO} finished in .+: [\\d,]+ open findings?, [\\d,]+ new\\.( [\\d,]+ dependenc(y|ies) not checked\\.)?$`));
   const api = await (await page.request.get(`/v1/scans/${id}`, { headers: auth })).json();
   expect(line).toContain(`${api.findings} open finding`);
