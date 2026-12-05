@@ -1,0 +1,100 @@
+{
+  "tool": "grant",
+  "version": "0.8.0",
+  "run": {
+    "argv": [
+      "grant",
+      "list",
+      "/in/sbom.cdx.json"
+    ],
+    "policy": {
+      "rules": {
+        "allow": [],
+        "ignorePackages": []
+      },
+      "requireLicense": true,
+      "requireKnownLicense": false
+    },
+    "targets": [
+      {
+        "source": {
+          "type": "file",
+          "ref": "/in/sbom.cdx.json"
+        },
+        "evaluation": {
+          "status": "unevaluated",
+          "summary": {
+            "packages": {
+              "cataloged": 0,
+              "total": 3,
+              "allowed": 0,
+              "denied": 0,
+              "ignored": 0,
+              "unlicensed": 2
+            },
+            "licenses": {
+              "unique": 1,
+              "allowed": 0,
+              "denied": 0,
+              "nonSPDX": 0
+            }
+          },
+          "findings": {
+            "packages": [
+              {
+                "id": "java-archive:app@1.0",
+                "name": "app",
+                "group": "dev.berite.t",
+                "type": "java-archive",
+                "version": "1.0",
+                "decision": "unevaluated",
+                "licenses": [
+                  {
+                    "id": "Apache-2.0",
+                    "isDeprecatedLicenseId": false,
+                    "isOsiApproved": true,
+                    "detailsUrl": "https://spdx.org/licenses/Apache-2.0.json",
+                    "reference": "https://spdx.org/licenses/Apache-2.0.html",
+                    "seeAlso": [
+                      "https://www.apache.org/licenses/LICENSE-2.0",
+                      "https://opensource.org/licenses/Apache-2.0",
+                      "https://opensource.org/license/apache-2-0"
+                    ],
+                    "riskCategory": "Permissive (Low Risk)"
+                  }
+                ],
+                "locations": [
+                  "/pom.xml"
+                ]
+              },
+              {
+                "id": "java-archive:utils@1.0",
+                "name": "utils",
+                "group": "com.a",
+                "type": "java-archive",
+                "version": "1.0",
+                "decision": "unevaluated",
+                "licenses": [],
+                "locations": [
+                  "/pom.xml"
+                ]
+              },
+              {
+                "id": "java-archive:utils@1.0",
+                "name": "utils",
+                "group": "org.b",
+                "type": "java-archive",
+                "version": "1.0",
+                "decision": "unevaluated",
+                "licenses": [],
+                "locations": [
+                  "/pom.xml"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

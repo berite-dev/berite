@@ -28,7 +28,7 @@ const psql = (sql: string) =>
   execFileSync('docker', ['exec', db!, 'psql', '-U', 'berite', '-d', 'berite', '-AtXqc', sql], { encoding: 'utf8' }).trim();
 
 // api and worker log in as non-superuser DML roles; migration 0016 dropped the waitlist table.
-test('TC-49 api/worker DB sessions use non-superuser roles; no waitlist table (D59)', async ({ request }) => {
+test('TC-49 api/worker DB sessions use non-superuser roles; no waitlist table', async ({ request }) => {
   test.skip(!db, 'set BERITE_DB_CONTAINER');
   expect((await request.get('/readyz')).status()).toBe(200); // makes sure the api pool holds a connection
   const sessions = psql(`SELECT DISTINCT a.usename, r.rolsuper FROM pg_stat_activity a JOIN pg_roles r ON r.rolname = a.usename

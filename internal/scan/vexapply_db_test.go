@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -485,6 +487,161 @@ func vexScan(t *testing.T, s *Service, ctx context.Context, asset string, ups ma
 }
 
 var minimist = map[string]up{"minimist": {ruleID: "CVE-2021-44906", purl: "pkg:npm/minimist@1.2.5"}}
+
+// An asset's VEX documents together get one document's limits (10,000 statements, 8 MiB stored): applying VEX loads
+// them all at once, and seven documents near the per-document cap got the api OOM-killed. Past that an upload is a
+// 400 that says what to do; a new version of a document still replaces it, and a delete makes room.
+func TestVEXAssetCap(t *testing.T) {
+	asset := "/test-vexdocs-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	s, ctx := vexDB(t, asset)
+	post := func(body string) (int, string) {
+		code, b := req(s.PostVEX, "POST", "/v1/vex?asset="+url.QueryEscape(asset), body, map[string]string{"Content-Type": "application/openvex+json"})
+		return code, strings.TrimSpace(string(b))
+	}
+	many := func(id string, n int) string { // n statements with almost nothing stored
+		ps := make([]map[string]string, n)
+		for i := range ps {
+			ps[i] = map[string]string{"@id": fmt.Sprintf("pkg:npm/x@1.0.%d", i)}
+		}
+		b, _ := json.Marshal(map[string]any{"@context": "https://openvex.dev/ns/v0.2.0", "@id": id, "timestamp": "2026-12-01T00:00:00Z", "version": 1,
+			"statements": []any{map[string]any{"vulnerability": map[string]any{"name": "CVE-1"}, "products": ps, "status": "not_affected"}}})
+		return string(b)
+	}
+	const full = `{"error":"this asset's VEX documents together would be over 1000 documents, 10000 statements or 8 MiB stored: delete or merge documents first"}`
+	vexScan(t, s, ctx, asset, minimist, nil)
+	var out struct{ ID int }
+	code, b := post(heavyVEX("https://v/heavy", "pkg:npm/minimist", 314)) // 8,363,390 of 8,388,608 bytes
+	if json.Unmarshal([]byte(b), &out); code != 201 {
+		t.Fatalf("first heavy document: %d %s", code, b)
+	}
+	if code, b := post(many("https://v/small", 1)); code != 201 {
+		t.Errorf("a small document next to it: %d %s", code, b)
+	}
+	if code, b := post(heavyVEX("https://v/heavy2", "pkg:npm/minimist", 314)); code != 400 || b != full {
+		t.Errorf("a second heavy document: %d %s", code, b)
+	}
+	if code, b := post(many("https://v/many", 9700)); code != 400 || b != full { // 314 + 1 + 9,700 statements
+		t.Errorf("past 10,000 statements: %d %s", code, b)
+	}
+	if code, b := post(strings.Replace(heavyVEX("https://v/heavy", "pkg:npm/minimist", 314), `"version":1`, `"version":2`, 1)); code != 201 {
+		t.Errorf("a new version of the heavy document: %d %s", code, b)
+	} else {
+		json.Unmarshal([]byte(b), &out)
+	}
+	req(s.DeleteVEX, "DELETE", "/v1/vex/x", "", nil, "id", strconv.Itoa(out.ID))
+	if code, b := post(many("https://v/many", 9700)); code != 201 {
+		t.Errorf("after a delete: %d %s", code, b)
+	}
+}
+
+// Documents count too: 0-statement documents (a 1 KiB id, a 500-character author) were never refused, and 20,000
+// of them made every list of the asset OOM-kill the api. The 1,000th is the last one, the asset's SBOM document
+// included; the list of a full asset streams, so it holds one document at a time.
+func TestVEXAssetDocCap(t *testing.T) {
+	ns := strconv.FormatInt(time.Now().UnixNano(), 10)
+	asset := "/test-vexempty-" + ns
+	s, ctx := vexDB(t, asset)
+	empty := func(i int) string {
+		b, _ := json.Marshal(map[string]any{"@context": "https://openvex.dev/ns/v0.2.0", "@id": fmt.Sprintf("https://v/%01014d", i),
+			"author": strings.Repeat("a", 500), "timestamp": "2026-12-01T00:00:00Z", "version": 1, "statements": []any{}})
+		return string(b)
+	}
+	vexScan(t, s, ctx, asset, minimist, nil)
+	if _, err := s.Pool.Exec(ctx, `INSERT INTO vex_document (asset, source, format, doc_id, version, author)
+		VALUES ($1, 'sbom', 'cyclonedx', 'sbom doc', 1, '')`, asset); err != nil { // an imported SBOM's document counts
+		t.Fatal(err)
+	}
+	for i := 1; ; i++ {
+		code, b := req(s.PostVEX, "POST", "/v1/vex?asset="+url.QueryEscape(asset), empty(i), map[string]string{"Content-Type": "application/openvex+json"})
+		if code == 201 {
+			if i < 1000 {
+				continue
+			}
+			t.Fatalf("empty document %d stored: the asset has over 1,000 documents", i)
+		}
+		if i != 1000 || !strings.Contains(string(b), errVEXFull.Error()) {
+			t.Fatalf("empty document %d: %d %s, want the 1,000th refused as full", i, code, b)
+		}
+		break
+	}
+	var m runtime.MemStats
+	live := func() int64 { runtime.GC(); runtime.ReadMemStats(&m); return int64(m.HeapAlloc) }
+	w := &heapWriter{live: live, base: live()}
+	r := httptest.NewRequest("GET", "/v1/vex?asset="+url.QueryEscape(asset), nil)
+	s.ListVEX(w, r)
+	var out struct {
+		Documents []struct {
+			DocID string `json:"doc_id"`
+		}
+	}
+	if err := json.Unmarshal(w.body, &out); err != nil || len(out.Documents) != 1000 || out.Documents[999].DocID != "sbom doc" {
+		t.Fatalf("list: %d documents, %v", len(out.Documents), err)
+	}
+	t.Logf("list of 1,000 documents: %d KiB body, live heap at most %d KiB above the start (the body excluded)", len(w.body)>>10, w.peak>>10)
+	if w.peak > 512<<10 {
+		t.Errorf("listing held %d KiB, want ≤ 512 KiB (one document at a time)", w.peak>>10)
+	}
+	if code, b := req(s.PostVEX, "POST", "/v1/vex?asset="+url.QueryEscape(asset+"\x00"), empty(0), map[string]string{"Content-Type": "application/openvex+json"}); code != 400 ||
+		!strings.Contains(string(b), "unknown asset") {
+		t.Errorf("NUL in ?asset=: %d %s", code, b)
+	}
+}
+
+// heapWriter is a ResponseWriter that records the most live heap above base it sees at a write, not counting the
+// body it keeps.
+type heapWriter struct {
+	live       func() int64
+	base, peak int64
+	body       []byte
+	h          http.Header
+}
+
+func (w *heapWriter) Header() http.Header {
+	if w.h == nil {
+		w.h = http.Header{}
+	}
+	return w.h
+}
+func (w *heapWriter) WriteHeader(int) {}
+func (w *heapWriter) Write(p []byte) (int, error) {
+	if len(w.body) == 0 || len(w.body)>>16 != (len(w.body)+len(p))>>16 { // every 64 KiB: a GC per write is slow
+		w.peak = max(w.peak, w.live()-w.base-int64(cap(w.body)))
+	}
+	w.body = append(w.body, p...)
+	return len(p), nil
+}
+
+// An SBOM's embedded VEX gets the same per-asset check as an upload: next to a heavy upload on the product, an import
+// whose VEX would take it past 8 MiB is refused (it was stored, twice the cap on the asset).
+func TestVEXSBOMRoom(t *testing.T) {
+	product := "vexroom-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	asset := sbomAsset(product)
+	s, ctx := vexDB(t, asset)
+	vexScan(t, s, ctx, asset, minimist, nil)
+	if code, b := req(s.PostVEX, "POST", "/v1/vex?asset="+url.QueryEscape(asset), heavyVEX("https://v/heavy", "pkg:npm/minimist", 314),
+		map[string]string{"Content-Type": "application/openvex+json"}); code != 201 {
+		t.Fatalf("heavy upload: %d %s", code, b)
+	}
+	refs := make([]map[string]string, 100)
+	for i := range refs {
+		refs[i] = map[string]string{"id": fmt.Sprintf("%0256d", i)}
+	}
+	affects := make([]map[string]string, 314)
+	for i := range affects {
+		affects[i] = map[string]string{"ref": fmt.Sprintf("pkg:npm/minimist@1.2.%d", i)}
+	}
+	sb, _ := json.Marshal(map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+		"metadata":   map[string]any{"component": map[string]string{"type": "application", "name": product, "version": "2"}},
+		"components": []map[string]string{{"type": "library", "name": "minimist", "version": "1.2.5", "purl": "pkg:npm/minimist@1.2.5"}},
+		"vulnerabilities": []any{map[string]any{"id": "CVE-2021-44906", "references": refs, "affects": affects,
+			"analysis": map[string]any{"state": "not_affected", "justification": "code_not_reachable", "detail": strings.Repeat("d", 500)}}}})
+	code, b := req(s.Import, "POST", "/v1/imports?name="+product, string(sb), map[string]string{"Content-Type": "application/vnd.cyclonedx+json"})
+	var n int
+	s.Pool.QueryRow(ctx, `SELECT count(*) FROM vex_document WHERE asset = $1`, asset).Scan(&n)
+	if code != 400 || !strings.Contains(string(b), "the SBOM's VEX: "+errVEXFull.Error()) || n != 1 {
+		t.Errorf("import with a heavy VEX next to a heavy upload: %d %s, %d documents on the product", code, b, n)
+	}
+}
 
 // The storage amplification shapes are refused before anything is stored: the 4,000-product upload (178 KB) and the
 // SBOM whose embedded VEX names 10,000 packages (407 KB). A document just under the cap applies. One about packages

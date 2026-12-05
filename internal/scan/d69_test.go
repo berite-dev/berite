@@ -64,6 +64,27 @@ func TestGrypeEOL(t *testing.T) {
 	}
 }
 
+// TestGrypeEOLUnknownRelease: purls whose distro qualifier has no release (a hardened image's "distro=Debian" and
+// "distro=debian", in an SBOM without an OS) get an EOL alert with an empty version for every package: Grype can't tell
+// the release, so no gap claims it is end-of-life. Fixture: real Grype 0.122.0 output on Syft's SPDX 2.2 of such an
+// image (a Debian 13), trimmed to 4 alert entries. Distro names that differ only by case are one gap.
+func TestGrypeEOLUnknownRelease(t *testing.T) {
+	f, err := os.Open("testdata/grype-eol-noversion.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if gaps, err := parseGrype(f, func(report) {}); err != nil || len(gaps) != 0 {
+		t.Errorf("no release: %v, gaps %+v, want none", err, gaps)
+	}
+	gaps, err := parseGrype(strings.NewReader(`{"alertsByPackage":[
+		{"package":{"name":"a","type":"deb"},"alerts":[{"type":"distro-eol","metadata":{"name":"Ubuntu","version":"18.04"}}]},
+		{"package":{"name":"b","type":"deb"},"alerts":[{"type":"distro-eol","metadata":{"name":"ubuntu","version":"18.04"}}]}]}`), func(report) {})
+	if err != nil || len(gaps) != 1 || gaps[0].Ecosystem != "ubuntu 18.04" || gaps[0].Count != 2 {
+		t.Errorf("case: %v, gaps %+v, want one ubuntu 18.04 gap of 2", err, gaps)
+	}
+}
+
 func gapEqual(a, b coverageGap) bool {
 	return a.File == b.File && a.Check == b.Check && a.Ecosystem == b.Ecosystem && a.Count == b.Count &&
 		slices.Equal(a.Examples, b.Examples) && a.Reason == b.Reason && a.Fix == b.Fix

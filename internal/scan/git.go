@@ -459,7 +459,7 @@ func (s *Service) runRepo(ctx context.Context, scanID int64, asset string, repoI
 	case pr != nil:
 		suffix = "#pr/" + strconv.Itoa(*pr)
 	case !isBase:
-		suffix = "@" + ref // shortcut: a push scan whose sha main has moved past gets a sha asset; rare, harmless
+		suffix = "@" + ref
 	}
 	return s.run(ctx, scanID, asset, dir, false, suffix, ignore)
 }

@@ -243,9 +243,7 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 	}
 	if len(blinded) > 0 {
 		state, desc = "error", strings.Join(blinded, "; ")+"; "+desc
-		if r := []rune(desc); len(r) > 140 { // GitHub's limit for a status description
-			desc = string(r[:139]) + "…"
-		}
+		desc = cut(desc, 140) // GitHub's limit for a status description
 	}
 	b.WriteString("\n\n| | Critical | High | Medium | Low | Info |\n|---|---|---|---|---|---|\n")
 	for _, row := range []struct {
@@ -329,8 +327,8 @@ func mdText(s string, n int) string {
 var mdEscape = strings.NewReplacer("`", "'", "|", `\|`, "\n", " ", "\t", " ")
 
 // Inert makes scanned text safe to hand on as data (PR comments via mdText, MCP results): control characters
-// other than newline and tab, bidi controls, and invisible format characters (Cf: tag chars, zero-width ones, BOM, soft
-// hyphen; and U+2028/2029) become spaces (no spoofed names, no hidden text for an agent); at most n runes, then "…".
+// other than newline and tab, U+2028/2029 and the hidden runes become spaces (no spoofed names, no hidden text for an
+// agent); at most n runes, then "…".
 func Inert(s string, n int) string {
 	var b strings.Builder
 	for i, r := range []rune(s) {
@@ -338,12 +336,18 @@ func Inert(s string, n int) string {
 			b.WriteString("…")
 			break
 		}
-		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+		if (unicode.IsControl(r) && r != '\n' && r != '\t') || hidden(r) || r == '\u2028' || r == '\u2029' {
 			r = ' '
 		}
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// hidden: format characters (Cf: bidi controls, tag chars, zero-width ones, BOM, soft hyphen) and the other
+// default-ignorables (Hangul fillers, CGJ, variation selectors): invisible, and able to carry hidden text.
+func hidden(r rune) bool {
+	return unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 // gitAPI sends one REST call with the provider's token (GitHub: Bearer; GitLab: PRIVATE-TOKEN) and decodes a 2xx

@@ -169,7 +169,7 @@ func TestBeriteIgnoreOwn(t *testing.T) {
 	}
 	defer root.Close()
 	files := treeFiles(root)
-	data, err := readIgnoreFile(root)
+	data, err := readTreeFile(root, ignoreName, maxIgnoreBytes)
 	if err != nil || data == nil || len(files) < 500 || len(files) > maxShareFiles {
 		t.Fatalf("%d files, .beriteignore %v %v", len(files), data, err)
 	}

@@ -358,7 +358,7 @@ func stream(w http.ResponseWriter, rows pgx.Rows, name string, next func() (any,
 		v, err := next()
 		if err != nil {
 			slog.Error("list "+name, "err", err)
-			break
+			return // status already sent: an unclosed body makes the client fail instead of taking a short list
 		}
 		if n > 0 {
 			io.WriteString(w, ",")
@@ -366,7 +366,8 @@ func stream(w http.ResponseWriter, rows pgx.Rows, name string, next func() (any,
 		enc.Encode(v)
 	}
 	if err := rows.Err(); err != nil {
-		slog.Error("list "+name, "err", err) // status already sent; the client sees truncated JSON
+		slog.Error("list "+name, "err", err)
+		return // as above
 	}
 	io.WriteString(w, "]}\n")
 }
@@ -509,6 +510,15 @@ func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "sort must be risk"})
 		return
 	}
+	var scanID int64
+	if v := r.URL.Query().Get("scan"); v != "" {
+		if id, err := strconv.ParseInt(v, 10, 64); err == nil && id > 0 {
+			scanID = id
+		} else {
+			web.JSON(w, http.StatusBadRequest, map[string]string{"error": "scan must be a positive integer"})
+			return
+		}
+	}
 	q, args := `SELECT `+findingCols+` FROM finding f WHERE ($3 IN ('', 'all') OR f.status = $3)`, []any{before, limit, status}
 	order := ` ORDER BY f.id DESC`
 	if sort == "risk" { // nulls last via -1 (risk is 0–100); a cursor row that is gone ends the list
@@ -529,6 +539,9 @@ func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
 	}
 	if kev == "true" {
 		q += ` AND f.kev`
+	}
+	if scanID > 0 { // what that scan saw last: the findings no later scan of the asset has seen since
+		q, args = q+` AND f.last_seen_scan_id = $`+strconv.Itoa(len(args)+1), append(args, scanID)
 	}
 	rows, err := s.Pool.Query(r.Context(), q+order+` LIMIT $2`, args...)
 	if err != nil {
@@ -951,7 +964,7 @@ func (s *Service) sandboxed(ctx context.Context, sc *scanner, spec docker.Spec, 
 	if exit != 0 && !slices.Contains(sc.exits, exit) {
 		class := "scanner_failed"
 		if sc.failed != nil { // on the raw tail: redact cuts msg to its head
-			class = cmp.Or(sc.failed(stderr), class)
+			class = cmp.Or(sc.failed(exit, stderr), class)
 		}
 		return &classErr{class, fmt.Errorf("%s exited %d: %s", sc.name, exit, msg)}
 	}
@@ -1021,6 +1034,11 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 			}
 		}
 	}
+	// A clone has no untracked files: the scan saw the whole repo at that commit. Dropped now, not after the scanners:
+	// at the file cap the names take tens of MiB.
+	if asset != src {
+		tracked = nil
+	}
 	// The daemon resolves bind sources by path after our checks. If dir is no longer the one we
 	// opened, the sandbox may hold another tree: store nothing. Residual race: documented.
 	checkDir := func() error {
@@ -1036,6 +1054,11 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	// 1. Secrets: Gitleaks on the dir.
 	sc := gitleaks
 	spec, err := sandbox(&sc, dir, user, droot)
+	if err != nil {
+		return err
+	}
+	tmpl, err := gitleaksMount(blob, &spec)
+	defer os.Remove(tmpl)
 	if err != nil {
 		return err
 	}
@@ -1094,7 +1117,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		if err := os.Chmod(sbom, 0o644); err != nil {
 			return err
 		}
-		if err := s.spdx(ctx, blob); err != nil {
+		if err := s.spdx(ctx, blob, ""); err != nil {
 			return err
 		}
 		steps(ctx).end(sy.title)
@@ -1185,7 +1208,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		}
 		for _, l := range hits {
 			raw++
-			if err := queueUpsert(s.licenseUp(asset, idx.purls[l.typ+":"+l.name+"@"+l.version], l)); err != nil {
+			if err := queueUpsert(s.licenseUp(asset, idx.purlOf(l.licReport), l)); err != nil {
 				return err
 			}
 		}
@@ -1236,7 +1259,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		if fi, err := root.Lstat(ignoreName); droot != root && err == nil && fi.Mode()&fs.ModeSymlink != 0 {
 			own.err = errors.New("a symlink, not a regular file")
 		} else {
-			own.data, own.err = readIgnoreFile(droot)
+			own.data, own.err = readTreeFile(droot, ignoreName, maxIgnoreBytes)
 		}
 		own.files = treeFiles(droot)
 		srcs = []ignoreSrc{own}
@@ -1261,9 +1284,6 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	}
 	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif"), eolGaps...); err != nil {
 		return err
-	}
-	if asset != src {
-		tracked = nil // a clone has no untracked files: the scan saw the whole repo at that commit
 	}
 	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, vexGaps, ignoreGaps, iacGaps))
 }
@@ -1343,16 +1363,17 @@ func (s *Service) upserter(ctx context.Context, scanID int64, suffix, asset stri
 // reach (nil = none) gives a finding's Go reachability. osvGaps and eolGaps are match's.
 func (s *Service) matchDeps(ctx context.Context, sbom, dbUser, asset string, queueUpsert func(up) error,
 	reach func(depFinding) *bool) (raw int, osvGaps, eolGaps []coverageGap, err error) {
-	reports, osvGaps, eolGaps, err := s.match(ctx, sbom, dbUser)
+	var m merger
+	osvGaps, eolGaps, err = s.match(ctx, sbom, dbUser, m.add)
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	return len(reports), osvGaps, eolGaps, s.queueDeps(asset, reports, queueUpsert, reach)
+	return m.raw, osvGaps, eolGaps, s.queueDeps(asset, m.findings(), queueUpsert, reach)
 }
 
-// queueDeps queues one dependency finding per merged report on asset.
-func (s *Service) queueDeps(asset string, reports []report, queueUpsert func(up) error, reach func(depFinding) *bool) error {
-	for _, f := range merge(reports) {
+// queueDeps queues one dependency finding per merged finding on asset.
+func (s *Service) queueDeps(asset string, findings []depFinding, queueUpsert func(up) error, reach func(depFinding) *bool) error {
+	for _, f := range findings {
 		k := s.fingerprint(key("dependency", asset, f.pkg, f.vulnID))
 		var r *bool
 		if reach != nil {
@@ -1450,7 +1471,8 @@ func upArgs(u up, asset string, scanID int64) []any {
 // other scan never fixes
 // an imported (non-Bandit, non-gosec) sast finding, nor a Bandit/gosec one under BERITE_SAST_MIN_SEVERITY (not
 // reported, so left as it is). A dast scan fixes a finding only if every scanner that reported it ran (scan.scanner):
-// the Artemis runs are opt-in, so switching one off must not close its findings.
+// the Artemis runs are opt-in, so switching one off must not close its findings, and only if a scan of the same
+// target saw it last: findings are per origin, but each target sees its own pages.
 func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int, tracked []string, gaps []coverageGap) error {
 	below := []string{}
 	for sev := range severityRank {
@@ -1476,7 +1498,10 @@ func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int
 				-- dast: only by a scan that ran all its sources; never a sampled check's (it can't prove absence)
 				AND (f.kind <> 'dast' OR NOT EXISTS (SELECT 1 FROM finding_source fs WHERE fs.finding_id = f.id
 					AND (fs.scanner <> ALL(string_to_array(sc.scanner, ',')) OR fs.scanner = 'artemis-inject'
-						OR starts_with(fs.rule_id, 'directory_index:')))) FROM scan sc WHERE sc.id = $2)`,
+						OR starts_with(fs.rule_id, 'directory_index:')))
+					-- one target can't see another's pages (a root scan never asks for /admin/.git/config, a path scan
+					-- gets other headers): only a scan of the target that last saw a finding fixes it
+					AND (SELECT p.target FROM scan p WHERE p.id = f.last_seen_scan_id) = sc.target) FROM scan sc WHERE sc.id = $2)`,
 			path, scanID, tracked, sastScanners, below)
 		if err != nil {
 			return err
@@ -1518,12 +1543,11 @@ func (s *Service) iacBlind(ctx context.Context, path string, root *os.Root) erro
 }
 
 // match runs Grype on the SBOM file and OSV-Scanner on its osvSBOM copy, offline, against the read-only vuln DB, as
-// dbUser. If OSV-Scanner itself fails (exit code, memory cap), Grype's reports are kept and osvGaps lists what
-// OSV-Scanner could not check; a retry would fail the same way, so the scan goes on. Any other error fails the
-// scan. eolGaps: one per end-of-life distro Grype names.
-// shortcut: every raw dependency match is held for the alias merge (a few hundred bytes each); fine for repo
-// SBOMs, switch to a per-package merge if container images with 100k+ matches arrive.
-func (s *Service) match(ctx context.Context, sbom, dbUser string) (reports []report, osvGaps, eolGaps []coverageGap, err error) {
+// dbUser, giving add each report as it is read (nothing held here; an add error, such as merger.add's past its
+// cap, ends the match with it). If OSV-Scanner itself fails (exit code, memory cap), osvGaps lists what it could not
+// check and the scan goes on: a retry would fail the same way, and what it reported before failing (whole packages)
+// stays added. Any other error fails the scan. eolGaps: one per end-of-life distro Grype names.
+func (s *Service) match(ctx context.Context, sbom, dbUser string, add func(report) error) (osvGaps, eolGaps []coverageGap, err error) {
 	osvIn := filepath.Join(filepath.Dir(sbom), "osv.cdx.json")
 	var distro string
 	var locs map[string][]string
@@ -1536,41 +1560,48 @@ func (s *Service) match(ctx context.Context, sbom, dbUser string) (reports []rep
 		osvGaps, locs, distro, err = osvSBOM(f, w)
 		return err
 	}); err != nil {
-		return nil, nil, nil, &classErr{"scanner_failed", fmt.Errorf("osv-scanner SBOM: %w", err)}
+		return nil, nil, &classErr{"scanner_failed", fmt.Errorf("osv-scanner SBOM: %w", err)}
 	}
 	defer os.Remove(osvIn)
 	if err := os.Chmod(osvIn, 0o644); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	gr := grype
 	if d := grypeDistro(distro); d != "" {
 		gr.cmd = append(slices.Clip(grype.cmd), "--distro", d)
 	}
-	add := func(r report) { reports = append(reports, r) }
+	var addErr error // the report is read to its end either way: the sandbox's exit is what tells a matcher failed
+	put := func(r report) {
+		if addErr == nil {
+			addErr = add(r)
+		}
+	}
 	for _, m := range []struct {
 		sc    *scanner
 		db    string
 		in    string
 		parse func(io.Reader) error
-	}{{&gr, "grype", sbom, func(r io.Reader) (err error) { eolGaps, err = parseGrype(r, add); return err }},
-		{&osv, "osv", osvIn, func(r io.Reader) error { return parseOSV(r, locs, add) }}} {
+	}{{&gr, "grype", sbom, func(r io.Reader) (err error) { eolGaps, err = parseGrype(r, put); return err }},
+		{&osv, "osv", osvIn, func(r io.Reader) error { return parseOSV(r, locs, put) }}} {
 		spec := docker.Spec{User: dbUser, Mounts: []docker.Mount{
 			{Type: "bind", Source: m.in, Target: "/in/sbom.cdx.json", ReadOnly: true},
 			{Type: "bind", Source: filepath.Join(s.VulnDB, m.db), Target: "/db", ReadOnly: true}, docker.Tmp}}
-		n := len(reports)
 		steps(ctx).start(m.sc.title)
 		err := s.sandboxed(ctx, m.sc, spec, m.parse)
+		if addErr != nil {
+			return nil, nil, addErr
+		}
 		if c := errClass(ctx, err); m.sc == &osv && (c == "scanner_failed" || c == "scanner_oom") {
-			slog.Warn("osv-scanner failed, Grype's matches kept, its packages are coverage gaps", "err", err)
+			slog.Warn("osv-scanner failed, its packages are coverage gaps", "err", err)
 			steps(ctx).end(m.sc.title)
-			return reports[:n], osvGaps, eolGaps, nil
+			return osvGaps, eolGaps, nil
 		}
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 		steps(ctx).end(m.sc.title)
 	}
-	return reports, nil, eolGaps, nil
+	return nil, eolGaps, nil
 }
 
 // fingerprintCol is the fingerprint clients may see (SARIF partialFingerprints, /v1/findings): the stored key,

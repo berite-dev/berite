@@ -1,4 +1,4 @@
-// gosec fixture (D41): every issue below is on purpose; yaml.v3 is not in the sandbox (offline).
+// gosec fixture: every issue below is on purpose; yaml.v3 is not in the sandbox (offline).
 package main
 
 import (

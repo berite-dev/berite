@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -48,14 +49,20 @@ type vexFile struct {
 	err        error
 }
 
-// readVEXFiles reads root's .openvex.json and the .json files right inside .vex/ (no recursion), as readIgnoreFile
+// readVEXFiles reads root's .openvex.json and the .json files right inside .vex/ (no recursion), as readTreeFile
 // reads .beriteignore: a symlink, FIFO, nested folder or .vex that is no folder comes back as an error to report.
 func readVEXFiles(root *os.Root) (files []vexFile) {
+	total := 0
 	add := func(name string) {
+		if total > maxVEXTree { // parseVEXFiles already reports the file that went over; the rest are not read
+			files = append(files, vexFile{name: name, err: fmt.Errorf("not read: the VEX files are over %d MiB together", maxVEXTree>>20)})
+			return
+		}
 		if data, err := readTreeFile(root, name, maxVEXFile); data != nil || err != nil {
 			f := vexFile{name: name, err: err}
 			if data != nil {
 				f.data = *data
+				total += len(f.data)
 			}
 			files = append(files, f)
 		}
@@ -392,9 +399,38 @@ func storeVEX(ctx context.Context, tx pgx.Tx, asset, source string, scanID *int6
 
 var errUnknownAsset = errors.New("unknown asset: give the asset of a scan (a scanned path, repo URL, image or sbom://<product>)")
 
+var errVEXFull = fmt.Errorf("this asset's VEX documents together would be over %d documents, %d statements or %d MiB stored: delete or merge documents first",
+	maxVEXDocs, maxVEXStatements, maxVEXStored>>20)
+
+// vexRoom is errVEXFull when d would take the asset past its limits. Applying loads the statements of all the
+// asset's documents, so together they get one document's limits; listing them holds each document's id and author,
+// so documents are counted and those bytes stored too. The lock: two uploads at once can't both take the last room.
+func vexRoom(ctx context.Context, tx pgx.Tx, asset string, d *vexDoc) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(25, hashtext($1))`, asset); err != nil {
+		return err
+	}
+	var docs, n, stored int
+	if err := tx.QueryRow(ctx, `SELECT count(*), coalesce(sum(octet_length(doc_id) + octet_length(author)), 0) FROM vex_document WHERE asset = $1`,
+		asset).Scan(&docs, &stored); err != nil {
+		return err
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*), $2::bigint + coalesce(sum(octet_length(array_to_string(s.vulns, '')) + octet_length(s.justification) +
+		octet_length(s.note) + octet_length(s.action)), 0) FROM vex_statement s JOIN vex_document d ON d.id = s.document_id WHERE d.asset = $1`,
+		asset, stored).Scan(&n, &stored); err != nil {
+		return err
+	}
+	if docs+1 > maxVEXDocs || n+len(d.Statements) > maxVEXStatements || stored+d.stored+len(d.DocID)+len(d.Author) > maxVEXStored {
+		return errVEXFull
+	}
+	return nil
+}
+
 // vexAsset is the stored asset raw names: as a scan stores it, or a path relative to BERITE_SCAN_ROOT as the API shows
 // paths. errUnknownAsset when no scan has it.
 func (s *Service) vexAsset(ctx context.Context, raw string) (string, error) {
+	if !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) { // Postgres refuses either in text: no asset has one
+		return "", errUnknownAsset
+	}
 	cands := []string{raw}
 	if p, err := Resolve(s.Root, raw); err == nil {
 		cands = append(cands, p)
@@ -409,12 +445,22 @@ func (s *Service) vexAsset(ctx context.Context, raw string) (string, error) {
 
 // PostVEX handles POST /v1/vex?asset=<asset> with an OpenVEX or CycloneDX VEX document (≤ 5 MiB, ≤ 10,000
 // statements), applied at once: 201 {"id", "statements", "matched", "ignored", "unmatched"}. A document id already
-// on the asset is replaced by a higher version (409 for a lower or equal one); 400 bad VEX or an unknown asset.
+// on the asset is replaced by a higher version (409 for a lower or equal one); 400 bad VEX, an unknown asset, or an
+// asset whose documents together would pass one document's limits; 429 + Retry-After while an import or upload runs.
 func (s *Service) PostVEX(w http.ResponseWriter, r *http.Request) {
 	switch ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct {
 	case "application/json", "application/openvex+json", "application/vnd.cyclonedx+json":
 	default:
 		web.JSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json, application/openvex+json or application/vnd.cyclonedx+json"})
+		return
+	}
+	// One upload at a time, shared with SARIF and SBOM imports: each parse holds up to ~20 MiB of the api's 64.
+	select {
+	case importSlot <- struct{}{}:
+		defer func() { <-importSlot }()
+	default:
+		w.Header().Set("Retry-After", "10")
+		web.JSON(w, http.StatusTooManyRequests, map[string]string{"error": "another import is running; retry later"})
 		return
 	}
 	ctx := r.Context()
@@ -458,6 +504,9 @@ func (s *Service) PostVEX(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if err := vexRoom(ctx, tx, asset, d); err != nil {
+			return err
+		}
 		if out.ID, err = storeVEX(ctx, tx, asset, "upload", nil, d); errors.Is(err, pgx.ErrNoRows) {
 			return &vexConflict{d.Version} // a concurrent upload of the same document
 		} else if err != nil {
@@ -490,7 +539,7 @@ func vexFail(w http.ResponseWriter, what string, err error) {
 	var ve *vexError
 	var vc *vexConflict
 	switch {
-	case errors.As(err, &ve), errors.Is(err, errUnknownAsset):
+	case errors.As(err, &ve), errors.Is(err, errUnknownAsset), errors.Is(err, errVEXFull):
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case errors.As(err, &vc):
 		web.JSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
@@ -520,22 +569,18 @@ func (s *Service) ListVEX(w http.ResponseWriter, r *http.Request) {
 		Statements int        `json:"statements"`
 		Matched    int        `json:"matched"` // findings whose statement comes from it
 	}
-	rows, _ := s.Pool.Query(r.Context(), `SELECT d.id, d.source, d.scan_id, d.format, d.doc_id, d.version, d.author, d.issued_at, d.uploaded_at,
+	rows, err := s.Pool.Query(r.Context(), `SELECT d.id, d.source, d.scan_id, d.format, d.doc_id, d.version, d.author, d.issued_at, d.uploaded_at,
 		(SELECT count(*) FROM vex_statement s WHERE s.document_id = d.id),
 		(SELECT count(*) FROM finding f WHERE f.kind = 'dependency' AND f.vex->'document_id' = to_jsonb(d.id))
 		FROM vex_document d WHERE d.asset = $1 ORDER BY d.id DESC`, asset)
-	docs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (doc, error) {
-		var d doc
-		return d, row.Scan(&d.ID, &d.Source, &d.ScanID, &d.Format, &d.DocID, &d.Version, &d.Author, &d.Issued, &d.Uploaded, &d.Statements, &d.Matched)
-	})
 	if err != nil {
 		vexFail(w, "list vex", err)
 		return
 	}
-	if docs == nil {
-		docs = []doc{}
-	}
-	web.JSON(w, http.StatusOK, map[string]any{"documents": docs})
+	var d doc
+	stream(w, rows, "documents", func() (any, error) {
+		return &d, rows.Scan(&d.ID, &d.Source, &d.ScanID, &d.Format, &d.DocID, &d.Version, &d.Author, &d.Issued, &d.Uploaded, &d.Statements, &d.Matched)
+	})
 }
 
 // DeleteVEX handles DELETE /v1/vex/{id}: 204, and the findings it ignored reopen at once; 404 unknown id.

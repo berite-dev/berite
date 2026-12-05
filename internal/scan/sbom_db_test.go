@@ -162,6 +162,11 @@ func TestSBOMImport(t *testing.T) {
 	if _, p, sb := accepted("spdx product", code, out, hdr, 1, 0); p != "sbom://"+tag+"-app" || sb["version"] != "3.0" || sb["spec_version"] != "2.2" {
 		t.Errorf("spdx product: %s %v", p, sb)
 	}
+	// Trivy's SPDX names the described image name:tag with no version, as its CycloneDX does: the tag is the version
+	code, out, hdr = post("", "application/spdx+json", strings.ReplaceAll(string(trivy), "/w/a.tar", tag+"-img:3.12-alpine"))
+	if _, p, sb := accepted("spdx image tag", code, out, hdr, 15, 0); p != "sbom://"+tag+"-img" || sb["product"] != tag+"-img" || sb["version"] != "3.12-alpine" {
+		t.Errorf("spdx image tag: %s %v", p, sb)
+	}
 
 	// The scan API shows the SBOM line and filters by type.
 	w := call(t, s.Get, "/v1/scans/"+strconv.FormatInt(id, 10), "id", strconv.FormatInt(id, 10))
@@ -181,8 +186,8 @@ func TestSBOMImport(t *testing.T) {
 			n++
 		}
 	}
-	if n != 7 {
-		t.Errorf("?type=sbom: %d of 7", n)
+	if n != 8 {
+		t.Errorf("?type=sbom: %d of 8", n)
 	}
 	r := httptest.NewRequest("GET", "/v1/scans?type=bogus", nil)
 	rw := httptest.NewRecorder()

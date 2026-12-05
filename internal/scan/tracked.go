@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -112,8 +113,9 @@ func copyTracked(src *os.Root, dst string, chown bool) (tracked []string, err er
 		if mode>>12 != 0o10 || flags>>12&3 > 1 { // regular files only; one stage of a merge conflict
 			continue
 		}
-		tracked = append(tracked, string(path))
-		if err := copyFile(src, out, string(path), mode&0o111 != 0, chown); err != nil {
+		name := string(path)
+		tracked = append(tracked, strings.ToValidUTF8(name, "\uFFFD")) // as a scanner's JSON report names it; Postgres refuses invalid UTF-8
+		if err := copyFile(src, out, name, mode&0o111 != 0, chown); err != nil {
 			return nil, err
 		}
 	}

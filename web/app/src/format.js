@@ -27,7 +27,12 @@ function urlPath(f) {
 /** Where a finding lives: file:line for code, package@version for a dependency, method + URL path for DAST. */
 // the UI word for kind `sast` is "Code"; every other kind shows as the API spells it
 export const kindName = (k) => ({ sast: 'Code', cloud: 'Cloud', crypto: 'Crypto' }[k] ?? k)
-export const where = (f) => (f.kind === 'dast' ? urlPath(f) : f.kind === 'cloud' ? shortResource(f.resource) : f.purl ? pkg(f.purl) : f.line && f.file ? `${f.file}:${f.line}` : f.file || '')
+export const where = (f) => (f.kind === 'dast' ? urlPath(f) : f.kind === 'cloud' ? shortResource(f.resource) : f.purl ? pkg(f.purl) : f.line && f.file ? `${reveal(f.file)}:${f.line}` : reveal(f.file) || '')
+
+// format, default-ignorable and variation-selector runes, controls and U+2028/9; tab and newline stay (the API's gap text keeps them)
+const HIDDEN = /(?![\t\n])[\p{Cc}\p{Cf}\p{DI}\p{VS}\u2028\u2029]/gu
+/** A scanned file name (or gap text) with its hidden runes written out as \u{202E}: names are stored raw, and an RLO reorders even inside <bdi>. */
+export const reveal = (s) => s && s.replace(HIDDEN, (c) => `\\u{${c.codePointAt(0).toString(16).toUpperCase()}}`)
 
 // cloud providers as the UI names them, with what each calls its account, resource id and region
 // (Prowler gives the Azure tenant as the account of tenant-wide Entra results; a GCP resource uid is often a numeric id)
@@ -59,7 +64,6 @@ export function twin(url, urls) {
   const twins = urls.filter((u) => u && u !== url && fullName(u) === fullName(url))
   return twins.length ? ` ·\u00a0${twins.some((u) => prov(u) === prov(url)) ? host(url) : prov(url)}` : ''
 }
-export const repoName = (url, urls) => fullName(url) + twin(url, urls)
 
 /** A ref as people read it: a full commit sha (a PR head) cut to 7 characters, a branch as is. */
 export const shortRef = (ref) => (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref ?? '') ? ref.slice(0, 7) : ref ?? 'HEAD')
@@ -112,8 +116,12 @@ export function repoOf(asset, scans) {
   }
   return asset
 }
-/** The Findings filter's label of a finding's asset: a cloud finding's asset is its provider, so its account goes with it. */
-export const assetOf = (f, scans) => (f.kind === 'cloud' ? cloudLabel(f.asset, [f.account]) : repoOf(f.asset, scans))
+/**
+ * The Findings filter's label of a finding's asset: a cloud finding's asset is its provider, so its account goes with it;
+ * an SBOM import's asset sbom://<product> reads "<product> (SBOM)" as in scanLabel, apart from a directory of that name.
+ */
+export const assetOf = (f, scans) => (f.kind === 'cloud' ? cloudLabel(f.asset, [f.account])
+  : f.asset.startsWith('sbom://') ? `${f.asset.slice(7)} (SBOM)` : repoOf(f.asset, scans))
 
 /** Prowler's remediation is Markdown: its **bold** and `code` marks dropped, so it reads as plain text (never rendered as HTML). */
 export const plainMd = (t) => t.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/`([^`\n]+)`/g, '$1')
@@ -144,7 +152,7 @@ export const vexStatus = (v) => ({ not_affected: 'Not affected', fixed: 'Fixed',
 export const vexBase = (asset) => (/^https:\/\//.test(asset) ? asset.replace(/#pr\/\d+$|@.*$/, '') : asset)
 /** Triage an agent made over MCP, from the note's mark: 'ignored' ("[via MCP] <note>"), 'restored' (the trace
  * "[via MCP] restored (was ignored as …)" an MCP restore leaves on an open or fixed finding; a REST restore clears it), else ''. */
-export const viaMcp = (f) => (!f.ignored_note?.startsWith('[via MCP] ') || f.ignored_reason === 'ignore_file' ? ''
+export const viaMcp = (f) => (!f.ignored_note?.startsWith('[via MCP] ') || ['ignore_file', 'vex'].includes(f.ignored_reason) ? ''
   : f.status === 'ignored' ? 'ignored' : 'restored')
 
 /** A license finding's license as the UI says it ("unknown" means the lockfile gave none). */
@@ -153,7 +161,7 @@ export const licenseText = (f) => (f.license === 'unknown' ? 'No license found' 
 /** Why a license finding exists; rule_id is license-unknown or license-denied. The API doesn't expose the list in effect. */
 export const licenseWhy = (f) => (f.rule_id === 'license-denied'
   ? `${f.license} is on the license deny list (BERITE_LICENSE_DENY on the worker; by default the source-available licenses BUSL-1.1, SSPL-1.0, Elastic-2.0 and Commons-Clause).`
-  : `${f.file || 'The lockfile'} lists this package without a license, so Berite can’t tell what it may be used under. Check the package’s own license.`)
+  : `${reveal(f.file) || 'The lockfile'} lists this package without a license, so Berite can’t tell what it may be used under. Check the package’s own license.`)
 
 // what a crypto finding's rule looks at; weak-key and dsa judge the algorithm a key or certificate uses
 const CRYPTO_ASSETS = { 'cert-expired': 'Certificate', 'cert-expiring': 'Certificate', 'private-key': 'Private key', 'private-key-encrypted': 'Encrypted private key', 'weak-key': 'Key algorithm', dsa: 'Key algorithm' }
@@ -170,7 +178,7 @@ export function cryptoRows(f) {
     else if (k === 'Also at') also.push([k, v])
     else rows.push(k ? [CRYPTO_LABELS[k] ?? k, v] : ['Details', line])
   }
-  return [['Asset', CRYPTO_ASSETS[f.rule_id.replace(/^berite\.crypto\./, '')] ?? 'Crypto asset'], ...rows, ['Path', f.file || '—'], ...also, ['Layer', f.resource || '—']]
+  return [['Asset', CRYPTO_ASSETS[f.rule_id.replace(/^berite\.crypto\./, '')] ?? 'Crypto asset'], ...rows, ['Path', reveal(f.file) || '—'], ...also, ['Layer', f.resource || '—']]
 }
 /** "Crypto inventory: 3 certificates, 3 keys (2 private), 3 algorithms · 150 trust-store certificates not checked." (scan.crypto) */
 export const cryptoText = (c) => `Crypto inventory: ${plural(c.certificates, 'certificate')}, ${plural(c.keys, 'key')}${c.private_keys ? ` (${c.private_keys.toLocaleString('en')} private)` : ''}, ${plural(c.algorithms, 'algorithm')}${c.trust_store ? ` · ${plural(c.trust_store, 'trust-store certificate')} not checked` : ''}.`

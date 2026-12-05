@@ -185,6 +185,24 @@ func TestCheckGoVulnDB(t *testing.T) {
 	}
 }
 
+// TestReachWholeScanGap: a reachability gap for every module (no usable Go vuln DB) names the whole tree (.), not a
+// go.mod the tree may not have.
+func TestReachWholeScanGap(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "svc"), 0o700)
+	os.WriteFile(filepath.Join(dir, "svc", "go.mod"), []byte("module example.com/svc\n"), 0o600)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	s := &Service{VulnDB: t.TempDir()}
+	_, gaps, err := s.reachability(context.Background(), dir, root, "", func() error { return nil })
+	if err != nil || len(gaps) != 1 || gaps[0].File != "." || gaps[0].Reason != reachDBGapReason || gaps[0].Count != 1 {
+		t.Errorf("%v: %+v", err, gaps)
+	}
+}
+
 // TestCleanupBlob: cleanup removes what a dead attempt left in the scan dir (image tarball, Syft's tmp,
 // writeFile's .tmp-*, the unpacked layers), and keeps the scan's own files.
 func TestCleanupBlob(t *testing.T) {

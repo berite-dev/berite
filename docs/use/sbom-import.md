@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-03
+revision_date: 2026-12-05
 ---
 
 # Import an SBOM
@@ -41,13 +41,15 @@ Add `?name=shop-api` to set the product yourself. [Imports](../api/imports.md#sb
 
 A file can be up to 50 MiB and 100,000 components, with at most 8 MiB of groups, names and versions, 100,000 license ids and 4 MiB of license text in all. CycloneDX XML, SPDX tag-value and SPDX 3 are refused with a message that says which format to export instead.
 
-An SBOM with more than about 20,000 vulnerability matches can be too big for the vulnerability check. That is several thousand vulnerable packages, or several old Linux kernel packages, which match about 8,000 each. Then the scan ends `failed` with `scanner_oom`, the app says a scanner ran out of memory, and nothing is marked fixed. The worker log names the scanner. Split the SBOM, for example one per image or service, and import each part under its own product.
+Matches of one vulnerability in several versions of a package merge into one finding as they are read, so 5 old Linux kernel packages of one name (about 40,000 matches) give about 8,300 findings and the scan ends `done`. When the findings being merged would pass 24 MiB in the worker (about 13,000 findings with long descriptions, for example several old kernels under different package names), or a matcher runs out of its own memory, the scan ends `failed` with `scanner_oom`, the app says a scanner ran out of memory, and nothing is marked fixed. The worker log says which. Split the SBOM, for example one per image or service, and import each part under its own product.
 
 Berite keeps only each component's type, group, name, version, package URL, CPE and licenses. Nested components count as components. File entries are left out, and so is the product itself. The file you sent isn't stored, and Berite never fetches a URL it names.
 
+Vulnerabilities of an OS package (apk, deb, rpm) are published for its source package: `libc6` is matched as `glibc`. Syft writes the source package in the package URL (`upstream=glibc`). Trivy writes it in a property of the component instead, so Berite reads that one property (`aquasecurity:trivy:SrcName`, with its version) from a CycloneDX file and adds it to the package URL the same way. Trivy's SPDX files don't have it in a field Berite reads, so for OS packages a Trivy SPDX file finds fewer vulnerabilities than Trivy's CycloneDX or Syft's SBOM of the same image.
+
 ## Name the product
 
-The product is `?name=` (the **Product** field in the app). Without it, Berite takes the name the SBOM gives its subject: `metadata.component.name` in CycloneDX, the package the document describes in SPDX. The product's version comes from the same place and is shown, but it isn't part of the product. A container image named `name:tag` with no version, as Trivy names it, gives the product `name` and the version `tag`, so the next tag adds a version of the same product.
+The product is `?name=` (the **Product** field in the app). Without it, Berite takes the name the SBOM gives its subject: `metadata.component.name` in CycloneDX, the package the document describes in SPDX. The product's version comes from the same place and is shown, but it isn't part of the product. A container image named `name:tag` with no version, as Trivy names it in CycloneDX and SPDX, gives the product `name` and the version `tag`, so the next tag adds a version of the same product.
 
 An SBOM made from a folder often names the folder, such as `/src`. Berite refuses that name, so give one:
 

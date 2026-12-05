@@ -175,10 +175,17 @@ func TestSBOMScanE2E(t *testing.T) {
 		!bytes.Contains(spdxOut, []byte("minimist")) || !bytes.Contains(sarifOut, []byte("pkg:npm/lodash@4.17.20")) {
 		t.Errorf("exports: cdx %.200s\nspdx %.200s\nsarif %.200s", cdxOut, spdxOut, sarifOut)
 	}
-	// the SPDX export names the product, as the CycloneDX one does (not Syft's "unknown")
-	var spdxDoc struct{ Name string }
-	if json.Unmarshal(spdxOut, &spdxDoc); spdxDoc.Name != tag+"-gw" {
-		t.Errorf("SPDX export named %q, want %q", spdxDoc.Name, tag+"-gw")
+	// the SPDX export names the product and its version, as the CycloneDX one does (not Syft's "unknown")
+	var spdxDoc struct {
+		Name     string
+		Packages []struct{ Name, SPDXID, VersionInfo string }
+	}
+	json.Unmarshal(spdxOut, &spdxDoc)
+	i := slices.IndexFunc(spdxDoc.Packages, func(p struct{ Name, SPDXID, VersionInfo string }) bool {
+		return strings.HasPrefix(p.SPDXID, "SPDXRef-DocumentRoot-")
+	})
+	if spdxDoc.Name != tag+"-gw" || i < 0 || spdxDoc.Packages[i].Name != tag+"-gw" || spdxDoc.Packages[i].VersionInfo != "1.0" {
+		t.Errorf("SPDX export named %q, root %+v, want %q 1.0", spdxDoc.Name, spdxDoc.Packages, tag+"-gw")
 	}
 
 	// v2 without lodash (4 of 5 components): lodash fixed on this product only, no warning
@@ -504,5 +511,35 @@ func TestSBOMScanRealShapes(t *testing.T) {
 				t.Errorf("the image's own package has a finding: %s", k)
 			}
 		}
+	}
+
+	// Trivy keeps an OS package's source package in its properties (nginx:1.30.7-alpine's libcrypto3 is built from
+	// openssl, whose advisories Grype matches it by)
+	src := func(name string) string {
+		return `"properties":[{"name":"aquasecurity:trivy:SrcName","value":"` + name + `"}]`
+	}
+	upload(tag+"-apk", "application/vnd.cyclonedx+json", cdx(`{"type":"operating-system","name":"alpine","version":"3.24.4"},
+		{"type":"library","name":"libcrypto3","version":"3.5.9-r0","purl":"pkg:apk/alpine/libcrypto3@3.5.9-r0?arch=x86_64&distro=3.24.4",`+src("openssl")+`}`))
+	n := 0
+	for k := range findings("sbom://" + tag + "-apk") {
+		if strings.HasPrefix(k, "dependency pkg:apk/alpine/libcrypto3@3.5.9-r0?") && strings.Contains(k, "upstream=openssl") {
+			n++
+		}
+	}
+	if n == 0 {
+		t.Errorf("libcrypto3 has no finding of openssl's: %v", findings("sbom://"+tag+"-apk"))
+	}
+
+	// Syft's SPDX of penpotapp/backend: Maven packages have no group there, and args4j's group is its name; their
+	// licence findings carry their Maven purls, as from the image's CycloneDX
+	mvn := func(id, name, purl, lic string) string {
+		return `{"SPDXID":"SPDXRef-` + id + `","name":"` + name + `","versionInfo":"` + purl[strings.LastIndexByte(purl, '@')+1:] + `","licenseDeclared":"` + lic +
+			`","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"` + purl + `"}]}`
+	}
+	upload(tag+"-mvn", "application/spdx+json", spdx(mvn("a", "args4j", "pkg:maven/args4j/args4j@2.33", "NOASSERTION")+","+
+		mvn("b", "scrypt", "pkg:maven/clojurewerkz/scrypt@1.2.0", "NOASSERTION")+","+mvn("c", "scrypt", "pkg:maven/com.lambdaworks/scrypt@1.4.0", "Apache-2.0"), ""))
+	got = findings("sbom://" + tag + "-mvn")
+	if !got["license pkg:maven/args4j/args4j@2.33 ."] || !got["license pkg:maven/clojurewerkz/scrypt@1.2.0 ."] {
+		t.Errorf("Maven licence findings from SPDX: %v", got)
 	}
 }

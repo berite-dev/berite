@@ -182,7 +182,7 @@ test.describe('needs BERITE_SCAN_ROOT', () => {
   });
 
   for (const [name, hostile] of Object.entries(HOSTILE)) {
-    test(`TC-44 a scanned repo cannot hide its secrets (SEC-03): ${name}`, async ({ request }) => {
+    test(`TC-44 a scanned repo cannot hide its secrets: ${name}`, async ({ request }) => {
       const seed = await seedSecretDir(hostile.suffix);
       for (const [f, body] of Object.entries(hostile.files?.(seed.fileName) ?? {})) {
         await writeFile(join(root!, seed.dirName, f), body);

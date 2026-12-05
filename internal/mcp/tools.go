@@ -77,7 +77,8 @@ var tools = []*tool{
 	{name: "list_findings", title: "List findings", in: listFindingsIn, out: listFindingsOut, run: listFindings,
 		desc: "List findings, newest first, or highest risk first with sort=risk. Same filters as GET /v1/findings: status " +
 			"open|fixed|ignored|all (default all; use open for what to fix), kind secret|dependency|iac|license|dast|sast|" +
-			"cloud|all, reachable true|false|unknown (Go dependencies), kev=true (known exploited only). Paged: pass " +
+			"cloud|all, reachable true|false|unknown (Go dependencies), kev=true (known exploited only), scan=<id> (what " +
+			"that scan saw last). Paged: pass " +
 			"next_cursor back as cursor with the same filters until it is null; limit 1-200, default 50; a page can hold " +
 			"fewer rows to stay under 256 KB." + untrusted},
 	{name: "get_finding", title: "Get a finding", in: idIn, out: findingSchema, run: getFinding,
@@ -445,6 +446,7 @@ func listFindings(s *Server, ctx context.Context, args json.RawMessage) (any, er
 		Kind      string `json:"kind"`
 		Reachable string `json:"reachable"`
 		KEV       bool   `json:"kev"`
+		Scan      *int64 `json:"scan"`
 		Sort      string `json:"sort"`
 		Limit     *int   `json:"limit"`
 		Cursor    string `json:"cursor"`
@@ -464,6 +466,9 @@ func listFindings(s *Server, ctx context.Context, args json.RawMessage) (any, er
 	}
 	if in.KEV {
 		q.Set("kev", "true")
+	}
+	if in.Scan != nil { // 0 too: REST refuses an id below 1, as for scan=0
+		q.Set("scan", strconv.FormatInt(*in.Scan, 10))
 	}
 	return s.list(ctx, "list_findings", "findings", s.svc.Findings, "/v1/findings", q, in.Cursor, limit)
 }

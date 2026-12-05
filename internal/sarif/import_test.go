@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
 // TestImport: the SARIF import walk on hostile and odd inputs. Valid logs give their tools and results in order;
@@ -28,21 +30,21 @@ func TestImport(t *testing.T) {
 		})
 		return
 	}
-	deep := strings.Repeat(`{"a":`, MaxDepth) + "1" + strings.Repeat("}", MaxDepth)
+	deep := strings.Repeat(`{"a":`, jsonstream.MaxDepth) + "1" + strings.Repeat("}", jsonstream.MaxDepth)
 	many := `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"x"}},"results":[` +
 		strings.TrimSuffix(strings.Repeat(`{"ruleId":"r"},`, MaxResults+1), ",") + `]}]}`
 	bigPending := `{"version":"2.1.0","runs":[{"results":[` + strings.TrimSuffix(strings.Repeat(`{"ruleId":"r","message":{"text":"`+
 		strings.Repeat("x", 512<<10)+`"}},`, 17), ",") + `],"tool":{"driver":{"name":"x"}}}]}`
-	bigString := `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"` + strings.Repeat("x", MaxString) + `"}}}]}`
+	bigString := `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"` + strings.Repeat("x", jsonstream.MaxString) + `"}}}]}`
 	bigResult := `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"x"}},"results":[{"ruleId":"r","properties":{"p":[` +
-		strings.TrimSuffix(strings.Repeat(`"`+strings.Repeat("x", MaxString-8)+`",`, 3), ",") + `]}}]}]}`
+		strings.TrimSuffix(strings.Repeat(`"`+strings.Repeat("x", jsonstream.MaxString-8)+`",`, 3), ",") + `]}}]}]}`
 	result := func(r string) string {
 		return `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"x"}},"results":[` + r + `]}]}`
 	}
 	nRuns := func(n int, name string) string {
 		return `{"version":"2.1.0","runs":[` + strings.TrimSuffix(strings.Repeat(`{"tool":{"driver":{"name":"`+name+`"}}},`, n), ",") + `]}`
 	}
-	tags := `{"properties":{"tags":[` + strings.Repeat(`"",`, MaxItems/2) + `""]}},`
+	tags := `{"properties":{"tags":[` + strings.Repeat(`"",`, jsonstream.MaxItems/2) + `""]}},`
 	manyTags := `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"x","rules":[` + strings.TrimSuffix(strings.Repeat(tags, 25), ",") + `]}}}]}`
 	secret := strings.Repeat("S3CRET", 10)
 	tools11 := `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"t"}}}`
@@ -72,28 +74,28 @@ func TestImport(t *testing.T) {
 		{"wrong version", `{"version":"2.0.0","runs":[]}`, `version must be "2.1.0"`, nil, nil},
 		{"no runs", `{"version":"2.1.0"}`, "at least one run", nil, nil},
 		{"empty runs", `{"version":"2.1.0","runs":[]}`, "at least one run", nil, nil},
-		{"too deep", `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"T"}},"properties":` + deep + `}]}`, ErrTooDeep.Error(), nil, nil},
+		{"too deep", `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"T"}},"properties":` + deep + `}]}`, "JSON nested deeper than 64 levels", nil, nil},
 		{"brackets inside strings don't count", `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"` + strings.Repeat(`[{\"`, 100) + `"}}}]}`,
 			"", []string{strings.Repeat(`[{"`, 100)}, nil},
 		{"too many results", many, fmt.Sprintf("more than %d results", MaxResults), nil, nil},
 		{"too much before tool", bigPending, "results before \"tool\"", nil, nil},
 		{"string over 1 MiB", bigString, "a JSON string over 1 MiB", nil, nil},
-		{"result over 2 MiB", bigResult, "a result or rule over 2 MiB", nil, nil},
+		{"result over 2 MiB", bigResult, "a JSON value over 2 MiB", nil, nil},
 		{"whitespace runs (kept inside strings)", airy, "", []string{"T  \n x"}, []string{"T  \n x/a/"}},
 		{"not an object", `[1,2]`, "expected an object", nil, nil},
 		{"runs not an array", `{"version":"2.1.0","runs":{}}`, "expected an array", nil, nil},
 		{"truncated", `{"version":"2.1.0","runs":[{"tool":`, "invalid SARIF", nil, nil},
 		{"trailing data", `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"T"}}}]} {}`, "trailing data", nil, nil},
 		{"empty body", ``, "invalid SARIF", nil, nil},
-		{"too many items in a result", result(`{"ruleId":"r","locations":[` + strings.Repeat(`{},`, MaxItems+2000) + `{}]}`),
-			fmt.Sprintf("over %d items", MaxItems), nil, nil},
+		{"too many items in a result", result(`{"ruleId":"r","locations":[` + strings.Repeat(`{},`, jsonstream.MaxItems+2000) + `{}]}`),
+			fmt.Sprintf("over %d items", jsonstream.MaxItems), nil, nil},
 		{"rules over the held budget (tags)", manyTags, "rules (and results before \"tool\") over 8 MiB", nil, nil},
 		{"too many runs", nRuns(MaxRuns+1, "T"), fmt.Sprintf("more than %d runs", MaxRuns), nil, nil},
 		{"20 runs of one tool", nRuns(MaxRuns, "T"), "", slices.Repeat([]string{"T"}, MaxRuns), nil},
 		{"too many tools", tools11, fmt.Sprintf("more than %d tools", MaxTools), nil, nil},
-		{"long literal", `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"x","n":` + strings.Repeat("1", MaxLiteral+1) + `}}}]}`,
+		{"long literal", `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"x","n":` + strings.Repeat("1", jsonstream.MaxLiteral+1) + `}}}]}`,
 			"literal over 64 bytes", nil, nil},
-		{"type error quotes no value", `{"version":` + strings.Repeat("9", MaxLiteral) + `}`, "a number where string is expected", nil, nil},
+		{"type error quotes no value", `{"version":` + strings.Repeat("9", jsonstream.MaxLiteral) + `}`, "a number where string is expected", nil, nil},
 		{"shape error quotes no string", `{"version":"2.1.0","runs":"` + secret + `"}`, "expected an array, got a string", nil, nil},
 		{"syntax error", `{"version":"2.1.0","runs":[` + secret + `]}`, "malformed JSON near byte", nil, nil},
 	} {
@@ -184,7 +186,9 @@ func TestImportHeap(t *testing.T) {
 		// version and driver.name stay under the caps too (uncapped: a 16 → 32 MiB buffer before the type error)
 		{"name-flood", stream(`{"version":"2.1.0","runs":[{"tool":{"driver":{"name":[[]`, size/3, func(int) string { return `,[]` }, `]}}}]}`), "over 50000 items"},
 		{"version-flood", stream(`{"version":[[]`, size/3, func(int) string { return `,[]` }, `]}`), "over 50000 items"},
-		{"rules-tags", stream(tool+`{}`, size/(MaxItems*3/2), func(int) string { return `,{"properties":{"tags":[""` + strings.Repeat(`,""`, MaxItems/2) + `]}}` },
+		{"rules-tags", stream(tool+`{}`, size/(jsonstream.MaxItems*3/2), func(int) string {
+			return `,{"properties":{"tags":[""` + strings.Repeat(`,""`, jsonstream.MaxItems/2) + `]}}`
+		},
 			`]}}}]}`), "over 8 MiB"},
 	} {
 		runtime.GC()

@@ -7,10 +7,10 @@ import { signIn } from './app-helpers';
 // A REST restore clears the note, so it shows nothing. /v1/findings + /v1/scans are stubbed with the notes a live
 // instance (BERITE_MCP=on) stores for an MCP ignore, an MCP restore of a human ignore and a REST ignore + restore.
 // Env: BERITE_API_TOKEN, optional BERITE_E2E_OUT.
-// Run: npx playwright test ui/app-d70 --project chromium --no-deps --workers 1
+// Run: npx playwright test ui/app-mcp-triage --project chromium --no-deps --workers 1
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 const T0 = '2026-11-19T12:05:49Z';
-const base = { asset: '/scans/d70ui', kind: 'sast', scanner: 'demo-checker', purl: null, line: 30, first_seen: T0, last_seen: T0,
+const base = { asset: '/scans/mcp-ui', kind: 'sast', scanner: 'demo-checker', purl: null, line: 30, first_seen: T0, last_seen: T0,
   last_seen_scan_id: 1, fixed_at: null, reopened_at: null, reopen_count: 0, fixed_in: [], ignored_reason: null,
   ignored_note: null, ignored_at: null, description: 'Demo.', references: [], cwe: [], kev: null, epss: null, risk: null };
 const sast = (id: number, rule: string, title: string, file: string, severity: string, extra: object = {}) => ({ ...base, id,
@@ -24,7 +24,7 @@ const FINDINGS = [
   sast(4, 'DEMO004', 'Debug mode on', 'src/app.py', 'medium',
     { status: 'ignored', ignored_reason: 'accepted_risk', ignored_at: T0, ignored_note: 'efe: staging only' }), // a human ignore
 ];
-const SCAN = { id: 1, path: 'd70ui', status: 'done', type: 'import', scanner: 'demo-checker', created_at: T0, started_at: T0,
+const SCAN = { id: 1, path: 'mcp-ui', status: 'done', type: 'import', scanner: 'demo-checker', created_at: T0, started_at: T0,
   finished_at: T0, findings: 2, new_findings: 4, fixed_findings: 0, reopened_findings: 0, raw_findings: 4, dup_ratio: 1,
   coverage_gaps: [], findings_by_kind: { sast: 4 }, progress: { done: 1, total: 1, running: [], updated_at: T0 } };
 
@@ -46,7 +46,7 @@ async function axe0(page: Page, what: string) {
   }
 }
 
-test('D70-04a open view: MCP restore badged, REST restore and human ignore plain; the home count links to the MCP ignores', async ({ page }) => {
+test('open view: MCP restore badged, REST restore and human ignore plain; the home count links to the MCP ignores', async ({ page }) => {
   await signIn(page, '#/findings');
   await ready(page);
   expect(await ids(page)).toEqual([3, 2]); // same severity: newest id first
@@ -64,7 +64,7 @@ test('D70-04a open view: MCP restore badged, REST restore and human ignore plain
   await expect(row(page, 1).locator('.rowbtn')).toHaveAttribute('aria-label', /ignored via MCP/);
 });
 
-test('D70-04b detail: MCP ignore note, MCP restore trace, nothing after a REST restore', async ({ page }) => {
+test('detail: MCP ignore note, MCP restore trace, nothing after a REST restore', async ({ page }) => {
   await signIn(page, '#/findings?status=all&f=1');
   await ready(page);
   await expect(dd(page, 'Note')).toHaveText('[via MCP] test fixture, not real');
@@ -82,7 +82,7 @@ test('D70-04b detail: MCP ignore note, MCP restore trace, nothing after a REST r
   await expect(page.locator('aside.detail')).not.toContainText('MCP');
 });
 
-test('D70-04c Triage filter: Via MCP keeps both marks, survives a reload, Show all clears it', async ({ page }) => {
+test('Triage filter: Via MCP keeps both marks, survives a reload, Show all clears it', async ({ page }) => {
   await signIn(page, '#/findings?status=all');
   await ready(page);
   expect(await ids(page)).toEqual([1, 3, 2, 4]);
@@ -98,7 +98,7 @@ test('D70-04c Triage filter: Via MCP keeps both marks, survives a reload, Show a
   expect(await ids(page)).toEqual([1, 3, 2, 4]);
 });
 
-test('D70-04d scan page: count of its findings ignored over MCP, linking to them', async ({ page }) => {
+test('scan page: count of its findings ignored over MCP, linking to them', async ({ page }) => {
   await signIn(page, '#/scans/1');
   const p = page.locator('p.unreported', { hasText: 'over MCP' });
   await expect(p).toHaveText('1 finding last seen in this scan was ignored over MCP by an agent. Show it');
@@ -108,7 +108,7 @@ test('D70-04d scan page: count of its findings ignored over MCP, linking to them
   expect(await ids(page)).toEqual([1]);
 });
 
-test('D70-04e layout + screenshots at 1440 and 390, dark and light', async ({ page }) => {
+test('layout + screenshots at 1440 and 390, dark and light', async ({ page }) => {
   await signIn(page, '#/findings?status=all&via=mcp&f=2');
   await ready(page);
   for (const w of [1440, 390]) {
@@ -116,11 +116,11 @@ test('D70-04e layout + screenshots at 1440 and 390, dark and light', async ({ pa
     for (const colorScheme of ['dark', 'light'] as const) {
       await page.emulateMedia({ colorScheme });
       await noHScroll(page);
-      if (OUT) await page.screenshot({ path: `${OUT}/d70-${w}-${colorScheme}.png`, fullPage: true });
+      if (OUT) await page.screenshot({ path: `${OUT}/mcp-${w}-${colorScheme}.png`, fullPage: true });
     }
   }
   await page.goto('/app/#/findings');
   await ready(page);
   await noHScroll(page);
-  if (OUT) await page.screenshot({ path: `${OUT}/d70-home-390.png` });
+  if (OUT) await page.screenshot({ path: `${OUT}/mcp-home-390.png` });
 });

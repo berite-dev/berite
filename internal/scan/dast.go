@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -490,8 +489,10 @@ func parseNuclei(r io.Reader, add func(dastReport)) error {
 		if !slices.Contains([]string{"critical", "high", "medium", "low"}, sev) {
 			sev = "info" // info, unknown
 		}
-		// {{BaseURL}}/x on a target ending in / gives //x.
-		if o, p, ok := strings.Cut(res.MatchedAt, "://"); ok {
+		// {{BaseURL}}/x on a target ending in / gives //x; ssl templates give host:port.
+		if !strings.Contains(res.MatchedAt, "://") && res.MatchedAt != "" {
+			res.MatchedAt = "https://" + res.MatchedAt + "/"
+		} else if o, p, ok := strings.Cut(res.MatchedAt, "://"); ok {
 			if host, path, ok := strings.Cut(p, "/"); ok && strings.HasPrefix(path, "/") {
 				res.MatchedAt = o + "://" + host + path
 			}
@@ -542,14 +543,14 @@ func (r *dastReport) class() (class, param string) {
 }
 
 // dastBatch upserts found, one row per source.
-func (s *Service) dastBatch(scanID int64, origin, target string, found []dastFinding) *pgx.Batch {
+func (s *Service) dastBatch(scanID int64, origin string, found []dastFinding) *pgx.Batch {
 	batch := &pgx.Batch{}
 	for _, f := range found {
 		k := s.fingerprint(key("dast", origin, f.template, f.keyParam, f.class))
 		for _, src := range f.sources {
 			batch.Queue(upsertFinding, upArgs(up{key: k, kind: "dast", scanner: src.scanner, ruleID: f.ruleID, title: f.title,
 				severity: f.severity, sourceID: src.id, description: f.description, resolution: f.solution, refs: f.refs,
-				url: f.url, method: f.method, parameter: f.param, evidence: f.evidence}, target, scanID)...)
+				url: f.url, method: f.method, parameter: f.param, evidence: f.evidence}, origin+"/", scanID)...)
 		}
 	}
 	return batch
@@ -634,9 +635,7 @@ func mergeDAST(origin string, reps []dastReport) (out []dastFinding, raw int) {
 		if len(out[i].url) > maxURL {
 			out[i].url = strings.ToValidUTF8(out[i].url[:maxURL], "")
 		}
-		if out[i].title = strings.Join(strings.Fields(out[i].title), " "); utf8.RuneCountInString(out[i].title) > maxTitle {
-			out[i].title = string([]rune(out[i].title)[:maxTitle-1]) + "…"
-		}
+		out[i].title = cut(strings.Join(strings.Fields(out[i].title), " "), maxTitle)
 	}
 	return out, raw
 }
@@ -813,10 +812,7 @@ func capped(parse func(io.Reader, func(dastReport)) error, add func(dastReport))
 }
 
 func redact(s string) string {
-	if s = scrub(s); utf8.RuneCountInString(s) > maxEvidence {
-		s = string([]rune(s)[:maxEvidence-1]) + "…"
-	}
-	return s
+	return cut(scrub(s), maxEvidence)
 }
 
 // scrub is redact without the length cut (sast titles and descriptions quote the code they flag).
@@ -1225,8 +1221,14 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 		tpls.Close()
 	}
 
+	return s.saveDAST(ctx, scanID, origin, reps)
+}
+
+// saveDAST merges reps into findings of origin, saves them on the origin's root (a finding is one per origin, whatever
+// path the scan started from; finish lets only a scan of the target that saw one last fix it) and ends the scan.
+func (s *Service) saveDAST(ctx context.Context, scanID int64, origin string, reps []dastReport) error {
 	found, raw := mergeDAST(origin, reps)
-	batch := s.dastBatch(scanID, origin, target, found)
+	batch := s.dastBatch(scanID, origin, found)
 	if err := s.saving(ctx, scanID); err != nil {
 		return err
 	}
@@ -1240,5 +1242,5 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif")); err != nil {
 		return err
 	}
-	return s.finish(ctx, scanID, target, raw, nil, nil)
+	return s.finish(ctx, scanID, origin+"/", raw, nil, nil)
 }

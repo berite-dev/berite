@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,7 @@ import (
 	"github.com/berite-dev/berite/internal/db"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/queue"
+	"github.com/berite-dev/berite/migrations"
 )
 
 // TestDASTScanE2E runs the real ZAP baseline and Nuclei images (pinned data from `berite dbupdate`) against a small
@@ -60,7 +62,7 @@ func TestDASTScanE2E(t *testing.T) {
 	srv.Start()
 	t.Cleanup(srv.Close)
 	target := "http://" + ln.Addr().String() + "/"
-	t.Cleanup(func() { // e2eService cleans up assets under its root; a dast asset is the target URL
+	t.Cleanup(func() { // e2eService cleans up assets under its root; a dast asset is the target origin's root
 		c := context.Background()
 		s.Pool.Exec(c, "DELETE FROM finding WHERE asset = $1", target)
 		s.Pool.Exec(c, "DELETE FROM scan WHERE path = $1", target)
@@ -467,7 +469,7 @@ func TestDASTSampledNeverFixed(t *testing.T) {
 			t.Fatal(err)
 		}
 		found, raw := mergeDAST(origin, reps)
-		if err := pool.SendBatch(ctx, s.dastBatch(id, origin, target, found)).Close(); err != nil {
+		if err := pool.SendBatch(ctx, s.dastBatch(id, origin, found)).Close(); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.finish(ctx, id, target, raw, nil, nil); err != nil {
@@ -481,6 +483,109 @@ func TestDASTSampledNeverFixed(t *testing.T) {
 		if want := 2 + i; fixed != 0 || open != want || items != 1 {
 			t.Errorf("scan %d: fixed %d, open %d, /item findings %d; want 0, %d, 1", i+1, fixed, open, items, want)
 		}
+	}
+}
+
+// A finding is one per origin, so it is stored on the origin's root. Each target sees only its own pages and
+// headers, so a scan fixes only what a scan of the same target saw last: a root scan never fixes a finding only
+// /admin/ can reach, a scan of /admin/ (which sends every header) never fixes the root's missing header. Each target
+// keeps its own rescans. Needs a throwaway Postgres.
+func TestDASTOriginAsset(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	origin := "http://paths-" + randHex(6) + ":80"
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM finding WHERE starts_with(asset, $1)", origin)
+		pool.Exec(context.Background(), "DELETE FROM job WHERE payload->>'scan_id' IN (SELECT id::text FROM scan WHERE starts_with(path, $1))", origin)
+		pool.Exec(context.Background(), "DELETE FROM scan WHERE starts_with(path, $1)", origin)
+	})
+	s := &Service{Pool: pool, BlobDir: t.TempDir(), DASTTargets: []string{origin}}
+	header := dastReport{scanner: "nuclei", ruleID: "http-missing-security-headers:x-frame-options", url: origin + "/", severity: "info"}
+	root := dastReport{scanner: "nuclei", ruleID: "tech-detect:nginx", url: origin + "/", severity: "info"}
+	admin := dastReport{scanner: "nuclei", ruleID: "git-config", url: origin + "/admin/.git/config", severity: "medium"}
+	for i, c := range []struct {
+		path string
+		reps []dastReport
+		want string // statuses of header, root, admin
+	}{
+		{"/", []dastReport{header, root}, "open open"},
+		{"/admin/", []dastReport{admin}, "open open open"},  // every header there: the root's header stays open
+		{"/", []dastReport{header, root}, "open open open"}, // the root never asks for /admin/.git/config
+		{"/admin/", nil, "open open fixed"},
+		{"/", nil, "fixed fixed fixed"},
+	} {
+		var id int64
+		if err := pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, target) VALUES ($1, 'zap,nuclei', $1) RETURNING id", origin+c.path).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.saveDAST(ctx, id, origin, c.reps); err != nil {
+			t.Fatal(err)
+		}
+		var assets []string
+		var status string
+		if err := pool.QueryRow(ctx, `SELECT array_agg(DISTINCT asset), string_agg(status, ' ' ORDER BY CASE rule_id
+			WHEN 'missing-header:x-frame-options' THEN 1 WHEN 'tech-detect:nginx' THEN 2 ELSE 3 END) FROM finding WHERE starts_with(asset, $1)`,
+			origin).Scan(&assets, &status); err != nil {
+			t.Fatal(err)
+		}
+		if status != c.want || !slices.Equal(assets, []string{origin + "/"}) {
+			t.Errorf("scan %d of %s: header, root page, admin page %s on %q, want %s on %s/", i+1, c.path, status, assets, c.want, origin)
+		}
+	}
+
+	// a finding an older version stored under a path moves to the origin's root; a scan of that path fixes it
+	old := origin + "/shop/"
+	var id int64
+	if err := pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, target) VALUES ($1, 'zap,nuclei', $1) RETURNING id", old).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	u := up{key: key("dast", old, "x"), kind: "dast", scanner: "zap", ruleID: "zap:1", title: "x", severity: "low", url: old}
+	if _, err := pool.Exec(ctx, upsertFinding, upArgs(u, old, id)...); err != nil {
+		t.Fatal(err)
+	}
+	sql, err := fs.ReadFile(migrations.FS, "0028_dast_origin_asset.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, string(sql)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ path, want string }{{"/", "open"}, {"/shop/", "fixed"}} {
+		if err := pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, target) VALUES ($1, 'zap,nuclei', $1) RETURNING id", origin+c.path).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.saveDAST(ctx, id, origin, nil); err != nil {
+			t.Fatal(err)
+		}
+		var asset, status string
+		if err := pool.QueryRow(ctx, "SELECT asset, status FROM finding WHERE key = $1", u.key).Scan(&asset, &status); err != nil || asset != origin+"/" || status != c.want {
+			t.Errorf("old path finding after the migration and a scan of %s: %q %s %v, want %s/ %s", c.path, asset, status, err, origin, c.want)
+		}
+	}
+
+	// every target is rescanned, not only the origin's newest one
+	if _, err := pool.Exec(ctx, "UPDATE scan SET status = 'done', finished_at = now() - interval '2 hours' WHERE starts_with(path, $1)", origin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Rescan(ctx, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	var queued []string
+	if err := pool.QueryRow(ctx, "SELECT array_agg(path ORDER BY path) FROM scan WHERE starts_with(path, $1) AND status = 'queued'", origin).Scan(&queued); err != nil ||
+		!slices.Equal(queued, []string{origin + "/", origin + "/admin/", origin + "/shop/"}) {
+		t.Errorf("rescans queued for %q (%v), want /, /admin/ and /shop/", queued, err)
 	}
 }
 

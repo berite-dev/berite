@@ -42,6 +42,9 @@ rules:
               end
           - pattern-not-inside: |
               $X { |..., params, ...| ... }
+          # nor a lambda's (->(params) { ... }); lambda { |params| } and proc are blocks, skipped above
+          - pattern-not-inside: |
+              ->(..., params, ...) { ... }
       # the request object: Rails (request), Rack/Sinatra (request, req), Roda (request)
       - patterns:
           - pattern-either:

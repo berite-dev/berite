@@ -1,0 +1,88 @@
+{
+  "matches": [],
+  "alertsByPackage": [
+    {
+      "package": {
+        "id": "Package-deb-libzstd-d977c7bc2536fca5",
+        "name": "libzstd",
+        "version": "1.5.7+dfsg-1+dhi2",
+        "type": "deb",
+        "purl": "pkg:deb/debian/libzstd@1.5.7%2Bdfsg-1%2Bdhi2?distro=Debian"
+      },
+      "alerts": [
+        {
+          "type": "distro-eol",
+          "message": "Package is from end-of-life distro:  ",
+          "metadata": {
+            "name": "Debian",
+            "version": ""
+          }
+        }
+      ]
+    },
+    {
+      "package": {
+        "id": "Package-deb-shadow-f841d66e8f53a2a4",
+        "name": "shadow",
+        "version": "1:4.17.4-2+dhi1",
+        "type": "deb",
+        "purl": "pkg:deb/debian/shadow@1%3A4.17.4-2%2Bdhi1?distro=Debian"
+      },
+      "alerts": [
+        {
+          "type": "distro-eol",
+          "message": "Package is from end-of-life distro:  ",
+          "metadata": {
+            "name": "Debian",
+            "version": ""
+          }
+        }
+      ]
+    },
+    {
+      "package": {
+        "id": "Package-deb-gcc-14-d64f54190eca973e",
+        "name": "gcc-14",
+        "version": "14.2.0-19+dhi5",
+        "type": "deb",
+        "purl": "pkg:deb/debian/gcc-14@14.2.0-19%2Bdhi5?distro=debian"
+      },
+      "alerts": [
+        {
+          "type": "distro-eol",
+          "message": "Package is from end-of-life distro: debian ",
+          "metadata": {
+            "name": "debian",
+            "version": ""
+          }
+        }
+      ]
+    },
+    {
+      "package": {
+        "id": "Package-java-archive-HdrHistogram-da33216782c6b4ba",
+        "name": "HdrHistogram",
+        "version": "2.2.2",
+        "type": "java-archive",
+        "purl": "pkg:maven/org.hdrhistogram/HdrHistogram@2.2.2"
+      },
+      "alerts": [
+        {
+          "type": "distro-eol",
+          "message": "Package is from end-of-life distro: debian ",
+          "metadata": {
+            "name": "debian",
+            "version": ""
+          }
+        }
+      ]
+    }
+  ],
+  "distro": {
+    "name": "debian",
+    "version": "",
+    "idLike": [
+      "debian"
+    ]
+  }
+}

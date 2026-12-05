@@ -50,7 +50,7 @@ An app running directly on the server (`127.0.0.1:3000`) can't be reached, by de
 
 ## Findings
 
-One finding per origin, URL path, parameter and issue. `/item/42` and `/item/43` count as one path, `/item/{id}`. A missing security header is one finding per origin and header, even when both scanners report it. Evidence is redacted and cut at 500 characters.
+One finding per origin, URL path, parameter and issue. `/item/42` and `/item/43` count as one path, `/item/{id}`. A missing security header is one finding per origin and header, even when both scanners report it. Findings belong to the origin, whatever path a scan started from, so the web app shows one list per origin. A scan marks fixed only the findings it no longer sees that a scan of the same target (URL) saw last: a scan of `/` never asks for `/admin/.git/config`, and `/admin/` may send headers `/` doesn't, so neither closes the other's findings. Scheduled rescans run every target. Evidence is redacted and cut at 500 characters.
 
 <a href="../assets/screens/finding-dast-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-dast-mobile-light.webp 1.5x"><img src="../assets/screens/finding-dast-light.webp#only-light" alt="A web app finding on juice-shop: the URL, method and redacted evidence from the response"></picture></a>
 <a href="../assets/screens/finding-dast-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-dast-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-dast-dark.webp#only-dark" alt="A web app finding on juice-shop: the URL, method and redacted evidence from the response"></picture></a>

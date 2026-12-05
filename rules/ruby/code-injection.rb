@@ -27,3 +27,15 @@ class Calc < Roda
     end
   end
 end
+
+# a block's or a lambda's own parameter named params is not the request's params
+class LocalParams
+  def run(items)
+    # ok: berite.ruby.code-injection
+    items.each { |params| eval(params[:expr]) }
+    # ok: berite.ruby.code-injection
+    handler = ->(params) { eval(params[:expr]) }
+    # ruleid: berite.ruby.code-injection
+    other = ->(item) { eval(params[:expr]) }
+  end
+end

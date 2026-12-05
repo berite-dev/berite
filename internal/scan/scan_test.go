@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http/httptest"
@@ -15,9 +16,50 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/sarif"
 )
+
+// fakeRows yields n rows, then ends with err (as pgx does when the connection breaks mid-list).
+type fakeRows struct {
+	pgx.Rows
+	n   int
+	err error
+}
+
+func (r *fakeRows) Next() bool { r.n--; return r.n >= 0 }
+func (r *fakeRows) Err() error { return r.err }
+func (r *fakeRows) Close()     {}
+
+// TestStreamCut: a list cut by a row or query error must not end as valid JSON, or the app's paging and MCP's
+// next_cursor take the short list for the last page.
+func TestStreamCut(t *testing.T) {
+	for name, c := range map[string]struct {
+		rows   *fakeRows
+		badRow int
+	}{
+		"row scan": {&fakeRows{n: 3}, 1},
+		"rows.Err": {&fakeRows{n: 2, err: errors.New("conn reset")}, -1},
+	} {
+		w, i := httptest.NewRecorder(), 0
+		stream(w, c.rows, "findings", func() (any, error) {
+			if i++; i-1 == c.badRow {
+				return nil, errors.New("cannot scan")
+			}
+			return map[string]int{"id": i}, nil
+		})
+		if json.Valid(w.Body.Bytes()) {
+			t.Errorf("%s: body %q is valid JSON, want it cut", name, w.Body)
+		}
+	}
+	w := httptest.NewRecorder()
+	stream(w, &fakeRows{n: 2}, "findings", func() (any, error) { return map[string]int{"id": 1}, nil })
+	if !json.Valid(w.Body.Bytes()) {
+		t.Errorf("whole list: %q", w.Body)
+	}
+}
 
 // fakeAWSKey generates an AWS-access-key-shaped string at test time (never committed, brief "Rules").
 func fakeAWSKey() string {
@@ -264,7 +306,7 @@ func TestErrClass(t *testing.T) {
 		err  error
 		want string
 	}{
-		{live, &classErr{"scanner_failed", errors.New("gitleaks exited 1: /home/efe/...")}, "scanner_failed"},
+		{live, &classErr{"scanner_failed", errors.New("gitleaks exited 1: /home/user/...")}, "scanner_failed"},
 		{live, fmt.Errorf("wrapped: %w", &classErr{"path_rejected", errors.New("x")}), "path_rejected"},
 		{live, errors.New("pg: connection refused"), "internal_error"},
 		{dead, &classErr{"sandbox_error", errors.New("x")}, "timeout"},

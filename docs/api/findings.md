@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-03
+revision_date: 2026-12-05
 ---
 
 # Findings
@@ -13,6 +13,7 @@ revision_date: 2026-12-03
 | `status` | `open`, `fixed`, `ignored` or `all` |
 | `kind` | `secret`, `dependency`, `iac`, `license`, `dast`, `sast`, `cloud`, `crypto` or `all` |
 | `reachable` | `true`, `false` or `unknown` (Go reachability; every non-Go finding is `unknown`) |
+| `scan` | A scan id: only the findings that scan saw last (their `last_seen_scan_id`), not those a later scan of the same asset saw again. An unknown id gives an empty list; anything but a whole number from 1 up is `400 {"error":"scan must be a positive integer"}` |
 | `limit`, `before` | Paging, see [Requests](index.md#requests) |
 
 ```sh

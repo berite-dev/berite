@@ -40,7 +40,7 @@ const SCANNERS = [
 ];
 // The copy describes what is checked; the names live only in one collapsed
 // "Which scanners?" disclosure. App fragments (`data-ui`) keep the app's own "Reported by" data.
-test('TC-47 scanner names only in the "Which scanners?" disclosure, each in /lawyers.txt (D53): /', async ({ page, request }) => {
+test('TC-47 scanner names only in the "Which scanners?" disclosure, each in /lawyers.txt: /', async ({ page, request }) => {
   const lawyers = await (await request.get('/lawyers.txt')).text();
   await page.goto('/');
   const word = (n: string) => new RegExp(`(^|[^\\w-])${n}(?![\\w-])`);
@@ -64,7 +64,7 @@ test('TC-47 scanner names only in the "Which scanners?" disclosure, each in /law
   expect(SCANNERS.filter((n) => word(n).test(copy)), 'tool names in the copy outside the disclosure').toEqual([]);
 });
 for (const path of RENDERED_PAGES.filter((p) => p !== '/')) {
-  test(`TC-47 no third-party tool names in the visible text (D26): ${path}`, async ({ page }) => {
+  test(`TC-47 no third-party tool names in the visible text: ${path}`, async ({ page }) => {
     await page.goto(path);
     const text = await page.locator('body').innerText();
     expect(TOOL_NAMES.filter((n) => new RegExp(`\\b${n}\\b`, 'i').test(text))).toEqual([]);

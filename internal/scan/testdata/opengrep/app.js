@@ -1,4 +1,4 @@
-// Fixture for the Opengrep adapter tests (D46): deliberately vulnerable code. Not run anywhere.
+// Fixture for the Opengrep adapter tests: deliberately vulnerable code. Not run anywhere.
 const express = require('express')
 const session = require('express-session')
 const crypto = require('crypto')

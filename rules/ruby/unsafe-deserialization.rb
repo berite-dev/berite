@@ -27,3 +27,15 @@ class Sync < Roda
     end
   end
 end
+
+# a block's or a lambda's own parameter named params is not the request's params
+class LocalParams
+  def run(items)
+    # ok: berite.ruby.unsafe-deserialization
+    items.each { |params| Marshal.load(Base64.decode64(params[:blob])) }
+    # ok: berite.ruby.unsafe-deserialization
+    handler = ->(params) { Marshal.load(Base64.decode64(params[:blob])) }
+    # ruleid: berite.ruby.unsafe-deserialization
+    other = ->(item) { Marshal.load(Base64.decode64(params[:blob])) }
+  end
+end

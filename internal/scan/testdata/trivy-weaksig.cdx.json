@@ -1,0 +1,686 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "serialNumber": "urn:uuid:4f856803-1656-46bc-b13c-019c5489d7c9",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-05T02:46:09+00:00",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "manufacturer": {
+            "name": "Aqua Security Software Ltd."
+          },
+          "group": "aquasecurity",
+          "name": "trivy",
+          "version": "0.76.2"
+        }
+      ]
+    },
+    "component": {
+      "bom-ref": "1e31a757-6d8f-4998-bea3-67ee557f4b56",
+      "type": "container",
+      "name": "/in/image.tar",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:DiffID",
+          "value": "sha256:be64570a34e4c5e361d1f5d9cb42b851e7f9a33a61f91c335b287c1c7868f921"
+        },
+        {
+          "name": "aquasecurity:trivy:DiffID",
+          "value": "sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+        },
+        {
+          "name": "aquasecurity:trivy:ImageID",
+          "value": "sha256:b052d258b7e77b876772bb760292460df22f86ec9d16ee6c8d016bac93c21fdc"
+        },
+        {
+          "name": "aquasecurity:trivy:Reference",
+          "value": "berite-be-weaksig:1"
+        },
+        {
+          "name": "aquasecurity:trivy:RepoTag",
+          "value": "berite-be-weaksig:1"
+        },
+        {
+          "name": "aquasecurity:trivy:SchemaVersion",
+          "value": "2"
+        },
+        {
+          "name": "aquasecurity:trivy:Size",
+          "value": "8599552"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "46d94a89-55fa-4852-bc37-218fb53b3a74",
+      "type": "operating-system",
+      "name": "alpine",
+      "version": "3.22.7",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:Class",
+          "value": "os-pkgs"
+        },
+        {
+          "name": "aquasecurity:trivy:Type",
+          "value": "alpine"
+        }
+      ]
+    },
+    {
+      "bom-ref": "crypto:algorithm:oid:1.2.840.113549.1.1.11",
+      "type": "cryptographic-asset",
+      "name": "RSA-PKCS1-1.5-SHA-256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/ca.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          },
+          {
+            "location": "etc/app/sha256.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          },
+          {
+            "location": "etc/ssl/certs/ca-certificates.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:be64570a34e4c5e361d1f5d9cb42b851e7f9a33a61f91c335b287c1c7868f921"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "RSASSA-PKCS1",
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.2.840.113549.1.1.11"
+      }
+    },
+    {
+      "bom-ref": "crypto:algorithm:oid:1.2.840.113549.1.1.1:key-size%3D2048",
+      "type": "cryptographic-asset",
+      "name": "RSA-2048",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/ca.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          },
+          {
+            "location": "etc/app/leaf-md5.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          },
+          {
+            "location": "etc/app/md5.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          },
+          {
+            "location": "etc/app/sha1.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          },
+          {
+            "location": "etc/app/sha256.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          },
+          {
+            "location": "etc/ssl/certs/ca-certificates.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:be64570a34e4c5e361d1f5d9cb42b851e7f9a33a61f91c335b287c1c7868f921"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "unknown",
+          "parameterSetIdentifier": "2048",
+          "classicalSecurityLevel": 112,
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.2.840.113549.1.1.1"
+      }
+    },
+    {
+      "bom-ref": "crypto:algorithm:oid:1.2.840.113549.1.1.4",
+      "type": "cryptographic-asset",
+      "name": "RSA-PKCS1-1.5-MD5",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/leaf-md5.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          },
+          {
+            "location": "etc/app/md5.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "RSASSA-PKCS1",
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.2.840.113549.1.1.4"
+      }
+    },
+    {
+      "bom-ref": "crypto:algorithm:oid:1.2.840.113549.1.1.5",
+      "type": "cryptographic-asset",
+      "name": "RSA-PKCS1-1.5-SHA-1",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/sha1.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          },
+          {
+            "location": "etc/ssl/certs/ca-certificates.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:be64570a34e4c5e361d1f5d9cb42b851e7f9a33a61f91c335b287c1c7868f921"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "RSASSA-PKCS1",
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.2.840.113549.1.1.5"
+      }
+    },
+    {
+      "bom-ref": "crypto:certificate:sha256:3593e0ab3004f1812785ed11ad324eb3e9d27f1dabfa69a749e8ce45aa271578",
+      "type": "cryptographic-asset",
+      "name": "md5-leaf.example",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/leaf-md5.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "serialNumber": "32d4d66c05b05ebbc1a03eff95f747a37bb69cfb",
+          "subjectName": "CN=md5-leaf.example",
+          "issuerName": "CN=md5-issuing-ca",
+          "notValidBefore": "2026-12-05T02:46:08+00:00",
+          "notValidAfter": "2027-12-05T02:46:08+00:00",
+          "certificateFormat": "X.509",
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "3593e0ab3004f1812785ed11ad324eb3e9d27f1dabfa69a749e8ce45aa271578"
+          },
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.4"
+            },
+            {
+              "type": "publicKey",
+              "ref": "crypto:key:public:spki-sha256:9def94b8f46de76467adf38a6e11ebf1ed68b9a6fee6e2e3c017b6cf944f434e"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "bom-ref": "crypto:certificate:sha256:5c58468d55f58e497e743982d2b50010b6d165374acf83a7d4a32db768c4408e",
+      "type": "cryptographic-asset",
+      "name": "Certum Trusted Network CA",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/ssl/certs/ca-certificates.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:be64570a34e4c5e361d1f5d9cb42b851e7f9a33a61f91c335b287c1c7868f921"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "serialNumber": "444c0",
+          "subjectName": "CN=Certum Trusted Network CA,OU=Certum Certification Authority,O=Unizeto Technologies S.A.,C=PL",
+          "issuerName": "CN=Certum Trusted Network CA,OU=Certum Certification Authority,O=Unizeto Technologies S.A.,C=PL",
+          "notValidBefore": "2008-10-22T12:07:37+00:00",
+          "notValidAfter": "2029-12-31T12:07:37+00:00",
+          "certificateFormat": "X.509",
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "5c58468d55f58e497e743982d2b50010b6d165374acf83a7d4a32db768c4408e"
+          },
+          "certificateExtensions": [
+            {
+              "commonExtensionName": "basicConstraints",
+              "commonExtensionValue": "CA:TRUE"
+            },
+            {
+              "commonExtensionName": "keyUsage",
+              "commonExtensionValue": "keyCertSign, cRLSign"
+            }
+          ],
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.5"
+            },
+            {
+              "type": "publicKey",
+              "ref": "crypto:key:public:spki-sha256:aa2630a7b617b04d0a294bab7a8caaa5016e6dbe604837a83a85719fab667eb5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "bom-ref": "crypto:certificate:sha256:858e580aecc7ace3b88cc623c2537f12eb6082c4bc4ca31b197b972a4ce6a2ee",
+      "type": "cryptographic-asset",
+      "name": "md5-signed.example",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/md5.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "serialNumber": "38c493d50d85e728f87a5f98e618475cd0c25bb2",
+          "subjectName": "CN=md5-signed.example",
+          "issuerName": "CN=md5-signed.example",
+          "notValidBefore": "2026-12-05T02:46:08+00:00",
+          "notValidAfter": "2036-12-02T02:46:08+00:00",
+          "certificateFormat": "X.509",
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "858e580aecc7ace3b88cc623c2537f12eb6082c4bc4ca31b197b972a4ce6a2ee"
+          },
+          "certificateExtensions": [
+            {
+              "commonExtensionName": "basicConstraints",
+              "commonExtensionValue": "CA:TRUE"
+            }
+          ],
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.4"
+            },
+            {
+              "type": "publicKey",
+              "ref": "crypto:key:public:spki-sha256:4f27ee795b966cbdab29ff80daf717badd0a5944c16262a79335cb8850915717"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "bom-ref": "crypto:certificate:sha256:8a6e6d560d05871803d729b6ecb0c1261b21aeb4858ce93e0082211dab23d807",
+      "type": "cryptographic-asset",
+      "name": "md5-issuing-ca",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/ca.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "serialNumber": "5595501b3503b20c73e29e33099386091b54d2cd",
+          "subjectName": "CN=md5-issuing-ca",
+          "issuerName": "CN=md5-issuing-ca",
+          "notValidBefore": "2026-12-05T02:46:08+00:00",
+          "notValidAfter": "2036-12-02T02:46:08+00:00",
+          "certificateFormat": "X.509",
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "8a6e6d560d05871803d729b6ecb0c1261b21aeb4858ce93e0082211dab23d807"
+          },
+          "certificateExtensions": [
+            {
+              "commonExtensionName": "basicConstraints",
+              "commonExtensionValue": "CA:TRUE"
+            }
+          ],
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.11"
+            },
+            {
+              "type": "publicKey",
+              "ref": "crypto:key:public:spki-sha256:209222aa48faa3338544903827fe8cc8badee91eb24040dd951e1191d376cb76"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "bom-ref": "crypto:certificate:sha256:a39412ae021463b27bbf7b1b67b38878d7b611e69d2c77955e295064129a4f99",
+      "type": "cryptographic-asset",
+      "name": "sha1-signed.example",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/sha1.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "serialNumber": "542c999c9ff1a1d3eb70bfec0892a88885aed7c",
+          "subjectName": "CN=sha1-signed.example",
+          "issuerName": "CN=sha1-signed.example",
+          "notValidBefore": "2026-12-05T02:46:08+00:00",
+          "notValidAfter": "2036-12-02T02:46:08+00:00",
+          "certificateFormat": "X.509",
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "a39412ae021463b27bbf7b1b67b38878d7b611e69d2c77955e295064129a4f99"
+          },
+          "certificateExtensions": [
+            {
+              "commonExtensionName": "basicConstraints",
+              "commonExtensionValue": "CA:TRUE"
+            }
+          ],
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.5"
+            },
+            {
+              "type": "publicKey",
+              "ref": "crypto:key:public:spki-sha256:2dc879664f52237c11c6deff2fd03b443c10bc971816ecade8d8a31fb073f966"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "bom-ref": "crypto:certificate:sha256:e0711142d8ebd4b691b968a6f943c12ae8b62e9002c7c57d66ce72fd82ed8cfd",
+      "type": "cryptographic-asset",
+      "name": "sha256-signed.example",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/sha256.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "serialNumber": "2da3525b7b3424bb6311fec793793ea63cf9cd18",
+          "subjectName": "CN=sha256-signed.example",
+          "issuerName": "CN=sha256-signed.example",
+          "notValidBefore": "2026-12-05T02:46:08+00:00",
+          "notValidAfter": "2036-12-02T02:46:08+00:00",
+          "certificateFormat": "X.509",
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "e0711142d8ebd4b691b968a6f943c12ae8b62e9002c7c57d66ce72fd82ed8cfd"
+          },
+          "certificateExtensions": [
+            {
+              "commonExtensionName": "basicConstraints",
+              "commonExtensionValue": "CA:TRUE"
+            }
+          ],
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.11"
+            },
+            {
+              "type": "publicKey",
+              "ref": "crypto:key:public:spki-sha256:df0519556b8ee968481ad9f43d95d17c340fa8706f7926ae938db715ac54bf13"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "bom-ref": "crypto:key:public:spki-sha256:209222aa48faa3338544903827fe8cc8badee91eb24040dd951e1191d376cb76",
+      "type": "cryptographic-asset",
+      "name": "RSA-2048 public key",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/ca.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "size": 2048,
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "209222aa48faa3338544903827fe8cc8badee91eb24040dd951e1191d376cb76"
+          },
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.1:key-size%3D2048"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "bom-ref": "crypto:key:public:spki-sha256:2dc879664f52237c11c6deff2fd03b443c10bc971816ecade8d8a31fb073f966",
+      "type": "cryptographic-asset",
+      "name": "RSA-2048 public key",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/sha1.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "size": 2048,
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "2dc879664f52237c11c6deff2fd03b443c10bc971816ecade8d8a31fb073f966"
+          },
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.1:key-size%3D2048"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "bom-ref": "crypto:key:public:spki-sha256:4f27ee795b966cbdab29ff80daf717badd0a5944c16262a79335cb8850915717",
+      "type": "cryptographic-asset",
+      "name": "RSA-2048 public key",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/md5.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "size": 2048,
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "4f27ee795b966cbdab29ff80daf717badd0a5944c16262a79335cb8850915717"
+          },
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.1:key-size%3D2048"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "bom-ref": "crypto:key:public:spki-sha256:9def94b8f46de76467adf38a6e11ebf1ed68b9a6fee6e2e3c017b6cf944f434e",
+      "type": "cryptographic-asset",
+      "name": "RSA-2048 public key",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/leaf-md5.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "size": 2048,
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "9def94b8f46de76467adf38a6e11ebf1ed68b9a6fee6e2e3c017b6cf944f434e"
+          },
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.1:key-size%3D2048"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "bom-ref": "crypto:key:public:spki-sha256:df0519556b8ee968481ad9f43d95d17c340fa8706f7926ae938db715ac54bf13",
+      "type": "cryptographic-asset",
+      "name": "RSA-2048 public key",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "etc/app/sha256.crt",
+            "additionalContext": "aquasecurity:trivy:LayerDiffID=sha256:f17816f22f4091293a0eea9814a1fa24a296b0d966e20d18f3391d6217495aa0"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "size": 2048,
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "df0519556b8ee968481ad9f43d95d17c340fa8706f7926ae938db715ac54bf13"
+          },
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.1:key-size%3D2048"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "1e31a757-6d8f-4998-bea3-67ee557f4b56",
+      "dependsOn": [
+        "46d94a89-55fa-4852-bc37-218fb53b3a74"
+      ]
+    },
+    {
+      "ref": "46d94a89-55fa-4852-bc37-218fb53b3a74",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.11",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.1:key-size%3D2048",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.4",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:algorithm:oid:1.2.840.113549.1.1.5",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:certificate:sha256:3593e0ab3004f1812785ed11ad324eb3e9d27f1dabfa69a749e8ce45aa271578",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:certificate:sha256:5c58468d55f58e497e743982d2b50010b6d165374acf83a7d4a32db768c4408e",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:certificate:sha256:858e580aecc7ace3b88cc623c2537f12eb6082c4bc4ca31b197b972a4ce6a2ee",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:certificate:sha256:8a6e6d560d05871803d729b6ecb0c1261b21aeb4858ce93e0082211dab23d807",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:certificate:sha256:a39412ae021463b27bbf7b1b67b38878d7b611e69d2c77955e295064129a4f99",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:certificate:sha256:e0711142d8ebd4b691b968a6f943c12ae8b62e9002c7c57d66ce72fd82ed8cfd",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:key:public:spki-sha256:209222aa48faa3338544903827fe8cc8badee91eb24040dd951e1191d376cb76",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:key:public:spki-sha256:2dc879664f52237c11c6deff2fd03b443c10bc971816ecade8d8a31fb073f966",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:key:public:spki-sha256:4f27ee795b966cbdab29ff80daf717badd0a5944c16262a79335cb8850915717",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:key:public:spki-sha256:9def94b8f46de76467adf38a6e11ebf1ed68b9a6fee6e2e3c017b6cf944f434e",
+      "dependsOn": []
+    },
+    {
+      "ref": "crypto:key:public:spki-sha256:df0519556b8ee968481ad9f43d95d17c340fa8706f7926ae938db715ac54bf13",
+      "dependsOn": []
+    }
+  ],
+  "vulnerabilities": []
+}

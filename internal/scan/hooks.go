@@ -31,8 +31,8 @@ var (
 
 // GitHubHook handles POST /v1/hooks/github. 404 while BERITE_GITHUB_WEBHOOK_SECRET is unset; 401 unless
 // X-Hub-Signature-256 is the HMAC-SHA256 of this exact body (constant-time compare). push to the default branch →
-// a scan of the pushed sha; pull_request opened/synchronize/reopened, or edited with changes.base (a retarget)
-// → a scan of the head sha that posts feedback.
+// a scan of HEAD; pull_request opened/synchronize/reopened, or edited with changes.base (a retarget)
+// → a scan of the head sha that posts feedback; closed (also merged) → its open findings fixed.
 // Anything else, and events for repos that are not registered, → 204. A scan → 202 {"id"}; the scan runs async.
 func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 	if s.GitHubSecret == "" {
@@ -40,10 +40,15 @@ func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The body is read before the signature can be checked, so anyone can send one: a few at a time, each with a
-	// short deadline, keeps a flood of slow forged bodies from filling memory.
+	// short deadline, keeps a flood of slow forged bodies from filling memory. A delivery waits for a slot as long as
+	// one read may take (blocked senders get the channel in arrival order), so a few stalled bodies can't refuse it.
+	wait := time.NewTimer(hookReadTimeout)
+	defer wait.Stop()
 	select {
 	case hookSlots <- struct{}{}:
-	default:
+	case <-r.Context().Done():
+		return
+	case <-wait.C:
 		w.Header().Set("Retry-After", "5")
 		web.JSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many requests"})
 		return
@@ -85,6 +90,10 @@ func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "pull_request":
+		if ev.Action == "closed" {
+			s.hookClose(w, r, "github", ev.Repository.HTMLURL, ev.Number)
+			return
+		}
 		// edited with changes.base = the PR was retargeted: rescan against the new target's file
 		if ev.Action == "opened" || ev.Action == "synchronize" || ev.Action == "reopened" || ev.Action == "edited" && ev.Changes.Base != nil {
 			s.hookScan(w, r, body, "github", ev.Repository.HTMLURL, ev.PullRequest.Head.SHA, &ev.Number, ev.PullRequest.Base.Ref, ev.Action == "edited")
@@ -96,8 +105,9 @@ func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 
 // GitLabHook handles POST /v1/hooks/gitlab like GitHubHook, authenticated by X-Gitlab-Token =
 // BERITE_GITLAB_WEBHOOK_SECRET (constant-time; GitLab signs nothing, so the token is the only check). Push Hook to the
-// default branch → its checkout sha; Merge Request Hook open/reopen, or update with new commits (oldrev) or a new
-// target branch (changes.target_branch) → the last commit, with feedback on the MR.
+// default branch → HEAD; Merge Request Hook open/reopen, or update with new commits (oldrev) or a new
+// target branch (changes.target_branch) → the last commit, with feedback on the MR; close or merge → its open
+// findings fixed.
 func (s *Service) GitLabHook(w http.ResponseWriter, r *http.Request) {
 	if s.GitLabSecret == "" {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
@@ -140,6 +150,10 @@ func (s *Service) GitLabHook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "Merge Request Hook":
+		if a := ev.Attrs.Action; a == "close" || a == "merge" {
+			s.hookClose(w, r, "gitlab", ev.Project.WebURL, ev.Attrs.IID)
+			return
+		}
 		// update with changes.target_branch = the MR was retargeted: rescan against the new target's file
 		retarget := ev.Attrs.Action == "update" && ev.Changes.TargetBranch != nil
 		if a := ev.Attrs.Action; a == "open" || a == "reopen" || a == "update" && ev.Attrs.OldRev != "" || retarget {
@@ -164,6 +178,26 @@ func hookBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return body, true
 }
 
+// hookClose handles a closed or merged PR/MR of a registered repo: its asset (<repo>#pr/<n>) is never scanned again,
+// so its open findings turn fixed in one statement. 204 either way. shortcut: a scan of it still queued or running
+// saves its findings open again; cancel those too if that shows up.
+func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, provider, webURL string, pr int) {
+	h, canon, err := s.parseRepo(webURL)
+	if err != nil || h.Name != provider || pr < 1 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	tag, err := s.Pool.Exec(r.Context(), `UPDATE finding SET status = 'fixed', fixed_at = now()
+		WHERE asset = (SELECT url FROM repo WHERE lower(url) = lower($1) AND provider = $2) || $3 AND status = 'open'`, canon, provider, "#pr/"+strconv.Itoa(pr))
+	if err != nil {
+		slog.Error("webhook close", "provider", provider, "err", err)
+		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return
+	}
+	slog.Info("webhook PR closed", "provider", provider, "fixed", tag.RowsAffected())
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // maxQueuedHooks caps queued scans per repo that a webhook may add to: the worker is serial, so a flood of
 // distinct events would starve every other scan. shortcut: a fixed 5; make it a setting if a busy repo needs more.
 const maxQueuedHooks = 5
@@ -173,12 +207,15 @@ var deliveryHeader = map[string]string{"github": "X-GitHub-Delivery", "gitlab": 
 
 const hookWindow = "30 days"
 
-// hookScan enqueues a scan of sha for the registered repo at webURL (204 if there is none) and answers 202. A delivery
-// seen in the last hookWindow (same delivery id or same body) answers 202 with the scan it got then, whatever that
-// scan's state (replays after the scan finished). A queued or running scan of the same repo, sha and
-// PR/MR answers 202 with its id (redeliveries, events that repeat a sha); 429 when the repo has maxQueuedHooks queued
-// scans already. base: a PR/MR's target branch ("" = the default branch), checked like a ref. retarget: the event
-// changed that target, so a queued or running scan of the sha (against the old target's file) is not reused.
+// hookScan enqueues a scan for the registered repo at webURL (204 if there is none) and answers 202: of the PR/MR's
+// head sha, or of HEAD for a push to the default branch (main may move on before the worker gets there, and a sha
+// left behind would be a stale <repo>@<sha> copy). A delivery seen in the last hookWindow (same delivery id or same
+// body) answers 202 with the scan it got then, whatever that scan's state (replays after the scan finished). A
+// queued or running scan of the same repo, sha and PR/MR, or a queued HEAD scan, answers 202 with its id
+// (redeliveries, events that repeat a sha, pushes in a row); 429 when the repo has maxQueuedHooks queued scans
+// already. A PR/MR event cancels that PR/MR's queued scans of other commits, which only hold slots. base: a PR/MR's
+// target branch ("" = the default branch), checked like a ref. retarget: the event changed that target, so a
+// queued or running scan of the sha (against the old target's file) is not reused and a queued one is canceled.
 func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, provider, webURL, sha string, pr *int, base string, retarget bool) {
 	h, canon, err := s.parseRepo(webURL)
 	if err != nil || h.Name != provider {
@@ -188,6 +225,10 @@ func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, 
 	if !shaRe.MatchString(sha) || pr != nil && *pr < 1 || base != "" && !validRef(base) {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "event without a commit sha or PR/MR number, or a bad target branch"})
 		return
+	}
+	ref := sha
+	if pr == nil {
+		ref = "HEAD"
 	}
 	var delivery *string // untrusted header: kept only in the column's bounds
 	if d := r.Header.Get(deliveryHeader[provider]); d != "" && len(d) <= 200 {
@@ -218,15 +259,20 @@ func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, 
 				err = nil
 			}
 		}
+		if err == nil && pr != nil {
+			_, err = tx.Exec(r.Context(), `UPDATE scan SET status = 'canceled', error = 'canceled', finished_at = now(), cancel_requested_at = now()
+				WHERE repo_id = $1 AND pr = $2 AND status = 'queued' AND (ref <> $3 OR $4)`, repoID, *pr, sha, retarget)
+		}
 		if err == nil {
-			err = tx.QueryRow(r.Context(), `SELECT coalesce(min(id) FILTER (WHERE ref = $2 AND pr IS NOT DISTINCT FROM $3 AND NOT $4), 0), count(*) FILTER (WHERE status = 'queued')
-				FROM scan WHERE repo_id = $1 AND status IN ('queued', 'running')`, repoID, sha, pr, retarget).Scan(&id, &queued)
+			err = tx.QueryRow(r.Context(), `SELECT coalesce(min(id) FILTER (WHERE ref = $2 AND pr IS NOT DISTINCT FROM $3 AND NOT $4
+				AND (pr IS NOT NULL OR status = 'queued')), 0), count(*) FILTER (WHERE status = 'queued')
+				FROM scan WHERE repo_id = $1 AND status IN ('queued', 'running')`, repoID, ref, pr, retarget).Scan(&id, &queued)
 		}
 		if err == nil && id == 0 {
 			if queued >= maxQueuedHooks {
 				return errFull
 			}
-			id, err = s.enqueue(r.Context(), tx, url, scanners, false, nil, &repoID, &sha, pr, nil, nil, base)
+			id, err = s.enqueue(r.Context(), tx, url, scanners, false, nil, &repoID, &ref, pr, nil, nil, base)
 		}
 		if err == nil { // another repo's delivery with the same id or body (can't happen with real providers): not recorded
 			_, err = tx.Exec(r.Context(), `INSERT INTO hook_delivery (provider, delivery, body_sha256, scan_id) VALUES ($1, $2, $3, $4)

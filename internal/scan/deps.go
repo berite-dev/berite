@@ -76,68 +76,136 @@ type depFinding struct {
 // id sets ({id} ∪ aliases) overlap, directly or through a third report (union-find). This is what turns the same
 // vuln from Grype (GHSA id, CVE related) and OSV-Scanner (GHSA id, CVE alias) into one finding with two sources.
 func merge(reports []report) []depFinding {
-	parent := make([]int, len(reports))
-	var find func(int) int
-	find = func(i int) int {
-		if parent[i] != i {
-			parent[i] = find(parent[i])
-		}
-		return parent[i]
+	var m merger
+	for _, r := range reports {
+		m.add(r) // small slices (tests): never past maxMatchHeld
 	}
-	pkgs := make([]string, len(reports))
-	seen := map[string]int{} // pkg \0 id → first report carrying it
-	for i, r := range reports {
-		parent[i] = i
-		pkgs[i] = versionless(r.purl)
-		for _, id := range append([]string{r.id}, r.aliases...) {
-			k := pkgs[i] + "\x00" + id
-			if j, ok := seen[k]; ok {
-				parent[find(i)] = find(j)
-			} else {
-				seen[k] = i
+	return m.findings()
+}
+
+// maxMatchHeld caps the bytes a merger holds (its estimate; 8,300 kernel findings with their long descriptions are
+// ~15 MiB). Past it the worker would near its 64 MiB limit: the scan fails scanner_oom, like a matcher killed at its
+// own limit, instead of the worker being OOM-killed and the scan retried.
+const maxMatchHeld = 24 << 20
+
+// errMatchHeld is merger.add's error past maxMatchHeld.
+var errMatchHeld = &classErr{"scanner_oom", fmt.Errorf("the vulnerability matches were over %d MiB: split the SBOM or the image", maxMatchHeld>>20)}
+
+// merger merges reports as they arrive (see merge), holding one depFinding per finding instead of every report: 40,000
+// matches of 5 versions of one kernel package are ~8,300 findings. Past maxMatchHeld, add only counts.
+type merger struct {
+	out  []depFinding
+	ids  [][]string     // out[n]'s ids and aliases, each once
+	up   []int          // union-find over out: a finding joined into an earlier one points at it
+	seen map[string]int // pkg \0 id → a finding carrying it
+	raw  int            // reports added
+	held int            // bytes held, roughly: the strings plus a fixed cost per finding and per key
+}
+
+func (m *merger) find(n int) int {
+	for m.up[n] != n {
+		m.up[n] = m.up[m.up[n]]
+		n = m.up[n]
+	}
+	return n
+}
+
+func (m *merger) add(r report) error {
+	if m.raw++; m.held > maxMatchHeld {
+		return errMatchHeld
+	}
+	pkg := versionless(r.purl)
+	ids := append([]string{r.id}, r.aliases...)
+	n := -1
+	for _, id := range ids {
+		if j, ok := m.seen[pkg+"\x00"+id]; ok {
+			if j = m.find(j); n < 0 {
+				n = j
+			} else if j != n {
+				n = m.join(min(n, j), max(n, j))
 			}
 		}
 	}
-	var out []depFinding
-	at := map[int]int{} // root → index in out
-	ids := map[int][]string{}
-	for i, r := range reports {
-		root := find(i)
-		n, ok := at[root]
-		if !ok {
-			n = len(out)
-			at[root] = n
-			out = append(out, depFinding{pkg: pkgs[i], purl: r.purl, severity: r.severity})
-		}
-		f := &out[n]
-		ids[n] = append(append(ids[n], r.id), r.aliases...)
-		if rank(r.severity) > rank(f.severity) {
-			f.severity = r.severity
-		}
-		if r.title != "" && (f.title == "" || len(r.title) < len(f.title)) { // shortest = the summary, not a paragraph
-			f.title = r.title
-		}
-		f.file, f.notice = cmp.Or(f.file, r.file), cmp.Or(f.notice, r.notice)
-		f.files = append(f.files, r.files...)
-		f.fixedIn = append(f.fixedIn, r.fixedIn...)
-		f.exploit.max(r.exploit)
-		if !slices.ContainsFunc(f.sources, func(s report) bool { return s.scanner == r.scanner }) {
-			f.sources = append(f.sources, r)
+	if n < 0 {
+		n = len(m.out)
+		m.out = append(m.out, depFinding{pkg: pkg, purl: r.purl, severity: r.severity})
+		m.ids, m.up = append(m.ids, nil), append(m.up, n)
+		m.held += 512 + len(pkg) + len(r.purl)
+	}
+	if m.seen == nil {
+		m.seen = map[string]int{}
+	}
+	for _, id := range ids {
+		if k := pkg + "\x00" + id; !m.has(k) {
+			m.seen[k] = n
+			m.held += 64 + len(k)
 		}
 	}
-	for n := range out {
-		out[n].vulnID = canonical(ids[n])
-		slices.Sort(ids[n])
-		out[n].ids = slices.Compact(ids[n])
-		slices.Sort(out[n].files)
-		out[n].files = slices.Compact(out[n].files)
-		out[n].title = cmp.Or(out[n].title, out[n].vulnID)
-		if out[n].notice != "" {
-			out[n].title = out[n].notice + ": " + out[n].title
+	m.fold(n, depFinding{severity: r.severity, title: r.title, file: r.file, notice: r.notice, files: r.files, fixedIn: r.fixedIn,
+		exploit: r.exploit, sources: []report{{scanner: r.scanner, id: r.id}}}, ids) // a source is read for its scanner and id only
+	return nil
+}
+
+func (m *merger) has(k string) bool { _, ok := m.seen[k]; return ok }
+
+// join folds finding b into a (a < b: a's first report came first, so its purl stays) and returns a.
+func (m *merger) join(a, b int) int {
+	m.up[b] = a
+	m.fold(a, m.out[b], m.ids[b])
+	m.out[b], m.ids[b] = depFinding{}, nil
+	return a
+}
+
+// fold adds o (a report as a finding, or a finding being joined) and its ids into out[n], each value once.
+func (m *merger) fold(n int, o depFinding, ids []string) {
+	f := &m.out[n]
+	put := func(to *[]string, vs []string) {
+		for _, v := range vs {
+			if !slices.Contains(*to, v) {
+				*to = append(*to, v)
+				m.held += 16 + len(v)
+			}
 		}
-		slices.SortFunc(out[n].fixedIn, cmpVersion)
-		out[n].fixedIn = slices.CompactFunc(out[n].fixedIn, func(a, b string) bool { return cmpVersion(a, b) == 0 })
 	}
+	put(&m.ids[n], ids)
+	if rank(o.severity) > rank(f.severity) {
+		f.severity = o.severity
+	}
+	if o.title != "" && (f.title == "" || len(o.title) < len(f.title)) { // shortest = the summary, not a paragraph
+		m.held += len(o.title) - len(f.title)
+		f.title = o.title
+	}
+	f.file, f.notice = cmp.Or(f.file, o.file), cmp.Or(f.notice, o.notice)
+	put(&f.files, o.files)
+	put(&f.fixedIn, o.fixedIn)
+	f.exploit.max(o.exploit)
+	for _, s := range o.sources {
+		if !slices.ContainsFunc(f.sources, func(x report) bool { return x.scanner == s.scanner }) {
+			f.sources = append(f.sources, s)
+		}
+	}
+}
+
+// findings ends the merge: the findings in the order their first reports came.
+func (m *merger) findings() []depFinding {
+	out := m.out[:0]
+	for n, f := range m.out {
+		if m.up[n] != n {
+			continue
+		}
+		f.vulnID = canonical(m.ids[n])
+		slices.Sort(m.ids[n])
+		f.ids = m.ids[n]
+		slices.Sort(f.files)
+		f.title = cmp.Or(f.title, f.vulnID)
+		if f.notice != "" {
+			f.title = f.notice + ": " + f.title
+		}
+		slices.SortFunc(f.fixedIn, cmpVersion)
+		f.fixedIn = slices.CompactFunc(f.fixedIn, func(a, b string) bool { return cmpVersion(a, b) == 0 })
+		out = append(out, f)
+	}
+	*m = merger{raw: m.raw} // the keys go before the findings are queued
 	return out
 }
 
@@ -180,8 +248,8 @@ func versionless(purl string) string {
 		switch typ {
 		case "npm", "composer", "github", "bitbucket", "hex":
 			s = strings.ToLower(s)
-		case "pypi": // PEP 503: lowercase, runs of - _ . become one -
-			s = strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return r == '-' || r == '_' || r == '.' }), "-")
+		case "pypi":
+			s = pep503(s)
 		}
 		segs[i] = s
 	}
@@ -267,10 +335,11 @@ func parseGrype(r io.Reader, add func(report)) ([]coverageGap, error) {
 					return nil
 				}
 				for _, a := range p.Alerts {
-					if a.Type != "distro-eol" {
+					if a.Type != "distro-eol" || strings.TrimSpace(a.Metadata.Version) == "" { // no release: Grype can't tell it is EOL
 						continue
 					}
-					distro := cmp.Or(strings.TrimSpace(a.Metadata.Name+" "+eolRelease(a.Metadata.Name, a.Metadata.Version)), "unknown distro")
+					name := strings.ToLower(a.Metadata.Name) // purls spell it either way: distro=Debian, distro=debian
+					distro := cmp.Or(strings.TrimSpace(name+" "+eolRelease(name, a.Metadata.Version)), "unknown distro")
 					i := slices.IndexFunc(gaps, func(g coverageGap) bool { return g.Ecosystem == distro })
 					if i < 0 && len(gaps) < maxEOLDistros {
 						gaps, i = append(gaps, coverageGap{File: ".", Check: "vulnerabilities", Ecosystem: distro, Examples: []string{}}), len(gaps)

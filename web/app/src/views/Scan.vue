@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, all, download, isLive, stateWord, usePoll } from '../api.js'
-import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText, cryptoText } from '../format.js'
+import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText, cryptoText, reveal } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 import VexPanel from '../components/VexPanel.vue'
 
@@ -30,16 +30,16 @@ const kick = usePoll(fetchScan, () => scan.value && isLive(scan.value))
 
 // what the scan found: the findings whose latest sighting is this scan, most severe first
 const found = ref(null) // null = loading
-const allFound = ref(null) // every finding: the VEX panel counts what a document's delete reopens
+// every ignored finding: the VEX panel counts what a document's delete reopens (a VEX ignore is always status ignored)
+const ignored = ref(null)
 const foundError = ref('')
 async function loadFound(id) {
   found.value = null
   foundError.value = ''
   if (!id) return
   try {
-    const every = await all('/v1/findings', 'findings')
-    const rows = every.filter((f) => f.last_seen_scan_id === id)
-    if (scan.value?.id === id) { found.value = rows.sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || b.id - a.id); allFound.value = every }
+    const [rows, ign] = await Promise.all([all(`/v1/findings?scan=${id}`, 'findings'), vexAsset.value ? all('/v1/findings?status=ignored', 'findings') : null])
+    if (scan.value?.id === id) { found.value = rows.sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || b.id - a.id); ignored.value = ign }
   } catch (e) { if (e.status !== 401) foundError.value = `Couldn't load the findings: ${e.message}.` }
 }
 watch(() => scan.value?.status === 'done' && scan.value.id, loadFound)
@@ -95,7 +95,8 @@ const GAP_GROUPS = [
   { check: 'crypto', id: 'gaps-crypto-h', title: 'Crypto not fully checked', one: 'problem', many: 'problems', head: ['problem', 'problems'] },
 ]
 const gapGroups = computed(() => GAP_GROUPS.map((grp) => {
-  const gaps = (scan.value?.coverage_gaps ?? []).filter((g) => (g.check ?? 'vulnerabilities') === grp.check).sort((a, b) => (b.file === '.') - (a.file === '.') || b.count - a.count) // a whole-scan gap (a tool that didn't run) first
+  // a gap stored before the API cleaned its text can still hold hidden runes
+  const gaps = (scan.value?.coverage_gaps ?? []).map((g) => ({ ...g, file: reveal(g.file), reason: reveal(g.reason), examples: g.examples.map(reveal) })).filter((g) => (g.check ?? 'vulnerabilities') === grp.check).sort((a, b) => (b.file === '.') - (a.file === '.') || b.count - a.count) // a whole-scan gap (a tool that didn't run) first
   const total = grp.check === 'cloud' ? new Set(gaps.map((g) => g.service)).size : grp.head ? gaps.length : gaps.reduce((n, g) => n + g.count, 0)
   return { ...grp, gaps, total }
 }).filter((grp) => grp.gaps.length))
@@ -307,7 +308,7 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
         </table>
       </section>
 
-      <VexPanel v-if="vexAsset" :asset="vexAsset" :tree="!!(scan.repo || (scan.path && !scan.sbom))" :findings="allFound" @change="loadFound(scan.id)" />
+      <VexPanel v-if="vexAsset" :asset="vexAsset" :tree="!!(scan.repo || (scan.path && !scan.sbom))" :findings="ignored" @change="loadFound(scan.id)" />
     </template>
   </div>
 </template>

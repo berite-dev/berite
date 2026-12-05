@@ -65,9 +65,9 @@ async function load() {
     if (e.status !== 401) error.value = `Couldn't load scans: ${e.message}.`
   }
 }
-// the poll reads only the newest page and keeps the older rows as they were
+// the poll reads new pages down to the newest row it has (a burst can pass 100), and keeps the older rows as they were
 async function refresh() {
-  const page = (await (await api('/v1/scans?limit=100')).json()).scans
+  const page = await all('/v1/scans', 'scans', 100, scans.value?.[0]?.id ?? Infinity)
   const min = page.at(-1)?.id ?? Infinity
   scans.value = [...page, ...(scans.value ?? []).filter((s) => s.id < min)]
   const m = scans.value.find((s) => s.id === mine.value)

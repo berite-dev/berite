@@ -45,3 +45,15 @@ OptionParser.new do |o|
     send("run_#{stage}")
   end
 end.parse!
+
+# a block's or a lambda's own parameter named params is not the request's params
+class LocalParams
+  def run(items)
+    # ok: berite.ruby.unsafe-reflection
+    items.each { |params| Object.const_get(params[:kind]) }
+    # ok: berite.ruby.unsafe-reflection
+    handler = ->(params) { Object.const_get(params[:kind]) }
+    # ruleid: berite.ruby.unsafe-reflection
+    other = ->(item) { Object.const_get(params[:kind]) }
+  end
+end

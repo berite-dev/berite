@@ -174,7 +174,7 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	if err := os.Chmod(sbom, 0o644); err != nil {
 		return err
 	}
-	if err := s.spdx(ctx, blob); err != nil {
+	if err := s.spdx(ctx, blob, ""); err != nil {
 		return err
 	}
 	steps(ctx).end(sy.title)
@@ -246,19 +246,31 @@ func (s *Service) imageChecks(ctx context.Context, asset, blob, tar, user string
 		return 0, nil, cr, err
 	}
 	defer root.Close()
+	// The crypto run comes first, so Gitleaks' private keys are queued as they come instead of held for it.
+	files, more := cryptoFiles(dir)
+	if cr, err = s.cryptoRun(ctx, asset, tar, user, labels, files, more); err != nil {
+		return 0, nil, cr, err
+	}
+	for _, u := range cr.ups {
+		if err := queueUpsert(u); err != nil {
+			return 0, nil, cr, err
+		}
+	}
 	gl := gitleaks
 	spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true}}}
-	var keys []up // Gitleaks' private keys, held until the crypto run says which it reports itself
+	tmpl, err := gitleaksMount(blob, &spec)
+	defer os.Remove(tmpl)
+	if err != nil {
+		return 0, nil, cr, err
+	}
 	steps(ctx).start(gl.title)
 	if err := s.sandboxed(ctx, &gl, spec, func(r io.Reader) error {
 		return sarif.Each(r, func(res *sarif.Result) error {
 			raw++
-			u := s.imageSecret(asset, root, labels, res)
-			if u.ruleID == "private-key" {
-				keys = append(keys, u)
-				return nil
+			if u := s.imageSecret(asset, root, labels, res); u.ruleID != "private-key" || !cr.keyFiles[u.file+"\n"+u.resource] {
+				return queueUpsert(u)
 			}
-			return queueUpsert(u)
+			return nil
 		})
 	}); err != nil {
 		return 0, nil, cr, err
@@ -282,7 +294,6 @@ func (s *Service) imageChecks(ctx context.Context, asset, blob, tar, user string
 	if g := ignoreGap(imageConfig, []byte(strings.Join(lines, "\n"))); g.Count > 0 {
 		gaps = append(gaps, g)
 	}
-	files, more := cryptoFiles(dir)
 	os.RemoveAll(dir) // one unpacked copy of the image on disk at a time
 
 	tv := trivy
@@ -315,16 +326,7 @@ func (s *Service) imageChecks(ctx context.Context, asset, blob, tar, user string
 		}
 	}
 	steps(ctx).end(tv.title)
-	cr, err = s.cryptoRun(ctx, asset, tar, user, labels, files, more)
-	if err != nil {
-		return 0, nil, cr, err
-	}
-	for _, u := range keys {
-		if !cr.keyFiles[u.file+"\n"+u.resource] {
-			ups = append(ups, u)
-		}
-	}
-	for _, u := range slices.Concat(ups, cr.ups) {
+	for _, u := range ups {
 		if err := queueUpsert(u); err != nil {
 			return 0, nil, cr, err
 		}
@@ -570,8 +572,9 @@ func imageSize(file string, maxBytes, maxFiles int64) error {
 }
 
 // spdx converts the scan's CycloneDX SBOM to SPDX 2.3 JSON (sbom.spdx.json) with the pinned Syft's own converter, in
-// the sandbox: GET /v1/scans/{id}/spdx serves it like the CycloneDX file.
-func (s *Service) spdx(ctx context.Context, blob string) error {
+// the sandbox: GET /v1/scans/{id}/spdx serves it like the CycloneDX file. version (an import's product version) is
+// added to the root package.
+func (s *Service) spdx(ctx context.Context, blob, version string) error {
 	sy := syft
 	sy.cmd = []string{"convert", "/in/sbom.cdx.json", "-o", "spdx-json@2.3", "-q"}
 	spec := docker.Spec{User: "65534:65534", Mounts: []docker.Mount{
@@ -579,7 +582,7 @@ func (s *Service) spdx(ctx context.Context, blob string) error {
 	dst := filepath.Join(blob, "sbom.spdx.json")
 	if err := writeFile(dst, func(w io.Writer) error {
 		return s.sandboxed(ctx, &sy, spec, func(r io.Reader) error {
-			if n, err := io.Copy(w, io.LimitReader(r, maxSBOM+1)); err != nil || n > maxSBOM {
+			if n, err := io.Copy(&rootVersion{w: w, done: version == "", version: version}, io.LimitReader(r, maxSBOM+1)); err != nil || n > maxSBOM {
 				return &classErr{"scanner_failed", fmt.Errorf("syft convert: SPDX over %d bytes or unreadable: %v", maxSBOM, err)}
 			}
 			return nil
@@ -588,6 +591,45 @@ func (s *Service) spdx(ctx context.Context, blob string) error {
 		return err
 	}
 	return os.Chmod(dst, 0o644)
+}
+
+// rootMark starts the root package's SPDXID in Syft's compact SPDX JSON. An unescaped quote only delimits a string,
+// so the mark can't be inside one.
+const rootMark = `"SPDXID":"SPDXRef-DocumentRoot-`
+
+// rootVersion writes Syft's SPDX export with versionInfo added after the root package's SPDXID: Syft's convert drops
+// the version of the product (a file subject).
+type rootVersion struct {
+	w       io.Writer
+	version string
+	done    bool
+	i       int // bytes of rootMark matched so far
+}
+
+func (rv *rootVersion) Write(p []byte) (int, error) {
+	if rv.done {
+		return rv.w.Write(p)
+	}
+	for k, c := range p {
+		switch {
+		case rv.i == len(rootMark) && c == '"': // the end of the SPDXID, which has no quote or backslash
+			rv.done = true
+			v, _ := json.Marshal(rv.version)
+			if _, err := fmt.Fprintf(rv.w, `%s,"versionInfo":%s`, p[:k+1], v); err != nil {
+				return 0, err
+			}
+			n, err := rv.w.Write(p[k+1:])
+			return k + 1 + n, err
+		case rv.i < len(rootMark) && c == rootMark[rv.i]:
+			rv.i++
+		case rv.i < len(rootMark):
+			rv.i = 0
+			if c == rootMark[0] { // the mark has no other prefix that ends in a quote
+				rv.i = 1
+			}
+		}
+	}
+	return rv.w.Write(p)
 }
 
 // SPDX handles GET /v1/scans/{id}/spdx: the scan's SBOM as SPDX 2.3 JSON. 404 like the CycloneDX file, and for

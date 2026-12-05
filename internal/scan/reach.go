@@ -140,8 +140,8 @@ func (s *Service) reachability(ctx context.Context, dir string, droot *os.Root, 
 	}
 	steps(ctx).start(govulncheck.title) // one check, however many modules
 	var gaps []coverageGap
-	gap := func(mod, example, reason string, n int) {
-		gaps = append(gaps, coverageGap{File: path.Join(mod, "go.mod"), Check: "reachability", Ecosystem: "Go", Count: n, Examples: []string{example}, Reason: reason})
+	gap := func(file, example, reason string, n int) { // file: a module's go.mod, or . for every module
+		gaps = append(gaps, coverageGap{File: file, Check: "reachability", Ecosystem: "Go", Count: n, Examples: []string{example}, Reason: reason})
 	}
 	db := filepath.Join(s.VulnDB, "govulndb")
 	if err := checkGoVulnDB(db, time.Now()); err != nil { // an empty or stale DB is a gap, not silent nulls
@@ -177,11 +177,11 @@ func (s *Service) reachability(ctx context.Context, dir string, droot *os.Root, 
 			return nil, nil, err
 		}
 		if oc := (*overCap)(nil); errors.As(err, &oc) { // a cut stream could end on a whole object and pass as complete
-			gap(m, oc.what, fmt.Sprintf(reachOverCapReason, oc.what), 1)
+			gap(path.Join(m, "go.mod"), oc.what, fmt.Sprintf(reachOverCapReason, oc.what), 1)
 			continue
 		}
 		if err != nil {
-			gap(m, reachExample(err.Error()), reachGapReason, 1)
+			gap(path.Join(m, "go.mod"), reachExample(err.Error()), reachGapReason, 1)
 			gaps[len(gaps)-1].Fix = s.goFix()
 			continue
 		}

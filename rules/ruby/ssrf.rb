@@ -33,3 +33,15 @@ class Hooks < Roda
     end
   end
 end
+
+# a block's or a lambda's own parameter named params is not the request's params
+class LocalParams
+  def run(items)
+    # ok: berite.ruby.ssrf
+    items.each { |params| URI.open(params[:image]).read }
+    # ok: berite.ruby.ssrf
+    handler = ->(params) { URI.open(params[:image]).read }
+    # ruleid: berite.ruby.ssrf
+    other = ->(item) { URI.open(params[:image]).read }
+  end
+end

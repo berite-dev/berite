@@ -5,15 +5,15 @@ import { TOKEN, signIn } from './app-helpers';
 // IaC and license findings in the app UI: kind filter + deep links, IaC and license details, per-kind counts and
 // both coverage-gap groups on Scan detail, keyboard only, axe 0 dark + light. Read-only: it never scans or triages.
 // Isolated stack only, whose DB holds done scans of:
-//   BERITE_E2E_D35_IAC  (default opensible)  a repo with IaC findings (refs, resolution, resource) and licenses gaps
-//   BERITE_E2E_D35_LIC  (default qa-d35-lic) a package-lock v3 repo with a BUSL-1.1 (medium) + a no-license (low) finding
-//   BERITE_E2E_D35_COV  (default qa-d35-cov) package.json + pyproject.toml without lockfiles
+//   BERITE_E2E_IAC_PATH      (default opensible)   a repo with IaC findings (refs, resolution, resource) and licenses gaps
+//   BERITE_E2E_LICENSE_PATH  (default qa-license)  a package-lock v3 repo with a BUSL-1.1 (medium) + a no-license (low) finding
+//   BERITE_E2E_COVERAGE_PATH (default qa-coverage) package.json + pyproject.toml without lockfiles
 // Env: BERITE_API_TOKEN, BERITE_SCAN_ROOT, optional BERITE_E2E_OUT (screenshots).
-// Run: npx playwright test ui/app-d35 --project chromium --no-deps --workers 1
+// Run: npx playwright test ui/app-iac-license --project chromium --no-deps --workers 1
 const ROOT = process.env.BERITE_SCAN_ROOT ?? '';
-const IAC = process.env.BERITE_E2E_D35_IAC ?? 'opensible';
-const LIC = process.env.BERITE_E2E_D35_LIC ?? 'qa-d35-lic';
-const COV = process.env.BERITE_E2E_D35_COV ?? 'qa-d35-cov';
+const IAC = process.env.BERITE_E2E_IAC_PATH ?? 'opensible';
+const LIC = process.env.BERITE_E2E_LICENSE_PATH ?? 'qa-license';
+const COV = process.env.BERITE_E2E_COVERAGE_PATH ?? 'qa-coverage';
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 const auth = { Authorization: `Bearer ${TOKEN}` };
 
@@ -73,7 +73,7 @@ const detail = (page: Page) => page.locator('aside.detail');
 /** The <dd> right after the <dt> with this text, in the detail. */
 const dd = (page: Page, dt: string) => detail(page).locator(`dt:text-is("${dt}") + dd`);
 
-test('D35-01 kind filter: ?kind=iac|license|all deep links, combinable with status + severity, counts equal the API', async ({ page }) => {
+test('kind filter: ?kind=iac|license|all deep links, combinable with status + severity, counts equal the API', async ({ page }) => {
   // API first: kind filters, combines with status, rejects unknown kinds
   for (const k of ['iac', 'license']) {
     const fs = await findings(page, `kind=${k}&status=all`);
@@ -117,7 +117,7 @@ test('D35-01 kind filter: ?kind=iac|license|all deep links, combinable with stat
   await expect(page).toHaveURL(/kind=license/);
 });
 
-test('D35-02 IaC detail: check id, file:line, resource, what is wrong, resolution, references (deep link ?f=)', async ({ page }) => {
+test('IaC detail: check id, file:line, resource, what is wrong, resolution, references (deep link ?f=)', async ({ page }) => {
   const iac = (await findings(page, 'kind=iac&status=all')).filter((f) => f.asset === `${ROOT}/${IAC}`);
   const f = iac.find((x) => x.line && x.resource && x.description && x.resolution && x.references?.length);
   expect(f, `an IaC finding in ${IAC} with every field`).toBeTruthy();
@@ -140,7 +140,7 @@ test('D35-02 IaC detail: check id, file:line, resource, what is wrong, resolutio
   const row = page.locator('tbody tr', { has: page.locator('[aria-current="true"]') });
   await expect(row.locator('.rowbtn + .sub')).toContainText(`iac · ${f!.rule_id} · ${f!.resource}`);
   await axe0(page, 'IaC detail 1280');
-  if (OUT) await page.screenshot({ path: `${OUT}/d35-iac-detail-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/kinds-iac-detail-1280.png`, fullPage: true });
   // a Dockerfile check has no line and no resource: Location is the file alone, no empty Resource row
   const ds = iac.find((x) => !x.line && !x.resource);
   if (ds) {
@@ -155,7 +155,7 @@ test('D35-02 IaC detail: check id, file:line, resource, what is wrong, resolutio
   await axe0(page, 'IaC detail 375');
 });
 
-test('D35-03 license detail: deny-list hit (medium) and no license (low), purl, lockfile, why', async ({ page }) => {
+test('license detail: deny-list hit (medium) and no license (low), purl, lockfile, why', async ({ page }) => {
   const lic = (await findings(page, 'kind=license&status=open')).filter((f) => f.asset === `${ROOT}/${LIC}`);
   const denied = lic.find((x) => x.rule_id === 'license-denied' && x.license === 'BUSL-1.1');
   const unknown = lic.find((x) => x.rule_id === 'license-unknown');
@@ -173,7 +173,7 @@ test('D35-03 license detail: deny-list hit (medium) and no license (low), purl, 
   await expect(dd(page, 'Package URL')).toHaveText(denied!.purl!);
   await expect(page.locator('tbody tr', { has: page.locator('[aria-current="true"]') }).locator('.sev')).toHaveText(/medium/i);
   await axe0(page, 'license detail (denied)');
-  if (OUT) await page.screenshot({ path: `${OUT}/d35-license-denied-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/kinds-license-denied-1280.png`, fullPage: true });
 
   await page.goto(`/app/#/findings?kind=license&f=${unknown!.id}`);
   await expect(dd(page, 'License')).toHaveText('No license found');
@@ -181,7 +181,7 @@ test('D35-03 license detail: deny-list hit (medium) and no license (low), purl, 
   await axe0(page, 'license detail (unknown)');
 });
 
-test('D35-04 keyboard only: Kind → IaC → first row → its detail → a reference link, focus always visible', async ({ page }) => {
+test('keyboard only: Kind → IaC → first row → its detail → a reference link, focus always visible', async ({ page }) => {
   await signIn(page, '#/findings?status=all');
   await ready(page);
   await tabTo(page, kindBox(page));
@@ -200,7 +200,7 @@ test('D35-04 keyboard only: Kind → IaC → first row → its detail → a refe
   if (await ref.count()) await tabTo(page, ref);
 });
 
-test('D35-05 scan detail: per-kind counts, vulnerabilities + licenses gap groups, lockfile hint; axe dark + light', async ({ page }) => {
+test('scan detail: per-kind counts, vulnerabilities + licenses gap groups, lockfile hint; axe dark + light', async ({ page }) => {
   const s = await latestScan(page, IAC);
   const byKind = s.findings_by_kind ?? {};
   expect(byKind.iac, `${IAC} has IaC findings`).toBeGreaterThan(0);
@@ -222,7 +222,7 @@ test('D35-05 scan detail: per-kind counts, vulnerabilities + licenses gap groups
   for (const f of says) await expect(panel.locator('p', { hasText: `${f.replaceAll('`', '')}.` })).toHaveCount(1);
   if (vul.length) await expect(page.getByRole('region', { name: `Vulnerabilities not checked: ${s.unchecked_dependencies} dependencies` })).toBeVisible();
   await axe0(page, 'scan detail with both gap groups');
-  if (OUT) await page.screenshot({ path: `${OUT}/d35-scan-gaps-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/kinds-scan-gaps-1280.png`, fullPage: true });
 
   const c = await latestScan(page, COV);
   const gaps = c.coverage_gaps ?? [];
@@ -236,7 +236,7 @@ test('D35-05 scan detail: per-kind counts, vulnerabilities + licenses gap groups
   await axe0(page, 'scan detail with lockfile gaps');
 });
 
-test('D35-06 a Go code gap shows its fix sentence once, the backtick part as code; axe dark + light', async ({ page }) => {
+test('a Go code gap shows its fix sentence once, the backtick part as code; axe dark + light', async ({ page }) => {
   const fix = "Set BERITE_GO_MODCACHE (worker and docker-guard) to a Go module cache that holds this module's dependencies, for example the path `go env GOMODCACHE` prints, then scan again";
   const reason = 'gosec could not type-check this package offline (module dependencies are not downloaded): its AST rules ran, its SSA-based checks did not, and type-based rules may miss findings';
   const gap = (file: string) => ({ file, check: 'code', ecosystem: 'Go', count: 1, examples: ['could not import example.com/dep'], reason, fix });

@@ -48,3 +48,15 @@ class Ops < Roda
     end
   end
 end
+
+# a block's or a lambda's own parameter named params is not the request's params
+class LocalParams
+  def run(items)
+    # ok: berite.ruby.command-injection
+    items.each { |params| Open3.capture2("dig " + params[:domain]) }
+    # ok: berite.ruby.command-injection
+    handler = ->(params) { Open3.capture2("dig " + params[:domain]) }
+    # ruleid: berite.ruby.command-injection
+    other = ->(item) { Open3.capture2("dig " + params[:domain]) }
+  end
+end

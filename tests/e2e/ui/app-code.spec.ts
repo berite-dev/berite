@@ -3,17 +3,17 @@ import AxeBuilder from '@axe-core/playwright';
 import { TOKEN, signIn } from './app-helpers';
 
 // Code scanning (Bandit, gosec, SARIF import) + its severity threshold in the app UI. Isolated stack only: the import
-// test imports two small SARIF files into BERITE_E2E_D41_FX. Needs a DB holding:
-//   BERITE_E2E_D41_FX  (default qa-d41-fx)  a dir with Bandit + gosec findings and imported findings
-//   BERITE_E2E_D41_GAP (default qa-d41-gap) a done scan with code gaps (Go type errors, Go not loaded, Python unparsable)
-//   BERITE_E2E_D41_OS  (default opensible)  a done scan at medium (sast_not_reported.count > 0)
-// Env: BERITE_API_TOKEN, BERITE_SCAN_ROOT, BERITE_E2E_D41_SARIF (dir with codeql.sarif + bad-version-2.0.sarif),
-// optional BERITE_E2E_OUT (screenshots). Run: npx playwright test ui/app-d41 --project chromium --no-deps --workers 1
+// test imports two small SARIF files into BERITE_E2E_CODE_PATH. Needs a DB holding:
+//   BERITE_E2E_CODE_PATH        (default qa-code)     a dir with Bandit + gosec findings and imported findings
+//   BERITE_E2E_CODE_GAP_PATH    (default qa-code-gap) a done scan with code gaps (Go type errors, Go not loaded, Python unparsable)
+//   BERITE_E2E_CODE_MEDIUM_PATH (default opensible)   a done scan at medium (sast_not_reported.count > 0)
+// Env: BERITE_API_TOKEN, BERITE_SCAN_ROOT, BERITE_E2E_CODE_SARIF (dir with codeql.sarif + bad-version-2.0.sarif),
+// optional BERITE_E2E_OUT (screenshots). Run: npx playwright test ui/app-code --project chromium --no-deps --workers 1
 const ROOT = process.env.BERITE_SCAN_ROOT ?? '';
-const FX = process.env.BERITE_E2E_D41_FX ?? 'qa-d41-fx';
-const GAP = process.env.BERITE_E2E_D41_GAP ?? 'qa-d41-gap';
-const OS = process.env.BERITE_E2E_D41_OS ?? 'opensible';
-const SARIF = process.env.BERITE_E2E_D41_SARIF ?? '';
+const FX = process.env.BERITE_E2E_CODE_PATH ?? 'qa-code';
+const GAP = process.env.BERITE_E2E_CODE_GAP_PATH ?? 'qa-code-gap';
+const OS = process.env.BERITE_E2E_CODE_MEDIUM_PATH ?? 'opensible';
+const SARIF = process.env.BERITE_E2E_CODE_SARIF ?? '';
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 const auth = { Authorization: `Bearer ${TOKEN}` };
 
@@ -67,7 +67,7 @@ const dd = (page: Page, dt: string) => detail(page).locator(`dt:text-is("${dt}")
 const noHScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll').toBeLessThanOrEqual(0);
 
-test('D41-01 Code kind filter: ?kind=sast deep link, label "Code", count = API, combinable with severity, rows show file:line', async ({ page }) => {
+test('Code kind filter: ?kind=sast deep link, label "Code", count = API, combinable with severity, rows show file:line', async ({ page }) => {
   const sast = await allFindings(page, 'kind=sast&status=all');
   expect(sast.length, 'sast findings exist').toBeGreaterThan(0);
   expect(new Set(sast.map((f) => f.kind))).toEqual(new Set(['sast']));
@@ -83,7 +83,8 @@ test('D41-01 Code kind filter: ?kind=sast deep link, label "Code", count = API, 
   await expect(count(page)).toHaveText(high.length ? new RegExp(` of ${high.length.toLocaleString('en')}$`) : /None/);
   // a row: file:line in the location column
   const f = sast.find((x) => x.file && x.line && x.asset === `${ROOT}/${FX}` && x.status === 'open')!;
-  await page.goto(`/app/#/findings?kind=sast&status=all&f=${f.id}`);
+  // the asset filter keeps the list short whatever else the stack holds: axe over thousands of rows times out
+  await page.goto(`/app/#/findings?kind=sast&status=all&repo=${encodeURIComponent(FX)}&f=${f.id}`);
   const row = page.locator('tbody tr', { has: page.locator('[aria-current="true"]') });
   await expect(row.locator('.c-loc')).toContainText(`${f.file}:${f.line}`);
   await axe0(page, 'findings kind=sast');
@@ -91,11 +92,11 @@ test('D41-01 Code kind filter: ?kind=sast deep link, label "Code", count = API, 
   await expect(page).toHaveURL(/kind=iac/);
 });
 
-test('D41-02 Code detail: rule, file:line, CWE links, confidence, snippet and hostile SARIF text shown as text only', async ({ page }) => {
+test('Code detail: rule, file:line, CWE links, confidence, snippet and hostile SARIF text shown as text only', async ({ page }) => {
   const mine = (await allFindings(page, 'kind=sast&status=all')).filter((f) => f.asset === `${ROOT}/${FX}`);
   const b = mine.find((f) => f.scanner === 'bandit' && f.snippet && f.cwe.length && f.status === 'open');
   expect(b, `an open Bandit finding with a snippet in ${FX}`).toBeTruthy();
-  await signIn(page, `#/findings?kind=sast&status=all&f=${b!.id}`);
+  await signIn(page, `#/findings?kind=sast&status=all&repo=${encodeURIComponent(FX)}&f=${b!.id}`);
   await ready(page);
   await expect(detail(page).getByRole('heading', { level: 2 })).toHaveText(b!.title);
   await expect(dd(page, 'Rule')).toHaveText(b!.rule_id);
@@ -108,25 +109,25 @@ test('D41-02 Code detail: rule, file:line, CWE links, confidence, snippet and ho
   await expect(dd(page, 'Code').locator('pre')).toHaveText(b!.snippet!.trim());
   await expect(dd(page, 'Reported by')).toHaveText('bandit');
   await axe0(page, 'Bandit detail');
-  if (OUT) await page.screenshot({ path: `${OUT}/d41-bandit-detail-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/code-bandit-detail-1280.png`, fullPage: true });
   // an imported result whose message and snippet carry HTML: literal text, no element made from it
-  const evil = (await allFindings(page, 'kind=sast&status=all')).find((f) => /<script>|<img/.test(f.description ?? '') && f.snippet);
+  const evil = mine.find((f) => /<script>|<img/.test(f.description ?? '') && f.snippet);
   test.skip(!evil, 'no imported finding with HTML in its message');
-  await page.goto(`/app/#/findings?kind=sast&status=all&f=${evil!.id}`);
+  await page.goto(`/app/#/findings?kind=sast&status=all&repo=${encodeURIComponent(FX)}&f=${evil!.id}`);
   await expect(detail(page).getByRole('heading', { level: 2 })).toHaveText(evil!.title);
   await expect(detail(page)).toContainText('<script>');
   expect(await detail(page).locator('script, img, iframe, a[href^="javascript"]').count(), 'no element from SARIF text').toBe(0);
   await expect(dd(page, 'Reported by')).toHaveText(evil!.sources.map((s) => s.scanner).join(', '));
   await axe0(page, 'imported detail');
   await page.setViewportSize({ width: 375, height: 800 });
-  await page.goto(`/app/#/findings?kind=sast&status=all&f=${b!.id}`);
+  await page.goto(`/app/#/findings?kind=sast&status=all&repo=${encodeURIComponent(FX)}&f=${b!.id}`);
   await expect(dd(page, 'Rule')).toHaveText(b!.rule_id);
   await noHScroll(page);
   await axe0(page, 'Bandit detail 375');
 });
 
-test('D41-03 Import SARIF form: size before upload, 202 into a directory, the API 400 at the field, > 20 MiB never sent', async ({ page }) => {
-  test.skip(!SARIF, 'BERITE_E2E_D41_SARIF not set');
+test('Import SARIF form: size before upload, 202 into a directory, the API 400 at the field, > 20 MiB never sent', async ({ page }) => {
+  test.skip(!SARIF, 'BERITE_E2E_CODE_SARIF not set');
   await signIn(page, '#/scans');
   await ready(page);
   await page.getByRole('button', { name: 'Import SARIF' }).click();
@@ -143,7 +144,7 @@ test('D41-03 Import SARIF form: size before upload, 202 into a directory, the AP
   await expect(file).toHaveAttribute('aria-invalid', 'true');
   await expect(file).toHaveAttribute('aria-describedby', /scan-start-error/);
   await axe0(page, 'import form with error');
-  if (OUT) await page.screenshot({ path: `${OUT}/d41-import-error-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/code-import-error-1280.png`, fullPage: true });
   // a valid one: 202, a live line, a new import scan
   const before = (await scans(page))[0]?.id ?? 0;
   await file.setInputFiles(`${SARIF}/codeql.sarif`);
@@ -162,7 +163,7 @@ test('D41-03 Import SARIF form: size before upload, 202 into a directory, the AP
   expect(posted, 'no upload over 20 MiB').toBe(0);
 });
 
-test('D41-04 scan detail: "Code not checked" gap group with reasons, D42 not-reported line, imports named by tool', async ({ page }) => {
+test('scan detail: "Code not checked" gap group with reasons, not-reported line, imports named by tool', async ({ page }) => {
   const g = await latest(page, GAP);
   expect(g, `a done scan of ${GAP}`).toBeTruthy();
   const code = (g!.coverage_gaps ?? []).filter((x) => x.check === 'code');
@@ -176,7 +177,7 @@ test('D41-04 scan detail: "Code not checked" gap group with reasons, D42 not-rep
     await expect(panel).toContainText(`${x.reason[0].toUpperCase()}${x.reason.slice(1)}`);
   }
   await axe0(page, 'scan detail code gaps');
-  if (OUT) await page.screenshot({ path: `${OUT}/d41-code-gaps-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/code-gaps-1280.png`, fullPage: true });
   const o = (await scans(page)).find((s) => at(s.path, OS) && s.status === 'done' && (s.sast_not_reported?.count ?? 0) > 0);
   expect(o, `a done scan of ${OS} with low findings not reported (threshold medium)`).toBeTruthy();
   const nr = o!.sast_not_reported!;
@@ -197,7 +198,7 @@ test('D41-04 scan detail: "Code not checked" gap group with reasons, D42 not-rep
   await axe0(page, 'import scan detail');
 });
 
-test('D41-05 keyboard only: Kind → Code, first row → detail → CWE link; Start scan → Import SARIF mode', async ({ page }) => {
+test('keyboard only: Kind → Code, first row → detail → CWE link; Start scan → Import SARIF mode', async ({ page }) => {
   await signIn(page, '#/findings?status=all');
   await ready(page);
   await tabTo(page, kindBox(page));

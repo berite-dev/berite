@@ -1,29 +1,35 @@
 package scan
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
-// VEX: OpenVEX and CycloneDX VEX documents (untrusted) normalised into vexStatements, which vexDecide applies to
+// VEX: OpenVEX and CycloneDX VEX documents (untrusted) normalised into vexStatements, applied to
 // dependency findings by package URL plus vulnerability id or alias.
 const (
 	maxVEXBody       = 5 << 20
 	maxVEXValues     = 200_000 // JSON objects and arrays, so a small document can't decode into a huge one
+	maxVEXItems      = 100_000 // array items in a document: a 3-byte {} or "" decodes to a 16-48 byte value
 	maxVEXStatements = 10_000  // after a statement is split into one per package
 	maxVEXAliases    = 100     // ids of one vulnerability
 	maxVEXNote       = 500     // characters of a justification, note, action or author: the finding's note limit
 	maxVEXID         = 256     // characters of a vulnerability id
 	maxVEXDocID      = 1 << 10 // bytes: with the asset it stays under Postgres's btree row limit (UNIQUE (asset, doc_id))
 	maxVEXStored     = 8 << 20 // bytes of ids and text a document stores: each package's row holds its statement's again
+	maxVEXDocs       = 1_000   // documents per asset, its SBOM's included: a list holds each one's id and author
 )
 
 // vexDoc is one parsed VEX document; Unmatched counts the packages no statement could be made for (a CPE, a
@@ -63,24 +69,12 @@ func invalidVEX(format string, a ...any) error { return &vexError{fmt.Sprintf(fo
 // duplicates once VEX is read from a source less trusted than an admin upload or the target branch.
 type vexJSON struct {
 	// OpenVEX
-	Context    string `json:"@context"`
-	ID         string `json:"@id"`
-	Author     string `json:"author"`
-	Timestamp  string `json:"timestamp"`
-	Statements []struct {
-		Vulnerability struct {
-			Name    string   `json:"name"`
-			Aliases []string `json:"aliases"`
-		} `json:"vulnerability"`
-		Products        []ovexProduct `json:"products"`
-		Status          string        `json:"status"`
-		Justification   string        `json:"justification"`
-		ImpactStatement string        `json:"impact_statement"`
-		ActionStatement string        `json:"action_statement"`
-		StatusNotes     string        `json:"status_notes"`
-		Timestamp       string        `json:"timestamp"`
-	} `json:"statements"`
-	Version int `json:"version"` // both formats
+	Context    string                  `json:"@context"`
+	ID         string                  `json:"@id"`
+	Author     string                  `json:"author"`
+	Timestamp  string                  `json:"timestamp"`
+	Statements vexArray[ovexStatement] `json:"statements"`
+	Version    int                     `json:"version"` // both formats
 	// CycloneDX
 	BOMFormat    string `json:"bomFormat"`
 	SerialNumber string `json:"serialNumber"`
@@ -91,8 +85,46 @@ type vexJSON struct {
 		} `json:"authors"`
 	} `json:"metadata"`
 	Components      []cdxRef          `json:"components"`
-	Vulnerabilities []cdxVuln         `json:"vulnerabilities"`
+	Vulnerabilities vexArray[cdxVuln] `json:"vulnerabilities"`
 	refs            map[string]string // bom-ref → purl of an uploaded SBOM's components, read by its stream reader
+}
+
+// vexArray decodes a JSON array one element at a time and drops the empty ones ({}, or a CycloneDX vulnerability
+// without an analysis, which says nothing), so a document of empty entries can't decode into a huge one.
+type vexArray[T any] []T
+
+func (a *vexArray[T]) UnmarshalJSON(b []byte) error {
+	*a = nil // a key given twice keeps its last copy, as with a plain slice
+	dec := json.NewDecoder(bytes.NewReader(b))
+	var e, zero T
+	return jsonstream.Array(dec, func() error {
+		e = zero
+		if err := dec.Decode(&e); err != nil {
+			return err
+		}
+		if v, ok := any(&e).(*cdxVuln); reflect.ValueOf(e).IsZero() || ok && v.Analysis.State == "" {
+			return nil
+		}
+		if len(*a) == maxVEXStatements {
+			return invalidVEX("more than %d statements", maxVEXStatements)
+		}
+		*a = append(*a, e)
+		return nil
+	})
+}
+
+type ovexStatement struct {
+	Vulnerability struct {
+		Name    string   `json:"name"`
+		Aliases []string `json:"aliases"`
+	} `json:"vulnerability"`
+	Products        []ovexProduct `json:"products"`
+	Status          string        `json:"status"`
+	Justification   string        `json:"justification"`
+	ImpactStatement string        `json:"impact_statement"`
+	ActionStatement string        `json:"action_statement"`
+	StatusNotes     string        `json:"status_notes"`
+	Timestamp       string        `json:"timestamp"`
 }
 
 type cdxVuln struct {
@@ -143,7 +175,7 @@ var (
 // stands in for a statement without any timestamp. JSON-LD ids and contexts are never dereferenced. Parse and
 // validation errors are *vexError; a failed body read is returned as it is.
 func parseVEX(r io.Reader, received time.Time) (*vexDoc, error) {
-	g := &sbomGuard{r: io.LimitReader(r, maxVEXBody+1), maxOpens: maxVEXValues}
+	g := &jsonstream.Guard{R: io.LimitReader(r, maxVEXBody+1), MaxOpens: maxVEXValues, MaxArrayItems: maxVEXItems}
 	dec := json.NewDecoder(g)
 	var v vexJSON
 	err := dec.Decode(&v)
@@ -154,31 +186,30 @@ func parseVEX(r io.Reader, received time.Time) (*vexDoc, error) {
 			err = invalidVEX("trailing data after the JSON value")
 		}
 	}
-	var se *sbomError
 	var ve *vexError
 	var syn *json.SyntaxError
 	var typ *json.UnmarshalTypeError
 	switch {
-	case g.raw > maxVEXBody:
+	case g.Raw > maxVEXBody:
 		return nil, invalidVEX("the document is over %d MiB", maxVEXBody>>20)
-	case g.rerr != nil:
-		return nil, g.rerr
-	case errors.As(err, &se): // the guard's caps
-		return nil, &vexError{se.msg}
+	case g.ReadErr != nil:
+		return nil, g.ReadErr
+	case g.Limit != nil:
+		return nil, &vexError{g.Limit.Error()}
 	case errors.As(err, &ve):
 		return nil, err
-	case g.first == 0:
+	case g.First == 0:
 		return nil, invalidVEX("the body is empty")
-	case g.first == '[':
+	case g.First == '[':
 		return nil, invalidVEX("the document is not a JSON object")
 	case errors.As(err, &syn):
-		return nil, invalidVEX("malformed JSON near byte %d", g.near(dec))
+		return nil, invalidVEX("malformed JSON near byte %d", g.Near(dec))
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		return nil, invalidVEX("the JSON ends early, near byte %d", g.near(dec))
+		return nil, invalidVEX("the JSON ends early, near byte %d", g.Near(dec))
 	case errors.As(err, &typ): // Field is a path of the struct's keys, never document text
 		return nil, invalidVEX("wrong JSON type at %s", cmp.Or(typ.Field, "the top level"))
 	}
-	return nil, invalidVEX("malformed JSON near byte %d", g.near(dec))
+	return nil, invalidVEX("malformed JSON near byte %d", g.Near(dec))
 }
 
 func (v *vexJSON) doc(received time.Time) (*vexDoc, error) {
@@ -331,8 +362,9 @@ func (v *vexJSON) cyclonedx(d *vexDoc, issued time.Time) error {
 				continue
 			}
 			for _, ver := range af.Versions {
-				// a version this document calls affected can't take an ignoring state
-				if ignores && ver.Status != "" && ver.Status != "unaffected" || ver.Version == "" && ver.Range == "" {
+				// a version's own status must agree with the state: an affected one can't take an ignoring state, an
+				// unaffected one can't take exploitable or in_triage; no status takes the state's
+				if ver.Status != "" && (ver.Status == "unaffected") != ignores || ver.Version == "" && ver.Range == "" {
 					d.Unmatched++
 					continue
 				}
@@ -425,24 +457,6 @@ func cutVersion(p string) (base, version string) {
 		return p[:i], p[i+1:]
 	}
 	return p, ""
-}
-
-// vexDecide picks the statement that applies to a finding (nil = none): only dependency findings, the purl (its
-// version, or in its range; versionless = every version), and any of the finding's ids. Of several, the latest
-// timestamp wins and a tie goes to the safer status (affected, under_investigation, fixed, not_affected); a tie
-// on both keeps the first, so the result follows the statements' order.
-func vexDecide(stmts []vexStatement, kind, purl string, ids []string) *vexStatement {
-	if kind != "dependency" {
-		return nil
-	}
-	base, version := cutVersion(vexPURL(purl))
-	var best *vexStatement
-	for i := range stmts {
-		if s := &stmts[i]; s.matches(base, version, ids) && s.beats(best) {
-			best = s
-		}
-	}
-	return best
 }
 
 // matches: s is about the package base (a normalised purl without its version) at version, and one of ids.

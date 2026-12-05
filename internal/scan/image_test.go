@@ -16,8 +16,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/berite-dev/berite/internal/sarif"
@@ -34,6 +36,48 @@ func randFrom(set string, n int) string {
 }
 
 const upperB32, alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+// TestRootVersion: the product's version lands in the root package of Syft's SPDX export, whatever the chunks it is
+// written in; other packages and an empty version leave it as Syft wrote it.
+func TestRootVersion(t *testing.T) {
+	syftOut := `{"name":"shop-api","packages":[{"name":"lodash","SPDXID":"SPDXRef-Package-npm-lodash-4f","versionInfo":"4.17.20"},` +
+		`{"name":"shop-api","SPDXID":"SPDXRef-DocumentRoot-File-shop-api","supplier":"NOASSERTION"}],` +
+		`"relationships":[{"spdxElementId":"SPDXRef-DocumentRoot-File-shop-api","relatedSpdxElement":"SPDXRef-Package-npm-lodash-4f"}]}`
+	want := strings.Replace(syftOut, `"SPDXRef-DocumentRoot-File-shop-api",`, `"SPDXRef-DocumentRoot-File-shop-api","versionInfo":"1.4.0\"",`, 1)
+	for _, c := range []struct{ version, want string }{{`1.4.0"`, want}, {"", syftOut}} {
+		for _, chunk := range []int{1, 7, 64, len(syftOut)} {
+			var b bytes.Buffer
+			rv := &rootVersion{w: &b, version: c.version, done: c.version == ""}
+			for s := syftOut; s != ""; s = s[min(chunk, len(s)):] {
+				if n, err := rv.Write([]byte(s[:min(chunk, len(s))])); err != nil || n != min(chunk, len(s)) {
+					t.Fatalf("write: %d %v", n, err)
+				}
+			}
+			if b.String() != c.want {
+				t.Errorf("version %q, chunks of %d:\n%s\nwant\n%s", c.version, chunk, &b, c.want)
+			}
+		}
+	}
+}
+
+// TestSyncFS: sysSyncfs is syncfs(2) here, so layer unpacking writes back only its own filesystem: it succeeds on an
+// open file and fails on a bad fd, which sync(2) never does.
+func TestSyncFS(t *testing.T) {
+	if runtime.GOOS != "linux" || sysSyncfs == 0 {
+		t.Skip("no syncfs(2) number for this platform: sync(2)")
+	}
+	f, err := os.Create(filepath.Join(t.TempDir(), "f"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, _, e := syscall.Syscall(sysSyncfs, f.Fd(), 0, 0); e != 0 {
+		t.Errorf("syncfs on a file: %v", e)
+	}
+	if _, _, e := syscall.Syscall(sysSyncfs, ^uintptr(0), 0, 0); e != syscall.EBADF {
+		t.Errorf("syncfs on a bad fd: %v, want EBADF", e)
+	}
+}
 
 // fakePrivateKey is a fresh Ed25519 key in PEM, as `openssl genpkey` writes it.
 func fakePrivateKey() string {

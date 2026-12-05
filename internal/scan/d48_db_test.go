@@ -288,7 +288,8 @@ func TestRescanDB(t *testing.T) {
 	img := "berite-d48-rescan/" + strings.ToLower(randHex(4)) + ":1"
 	gone := "http://gone.test:80/"
 	// A repo with push shas, one with a queued webhook scan, an image under two names, a second
-	// path on the DAST origin, an image that is gone, a dir whose last scan timed out
+	// path on the DAST origin (each target is rescanned: only its own scans can fix what it saw), an image that is
+	// gone, a dir whose last scan timed out
 	var pushRepo, busyRepo int64
 	pushURL, busyURL := repoURL+"-push", repoURL+"-busy"
 	for u, id := range map[string]*int64{pushURL: &pushRepo, busyURL: &busyRepo} {
@@ -366,11 +367,12 @@ func TestRescanDB(t *testing.T) {
 		got = append(got, strings.TrimPrefix(v, root+"/"))
 	}
 	want := []string{"dir - - - true queued 1", "slow - - - false queued 1", admin + " - - " + admin + " false queued 1",
+		"http://shop.test:3000/ - - http://shop.test:3000/ false queued 1",
 		alias + " - " + alias + " - false queued 1", repoURL + " main - - false queued 1", pushURL + " HEAD - - false queued 1",
 		sbomP + " - - - false queued 1"}
 	slices.Sort(want)
 	slices.Sort(got)
-	if n != 7 || !slices.Equal(got, want) {
+	if n != 8 || !slices.Equal(got, want) {
 		t.Errorf("rescans %d: %q, want %q", n, got, want)
 	}
 	// the SBOM's rescan is an sbom scan of the same product that re-matches the last one's stored SBOM (job "from")

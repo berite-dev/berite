@@ -3,11 +3,11 @@ import AxeBuilder from '@axe-core/playwright';
 import { TOKEN, signIn } from './app-helpers';
 
 // Git repositories + the AI assist placeholder in the app UI. Isolated stack only: it adds and removes one throwaway
-// repo (https://github.com/qa-e2e/d39-<time>) and, only with BERITE_E2E_D39_START=<repo_id>, starts one real repo
+// repo (https://github.com/qa-e2e/repos-<time>) and, only with BERITE_E2E_REPO_START=<repo_id>, starts one real repo
 // scan of it at its default branch. Works with provider tokens set (fakes) or unset: texts are checked against the API.
-// Env: BERITE_API_TOKEN, optional BERITE_E2E_D39_START, BERITE_E2E_OUT (screenshots).
-// Run: npx playwright test ui/app-d39 --project chromium --no-deps --workers 1
-const START = process.env.BERITE_E2E_D39_START ?? '';
+// Env: BERITE_API_TOKEN, optional BERITE_E2E_REPO_START, BERITE_E2E_OUT (screenshots).
+// Run: npx playwright test ui/app-repos --project chromium --no-deps --workers 1
+const START = process.env.BERITE_E2E_REPO_START ?? '';
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 const auth = { Authorization: `Bearer ${TOKEN}` };
 
@@ -52,7 +52,7 @@ const bgOf = (l: Locator) => l.evaluate((el) => {
   return 'rgb(255, 255, 255)';
 });
 
-test('D39-01 Repositories view: nav, provider status = API (connected / not connected), rows = API, axe dark + light, 1280 + 375', async ({ page }) => {
+test('Repositories view: nav, provider status = API (connected / not connected), rows = API, axe dark + light, 1280 + 375', async ({ page }) => {
   const api = await repos(page);
   await signIn(page, '#/findings');
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Repositories' }).click();
@@ -75,7 +75,7 @@ test('D39-01 Repositories view: nav, provider status = API (connected / not conn
     }
   } else await expect(page.getByText('Add your first repository')).toBeVisible();
   await axe0(page, 'repos 1280');
-  if (OUT) await page.screenshot({ path: `${OUT}/d39-repos-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/repos-1280.png`, fullPage: true });
   await page.setViewportSize({ width: 375, height: 800 });
   await page.reload();
   await ready(page);
@@ -83,7 +83,7 @@ test('D39-01 Repositories view: nav, provider status = API (connected / not conn
   await axe0(page, 'repos 375');
 });
 
-test('D39-02 add by URL: the API 400 text at the field (aria-invalid, described-by), nothing created; add + remove by keyboard', async ({ page }) => {
+test('add by URL: the API 400 text at the field (aria-invalid, described-by), nothing created; add + remove by keyboard', async ({ page }) => {
   const n0 = (await repos(page)).repos.length;
   await signIn(page, '#/repos');
   await ready(page);
@@ -99,9 +99,9 @@ test('D39-02 add by URL: the API 400 text at the field (aria-invalid, described-
     await expect(err.locator('b')).toHaveCount(0);
   }
   await axe0(page, 'add error');
-  if (OUT) await page.screenshot({ path: `${OUT}/d39-add-error-1280.png` });
+  if (OUT) await page.screenshot({ path: `${OUT}/repos-add-error-1280.png` });
   expect((await repos(page)).repos.length, 'refused URLs create no repo').toBe(n0);
-  const name = `d39-${Date.now()}`;
+  const name = `repos-${Date.now()}`;
   await input.fill(`https://github.com/qa-e2e/${name}`);
   await page.keyboard.press('Enter');
   const row = page.locator('table.repos tbody tr', { hasText: `qa-e2e/${name}` });
@@ -126,7 +126,7 @@ test('D39-02 add by URL: the API 400 text at the field (aria-invalid, described-
   expect((await repos(page)).repos.find((r) => r.id === added.id)).toBeUndefined();
 });
 
-test('D39-03 scan a repo from its row: bad ref → error at the field, nothing queued; token note matches the API', async ({ page }) => {
+test('scan a repo from its row: bad ref → error at the field, nothing queued; token note matches the API', async ({ page }) => {
   const api = await repos(page);
   test.skip(!api.repos.length, 'no repo registered');
   const r = api.repos.find((x) => String(x.id) === START) ?? api.repos[0];
@@ -161,7 +161,7 @@ test('D39-03 scan a repo from its row: bad ref → error at the field, nothing q
   await page.keyboard.press('Escape');
 });
 
-test('D39-04 scans list + detail name a repo scan as owner/repo@ref with the commit; Start scan has a Repository mode', async ({ page }) => {
+test('scans list + detail name a repo scan as owner/repo@ref with the commit; Start scan has a Repository mode', async ({ page }) => {
   const s = (await scans(page)).find((x) => x.repo && x.status === 'done' && x.type !== 'import' /* an import has no commit */);
   test.skip(!s, 'no done repo scan');
   const full = s!.repo!.replace(/^https:\/\/[^/]+\//, '');
@@ -178,10 +178,10 @@ test('D39-04 scans list + detail name a repo scan as owner/repo@ref with the com
   await expect(page.locator('main')).toContainText(`${full}@${ref}`);
   await expect(page.locator('main')).toContainText(s!.commit!.slice(0, 7));
   await axe0(page, 'repo scan detail');
-  if (OUT) await page.screenshot({ path: `${OUT}/d39-scan-detail-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/repos-scan-detail-1280.png`, fullPage: true });
 });
 
-test('D40-01 AI assist: Planned, 3 actions announced unavailable, readable, look inactive, click/Enter/Space do nothing and send no request', async ({ page }) => {
+test('AI assist: Planned, 3 actions announced unavailable, readable, look inactive, click/Enter/Space do nothing and send no request', async ({ page }) => {
   await signIn(page, '#/findings?status=all');
   await ready(page);
   const first = page.locator('tbody .rowbtn').first();
@@ -222,5 +222,5 @@ test('D40-01 AI assist: Planned, 3 actions announced unavailable, readable, look
     }
   }
   await axe0(page, 'finding detail with AI assist');
-  if (OUT) await page.screenshot({ path: `${OUT}/d40-ai-1280.png` });
+  if (OUT) await page.screenshot({ path: `${OUT}/ai-1280.png` });
 });

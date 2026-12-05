@@ -106,7 +106,7 @@ func valid(root string) map[string]any {
 	return map[string]any{
 		"Image": "berite-gitleaks:8.30.1", "Cmd": []string{"detect"}, "Env": []string{"A=b"}, "User": "1000:1000", "NetworkDisabled": true,
 		"HostConfig": map[string]any{"NetworkMode": "none", "ReadonlyRootfs": true, "CapDrop": []string{"ALL"},
-			"SecurityOpt": []string{"no-new-privileges"}, "Memory": 1 << 30, "NanoCpus": 2_000_000_000, "PidsLimit": 256,
+			"SecurityOpt": []string{"no-new-privileges"}, "Memory": 1 << 30, "MemorySwap": 1 << 30, "NanoCpus": 2_000_000_000, "PidsLimit": 256,
 			"LogConfig": map[string]any{"Type": "json-file"},
 			"Mounts": []map[string]any{{"Type": "bind", "Source": root + "/repo", "Target": "/src", "ReadOnly": true},
 				{"Type": "bind", "Source": "/dev/null", "Target": "/src/.gitleaksignore", "ReadOnly": true},
@@ -212,6 +212,8 @@ func TestCreate(t *testing.T) {
 		{name: "gid 0", mod: top("User", "1000:0"), code: 403},
 		{name: "Memory 0", mod: hc("Memory", 0), code: 403},
 		{name: "Memory over the cap", mod: hc("Memory", 8<<30), code: 403},
+		{name: "MemorySwap: swap on top", mod: hc("MemorySwap", 2<<30), code: 403},
+		{name: "MemorySwap left out", mod: hc("MemorySwap", 0), code: 403},
 		{name: "PidsLimit -1", mod: hc("PidsLimit", -1), code: 403},
 		{name: "LogConfig none", mod: hc("LogConfig", map[string]any{"Type": "none"}), code: 403},
 		{name: "sandbox label missing", mod: top("Labels", map[string]string{"io.berite.worker": "w"}), code: 403},

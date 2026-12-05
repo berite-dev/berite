@@ -6,8 +6,8 @@ import { TOKEN, signIn } from './app-helpers';
 // config: whether AWS is on is read from GET /v1/outbound (the worker reports it), so the same spec runs on a stack
 // without cloud credentials (form → the 400 at the field) and on one with Floci (form → queued). The finding and
 // cloud scan tests need a done AWS scan with cloud findings + cloud gaps; they skip without one.
-// Env: BERITE_API_TOKEN, optional BERITE_E2E_OUT (screenshots), BERITE_E2E_D47_START=1 (the form test starts a scan).
-// Run: npx playwright test ui/app-d47 --project chromium --no-deps --workers 1
+// Env: BERITE_API_TOKEN, optional BERITE_E2E_OUT (screenshots), BERITE_E2E_CLOUD_START=1 (the form test starts a scan).
+// Run: npx playwright test ui/app-cloud --project chromium --no-deps --workers 1
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 const auth = { Authorization: `Bearer ${TOKEN}` };
 
@@ -62,7 +62,7 @@ const noHScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll').toBeLessThanOrEqual(0);
 const n = (x: number) => x.toLocaleString('en');
 
-test('D47-01 Cloud account mode, keyboard only: an unconfigured provider → the API 400 at the field + restart hint; AWS → queued or the 400', async ({ page }) => {
+test('Cloud account mode, keyboard only: an unconfigured provider → the API 400 at the field + restart hint; AWS → queued or the 400', async ({ page }) => {
   const on = await awsOn(page);
   test.skip((await outbound(page)).some((d) => /^(Azure|GCP) cloud/.test(d.feature)), 'Azure/GCP configured: this test needs them off');
   await signIn(page, '#/scans');
@@ -86,7 +86,7 @@ test('D47-01 Cloud account mode, keyboard only: an unconfigured provider → the
   await expect(sel).toHaveAttribute('aria-invalid', 'true');
   await expect(sel).toHaveAttribute('aria-describedby', /scan-start-error/);
   await axe0(page, 'cloud form with the not-configured error');
-  if (OUT) await page.screenshot({ path: `${OUT}/d47-cloud-not-configured-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/cloud-not-configured-1280.png`, fullPage: true });
   await sel.selectOption('gcp');
   await expect(err).toHaveText(''); // a new provider clears the old error
   await start.press('Enter');
@@ -95,7 +95,7 @@ test('D47-01 Cloud account mode, keyboard only: an unconfigured provider → the
   if (!on) {
     await start.press('Enter');
     await expect(err).toContainText('cloud scanning not configured: set BERITE_AWS_ACCESS_KEY_ID and BERITE_AWS_SECRET_ACCESS_KEY for the worker');
-  } else if (process.env.BERITE_E2E_D47_START === '1') {
+  } else if (process.env.BERITE_E2E_CLOUD_START === '1') {
     await start.press('Enter');
     // queued, or the API's 429 at the field when an AWS scan finished < BERITE_CLOUD_MIN_INTERVAL (default 1h) ago
     const queued = page.locator('p.live').filter({ hasText: /^Scan \d+ of AWS is (queued|running)\.$/ }); // the live line follows the scan's status
@@ -110,7 +110,7 @@ test('D47-01 Cloud account mode, keyboard only: an unconfigured provider → the
   await axe0(page, 'cloud form 375');
 });
 
-test('D47-02 Kind "Cloud" filter (keyboard) = GET ?kind=cloud; rows named by the failure text; no credentials on the page', async ({ page }) => {
+test('Kind "Cloud" filter (keyboard) = GET ?kind=cloud; rows named by the failure text; no credentials on the page', async ({ page }) => {
   test.skip(!(await lastCloud(page)), 'no done AWS scan');
   const api = await allFindings(page, 'kind=cloud&status=open'); // the app's default status filter is open
   await signIn(page, '#/findings');
@@ -130,13 +130,13 @@ test('D47-02 Kind "Cloud" filter (keyboard) = GET ?kind=cloud; rows named by the
   const html = await page.content();
   expect(html).not.toMatch(/AKIA[0-9A-Z]{16}/);
   await axe0(page, 'cloud findings list');
-  if (OUT) await page.screenshot({ path: `${OUT}/d47-findings-cloud-1280.png` });
+  if (OUT) await page.screenshot({ path: `${OUT}/cloud-findings-cloud-1280.png` });
   await page.setViewportSize({ width: 375, height: 800 });
   await noHScroll(page);
   await axe0(page, 'cloud findings list 375');
 });
 
-test('D47-03 cloud finding detail (deep link + keyboard): check, service, ARN, account, region, remediation, compliance = API', async ({ page }) => {
+test('cloud finding detail (deep link + keyboard): check, service, ARN, account, region, remediation, compliance = API', async ({ page }) => {
   test.skip(!(await lastCloud(page)), 'no done AWS scan');
   const aws = (await allFindings(page, 'kind=cloud')).filter((x) => x.asset === 'aws'); // Azure/GCP ones have other labels (app-cloud-providers.spec.ts)
   const f = aws.find((x) => x.rule_id === 'ec2_instance_imdsv2_enabled') ?? aws[0];
@@ -166,10 +166,10 @@ test('D47-03 cloud finding detail (deep link + keyboard): check, service, ARN, a
   await expect(other).toHaveAttribute('aria-current', 'true');
   await expect(d.locator('#detail-title')).toBeFocused(); // the app moves focus into the detail at every width (WCAG 2.4.3)
   await axe0(page, 'cloud finding detail');
-  if (OUT) await page.screenshot({ path: `${OUT}/d47-finding-detail-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/cloud-finding-detail-1280.png`, fullPage: true });
 });
 
-test('D47-04 cloud scan page: "AWS · <account>", check tally, SARIF only, "Cloud checks not run" = the API gaps with reasons', async ({ page }) => {
+test('cloud scan page: "AWS · <account>", check tally, SARIF only, "Cloud checks not run" = the API gaps with reasons', async ({ page }) => {
   const s = await lastCloud(page);
   test.skip(!s, 'no done AWS scan');
   const gaps = (s!.coverage_gaps ?? []).filter((g) => g.check === 'cloud');
@@ -197,13 +197,13 @@ test('D47-04 cloud scan page: "AWS · <account>", check tally, SARIF only, "Clou
     expect(await det.evaluate((el) => (el as HTMLDetailsElement).open), 'Enter toggles the failed calls').toBe(!wasOpen);
   } else await expect(sec).toHaveCount(0);
   await axe0(page, 'cloud scan page');
-  if (OUT) await page.screenshot({ path: `${OUT}/d47-scan-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/cloud-scan-1280.png`, fullPage: true });
   await page.setViewportSize({ width: 375, height: 800 });
   await noHScroll(page);
   await axe0(page, 'cloud scan page 375');
 });
 
-test('D50-01 Network panel lists exactly GET /v1/outbound (per feature, "your network" = internal) — run per config', async ({ page }) => {
+test('Network panel lists exactly GET /v1/outbound (per feature, "your network" = internal) — run per config', async ({ page }) => {
   const dest = await outbound(page);
   await signIn(page, '#/network');
   await ready(page);
@@ -216,12 +216,12 @@ test('D50-01 Network panel lists exactly GET /v1/outbound (per feature, "your ne
     expect((await row.locator('li').allTextContents()).map((t) => t.replace(/\s+/g, ' ').trim()), f).toEqual(want);
   }
   await axe0(page, 'network panel');
-  if (OUT) await page.screenshot({ path: `${OUT}/d50-network-${(await awsOn(page)) ? 'aws' : 'off'}-1280.png`, fullPage: true });
+  if (OUT) await page.screenshot({ path: `${OUT}/network-${(await awsOn(page)) ? 'aws' : 'off'}-1280.png`, fullPage: true });
   await page.setViewportSize({ width: 375, height: 800 });
   await noHScroll(page);
 });
 
-test('D50-02 landing: the self-hosted promise replaced "sealed and offline"; axe 0 dark + light', async ({ page }) => {
+test('landing: the self-hosted promise replaced "sealed and offline"; axe 0 dark + light', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.promise')).toHaveText('Self-hosted: your code, findings and credentials stay on your servers.');
   const text = await page.locator('body').innerText();

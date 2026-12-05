@@ -1,4 +1,4 @@
-# Bandit fixture (D41): every issue below is on purpose.
+# Bandit fixture: every issue below is on purpose.
 import hashlib
 import subprocess
 

@@ -6,7 +6,7 @@ import { test, expect } from '@playwright/test';
 // Run: npx playwright test api/repos --project api --no-deps
 test.skip(!process.env.BERITE_API_TOKEN, 'BERITE_API_TOKEN not set');
 
-test('D39-API-01 URL validation: http, other hosts, credentials, odd paths → 400 with a reason; nothing stored', async ({ request }) => {
+test('URL validation: http, other hosts, credentials, odd paths → 400 with a reason; nothing stored', async ({ request }) => {
   const before = await (await request.get('/v1/repos')).json();
   const gl = before.providers.find((p: { name: string }) => p.name === 'gitlab').host;
   const bad = ['http://github.com/a/b', 'https://evil.example/a/b', 'https://github.com.evil.example/a/b', 'https://github.com./a/b',
@@ -24,8 +24,8 @@ test('D39-API-01 URL validation: http, other hosts, credentials, odd paths → 4
   expect((await request.get('/v1/repos', { headers: { Authorization: '' } })).status()).toBe(401);
 });
 
-test('D39-API-02 add (201, canonical) / duplicate (200, same id) / list / bad refs 400 / delete 204 then 404', async ({ request }) => {
-  const name = `qa-e2e/d39api-${Date.now()}`;
+test('add (201, canonical) / duplicate (200, same id) / list / bad refs 400 / delete 204 then 404', async ({ request }) => {
+  const name = `qa-e2e/api-${Date.now()}`;
   const r1 = await request.post('/v1/repos', { data: { url: `https://GitHub.com/${name}.git/` } });
   expect(r1.status()).toBe(201);
   const repo = await r1.json();
@@ -48,7 +48,7 @@ test('D39-API-02 add (201, canonical) / duplicate (200, same id) / list / bad re
   expect((await request.delete('/v1/repos/abc')).status()).toBe(404);
 });
 
-test('D39-API-03 webhooks: 404 while the secret is unset, else unsigned/badly signed → 401', async ({ request }) => {
+test('webhooks: 404 while the secret is unset, else unsigned/badly signed → 401', async ({ request }) => {
   const { providers } = await (await request.get('/v1/repos')).json();
   for (const p of providers as { name: string; webhook: boolean }[]) {
     const r = await request.post(`/v1/hooks/${p.name}`, { data: { zen: 'x' }, headers: { Authorization: '', 'X-GitHub-Event': 'ping', 'X-Gitlab-Event': 'Push Hook', 'X-Hub-Signature-256': 'sha256=00', 'X-Gitlab-Token': 'x' } });

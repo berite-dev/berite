@@ -58,7 +58,7 @@ test('TC-39 /lawyers.txt, /humans.txt, /.well-known/security.txt → 200 text/pl
 });
 
 // No forms: the notice says it collects nothing, names the host that keeps the server logs and gives the contact address.
-test('TC-52 privacy notice: no forms, no cookies, no analytics; server logs explained (D59)', async ({ request }) => {
+test('TC-52 privacy notice: no forms, no cookies, no analytics; server logs explained', async ({ request }) => {
   const text = (await (await request.get('/privacy.html')).text()).replace(/<[^>]+>/g, ' ');
   expect(text).toMatch(/no forms/i);
   expect(text).toMatch(/no cookies/i);

@@ -79,7 +79,7 @@ async function yes() {
           :aria-label="compact ? `Scan ${s.id}: ${p.done} of ${p.total} checks done` : null" />
         <!-- after a 202 the worker stops a running scan within 15 s; the button stays in place, so nothing moves -->
         <button v-if="canceling" :class="compact ? 'link' : 'btn'" type="button" disabled>Canceling…</button>
-        <button v-else-if="!ask" :id="`${uid}-cancel`" :class="compact ? 'link' : 'btn'" type="button" @click="open">Cancel scan<span v-if="compact" class="sr-only"> {{ s.id }}</span></button>
+        <button v-else-if="!ask" :id="`${uid}-cancel`" :class="compact ? 'link' : 'btn'" type="button" @click="open">Cancel scan<span v-if="compact" class="sr-only">&nbsp;{{ s.id }}</span></button>
         <span v-else class="confirm" role="group" :aria-labelledby="`${uid}-q`" @keydown.esc.stop="close">
           <span :id="`${uid}-q`">Cancel this scan?</span>
           <button class="btn danger" type="button" :disabled="busy" @click="yes">{{ busy ? 'Canceling…' : 'Yes' }}</button>

@@ -1,6 +1,9 @@
 package scan
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,6 +91,37 @@ func TestReadVEXFiles(t *testing.T) {
 	}
 }
 
+// Reading stops once the files pass 8 MiB together, so 33 files of 1 MiB never sit in the worker at once; each file
+// left is a gap.
+func TestReadVEXFilesTreeCap(t *testing.T) {
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, ".vex"), 0o700)
+	for i := range 12 {
+		if err := os.WriteFile(filepath.Join(dir, ".vex", string(rune('a'+i))+".json"), make([]byte, maxVEXFile), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	files, held := readVEXFiles(root), 0
+	for _, f := range files {
+		held += len(f.data)
+	}
+	_, _, _, gaps := parseVEXFiles(files, "", time.Now())
+	over := 0
+	for _, g := range gaps {
+		if strings.Contains(g.Examples[0], "over 8 MiB together") {
+			over++
+		}
+	}
+	if len(files) != 12 || held > maxVEXTree+maxVEXFile || over != 4 {
+		t.Errorf("%d files, %d MiB held, %d gaps over 8 MiB together; want 12, at most 9, 4", len(files), held>>20, over)
+	}
+}
+
 // On a path scan .vex/ names are read from the folder as they are: one outside the clone's name set (letters,
 // digits, space and . _ / -), such as bidi, ESC, BEL or newline, is not read but a gap, as on a clone, and the gap
 // names the file without those characters.
@@ -115,5 +149,28 @@ func TestReadVEXFilesOddNames(t *testing.T) {
 			strings.ContainsFunc(g.File, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
 			t.Errorf("gap %q: %q", g.File, g.Examples[0])
 		}
+	}
+}
+
+// readCounter counts the bytes a handler pulls from a request body.
+type readCounter struct {
+	r io.Reader
+	n int
+}
+
+func (c *readCounter) Read(p []byte) (int, error) { n, err := c.r.Read(p); c.n += n; return n, err }
+
+// An upload waits for the import slot before it reads or parses the body, so parallel uploads cannot
+// each hold a parse's memory.
+func TestPostVEXBusy(t *testing.T) {
+	importSlot <- struct{}{}
+	defer func() { <-importSlot }()
+	body := &readCounter{r: strings.NewReader(openVEXDoc("https://example.com/v", 1, "2026-11-01T00:00:00Z", ovStmt("CVE-2026-1", "pkg:npm/a@1.0.0", "not_affected", "")))}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/v1/vex?asset=shop", body)
+	r.Header.Set("Content-Type", "application/openvex+json")
+	(&Service{}).PostVEX(w, r)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "10" || body.n != 0 {
+		t.Errorf("busy: %d Retry-After %q, %d bytes read: %s", w.Code, w.Header().Get("Retry-After"), body.n, w.Body)
 	}
 }

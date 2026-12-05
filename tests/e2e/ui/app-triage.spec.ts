@@ -4,13 +4,13 @@ import { TOKEN, signIn } from './app-helpers';
 
 // The app UI: triage keyboard-only + its accessibility tree, fix versions, coverage gaps, row names, deep links.
 // Isolated stack only, whose DB has a done scan of a real repo with 2 secret findings and unpinned Python requirements.
-// Env: BERITE_API_TOKEN, BERITE_SCAN_ROOT, BERITE_E2E_D33_PATH (default opensible: 2 secrets, 13 + 1 unchecked
-//   requirements), BERITE_E2E_D33_PINNED (optional: a scanned dir whose requirements are all == pins, 0 gaps).
+// Env: BERITE_API_TOKEN, BERITE_SCAN_ROOT, BERITE_E2E_TRIAGE_PATH (default opensible: 2 secrets, 13 + 1 unchecked
+//   requirements), BERITE_E2E_TRIAGE_PINNED (optional: a scanned dir whose requirements are all == pins, 0 gaps).
 // The triage test ignores, rescans and restores the repo's secrets: it leaves them open, as it found them.
-// Run: npx playwright test ui/app-d33 --project chromium --no-deps --workers 1
+// Run: npx playwright test ui/app-triage --project chromium --no-deps --workers 1
 const ROOT = process.env.BERITE_SCAN_ROOT ?? '';
-const REPO = process.env.BERITE_E2E_D33_PATH ?? 'opensible';
-const PINNED = process.env.BERITE_E2E_D33_PINNED ?? '';
+const REPO = process.env.BERITE_E2E_TRIAGE_PATH ?? 'opensible';
+const PINNED = process.env.BERITE_E2E_TRIAGE_PINNED ?? '';
 const auth = { Authorization: `Bearer ${TOKEN}` };
 
 type Finding = { id: number; asset: string; kind: string; status: string; title: string; fixed_in: string[];
@@ -86,7 +86,7 @@ async function keyboardScan(page: Page, path: string) {
   return { id, line: await live.innerText() };
 }
 
-test('D33-01 triage, keyboard only: ignore both secrets as false positive → rescan keeps them ignored → restore', async ({ page }) => {
+test('triage, keyboard only: ignore both secrets as false positive → rescan keeps them ignored → restore', async ({ page }) => {
   test.setTimeout(8 * 60_000);
   const secrets = (await mine(page)).filter((f) => f.kind === 'secret');
   expect(secrets.map((f) => f.status), `the 2 secrets of ${REPO}, open`).toEqual(['open', 'open']);
@@ -201,7 +201,7 @@ test('D33-01 triage, keyboard only: ignore both secrets as false positive → re
   await expect(page.locator('.filters .count')).toHaveText('None');
 });
 
-test('D33-02 fix versions: every dependency row and detail shows fixed_in; an empty list says "No fix known yet"', async ({ page }) => {
+test('fix versions: every dependency row and detail shows fixed_in; an empty list says "No fix known yet"', async ({ page }) => {
   test.setTimeout(3 * 60_000);
   const deps = (await mine(page)).filter((f) => f.kind === 'dependency');
   expect(deps.length, `dependency findings in ${REPO}`).toBeGreaterThan(0);
@@ -230,7 +230,7 @@ test('D33-02 fix versions: every dependency row and detail shows fixed_in; an em
   await expect(page.locator(`tr[data-id="${id}"] .sub`).first()).toContainText('No fix known yet');
 });
 
-test('D33-03 coverage gaps: the scan detail lists the unchecked requirements; a pinned-only repo shows none', async ({ page }) => {
+test('coverage gaps: the scan detail lists the unchecked requirements; a pinned-only repo shows none', async ({ page }) => {
   const s = await latestScan(page, REPO);
   expect(s, `a done scan of ${REPO}`).toBeTruthy();
   // gaps carry `check`; this panel is the vulnerabilities group, its hint names only the fixes that apply
@@ -265,7 +265,7 @@ test('D33-03 coverage gaps: the scan detail lists the unchecked requirements; a 
   }
 });
 
-test('D33-04 (O-2) every finding row has a distinct screen-reader name, Any status', async ({ page }) => {
+test('every finding row has a distinct screen-reader name, Any status', async ({ page }) => {
   await signIn(page, '#/findings?status=all');
   await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
   while (await page.getByRole('button', { name: /^Show \d+ more$/ }).count()) await page.getByRole('button', { name: /^Show \d+ more$/ }).click();
@@ -277,7 +277,7 @@ test('D33-04 (O-2) every finding row has a distinct screen-reader name, Any stat
   for (const n of rowNames) expect(names, 'the AX tree has the row name').toContain(n);
 });
 
-test('D33-05 (BUG-15) a deep link to a row past the first 100 selects it', async ({ page }) => {
+test('a deep link to a row past the first 100 selects it', async ({ page }) => {
   const all = await apiFindings(page);
   test.skip(all.length <= 100, `needs > 100 findings, the DB has ${all.length}`);
   await signIn(page, '#/findings?status=all');
