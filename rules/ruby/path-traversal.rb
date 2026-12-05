@@ -48,3 +48,27 @@ class ExportsController < ApplicationController
     send_file params["file"]
   end
 end
+
+# a block's own parameter named params (the host side passing its own config around) is not request params
+class VmSetup
+  def storage_volumes(storage_params)
+    # ok: berite.ruby.path-traversal
+    storage_params.map { |params| File.read(params[:path]) }
+    storage_params.each_with_index do |params, i|
+      # ok: berite.ruby.path-traversal
+      File.read(params[:path])
+    end
+  end
+end
+
+# inside a block with other parameters, params is still the request's
+class DownloadsController < ApplicationController
+  def show
+    items.each do |item|
+      # ruleid: berite.ruby.path-traversal
+      File.read(params[:path])
+    end
+    # ruleid: berite.ruby.path-traversal
+    items.map { |item| File.read(params[:path]) }
+  end
+end

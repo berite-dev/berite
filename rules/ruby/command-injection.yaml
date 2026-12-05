@@ -36,6 +36,13 @@ rules:
           - pattern-not-inside: |
               params = $X
               ...
+          # a block's own parameter (items.map { |params| ... }) is not the request's params
+          - pattern-not-inside: |
+              $X do |..., params, ...|
+                ...
+              end
+          - pattern-not-inside: |
+              $X { |..., params, ...| ... }
       # the request object: Rails (request), Rack/Sinatra (request, req), Roda (request)
       - patterns:
           - pattern-either:
