@@ -1,50 +1,89 @@
-# Berite rule pack, JavaScript/TypeScript
+# Berite rules for JavaScript and TypeScript
 
-Clean-room Opengrep rules for Node servers (plain `http`, Express, Koa, NestJS, Next.js route handlers, pages and Server
-Actions) and browser code (DOM, React, Angular). Each `<name>.yaml` has its test file `<name>.js`, `.ts` or `.tsx`
-with `ruleid:` / `ok:` lines. Run `sh rules/test.sh js`. Licence: AGPL-3.0, see LICENSE. Never copy from semgrep-rules,
-opengrep-rules or the Semgrep Registry.
+Opengrep rules that Berite runs on JavaScript and TypeScript code. They cover:
 
-The server-side taint rules share one source block, kept the same by hand between the marker comments
-`--- shared framework sources ---` and `--- end of the shared block ---` (change it in all 11 rules at once): the
-request URL (`.url`, `.originalUrl`, `.path`) of a request named `req`, `request`, `ctx` or `context`, a NestJS
-parameter bound with `@Query()`, `@Body()`, `@Param()`, `@Headers()` or `@Cookies()`, a Next.js route handler's
-`params`, a page's `searchParams` and a Server Action's `formData.get(...)`. After the block each rule lists the request
-parts that can reach its sink: `.query` and `.body` in all of them, and, depending on the sink, `.params`,
-`.headers`, `.cookies`, Next.js `nextUrl`, `json()` and `formData()`, destructured handler parameters
-(`({ query, body }, res) => …`) and header reads (`req.get('Host')`). Pattern rules flag a risky shape with no source
-needed; they have a taint twin where one exists (TP from the taint rule, wider recall from the pattern rule).
+- Node servers: plain `http`, Express, Koa, NestJS, and Next.js route handlers, pages and Server Actions;
+- browser code: the DOM, React and Angular.
 
-| id (`berite.js.…`) | mode | sev / conf | flags |
+Rule ids start with `berite.js.`, for example `berite.js.sql-injection`.
+
+## Run the tests
+
+```sh
+sh rules/test.sh js
+```
+
+Each rule `<name>.yaml` has a test file next to it: `<name>.js`, `.ts` or `.tsx`. A line marked `ruleid:` must be
+flagged, and a line marked `ok:` must not.
+
+## Two kinds of rules
+
+- A taint rule follows request data (the query string, the body, a header) to a dangerous call.
+- A pattern rule flags risky code even when no request data is involved.
+
+Several taint rules have a pattern twin. The taint rule is more precise; the pattern rule finds more cases.
+
+### Taint rules: request data reaches a dangerous call
+
+| Rule | Finds | Severity | Confidence |
 |---|---|---|---|
-| sql-injection | taint | HIGH / HIGH | request data into the text of an SQL query |
-| sql-string-built | pattern | MEDIUM / MEDIUM | SQL built by joining strings with any non-constant value |
-| nosql-injection | taint | HIGH / MEDIUM | request data used as a MongoDB-style query, so an operator object (`{"$ne": null}`) gets through |
-| nosql-where | pattern | HIGH / HIGH | a `$where` clause built from a non-constant string |
-| command-injection | taint | HIGH / HIGH | request data into `child_process` `exec`/`execSync`, or `spawn` with a shell |
-| shell-command-built | pattern | MEDIUM / MEDIUM | an `exec`/`execSync` command built from any non-constant value |
-| code-injection | taint | HIGH / HIGH | request data into `eval`, `new Function`, a string timer or `node:vm` |
-| eval-dynamic | pattern | MEDIUM / MEDIUM | `eval`, `new Function` or a string timer on any non-constant value |
-| vm-run-code | pattern | MEDIUM / MEDIUM | any code run with `node:vm` (not a security boundary) |
-| path-traversal | taint | HIGH / MEDIUM | request data in a file path that is opened, written, sent or loaded |
-| ssrf | taint | HIGH / MEDIUM | a request-derived URL in an outgoing HTTP request |
-| open-redirect | taint | MEDIUM / MEDIUM | request data as a redirect location |
-| reflected-xss | taint | HIGH / MEDIUM | request data into `res.send`/`write`/`end` or Koa `ctx.body`, unescaped |
-| regex-injection | taint | MEDIUM / MEDIUM | a regular expression compiled from request data (ReDoS) |
-| prototype-pollution-input | taint | HIGH / MEDIUM | request data deep-merged, or used as a property path or nested key |
-| prototype-pollution-merge | pattern | MEDIUM / MEDIUM | a hand-written deep merge or copy that doesn't skip `__proto__`, `constructor`, `prototype` |
-| jwt-decode-unverified | taint | MEDIUM / LOW | a token from the request read with `jwt.decode()`, without a signature check |
-| jwt-none-algorithm | pattern | HIGH / HIGH | the `none` algorithm allowed, or a token verified without a key |
-| jwt-hardcoded-secret | pattern | HIGH / HIGH | a JWT signed or verified with a key written in the source |
-| hardcoded-session-secret | pattern | MEDIUM / HIGH | a session or cookie signing secret written in the source |
-| insecure-random | pattern | MEDIUM / MEDIUM | `Math.random()` making a token, password, key, nonce or code |
-| weak-hash | pattern | MEDIUM / MEDIUM | MD5, MD4, MD2 or SHA-1 |
-| weak-cipher | pattern | MEDIUM / HIGH | DES, 3DES, RC2, RC4, Blowfish, ECB mode, or `createCipher` |
-| tls-verify-disabled | pattern | MEDIUM / HIGH | `rejectUnauthorized: false` or `NODE_TLS_REJECT_UNAUTHORIZED=0` |
-| xxe-entity-expansion | pattern | HIGH / HIGH | XML parsed with entity substitution, a DTD load or network access switched on (libxmljs) |
-| dom-xss-sink | taint (browser sources) | MEDIUM / MEDIUM | the URL, the referrer, `window.name` or a `postMessage` into `innerHTML`, `outerHTML`, `insertAdjacentHTML` or `document.write` |
-| react-dangerously-set-html | pattern | MEDIUM / MEDIUM | `dangerouslySetInnerHTML` with a non-constant value |
-| angular-bypass-sanitizer | pattern | MEDIUM / MEDIUM | `DomSanitizer.bypassSecurityTrust*` on a non-constant value |
+| sql-injection | request data in the text of an SQL query | High | High |
+| nosql-injection | request data used as a MongoDB-style query, so an operator object (`{"$ne": null}`) gets through | High | Medium |
+| command-injection | request data in `child_process` `exec`/`execSync`, or in `spawn` with a shell | High | High |
+| code-injection | request data in `eval`, `new Function`, a string timer or `node:vm` | High | High |
+| path-traversal | request data in a file path that is opened, written, sent or loaded | High | Medium |
+| ssrf | a URL built from request data in an outgoing HTTP request | High | Medium |
+| open-redirect | request data as a redirect location | Medium | Medium |
+| reflected-xss | request data in `res.send`/`write`/`end` or Koa `ctx.body`, unescaped | High | Medium |
+| regex-injection | a regular expression compiled from request data (ReDoS) | Medium | Medium |
+| prototype-pollution-input | request data deep-merged, or used as a property path or nested key | High | Medium |
+| jwt-decode-unverified | a token from the request read with `jwt.decode()`, without a signature check | Medium | Low |
+| dom-xss-sink | browser data (the URL, the referrer, `window.name`, a `postMessage`) in `innerHTML`, `outerHTML`, `insertAdjacentHTML` or `document.write` | Medium | Medium |
 
-Known gaps: sources are found by name, so a request object called anything else is missed; there is no rule for Vue
-`v-html` yet; taint stays inside one file.
+### Pattern rules: risky code
+
+| Rule | Finds | Severity | Confidence |
+|---|---|---|---|
+| sql-string-built | SQL built by joining strings with any non-constant value | Medium | Medium |
+| nosql-where | a `$where` clause built from a non-constant string | High | High |
+| shell-command-built | an `exec`/`execSync` command built from any non-constant value | Medium | Medium |
+| eval-dynamic | `eval`, `new Function` or a string timer on any non-constant value | Medium | Medium |
+| vm-run-code | any code run with `node:vm`, which is not a security boundary | Medium | Medium |
+| prototype-pollution-merge | a hand-written deep merge or copy that doesn't skip `__proto__`, `constructor` and `prototype` | Medium | Medium |
+| jwt-none-algorithm | the `none` algorithm allowed, or a token verified without a key | High | High |
+| jwt-hardcoded-secret | a JWT signed or verified with a key written in the source | High | High |
+| hardcoded-session-secret | a session or cookie signing secret written in the source | Medium | High |
+| insecure-random | `Math.random()` making a token, password, key, nonce or code | Medium | Medium |
+| weak-hash | MD5, MD4, MD2 or SHA-1 | Medium | Medium |
+| weak-cipher | DES, 3DES, RC2, RC4, Blowfish, ECB mode, or `createCipher` | Medium | High |
+| tls-verify-disabled | `rejectUnauthorized: false` or `NODE_TLS_REJECT_UNAUTHORIZED=0` | Medium | High |
+| xxe-entity-expansion | XML parsed (libxmljs) with entity substitution, a DTD load or network access switched on | High | High |
+| react-dangerously-set-html | `dangerouslySetInnerHTML` with a non-constant value | Medium | Medium |
+| angular-bypass-sanitizer | `DomSanitizer.bypassSecurityTrust*` on a non-constant value | Medium | Medium |
+
+## Where request data comes from
+
+The 11 server-side taint rules share one block of sources. It's the same in every rule, between the comments
+`--- shared framework sources: …` and `--- end of the shared block ---`. It covers:
+
+- the request URL (`.url`, `.originalUrl`, `.path`) of a request named `req`, `request`, `ctx` or `context`;
+- a NestJS parameter bound with `@Query()`, `@Body()`, `@Param()`, `@Headers()` or `@Cookies()`;
+- a Next.js route handler's `params`, a page's `searchParams`, and a Server Action's `formData.get(...)`.
+
+After the block, each rule adds the request parts that can reach its dangerous call:
+
+- always `.query` and `.body`;
+- depending on the call: `.params`, `.headers`, `.cookies`, Next.js `nextUrl`, `json()` and `formData()`,
+  destructured handler parameters (`({ query, body }, res) => …`) and header reads (`req.get('Host')`).
+
+To change the shared block, edit it the same way in all 11 rules, then run the tests.
+
+## Known limits
+
+- Sources are found by name, so a request object with any other name is missed.
+- There is no rule for Vue `v-html` yet.
+- Taint is followed inside one file only.
+
+## Licence
+
+AGPL-3.0, see LICENSE. Write rules from scratch: never copy from semgrep-rules, opengrep-rules or the Semgrep Registry.

@@ -211,8 +211,11 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	}
 	blind := map[string][]string{}
 	for _, g := range imgGaps {
-		if g.Check == "iac" {
+		switch g.Check {
+		case "iac":
 			blind[trivy.name] = []string{imageConfig}
+		case "secrets":
+			blind[gitleaks.name] = []string{"."}
 		}
 	}
 	if len(cr.open) > 0 { // the crypto gaps' paths
@@ -230,10 +233,10 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 // imageChecks runs the secret, image config and crypto checks on the exported image tarball tar and queues their
 // findings on asset. Gitleaks reads each layer on its own (unpackLayers), so a secret a later layer deletes is still
 // found; Trivy reads only the image config (the layers' files are Gitleaks'), offline on the checks bundle, and the
-// crypto assets (cryptoRun). user runs them, like Syft. raw counts their reports. gaps: Trivy could not fully check
-// the image config (check iac) or the crypto assets (check crypto), so its findings there stay open. A private key is
-// reported once: by the crypto rules where Trivy read it, else by Gitleaks (a key file without a .pem/.key name, a
-// file a later layer deleted or overwrote, a key type Trivy skips).
+// crypto assets (cryptoRun). user runs them, like Syft. raw counts their reports. gaps: Gitleaks ran out of memory
+// (check secrets), or Trivy could not fully check the image config (check iac) or the crypto assets (check crypto), so
+// those findings stay open. A private key is reported once: by the crypto rules where Trivy read it, else by Gitleaks
+// (a key file without a .pem/.key name, a file a later layer deleted or overwrote, a key type Trivy skips).
 func (s *Service) imageChecks(ctx context.Context, asset, blob, tar, user string, maxBytes int64, queueUpsert func(up) error) (raw int, gaps []coverageGap, cr cryptoResult, err error) {
 	dir := filepath.Join(blob, "layers")
 	defer os.RemoveAll(dir)
@@ -256,26 +259,16 @@ func (s *Service) imageChecks(ctx context.Context, asset, blob, tar, user string
 			return 0, nil, cr, err
 		}
 	}
-	gl := gitleaks
 	spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true}}}
-	tmpl, err := gitleaksMount(blob, &spec)
-	defer os.Remove(tmpl)
-	if err != nil {
-		return 0, nil, cr, err
-	}
-	steps(ctx).start(gl.title)
-	if err := s.sandboxed(ctx, &gl, spec, func(r io.Reader) error {
-		return sarif.Each(r, func(res *sarif.Result) error {
-			raw++
-			if u := s.imageSecret(asset, root, labels, res); u.ruleID != "private-key" || !cr.keyFiles[u.file+"\n"+u.resource] {
-				return queueUpsert(u)
-			}
-			return nil
-		})
+	if gaps, err = s.runGitleaks(ctx, blob, spec, nil, func(res *sarif.Result) error {
+		raw++
+		if u := s.imageSecret(asset, root, labels, res); u.ruleID != "private-key" || !cr.keyFiles[u.file+"\n"+u.resource] {
+			return queueUpsert(u)
+		}
+		return nil
 	}); err != nil {
 		return 0, nil, cr, err
 	}
-	steps(ctx).end(gl.title)
 	b, err := root.ReadFile(imageConfig)
 	if err != nil {
 		return 0, nil, cr, err

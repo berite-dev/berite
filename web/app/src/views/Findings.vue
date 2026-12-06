@@ -160,6 +160,7 @@ const focusId = async (id) => { await nextTick(); document.getElementById(id)?.f
 function openForm() { form.value = { reason: '', note: '' }; triageError.value = ''; triageDone.value = ''; focusId('reason-fp') }
 function closeForm() { form.value = null; triageError.value = ''; focusId('ignore-btn') }
 async function setStatus(body) {
+  if (busy.value) return // its buttons are aria-disabled while busy, not disabled, so focus stays on them
   const id = selected.value.id
   busy.value = true
   triageError.value = ''
@@ -487,7 +488,7 @@ async function back() {
               <template v-else>delete its document on the page of <RouterLink :to="`/scans/${selected.last_seen_scan_id}`">scan {{ selected.last_seen_scan_id }}</RouterLink>, or {{ selected.vex.source === 'sbom' ? 'import the product’s next SBOM without it' : 'upload a newer version without it' }}, and it reopens at once.</template>
             </p>
             <template v-else-if="selected.status === 'ignored'">
-              <button id="restore-btn" class="btn" type="button" :disabled="busy" aria-describedby="restore-what" @click="setStatus({ status: 'open' })">{{ busy ? 'Restoring…' : 'Restore' }}</button>
+              <button id="restore-btn" class="btn" type="button" :aria-disabled="busy" aria-describedby="restore-what" @click="setStatus({ status: 'open' })">{{ busy ? 'Restoring…' : 'Restore' }}</button>
               <p id="restore-what" class="hint">Makes it open again, so it counts in scans.</p>
             </template>
             <button v-else-if="!form" id="ignore-btn" class="btn" type="button" @click="openForm">Ignore…</button>
@@ -501,7 +502,7 @@ async function back() {
               <textarea id="ignore-note" v-model="form.note" name="note" class="input" rows="3" maxlength="500" autocomplete="off" aria-describedby="ignore-note-hint" />
               <p id="ignore-note-hint" class="hint">Up to 500 characters. Later scans keep it ignored.</p>
               <div class="actions">
-                <button class="btn primary" type="submit" :disabled="busy">{{ busy ? 'Ignoring…' : 'Ignore finding' }}</button>
+                <button class="btn primary" type="submit" :aria-disabled="busy">{{ busy ? 'Ignoring…' : 'Ignore finding' }}</button>
                 <button class="btn" type="button" @click="closeForm">Cancel</button>
               </div>
             </form>

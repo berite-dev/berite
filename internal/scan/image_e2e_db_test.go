@@ -40,7 +40,7 @@ func create(t *testing.T, s *Service, body string) (int, int64) {
 func TestImageScanE2E(t *testing.T) {
 	root := t.TempDir()
 	s, ctx := e2eService(t, root)
-	ref := "berite-d48-test/" + strings.ToLower(randHex(4)) + ":app"
+	ref := "berite-img-test/" + strings.ToLower(randHex(4)) + ":app"
 	repo, tag, _ := strings.Cut(ref, ":")
 	tagged := false
 	tagTo := func(src string) { // fails the test if src is missing: docker pull it first
@@ -61,7 +61,7 @@ func TestImageScanE2E(t *testing.T) {
 		s.Pool.Exec(c, "DELETE FROM scan WHERE path = $1", ref)
 	})
 	tagTo(oldAlpine)
-	for body, want := range map[string]int{`{"image": "berite-d48-none:1"}`: 400, `{"image": "../etc"}`: 400, `{"image": "Alpine"}`: 400,
+	for body, want := range map[string]int{`{"image": "berite-img-none:1"}`: 400, `{"image": "../etc"}`: 400, `{"image": "Alpine"}`: 400,
 		`{"image": "` + ref + `", "path": "x"}`: 400, `{"image": ""}`: 400} {
 		if c, _ := create(t, s, body); c != want {
 			t.Errorf("%s: %d, want %d", body, c, want)
@@ -285,7 +285,7 @@ func TestRescanDB(t *testing.T) {
 	if err := s.Pool.QueryRow(ctx, "INSERT INTO repo (provider, url) VALUES ('github', $1) RETURNING id", repoURL).Scan(&repoID); err != nil {
 		t.Fatal(err)
 	}
-	img := "berite-d48-rescan/" + strings.ToLower(randHex(4)) + ":1"
+	img := "berite-img-rescan/" + strings.ToLower(randHex(4)) + ":1"
 	gone := "http://gone.test:80/"
 	// A repo with push shas, one with a queued webhook scan, an image under two names, a second
 	// path on the DAST origin (each target is rescanned: only its own scans can fix what it saw), an image that is
@@ -298,7 +298,7 @@ func TestRescanDB(t *testing.T) {
 		}
 	}
 	alias, admin := "sha256:"+strings.Repeat(strings.ToLower(randHex(4)), 16)[:64], "http://shop.test:3000/admin"
-	imgGone := "berite-d48-rescan/" + strings.ToLower(randHex(4)) + ":gone"
+	imgGone := "berite-img-rescan/" + strings.ToLower(randHex(4)) + ":gone"
 	// SBOM imports: one due (re-matched from its stored SBOM), one whose stored SBOM is gone
 	sbomP, sbomGone := "sbom://berite-rescan-"+randHex(4), "sbom://berite-rescan-gone-"+randHex(4)
 	paths := []any{repoURL, img, "http://shop.test:3000/", gone, pushURL, busyURL, alias, admin, imgGone, sbomP, sbomGone}

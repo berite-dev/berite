@@ -235,7 +235,7 @@ func (c *cloudE2E) outbound() []string {
 func TestAzureScanE2E(t *testing.T) {
 	s, ctx := e2eService(t, t.TempDir())
 	network, _ := dastNetwork(t, ctx)
-	az := emulator(t, ctx, network, "d79-floci-az-"+randHex(4), flociAzImage, "floci-az", "4577", "/_floci/health",
+	az := emulator(t, ctx, network, "demo-floci-az-"+randHex(4), flociAzImage, "floci-az", "4577", "/_floci/health",
 		"FLOCI_AZ_TLS_ENABLED=true", "FLOCI_AZ_HOSTNAME=floci-az")
 	ca := filepath.Join(t.TempDir(), "floci-az-ca.pem")
 	if err := os.WriteFile(ca, emuCall(t, ctx, "GET", az+"/_floci/tls-cert", ""), 0o444); err != nil {
@@ -313,7 +313,7 @@ func TestAzureScanE2E(t *testing.T) {
 func TestGCPScanE2E(t *testing.T) {
 	s, ctx := e2eService(t, t.TempDir())
 	network, _ := dastNetwork(t, ctx)
-	gcp := emulator(t, ctx, network, "d79-floci-gcp-"+randHex(4), flociGCPImage, "floci-gcp", "4588", "/health",
+	gcp := emulator(t, ctx, network, "demo-floci-gcp-"+randHex(4), flociGCPImage, "floci-gcp", "4588", "/health",
 		"FLOCI_GCP_HOSTNAME=floci-gcp", "FLOCI_GCP_BASE_URL=http://floci-gcp:4588")
 	const project = "floci-local"                                                                 // floci-gcp's default project
 	for _, api := range []string{"cloudresourcemanager", "serviceusage", "storage", "cloudkms"} { // sqladmin stays off

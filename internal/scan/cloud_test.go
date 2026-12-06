@@ -43,8 +43,8 @@ func TestParseProwler(t *testing.T) {
 	}
 	r := reps[i]
 	var comp map[string][]string
-	if r.resource != "arn:aws:s3:::d47-public" || r.account != "000000000000" || r.region != "us-east-1" || r.service != "s3" ||
-		r.severity != "critical" || r.title == "" || !strings.Contains(r.status, "d47-public") || r.remediation == "" ||
+	if r.resource != "arn:aws:s3:::demo-public" || r.account != "000000000000" || r.region != "us-east-1" || r.service != "s3" ||
+		r.severity != "critical" || r.title == "" || !strings.Contains(r.status, "demo-public") || r.remediation == "" ||
 		len(r.refs) == 0 || !strings.HasPrefix(r.refs[0], "https://") || json.Unmarshal([]byte(r.compliance), &comp) != nil || len(comp) == 0 {
 		t.Errorf("report %+v", r)
 	}
@@ -69,9 +69,9 @@ func TestParseProwler(t *testing.T) {
 	}{
 		"azure-floci.ocsf.json": {cloudCounts{Pass: 1, Fail: 2, Manual: 1}, cloudReport{check: "network_ssh_internet_access_restricted",
 			account: "00000000-0000-0000-0000-000000000001", region: "westeurope", service: "network",
-			resource: "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg"}},
+			resource: "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/demo-rg/providers/Microsoft.Network/networkSecurityGroups/demo-nsg"}},
 		"gcp-floci.ocsf.json": {cloudCounts{Pass: 1, Fail: 3}, cloudReport{check: "kms_key_rotation_enabled", account: "floci-local",
-			region: "us-central1", service: "kms", resource: "projects/floci-local/locations/us-central1/keyRings/d79-ring/cryptoKeys/d79-key"}},
+			region: "us-central1", service: "kms", resource: "projects/floci-local/locations/us-central1/keyRings/demo-ring/cryptoKeys/demo-key"}},
 	} {
 		reps, n, _ := parseProwlerFile(t, name)
 		i := slices.IndexFunc(reps, func(r cloudReport) bool { return r.check == want.rep.check })
@@ -100,9 +100,9 @@ func TestParseProwlerEdges(t *testing.T) {
 	// bidi and control characters from the cloud API never reach the API, the app or SARIF (a spoofed "exe.jpg")
 	reps = nil
 	in = `[{"status_code":"FAIL","metadata":{"event_code":"network_x"},"cloud":{"account":{"uid":"1"}},
-		"resources":[{"uid":"d79\u202egpj.exe\u0007\u001b[31m","region":"west\u202eeurope"}]}]`
+		"resources":[{"uid":"demo\u202egpj.exe\u0007\u001b[31m","region":"west\u202eeurope"}]}]`
 	if _, err := parseProwler(strings.NewReader(in), func(r cloudReport) error { reps = append(reps, r); return nil }, func(_, _, _ string) {}); err != nil ||
-		len(reps) != 1 || reps[0].resource != "d79 gpj.exe  [31m" || reps[0].region != "west europe" {
+		len(reps) != 1 || reps[0].resource != "demo gpj.exe  [31m" || reps[0].region != "west europe" {
 		t.Errorf("%v %+v", err, reps)
 	}
 	for _, bad := range []string{`{"a":1}`, `[{"status_code":"FAIL","metadata":{"event_code":"x"}}]`, `[{"status_code":`} {
@@ -187,13 +187,13 @@ func TestParseProwlerLogAzureGCP(t *testing.T) {
 			"keyvault":       {Reason: cloudUnreachable, Count: 1, Examples: []string{"ServiceRequestError"}},
 			"azure_provider": {Reason: cloudUnreachable, Count: 1, Examples: []string{"ConnectError"}},
 			"entra":          {Reason: cloudUnreadable, Count: 6, Examples: []string{"ODataError"}},
-		}, []string{"00000000-0000-0000-0000-000000000001", "floci-az", "d79-vault"}},
+		}, []string{"00000000-0000-0000-0000-000000000001", "floci-az", "demo-vault"}},
 		"gcp": {25, map[string]coverageGap{
 			"cloudsql": {Reason: cloudDisabled, Count: 1, Examples: []string{"sqladmin API disabled"}},
 			"gke":      {Reason: cloudDisabled, Count: 1, Examples: []string{"container API disabled"}},
 			"vertexai": {Reason: cloudDisabled, Count: 1, Examples: []string{"notebooks API disabled"}},
 			"compute":  {Reason: cloudUnreadable, Count: 6, Examples: []string{"HttpError"}},
-		}, []string{"floci-local", "floci-gcp", "d79-key"}},
+		}, []string{"floci-local", "floci-gcp", "demo-key"}},
 	} {
 		f, err := os.Open(filepath.Join("testdata", "prowler", p+"-floci.log"))
 		if err != nil {
@@ -243,7 +243,7 @@ func TestParseProwlerLogAzureGCP(t *testing.T) {
 // TestCloudFingerprint: provider + account + region + check + resource, each part counts; stable across scans; keyed.
 func TestCloudFingerprint(t *testing.T) {
 	s := &Service{FPKey: []byte("0123456789abcdef0123456789abcdef")}
-	parts := []string{"aws", "000000000000", "us-east-1", "s3_bucket_public_access", "arn:aws:s3:::d47-public"}
+	parts := []string{"aws", "000000000000", "us-east-1", "s3_bucket_public_access", "arn:aws:s3:::demo-public"}
 	base := s.fingerprint(key(append([]string{"cloud"}, parts...)...))
 	if !strings.HasPrefix(base, "h1:") || base != s.fingerprint(key(append([]string{"cloud"}, parts...)...)) {
 		t.Fatalf("fingerprint %s", base)

@@ -575,7 +575,7 @@
     "type_name": "Detection Finding: Create"
   },
   {
-    "message": "Security Group d79-nsg from subscription floci-az local (00000000-0000-0000-0000-000000000001) has RDP internet access restricted.",
+    "message": "Security Group demo-nsg from subscription floci-az local (00000000-0000-0000-0000-000000000001) has RDP internet access restricted.",
     "metadata": {
       "event_code": "network_rdp_internet_access_restricted",
       "product": {
@@ -595,7 +595,7 @@
     "severity": "High",
     "status": "New",
     "status_code": "PASS",
-    "status_detail": "Security Group d79-nsg from subscription floci-az local (00000000-0000-0000-0000-000000000001) has RDP internet access restricted.",
+    "status_detail": "Security Group demo-nsg from subscription floci-az local (00000000-0000-0000-0000-000000000001) has RDP internet access restricted.",
     "status_id": 1,
     "unmapped": {
       "related_url": "",
@@ -756,7 +756,7 @@
       ],
       "title": "Network security group does not allow inbound RDP (TCP 3389) from the Internet",
       "types": [],
-      "uid": "prowler-azure-network_rdp_internet_access_restricted-00000000-0000-0000-0000-000000000001-westeurope-d79-nsg"
+      "uid": "prowler-azure-network_rdp_internet_access_restricted-00000000-0000-0000-0000-000000000001-westeurope-demo-nsg"
     },
     "resources": [
       {
@@ -765,12 +765,12 @@
         "data": {
           "details": "",
           "metadata": {
-            "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg",
-            "name": "d79-nsg",
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/demo-rg/providers/Microsoft.Network/networkSecurityGroups/demo-nsg",
+            "name": "demo-nsg",
             "location": "westeurope",
             "security_rules": [
               {
-                "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg/securityRules/ssh-any",
+                "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/demo-rg/providers/Microsoft.Network/networkSecurityGroups/demo-nsg/securityRules/ssh-any",
                 "name": "ssh-any",
                 "destination_port_range": "22",
                 "protocol": "Tcp",
@@ -785,9 +785,9 @@
           "name": "network"
         },
         "labels": [],
-        "name": "d79-nsg",
+        "name": "demo-nsg",
         "type": "microsoft.network/networksecuritygroups",
-        "uid": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg"
+        "uid": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/demo-rg/providers/Microsoft.Network/networkSecurityGroups/demo-nsg"
       }
     ],
     "category_name": "Findings",
@@ -822,7 +822,7 @@
     "type_name": "Detection Finding: Create"
   },
   {
-    "message": "Security Group d79-nsg from subscription floci-az local (00000000-0000-0000-0000-000000000001) has SSH internet access allowed.",
+    "message": "Security Group demo-nsg from subscription floci-az local (00000000-0000-0000-0000-000000000001) has SSH internet access allowed.",
     "metadata": {
       "event_code": "network_ssh_internet_access_restricted",
       "product": {
@@ -842,7 +842,7 @@
     "severity": "High",
     "status": "New",
     "status_code": "FAIL",
-    "status_detail": "Security Group d79-nsg from subscription floci-az local (00000000-0000-0000-0000-000000000001) has SSH internet access allowed.",
+    "status_detail": "Security Group demo-nsg from subscription floci-az local (00000000-0000-0000-0000-000000000001) has SSH internet access allowed.",
     "status_id": 1,
     "unmapped": {
       "related_url": "",
@@ -1033,7 +1033,7 @@
       ],
       "title": "Network security group does not allow inbound SSH (TCP port 22) from the Internet",
       "types": [],
-      "uid": "prowler-azure-network_ssh_internet_access_restricted-00000000-0000-0000-0000-000000000001-westeurope-d79-nsg"
+      "uid": "prowler-azure-network_ssh_internet_access_restricted-00000000-0000-0000-0000-000000000001-westeurope-demo-nsg"
     },
     "resources": [
       {
@@ -1042,12 +1042,12 @@
         "data": {
           "details": "",
           "metadata": {
-            "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg",
-            "name": "d79-nsg",
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/demo-rg/providers/Microsoft.Network/networkSecurityGroups/demo-nsg",
+            "name": "demo-nsg",
             "location": "westeurope",
             "security_rules": [
               {
-                "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg/securityRules/ssh-any",
+                "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/demo-rg/providers/Microsoft.Network/networkSecurityGroups/demo-nsg/securityRules/ssh-any",
                 "name": "ssh-any",
                 "destination_port_range": "22",
                 "protocol": "Tcp",
@@ -1062,9 +1062,9 @@
           "name": "network"
         },
         "labels": [],
-        "name": "d79-nsg",
+        "name": "demo-nsg",
         "type": "microsoft.network/networksecuritygroups",
-        "uid": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/d79-rg/providers/Microsoft.Network/networkSecurityGroups/d79-nsg"
+        "uid": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/demo-rg/providers/Microsoft.Network/networkSecurityGroups/demo-nsg"
       }
     ],
     "category_name": "Findings",

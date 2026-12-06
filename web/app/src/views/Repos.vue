@@ -132,7 +132,7 @@ const summary = computed(() => (repos.value.length
         <label for="repo-url">Repository URL</label>
         <input id="repo-url" v-model="url" name="url" class="input mono" inputmode="url" autocomplete="off" spellcheck="false" required
           aria-describedby="repo-url-hint repo-add-error" :aria-invalid="addError ? 'true' : null">
-        <button class="btn primary" type="submit" :disabled="adding">{{ adding ? 'Adding…' : 'Add repository' }}</button>
+        <button class="btn primary" type="submit" :aria-disabled="adding">{{ adding ? 'Adding…' : 'Add repository' }}</button>
         <p id="repo-url-hint" class="hint">An https URL on github.com or {{ gitlabHost }}, such as <code>https://github.com/owner/repo</code>.</p>
         <p id="repo-add-error" class="field-error" role="alert">{{ addError }}</p>
       </form>
@@ -207,14 +207,14 @@ const summary = computed(() => (repos.value.length
                     <label :for="`ref-${r.id}`">Branch or commit</label>
                     <input :id="`ref-${r.id}`" v-model="refName" name="ref" class="input mono" autocomplete="off" spellcheck="false"
                       :aria-describedby="`ref-hint-${r.id} row-error-${r.id}`" :aria-invalid="rowError ? 'true' : null">
-                    <button class="btn primary" type="submit" :disabled="busy">{{ busy ? 'Starting…' : 'Start scan' }}</button>
+                    <button class="btn primary" type="submit" :aria-disabled="busy">{{ busy ? 'Starting…' : 'Start scan' }}</button>
                     <button class="btn" type="button" @click="close">Cancel</button>
                     <p :id="`ref-hint-${r.id}`" class="hint">A branch name or a commit sha; empty scans the default branch. <strong v-if="tokenNote(r)" class="warn">{{ tokenNote(r) }}</strong></p>
                     <p :id="`row-error-${r.id}`" class="field-error" role="alert">{{ rowError }}</p>
                   </form>
                   <div v-else class="rowform confirm" role="group" :aria-labelledby="`rm-q-${r.id}`" @keydown.esc="close">
                     <p :id="`rm-q-${r.id}`">Remove <span class="mono">{{ name(r) }}</span> from Berite? Its scans and findings stay.</p>
-                    <button class="btn danger" type="button" :disabled="busy" @click="remove(r)">{{ busy ? 'Removing…' : 'Remove' }}</button>
+                    <button class="btn danger" type="button" :aria-disabled="busy" @click="remove(r)">{{ busy ? 'Removing…' : 'Remove' }}</button>
                     <button :id="`rm-cancel-${r.id}`" class="btn" type="button" @click="close">Cancel</button>
                     <p :id="`row-error-${r.id}`" class="field-error" role="alert">{{ rowError }}</p>
                   </div>

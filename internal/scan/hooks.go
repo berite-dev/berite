@@ -32,7 +32,7 @@ var (
 // GitHubHook handles POST /v1/hooks/github. 404 while BERITE_GITHUB_WEBHOOK_SECRET is unset; 401 unless
 // X-Hub-Signature-256 is the HMAC-SHA256 of this exact body (constant-time compare). push to the default branch →
 // a scan of HEAD; pull_request opened/synchronize/reopened, or edited with changes.base (a retarget)
-// → a scan of the head sha that posts feedback; closed (also merged) → its open findings fixed.
+// → a scan of the head sha that posts feedback; closed (also merged) → its open findings fixed, once per delivery.
 // Anything else, and events for repos that are not registered, → 204. A scan → 202 {"id"}; the scan runs async.
 func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 	if s.GitHubSecret == "" {
@@ -91,7 +91,7 @@ func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 		}
 	case "pull_request":
 		if ev.Action == "closed" {
-			s.hookClose(w, r, "github", ev.Repository.HTMLURL, ev.Number)
+			s.hookClose(w, r, body, "github", ev.Repository.HTMLURL, ev.Number)
 			return
 		}
 		// edited with changes.base = the PR was retargeted: rescan against the new target's file
@@ -151,7 +151,7 @@ func (s *Service) GitLabHook(w http.ResponseWriter, r *http.Request) {
 		}
 	case "Merge Request Hook":
 		if a := ev.Attrs.Action; a == "close" || a == "merge" {
-			s.hookClose(w, r, "gitlab", ev.Project.WebURL, ev.Attrs.IID)
+			s.hookClose(w, r, body, "gitlab", ev.Project.WebURL, ev.Attrs.IID)
 			return
 		}
 		// update with changes.target_branch = the MR was retargeted: rescan against the new target's file
@@ -179,22 +179,47 @@ func hookBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 }
 
 // hookClose handles a closed or merged PR/MR of a registered repo: its asset (<repo>#pr/<n>) is never scanned again,
-// so its open findings turn fixed in one statement. 204 either way. shortcut: a scan of it still queued or running
-// saves its findings open again; cancel those too if that shows up.
-func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, provider, webURL string, pr int) {
+// so its open findings turn fixed in one statement; 204. The delivery is remembered like hookScan's: a replay of it
+// (same delivery id or body) within hookWindow answers 202 duplicate and fixes nothing, so it can't fix a reopened
+// PR/MR's findings again. shortcut: a scan of it still queued or running saves its findings open again; cancel those
+// too if that shows up.
+func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte, provider, webURL string, pr int) {
 	h, canon, err := s.parseRepo(webURL)
 	if err != nil || h.Name != provider || pr < 1 {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	tag, err := s.Pool.Exec(r.Context(), `UPDATE finding SET status = 'fixed', fixed_at = now()
-		WHERE asset = (SELECT url FROM repo WHERE lower(url) = lower($1) AND provider = $2) || $3 AND status = 'open'`, canon, provider, "#pr/"+strconv.Itoa(pr))
-	if err != nil {
+	delivery, sum := hookKey(r, provider, body)
+	var fixed int64
+	errSeen := errors.New("seen")
+	err = pgx.BeginFunc(r.Context(), s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), `DELETE FROM hook_delivery WHERE received_at < now() - $1::interval`, hookWindow); err != nil {
+			return err
+		}
+		// the unique keys make this the seen check too, also for two copies at once
+		tag, err := tx.Exec(r.Context(), `INSERT INTO hook_delivery (provider, delivery, body_sha256) VALUES ($1, $2, $3)
+			ON CONFLICT DO NOTHING`, provider, delivery, sum[:])
+		if err == nil && tag.RowsAffected() == 0 {
+			return errSeen
+		}
+		if err == nil {
+			tag, err = tx.Exec(r.Context(), `UPDATE finding SET status = 'fixed', fixed_at = now()
+				WHERE asset = (SELECT url FROM repo WHERE lower(url) = lower($1) AND provider = $2) || $3 AND status = 'open'`, canon, provider, "#pr/"+strconv.Itoa(pr))
+			fixed = tag.RowsAffected()
+		}
+		return err
+	})
+	switch {
+	case errors.Is(err, errSeen):
+		slog.Info("webhook delivery already seen", "provider", provider, "pr", pr)
+		web.JSON(w, http.StatusAccepted, map[string]any{"status": "duplicate"})
+		return
+	case err != nil:
 		slog.Error("webhook close", "provider", provider, "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	slog.Info("webhook PR closed", "provider", provider, "fixed", tag.RowsAffected())
+	slog.Info("webhook PR closed", "provider", provider, "fixed", fixed)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -206,6 +231,16 @@ const maxQueuedHooks = 5
 var deliveryHeader = map[string]string{"github": "X-GitHub-Delivery", "gitlab": "X-Gitlab-Event-UUID"}
 
 const hookWindow = "30 days"
+
+// hookKey is what hook_delivery remembers a delivery by: its id (untrusted header, kept only in the column's bounds;
+// nil = none) and the SHA-256 of its body.
+func hookKey(r *http.Request, provider string, body []byte) (*string, [32]byte) {
+	var delivery *string
+	if d := r.Header.Get(deliveryHeader[provider]); d != "" && len(d) <= 200 {
+		delivery = &d
+	}
+	return delivery, sha256.Sum256(body)
+}
 
 // hookScan enqueues a scan for the registered repo at webURL (204 if there is none) and answers 202: of the PR/MR's
 // head sha, or of HEAD for a push to the default branch (main may move on before the worker gets there, and a sha
@@ -230,11 +265,7 @@ func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, 
 	if pr == nil {
 		ref = "HEAD"
 	}
-	var delivery *string // untrusted header: kept only in the column's bounds
-	if d := r.Header.Get(deliveryHeader[provider]); d != "" && len(d) <= 200 {
-		delivery = &d
-	}
-	sum := sha256.Sum256(body)
+	delivery, sum := hookKey(r, provider, body)
 	var repoID, id int64
 	var queued int
 	var url string
@@ -251,7 +282,7 @@ func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, 
 		}
 		if err == nil {
 			err = tx.QueryRow(r.Context(), `SELECT scan_id FROM hook_delivery WHERE provider = $1 AND (delivery = $2 OR body_sha256 = $3)
-				ORDER BY received_at LIMIT 1`, provider, delivery, sum[:]).Scan(&id)
+				AND scan_id IS NOT NULL ORDER BY received_at LIMIT 1`, provider, delivery, sum[:]).Scan(&id) // NULL: a close's
 			if err == nil {
 				return errSeen
 			}

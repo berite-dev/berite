@@ -18,7 +18,7 @@ import (
 func droppedRecs(check string) string {
 	return logRec("ERROR", "finding", "Check "+check+" has no resource_uid.") +
 		logRec("ERROR", "finding", "ValidationError[594]: 1 validation error for Finding\nresource_uid\n  none is not an allowed value "+
-			"(type=type_error.none.not_allowed) - {'metadata': CheckMetadata(Provider='aws', CheckID='"+check+"', CheckTitle='x'), 'resource_name': 'd47-nomfa'}")
+			"(type=type_error.none.not_allowed) - {'metadata': CheckMetadata(Provider='aws', CheckID='"+check+"', CheckTitle='x'), 'resource_name': 'demo-nomfa'}")
 }
 
 // TestParseProwlerLogDropped: a result Prowler drops names its check (dropped, a gap of the check's service);

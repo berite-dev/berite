@@ -38,7 +38,8 @@ func glEvent(s *Service, event, body string) (int, string) {
 }
 
 // A closed or merged pull/merge request's open findings turn fixed (its asset is never scanned again); ignored ones,
-// other PRs' and the branch's stay, and so does every finding on a bad signature.
+// other PRs' and the branch's stay, and so does every finding on a bad signature. Reopened, a replay of the same close
+// delivery fixes nothing (202 duplicate); a new close does.
 func TestHookPRClosed(t *testing.T) {
 	s, owner, ctx, gh, gl := hookService(t)
 	var scanID int64
@@ -65,26 +66,51 @@ func TestHookPRClosed(t *testing.T) {
 	mr := func(iid int, action string) string {
 		return fmt.Sprintf(`{"object_kind":"merge_request","project":{"web_url":%q,"default_branch":"main"},"object_attributes":{"iid":%d,"action":%q,"last_commit":{"id":"%s"}}}`, gl, iid, action, randHex(20))
 	}
-	for iid, action := range map[int]string{3: "merge", 4: "close"} {
-		if code, b := glEvent(s, "Merge Request Hook", mr(iid, action)); code != 204 {
-			t.Errorf("GitLab %s: %d %s", action, code, b)
+	glBodies := map[int]string{3: mr(3, "merge"), 4: mr(4, "close")}
+	for iid, body := range glBodies {
+		if code, b := glEvent(s, "Merge Request Hook", body); code != 204 {
+			t.Errorf("GitLab %d: %d %s", iid, code, b)
 		}
 	}
 	var got []string
-	rows, err := owner.Pool.Query(ctx, `SELECT replace(replace(asset, $1, 'gh'), $2, 'gl') || '=' || status || (fixed_at IS NOT NULL)::text
+	findings := func() []string {
+		t.Helper()
+		got = nil
+		rows, err := owner.Pool.Query(ctx, `SELECT replace(replace(asset, $1, 'gh'), $2, 'gl') || '=' || status || (fixed_at IS NOT NULL)::text
 		FROM finding WHERE asset LIKE $1 || '%' OR asset LIKE $2 || '%'`, gh, gl)
-	if err != nil {
-		t.Fatal(err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var x string
+			rows.Scan(&x)
+			got = append(got, x)
+		}
+		slices.Sort(got)
+		return got
 	}
-	for rows.Next() {
-		var x string
-		rows.Scan(&x)
-		got = append(got, x)
-	}
-	slices.Sort(got)
 	want := strings.Fields("gh=openfalse gh#pr/7=fixedtrue gh#pr/7=fixedtrue gh#pr/7=ignoredfalse gh#pr/70=openfalse gl#pr/3=fixedtrue gl#pr/4=fixedtrue gl#pr/5=openfalse")
-	if slices.Sort(want); !slices.Equal(got, want) {
+	if slices.Sort(want); !slices.Equal(findings(), want) {
 		t.Errorf("findings %v\nwant %v", got, want)
+	}
+
+	// Reopened (as their next scan would), a replay of the same close fixes nothing: 202 duplicate. A new close does.
+	owner.Pool.Exec(ctx, `UPDATE finding SET status = 'open', fixed_at = NULL WHERE status = 'fixed' AND (asset LIKE $1 || '%' OR asset LIKE $2 || '%')`, gh, gl)
+	if code, b := ghEvent(s, "pull_request", closed); code != 202 || b != `{"status":"duplicate"}`+"\n" {
+		t.Errorf("GitHub close replayed: %d %q", code, b)
+	}
+	if code, b := glEvent(s, "Merge Request Hook", glBodies[4]); code != 202 || !strings.Contains(b, `"duplicate"`) {
+		t.Errorf("GitLab close replayed: %d %s", code, b)
+	}
+	reopened := strings.Fields("gh=openfalse gh#pr/7=openfalse gh#pr/7=openfalse gh#pr/7=ignoredfalse gh#pr/70=openfalse gl#pr/3=openfalse gl#pr/4=openfalse gl#pr/5=openfalse")
+	if slices.Sort(reopened); !slices.Equal(findings(), reopened) {
+		t.Errorf("after the replays: findings %v\nwant %v", got, reopened)
+	}
+	if code, b := ghEvent(s, "pull_request", strings.Replace(closed, `"merged":true`, `"merged":false`, 1)); code != 204 {
+		t.Errorf("GitHub closed again: %d %s", code, b)
+	}
+	if f := findings(); !slices.Contains(f, "gh#pr/7=fixedtrue") || !slices.Contains(f, "gl#pr/4=openfalse") {
+		t.Errorf("after a new close: %v", f)
 	}
 }
 

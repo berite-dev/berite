@@ -49,6 +49,7 @@ $ curl -s -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8
 |---|---|
 | `202 {"id": …}` | A scan is queued. A repeat of an event whose scan is still waiting gets that scan's id. |
 | `202 {"id": …, "status": "duplicate"}` | Berite already got this delivery in the last 30 days |
+| `202 {"status": "duplicate"}` | Berite already got this closed or merged pull or merge request delivery in the last 30 days, so it fixes nothing again |
 | `204` | Nothing to do: another event, another branch, or a repository that isn't registered. Also the answer to a closed or merged pull or merge request |
 | `400` | The body isn't JSON, or the event has no commit sha or pull request number, or an invalid target branch name, or (GitHub) the body took over 5 s to arrive |
 | `401` | Wrong signature or token |

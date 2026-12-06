@@ -77,8 +77,8 @@ func TestRunMissingImageNoPull(t *testing.T) {
 		t.Fatalf("calls = %q, want %q (no pull)", paths, want)
 	}
 	// The real engine: create 404s on a missing image (the API itself never pulls), so the same error.
-	_, _, err = New("/var/run/docker.sock").Run(context.Background(), Spec{Image: "berite-missing-d47-12:0"}, func(io.Reader) error { return nil })
-	if err == nil || err.Error() != "scanner image berite-missing-d47-12:0 not built; run docker compose build" {
+	_, _, err = New("/var/run/docker.sock").Run(context.Background(), Spec{Image: "berite-missing-demo-12:0"}, func(io.Reader) error { return nil })
+	if err == nil || err.Error() != "scanner image berite-missing-demo-12:0 not built; run docker compose build" {
 		t.Fatalf("real docker: err = %v", err)
 	}
 }

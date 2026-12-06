@@ -212,6 +212,18 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 	}); err != nil {
 		return "", "", "", err
 	}
+	// A secrets gap (Gitleaks ran out of memory) means no file was checked for secrets: one huge file must not let a
+	// PR/MR's new secret through, so it is an error too.
+	if err := s.Pool.QueryRow(ctx, `SELECT x->>'reason' FROM scan, jsonb_array_elements(coalesce(coverage_gaps, '[]')) x
+		WHERE id = $1 AND x->>'check' = 'secrets' LIMIT 1`, scanID).Scan(&reason); err == nil {
+		if len(blinded) == 0 {
+			b.WriteString("\n\n**Not checked**, so this status is an error:")
+		}
+		blinded = append(blinded, "Gitleaks' results are missing (killed at its memory limit)")
+		fmt.Fprintf(&b, "\n- %s", reason)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return "", "", "", err
+	}
 	// An iac gap (an inline Trivy ignore, or a file too big to check for one) lets the author hide what Trivy would
 	// report, so it is an error too, until the repo moves the ignore to .beriteignore.
 	rows, err = s.Pool.Query(ctx, `SELECT x->>'file', x->>'reason', count(*) OVER () FROM scan, jsonb_array_elements(coalesce(coverage_gaps, '[]')) x

@@ -164,7 +164,7 @@ export const licenseWhy = (f) => (f.rule_id === 'license-denied'
   : `${reveal(f.file) || 'The lockfile'} lists this package without a license, so Berite can’t tell what it may be used under. Check the package’s own license.`)
 
 // what a crypto finding's rule looks at; weak-key and dsa judge the algorithm a key or certificate uses
-const CRYPTO_ASSETS = { 'cert-expired': 'Certificate', 'cert-expiring': 'Certificate', 'private-key': 'Private key', 'private-key-encrypted': 'Encrypted private key', 'weak-key': 'Key algorithm', dsa: 'Key algorithm' }
+const CRYPTO_ASSETS = { 'cert-expired': 'Certificate', 'cert-expiring': 'Certificate', 'private-key': 'Private key', 'private-key-encrypted': 'Encrypted private key', 'weak-key': 'Key algorithm', dsa: 'Key algorithm', 'weak-signature': 'Certificate' }
 const CRYPTO_LABELS = { Certificate: 'Subject', 'Classical security level': 'Security level' }
 /**
  * A crypto finding's detail rows [label, value]: its asset, the "Label: value" lines of its description (a
