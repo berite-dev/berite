@@ -177,6 +177,25 @@ func TestImageSecretsE2E(t *testing.T) {
 		}
 	}
 
+	// Gitleaks killed at its memory limit (16 MiB kills it at start): the scan still ends done with Trivy's results
+	// and one blind secrets gap, and the image's secret findings stay open.
+	defer func(m int64) { gitleaks.memory = m }(gitleaks.memory) // also when scan fails the test
+	m := gitleaks.memory
+	gitleaks.memory = 16 << 20
+	sc, fs, _ = scan()
+	gitleaks.memory = m
+	var gaps []coverageGap
+	json.Unmarshal(sc.CoverageGaps, &gaps)
+	if sc.Status != "done" || !slices.ContainsFunc(gaps, func(g coverageGap) bool { return g.Check == "secrets" && g.Reason == gitleaksOOMReason }) ||
+		len(find(fs, "iac", "DS-0002", imageConfig)) != 1 || sc.FixedFindings == nil || *sc.FixedFindings != 0 {
+		t.Errorf("Gitleaks out of memory: %+v gaps %s", sc, sc.CoverageGaps)
+	}
+	for _, f := range fs {
+		if f.Kind == "secret" && f.Status != "open" {
+			t.Errorf("Gitleaks out of memory: %s %s is %s", f.RuleID, f.File, f.Status)
+		}
+	}
+
 	// A broken checks bundle fails the image scan like a folder scan, not retried, and USER root stays open: an empty
 	// bundle before any scanner runs, a bundle without checks once Trivy has run 0 of them.
 	vdb := t.TempDir()

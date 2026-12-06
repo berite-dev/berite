@@ -185,7 +185,7 @@ const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
             <label for="scan-ref">Branch or commit</label>
             <input id="scan-ref" v-model="path" name="ref" class="input mono" autocomplete="off" spellcheck="false"
               aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError ? 'true' : null">
-            <button class="btn primary" type="submit" :disabled="starting">{{ starting ? 'Starting…' : 'Start scan' }}</button>
+            <button class="btn primary" type="submit" :aria-disabled="starting">{{ starting ? 'Starting…' : 'Start scan' }}</button>
             <p id="scan-path-hint" class="hint">Empty scans the default branch. <strong v-if="repoNote" class="warn">{{ repoNote }}</strong></p>
           </template>
           <p v-else class="hint span-all">
@@ -210,7 +210,7 @@ const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
               required aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError ? 'true' : null">
             <datalist id="scan-paths"><option v-for="p in known" :key="p" :value="p" /></datalist>
           </template>
-          <button class="btn primary" type="submit" :disabled="starting">{{ starting ? 'Importing…' : 'Import' }}</button>
+          <button class="btn primary" type="submit" :aria-disabled="starting">{{ starting ? 'Importing…' : 'Import' }}</button>
           <p id="scan-path-hint" class="hint"><template v-if="file">{{ file.name }}: {{ bytes(file.size) }}. </template>SARIF 2.1.0 from any tool (CodeQL, Semgrep, …), .sarif or .json, up to 20&nbsp;MiB. Its results become Code findings.</p>
         </template>
         <template v-else-if="mode === 'sbom'">
@@ -221,7 +221,7 @@ const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
           <input id="scan-product" v-model="path" name="name" class="input" list="scan-paths" autocomplete="off" spellcheck="false" maxlength="200"
             aria-describedby="scan-path-hint scan-start-error" :aria-invalid="productError ? 'true' : null">
           <datalist id="scan-paths"><option v-for="p in known" :key="p" :value="p" /></datalist>
-          <button class="btn primary" type="submit" :disabled="starting">{{ starting ? 'Importing…' : 'Import' }}</button>
+          <button class="btn primary" type="submit" :aria-disabled="starting">{{ starting ? 'Importing…' : 'Import' }}</button>
           <p id="scan-path-hint" class="hint"><template v-if="file">{{ file.name }}: {{ bytes(file.size) }}. </template>CycloneDX or SPDX JSON, up to 50&nbsp;MiB. An empty Product takes the name inside the SBOM, if no import has that name yet.
             Give every version of a product the same name, without the version: the next SBOM then marks what it no longer lists as fixed.</p>
         </template>
@@ -230,7 +230,7 @@ const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
           <select id="scan-cloud" v-model="cloud" name="cloud" class="select" aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError ? 'true' : null">
             <option v-for="(c, k) in CLOUDS" :key="k" :value="k">{{ c[0] }}</option>
           </select>
-          <button class="btn primary" type="submit" :disabled="starting">{{ starting ? 'Starting…' : 'Start scan' }}</button>
+          <button class="btn primary" type="submit" :aria-disabled="starting">{{ starting ? 'Starting…' : 'Start scan' }}</button>
           <p id="scan-path-hint" class="hint">Read-only checks of the {{ CLOUDS[cloud][1].toLowerCase() }} the worker’s credentials can see. The credentials stay on the worker, and the scanner reaches only the provider’s API.</p>
         </template>
         <template v-else>
@@ -238,7 +238,7 @@ const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
           <input id="scan-path" v-model="path" :name="mode" class="input mono" list="scan-paths" autocomplete="off" spellcheck="false"
             :inputmode="mode === 'target' ? 'url' : null" required aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError ? 'true' : null">
           <datalist id="scan-paths"><option v-for="p in known" :key="p" :value="p" /></datalist>
-          <button class="btn primary" type="submit" :disabled="starting">{{ starting ? 'Starting…' : 'Start scan' }}</button>
+          <button class="btn primary" type="submit" :aria-disabled="starting">{{ starting ? 'Starting…' : 'Start scan' }}</button>
           <p v-if="mode === 'path'" id="scan-path-hint" class="hint">A folder under the scan root, such as <code>berite</code>.</p>
           <p v-else-if="mode === 'image'" id="scan-path-hint" class="hint">An image already in this host’s Docker, such as <code>alpine:3.20.3</code>; Berite never pulls one.</p>
           <p v-else id="scan-path-hint" class="hint">Only URLs on the server’s allow-list (<code>BERITE_DAST_TARGETS</code>) can be scanned.</p>

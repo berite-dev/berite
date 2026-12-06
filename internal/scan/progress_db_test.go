@@ -153,7 +153,7 @@ func TestProgressE2E(t *testing.T) {
 	checkPolls(t, "second retry", polls, "done", Progress{Total: 10, Done: 10, Running: []string{}})
 
 	// Image scan: Image export, Syft, Gitleaks, Trivy, Grype, OSV-Scanner.
-	ref := "berite-d71-test/" + strings.ToLower(randHex(4)) + ":app"
+	ref := "berite-progress-test/" + strings.ToLower(randHex(4)) + ":app"
 	repo, tag, _ := strings.Cut(ref, ":")
 	dockerAPI(t, ctx, "POST", "/images/alpine:3.22/tag?repo="+url.QueryEscape(repo)+"&tag="+tag, nil, nil)
 	t.Cleanup(func() {

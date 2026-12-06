@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -154,6 +155,54 @@ func gitleaksMount(blob string, spec *docker.Spec) (string, error) {
 	}
 	spec.Mounts = append(spec.Mounts, docker.Mount{Type: "bind", Source: p, Target: "/in/sarif.tmpl", ReadOnly: true})
 	return p, os.Chmod(p, 0o644)
+}
+
+const gitleaksOOMReason = "Gitleaks ran out of memory, so no file was checked for secrets and earlier secret findings stay open"
+
+// runGitleaks runs Gitleaks with spec and hands each result to each once it has ended. Its report goes to an unlinked
+// file first: killed at its memory limit (one huge file of tokens; a rerun would die the same way) it may have printed
+// part of it, so nothing of that run counts and the scan goes on with a blind secrets gap; the caller keeps Gitleaks'
+// open findings open. check (nil: none) runs as the report starts.
+func (s *Service) runGitleaks(ctx context.Context, blob string, spec docker.Spec, check func() error, each func(*sarif.Result) error) ([]coverageGap, error) {
+	sc := gitleaks
+	tmpl, err := gitleaksMount(blob, &spec)
+	defer os.Remove(tmpl)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.CreateTemp(blob, ".gitleaks-*")
+	if err != nil {
+		return nil, err
+	}
+	os.Remove(f.Name())
+	defer f.Close()
+	steps(ctx).start(sc.title)
+	err = s.sandboxed(ctx, &sc, spec, func(r io.Reader) error {
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
+		_, err := io.Copy(&syncWriter{f: f}, r)
+		return err
+	})
+	if errClass(ctx, err) == "scanner_oom" {
+		steps(ctx).end(sc.title)
+		return []coverageGap{{File: ".", Check: "secrets", Count: 1, Examples: []string{"killed at its memory limit"}, Reason: gitleaksOOMReason}}, nil
+	} else if err != nil {
+		return nil, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	if err := sarif.Each(bufio.NewReader(f), each); err != nil {
+		if ce := (*classErr)(nil); !errors.As(err, &ce) {
+			err = &classErr{"sandbox_error", fmt.Errorf("%s: %w", sc.name, err)}
+		}
+		return nil, err
+	}
+	steps(ctx).end(sc.title)
+	return nil, nil
 }
 
 // sandbox is the container spec for one scan of path (root = path opened with os.OpenRoot). A masked file that is

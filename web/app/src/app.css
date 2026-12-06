@@ -346,7 +346,7 @@ textarea.input { display: block; width: 100%; height: auto; padding: 8px 10px; f
 .ai h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
 .ai .hint { font-size: var(--fs-small); line-height: 18px; }
 .ai .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-/* dashed and unfilled, so they read as off without a hover; the label stays --muted (≥ 6.8:1) */
+/* the AI buttons and a busy button that keeps focus: dashed and unfilled, so they read as off without a hover; the label stays --muted (≥ 6.8:1) */
 .btn[aria-disabled="true"] { cursor: not-allowed; border-style: dashed; border-color: var(--control); background: transparent; color: var(--muted); transform: none; }
 
 /* ---------- repositories ---------- */

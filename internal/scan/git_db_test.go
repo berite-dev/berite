@@ -665,7 +665,8 @@ func TestFeedbackIgnoreFile(t *testing.T) {
 	}
 }
 
-// TestFeedbackBlinded: a PR/MR scan where a SAST tool's results are missing (by_tool null, its blind "." gap)
+// TestFeedbackBlinded: a PR/MR scan where a SAST tool's results are missing (by_tool null, its blind "." gap), or
+// Gitleaks' (a secrets gap),
 // gets an error status naming the tool and one comment line per blinded tool, even with no new finding; the same PR
 // with all tools' results fails on its new high; a clean one passes.
 func TestFeedbackBlinded(t *testing.T) {
@@ -700,6 +701,11 @@ func TestFeedbackBlinded(t *testing.T) {
 				`{"file": "sub", "check": "code", "ecosystem": "Go", "count": 1, "examples": ["could not import github.com/pkg/errors (invalid package name: \"\")"], "reason": "` + gosecTypesGap + `"}]`,
 			nil, "error", "gosec's results are missing (/usr/local/go/pkg/tool/linux_amd64/compile: signal: killed); 0 new (0 critical/high), 0 open",
 			[]string{"**Not checked**", "- " + gosecTreeGap + "\n"}},
+		// Gitleaks ran out of memory: no file was checked for secrets
+		{"secrets", `{"bandit": 0, "gosec": 0, "opengrep": 0}`,
+			`[{"file": ".", "check": "secrets", "ecosystem": "", "count": 1, "examples": ["killed at its memory limit"], "reason": "` + gitleaksOOMReason + `"}]`,
+			nil, "error", "Gitleaks' results are missing (killed at its memory limit); 0 new (0 critical/high), 0 open",
+			[]string{"**Not checked**", "- " + gitleaksOOMReason}},
 	} {
 		var id int64
 		if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, ref, pr, status, sast_not_reported, coverage_gaps)

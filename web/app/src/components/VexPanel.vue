@@ -102,7 +102,7 @@ async function remove(d) {
         <button v-if="ask !== d.id" :id="`vex-del-${d.id}`" class="btn" type="button" @click="openAsk(d)">Delete<span class="sr-only"> the document by {{ name(d) }}</span></button>
         <div v-else class="confirm" role="group" :aria-labelledby="`vex-q-${d.id}`" @keydown.esc.stop="close(d)">
           <span :id="`vex-q-${d.id}`">{{ question(d) }}</span>
-          <button class="btn danger" type="button" :disabled="busy" @click="remove(d)">{{ busy ? 'Deleting…' : 'Delete' }}</button>
+          <button class="btn danger" type="button" :aria-disabled="busy" @click="remove(d)">{{ busy ? 'Deleting…' : 'Delete' }}</button>
           <button :id="`vex-no-${d.id}`" class="btn" type="button" @click="close(d)">Cancel</button>
           <p class="field-error" role="alert">{{ delError }}</p>
         </div>
@@ -115,7 +115,7 @@ async function remove(d) {
       <label for="vex-file">VEX file</label>
       <input id="vex-file" type="file" name="vex" class="file" accept=".json,application/json,application/openvex+json,application/vnd.cyclonedx+json"
         aria-describedby="vex-file-hint vex-error" :aria-invalid="error ? 'true' : null" @change="pick">
-      <button class="btn primary" type="submit" :disabled="uploading">{{ uploading ? 'Uploading…' : 'Upload VEX' }}</button>
+      <button class="btn primary" type="submit" :aria-disabled="uploading">{{ uploading ? 'Uploading…' : 'Upload VEX' }}</button>
       <p id="vex-file-hint" class="hint"><template v-if="file">{{ file.name }}: {{ bytes(file.size) }}. </template>OpenVEX or CycloneDX VEX JSON, up to 5&nbsp;MiB. It applies at once and on every later scan; a higher version of the same document replaces it.</p>
       <p id="vex-error" class="field-error" role="alert">{{ error }}</p>
     </form>

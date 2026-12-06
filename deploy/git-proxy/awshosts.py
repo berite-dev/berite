@@ -48,9 +48,9 @@ for svc in sorted(svcs & known):
         hosts.setdefault(h, svc)
 # S3 virtual-hosted bucket + S3 Control account endpoints, as botocore builds them
 for r in ["us-east-1", "eu-west-1", "ap-southeast-2"]:
-    hosts[f"d47-bucket.s3.{r}.amazonaws.com"] = "s3 bucket"
+    hosts[f"demo-bucket.s3.{r}.amazonaws.com"] = "s3 bucket"
     hosts[f"123456789012.s3-control.{r}.amazonaws.com"] = "s3control"
-hosts["d47-bucket.s3.amazonaws.com"] = "s3 bucket"
+hosts["demo-bucket.s3.amazonaws.com"] = "s3 bucket"
 hosts["ip-ranges.amazonaws.com"] = "ip-ranges.json (requests)"
 
 bad = sorted(h for h in hosts if h.endswith(".amazonaws.com") and not any(p.match(h + ":443") for p in filt))

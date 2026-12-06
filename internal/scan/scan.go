@@ -1057,26 +1057,15 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	if err != nil {
 		return err
 	}
-	tmpl, err := gitleaksMount(blob, &spec)
-	defer os.Remove(tmpl)
+	glGaps, err := s.runGitleaks(ctx, blob, spec, checkDir, func(res *sarif.Result) error {
+		f := normalize(&sc, asset, droot, res)
+		raw++
+		return queueUpsert(up{key: s.fingerprint(f.key), kind: sc.kind, scanner: sc.name, ruleID: f.ruleID, title: f.title,
+			file: f.file, line: f.line, severity: f.severity})
+	})
 	if err != nil {
 		return err
 	}
-	steps(ctx).start(sc.title)
-	if err := s.sandboxed(ctx, &sc, spec, func(r io.Reader) error {
-		if err := checkDir(); err != nil {
-			return err
-		}
-		return sarif.Each(r, func(res *sarif.Result) error {
-			f := normalize(&sc, asset, droot, res)
-			raw++
-			return queueUpsert(up{key: s.fingerprint(f.key), kind: sc.kind, scanner: sc.name, ruleID: f.ruleID, title: f.title,
-				file: f.file, line: f.line, severity: f.severity})
-		})
-	}); err != nil {
-		return err
-	}
-	steps(ctx).end(sc.title)
 
 	// 2. SBOM: Syft on the dir, streamed to the blob dir with the stdlib version fixed for the matchers.
 	sbom := filepath.Join(blob, "sbom.cdx.json")
@@ -1276,6 +1265,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	for _, g := range iacGaps {
 		blind[tv.name] = append(blind[tv.name], g.File)
 	}
+	if len(glGaps) > 0 {
+		blind[gitleaks.name] = []string{"."}
+	}
 	if err := s.keepOpen(ctx, scanID, asset+suffix, blind); err != nil {
 		return err
 	}
@@ -1285,7 +1277,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif"), eolGaps...); err != nil {
 		return err
 	}
-	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, vexGaps, ignoreGaps, iacGaps))
+	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(glGaps, depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, vexGaps, ignoreGaps, iacGaps))
 }
 
 // licenseUp is the license finding of policy hit l on asset; purl is the package's from the SBOM ("" = unknown).

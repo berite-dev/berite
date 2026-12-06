@@ -11,7 +11,7 @@ import AxeBuilder from '@axe-core/playwright';
 // states, idle network use (CDP), token hygiene, screen-reader names.
 // Env: BERITE_API_TOKEN, BERITE_SCAN_ROOT (host path of the server's root, e.g. ~/berite-scan),
 //   BERITE_E2E_SCAN_PATH (a real repo under it, e.g. `berite`), BERITE_E2E_MERGED_PATH (a repo whose findings have
-//   2 sources, e.g. `d23-lodash`), BERITE_E2E_OUT (where downloads + AX names are written).
+//   2 sources, e.g. `lodash`), BERITE_E2E_OUT (where downloads + AX names are written).
 // Optional, they change host state: BERITE_E2E_VULNDB_DIR (the stale-DB test ages the DB stamp, then restores it),
 // BERITE_E2E_DB_STOPPED=1 (the DB-down test; run while `docker compose stop db`).
 // Run: npx playwright test ui/app-dogfood --project chromium --no-deps --workers 1

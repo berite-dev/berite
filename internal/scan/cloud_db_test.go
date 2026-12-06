@@ -28,7 +28,7 @@ const flociImage = "floci/floci@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e2692762
 func TestCloudScanE2E(t *testing.T) {
 	s, ctx := e2eService(t, t.TempDir())
 	network, _ := dastNetwork(t, ctx)
-	name := "berite-d47-floci-" + randHex(4)
+	name := "berite-demo-floci-" + randHex(4)
 	var ct struct{ Id string }
 	dockerAPI(t, ctx, "POST", "/containers/create?name="+name, map[string]any{"Image": flociImage, "Labels": map[string]string{"io.berite.test": "1"},
 		"HostConfig":       map[string]any{"NetworkMode": network},
@@ -66,7 +66,7 @@ func TestCloudScanE2E(t *testing.T) {
 
 	// Floci accepts any key: these stand for real ones, so the test can look for them everywhere afterwards.
 	// The key ID is split so secret scanners don't flag this fixture.
-	const keyID, secret = "AKIA" + "E2EKEYD47NOTREAL", "d47+E2E/secret-NotReal-0123456789abcdef"
+	const keyID, secret = "AKIA" + "E2EKEYD47NOTREAL", "demo+E2E/secret-NotReal-0123456789abcdef"
 	vars := map[string]string{"BERITE_AWS_ACCESS_KEY_ID": keyID, "BERITE_AWS_SECRET_ACCESS_KEY": secret, "BERITE_AWS_ENDPOINT_URL": "http://floci:4566"}
 	clouds, err := ParseClouds(func(k string) string { return vars[k] })
 	if err != nil {

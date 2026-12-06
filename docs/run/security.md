@@ -14,7 +14,7 @@ The worker starts every scanner as its own container with these settings, set in
 - **Read-only root file system**, with a small `tmpfs` at `/tmp`.
 - **No Linux capabilities** (`cap_drop: ALL`) and **no privilege escalation** (`no-new-privileges`).
 - **Not root**: the scanner runs as `SCAN_UID`, the owner of the scan root. Artemis runs as its image's own non-root user (uid 65532), which its PostgreSQL needs.
-- **Limits**: 1 GiB of memory and no swap (4 GiB for the cloud scanner and Artemis), 2 CPUs and 256 processes (1024 for the cloud scanner and Artemis). A scanner that runs out of memory fails the scan with `scanner_oom`.
+- **Limits**: 1 GiB of memory and no swap (4 GiB for the cloud scanner and Artemis), 2 CPUs and 256 processes (1024 for the cloud scanner and Artemis). A scanner that runs out of memory fails the scan with `scanner_oom`, except Gitleaks, Syft and Opengrep, which leave a [coverage gap](../use/coverage-gaps.md) instead (see [Troubleshooting](troubleshooting.md)).
 - **Read-only input**: the folder, image export or SBOM it scans, and the vulnerability data, are mounted read-only.
 - **Pinned images only**: the worker starts only the images named in its settings, which Compose builds from pinned sources. It never pulls from a registry.
 

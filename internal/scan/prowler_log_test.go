@@ -26,8 +26,8 @@ func logRec(level, module, msg string) string {
 // GCP HttpError and Azure HttpResponseError as Prowler logs them (the SDK classes' str()): quotes in GCP's,
 // newlines in Azure's. The prefix is the project / subscription, not a region.
 var (
-	gcpDenied   = logRec("ERROR", "compute_service", `d47-project -- HttpError[118]: <HttpError 403 when requesting https://compute.googleapis.com/compute/v1/projects/d47-project/zones?alt=json returned "Compute Engine API has not been used in project 123 before or it is disabled.". Details: "[{'message': 'Compute Engine API has not been used', 'domain': 'usageLimits', 'reason': 'accessNotConfigured'}]">`)
-	azureDenied = logRec("ERROR", "storage_service", "Subscription name: d47-sub -- HttpResponseError[45]: (AuthorizationFailed) The client 'abc' with object id 'abc' does not have authorization to perform action 'Microsoft.Storage/storageAccounts/read' over scope '/subscriptions/x' or the scope is invalid.\n"+
+	gcpDenied   = logRec("ERROR", "compute_service", `demo-project -- HttpError[118]: <HttpError 403 when requesting https://compute.googleapis.com/compute/v1/projects/demo-project/zones?alt=json returned "Compute Engine API has not been used in project 123 before or it is disabled.". Details: "[{'message': 'Compute Engine API has not been used', 'domain': 'usageLimits', 'reason': 'accessNotConfigured'}]">`)
+	azureDenied = logRec("ERROR", "storage_service", "Subscription name: demo-sub -- HttpResponseError[45]: (AuthorizationFailed) The client 'abc' with object id 'abc' does not have authorization to perform action 'Microsoft.Storage/storageAccounts/read' over scope '/subscriptions/x' or the scope is invalid.\n"+
 		"Code: AuthorizationFailed\nMessage: The client 'abc' with object id 'abc' does not have authorization to perform action 'Microsoft.Storage/storageAccounts/read' over scope '/subscriptions/x' or the scope is invalid.")
 )
 
@@ -60,7 +60,7 @@ func TestParseProwlerLogRecords(t *testing.T) {
 			!slices.Equal(lg.services, []string{c.service}) {
 			t.Errorf("%s: %q %+v %v", c.provider, lg.blind, lg.gaps, lg.services)
 		}
-		if b, _ := json.Marshal(lg.gaps); strings.Contains(string(b), "d47-") || strings.Contains(string(b), "Microsoft.Storage") {
+		if b, _ := json.Marshal(lg.gaps); strings.Contains(string(b), "demo-") || strings.Contains(string(b), "Microsoft.Storage") {
 			t.Errorf("%s: free text in gaps: %s", c.provider, b)
 		}
 	}

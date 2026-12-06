@@ -25,7 +25,7 @@ func TestEOLImageE2E(t *testing.T) {
 	for _, c := range []struct {
 		src, distro, purl string // distro "" = no gap; purl = the prefix of the distro's packages in the SBOM
 	}{{eolDebian, "debian 10", "pkg:deb/"}, {eolNode, "alpine 3.18", "pkg:apk/"}, {currentDebian, "", ""}} {
-		ref := "berite-d69-test/" + strings.ToLower(randHex(4)) + ":app"
+		ref := "berite-eol-test/" + strings.ToLower(randHex(4)) + ":app"
 		repo, tag, _ := strings.Cut(ref, ":")
 		dockerAPI(t, ctx, "POST", "/images/"+c.src+"/tag?repo="+url.QueryEscape(repo)+"&tag="+tag, nil, nil) // fails if src is missing
 		t.Cleanup(func() {

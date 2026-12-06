@@ -56,6 +56,7 @@ const exports = [
 // a DAST scan, a SARIF import and a cloud scan have no SBOM (the API answers 404); SARIF is their only export
 const shownExports = computed(() => exports.filter((x) => !((scan.value?.target || scan.value?.cloud || scan.value?.type === 'import') && x.key !== 'sarif')))
 async function save(x) {
+  if (saving.value) return
   saving.value = x.key
   saveError.value = ''
   try { await download(`/v1/scans/${scan.value.id}/${x.key}`, `${fileStem(scan.value)}.${x.ext}`) } catch (e) {
@@ -93,10 +94,16 @@ const GAP_GROUPS = [
   { check: 'vex', id: 'gaps-vex-h', title: 'VEX not fully applied', one: 'problem', many: 'problems' },
   // a crypto run that didn't finish or read (blind), or assets in a format it can't read; earlier crypto findings stay open
   { check: 'crypto', id: 'gaps-crypto-h', title: 'Crypto not fully checked', one: 'problem', many: 'problems', head: ['problem', 'problems'] },
+  // Gitleaks didn't finish (out of memory), so no file was checked for secrets; earlier secret findings stay open
+  { check: 'secrets', id: 'gaps-secrets-h', title: 'Secrets not checked', one: 'problem', many: 'problems', head: ['problem', 'problems'] },
+  // catch-all, last: a check this app doesn't know yet still shows, so a new backend gap can't vanish
+  { check: '*', id: 'gaps-other-h', title: 'Other checks not run', one: 'problem', many: 'problems', head: ['problem', 'problems'] },
 ]
+const KNOWN_CHECKS = new Set(GAP_GROUPS.map((grp) => grp.check))
+const gapCheck = (g) => (KNOWN_CHECKS.has(g.check ?? 'vulnerabilities') ? g.check ?? 'vulnerabilities' : '*')
 const gapGroups = computed(() => GAP_GROUPS.map((grp) => {
   // a gap stored before the API cleaned its text can still hold hidden runes
-  const gaps = (scan.value?.coverage_gaps ?? []).map((g) => ({ ...g, file: reveal(g.file), reason: reveal(g.reason), examples: g.examples.map(reveal) })).filter((g) => (g.check ?? 'vulnerabilities') === grp.check).sort((a, b) => (b.file === '.') - (a.file === '.') || b.count - a.count) // a whole-scan gap (a tool that didn't run) first
+  const gaps = (scan.value?.coverage_gaps ?? []).map((g) => ({ ...g, file: reveal(g.file), reason: reveal(g.reason), examples: g.examples.map(reveal) })).filter((g) => gapCheck(g) === grp.check).sort((a, b) => (b.file === '.') - (a.file === '.') || b.count - a.count) // a whole-scan gap (a tool that didn't run) first
   const total = grp.check === 'cloud' ? new Set(gaps.map((g) => g.service)).size : grp.head ? gaps.length : gaps.reduce((n, g) => n + g.count, 0)
   return { ...grp, gaps, total }
 }).filter((grp) => grp.gaps.length))
@@ -241,7 +248,7 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
           <h2 id="exports-h">Exports</h2>
           <ul class="exports">
             <li v-for="x in shownExports" :key="x.key">
-              <button class="btn" :class="{ primary: x === shownExports[0] }" type="button" :disabled="!done || !!saving"
+              <button class="btn" :class="{ primary: x === shownExports[0] }" type="button" :disabled="!done" :aria-disabled="!!saving"
                 :aria-describedby="`${x.key}-what`" @click="save(x)">{{ saving === x.key ? 'Downloading…' : x.label }}</button>
               <span :id="`${x.key}-what`" class="muted">{{ (scan?.sbom && x.upload) || (scan?.crypto && x.image) || x.what }}</span>
             </li>

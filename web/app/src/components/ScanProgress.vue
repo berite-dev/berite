@@ -82,7 +82,7 @@ async function yes() {
         <button v-else-if="!ask" :id="`${uid}-cancel`" :class="compact ? 'link' : 'btn'" type="button" @click="open">Cancel scan<span v-if="compact" class="sr-only">&nbsp;{{ s.id }}</span></button>
         <span v-else class="confirm" role="group" :aria-labelledby="`${uid}-q`" @keydown.esc.stop="close">
           <span :id="`${uid}-q`">Cancel this scan?</span>
-          <button class="btn danger" type="button" :disabled="busy" @click="yes">{{ busy ? 'Canceling…' : 'Yes' }}</button>
+          <button class="btn danger" type="button" :aria-disabled="busy" @click="yes">{{ busy ? 'Canceling…' : 'Yes' }}</button>
           <button :id="`${uid}-no`" class="btn" type="button" @click="close">No</button>
         </span>
       </div>
