@@ -1,14 +1,12 @@
 ---
-revision_date: 2026-11-27
+revision_date: 2026-12-07
 ---
 
 # Contribute
 
 Berite is free software under the GNU AGPL v3.0, and contributions are welcome: code, scanner integrations, code rules, docs and bug reports.
 
-!!! info "The repository is private for now"
-    The source opens with the first release. Until then these pages describe how the code works, for people who already have access.
-    <!-- TODO: link the public GitHub repository and its issue tracker once it is public. -->
+The source code and the issue tracker are on GitHub: [berite-dev/berite](https://github.com/berite-dev/berite). Start with its [contributing guide](https://github.com/berite-dev/berite/blob/main/CONTRIBUTING.md).
 
 ## Development setup
 

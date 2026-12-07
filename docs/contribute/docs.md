@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-23
+revision_date: 2026-12-07
 ---
 
 # These docs
@@ -65,4 +65,4 @@ python3 docs/scripts/icons.py ~/.venvs/berite-docs/lib/python3.14/site-packages/
 
 The theme (Zensical and zensical-ui, MIT), its icons (Octicons, MIT; Lucide, ISC; Material Design Icons, Apache-2.0) and the libraries in its JavaScript bundle are credited in `web/landing/lawyers.txt`. Update that entry when you bump Zensical or use an icon from another set.
 
-<!-- TODO: once the repository is public, set repo_url in zensical.toml and turn on "edit this page" links. -->
+<!-- repo_url stays unset: with it, the theme fetches star and fork counts from api.github.com on every docs page, a third-party request. -->

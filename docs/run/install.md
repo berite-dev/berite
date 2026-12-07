@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-16
+revision_date: 2026-12-07
 ---
 
 # Install with Docker Compose
@@ -14,9 +14,6 @@ Run every command as the user who will own the code you scan. The `worker` runs 
 git clone https://github.com/berite-dev/berite.git
 cd berite
 ```
-
-!!! warning "Not verified yet"
-    The repository is private until the first release, so this clone only works for people with access.
 
 ## 2. Create the settings file
 

@@ -11,7 +11,7 @@ requirements.txt
 overrides/
 scripts/
 """
-# TODO: set repo_url (and turn on content.action.edit) once the repository is public.
+# repo_url stays unset: with it, the theme fetches star and fork counts from api.github.com on every docs page, a third-party request.
 copyright = "Berite is free software under the GNU AGPL v3.0."
 
 nav = [
