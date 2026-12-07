@@ -8,6 +8,7 @@ on:
     paths:
       - docs/**
       - zensical.toml
+      - web/landing/mono.woff2
       - deploy/sites/docs/**
       - deploy/sites/package*.json
       - .github/workflows/site-docs.yml
@@ -40,6 +41,8 @@ jobs:
           zensical build
           cp -r web/landing/docs deploy/sites/docs/public
           cp deploy/sites/docs/_headers deploy/sites/docs/_redirects deploy/sites/docs/public/
+          # The docs CSS loads /mono.woff2, which the server shares with the landing; CSP allows only same-origin fonts.
+          cp web/landing/mono.woff2 deploy/sites/docs/public/
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
