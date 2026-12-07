@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-27
+revision_date: 2026-12-07
 ---
 
 # Accessibility
@@ -8,7 +8,7 @@ The app, the landing page and these docs aim for [WCAG 2.2](https://www.w3.org/W
 
 ## The check on your pull request
 
-A PR that changes `web/landing/`, `web/app/`, `docs/`, `zensical.toml` or `tests/e2e/` runs the **Accessibility** workflow (`.github/workflows/accessibility.yml`). It builds Berite from your branch, starts it with a throwaway PostgreSQL and one imported SARIF file as demo findings, then runs three Playwright specs against it:
+Every PR runs the **Accessibility** workflow (`.github/workflows/accessibility.yml`). When the PR changes `web/landing/`, `web/app/`, `docs/`, `zensical.toml`, `tests/e2e/` or the workflow itself, the workflow builds Berite from your branch, starts it with a throwaway PostgreSQL and one imported SARIF file as demo findings, then runs three Playwright specs against it:
 
 | Spec | What it tests |
 |---|---|
@@ -18,13 +18,14 @@ A PR that changes `web/landing/`, `web/app/`, `docs/`, `zensical.toml` or `tests
 
 axe runs with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`: its level A and AA rules for WCAG 2.0, 2.1 and 2.2.
 
-The check is informational: it never fails your PR, even when the setup itself breaks. One test always skips there, the keyboard flow that needs a real scan's SBOM, because CI has no scanner images.
+The check must pass before your PR can be merged. When the PR changes none of the paths above, it skips its steps and passes in seconds. A failing test gets one retry. A test that fails and then passes on the retry counts as flaky, not failed: the check still passes and the PR comment names it on its own line. If a failure looks flaky to you, re-run the job once and say so in the PR. One test always skips there, the keyboard flow that needs a real scan's SBOM, because CI has no scanner images.
 
 ### Read the PR comment
 
-The workflow posts one comment and updates it on every push:
+The workflow posts one comment and updates it on every push. A PR that changes none of the paths above gets no comment.
 
 - ✅ 64 passed · 1 skipped: nothing found.
+- `Flaky (failed once, passed on the retry):` then the test names. These don't fail the check, but tell us in the PR if one comes back.
 - ⚠️ **N failed** · N passed · N skipped, then a table with one row per failed test. For an axe test, each line in the row is one violation: `rule-id: CSS selector of the element`. For other tests, the row shows the first line of the error.
 - ⚠️ The check could not run: open the run log from the link.
 
@@ -38,7 +39,7 @@ This is the workflow's setup, on port 8090 so it doesn't clash with a Berite alr
 
     ```sh
     docker run -d --rm --name berite-a11y-db -p 127.0.0.1:5433:5432 -e POSTGRES_HOST_AUTH_METHOD=trust \
-      --tmpfs /var/lib/postgresql postgres:18.6-alpine
+      --tmpfs /var/lib/postgresql postgres:18.7-alpine
     docker exec berite-a11y-db sh -c 'until pg_isready -q -h 127.0.0.1; do sleep 1; done
       psql -U postgres -q -c "CREATE ROLE berite_api" -c "CREATE ROLE berite_worker"'
     ```
@@ -79,11 +80,11 @@ This is the workflow's setup, on port 8090 so it doesn't clash with a Berite alr
 
     A second later, `curl -fsS -H "Authorization: Bearer $BERITE_API_TOKEN" "$BERITE_BASE_URL/v1/scans/1"` shows `"status":"done"`.
 
-5. Run the three specs:
+5. Run the three specs, with the filter the workflow uses:
 
     ```sh
     cd tests/e2e && npm ci && npx playwright install chromium
-    npx playwright test ui/a11y.spec.ts ui/app-a11y.spec.ts ui/docs.spec.ts --project chromium
+    npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' --project chromium
     ```
 
     ```text
@@ -93,11 +94,11 @@ This is the workflow's setup, on port 8090 so it doesn't clash with a Berite alr
 
     The count includes the three health checks that run first. Add `--grep docs` (or any part of a test title) to run fewer tests while you fix something.
 
-To see the PR comment as the workflow writes it, run the specs with the JSON reporter and turn the report into Markdown:
+To see the PR comment as the workflow writes it, run the specs as the workflow does, with one retry and the JSON reporter, and turn the report into Markdown:
 
 ```sh
-PLAYWRIGHT_JSON_OUTPUT_NAME=$A11Y/a11y.json npx playwright test ui/a11y.spec.ts ui/app-a11y.spec.ts ui/docs.spec.ts \
-  --project chromium --reporter=line,json
+PLAYWRIGHT_JSON_OUTPUT_NAME=$A11Y/a11y.json npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' \
+  --project chromium --retries 1 --reporter=line,json
 node a11y-report.mjs "$A11Y/a11y.json" local
 ```
 
@@ -116,6 +117,7 @@ docker stop berite-a11y-db
 - act runs jobs on the host network by default. Your own Berite on `127.0.0.1:8080` or PostgreSQL on `:5432` would then answer the job instead of its own. The commands below run the job inside the network of a throwaway PostgreSQL container.
 - act's runner image has no `psql`, which the workflow uses. Add it.
 - act publishes service ports on every interface. Bind them to `127.0.0.1` in a copy of the workflow.
+- The job compares your branch's commits with `main`, like on a PR, so commit your change first. With no UI file in that diff, every step after the first two skips.
 
 From the root of the repository:
 
@@ -123,26 +125,40 @@ From the root of the repository:
 A=$(mktemp -d)
 sed -E "s/ports: \['([0-9]+):([0-9]+)'\]/ports: ['127.0.0.1:\1:\2']/" \
   .github/workflows/accessibility.yml > "$A/accessibility.yml"
-echo '{"pull_request":{"number":1,"head":{"ref":"local","sha":"0000000"},"base":{"ref":"main"}}}' > "$A/event.json"
+printf '{"pull_request":{"number":1,"head":{"ref":"local","sha":"%s"},"base":{"ref":"main","sha":"%s"}}}\n' \
+  "$(git rev-parse HEAD)" "$(git merge-base origin/main HEAD)" > "$A/event.json"
 printf '%s\n' 'FROM catthehacker/ubuntu:act-24.04' \
   'RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*' \
   | docker build -q -t berite-act-runner:24.04 -
-docker run -d --rm --name berite-act-net -e POSTGRES_PASSWORD=ci-only --tmpfs /var/lib/postgresql postgres:18.6-alpine
+docker run -d --rm --name berite-act-net -e POSTGRES_PASSWORD=ci-only --tmpfs /var/lib/postgresql postgres:18.7-alpine
 act pull_request -W "$A/accessibility.yml" -j a11y -e "$A/event.json" \
-  -P ubuntu-24.04=berite-act-runner:24.04 --pull=false \
+  -P ubuntu-24.04=berite-act-runner:24.04 --pull=false --rm \
   --container-options "--network container:berite-act-net" --container-daemon-socket - \
   --no-cache-server --env-file /dev/null --secret-file /dev/null --var-file /dev/null
 ```
 
-`ci-only` is the throwaway password the workflow's `DATABASE_URL` expects. `--env-file /dev/null` and the two flags after it stop act from reading a `.env`, `.secrets` or `.vars` file in the repository into the job. `--container-daemon-socket -` keeps the Docker socket out of the job.
+`ci-only` is the throwaway password the workflow's `DATABASE_URL` expects. `--env-file /dev/null` and the two flags after it stop act from reading a `.env`, `.secrets` or `.vars` file in the repository into the job. `--container-daemon-socket -` keeps the Docker socket out of the job. `--rm` removes the job's containers also when it fails.
 
-The job succeeds even when tests fail, as on GitHub, so read the counts near the end of the output:
+The job fails when a test fails, as on GitHub. The counts are near the end of the output:
 
 ```text
 [Accessibility/Accessibility (WCAG 2.2 AA)]   |   1 skipped
-[Accessibility/Accessibility (WCAG 2.2 AA)]   |   64 passed (49.9s)
-[Accessibility/Accessibility (WCAG 2.2 AA)]   ✅  Success - Main Accessibility tests [3m35.539691678s]
+[Accessibility/Accessibility (WCAG 2.2 AA)]   |   64 passed (1.0m)
+[Accessibility/Accessibility (WCAG 2.2 AA)]   ✅  Success - Main Accessibility tests [4m56.92917263s]
 ✅ 64 passed · 1 skipped
+[Accessibility/Accessibility (WCAG 2.2 AA)] 🏁  Job succeeded
+```
+
+With a violation, here a logo image without `alt` text:
+
+```text
+[Accessibility/Accessibility (WCAG 2.2 AA)]   |   2 failed
+[Accessibility/Accessibility (WCAG 2.2 AA)]   |   1 skipped
+[Accessibility/Accessibility (WCAG 2.2 AA)]   |   62 passed (39.7s)
+[Accessibility/Accessibility (WCAG 2.2 AA)]   ❌  Failure - Main Accessibility tests [4m8.865890223s]
+⚠️ **2 failed** · 62 passed · 1 skipped
+[Accessibility/Accessibility (WCAG 2.2 AA)] 🏁  Job failed
+Error: Job 'Accessibility (WCAG 2.2 AA)' failed
 ```
 
 Two warnings that the runner can't contact the cache service are expected: `--no-cache-server` turns it off, because act would otherwise open it on your network address.

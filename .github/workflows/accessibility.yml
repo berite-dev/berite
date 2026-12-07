@@ -2,20 +2,14 @@
 # light, at desktop and phone width, reflow at 320 px, the app's keyboard flow and CSP, and the docs' links. Runs the
 # Playwright specs against Berite built from the PR, with a PostgreSQL service and one imported SARIF as demo data
 # (no scanner images in CI, so the one test that needs a real scan's SBOM skips itself).
-# Informational: it never fails the PR. A second job, which runs none of the PR's code, posts the result as one PR
-# comment and updates it on every push.
+# A merge gate: it runs on every PR so it can be a required check, and a violation fails it. A PR that changes none of
+# the UI paths skips the steps and passes in seconds. A second job, which runs none of the PR's code, posts the result
+# as one PR comment and updates it on every push.
 name: Accessibility
 
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    paths:
-      - web/landing/**
-      - web/app/**
-      - docs/**
-      - zensical.toml
-      - tests/e2e/**
-      - .github/workflows/accessibility.yml
 
 permissions:
   contents: read
@@ -29,12 +23,12 @@ jobs:
     name: Accessibility (WCAG 2.2 AA)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    continue-on-error: true # informational, also when the setup itself breaks
     outputs:
+      ui: ${{ steps.changes.outputs.ui }}
       report: ${{ steps.test.outputs.report }}
     services:
       postgres:
-        image: postgres:18.6-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
+        image: postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
         env:
           POSTGRES_PASSWORD: ci-only # a throwaway database inside this job
         ports: ['5432:5432']
@@ -46,10 +40,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the next step diffs against the PR's base commit
+      # Not a `paths:` filter on the trigger: a required check that never starts would block the PR forever.
+      # A failing git diff fails the step, so an unknown change never skips the check.
+      - name: Did the PR change the UI?
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          files=$(git diff --name-only "$BASE...$HEAD" -- web/landing/ web/app/ docs/ zensical.toml tests/e2e/ \
+            .github/workflows/accessibility.yml)
+          if [ -n "$files" ]; then ui=run; printf '%s\n' "$files"; else ui=skip; echo 'No UI change: nothing to check.'; fi
+          echo "ui=$ui" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: steps.changes.outputs.ui == 'run'
         with:
           go-version-file: go.mod
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.changes.outputs.ui == 'run'
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -57,15 +66,18 @@ jobs:
             web/app/package-lock.json
             tests/e2e/package-lock.json
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.changes.outputs.ui == 'run'
         with:
           python-version: '3.14'
       - name: Build the app, the docs and the server
+        if: steps.changes.outputs.ui == 'run'
         run: |
           (cd web/app && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
           pip install --require-hashes --only-binary=:all: -r docs/requirements.txt
           zensical build
           CGO_ENABLED=0 go build -o bin/berite ./cmd/berite
       - name: Start Berite with demo findings
+        if: steps.changes.outputs.ui == 'run'
         run: |
           token=$(openssl rand -hex 32)
           echo "::add-mask::$token"
@@ -88,6 +100,7 @@ jobs:
           echo "demo import: scan $id $status"
       - name: Accessibility tests
         id: test
+        if: steps.changes.outputs.ui == 'run'
         working-directory: tests/e2e
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -95,8 +108,12 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npx playwright install --with-deps chromium
-          npx playwright test ui/a11y.spec.ts ui/app-a11y.spec.ts ui/docs.spec.ts --project chromium --reporter=line,json || true
+          # One retry: a test that passes on it is reported as flaky, not failed. The report is written either way.
+          code=0
+          npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' --project chromium --retries 1 \
+            --reporter=line,json || code=$?
           { echo 'report<<EOF_A11Y_REPORT'; node a11y-report.mjs "$PLAYWRIGHT_JSON_OUTPUT_NAME" "$RUN_URL"; echo 'EOF_A11Y_REPORT'; } >> "$GITHUB_OUTPUT"
+          exit "$code"
       - name: Server log
         if: failure()
         run: tail -n 50 "$RUNNER_TEMP/berite.log"
@@ -104,7 +121,7 @@ jobs:
   comment:
     name: Post the accessibility result on the PR
     needs: a11y
-    if: always()
+    if: always() && needs.a11y.outputs.ui != 'skip' # a PR without UI changes gets no comment
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     continue-on-error: true # a fork's PR gets a read-only token: no comment, still no failure
