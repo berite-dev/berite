@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-17
+revision_date: 2026-12-07
 ---
 
 # What is Berite?
