@@ -5,9 +5,11 @@ import { readFileSync } from 'node:fs'
 const [file, runUrl] = process.argv.slice(2)
 const report = JSON.parse(readFileSync(file, 'utf8'))
 const failed = []
+const flakyTitles = [] // failed, then passed on the retry: listed, but not as a failure
 const walk = (suite) => {
   for (const s of suite.suites ?? []) walk(s)
   for (const spec of suite.specs ?? []) for (const t of spec.tests ?? []) {
+    if (t.status === 'flaky') flakyTitles.push(spec.title)
     if (t.status !== 'unexpected') continue
     // axe failures print the expected-empty list as a diff: each `+   "rule: target"` line is one violation
     const msg = (t.results?.at(-1)?.error?.message ?? '').replace(/\x1b\[[0-9;]*m/g, '')
@@ -24,5 +26,6 @@ if (failed.length) {
   const cell = (s) => s.replace(/\|/g, '\\|').replace(/`/g, "'").slice(0, 300)
   for (const f of failed) md.push(`| ${cell(f.title)} | ${f.detail.map((d) => `\`${cell(d)}\``).join('<br>')} |`)
 }
-md.push('', `Informational: this check never blocks the PR. [Run log](${runUrl}). For UI changes, also try the keyboard and 200% zoom by hand.`)
+if (flakyTitles.length) md.push('', `Flaky (failed once, passed on the retry): ${flakyTitles.join(' · ')}`)
+md.push('', `A failing check blocks the merge. [Run log](${runUrl}). For UI changes, also try the keyboard and 200% zoom by hand.`)
 console.log(md.join('\n'))
