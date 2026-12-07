@@ -24,4 +24,4 @@ Berite aims to meet WCAG 2.2 Level AA in the app, on the website (berite.dev) an
 
 Open an issue, or email hello@berite.dev. Tell us the page, what you were trying to do, and the browser and assistive technology you use.
 
-The full statement is at https://berite.dev/accessibility.html. If you contribute a UI change, [docs/contribute/accessibility.md](docs/contribute/accessibility.md) explains the check on your pull request and what to test by hand.
+The full statement is at https://berite.dev/accessibility. If you contribute a UI change, [docs/contribute/accessibility.md](docs/contribute/accessibility.md) explains the check on your pull request and what to test by hand.
