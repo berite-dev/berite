@@ -203,6 +203,7 @@ const summary = computed(() => (repos.value.length
               </tr>
               <tr v-if="open?.id === r.id" class="rowform-row">
                 <td colspan="5">
+                  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Esc on a field or button inside bubbles up here; the form takes no focus -->
                   <form v-if="open.what === 'scan'" class="rowform" :aria-label="`Scan ${name(r)}`" @submit.prevent="scan(r)" @keydown.esc="close">
                     <label :for="`ref-${r.id}`">Branch or commit</label>
                     <input :id="`ref-${r.id}`" v-model="refName" name="ref" class="input mono" autocomplete="off" spellcheck="false"
@@ -212,6 +213,7 @@ const summary = computed(() => (repos.value.length
                     <p :id="`ref-hint-${r.id}`" class="hint">A branch name or a commit sha; empty scans the default branch. <strong v-if="tokenNote(r)" class="warn">{{ tokenNote(r) }}</strong></p>
                     <p :id="`row-error-${r.id}`" class="field-error" role="alert">{{ rowError }}</p>
                   </form>
+                  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Esc on a button inside bubbles up here; this element takes no focus -->
                   <div v-else class="rowform confirm" role="group" :aria-labelledby="`rm-q-${r.id}`" @keydown.esc="close">
                     <p :id="`rm-q-${r.id}`">Remove <span class="mono">{{ name(r) }}</span> from Berite? Its scans and findings stay.</p>
                     <button class="btn danger" type="button" :aria-disabled="busy" @click="remove(r)">{{ busy ? 'Removing…' : 'Remove' }}</button>

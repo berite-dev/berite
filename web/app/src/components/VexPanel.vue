@@ -100,6 +100,7 @@ async function remove(d) {
             <template v-else>uploaded <span class="mono">{{ when(d.uploaded_at) }}</span></template></span>
         </div>
         <button v-if="ask !== d.id" :id="`vex-del-${d.id}`" class="btn" type="button" @click="openAsk(d)">Delete<span class="sr-only"> the document by {{ name(d) }}</span></button>
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Esc on a button inside bubbles up here; this element takes no focus -->
         <div v-else class="confirm" role="group" :aria-labelledby="`vex-q-${d.id}`" @keydown.esc.stop="close(d)">
           <span :id="`vex-q-${d.id}`">{{ question(d) }}</span>
           <button class="btn danger" type="button" :aria-disabled="busy" @click="remove(d)">{{ busy ? 'Deleting…' : 'Delete' }}</button>

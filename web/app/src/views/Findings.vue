@@ -355,6 +355,7 @@ async function back() {
           </div>
         </div>
 
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Esc anywhere in the detail (heading, links, buttons) bubbles up here to close it -->
         <aside v-if="selected" class="detail" aria-labelledby="detail-title" @keydown.esc="back">
           <button v-if="!wide" class="link back" type="button" @click="back">Back to findings</button>
           <span class="sev" :class="sevClass(selected.severity)">{{ selected.severity }}</span>
@@ -492,6 +493,7 @@ async function back() {
               <p id="restore-what" class="hint">Makes it open again, so it counts in scans.</p>
             </template>
             <button v-else-if="!form" id="ignore-btn" class="btn" type="button" @click="openForm">Ignore…</button>
+            <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Esc on a field or button inside bubbles up here; the form takes no focus -->
             <form v-else class="ignore" novalidate aria-label="Ignore this finding" @submit.prevent="submitIgnore" @keydown.esc.stop="closeForm">
               <fieldset :aria-invalid="triageError && !form.reason ? 'true' : null" aria-describedby="triage-error">
                 <legend>Why ignore it?</legend>
