@@ -47,7 +47,7 @@ ignore:
   - { vulnerability: CVE-2026-119586, package: { name: sqlite-libs, version: 3.53.4-r0, type: apk } }
   # python3 3.14.10-r1: hashlib FIPS-enforcement regression, only with OpenSSL in FIPS mode (never here); no Alpine
   # fix yet. Drop when Alpine ships a fixed python3 and this image is rebuilt.
-  - { vulnerability: CVE-2026-119170, package: { name: python3, version: 3.14.10-r1, type: apk } }
+  - { vulnerability: CVE-2026-119170, package: { name: python3, version: 3.14.10-r2, type: apk } }
   # OpenSSL 3.5.9-r1: 5 CVEs x libssl3/libcrypto3, no Alpine fix yet. ZAP talks to the target with Java's own TLS
   # (no OpenSSL); Python only writes the plan and serves plain HTTP on 127.0.0.1. No file in the image imports a QUIC
   # method, SSL_dane_enable, CMS_verify/PKCS7_verify or PEM_X509_INFO_read_bio_ex (c_rehash, install time only, passes

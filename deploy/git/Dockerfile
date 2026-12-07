@@ -7,7 +7,9 @@
 # Pins: base image by digest; git by Alpine package version (apk verifies the signed index). git 2.54.1 (CVE-2026-105437)
 #   and zlib 1.4 (CVE-2026-4738) are Alpine fixes the base digest lacks; the tag stays 2.54.0 because git.go names it.
 FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
-RUN apk add --no-cache git=2.54.1-r0 zlib=1.4-r0
+# Alpine: upgrade to the branch's newest fixes, then add packages at a minimum version (Alpine drops old versions,
+# so an exact pin breaks a fresh build).
+RUN apk upgrade --no-cache && apk add --no-cache 'git>=2.54.1-r0' 'zlib>=1.4-r0'
 WORKDIR /
 # The worker overrides this with its own uid (root → 65534); never root either way.
 USER 65534:65534

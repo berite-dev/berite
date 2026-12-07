@@ -57,10 +57,10 @@ x-app: &app
 services:
   db:
     <<: *hardening
-    # PostgreSQL 18: postgres:18.6-alpine pinned by digest + Alpine's libcurl/brotli fixes (deploy/postgres).
+    # PostgreSQL 18: postgres:18.7-alpine pinned by digest + Alpine's libcurl/brotli fixes (deploy/postgres).
     # alpine: 0 high/critical in grype vs 25 unfixable in the Debian tag
     build: deploy/postgres
-    image: &pg berite-postgres:18.6-b1
+    image: &pg berite-postgres:18.7-b1
     user: postgres # start as the postgres uid: the entrypoint then needs no chown/gosu, so cap_drop ALL works
     environment:
       # Bootstrap superuser: only db-init logs in with it. migrate/api/worker use non-superuser roles.
