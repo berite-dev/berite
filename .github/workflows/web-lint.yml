@@ -1,0 +1,36 @@
+# Accessibility lint of the app's Vue templates (missing alt text, unlabeled controls, click handlers without keys)
+# for PRs that change the app. Fails the PR on any finding; runs none of the app's install scripts.
+name: Web lint
+
+on:
+  pull_request:
+    paths:
+      - web/app/**
+      - .github/workflows/web-lint.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-lint-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  a11y-lint:
+    name: Accessibility lint (Vue templates)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/app/package-lock.json
+      - name: Lint the templates
+        working-directory: web/app
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run lint:a11y

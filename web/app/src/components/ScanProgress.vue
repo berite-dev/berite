@@ -80,6 +80,7 @@ async function yes() {
         <!-- after a 202 the worker stops a running scan within 15 s; the button stays in place, so nothing moves -->
         <button v-if="canceling" :class="compact ? 'link' : 'btn'" type="button" disabled>Canceling…</button>
         <button v-else-if="!ask" :id="`${uid}-cancel`" :class="compact ? 'link' : 'btn'" type="button" @click="open">Cancel scan<span v-if="compact" class="sr-only">&nbsp;{{ s.id }}</span></button>
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Esc on a button inside bubbles up here; this element takes no focus -->
         <span v-else class="confirm" role="group" :aria-labelledby="`${uid}-q`" @keydown.esc.stop="close">
           <span :id="`${uid}-q`">Cancel this scan?</span>
           <button class="btn danger" type="button" :aria-disabled="busy" @click="yes">{{ busy ? 'Canceling…' : 'Yes' }}</button>
