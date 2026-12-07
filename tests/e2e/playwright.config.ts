@@ -18,5 +18,10 @@ export default defineConfig({
     { name: 'chromium', testMatch: 'ui/*.spec.ts', use: devices['Desktop Chrome'], dependencies: ['health'] },
     // Independent of the health gate: an unhealthy container is exactly what the healthcheck test must report.
     { name: 'container', testMatch: 'container/*.spec.ts' },
+    // The live berite.dev and docs.berite.dev (site-check.yml). Only with SITE_CHECK=1, so a plain run never reaches
+    // the real sites; no Berite server and no token.
+    ...(process.env.SITE_CHECK
+      ? [{ name: 'live', testMatch: 'live/*.spec.ts', use: { ...devices['Desktop Chrome'], extraHTTPHeaders: {} } }]
+      : []),
   ],
 });

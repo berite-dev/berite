@@ -1,13 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-import { RENDERED_PAGES } from '../helpers';
-
-const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
-
-async function axeViolations(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
-  return violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`);
-}
+import { test, expect } from '@playwright/test';
+import { RENDERED_PAGES, axeViolations } from '../helpers';
 
 for (const path of RENDERED_PAGES) {
   test(`TC-22 axe WCAG 2.2 AA, light mode: ${path}`, async ({ page }) => {

@@ -1,0 +1,46 @@
+# Checks the live berite.dev and docs.berite.dev the way a visitor's browser sees them: axe (WCAG 2.2 AA) in light and
+# dark, no CSP violations, nothing loaded from other hosts, every same-origin file 2xx, the deployed CSP header, no
+# injected analytics or /cdn-cgi/ script, security.txt expiry and http -> https. Catches what only production adds or
+# drops after a deploy. Read-only: a failure is a red run, which GitHub emails to the owner.
+name: Site check
+
+on:
+  schedule:
+    - cron: '0 5 * * 1' # Monday 05:00 UTC
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Landing site, Docs site]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-check
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Live sites
+    # after a deploy only when it succeeded: a failed deploy is already red
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: tests/e2e/package-lock.json
+      - name: Check the live sites
+        working-directory: tests/e2e
+        env:
+          SITE_CHECK: '1'
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npx playwright test --project live --reporter=line

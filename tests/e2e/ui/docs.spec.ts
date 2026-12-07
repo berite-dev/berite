@@ -1,11 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-import { contrast } from '../helpers';
+import { axeViolations, contrast, openSearch } from '../helpers';
 
 test.describe.configure({ timeout: 60_000 });
 
 // The public docs at /docs/ (Zensical): axe, CSP + no third-party requests, internal links.
-const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 // 4 page types: landing grid, numbered steps + admonitions, wide reference tables, API page with long code blocks.
 const DOC_PAGES = ['/docs/', '/docs/run/install/', '/docs/run/configuration/', '/docs/api/scans/'];
 
@@ -25,14 +23,6 @@ async function watch(page: Page, origin: string) {
   return { thirdParty, csp: () => page.evaluate(() => (window as any).__csp as string[]) };
 }
 
-async function openSearch(page: Page) {
-  await page.locator('.md-search__button').click(); // opens a <dialog> in an open shadow root
-  await page.locator('dialog[open] input[aria-label="Search"]').fill('fingerprint');
-  await expect(page.locator('dialog[open] li').first()).toBeVisible(); // results rendered
-  // The dialog fades in; axe on a half-faded dialog reports contrast failures that a reader never sees.
-  await page.locator('dialog[open]').evaluate((d) => Promise.all((d.getRootNode() as ShadowRoot).getAnimations().map((a) => a.finished)));
-}
-
 for (const scheme of ['dark', 'light'] as const) {
   for (const path of [...DOC_PAGES, 'search']) {
     test(`TC-57 TC-58 docs axe 0, CSP 0, no third-party (${scheme}): ${path}`, async ({ page, baseURL }) => {
@@ -41,11 +31,7 @@ for (const scheme of ['dark', 'light'] as const) {
       await page.goto(path === 'search' ? '/docs/run/install/' : path);
       await page.waitForLoadState('networkidle');
       if (path === 'search') await openSearch(page);
-      const { violations } = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
-      // A search result is named by its visible title; its path and snippet are the description, so 2.5.3 holds.
-      const result = (id: string, target: unknown[]) => id === 'label-content-name-mismatch' && /-results-\d+$/.test(String(target.at(-1)));
-      const found = violations.map((v) => ({ ...v, nodes: v.nodes.filter((n) => !result(v.id, n.target)) })).filter((v) => v.nodes.length);
-      expect(found.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
+      expect(await axeViolations(page)).toEqual([]);
       expect(await w.csp()).toEqual([]);
       expect(w.thirdParty).toEqual([]);
     });
