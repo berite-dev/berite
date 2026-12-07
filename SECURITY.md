@@ -4,7 +4,7 @@
 
 Please don't report a vulnerability in a public issue, pull request or discussion.
 
-Email security@berite.dev with:
+Email security@berite.dev, or use GitHub's private form at https://github.com/berite-dev/berite/security/advisories/new. Either way, include:
 
 - what you found and where: the version or commit, and the file, endpoint or screen;
 - the steps to reproduce it, or a proof of concept;
