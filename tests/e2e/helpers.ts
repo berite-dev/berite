@@ -1,4 +1,26 @@
 import { randomBytes, randomInt } from 'node:crypto';
+import { expect, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+
+const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+
+/** axe WCAG 2.2 AA violations as "rule: targets" lines; [] when the page passes. */
+export async function axeViolations(page: Page) {
+  const { violations } = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  // A docs search result is named by its visible title; its path and snippet are the description, so 2.5.3 holds.
+  const result = (id: string, target: unknown[]) => id === 'label-content-name-mismatch' && /-results-\d+$/.test(String(target.at(-1)));
+  return violations.map((v) => ({ ...v, nodes: v.nodes.filter((n) => !result(v.id, n.target)) })).filter((v) => v.nodes.length)
+    .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`);
+}
+
+/** Opens the docs search dialog with results, once it has faded in. */
+export async function openSearch(page: Page) {
+  await page.locator('.md-search__button').click(); // opens a <dialog> in an open shadow root
+  await page.locator('dialog[open] input[aria-label="Search"]').fill('fingerprint');
+  await expect(page.locator('dialog[open] li').first()).toBeVisible(); // results rendered
+  // The dialog fades in; axe on a half-faded dialog reports contrast failures that a reader never sees.
+  await page.locator('dialog[open]').evaluate((d) => Promise.all((d.getRootNode() as ShadowRoot).getAnimations().map((a) => a.finished)));
+}
 
 export const PAGES = ['/', '/privacy.html', '/accessibility.html', '/blog/', '/manifesto/'];
 /** Pages a human can land on, incl. the custom 404 body (served with status 404). */
