@@ -29,6 +29,8 @@ async function openSearch(page: Page) {
   await page.locator('.md-search__button').click(); // opens a <dialog> in an open shadow root
   await page.locator('dialog[open] input[aria-label="Search"]').fill('fingerprint');
   await expect(page.locator('dialog[open] li').first()).toBeVisible(); // results rendered
+  // The dialog fades in; axe on a half-faded dialog reports contrast failures that a reader never sees.
+  await page.locator('dialog[open]').evaluate((d) => Promise.all((d.getRootNode() as ShadowRoot).getAnimations().map((a) => a.finished)));
 }
 
 for (const scheme of ['dark', 'light'] as const) {
