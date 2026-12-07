@@ -25,8 +25,10 @@ RUN \
 FROM python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
 # coreutils: Artemis captures each task's output with `stdbuf -o0 tee` (busybox has no stdbuf). Alpine fixes the base
 # digest lacks: zlib CVE-2026-4738 (critical), OpenSSL 3.5.9-r1 (4 high). Drop them with the next base bump.
-RUN apk add --no-cache valkey=9.0.8-r0 postgresql18=18.7-r0 postgresql18-client=18.7-r0 coreutils=9.11-r0 \
-      zlib=1.4-r0 libssl3=3.5.9-r1 libcrypto3=3.5.9-r1
+# Alpine: upgrade to the branch's newest fixes, then add packages at a minimum version (Alpine drops old versions,
+# so an exact pin breaks a fresh build).
+RUN apk upgrade --no-cache && apk add --no-cache 'valkey>=9.0.8-r0' 'postgresql18>=18.7-r0' 'postgresql18-client>=18.7-r0' 'coreutils>=9.11-r0' \
+      'zlib>=1.4-r0' 'libssl3>=3.5.9-r1' 'libcrypto3>=3.5.9-r1'
 COPY build.txt requirements.txt /tmp/
 # timeout-decorator and uro exist only as sdists: they build with build.txt's tools and no isolation, so nothing
 # unpinned is downloaded.

@@ -30,7 +30,9 @@ FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c03
 # shortcut: apk packages float within Alpine 3.24 (security fixes only); pin versions if a rebuild must be bit-identical.
 # bash: zap.sh; python3 + yaml: zap-baseline.py. Its API client (zapv2) and requests stack are upstream's pure-Python
 # copies (Alpine's py3-urllib3/certifi lag behind: grype high). zlib and openssl: Alpine fixes the base digest lacks.
-RUN apk add --no-cache bash openjdk17-jre-headless python3 py3-yaml zlib=1.4-r0 libssl3=3.5.9-r1 libcrypto3=3.5.9-r1
+# Alpine: upgrade to the branch's newest fixes, then add packages at a minimum version (Alpine drops old versions,
+# so an exact pin breaks a fresh build).
+RUN apk upgrade --no-cache && apk add --no-cache bash openjdk17-jre-headless python3 py3-yaml 'zlib>=1.4-r0' 'libssl3>=3.5.9-r1' 'libcrypto3>=3.5.9-r1'
 COPY --from=upstream /zap /zap
 COPY --from=upstream /opt/zap-py /opt/zap-py
 ENV PATH=/usr/lib/jvm/default-jvm/bin:/zap:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \

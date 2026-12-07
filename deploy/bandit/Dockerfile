@@ -8,7 +8,9 @@
 
 FROM python:3.14.10-alpine@sha256:bc62fbcb684904b1bb81a6240041bb60e9c1ee19ddeaf17a6b4297e1cc9c95d2
 # Alpine fixes the base digest lacks: zlib CVE-2026-4738 (critical), openssl 3.5.9-r1 (4 CVEs). Drop with the next base bump.
-RUN apk add --no-cache zlib=1.4-r0 libssl3=3.5.9-r1 libcrypto3=3.5.9-r1
+# Alpine: upgrade to the branch's newest fixes, then add packages at a minimum version (Alpine drops old versions,
+# so an exact pin breaks a fresh build).
+RUN apk upgrade --no-cache && apk add --no-cache 'zlib>=1.4-r0' 'libssl3>=3.5.9-r1' 'libcrypto3>=3.5.9-r1'
 COPY requirements.txt /tmp/requirements.txt
 # wheels only (PyYAML ships musllinux wheels): no compiler, no build step; then pip removes itself
 RUN pip install --no-cache-dir --root-user-action=ignore --disable-pip-version-check \

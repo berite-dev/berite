@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Berite: multiple scanners in one install</title>
-<meta name="description" content="Berite runs open-source security scanners on your own server and merges their reports into one list. For teams that keep code in-house. AGPLv3, in early development.">
+<meta name="description" content="Berite runs open-source security scanners on your own server and merges their reports into one list. For teams that keep code in-house. AGPLv3, first release 0.1.0.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0a1020" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f3f6fb" media="(prefers-color-scheme: light)">
@@ -43,7 +43,7 @@
         <a class="btn-main" href="/docs/run/install/">Install Berite</a>
         <a class="link" href="#quick-start">Read the quick start</a>
       </div>
-      <p class="status">Not launched yet. The scanners and the app run today in a development build.</p>
+      <p class="status">Version 0.1.0, the first release. It’s early, so expect rough edges.</p>
     </div>
     <figure class="stage" aria-labelledby="hero-cap">
       <figcaption id="hero-cap" class="cap demo">Demo data</figcaption>
@@ -105,7 +105,7 @@
   <section id="features" class="features" aria-labelledby="features-title">
     <div class="features-head">
       <h2 id="features-title">What it checks today</h2>
-      <p>All of it runs in today’s development build, unless an item says otherwise.</p>
+      <p>All of it runs in version 0.1.0, unless an item says otherwise.</p>
     </div>
     <div class="lists">
       <div class="group">
@@ -113,7 +113,8 @@
         <ul class="items">
           <li><span class="what">Secrets</span><span class="line">Keys and tokens in your code. Berite stores a fingerprint, never the secret.</span></li>
           <li><span class="what">Dependencies</span><span class="line">Known-vulnerable packages, with the versions that fix them. In Go code it also tells you whether the vulnerable function is called.</span></li>
-          <li><span class="what">Container images</span><span class="line">Images already on your Docker host, matched the same way.</span></li>
+          <li><span class="what">Container images</span><span class="line">Images already on your Docker host: their packages, secrets in every layer, risky settings, and the certificates and keys inside.</span></li>
+          <li><span class="what">Imported SBOMs</span><span class="line">Software bills of materials from other tools or vendors, checked against the same vulnerability and licence data.</span></li>
           <li><span class="what">Licences</span><span class="line">Packages whose licence is on your deny list.</span></li>
           <li><span class="what">Infrastructure code</span><span class="line">Misconfigured Terraform, Dockerfiles, Kubernetes manifests and Helm charts.</span></li>
           <li><span class="what">Code</span><span class="line">Python, Go, JavaScript, TypeScript, Ruby and Rust, plus SARIF from the tools you already run.</span></li>
@@ -128,7 +129,9 @@
           <li><span class="what">Pull requests</span><span class="line">One status and one comment per pull or merge request, on GitHub or GitLab.</span><span class="when">Off by default</span></li>
           <li><span class="what">Exports</span><span class="line">CycloneDX and SPDX SBOMs and a SARIF file per scan, for your findings tracker or code scanning view.</span></li>
           <li><span class="what">Triage</span><span class="line">Ignore a finding as a false positive or accepted risk, and restore it any time.</span></li>
-          <li><span class="what">Coverage gaps</span><span class="line">A dependency Berite could not check is listed as a gap, never skipped.</span></li>
+          <li><span class="what">Coverage gaps</span><span class="line">Anything Berite could not check is listed as a gap, never skipped.</span></li>
+          <li><span class="what">VEX</span><span class="line">Statements that a vulnerability doesn’t affect you, from an upload, an SBOM or the repository. They can’t hide malware.</span></li>
+          <li><span class="what">Coding agents</span><span class="line">An MCP endpoint lets a coding agent start scans, read findings and record triage decisions.</span><span class="when">Off by default</span></li>
           <li><span class="what">AI on findings</span><span class="line">Explanations, triage and fix proposals, worked out from the scanners’ findings. Opt-in, with your own key or a local model.</span><span class="when">Coming soon</span></li>
         </ul>
       </div>
@@ -138,7 +141,8 @@
       <dl>
         <dt>Secrets</dt><dd>Gitleaks 8.30.1</dd>
         <dt>Dependencies</dt><dd>Syft 1.57.2, Grype 0.122.0, OSV-Scanner 2.7.1, govulncheck 1.10.0</dd>
-        <dt>Container images</dt><dd>Syft 1.57.2, Grype 0.122.0, OSV-Scanner 2.7.1</dd>
+        <dt>Container images</dt><dd>Syft 1.57.2, Grype 0.122.0, OSV-Scanner 2.7.1, Gitleaks 8.30.1, Trivy 0.76.2</dd>
+        <dt>Imported SBOMs</dt><dd>Grype 0.122.0, OSV-Scanner 2.7.1, Grant 0.8.0</dd>
         <dt>Licences</dt><dd>Grant 0.8.0</dd>
         <dt>Infrastructure code</dt><dd>Trivy 0.76.2</dd>
         <dt>Code</dt><dd>Bandit 1.9.4, gosec 2.30.0, Opengrep 2.0.0 with Berite’s own rules</dd>

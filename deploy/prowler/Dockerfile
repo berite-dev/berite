@@ -13,12 +13,14 @@
 FROM python:3.12.16-alpine3.24@sha256:e6dae589c1c05976188fd3bd019afd091445fc533ed2ea29001beddc7368a9c8 AS base
 # Alpine fixes the base digest lacks: zlib CVE-2026-4738 (critical), krb5-libs (9 high), openssl 3.5.9-r1 (4 CVEs).
 # Drop with the next base bump.
-RUN apk add --no-cache zlib=1.4-r0 krb5-libs=1.22.3-r0 libssl3=3.5.9-r1 libcrypto3=3.5.9-r1
+# Alpine: upgrade to the branch's newest fixes, then add packages at a minimum version (Alpine drops old versions,
+# so an exact pin breaks a fresh build).
+RUN apk upgrade --no-cache && apk add --no-cache 'zlib>=1.4-r0' 'krb5-libs>=1.22.3-r0' 'libssl3>=3.5.9-r1' 'libcrypto3>=3.5.9-r1'
 
 # lz4 + zstd: C, no musllinux cp312 wheel, imported by the Alibaba SLS SDK that prowler/__main__.py loads. Compiled
 # here from their hash-checked sdists with the hash-pinned build tools and no build isolation (nothing unpinned).
 FROM base AS native
-RUN apk add --no-cache gcc=15.2.0-r5 musl-dev=1.2.6-r3
+RUN apk add --no-cache 'gcc>=15.2.0-r5' 'musl-dev>=1.2.6-r3'
 COPY build.txt native.txt /tmp/
 RUN pip install --no-cache-dir --root-user-action=ignore --disable-pip-version-check \
       --require-hashes --no-deps --only-binary :all: -r /tmp/build.txt && \

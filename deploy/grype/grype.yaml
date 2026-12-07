@@ -1,0 +1,10 @@
+# grype ignore list for berite-grype (release gate: grype -c deploy/grype/grype.yaml docker:berite-grype:<tag> --fail-on high).
+# One rule per vulnerability + package version, so a newer version or any new CVE fails the gate again.
+# Drop a rule when grype's release ships a fixed github.com/blakesmith/ar.
+ignore:
+  - vulnerability: GHSA-8r27-mm5g-38ww
+    package: { name: github.com/blakesmith/ar, version: v0.0.0-20190502131153-809d4375e1fb, type: go-module, location: /grype }
+    reason: "DoS from a negative member size in a crafted .deb (ar) file; no fixed version upstream. The scanner reads .deb files from the scan target inside its sandbox (memory, CPU and time limits), so a crafted file ends that one check and the scan reports it"
+  - vulnerability: GO-2026-6905
+    package: { name: github.com/blakesmith/ar, version: v0.0.0-20190502131153-809d4375e1fb, type: go-module, location: /grype }
+    reason: "Same issue as GHSA-8r27-mm5g-38ww (Go vulnerability database id)"
