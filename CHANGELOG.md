@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/berite-dev/berite/compare/v0.1.2...v0.1.3) (2026-12-08)
+
+
+### Bug Fixes
+
+* **scan:** fix cloud account scope, stale PR scans, 429 clones and rekey ([#69](https://github.com/berite-dev/berite/issues/69)) ([9741b8b](https://github.com/berite-dev/berite/commit/9741b8b245013bdc212953465dcaf88e37101fa1))
+
 ## [0.1.2](https://github.com/berite-dev/berite/compare/v0.1.1...v0.1.2) (2026-12-08)
 
 
