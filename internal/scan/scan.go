@@ -884,8 +884,9 @@ func (s *Service) Rekey(ctx context.Context) (int, error) {
 		var id int64
 		var key string
 		if _, err := pgx.ForEachRow(rows, []any{&id, &key}, func() error {
+			n := min(len(key), 64) // a PR's or branch's key is the plain 64-hex key + "#pr/<n>" or "@<branch>": key only the plain part
 			batch.Queue(`WITH dup AS (DELETE FROM finding WHERE id = $1 AND EXISTS (SELECT 1 FROM finding WHERE key = $2) RETURNING id)
-				UPDATE finding SET key = $2 WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM dup)`, id, s.fingerprint(key))
+				UPDATE finding SET key = $2 WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM dup)`, id, s.fingerprint(key[:n])+key[n:])
 			return nil
 		}); err != nil {
 			return total, err

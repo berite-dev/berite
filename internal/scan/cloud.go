@@ -822,7 +822,7 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 			scanner: prowler.name, ruleID: r.check, title: r.title, severity: r.severity, description: r.status, resource: r.resource,
 			resolution: r.remediation, refs: r.refs, account: r.account, region: r.region, service: r.service, compliance: r.compliance})
 	}, func(check, region, account string) {
-		ran[check+" "+region] = true
+		ran[check+" "+region+" "+account] = true // per account: one scan covers several subscriptions/projects
 		if account != "" && !slices.Contains(accounts, account) {
 			accounts = append(accounts, account)
 		}
@@ -864,7 +864,7 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 	// Only this scan's accounts; another account's findings are never "seen" here.
 	if _, err := s.Pool.Exec(ctx, `UPDATE finding SET last_seen_scan_id = $1
 		WHERE asset = $2 AND kind = 'cloud' AND status = 'open' AND last_seen_scan_id <> $1 AND account = ANY($6)
-		AND ($7 OR rule_id = ANY($8) OR NOT (rule_id || ' ' || coalesce(region, '') = ANY($3)) AND (rule_id = ANY($4) OR service = ANY($5)))`,
+		AND ($7 OR rule_id = ANY($8) OR NOT (rule_id || ' ' || coalesce(region, '') || ' ' || account = ANY($3)) AND (rule_id = ANY($4) OR service = ANY($5)))`,
 		scanID, provider, seen, lg.checks, lg.services, accounts, lg.blind != "", lg.dropped); err != nil {
 		return err
 	}

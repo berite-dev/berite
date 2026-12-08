@@ -42,8 +42,10 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64) error {
 	var provider, repoURL, status string
 	var errClass, sha *string
 	var pr int
-	err := s.Pool.QueryRow(ctx, `SELECT r.provider, r.url, s.status, s.error, coalesce(s.commit_sha, s.ref), s.pr
-		FROM scan s JOIN repo r ON r.id = s.repo_id WHERE s.id = $1 AND s.pr IS NOT NULL`, scanID).Scan(&provider, &repoURL, &status, &errClass, &sha, &pr)
+	var newer bool
+	err := s.Pool.QueryRow(ctx, `SELECT r.provider, r.url, s.status, s.error, coalesce(s.commit_sha, s.ref), s.pr,
+		EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = s.repo_id AND n.pr = s.pr AND n.id > s.id)
+		FROM scan s JOIN repo r ON r.id = s.repo_id WHERE s.id = $1 AND s.pr IS NOT NULL`, scanID).Scan(&provider, &repoURL, &status, &errClass, &sha, &pr, &newer)
 	if errors.Is(err, pgx.ErrNoRows) { // not a PR/MR scan, or the repo was deleted
 		return nil
 	}
@@ -85,8 +87,8 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64) error {
 		createPath = p + "/merge_requests/" + n + "/notes"
 		listPath, editPath, editMethod = createPath+"?per_page=100&sort=asc", createPath+"/", http.MethodPut
 	}
-	if err := s.gitAPI(ctx, h, http.MethodPost, statusPath, st, nil); err != nil {
-		return err
+	if err := s.gitAPI(ctx, h, http.MethodPost, statusPath, st, nil); err != nil || newer {
+		return err // the comment belongs to the PR/MR's newest scan: an older one ending late must not overwrite it
 	}
 	// Our comment = the token owner's comment that starts with the marker; anyone can paste the marker.
 	var me struct{ Login, Username string }

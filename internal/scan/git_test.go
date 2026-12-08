@@ -207,6 +207,26 @@ func TestParseRepoURL(t *testing.T) {
 	}
 }
 
+// TestCloneFinal: a rate limit (429) or request timeout (408) from the git host is retried; other 3xx/4xx answers
+// and refused auth fail the clone for good.
+func TestCloneFinal(t *testing.T) {
+	for msg, final := range map[string]bool{
+		"error: RPC failed; HTTP 429 curl 22 The requested URL returned error: 429":                                   false,
+		"fatal: unable to access 'https://github.com/o/r/': The requested URL returned error: 429":                    false,
+		"error: RPC failed; HTTP 408 curl 22 The requested URL returned error: 408":                                   false,
+		"fatal: unable to access 'https://github.com/o/r/': The requested URL returned error: 404":                    true,
+		"error: RPC failed; HTTP 404 curl 22 The requested URL returned error: 404":                                   true,
+		"fatal: unable to access 'https://github.com/o/r/': The requested URL returned error: 403":                    true,
+		"fatal: Authentication failed for 'https://github.com/o/r/'":                                                  true,
+		"fatal: unable to access 'https://github.com/o/r/': The requested URL returned error: 502":                    false,
+		"fatal: unable to access 'https://github.com/o/r/': Failed to connect to proxy port 3128: Connection refused": false,
+	} {
+		if cloneFinal.MatchString(msg) != final {
+			t.Errorf("final = %v, want %v: %s", !final, final, msg)
+		}
+	}
+}
+
 func TestValidRef(t *testing.T) {
 	for _, ok := range []string{"main", "feature/x-1", "v1.2.3", "HEAD", strings.Repeat("a", 40), "release_2026"} {
 		if !validRef(ok) {

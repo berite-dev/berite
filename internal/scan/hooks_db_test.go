@@ -3,9 +3,16 @@ package scan
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/http"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/berite-dev/berite/internal/docker"
 )
 
 // hookService is gitDBService with both webhook secrets, the GitHub repo <owner>/app and the GitLab repo
@@ -114,9 +121,99 @@ func TestHookPRClosed(t *testing.T) {
 	}
 }
 
+// TestHookStopsRunningPRScan: a PR scan of an older commit is running when a new commit arrives; its attempt then
+// times out. It ends canceled instead of queuing a retry, saves nothing, and once the newer commit's scan has posted
+// its comment, a late run of the old job (a retry the queue already held) leaves that comment alone.
+func TestHookStopsRunningPRScan(t *testing.T) {
+	s, owner, ctx, gh, _ := hookService(t)
+	token := "fake-" + randHex(16)
+	fake := fakeForge(t, "github", token, strings.TrimPrefix(gh, "https://github.com/"), 9)
+	// The worker: its clone's first Docker call hangs until the attempt's deadline, like a stuck clone.
+	sock := filepath.Join(t.TempDir(), "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloning := make(chan struct{}, 4)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cloning <- struct{}{}
+		<-r.Context().Done()
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	ws := *s
+	ws.Pool, ws.Docker, ws.GitNetwork, ws.CloneDir = shippedWorker(t, ctx), docker.New(sock), "git-net", t.TempDir()
+	ws.GitHub.API, ws.GitHub.Token = fake.URL, token
+	pr := func(sha string) (id int64, job []byte) {
+		t.Helper()
+		body := `{"action":"synchronize","number":9,"pull_request":{"head":{"sha":"` + sha + `"},"base":{"ref":"main"}},"repository":{"html_url":"` + gh + `","default_branch":"main"}}`
+		code, b := ghEvent(s, "pull_request", body)
+		if fmt.Sscanf(b, `{"id":%d`, &id); code != 202 || id == 0 {
+			t.Fatalf("webhook: %d %s", code, b)
+		}
+		owner.Pool.QueryRow(ctx, `SELECT payload FROM job WHERE payload->>'scan_id' = $1`, strconv.FormatInt(id, 10)).Scan(&job)
+		return id, job
+	}
+	comment := func() string {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		if len(fake.comments) != 1 {
+			return fmt.Sprint(fake.comments)
+		}
+		return fake.comments[0].Body
+	}
+
+	old, sha2 := randHex(20), randHex(20)
+	a, jobA := pr(old)
+	done := make(chan error, 1)
+	actx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	go func() { done <- ws.RunJob(actx, jobA) }()
+	select {
+	case <-cloning:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the old scan never started cloning")
+	}
+	b, _ := pr(sha2) // the new commit, while the old one runs
+	var st string
+	err = <-done
+	owner.Pool.QueryRow(ctx, `SELECT status || ':' || coalesce(error, '') FROM scan WHERE id = $1`, a).Scan(&st)
+	if err != nil || st != "canceled:canceled" {
+		t.Errorf("old scan after its failed attempt: %s, job err %v; want canceled:canceled and no retry", st, err)
+	}
+
+	// The newer scan finishes and posts its comment; then the old job runs once more.
+	owner.Pool.Exec(ctx, `UPDATE scan SET status = 'done', started_at = now(), finished_at = now() WHERE id = $1`, b)
+	ws.feedback(ctx, b)
+	if c := comment(); !strings.Contains(c, "scanned `"+sha2[:12]+"`") {
+		t.Fatalf("newer scan's comment: %s", c)
+	}
+	rctx, rcancel := context.WithTimeout(ctx, 3*time.Second)
+	defer rcancel()
+	ws.RunJob(rctx, jobA)
+	var saved int
+	owner.Pool.QueryRow(ctx, `SELECT count(*) FROM finding WHERE last_seen_scan_id = $1`, a).Scan(&saved)
+	if c := comment(); saved != 0 || !strings.Contains(c, "scanned `"+sha2[:12]+"`") {
+		t.Errorf("after the old job's late run: %d findings saved, comment %s", saved, c)
+	}
+
+	// A running scan whose worker died after the cancel: its retry stops at its first progress write, before it
+	// clones, and ends canceled.
+	c, jobC := pr(randHex(20))
+	owner.Pool.Exec(ctx, `UPDATE scan SET status = 'running', started_at = now() WHERE id = $1`, c)
+	pr(randHex(20))
+	cctx, ccancel := context.WithTimeout(ctx, 3*time.Second)
+	defer ccancel()
+	err = ws.RunJob(cctx, jobC)
+	owner.Pool.QueryRow(ctx, `SELECT status || ':' || coalesce(error, '') || ':' || (finished_at IS NOT NULL)::text FROM scan WHERE id = $1`, c).Scan(&st)
+	if err != nil || st != "canceled:canceled:true" || len(cloning) != 0 {
+		t.Errorf("retry after a dead worker: %s, job err %v, %d clone starts", st, err, len(cloning))
+	}
+}
+
 // A push to the default branch queues HEAD, and while that scan waits later pushes reuse it, so a busy main never
-// leaves <repo>@<sha> copies. A PR's new commit cancels its older waiting scans (not a running one), so the newest
-// commit always gets a slot.
+// leaves <repo>@<sha> copies. A PR's new commit cancels its older scans (a running one stops at its next progress
+// write or failure), so the newest commit always gets a slot.
 func TestHookStaleScans(t *testing.T) {
 	s, owner, ctx, gh, gl := hookService(t)
 	repo := `"repository":{"html_url":"` + gh + `","default_branch":"main"}`

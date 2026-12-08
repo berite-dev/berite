@@ -406,9 +406,9 @@ var cloneConfig = []string{"protocol.allow=never", "http.followRedirects=false",
 const cloneTimeout = 5 * time.Minute
 
 // cloneFinal matches git errors a retry cannot fix: the remote's answer (refused auth, a missing ref, a redirect or
-// 4xx, an ERR packet) or objects fsck refused.
+// 4xx but 408 and 429, which are temporary: a timeout and a rate limit), an ERR packet, or objects fsck refused.
 var cloneFinal = regexp.MustCompile(`remote error|fsck|Authentication failed|could not read Username|couldn't find remote ref|not our ref|` +
-	`[Rr]epository not found|returned error: [34][0-9][0-9]|HTTP [34][0-9][0-9]`)
+	`[Rr]epository not found|(returned error:|HTTP) (3[0-9][0-9]|4(0[0-79]|1[0-9]|2[0-8]|[3-9][0-9]))`)
 
 // hide replaces tok in s: a hostile remote can echo the token back, and redact misses short ones.
 func hide(s, tok string) string {
