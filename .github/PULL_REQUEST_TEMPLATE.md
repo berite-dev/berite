@@ -27,7 +27,7 @@ Fixes #
 
 <!-- Describe what you ran and on what (OS, Docker Engine version), with evidence: logs, screenshots, CI links. -->
 
-- [ ] `go test ./...` (with `DATABASE_URL` set for the database tests)
+- [ ] `go test -race -p 1 ./...` with `DATABASE_URL` set, so the database tests run
 - [ ] End-to-end tests (`tests/e2e`, Playwright)
 - [ ] A real scan on a local stack (`docker compose up -d --build`)
 - [ ] Manual verification (described above)
