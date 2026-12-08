@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/berite-dev/berite/internal/db"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // vexDB is a Service on DATABASE_URL (migrated) whose findings, scans and VEX documents on assets starting with
@@ -779,5 +781,113 @@ func TestVEXRangeVersionless(t *testing.T) {
 	_, sum := vexScan(t, s, ctx, asset, minimist, []vexFile{{name: vexFileName, data: doc}})
 	if sum.Statements != 7 || sum.Versionless != 4 {
 		t.Errorf("summary %+v, want 7 statements, 4 versionless (*, >=0, >1.0.0 and lodash)", sum)
+	}
+}
+
+// beforeQuery runs hook once, on the worker's connection, just before the first query whose SQL contains match.
+type beforeQuery struct {
+	match string
+	hook  func()
+	fired bool
+}
+
+func (b *beforeQuery) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if !b.fired && strings.Contains(d.SQL, b.match) {
+		b.fired = true
+		b.hook()
+	}
+	return ctx
+}
+func (b *beforeQuery) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// An upload that lands while a scan's VEX step runs, after it read the statements and before it read the findings,
+// stays applied: the step takes the upload's per-asset lock, so the upload waits and applies after the step commits.
+// The worker runs as berite_worker, the upload as berite_api; the upload takes that lock twice in its transaction.
+func TestVEXUploadRacesScan(t *testing.T) {
+	asset := "/test-vexrace-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	s, ctx := vexDB(t, asset)
+	api := &Service{Pool: rolePool(t, ctx, "berite_api")}
+	cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["role"] = "berite_worker"
+	type result struct {
+		code int
+		body []byte
+	}
+	uploaded := make(chan result, 1)
+	race := &beforeQuery{match: "SELECT f.id, f.asset, f.title", hook: func() {
+		go func() {
+			code, b := req(api.PostVEX, "POST", "/v1/vex?asset="+url.QueryEscape(asset), openVEXDoc("https://vendor.example/vex/race", 1, "2026-12-01T00:00:00Z",
+				ovStmt("CVE-2021-44906", "pkg:npm/minimist@1.2.5", "not_affected", `,"justification":"component_not_present"`)), map[string]string{"Content-Type": "application/openvex+json"})
+			uploaded <- result{code, b}
+		}()
+		// Wait until the upload is done or waits for the asset's lock (classid 25, objid the asset's hash).
+		for {
+			select {
+			case r := <-uploaded:
+				uploaded <- r
+				return
+			default:
+			}
+			var waiting bool
+			if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+				AND classid = 25 AND objid::bigint = hashtext($1)::bigint & 4294967295)`, asset).Scan(&waiting); err != nil {
+				t.Error(err)
+				return
+			}
+			if waiting {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}}
+	cfg.ConnConfig.Tracer = race
+	wp, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(wp.Close)
+	var id int64
+	if err := s.Pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, status) VALUES ($1, 'grype', 'running') RETURNING id", asset).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	queue, flush := s.upserter(ctx, id, "", asset)
+	queue(up{key: asset + "minimist", kind: "dependency", scanner: "grype", ruleID: "CVE-2021-44906", purl: "pkg:npm/minimist@1.2.5",
+		file: "package-lock.json", severity: "high", title: "minimist"})
+	if err := flush(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Service{Pool: wp}).scanVEX(ctx, id, asset, asset, nil); err != nil {
+		t.Fatal(err)
+	}
+	r := <-uploaded
+	var out struct{ Ignored int }
+	json.Unmarshal(r.body, &out)
+	if !race.fired || r.code != 201 || out.Ignored != 1 {
+		t.Fatalf("upload during the scan's VEX step (fired %v): %d %s", race.fired, r.code, r.body)
+	}
+	if got := vexState(t, s, ctx, asset); got != "minimist=ignored:vex vex=not_affected@upload" {
+		t.Errorf("after the scan's VEX step and the upload: %s, want the upload's ignore kept", got)
+	}
+}
+
+// A document version is stored as a Postgres integer: one out of 0…2³¹-1 is a 400, not a 500 from the insert.
+func TestVEXVersionRange(t *testing.T) {
+	asset := "/test-vexver-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	s, ctx := vexDB(t, asset)
+	vexScan(t, s, ctx, asset, minimist, nil)
+	api := &Service{Pool: rolePool(t, ctx, "berite_api")}
+	for _, c := range []struct {
+		version string
+		code    int
+	}{{"-1", 400}, {"2147483648", 400}, {"9223372036854775807", 400}, {"0", 201}, {"2147483647", 201}} {
+		doc := strings.Replace(openVEXDoc("https://vendor.example/vex/v"+c.version, 1, "2026-12-01T00:00:00Z",
+			ovStmt("CVE-2021-44906", "pkg:npm/minimist@1.2.5", "affected", "")), `"version":1`, `"version":`+c.version, 1)
+		code, b := req(api.PostVEX, "POST", "/v1/vex?asset="+url.QueryEscape(asset), doc, map[string]string{"Content-Type": "application/openvex+json"})
+		if code != c.code || code == 400 && !strings.Contains(string(b), "invalid VEX: version") {
+			t.Errorf("version %s: %d %s, want %d", c.version, code, b, c.code)
+		}
 	}
 }

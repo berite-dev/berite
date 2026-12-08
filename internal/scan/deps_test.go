@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -286,6 +287,64 @@ func TestOSVSBOM(t *testing.T) {
 	// No locations (an SBOM import): no purl kept in memory for parseOSV, so a big SBOM costs the worker nothing here.
 	if _, locs, _, err := osvSBOM(strings.NewReader(`{"components":[{"purl":"pkg:npm/a@1"},{"purl":"pkg:npm/b@1"}]}`), io.Discard); err != nil || len(locs) != 0 {
 		t.Errorf("locations: %v %v, want none", locs, err)
+	}
+}
+
+// genDeps reads as a Syft-like SBOM with one component and the dependency graph of n packages (each depends on five
+// others); measure runs when the graph has been read in full, before its closing bracket.
+type genDeps struct {
+	n, i    int
+	buf     []byte
+	size    int
+	measure func()
+}
+
+func (g *genDeps) Read(p []byte) (int, error) {
+	for len(g.buf) == 0 {
+		switch {
+		case g.i == 0:
+			g.buf = []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"a","purl":"pkg:npm/a@1"}],"dependencies":[`)
+		case g.i <= g.n:
+			ref := func(k int) string {
+				return fmt.Sprintf(`"pkg:npm/package-%d@1.0.%d?package-id=%016x"`, k, k%7, k*2654435761)
+			}
+			deps := make([]string, 5)
+			for j := range deps {
+				deps[j] = ref((g.i + j + 1) % g.n)
+			}
+			g.buf = fmt.Appendf(nil, `{"ref":%s,"dependsOn":[%s]}`, ref(g.i), strings.Join(deps, ","))
+			if g.i > 1 {
+				g.buf = append([]byte{','}, g.buf...)
+			}
+			g.size += len(g.buf)
+		case g.i == g.n+1:
+			g.measure()
+			g.buf = []byte(`]}`)
+		default:
+			return 0, io.EOF
+		}
+		g.i++
+	}
+	n := copy(p, g.buf)
+	g.buf = g.buf[n:]
+	return n, nil
+}
+
+// osvSBOM drops the dependency graph without holding it: a repo's graph is several times its component list, and
+// the worker has 64 MiB.
+func TestOSVSBOMDependencies(t *testing.T) {
+	var ms runtime.MemStats
+	live := func() uint64 { runtime.GC(); runtime.ReadMemStats(&ms); return ms.HeapAlloc }
+	var before, at uint64
+	g := &genDeps{n: 50_000, measure: func() { at = live() }}
+	before = live()
+	if _, _, _, err := osvSBOM(g, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	grew := int64(at) - int64(before)
+	t.Logf("dependency graph of %d packages: %d KiB; live heap at its end: %d KiB above the start", g.n, g.size>>10, grew>>10)
+	if grew > 2<<20 {
+		t.Errorf("the live heap grew %d KiB while reading a %d KiB dependency graph", grew>>10, g.size>>10)
 	}
 }
 

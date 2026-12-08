@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"reflect"
 	"slices"
@@ -213,6 +214,9 @@ func parseVEX(r io.Reader, received time.Time) (*vexDoc, error) {
 }
 
 func (v *vexJSON) doc(received time.Time) (*vexDoc, error) {
+	if v.Version < 0 || v.Version > math.MaxInt32 { // stored as a Postgres integer
+		return nil, invalidVEX("version must be 0 to %d", math.MaxInt32)
+	}
 	d := &vexDoc{Version: v.Version}
 	var err error
 	switch {

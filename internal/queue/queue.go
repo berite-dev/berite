@@ -55,11 +55,11 @@ func insert(ctx context.Context, tx pgx.Tx, sql, kind string, payload any) error
 }
 
 // Worker claims and runs jobs one at a time.
-// shortcut: one job at a time per process, scale by running more worker processes.
+// shortcut: one job at a time and one worker per database (docs/run/prerequisites.md), until scans must run in parallel.
 type Worker struct {
 	Pool     *pgxpool.Pool
 	Handlers map[string]Handler
-	Lease    time.Duration // how long a claimed job stays invisible to other workers; > handler timeout
+	Lease    time.Duration // the handler's timeout; its job stays invisible to other workers a minute longer
 }
 
 // Run blocks until ctx is cancelled.
@@ -139,7 +139,7 @@ func (w *Worker) runOne(ctx context.Context) (ran bool, err error) {
 		WHERE id = (SELECT id FROM job
 			WHERE attempts < max_attempts AND run_at <= now() AND (locked_until IS NULL OR locked_until < now())
 			ORDER BY run_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
-		RETURNING id, kind, payload, attempts, max_attempts`, w.Lease.Seconds()).Scan(&id, &kind, &payload, &attempts, &maxTries)
+		RETURNING id, kind, payload, attempts, max_attempts`, (w.Lease+time.Minute).Seconds()).Scan(&id, &kind, &payload, &attempts, &maxTries)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
