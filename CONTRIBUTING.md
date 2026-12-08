@@ -27,7 +27,7 @@ More: [Architecture](docs/contribute/architecture.md), [Adding a scanner](docs/c
 5. Fill in the PR template. The checks must pass: commit messages, and Go (gofmt, vet, tests, Gitleaks).
    Every PR also gets an Accessibility check (WCAG 2.2 AA, see the [accessibility statement](web/landing/accessibility.html)). It must pass before a merge. It only runs its tests when the PR changes the landing page, docs or app; otherwise it passes in seconds. If a failure looks flaky, re-run the job once and say so in the PR. [Accessibility](docs/contribute/accessibility.md) explains the check and how to run it locally.
 
-PRs are squash-merged, so the title becomes the commit on `main`. Releases are made from these messages: a `fix` makes a patch release, a `feat` a minor one.
+PRs are squash-merged, so the title becomes the commit on `main`. Releases are made from these messages: a `fix` makes a patch release, a `feat` a minor one. Until 1.0, a breaking change makes a minor release too.
 
 ## AI tools
 

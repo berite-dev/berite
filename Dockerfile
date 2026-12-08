@@ -10,7 +10,9 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY cmd/ cmd/
 COPY internal/ internal/
 COPY migrations/ migrations/
+# x-release-please-start-version
 ARG VERSION=0.1.0
+# x-release-please-end
 # Cache mounts are shared with every build on this builder: re-hash the modules in the step that compiles,
 # and mount no build cache, since nothing checks what is in it.
 RUN --mount=type=cache,target=/go/pkg/mod \
