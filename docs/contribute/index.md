@@ -23,12 +23,14 @@ Build, check and test:
 go build ./... && go vet ./... && go test ./...
 ```
 
-Tests that need a database are skipped unless `DATABASE_URL` points at one. They run some queries as the roles `api` and `worker` use, so create those once, as a superuser: `CREATE ROLE berite_api; CREATE ROLE berite_worker;`.
+Tests that need a database skip themselves unless `DATABASE_URL` points at one. The Go check runs them on every PR, with the race detector, so run them before you push. Use a throwaway database: the tests write to it, and some change every row of a table. They run some queries as the roles `api` and `worker` use, so create those once, as a superuser: `CREATE ROLE berite_api; CREATE ROLE berite_worker;`.
 
 ```sh
 export DATABASE_URL='postgres://user:password@127.0.0.1:5432/berite?sslmode=disable'
-go test -race ./...
+go test -race -p 1 ./...
 ```
+
+`-p 1` tests one package at a time, as CI does, because the packages share the database. On 4 CPU cores the run takes about 8 minutes, or about 1 minute without `-race`. Tests that need the vulnerability data or a locally built scanner image skip themselves unless those are there, in CI too.
 
 Run Berite from source, with the API and the worker in one process. It needs `DATABASE_URL` from above, pointing at a database that `bin/berite migrate` has set up, and a token to sign in with:
 
