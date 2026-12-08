@@ -115,3 +115,28 @@ func TestRuntimeGrants(t *testing.T) {
 		}
 	}
 }
+
+// The .beriteignore and VEX steps read an asset's findings of one kind whatever their status, and VEX uploads and
+// SBOM scans look scans up by path: each has an index, or it reads every finding of the kind or every scan.
+func TestAssetIndexes(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, err := Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := pool.Query(ctx, `SELECT tablename || ' ' || substring(indexdef from 'USING .*$') FROM pg_indexes
+		WHERE indexname IN ('finding_asset_kind', 'scan_path_id') ORDER BY indexname`)
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if want := []string{"finding USING btree (asset, kind)", "scan USING btree (path, id)"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("indexes %q %v, want %q", got, err, want)
+	}
+}

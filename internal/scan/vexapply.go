@@ -177,6 +177,10 @@ func vexIgnores(s *vexStatement) bool {
 // .beriteignore ignored; a vex finding whose statement is gone or no longer ignores is open again. Hand-made ignores
 // are never touched. It returns the summary (without files) and, per document, its statements that matched nothing.
 func applyVEX(ctx context.Context, tx pgx.Tx, scanID int64, base, asset string, sets [][]vexStatement) (sum vexSummary, unmatched map[int64]int, gaps []coverageGap, err error) {
+	// It reads the statements, then the findings: an upload committed in between would be undone.
+	if err := vexLock(ctx, tx, base); err != nil {
+		return sum, nil, nil, err
+	}
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM vex_document WHERE asset = $1`, base).Scan(&sum.Documents); err != nil {
 		return sum, nil, nil, err
 	}
@@ -402,11 +406,17 @@ var errUnknownAsset = errors.New("unknown asset: give the asset of a scan (a sca
 var errVEXFull = fmt.Errorf("this asset's VEX documents together would be over %d documents, %d statements or %d MiB stored: delete or merge documents first",
 	maxVEXDocs, maxVEXStatements, maxVEXStored>>20)
 
+// vexLock holds the VEX documents of asset (a base) until tx ends; it can be taken again in the same tx.
+func vexLock(ctx context.Context, tx pgx.Tx, asset string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(25, hashtext($1))`, asset)
+	return err
+}
+
 // vexRoom is errVEXFull when d would take the asset past its limits. Applying loads the statements of all the
 // asset's documents, so together they get one document's limits; listing them holds each document's id and author,
 // so documents are counted and those bytes stored too. The lock: two uploads at once can't both take the last room.
 func vexRoom(ctx context.Context, tx pgx.Tx, asset string, d *vexDoc) error {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(25, hashtext($1))`, asset); err != nil {
+	if err := vexLock(ctx, tx, asset); err != nil {
 		return err
 	}
 	var docs, n, stored int

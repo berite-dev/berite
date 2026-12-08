@@ -561,7 +561,7 @@ func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, map[string][]string, stri
 		}
 		var v json.RawMessage
 		if t == "dependencies" {
-			if err := dec.Decode(&v); err != nil {
+			if err := jsonstream.Skip(dec); err != nil { // token by token: a big repo's graph is tens of MiB
 				return nil, nil, "", err
 			}
 			continue

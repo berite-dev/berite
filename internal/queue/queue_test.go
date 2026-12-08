@@ -102,3 +102,38 @@ func TestRetryDelay(t *testing.T) {
 		t.Errorf("retryDelay(1), (3) = %s, %s; want 30s, 2m", retryDelay(1), retryDelay(3))
 	}
 }
+
+// A claimed job stays leased past its handler's timeout, so the handler's cleanup ends before the job can be
+// claimed again.
+func TestLeaseOutlivesHandler(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec(context.Background(), "DELETE FROM job WHERE kind = 'test.lease'")
+	// run_at a year ago: claimed before any other due job in the DB
+	if _, err := pool.Exec(ctx, `INSERT INTO job (kind, payload, run_at) VALUES ('test.lease', '{}', now() - interval '1 year')`); err != nil {
+		t.Fatal(err)
+	}
+	var deadline, leased time.Time
+	w := &Worker{Pool: pool, Lease: 5 * time.Second, Handlers: map[string]Handler{"test.lease": func(ctx context.Context, _ []byte) error {
+		deadline, _ = ctx.Deadline()
+		return pool.QueryRow(ctx, "SELECT locked_until FROM job WHERE kind = 'test.lease'").Scan(&leased)
+	}}}
+	if ran, err := w.runOne(ctx); !ran || err != nil {
+		t.Fatalf("runOne: ran %v, %v", ran, err)
+	}
+	if margin := leased.Sub(deadline); margin < 30*time.Second {
+		t.Errorf("job leased until %s after the handler's timeout, want at least 30s", margin.Round(time.Millisecond))
+	}
+}
