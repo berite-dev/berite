@@ -1,8 +1,9 @@
-# On every push to main, semantic-release reads the commit messages since the last tag and, when a
-# feat or fix landed, creates the next tag and a GitHub Release with notes (fix: patch, feat: minor,
-# BREAKING CHANGE: major). Nothing is published anywhere else.
-# Releases stay off until the repository variable RELEASE_ENABLED is "true"; until then each run is a dry run
-# that only logs the next version.
+# On every push to main, release-please reads the commit messages since the last release and keeps one
+# release pull request up to date: the next version (fix = patch, feat = minor, and before 1.0 a breaking
+# change = minor), CHANGELOG.md and every version string marked x-release-please-version. Merging that
+# pull request creates the tag and the GitHub Release. No images are published.
+# GitHub runs no workflows on a pull request opened with this token, so the required checks don't start
+# on their own: close and reopen the release pull request before merging it.
 name: Release
 
 on:
@@ -19,30 +20,12 @@ concurrency:
 
 jobs:
   release:
-    name: semantic-release
+    name: release-please
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write # create the tag and the GitHub Release
+      contents: write # the release branch, the tag and the GitHub Release
+      pull-requests: write # the release pull request
+      issues: write # its "autorelease" labels
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm audit signatures
-      - name: Release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_ENABLED: ${{ vars.RELEASE_ENABLED }}
-        run: |
-          if [ "$RELEASE_ENABLED" = "true" ]; then
-            npx --no-install semantic-release
-          else
-            echo "::notice::Releases are off (repository variable RELEASE_ENABLED is not true). Dry run only."
-            npx --no-install semantic-release --dry-run
-          fi
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0

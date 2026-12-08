@@ -1,0 +1,10 @@
+{
+  "release-type": "simple",
+  "include-component-in-tag": false,
+  "bump-minor-pre-major": true,
+  "packages": {
+    ".": {
+      "extra-files": ["Dockerfile", "README.md", "docs/index.md", "web/landing/index.html"]
+    }
+  }
+}

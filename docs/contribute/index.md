@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-07
+revision_date: 2026-12-08
 ---
 
 # Contribute
@@ -86,7 +86,7 @@ npm ci --ignore-scripts
 echo "fix(scan): keep a scan running when Syft runs out of memory" | npx commitlint
 ```
 
-Releases come from these messages. On every push to `main`, [semantic-release](https://github.com/semantic-release/semantic-release) reads the commits since the last tag. A `fix` makes a patch release (0.1.0 → 0.1.1), a `feat` a minor release (0.1.0 → 0.2.0) and a breaking change a major one. It creates the tag and a GitHub Release with the notes. Other types don't make a release.
+Releases come from these messages. On every push to `main`, [release-please](https://github.com/googleapis/release-please) reads the commits since the last release and keeps one release pull request up to date, with the next version and the changelog. A `fix` makes a patch release (0.1.0 → 0.1.1) and a `feat` a minor release (0.1.0 → 0.2.0). Until 1.0, a breaking change makes a minor release too. Other types don't make a release. Merging the release pull request creates the tag and a GitHub Release with the notes. No images are published.
 
 ## Next
 
