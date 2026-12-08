@@ -160,6 +160,43 @@ func TestCloudLifecycle(t *testing.T) {
 	}
 }
 
+// TestCloudErrorPerAccount: one Azure scan covers two subscriptions (the recorded floci report, its subscription's
+// SSH result copied to the second one). When the second gets AuthorizationFailed on the network service while the
+// first ran the same check in the same region, the second's open finding stays open and only the first's closes.
+func TestCloudErrorPerAccount(t *testing.T) {
+	s, ctx := cloudDBService(t)
+	b, err := os.ReadFile(filepath.Join("testdata", "prowler", "azure-floci.ocsf.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recs []json.RawMessage
+	if err := json.Unmarshal(b, &recs); err != nil {
+		t.Fatal(err)
+	}
+	const sub1, sub2, check = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002", "network_ssh_internet_access_restricted"
+	entra, ssh := string(recs[0]), string(recs[3]) // entra: a MANUAL result of sub2; ssh: sub1's FAIL in westeurope
+	if !strings.Contains(entra, sub2) || !strings.Contains(ssh, check) || !strings.Contains(ssh, `"status_code": "FAIL"`) {
+		t.Fatal("fixture changed")
+	}
+	ssh2 := strings.ReplaceAll(ssh, sub1, sub2)
+	sc1 := cloudScan(t, ctx, s, "azure", []string{ssh, ssh2}, "")
+	if sc1.Status != "done" || *sc1.NewFindings != 2 {
+		t.Fatalf("scan 1: %+v", sc1)
+	}
+	// sub1's NSG passes now; sub2's network service can't be read, so Prowler reports nothing for it
+	denied := logRec("ERROR", "network_service", "Subscription ID: "+sub2+" -- HttpResponseError[45]: (AuthorizationFailed) The client 'abc' does not have authorization to perform action 'Microsoft.Network/networkSecurityGroups/read'.\\nCode: AuthorizationFailed")
+	sc2 := cloudScan(t, ctx, s, "azure", []string{entra, strings.Replace(ssh, `"status_code": "FAIL"`, `"status_code": "PASS"`, 1)}, denied)
+	for acct, want := range map[string]string{sub1: "fixed", sub2: "open"} {
+		var st string
+		if err := s.Pool.QueryRow(ctx, "SELECT status FROM finding WHERE asset = 'azure' AND account = $1 AND rule_id = $2", acct, check).Scan(&st); err != nil {
+			t.Fatal(err)
+		}
+		if st != want {
+			t.Errorf("account %s: %s, want %s (scan 2 fixed %d)", acct[len(acct)-1:], st, want, *sc2.FixedFindings)
+		}
+	}
+}
+
 // TestCloudScanLimit: 10 concurrent POSTs queue one scan (the rest get its id); while it is queued or running
 // every POST answers it; within BERITE_CLOUD_MIN_INTERVAL of a done scan → 429 + Retry-After; after it → a new scan.
 func TestCloudScanLimit(t *testing.T) {

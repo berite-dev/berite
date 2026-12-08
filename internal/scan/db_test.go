@@ -152,6 +152,26 @@ func TestFailStaleAndRekey(t *testing.T) {
 	if len(keys) != 2 || !slices.Contains(keys, s.fingerprint(legacy)) || !slices.Contains(keys, s.fingerprint(dupLegacy)) {
 		t.Errorf("after rekey: %v", keys)
 	}
+	// A PR's and a branch's keys keep their suffix: only the plain part is keyed, so new scans still match them and a
+	// PR finding the base branch has is still not new.
+	pool.Exec(ctx, "DELETE FROM finding WHERE asset LIKE $1", tag+"%")
+	branch := key("secret", tag, "c", "3")
+	for k, asset := range map[string]string{legacy: tag + "/f", legacy + "#pr/7": tag + "/f#pr/7", dupLegacy + "#pr/7": tag + "/f#pr/7",
+		branch + "@feature": tag + "/f@feature"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, severity, last_seen_scan_id)
+			VALUES ($1, $2, 'secret', 'gitleaks', 'r', 'r', 'f', 'high', $3)`, k, asset, queued); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Rekey(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for want, isNew := range map[string]bool{s.fingerprint(legacy) + "#pr/7": false, s.fingerprint(dupLegacy) + "#pr/7": true, s.fingerprint(branch) + "@feature": false} {
+		var got bool
+		if err := pool.QueryRow(ctx, "SELECT "+notOnBase+" FROM finding f WHERE key = $1", want).Scan(&got); err != nil || got != isNew {
+			t.Errorf("after rekey: %s: %v, new on its PR = %v, want %v", want, err, got, isNew)
+		}
+	}
 	if n, err := s.Rekey(ctx); err != nil || n != 0 {
 		t.Errorf("second rekey: %d %v, want 0 (idempotent)", n, err)
 	}
