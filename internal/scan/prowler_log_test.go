@@ -196,14 +196,36 @@ func TestOutboundProxies(t *testing.T) {
 	}
 
 	key := gcpKeyFile(t, googleKey)
+	ociKey, _ := ociKeyFile(t)
 	vars := map[string]string{"BERITE_AWS_ACCESS_KEY_ID": "a", "BERITE_AWS_SECRET_ACCESS_KEY": "b", "BERITE_AZURE_TENANT_ID": "t",
-		"BERITE_AZURE_CLIENT_ID": "c", "BERITE_AZURE_CLIENT_SECRET": "s", "BERITE_GCP_CREDENTIALS_FILE": key}
+		"BERITE_AZURE_CLIENT_ID": "c", "BERITE_AZURE_CLIENT_SECRET": "s", "BERITE_GCP_CREDENTIALS_FILE": key, "BERITE_OCI_TENANCY_ID": ociTenancy,
+		"BERITE_OCI_USER_ID": "ocid1.user.oc1..a", "BERITE_OCI_KEY_FILE": ociKey, "BERITE_OCI_REGION": "us-ashburn-1"}
 	clouds, err := ParseClouds(func(k string) string { return vars[k] })
-	if err != nil || len(clouds) != 3 {
+	if err != nil || len(clouds) != 4 {
 		t.Fatal(err, clouds)
 	}
 	for _, p := range cloudNames {
 		d := outbound(nil, nil, map[string][]string{p: clouds[p].Hosts}, nil)
 		same(p, listed(d, cloudEco[p]+" cloud"), filter("BERITE_PROXY_ROLE=cloud", "BERITE_CLOUD_PROVIDERS="+p))
+	}
+	// OCI's lines (ERE, matched case-insensitively against CONNECT's host:port): the SDK's per-region service hosts,
+	// a vault's management host and identity domains; no other name under oraclecloud.com
+	lines := filter("BERITE_PROXY_ROLE=cloud", "BERITE_CLOUD_PROVIDERS=oci")
+	allowed := func(target string) bool {
+		return slices.ContainsFunc(lines, func(l string) bool { return regexp.MustCompile("(?i)" + l).MatchString(target) })
+	}
+	for _, h := range []string{"identity.us-ashburn-1.oci.oraclecloud.com:443", "iaas.eu-frankfurt-1.oraclecloud.com:443", "objectstorage.us-gov-phoenix-1.oraclecloud.com:443",
+		"bbo4kzkbaaeuk-management.kms.us-ashburn-1.oraclecloud.com:443", "idcs-0123456789abcdef0123456789abcdef.identity.oraclecloud.com:443",
+		"analytics.ap-tokyo-1.ocp.oraclecloud.com:443", "telemetry.uk-london-1.oraclecloud.com:443", "query.us-ashburn-1.oci.oraclecloud.com:443"} {
+		if !allowed(h) {
+			t.Errorf("oci: %s refused", h)
+		}
+	}
+	for _, h := range []string{"oraclecloud.com:443", "evil.oraclecloud.com:443", "evil.us-ashburn-1.oraclecloud.com:443", "identity.us-ashburn-1.oraclecloud.com:443",
+		"iaas.us-ashburn-1.oraclecloud.com.evil.example:443", "iaas.us-ashburn-1.oraclecloud.com:80", "idcs-x.identity.oraclecloud.com:443",
+		"management.kms.us-ashburn-1.oraclecloud.com:443"} {
+		if allowed(h) {
+			t.Errorf("oci: %s allowed", h)
+		}
 	}
 }

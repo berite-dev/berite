@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-01
+revision_date: 2026-12-08
 ---
 
 # Troubleshooting
@@ -22,7 +22,7 @@ Some failures are retried automatically; while a retry is pending, the scan is `
 | `scanner_failed` | A scanner exited with an error. No retry. | The worker log names the scanner and its message. |
 | `scanner_incomplete` | Nuclei or Artemis didn't finish all its checks (for Artemis: a task crashed or ended with an error), so nothing was marked fixed. No retry. | Look at the worker log; scan again. |
 | `scanner_oom` | A scanner hit its memory limit (1 GiB, or 4 GiB for cloud scans and Artemis). No retry. When Gitleaks (folder, repository or image scan), Syft or Opengrep (folder or repository scan) runs out of memory, the scan doesn't fail: it ends `done` with a [coverage gap](../use/coverage-gaps.md), and that scanner's earlier findings stay open. | Scan a smaller folder or repository. For an SBOM import, split the SBOM. |
-| `sandbox_error` | A scanner container could not start, or the worker stopped during the scan. A message "scanner image … not built" means an image is missing; one with `docker-guard:` means the guard refused it; `terminated signal received` means the worker was stopped or restarted. | Check that Docker runs. For a missing image: `docker compose build`. For the guard: [A scan fails with `docker-guard: …`](#a-scan-fails-with-docker-guard). After a worker restart: scan again (with `BERITE_DAST_ARTEMIS=inject` the scan is not retried, so the payloads are not sent twice). |
+| `sandbox_error` | A scanner container could not start, or the worker stopped during the scan. For a cloud scan, `bind source path does not exist` means a credential file such as `BERITE_OCI_KEY_FILE` was moved or deleted after the worker started. The scan is tried 3 times in about a minute and a half, then fails: put the file back and scan again. A message "scanner image … not built" means an image is missing; one with `docker-guard:` means the guard refused it; `terminated signal received` means the worker was stopped or restarted. | Check that Docker runs. For a missing image: `docker compose build`. For the guard: [A scan fails with `docker-guard: …`](#a-scan-fails-with-docker-guard). After a worker restart: scan again (with `BERITE_DAST_ARTEMIS=inject` the scan is not retried, so the payloads are not sent twice). |
 | `timeout` | The scan ran past `BERITE_SCAN_TIMEOUT` (15 minutes by default). No retry for a web app scan: it would send the same requests again. | Raise the limit or scan something smaller. |
 | `interrupted` | The worker stopped before the scan finished, for example during a restart. | Scan again. |
 | `internal_error` | Berite hit an error it doesn't classify. | The worker log has the details. Scan again; if it repeats, report it. |
@@ -44,8 +44,8 @@ Some failures are retried automatically; while a retry is pending, the scan is `
 | `sbom_missing` | A scheduled rescan of an [imported SBOM](../use/sbom-import.md) found no stored copy of it, for example because `BERITE_BLOB_DIR` was emptied. Nothing was checked. No retry, and no more rescans of that product. | Import the product's SBOM again. |
 | `cloud_not_configured` | The worker has no credentials for that cloud provider. No retry. | Set them, see [Cloud accounts](../use/cloud-accounts.md). |
 | `cloud_network` | The cloud network is missing or not internal. No retry. | Run `docker compose up -d`. |
-| `cloud_auth` | The cloud provider rejected the credentials, or they expired. No retry. | Renew them and restart the worker. |
-| `cloud_unreachable` | The cloud scanner could not reach the provider's sign-in or API hosts, or the endpoint in `BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL` or `BERITE_GCP_ENDPOINT_URL`, or the TLS certificate didn't verify. No retry. Nothing is marked fixed. | Check that `cloud` is in `COMPOSE_PROFILES` and that the server has internet access. With an endpoint setting, check that the emulator runs and is on the cloud network, and that `BERITE_AZURE_CA_FILE` is that emulator's CA (`CERTIFICATE_VERIFY_FAILED` in the scan's error). |
+| `cloud_auth` | The cloud provider rejected the credentials, or they expired. No retry. | Renew them and restart the worker. For OCI, check that the public half of `BERITE_OCI_KEY_FILE` is uploaded to the user in `BERITE_OCI_USER_ID`. |
+| `cloud_unreachable` | The cloud scanner could not reach the provider's sign-in or API hosts, or the endpoint in `BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BERITE_GCP_ENDPOINT_URL` or `BERITE_OCI_ENDPOINT_URL`, or the TLS certificate didn't verify. No retry. Nothing is marked fixed. | Check that `cloud` is in `COMPOSE_PROFILES` and that the server has internet access. With an endpoint setting, check that the emulator runs and is on the cloud network, and that `BERITE_AZURE_CA_FILE` or `BERITE_OCI_CA_FILE` is that emulator's CA (`CERTIFICATE_VERIFY_FAILED` in the scan's error). |
 
 Scheduled rescans skip an asset whose last scan failed in a way a rescan can't fix (for example `image_missing` or `repo_deleted`), until a scan you start by hand succeeds.
 
@@ -96,6 +96,17 @@ Read it with `docker compose logs worker` (or `api`), fix `.env`, and run `docke
 | `BERITE_GCP_ENDPOINT_URL needs BERITE_GCP_CREDENTIALS_FILE` | Set the key file too, or empty `BERITE_GCP_ENDPOINT_URL`. |
 | `BERITE_GCP_CREDENTIALS_FILE: want …` | Give the absolute path of a service account key (JSON with `"type": "service_account"`) that `SCAN_UID` can read. Other key types (`external_account`, `authorized_user`) are refused. |
 | `BERITE_GCP_CREDENTIALS_FILE: the key's token_uri must be …` | Without an endpoint setting, the key's `token_uri` must be `https://oauth2.googleapis.com/token`; with `BERITE_GCP_ENDPOINT_URL`, it must start with that endpoint and `/`. |
+| `BERITE_OCI_TENANCY_ID, BERITE_OCI_USER_ID, BERITE_OCI_KEY_FILE, BERITE_OCI_REGION: set all four or none` | Set all four OCI settings, or empty all four. |
+| `BERITE_OCI_TENANCY_ID: want the tenancy's OCID …` | Use the OCID from the tenancy's details, `ocid1.tenancy.…`, not a compartment's. |
+| `BERITE_OCI_USER_ID: want the API key user's OCID …` | Use the user's OCID, `ocid1.user.…`, not its name. |
+| `BERITE_OCI_REGION: want the tenancy's home region …` | Use the region identifier, for example `us-ashburn-1`, not its display name. |
+| `BERITE_OCI_KEY_FILE: want …` | Give the absolute path of the API private key (PEM, RSA) that `SCAN_UID` can read. A key with a passphrase is refused; write a copy without it with `openssl rsa -in berite-oci.pem -out berite-oci-plain.pem`. If the path didn't exist when you started Compose, Docker made an empty directory there: delete it, then put the key file there. |
+| `BERITE_OCI_KEY_FILE: the key is readable by other users (chmod 0400)` | Run `chmod 0400` on the key file, or `0440` if the group needs it, then restart the worker. |
+| `refers to undefined volume <name>` (from `docker compose`) | A credential or CA file setting such as `BERITE_OCI_KEY_FILE` or `BERITE_GCP_CREDENTIALS_FILE` is a relative path. Use the absolute path. |
+| `BERITE_OCI_ENDPOINT_URL: want https://<host>[:port] of an OCI-compatible API` | Use `https://`, no path, and a port from 1 to 65535 or none, for example `https://floci-oci:4599`. |
+| `BERITE_OCI_ENDPOINT_URL needs BERITE_OCI_TENANCY_ID, …` | Set the four OCI settings too, or empty `BERITE_OCI_ENDPOINT_URL`. |
+| `BERITE_OCI_CA_FILE needs BERITE_OCI_ENDPOINT_URL` | The CA file is only for an emulator. Empty `BERITE_OCI_CA_FILE` to scan real OCI. |
+| `BERITE_OCI_CA_FILE: want the absolute path of a PEM CA file the worker can read` | Give the absolute path of a file that starts with `-----BEGIN CERTIFICATE-----` and that `SCAN_UID` can read. |
 | `schema is at …, this binary needs …` | The `migrate` job didn't run. Start with `docker compose up -d --wait`, not by starting `api` alone. |
 
 `docker compose up` itself stops early when a required value is missing, with a message such as `set BERITE_API_TOKEN in .env`.

@@ -36,7 +36,7 @@ export const reveal = (s) => s && s.replace(HIDDEN, (c) => `\\u{${c.codePointAt(
 
 // cloud providers as the UI names them, with what each calls its account, resource id and region
 // (Prowler gives the Azure tenant as the account of tenant-wide Entra results; a GCP resource uid is often a numeric id)
-export const CLOUDS = { aws: ['AWS', 'Account', 'Resource ARN', 'Region'], azure: ['Azure', 'Subscription or tenant', 'Resource ID', 'Location'], gcp: ['GCP', 'Project', 'Resource', 'Region'] }
+export const CLOUDS = { aws: ['AWS', 'Account', 'Resource ARN', 'Region'], azure: ['Azure', 'Subscription or tenant', 'Resource ID', 'Location'], gcp: ['GCP', 'Project', 'Resource', 'Region'], oci: ['OCI', 'Tenancy', 'Resource', 'Region'] }
 export const cloudName = (p) => CLOUDS[p]?.[0] ?? p
 /** "AWS · 000000000000": a cloud finding's account, or a cloud scan's accounts (none before it finished) */
 export const cloudLabel = (p, accounts) => [cloudName(p), ...(accounts ?? [])].join(' · ')

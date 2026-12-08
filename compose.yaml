@@ -40,7 +40,7 @@ x-images: &images
   BERITE_OPENGREP_IMAGE: ${BERITE_OPENGREP_IMAGE:-berite-opengrep:2.0.0}
   BERITE_GOVULNCHECK_IMAGE: ${BERITE_GOVULNCHECK_IMAGE:-berite-govulncheck:1.10.0}
   BERITE_GIT_IMAGE: ${BERITE_GIT_IMAGE:-berite-git:2.54.0}
-  BERITE_PROWLER_IMAGE: ${BERITE_PROWLER_IMAGE:-berite-prowler:5.50.0}
+  BERITE_PROWLER_IMAGE: ${BERITE_PROWLER_IMAGE:-berite-prowler:5.50.0-b1}
 
 x-app: &app
   <<: *hardening
@@ -225,13 +225,13 @@ services:
     image: berite-git:2.54.0
     command: [git, --version]
     networks: [git] # joins only so `up` creates the network; exits at once
-  # Cloud posture: Prowler 5.50.0 (Apache-2.0) on Alpine with only the AWS/Azure/GCP SDKs (upstream: 4.5 GB, 7
+  # Cloud posture: Prowler 5.50.0 (Apache-2.0) on Alpine with only the AWS/Azure/GCP/OCI SDKs (upstream: 4.5 GB, 7
   # critical + 76 high in grype; this: 1.5 GB, 0 with deploy/prowler/grype.yaml). The worker starts it on `cloud` with
   # 4 GiB / 1024 pids. Bump the -b<n> on every rebuild (and BERITE_PROWLER_IMAGE below with it).
   prowler:
     <<: *oneshot
     build: deploy/prowler
-    image: berite-prowler:5.50.0
+    image: berite-prowler:5.50.0-b1
     # --help, not --version (that one asks api.github.com for the latest tag): loads every module, no socket.
     command: [--help]
     tmpfs: [/tmp]
@@ -248,7 +248,7 @@ services:
     <<: *hardening
     build: deploy/git-proxy
     # Tinyproxy version + -b<n>, bumped on every entrypoint.sh change: `up` without --build then can't reuse an old image.
-    image: berite-git-proxy:1.11.3-b3
+    image: berite-git-proxy:1.11.3-b4
     profiles: [git]
     environment:
       BERITE_PROXY_ROLE: clone
@@ -272,7 +272,7 @@ services:
     profiles: [cloud]
     environment:
       BERITE_PROXY_ROLE: cloud
-      BERITE_CLOUD_PROVIDERS: "${BERITE_AWS_ACCESS_KEY_ID:+aws} ${BERITE_AZURE_CLIENT_ID:+azure} ${BERITE_GCP_CREDENTIALS_FILE:+gcp}"
+      BERITE_CLOUD_PROVIDERS: "${BERITE_AWS_ACCESS_KEY_ID:+aws} ${BERITE_AZURE_CLIENT_ID:+azure} ${BERITE_GCP_CREDENTIALS_FILE:+gcp} ${BERITE_OCI_TENANCY_ID:+oci}"
     networks: [cloud, egress]
 
   # The api's only Docker access, a filter on the host socket: GET /images/{ref}/json (image-scan lookup), every
@@ -318,6 +318,8 @@ services:
       BERITE_BLOB_DIR: ${BERITE_BLOB_DIR}
       BERITE_GCP_CREDENTIALS_FILE: ${BERITE_GCP_CREDENTIALS_FILE:-}
       BERITE_AZURE_CA_FILE: ${BERITE_AZURE_CA_FILE:-}
+      BERITE_OCI_KEY_FILE: ${BERITE_OCI_KEY_FILE:-}
+      BERITE_OCI_CA_FILE: ${BERITE_OCI_CA_FILE:-}
       BERITE_GO_MODCACHE: ${BERITE_GO_MODCACHE:-}
       BERITE_DAST_NETWORK: ${BERITE_DAST_NETWORK:-berite_dast}
       BERITE_GIT_NETWORK: ${BERITE_GIT_NETWORK:-berite_git}
@@ -330,6 +332,8 @@ services:
       - blobs:${BERITE_BLOB_DIR}:ro
       - ${BERITE_GCP_CREDENTIALS_FILE:-/dev/null}:${BERITE_GCP_CREDENTIALS_FILE:-/run/berite-no-gcp-key}:ro
       - ${BERITE_AZURE_CA_FILE:-/dev/null}:${BERITE_AZURE_CA_FILE:-/run/berite-no-azure-ca}:ro
+      - ${BERITE_OCI_KEY_FILE:-/dev/null}:${BERITE_OCI_KEY_FILE:-/run/berite-no-oci-key}:ro
+      - ${BERITE_OCI_CA_FILE:-/dev/null}:${BERITE_OCI_CA_FILE:-/run/berite-no-oci-ca}:ro
       # The guard resolves the Go module cache's real path; a typo fails `up` instead of creating an empty dir.
       - { type: bind, source: "${BERITE_GO_MODCACHE:-/dev/null}", target: "${BERITE_GO_MODCACHE:-/run/berite-no-go-modcache}", read_only: true, bind: { create_host_path: false } }
     healthcheck:
@@ -490,6 +494,12 @@ services:
       BERITE_AZURE_CA_FILE: ${BERITE_AZURE_CA_FILE:-} # its CA (host path, mounted below); trusted only by those scans
       BERITE_GCP_CREDENTIALS_FILE: ${BERITE_GCP_CREDENTIALS_FILE:-} # host path; mounted below at the same path
       BERITE_GCP_ENDPOINT_URL: ${BERITE_GCP_ENDPOINT_URL:-} # a GCP-compatible API on the cloud network (tests: floci-gcp)
+      BERITE_OCI_TENANCY_ID: ${BERITE_OCI_TENANCY_ID:-}
+      BERITE_OCI_USER_ID: ${BERITE_OCI_USER_ID:-}
+      BERITE_OCI_KEY_FILE: ${BERITE_OCI_KEY_FILE:-} # host path of the API key (PEM); mounted below at the same path
+      BERITE_OCI_REGION: ${BERITE_OCI_REGION:-}
+      BERITE_OCI_ENDPOINT_URL: ${BERITE_OCI_ENDPOINT_URL:-} # https://<host>[:port] of an OCI-compatible API (tests: floci-oci)
+      BERITE_OCI_CA_FILE: ${BERITE_OCI_CA_FILE:-} # its CA (host path, mounted below); trusted only by those scans
       BERITE_CLOUD_NETWORK: ${BERITE_CLOUD_NETWORK:-berite_cloud} # = networks.cloud below (refused unless internal)
       # Prowler's only way out to a real cloud. A provider with an endpoint override (BERITE_*_ENDPOINT_URL) skips it.
       BERITE_CLOUD_PROXY: ${BERITE_CLOUD_PROXY-http://cloud-proxy:3128}
@@ -500,10 +510,13 @@ services:
       - vulndb:${BERITE_VULNDB_DIR}:ro # only read here; sandboxes bind grype/, osv/, trivy/ from the same host path
       - blobs:${BERITE_BLOB_DIR} # SBOM + SARIF per scan; read by the Grype/OSV sandboxes and the api
       - docker-guard:/run/docker-guard:ro # the checked Docker API; the worker never sees the Docker socket
-      # The GCP service account key (0400, owner SCAN_UID) at its host path, which the Prowler sandbox binds ro.
+      # The GCP service account key and OCI API key (0400, owner SCAN_UID) at their host paths, which the Prowler
+      # sandbox binds ro.
       # Unset = /dev/null on a path nothing reads.
       - ${BERITE_GCP_CREDENTIALS_FILE:-/dev/null}:${BERITE_GCP_CREDENTIALS_FILE:-/run/berite-no-gcp-key}:ro
       - ${BERITE_AZURE_CA_FILE:-/dev/null}:${BERITE_AZURE_CA_FILE:-/run/berite-no-azure-ca}:ro
+      - ${BERITE_OCI_KEY_FILE:-/dev/null}:${BERITE_OCI_KEY_FILE:-/run/berite-no-oci-key}:ro
+      - ${BERITE_OCI_CA_FILE:-/dev/null}:${BERITE_OCI_CA_FILE:-/run/berite-no-oci-ca}:ro
     healthcheck:
       disable: true # no HTTP listener in the worker role; "berite healthcheck" only probes /healthz
 

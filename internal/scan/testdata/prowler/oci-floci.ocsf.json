@@ -1,0 +1,635 @@
+[
+    {
+        "message": "Bucket e2e-public has public access type: ObjectRead.",
+        "metadata": {
+            "event_code": "objectstorage_bucket_not_publicly_accessible",
+            "product": {
+                "name": "Prowler",
+                "uid": "prowler",
+                "vendor_name": "Prowler",
+                "version": "5.50.0"
+            },
+            "profiles": [
+                "cloud",
+                "datetime"
+            ],
+            "version": "1.5.0"
+        },
+        "severity_id": 5,
+        "severity": "Critical",
+        "status": "New",
+        "status_code": "FAIL",
+        "status_detail": "Bucket e2e-public has public access type: ObjectRead.",
+        "status_id": 1,
+        "unmapped": {
+            "related_url": "",
+            "categories": [
+                "internet-exposed"
+            ],
+            "depends_on": [],
+            "related_to": [],
+            "additional_urls": [
+                "https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/managingbuckets.htm",
+                "https://www.trendmicro.com/trendaivisiononecloudriskmanagement/knowledge-base/oci/OCI-ObjectStorage/publicly-accessible-buckets.html"
+            ],
+            "notes": "",
+            "compliance": {
+                "CIS-3.1": [
+                    "5.1.1"
+                ],
+                "CIS-3.0": [
+                    "5.1.1"
+                ],
+                "SecNumCloud-3.2": [
+                    "9.7",
+                    "12.7"
+                ]
+            },
+            "scan_id": "01a255d3-34f8-7fba-92a1-9202ff43622e",
+            "provider_uid": "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000",
+            "provider": "oraclecloud"
+        },
+        "activity_name": "Create",
+        "activity_id": 1,
+        "finding_info": {
+            "analytic": {
+                "category": "objectstorage",
+                "name": "Object Storage bucket is not publicly accessible",
+                "type": "Rule",
+                "type_id": 1,
+                "uid": "objectstorage_bucket_not_publicly_accessible"
+            },
+            "created_time": 1796736234,
+            "created_time_dt": "2026-12-08T13:23:54.744293",
+            "desc": "**OCI Object Storage buckets** are assessed for **public accessibility**. Buckets configured as `NoPublicAccess` deny anonymous reads; any other public access setting indicates bucket contents may be reachable without authentication.",
+            "title": "Object Storage bucket is not publicly accessible",
+            "types": [],
+            "uid": "prowler-oraclecloud-objectstorage_bucket_not_publicly_accessible-ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000-us-ashburn-1-e2e-public"
+        },
+        "resources": [
+            {
+                "region": "us-ashburn-1",
+                "data": {
+                    "details": "",
+                    "metadata": {
+                        "id": "floci-local/e2e-public",
+                        "name": "e2e-public",
+                        "compartment_id": "ocid1.compartment.oc1..dvrssclppwhjqxf4z3jtfrjo45chwlepa3u6xzatjqw7l2ssj4dxsh4op54j",
+                        "namespace": "floci-local",
+                        "time_created": "2026-12-08 13:23:41.332575+00:00",
+                        "public_access_type": "ObjectRead",
+                        "versioning": "Disabled",
+                        "kms_key_id": null,
+                        "region": "us-ashburn-1"
+                    }
+                },
+                "group": {
+                    "name": "objectstorage"
+                },
+                "labels": [],
+                "name": "e2e-public",
+                "type": "Bucket",
+                "uid": "floci-local/e2e-public"
+            }
+        ],
+        "category_name": "Findings",
+        "category_uid": 2,
+        "class_name": "Detection Finding",
+        "class_uid": 2004,
+        "cloud": {
+            "account": {
+                "name": "floci-local",
+                "type": "Other",
+                "type_id": 99,
+                "uid": "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000",
+                "labels": []
+            },
+            "org": {},
+            "provider": "oraclecloud",
+            "region": "us-ashburn-1"
+        },
+        "remediation": {
+            "desc": "Keep buckets **private** (`NoPublicAccess`) under the **least privilege** principle. For external sharing, use **pre-authenticated requests** or signed URLs with scoped permissions and expiry. Restrict access via IAM policies, enforce guardrails (*e.g.*, Security Zones), and regularly review bucket visibility.",
+            "references": [
+                "https://hub.prowler.com/check/objectstorage_bucket_not_publicly_accessible"
+            ]
+        },
+        "risk_details": "**Public buckets** enable unauthenticated downloads and content listing, compromising **confidentiality** and exposing metadata. Hotlinking can drive unexpected **egress costs** and degrade **availability** through bandwidth exhaustion and service abuse.",
+        "time": 1796736234,
+        "time_dt": "2026-12-08T13:23:54.744293",
+        "type_uid": 200401,
+        "type_name": "Detection Finding: Create"
+    },
+    {
+        "message": "Security list e2e-ssh allows ingress from 0.0.0.0/0 to port 22 (SSH).",
+        "metadata": {
+            "event_code": "network_security_list_ingress_from_internet_to_ssh_port",
+            "product": {
+                "name": "Prowler",
+                "uid": "prowler",
+                "vendor_name": "Prowler",
+                "version": "5.50.0"
+            },
+            "profiles": [
+                "cloud",
+                "datetime"
+            ],
+            "version": "1.5.0"
+        },
+        "severity_id": 4,
+        "severity": "High",
+        "status": "New",
+        "status_code": "FAIL",
+        "status_detail": "Security list e2e-ssh allows ingress from 0.0.0.0/0 to port 22 (SSH).",
+        "status_id": 1,
+        "unmapped": {
+            "related_url": "",
+            "categories": [
+                "internet-exposed"
+            ],
+            "depends_on": [],
+            "related_to": [],
+            "additional_urls": [
+                "https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securitylists.htm",
+                "https://www.trendmicro.com/trendaivisiononecloudriskmanagement/knowledge-base/oci/OCI-Networking/unrestricted-ssh-access.html"
+            ],
+            "notes": "",
+            "compliance": {
+                "CIS-3.1": [
+                    "2.1"
+                ],
+                "CIS-3.0": [
+                    "2.1"
+                ],
+                "SecNumCloud-3.2": [
+                    "9.7",
+                    "13.2"
+                ]
+            },
+            "scan_id": "01a255d3-34f8-7fba-92a1-9202ff43622e",
+            "provider_uid": "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000",
+            "provider": "oraclecloud"
+        },
+        "activity_name": "Create",
+        "activity_id": 1,
+        "finding_info": {
+            "analytic": {
+                "category": "network",
+                "name": "Security list restricts ingress from 0.0.0.0/0 to port 22 (SSH)",
+                "type": "Rule",
+                "type_id": 1,
+                "uid": "network_security_list_ingress_from_internet_to_ssh_port"
+            },
+            "created_time": 1796736234,
+            "created_time_dt": "2026-12-08T13:23:54.744293",
+            "desc": "**OCI security lists** are evaluated for rules that permit **inbound SSH** from `0.0.0.0/0`. Any rule where the destination includes `TCP 22`-or broader rules allowing all TCP or all protocols from `0.0.0.0/0`-indicates public SSH exposure.",
+            "title": "Security list restricts ingress from 0.0.0.0/0 to port 22 (SSH)",
+            "types": [],
+            "uid": "prowler-oraclecloud-network_security_list_ingress_from_internet_to_ssh_port-ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000-us-ashburn-1-e2e-ssh"
+        },
+        "resources": [
+            {
+                "region": "us-ashburn-1",
+                "data": {
+                    "details": "",
+                    "metadata": {
+                        "id": "ocid1.securitylist.oc1.iad.vawuq3wngzknxc2jyri6fmstnlhdv4bld574cajmpzl23coh7bigikbtpulq",
+                        "display_name": "e2e-ssh",
+                        "compartment_id": "ocid1.compartment.oc1..dvrssclppwhjqxf4z3jtfrjo45chwlepa3u6xzatjqw7l2ssj4dxsh4op54j",
+                        "vcn_id": "ocid1.vcn.oc1.iad.4mv7gn36jjnhfwjf2l22t5s2ep4ghhm6fe2h7tndfg4weu3s56ba22qs74mb",
+                        "ingress_security_rules": [
+                            {
+                                "icmp_options": null,
+                                "is_stateless": false,
+                                "protocol": "6",
+                                "source": "0.0.0.0/0",
+                                "source_type": "CIDR_BLOCK",
+                                "tcp_options": {
+                                    "destination_port_range": {
+                                        "max": 22,
+                                        "min": 22
+                                    },
+                                    "source_port_range": null
+                                },
+                                "udp_options": null,
+                                "description": null
+                            }
+                        ],
+                        "egress_security_rules": [],
+                        "lifecycle_state": "AVAILABLE",
+                        "is_default": false,
+                        "region": "us-ashburn-1",
+                        "time_created": "2026-12-08 13:23:53.828082+00:00"
+                    }
+                },
+                "group": {
+                    "name": "network"
+                },
+                "labels": [],
+                "name": "e2e-ssh",
+                "type": "SecurityList",
+                "uid": "ocid1.securitylist.oc1.iad.vawuq3wngzknxc2jyri6fmstnlhdv4bld574cajmpzl23coh7bigikbtpulq"
+            }
+        ],
+        "category_name": "Findings",
+        "category_uid": 2,
+        "class_name": "Detection Finding",
+        "class_uid": 2004,
+        "cloud": {
+            "account": {
+                "name": "floci-local",
+                "type": "Other",
+                "type_id": 99,
+                "uid": "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000",
+                "labels": []
+            },
+            "org": {},
+            "provider": "oraclecloud",
+            "region": "us-ashburn-1"
+        },
+        "remediation": {
+            "desc": "Restrict **SSH** to trusted sources using least-privilege network rules; avoid `0.0.0.0/0`. Prefer **private access** via VPN/peering or a hardened **bastion**. Apply **network segmentation** (NSGs/security lists) to narrow scope. Enforce **key-based authentication**, disable password login, and monitor access.",
+            "references": [
+                "https://hub.prowler.com/check/network_security_list_ingress_from_internet_to_ssh_port"
+            ]
+        },
+        "risk_details": "**Public SSH access** enables Internet-wide **brute force** and **credential stuffing**, risking unauthorized shell access. Compromise can cause data exfiltration (**confidentiality**), command tampering (**integrity**), service disruption (**availability**), and lateral movement in the VCN.",
+        "time": 1796736234,
+        "time_dt": "2026-12-08T13:23:54.744293",
+        "type_uid": 200401,
+        "type_name": "Detection Finding: Create"
+    },
+    {
+        "message": "Security list e2e-ssh does not allow ingress from 0.0.0.0/0 to port 3389 (RDP).",
+        "metadata": {
+            "event_code": "network_security_list_ingress_from_internet_to_rdp_port",
+            "product": {
+                "name": "Prowler",
+                "uid": "prowler",
+                "vendor_name": "Prowler",
+                "version": "5.50.0"
+            },
+            "profiles": [
+                "cloud",
+                "datetime"
+            ],
+            "version": "1.5.0"
+        },
+        "severity_id": 4,
+        "severity": "High",
+        "status": "New",
+        "status_code": "PASS",
+        "status_detail": "Security list e2e-ssh does not allow ingress from 0.0.0.0/0 to port 3389 (RDP).",
+        "status_id": 1,
+        "unmapped": {
+            "related_url": "",
+            "categories": [
+                "internet-exposed"
+            ],
+            "depends_on": [],
+            "related_to": [],
+            "additional_urls": [
+                "https://docs.oracle.com/en-us/iaas/Content/Network/home.htm",
+                "https://www.trendmicro.com/trendaivisiononecloudriskmanagement/knowledge-base/oci/OCI-Networking/unrestricted-rdp-access.html"
+            ],
+            "notes": "",
+            "compliance": {
+                "CIS-3.1": [
+                    "2.2"
+                ],
+                "CIS-3.0": [
+                    "2.2"
+                ],
+                "SecNumCloud-3.2": [
+                    "9.7",
+                    "13.2"
+                ]
+            },
+            "scan_id": "01a255d3-34f8-7fba-92a1-9202ff43622e",
+            "provider_uid": "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000",
+            "provider": "oraclecloud"
+        },
+        "activity_name": "Create",
+        "activity_id": 1,
+        "finding_info": {
+            "analytic": {
+                "category": "network",
+                "name": "Security list restricts ingress from 0.0.0.0/0 to port 3389 (RDP)",
+                "type": "Rule",
+                "type_id": 1,
+                "uid": "network_security_list_ingress_from_internet_to_rdp_port"
+            },
+            "created_time": 1796736234,
+            "created_time_dt": "2026-12-08T13:23:54.744293",
+            "desc": "**OCI security lists** are evaluated for rules that permit **inbound RDP** from the Internet: any source `0.0.0.0/0` allowing **TCP 3389**-including rules that allow all TCP ports or all protocols-signals public RDP exposure.",
+            "title": "Security list restricts ingress from 0.0.0.0/0 to port 3389 (RDP)",
+            "types": [],
+            "uid": "prowler-oraclecloud-network_security_list_ingress_from_internet_to_rdp_port-ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000-us-ashburn-1-e2e-ssh"
+        },
+        "resources": [
+            {
+                "region": "us-ashburn-1",
+                "data": {
+                    "details": "",
+                    "metadata": {
+                        "id": "ocid1.securitylist.oc1.iad.vawuq3wngzknxc2jyri6fmstnlhdv4bld574cajmpzl23coh7bigikbtpulq",
+                        "display_name": "e2e-ssh",
+                        "compartment_id": "ocid1.compartment.oc1..dvrssclppwhjqxf4z3jtfrjo45chwlepa3u6xzatjqw7l2ssj4dxsh4op54j",
+                        "vcn_id": "ocid1.vcn.oc1.iad.4mv7gn36jjnhfwjf2l22t5s2ep4ghhm6fe2h7tndfg4weu3s56ba22qs74mb",
+                        "ingress_security_rules": [
+                            {
+                                "icmp_options": null,
+                                "is_stateless": false,
+                                "protocol": "6",
+                                "source": "0.0.0.0/0",
+                                "source_type": "CIDR_BLOCK",
+                                "tcp_options": {
+                                    "destination_port_range": {
+                                        "max": 22,
+                                        "min": 22
+                                    },
+                                    "source_port_range": null
+                                },
+                                "udp_options": null,
+                                "description": null
+                            }
+                        ],
+                        "egress_security_rules": [],
+                        "lifecycle_state": "AVAILABLE",
+                        "is_default": false,
+                        "region": "us-ashburn-1",
+                        "time_created": "2026-12-08 13:23:53.828082+00:00"
+                    }
+                },
+                "group": {
+                    "name": "network"
+                },
+                "labels": [],
+                "name": "e2e-ssh",
+                "type": "SecurityList",
+                "uid": "ocid1.securitylist.oc1.iad.vawuq3wngzknxc2jyri6fmstnlhdv4bld574cajmpzl23coh7bigikbtpulq"
+            }
+        ],
+        "category_name": "Findings",
+        "category_uid": 2,
+        "class_name": "Detection Finding",
+        "class_uid": 2004,
+        "cloud": {
+            "account": {
+                "name": "floci-local",
+                "type": "Other",
+                "type_id": 99,
+                "uid": "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000",
+                "labels": []
+            },
+            "org": {},
+            "provider": "oraclecloud",
+            "region": "us-ashburn-1"
+        },
+        "remediation": {
+            "desc": "Block Internet access to RDP. \n- Deny `0.0.0.0/0` to `3389`; allow only trusted CIDRs.\n- Prefer **private access** via a bastion, VPN, or zero-trust remote management.\n- Enforce **least privilege** network rules, use **defense in depth**, and adopt *just-in-time* administrative access.",
+            "references": [
+                "https://hub.prowler.com/check/network_security_list_ingress_from_internet_to_rdp_port"
+            ]
+        },
+        "risk_details": "Exposed RDP enables:\n- **Brute-force/credential stuffing** to gain console access\n- **RCE via RDP flaws** and **lateral movement**\n\nImpact: data exfiltration (confidentiality), unauthorized changes (integrity), and disruption or ransomware (availability).",
+        "time": 1796736234,
+        "time_dt": "2026-12-08T13:23:54.744293",
+        "type_uid": 200401,
+        "type_name": "Detection Finding: Create"
+    },
+    {
+        "message": "Cloud Guard is not enabled in the root compartment.",
+        "metadata": {
+            "event_code": "cloudguard_enabled",
+            "product": {
+                "name": "Prowler",
+                "uid": "prowler",
+                "vendor_name": "Prowler",
+                "version": "5.50.0"
+            },
+            "profiles": [
+                "cloud",
+                "datetime"
+            ],
+            "version": "1.5.0"
+        },
+        "severity_id": 4,
+        "severity": "High",
+        "status": "New",
+        "status_code": "FAIL",
+        "status_detail": "Cloud Guard is not enabled in the root compartment.",
+        "status_id": 1,
+        "unmapped": {
+            "related_url": "",
+            "categories": [
+                "forensics-ready"
+            ],
+            "depends_on": [],
+            "related_to": [],
+            "additional_urls": [
+                "https://docs.oracle.com/en-us/iaas/cloud-guard/home.htm"
+            ],
+            "notes": "",
+            "compliance": {
+                "CIS-3.1": [
+                    "4.14"
+                ],
+                "CIS-3.0": [
+                    "4.14"
+                ],
+                "SecNumCloud-3.2": [
+                    "8.1",
+                    "12.2",
+                    "12.4",
+                    "12.9",
+                    "12.11",
+                    "13.1",
+                    "13.3",
+                    "14.2",
+                    "14.6",
+                    "16.2",
+                    "18.3",
+                    "18.4"
+                ]
+            },
+            "scan_id": "01a255d3-34f8-7fba-92a1-9202ff43622e",
+            "provider_uid": "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000",
+            "provider": "oraclecloud"
+        },
+        "activity_name": "Create",
+        "activity_id": 1,
+        "finding_info": {
+            "analytic": {
+                "category": "cloudguard",
+                "name": "Cloud Guard is enabled in the root compartment of the tenancy",
+                "type": "Rule",
+                "type_id": 1,
+                "uid": "cloudguard_enabled"
+            },
+            "created_time": 1796736234,
+            "created_time_dt": "2026-12-08T13:23:54.744293",
+            "desc": "**OCI Cloud Guard** status in the tenancy's root compartment is evaluated, expecting `ENABLED` to indicate the service is active for organization-wide detection and response.",
+            "title": "Cloud Guard is enabled in the root compartment of the tenancy",
+            "types": [],
+            "uid": "prowler-oraclecloud-cloudguard_enabled-ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000-global-Cloud Guard"
+        },
+        "resources": [
+            {
+                "region": "global",
+                "data": {
+                    "details": "",
+                    "metadata": {
+                        "compartment_id": "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000",
+                        "status": "DISABLED",
+                        "reporting_region": null
+                    }
+                },
+                "group": {
+                    "name": "cloudguard"
+                },
+                "labels": [],
+                "name": "Cloud Guard",
+                "type": "Compartment",
+                "uid": "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000"
+            }
+        ],
+        "category_name": "Findings",
+        "category_uid": 2,
+        "class_name": "Detection Finding",
+        "class_uid": 2004,
+        "cloud": {
+            "account": {
+                "name": "floci-local",
+                "type": "Other",
+                "type_id": 99,
+                "uid": "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000",
+                "labels": []
+            },
+            "org": {},
+            "provider": "oraclecloud",
+            "region": "global"
+        },
+        "remediation": {
+            "desc": "Enable **Cloud Guard** at the tenancy root to centralize monitoring and automated response. Apply **defense in depth** by using detectors/responders, integrate alerts with monitoring, and enforce **least privilege** for its roles. Regularly tune policies and review findings to prevent blind spots.",
+            "references": [
+                "https://hub.prowler.com/check/cloudguard_enabled"
+            ]
+        },
+        "risk_details": "Without **Cloud Guard** at the root, signals across compartments can be missed, allowing misconfigurations and malicious activity to persist. This undermines confidentiality (undetected data access), integrity (unauthorized changes), and availability (ongoing abuse without automated response).",
+        "time": 1796736234,
+        "time_dt": "2026-12-08T13:23:54.744293",
+        "type_uid": 200401,
+        "type_name": "Detection Finding: Create"
+    },
+    {
+        "message": "Identity Domains not enabled. Password expiration policies are only available in OCI Identity Domains. Legacy password policy does not support password expiration.",
+        "metadata": {
+            "event_code": "identity_password_policy_expires_within_365_days",
+            "product": {
+                "name": "Prowler",
+                "uid": "prowler",
+                "vendor_name": "Prowler",
+                "version": "5.50.0"
+            },
+            "profiles": [
+                "cloud",
+                "datetime"
+            ],
+            "version": "1.5.0"
+        },
+        "severity_id": 3,
+        "severity": "Medium",
+        "status": "New",
+        "status_code": "MANUAL",
+        "status_detail": "Identity Domains not enabled. Password expiration policies are only available in OCI Identity Domains. Legacy password policy does not support password expiration.",
+        "status_id": 1,
+        "unmapped": {
+            "related_url": "",
+            "categories": [
+                "identity-access"
+            ],
+            "depends_on": [],
+            "related_to": [],
+            "additional_urls": [
+                "https://docs.oracle.com/en-us/iaas/Content/Identity/home.htm",
+                "https://docs.oracle.com/en-us/iaas/tools/terraform-provider-oci/7.16.0/docs/r/identity_domains_password_policy.html"
+            ],
+            "notes": "",
+            "compliance": {
+                "CIS-3.1": [
+                    "1.5"
+                ],
+                "CIS-3.0": [
+                    "1.5"
+                ],
+                "SecNumCloud-3.2": [
+                    "9.5"
+                ]
+            },
+            "scan_id": "01a255d3-34f8-7fba-92a1-9202ff43622e",
+            "provider_uid": "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000",
+            "provider": "oraclecloud"
+        },
+        "activity_name": "Create",
+        "activity_id": 1,
+        "finding_info": {
+            "analytic": {
+                "category": "identity",
+                "name": "Identity Domain password policy expires passwords within 365 days",
+                "type": "Rule",
+                "type_id": 1,
+                "uid": "identity_password_policy_expires_within_365_days"
+            },
+            "created_time": 1796736234,
+            "created_time_dt": "2026-12-08T13:23:54.744293",
+            "desc": "**OCI Identity Domain password policies** are evaluated to confirm **password expiration** is configured and set to `<= 365` days (`password_expires_after`). System-managed immutable policies (`SimplePasswordPolicy`, `StandardPasswordPolicy`) are excluded.\n\n*Legacy IAM lacks password expiration; tenancies without Identity Domains require manual assessment.*",
+            "title": "Identity Domain password policy expires passwords within 365 days",
+            "types": [],
+            "uid": "prowler-oraclecloud-identity_password_policy_expires_within_365_days-ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000-global-Password Expiration Policy"
+        },
+        "resources": [
+            {
+                "region": "global",
+                "data": {
+                    "details": "",
+                    "metadata": {}
+                },
+                "group": {
+                    "name": "identity"
+                },
+                "labels": [],
+                "name": "Password Expiration Policy",
+                "type": "Policy",
+                "uid": "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000"
+            }
+        ],
+        "category_name": "Findings",
+        "category_uid": 2,
+        "class_name": "Detection Finding",
+        "class_uid": 2004,
+        "cloud": {
+            "account": {
+                "name": "floci-local",
+                "type": "Other",
+                "type_id": 99,
+                "uid": "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000",
+                "labels": []
+            },
+            "org": {},
+            "provider": "oraclecloud",
+            "region": "global"
+        },
+        "remediation": {
+            "desc": "Enforce **password rotation** at `<= 365` days in Identity Domains. Combine with **MFA**, strong composition rules, history, and minimum password age to prevent reuse. Apply **least privilege**, disable dormant accounts, and regularly review credential policies. *If on legacy IAM, adopt Identity Domains to gain expiration controls.*",
+            "references": [
+                "https://hub.prowler.com/check/identity_password_policy_expires_within_365_days"
+            ]
+        },
+        "risk_details": "Missing or >`365`-day **password expiration** extends the window for **credential stuffing**, **brute force**, and use of leaked passwords. This enables unauthorized access, data exposure, and configuration changes, harming **confidentiality** and **integrity**, and allowing attacker persistence after staff turnover.",
+        "time": 1796736234,
+        "time_dt": "2026-12-08T13:23:54.744293",
+        "type_uid": 200401,
+        "type_name": "Detection Finding: Create"
+    }
+]

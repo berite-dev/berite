@@ -74,7 +74,7 @@ test('Cloud account mode, keyboard only: an unconfigured provider → the API 40
   const sel = page.getByLabel('Provider');
   await expect(page.locator('#scan-path-hint')).toContainText('credentials stay on the worker');
   await tabTo(page, sel);
-  await expect(sel.locator('option')).toHaveText(['AWS', 'Azure', 'GCP']);
+  await expect(sel.locator('option')).toHaveText(['AWS', 'Azure', 'GCP', 'OCI']);
   await sel.selectOption('azure'); // a keyboard user does this with the arrows; Playwright's arrows on a closed <select> are browser-specific
   await expect(sel).toBeFocused();
   const err = page.locator('#scan-start-error');

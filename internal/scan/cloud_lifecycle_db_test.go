@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -43,6 +44,18 @@ func prowlerResult(status, check, service, account, resource string) string {
 // would find them in scans/<id>/prowler, and returns the scan as GET /v1/scans/{id} shows it.
 func cloudScan(t *testing.T, ctx context.Context, s *Service, provider string, results []string, log string) scanRow {
 	t.Helper()
+	id, err := cloudRun(t, ctx, s, provider, results, log)
+	if err != nil {
+		t.Fatalf("scan %d: %v", id, err)
+	}
+	var sc scanRow
+	json.Unmarshal(call(t, s.Get, "/v1/scans/"+strconv.FormatInt(id, 10), "id", strconv.FormatInt(id, 10)).Body.Bytes(), &sc)
+	return sc
+}
+
+// cloudRun is cloudScan's new scan and cloudResults call: its id and error.
+func cloudRun(t *testing.T, ctx context.Context, s *Service, provider string, results []string, log string) (int64, error) {
+	t.Helper()
 	var id int64
 	if err := s.Pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, cloud, status) VALUES ($1, 'prowler', $1, 'running') RETURNING id", provider).Scan(&id); err != nil {
 		t.Fatal(err)
@@ -51,12 +64,7 @@ func cloudScan(t *testing.T, ctx context.Context, s *Service, provider string, r
 	os.MkdirAll(out, 0o700)
 	os.WriteFile(filepath.Join(out, "prowler.ocsf.json"), []byte("["+strings.Join(results, ",")+"]"), 0o600)
 	os.WriteFile(filepath.Join(out, "prowler.log"), []byte(log), 0o600)
-	if err := s.cloudResults(ctx, id, provider, out); err != nil {
-		t.Fatalf("scan %d: %v", id, err)
-	}
-	var sc scanRow
-	json.Unmarshal(call(t, s.Get, "/v1/scans/"+strconv.FormatInt(id, 10), "id", strconv.FormatInt(id, 10)).Body.Bytes(), &sc)
-	return sc
+	return id, s.cloudResults(ctx, id, provider, out)
 }
 
 // TestCloudLifecycle: per provider, a service whose Prowler errors carry quotes and
@@ -194,6 +202,82 @@ func TestCloudErrorPerAccount(t *testing.T) {
 		if st != want {
 			t.Errorf("account %s: %s, want %s (scan 2 fixed %d)", acct[len(acct)-1:], st, want, *sc2.FixedFindings)
 		}
+	}
+}
+
+// TestCloudOCICompartmentError: an OCI account is the whole tenancy, but a policy can deny one compartment. When
+// compartment b's network calls answer 404 NotAuthorizedOrNotFound while the NSG check runs on compartment a in the
+// same region, b's open finding stays open with a denied gap; the control (clean log, a passes, b gone) fixes both.
+func TestCloudOCICompartmentError(t *testing.T) {
+	s, ctx := cloudDBService(t)
+	const check = "network_security_group_ingress_from_internet_to_ssh_port"
+	res := func(st, nsg string) string { return prowlerResult(st, check, "network", ociTenancy, nsg) }
+	status := func(nsg string) (st string) {
+		t.Helper()
+		if err := s.Pool.QueryRow(ctx, "SELECT status FROM finding WHERE asset = 'oci' AND resource = $1", nsg).Scan(&st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	if sc := cloudScan(t, ctx, s, "oci", []string{res("FAIL", "nsg-a"), res("FAIL", "nsg-b")}, ""); *sc.NewFindings != 2 {
+		t.Fatalf("scan 1: %+v", sc)
+	}
+	denied := logRec("ERROR", "network_service", "r1 -- ServiceError[180]: {'target_service': 'virtual_network', 'status': 404, 'code': 'NotAuthorizedOrNotFound', "+
+		"'opc-request-id': 'x', 'message': 'Authorization failed or requested resource not found', 'operation_name': 'list_network_security_groups', "+
+		"'timestamp': '2026-12-08T13:24:05.153771+00:00'}")
+	sc2 := cloudScan(t, ctx, s, "oci", []string{res("FAIL", "nsg-a")}, denied)
+	var gaps []coverageGap
+	json.Unmarshal(sc2.CoverageGaps, &gaps)
+	if st := status("nsg-b"); *sc2.FixedFindings != 0 || st != "open" || len(gaps) != 1 || gaps[0].Service != "network" || gaps[0].Reason != cloudDenied {
+		t.Errorf("compartment b denied: fixed %d, nsg-b %s, gaps %+v", *sc2.FixedFindings, st, gaps)
+	}
+	if sc3 := cloudScan(t, ctx, s, "oci", []string{res("PASS", "nsg-a")}, ""); *sc3.FixedFindings != 2 {
+		t.Errorf("control: %+v", sc3)
+	}
+}
+
+// TestCloudOCICloudGuardError: when Cloud Guard's configuration can't be read, Prowler drops the events check's
+// reporting-region filter, so a rule in another region PASSes it; the tenancy's open FAIL stays open.
+func TestCloudOCICloudGuardError(t *testing.T) {
+	s, ctx := cloudDBService(t)
+	const check = "events_rule_cloudguard_problems"
+	cloudScan(t, ctx, s, "oci", []string{prowlerResult("FAIL", check, "events", ociTenancy, ociTenancy)}, "")
+	cgErr := logRec("ERROR", "cloudguard_service", "CloudGuard - Cloud Guard not configured: ServiceError[32]: {'target_service': 'cloud_guard', "+
+		"'status': 404, 'code': 'NotAuthorizedOrNotFound', 'opc-request-id': 'x', 'message': 'Authorization failed or requested resource not found', "+
+		"'operation_name': 'get_configuration'}")
+	pass := strings.ReplaceAll(prowlerResult("PASS", check, "events", ociTenancy, "ocid1.eventrule.oc1.r2.x"), `"r1"`, `"r2"`)
+	sc2 := cloudScan(t, ctx, s, "oci", []string{pass}, cgErr)
+	var st string
+	if err := s.Pool.QueryRow(ctx, "SELECT status FROM finding WHERE asset = 'oci' AND rule_id = $1 AND resource = $2", check, ociTenancy).Scan(&st); err != nil ||
+		st != "open" || *sc2.FixedFindings != 0 {
+		t.Errorf("tenancy FAIL %s, fixed %d: %v", st, *sc2.FixedFindings, err)
+	}
+}
+
+// TestCloudOCIOtherTenancy: a report with a result (PASS or FAIL) of a tenancy other than the configured one fails the
+// scan and writes nothing, so the other tenancy's open finding stays as it was.
+func TestCloudOCIOtherTenancy(t *testing.T) {
+	s, ctx := cloudDBService(t)
+	const a, b, check = "ocid1.tenancy.oc1..aaaa", "ocid1.tenancy.oc1..bbbb", "objectstorage_bucket_not_publicly_accessible"
+	res := func(st, tenancy string) string {
+		return prowlerResult(st, check, "objectstorage", tenancy, "ns/"+tenancy)
+	}
+	s.Clouds = map[string]*CloudAccount{"oci": {Account: b}}
+	sc1 := cloudScan(t, ctx, s, "oci", []string{res("FAIL", b)}, "")
+	s.Clouds["oci"].Account = a
+	for _, results := range [][]string{{res("FAIL", a), res("PASS", b)}, {res("PASS", a), res("FAIL", b)}} {
+		id, err := cloudRun(t, ctx, s, "oci", results, "")
+		if ce := (*classErr)(nil); !errors.As(err, &ce) || ce.class != "scanner_failed" || !strings.Contains(err.Error(), "another tenancy") {
+			t.Errorf("scan %d: %v", id, err)
+		}
+	}
+	var n int
+	var st string
+	var last int64
+	s.Pool.QueryRow(ctx, "SELECT count(*) FROM finding WHERE asset = 'oci' AND account = $1", a).Scan(&n)
+	if err := s.Pool.QueryRow(ctx, "SELECT status, last_seen_scan_id FROM finding WHERE asset = 'oci' AND account = $1", b).Scan(&st, &last); err != nil ||
+		st != "open" || last != sc1.ID || n != 0 {
+		t.Errorf("B's finding %s last seen %d (want open, %d), %d findings of A: %v", st, last, sc1.ID, n, err)
 	}
 }
 

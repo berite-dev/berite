@@ -52,6 +52,17 @@ func TestCloudFailedClass(t *testing.T) {
 	if c := cloudFailed("ClientAuthenticationError: invalid client secret"); c != "cloud_auth" {
 		t.Errorf("bad keys: %q", c)
 	}
+	// OCI (Prowler 5.50.0 against floci-oci): a key the API doesn't know is cloud_auth; a host that doesn't resolve
+	// (its message says "authentication error" too) is cloud_unreachable
+	if c := cloudFailed("[Module: provider]	 CRITICAL: OCIAuthenticationError[576]: OCIAuthenticationError[7005]: OCI credential validation failed: " +
+		"The required authentication information was not provided or was incorrect: the signature does not match the signing key."); c != "cloud_auth" {
+		t.Errorf("oci wrong key: %q", c)
+	}
+	if c := cloudFailed(`[Module: oraclecloud_provider]	 CRITICAL: OCI authentication error: ('OCIConnectionPool(host=\'floci-oci2-gone\', port=4599): ` +
+		`Max retries exceeded with url: /20160918/tenancies/x (Caused by NameResolutionError("OCIConnection(host=\'floci-oci2-gone\', port=4599): ` +
+		`Failed to resolve \'floci-oci2-gone\' ([Errno -3] Try again)"))'`); c != "cloud_unreachable" {
+		t.Errorf("oci no DNS: %q", c)
+	}
 	// GCP without DNS for the API host (Prowler 5.50.0, no endpoint override, internal network); a stopped emulator
 	// (Azure: refused at the token endpoint, which azure-identity wraps in ClientAuthenticationError; GCP: refused)
 	for _, stderr := range []string{"CRITICAL: ServerNotFoundError[738]: Unable to find the server at cloudresourcemanager.googleapis.com",

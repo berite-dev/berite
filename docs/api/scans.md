@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-03
+revision_date: 2026-12-08
 ---
 
 # Scans
@@ -15,7 +15,7 @@ revision_date: 2026-12-03
 | `repo_id`, `ref` | A [registered repository](repos.md) at a branch, tag or commit; no `ref` means the default branch | `{"repo_id":1,"ref":"main"}` |
 | `image` | An image in the server's Docker | `{"image":"alpine:3.20.3"}` |
 | `target` | An allow-listed web app | `{"target":"http://app:8080/"}` |
-| `cloud` | A cloud account: `aws`, `azure` or `gcp` | `{"cloud":"aws"}` |
+| `cloud` | A cloud account: `aws`, `azure`, `gcp` or `oci` | `{"cloud":"aws"}` |
 
 ```console
 $ curl -s -i -H "$auth" -H 'Content-Type: application/json' -d '{"path":"demo"}' http://127.0.0.1:8080/v1/scans

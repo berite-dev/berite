@@ -93,7 +93,7 @@ var tools = []*tool{
 		desc: "Queue a scan; same body and checks as POST /v1/scans. Give exactly one of: path (a directory under " +
 			"BERITE_SCAN_ROOT, relative or absolute; include_untracked also scans files git does not track), repo_id " +
 			"(+ ref: branch, sha or HEAD), image (an image already in the host's Docker), target (a URL on " +
-			"BERITE_DAST_TARGETS) or cloud (aws, azure or gcp, if configured). Returns {id, status: queued}; poll get_scan. " +
+			"BERITE_DAST_TARGETS) or cloud (aws, azure, gcp or oci, if configured). Returns {id, status: queued}; poll get_scan. " +
 			"Every call queues a new scan. Act tools allow 30 calls a minute."},
 	{name: "set_finding_status", title: "Ignore or restore a finding", in: statusIn, out: findingSchema, act: true, idem: true, run: setStatus,
 		desc: "Ignore one finding (status ignored, reason false_positive or accepted_risk, note required: say why) or restore " +

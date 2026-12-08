@@ -31,7 +31,7 @@ const startScanIn = `{"type":"object","properties":{` +
 	`"ref":{"type":"string","description":"with repo_id: a branch, a commit sha or HEAD (default)"},` +
 	`"image":{"type":"string","description":"an image already in the host's Docker, name:tag or ID; never pulled"},` +
 	`"target":{"type":"string","description":"a DAST target URL whose origin is on BERITE_DAST_TARGETS"},` +
-	`"cloud":{"type":"string","enum":["aws","azure","gcp"]}},"additionalProperties":false}`
+	`"cloud":{"type":"string","enum":["aws","azure","gcp","oci"]}},"additionalProperties":false}`
 
 const statusIn = `{"type":"object","properties":{` +
 	`"id":{"type":"integer","minimum":1,"maximum":9007199254740991},` +

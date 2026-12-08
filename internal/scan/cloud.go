@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/md5"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -27,7 +30,7 @@ import (
 )
 
 // cloudNames are the providers POST /v1/scans {"cloud": …} takes.
-var cloudNames = []string{"aws", "azure", "gcp"}
+var cloudNames = []string{"aws", "azure", "gcp", "oci"}
 
 // prowler is the cloud posture scanner: Prowler 5.50.0 (Apache-2.0), our own build (deploy/prowler);
 // BERITE_PROWLER_IMAGE overrides it. No registry in the name, so a missing image fails the scan instead of pulling
@@ -37,7 +40,7 @@ var cloudNames = []string{"aws", "azure", "gcp"}
 var prowler = scanner{
 	name:  "prowler",
 	title: "Prowler",
-	image: "berite-prowler:5.50.0",
+	image: "berite-prowler:5.50.0-b1",
 	cmd: []string{"-M", "json-ocsf", "-o", "/out", "-F", "prowler", "--no-banner", "--no-color", "-z",
 		"--log-level", "ERROR", "--log-file", "/out/prowler.log"},
 	// AWS_DEFAULT_REGION: a few Prowler clients are built without a region (else NoRegionError);
@@ -79,11 +82,20 @@ type CloudAccount struct {
 	// Direct: an endpoint override (BERITE_<P>_ENDPOINT_URL) on the cloud network, reached without cloud-proxy, so a
 	// host Prowler hard-codes elsewhere (Azure's Graph for the tenant name) can't resolve instead of reaching the cloud.
 	Direct bool
+	// Config: OCI's config file (OCIDs, key fingerprint, the key's path in the sandbox), written to the report dir for
+	// each run because Prowler takes OCI credentials only from such a file; the key itself stays a read-only mount.
+	Config string
+	// Account: OCI's configured tenancy. Prowler writes each result's account; a report naming another tenancy fails
+	// the scan, so it can never close that tenancy's findings.
+	Account string
 }
 
 // cloudPublicEnv are the Env keys that hold no secret: secretsOut keeps them (they explain a failure).
 var cloudPublicEnv = []string{"AWS_ENDPOINT_URL", "BERITE_AZURE_ENDPOINT_URL", "AZURE_AUTHORITY_HOST", "REQUESTS_CA_BUNDLE",
-	"SSL_CERT_FILE", "BERITE_GCP_ENDPOINT_URL"}
+	"SSL_CERT_FILE", "BERITE_GCP_ENDPOINT_URL", "BERITE_OCI_ENDPOINT_URL"}
+
+// prowlerProvider is Prowler's name for a provider where it differs from Berite's.
+var prowlerProvider = map[string]string{"oci": "oraclecloud"}
 
 // endpointHost is host[:port] of an endpoint override that is exactly <scheme>://host[:port][/] with one of schemes,
 // else "".
@@ -110,9 +122,53 @@ var cloudVars = map[string]string{
 	"aws":   "BERITE_AWS_ACCESS_KEY_ID and BERITE_AWS_SECRET_ACCESS_KEY",
 	"azure": "BERITE_AZURE_TENANT_ID, BERITE_AZURE_CLIENT_ID and BERITE_AZURE_CLIENT_SECRET",
 	"gcp":   "BERITE_GCP_CREDENTIALS_FILE",
+	"oci":   "BERITE_OCI_TENANCY_ID, BERITE_OCI_USER_ID, BERITE_OCI_KEY_FILE and BERITE_OCI_REGION",
 }
 
 var roleARN = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}$`)
+
+// ocid is an OCI resource id, ocid1.<type>.<realm>.[region].<unique id>: nothing that could break a line of the config
+// file. ociRegion: a region name (us-ashburn-1, us-gov-phoenix-1).
+var (
+	ocid      = regexp.MustCompile(`^ocid1\.[a-z]+\.[a-z0-9]+\.[a-z0-9-]*\.[a-z0-9]{1,255}$`)
+	ociRegion = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]+$`)
+)
+
+// pemCA reports whether f is the absolute path of a regular file holding a PEM certificate (never reads a FIFO or device).
+func pemCA(f string) bool {
+	if !regularFile(f) {
+		return false
+	}
+	b, _ := os.ReadFile(f)
+	blk, _ := pem.Decode(b)
+	return blk != nil && blk.Type == "CERTIFICATE"
+}
+
+// ociFingerprint is the fingerprint OCI gives an API key (MD5 of the public key's DER, hex pairs with colons) of the
+// unencrypted PEM RSA private key in f, or "" if f isn't one.
+func ociFingerprint(f string) string {
+	if !regularFile(f) {
+		return ""
+	}
+	b, _ := os.ReadFile(f)
+	blk, _ := pem.Decode(b)
+	if blk == nil {
+		return ""
+	}
+	k, err := x509.ParsePKCS8PrivateKey(blk.Bytes)
+	if err != nil {
+		k, err = x509.ParsePKCS1PrivateKey(blk.Bytes)
+	}
+	rk, ok := k.(*rsa.PrivateKey)
+	if err != nil || !ok {
+		return ""
+	}
+	der, err := x509.MarshalPKIXPublicKey(&rk.PublicKey)
+	if err != nil {
+		return ""
+	}
+	return strings.ReplaceAll(fmt.Sprintf("% x", md5.Sum(der)), " ", ":") // #nosec G401 G501 -- OCI's key id, not a security hash
+}
 
 // ParseClouds reads the cloud credentials (worker): a provider with none set is off (absent from the map); a
 // half-set provider is an error, so a typo never silently turns cloud scanning off.
@@ -171,12 +227,7 @@ func ParseClouds(getenv func(string) string) (map[string]*CloudAccount, error) {
 			a.Env, a.Hosts, a.Direct = append(a.Env, "BERITE_AZURE_ENDPOINT_URL="+e, "AZURE_AUTHORITY_HOST="+e), []string{h}, true
 		}
 		if azCA != "" {
-			var blk *pem.Block
-			if regularFile(azCA) { // never read a FIFO or device
-				b, _ := os.ReadFile(azCA)
-				blk, _ = pem.Decode(b)
-			}
-			if blk == nil || blk.Type != "CERTIFICATE" {
+			if !pemCA(azCA) {
 				return nil, errors.New("BERITE_AZURE_CA_FILE: want the absolute path of a PEM CA file the worker can read")
 			}
 			// replaces the public CA bundle for this run (requests + httpx): only the emulator's certificate verifies
@@ -217,6 +268,55 @@ func ParseClouds(getenv func(string) string) (map[string]*CloudAccount, error) {
 		}
 		out["gcp"] = a
 	}
+	tenancy, user, keyFile, region := getenv("BERITE_OCI_TENANCY_ID"), getenv("BERITE_OCI_USER_ID"), getenv("BERITE_OCI_KEY_FILE"), getenv("BERITE_OCI_REGION")
+	ociEndpoint, ociCA := getenv("BERITE_OCI_ENDPOINT_URL"), getenv("BERITE_OCI_CA_FILE")
+	switch n := len(slices.DeleteFunc([]string{tenancy, user, keyFile, region}, func(v string) bool { return v == "" })); {
+	case n > 0 && n < 4:
+		return nil, errors.New("BERITE_OCI_TENANCY_ID, BERITE_OCI_USER_ID, BERITE_OCI_KEY_FILE, BERITE_OCI_REGION: set all four or none")
+	case n == 0 && ociEndpoint != "":
+		return nil, errors.New("BERITE_OCI_ENDPOINT_URL needs " + cloudVars["oci"])
+	case ociCA != "" && ociEndpoint == "":
+		return nil, errors.New("BERITE_OCI_CA_FILE needs BERITE_OCI_ENDPOINT_URL")
+	case n == 4:
+		fp := ociFingerprint(keyFile) // never logged: the key's id, derived so it can't disagree with the key
+		switch {
+		case !strings.HasPrefix(tenancy, "ocid1.tenancy.") || !ocid.MatchString(tenancy):
+			return nil, errors.New("BERITE_OCI_TENANCY_ID: want the tenancy's OCID (ocid1.tenancy.<realm>..<id>)")
+		case !strings.HasPrefix(user, "ocid1.user.") || !ocid.MatchString(user):
+			return nil, errors.New("BERITE_OCI_USER_ID: want the API key user's OCID (ocid1.user.<realm>..<id>)")
+		case !ociRegion.MatchString(region):
+			return nil, errors.New("BERITE_OCI_REGION: want the tenancy's home region, e.g. us-ashburn-1")
+		case fp == "":
+			return nil, errors.New("BERITE_OCI_KEY_FILE: want the absolute path of the API key's unencrypted PEM RSA private key, readable by the worker")
+		}
+		// group bits stay allowed: the sandbox user may read the key through SCAN_GID
+		if fi, err := os.Stat(keyFile); err == nil && fi.Mode().Perm()&0o007 != 0 {
+			return nil, errors.New("BERITE_OCI_KEY_FILE: the key is readable by other users (chmod 0400)")
+		}
+		// --log-level WARNING (the last one counts): Prowler logs a compartment it could not list only as a warning
+		a := &CloudAccount{Args: []string{"--oci-config-file", "/out/oci.config", "--log-level", "WARNING"},
+			Mounts:  []docker.Mount{{Type: "bind", Source: keyFile, Target: "/creds/oci.pem", ReadOnly: true}},
+			Hosts:   []string{"*.oraclecloud.com"}, // = cloud-proxy's oci allow-list (TestOutboundProxies)
+			Account: tenancy,
+			Config:  fmt.Sprintf("[DEFAULT]\nuser=%s\nfingerprint=%s\nkey_file=/creds/oci.pem\ntenancy=%s\nregion=%s\n", user, fp, tenancy, region)}
+		if ociEndpoint != "" {
+			// https only, like Azure: the signed requests never go over plain HTTP
+			h := endpointHost(ociEndpoint, "https")
+			if h == "" {
+				return nil, errors.New("BERITE_OCI_ENDPOINT_URL: want https://<host>[:port] of an OCI-compatible API")
+			}
+			// one host for every service (the patched oci SDK, deploy/prowler/Dockerfile)
+			a.Env, a.Hosts, a.Direct = []string{"BERITE_OCI_ENDPOINT_URL=" + strings.TrimSuffix(ociEndpoint, "/")}, []string{h}, true
+		}
+		if ociCA != "" {
+			if !pemCA(ociCA) {
+				return nil, errors.New("BERITE_OCI_CA_FILE: want the absolute path of a PEM CA file the worker can read")
+			}
+			a.Env = append(a.Env, "REQUESTS_CA_BUNDLE=/creds/oci-ca.pem", "SSL_CERT_FILE=/creds/oci-ca.pem")
+			a.Mounts = append(a.Mounts, docker.Mount{Type: "bind", Source: ociCA, Target: "/creds/oci-ca.pem", ReadOnly: true})
+		}
+		out["oci"] = a
+	}
 	return out, nil
 }
 
@@ -237,7 +337,7 @@ func (s *Service) ReportClouds(ctx context.Context) error {
 	return nil
 }
 
-// createCloud handles POST /v1/scans {"cloud": "aws" | "azure" | "gcp"}: 400 unless the worker reported that
+// createCloud handles POST /v1/scans {"cloud": "aws" | "azure" | "gcp" | "oci"}: 400 unless the worker reported that
 // provider configured. The provider is the scan's path and its findings' asset.
 func (s *Service) createCloud(w http.ResponseWriter, r *http.Request, provider string, other bool) {
 	if other {
@@ -245,7 +345,7 @@ func (s *Service) createCloud(w http.ResponseWriter, r *http.Request, provider s
 		return
 	}
 	if !slices.Contains(cloudNames, provider) {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "cloud must be aws, azure or gcp"})
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "cloud must be aws, azure, gcp or oci"})
 		return
 	}
 	var on bool
@@ -498,7 +598,7 @@ var gcpAPIServices = map[string][]string{
 	"cloudresourcemanager": {"cloudresourcemanager", "iam", "cloudstorage", "accesscontextmanager"},
 }
 
-var cloudEco = map[string]string{"aws": "AWS", "azure": "Azure", "gcp": "GCP"}
+var cloudEco = map[string]string{"aws": "AWS", "azure": "Azure", "gcp": "GCP", "oci": "OCI"}
 
 var (
 	logRegion  = regexp.MustCompile(`^([a-z]{2}(?:-[a-z]+)+-[0-9]+|global|[a-z]+[0-9]*) -- `)
@@ -508,6 +608,10 @@ var (
 	// module finding (prowler/lib/outputs/finding.py): "Check <id> has no resource_uid." or a ValidationError quoting
 	// CheckMetadata(…, CheckID='<id>', …) first, before any resource field.
 	logDropped = regexp.MustCompile(`^Check ([a-z0-9]+(?:_[a-z0-9]+)+) has no |CheckID='([a-z0-9]+(?:_[a-z0-9]+)+)'`)
+	// the oci SDK's ServiceError (status, code, operation; the server's free text in between is skipped) and the
+	// head of an OCI service thread's error
+	logOCIError  = regexp.MustCompile(`ServiceError\[[0-9]+\]: \{'target_service': '[a-z_]*', 'status': (-?[0-9]+), 'code': '([A-Za-z]*)'(?:.*?'operation_name': '([a-z_]+)')?`)
+	logOCIThread = regexp.MustCompile(`^([A-Z_]+) - Error in `)
 )
 
 // cloudLog is what Prowler's ERROR log says went wrong: the coverage gaps (one per service and reason), and the
@@ -555,6 +659,11 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 		}
 	}
 	record := func(level, module, msg string) {
+		if provider == "oci" && module == "oraclecloud_provider" && level != "INFO" && level != "DEBUG" {
+			// a region, compartment or service client Prowler could not set up: it audits the rest as if that were all
+			out.blind = "Prowler could not set up every region, compartment or service client"
+			return
+		}
 		if level != "ERROR" && level != "CRITICAL" {
 			return
 		}
@@ -606,6 +715,14 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 				}
 			}
 			return
+		} else if module == "service" && provider == "oci" {
+			// lib/service/service.py: a thread of one service (a region or compartment) failed; only its name says which
+			m := logOCIThread.FindStringSubmatch(msg)
+			if m == nil {
+				out.blind = "an OCI service error without the service's name"
+				return
+			}
+			service, msg = strings.ToLower(m[1]), msg[len(m[0]):]
 		} else {
 			if !strings.HasSuffix(module, "_service") && !strings.HasSuffix(module, "_provider") && logCheckID.MatchString(module+" -- ") {
 				// a check's own module (services/<svc>/<check>/<check>.py) logs what broke inside it: that check failed
@@ -626,6 +743,15 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 				strings.Contains(msg, "not supported") || strings.Contains(msg, "is not supported"):
 				reason = cloudUnsupported
 			}
+		} else if m := logOCIError.FindStringSubmatch(msg); m != nil {
+			example += cmp.Or(m[3], "error") + " (" + m[2] + ")"
+			switch {
+			// OCI answers a call the policy doesn't allow with 404 NotAuthorizedOrNotFound
+			case strings.Contains(m[2], "NotAuthorized") || m[2] == "NotAuthenticated" || m[1] == "401" || m[1] == "403":
+				reason = cloudDenied
+			case m[1] == "404" || m[1] == "405" || m[1] == "501":
+				reason = cloudUnsupported
+			}
 		} else if m := logClass.FindStringSubmatch(msg); m != nil {
 			if !strings.HasSuffix(example, ": ") && example != "" {
 				example += ": "
@@ -633,7 +759,8 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 			example += m[1]
 			switch {
 			case strings.Contains(m[1], "EndpointConnection") || strings.Contains(m[1], "Timeout") || strings.Contains(m[1], "ConnectionClosed") ||
-				strings.Contains(m[1], "ProxyConnection") || m[1] == "ConnectError" || m[1] == "ServiceRequestError": // httpx, azure-core
+				strings.Contains(m[1], "ProxyConnection") || m[1] == "ConnectError" || m[1] == "ServiceRequestError" || // httpx, azure-core
+				m[1] == "RequestException": // the oci SDK: no answer at all
 				reason = cloudUnreachable
 			case strings.Contains(m[1], "Denied") || strings.Contains(m[1], "Authorization") || strings.Contains(m[1], "Forbidden") ||
 				strings.Contains(msg, m[1]+"[") && (strings.Contains(msg, "<HttpError 403 ") || strings.Contains(msg, "(AuthorizationFailed)")):
@@ -703,6 +830,10 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 	if lr.N <= 0 {
 		out.blind = fmt.Sprintf("a log over %d bytes", maxProwlerLog)
 	}
+	// without Cloud Guard's configuration Prowler drops this check's reporting-region filter, so it can PASS on the error
+	if provider == "oci" && slices.Contains(out.services, "cloudguard") && !slices.Contains(out.checks, "events_rule_cloudguard_problems") {
+		out.checks = append(out.checks, "events_rule_cloudguard_problems")
+	}
 	for _, k := range order {
 		out.gaps = append(out.gaps, *byKey[k])
 	}
@@ -712,7 +843,7 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 // cloudAuth marks Prowler's own start-up failures that mean the credentials don't work (it exits before any check).
 var cloudAuth = regexp.MustCompile(`InvalidClientTokenId|SignatureDoesNotMatch|ExpiredToken|UnrecognizedClientException|NoCredentials|` +
 	`AccessDenied|AuthorizationFailed|ClientAuthenticationError|invalid_grant|AADSTS[0-9]+|RefreshError|DefaultCredentialsError|` +
-	`Failed to load service account credentials`)
+	`Failed to load service account credentials|OCIAuthenticationError|OCIInvalidTenancyError|NotAuthenticated`)
 
 // cloudUnreach marks a Prowler run that could not reach the cloud API at all (endpoint down, cloud-proxy missing or
 // refusing, no DNS): a network problem, not bad credentials.
@@ -753,6 +884,11 @@ func (s *Service) runCloud(ctx context.Context, scanID int64, provider string) e
 		return err
 	}
 	defer os.RemoveAll(out)
+	if c.Config != "" { // no secret in it; 0o644 so a root worker's sandbox user can read it
+		if err := os.WriteFile(filepath.Join(out, "oci.config"), []byte(c.Config), 0o644); err != nil {
+			return err
+		}
+	}
 	user := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
 	if os.Getuid() == 0 { // never run the sandbox as root
 		user = "65534:65534"
@@ -761,7 +897,7 @@ func (s *Service) runCloud(ctx context.Context, scanID int64, provider string) e
 		}
 	}
 	pr := prowler
-	pr.cmd = slices.Concat([]string{provider}, prowler.cmd, c.Args)
+	pr.cmd = slices.Concat([]string{cmp.Or(prowlerProvider[provider], provider)}, prowler.cmd, c.Args)
 	pr.env = slices.Concat(prowler.env, c.Env)
 	if s.CloudProxy != "" && !c.Direct {
 		pr.env = append(pr.env, "HTTPS_PROXY="+s.CloudProxy, "HTTP_PROXY="+s.CloudProxy, "https_proxy="+s.CloudProxy, "http_proxy="+s.CloudProxy)
@@ -816,12 +952,21 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 	defer f.Close()
 	queueUpsert, flush := s.upserter(ctx, scanID, "", provider)
 	ran, accounts := map[string]bool{}, []string{}
+	want, foreign := "", false
+	if c := s.Clouds[provider]; c != nil {
+		want = c.Account
+	}
+	errForeign := &classErr{"scanner_failed", errors.New("prowler: the report names another tenancy than the configured one")}
 	lr := &io.LimitedReader{R: f, N: maxProwlerOutput + 1}
 	counts, err := parseProwler(lr, func(r cloudReport) error {
+		if foreign { // seen ran first for this result
+			return errForeign
+		}
 		return queueUpsert(up{key: s.fingerprint(key("cloud", provider, r.account, r.region, r.check, r.resource)), kind: "cloud",
 			scanner: prowler.name, ruleID: r.check, title: r.title, severity: r.severity, description: r.status, resource: r.resource,
 			resolution: r.remediation, refs: r.refs, account: r.account, region: r.region, service: r.service, compliance: r.compliance})
 	}, func(check, region, account string) {
+		foreign = foreign || want != "" && account != want
 		ran[check+" "+region+" "+account] = true // per account: one scan covers several subscriptions/projects
 		if account != "" && !slices.Contains(accounts, account) {
 			accounts = append(accounts, account)
@@ -835,6 +980,9 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 			err = &classErr{"scanner_failed", err}
 		}
 		return err
+	}
+	if foreign {
+		return errForeign
 	}
 	if err := flush(); err != nil {
 		return err
@@ -861,11 +1009,14 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 		}
 		lg.checks, lg.services, seen = nil, nil, nil
 	}
-	// Only this scan's accounts; another account's findings are never "seen" here.
+	// Only this scan's accounts; another account's findings are never "seen" here. OCI: the account is the whole
+	// tenancy but a failure hits one compartment, so a check or service that errored keeps all its open findings open,
+	// also where it ran. shortcut: per service, not per region; scope it by the record's region if multi-region
+	// tenancies need it.
 	if _, err := s.Pool.Exec(ctx, `UPDATE finding SET last_seen_scan_id = $1
 		WHERE asset = $2 AND kind = 'cloud' AND status = 'open' AND last_seen_scan_id <> $1 AND account = ANY($6)
-		AND ($7 OR rule_id = ANY($8) OR NOT (rule_id || ' ' || coalesce(region, '') || ' ' || account = ANY($3)) AND (rule_id = ANY($4) OR service = ANY($5)))`,
-		scanID, provider, seen, lg.checks, lg.services, accounts, lg.blind != "", lg.dropped); err != nil {
+		AND ($7 OR rule_id = ANY($8) OR ($9 OR NOT (rule_id || ' ' || coalesce(region, '') || ' ' || account = ANY($3))) AND (rule_id = ANY($4) OR service = ANY($5)))`,
+		scanID, provider, seen, lg.checks, lg.services, accounts, lg.blind != "", lg.dropped, provider == "oci"); err != nil {
 		return err
 	}
 	if _, err := s.Pool.Exec(ctx, `UPDATE scan SET cloud_accounts = $2, cloud_results = $3 WHERE id = $1`, scanID, accounts, counts); err != nil {

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-23
+revision_date: 2026-12-08
 ---
 
 # Cloud accounts
@@ -13,10 +13,10 @@ Each failed check on a resource becomes a `cloud` finding with the resource, acc
 | AWS | Available |
 | Azure | Available |
 | Google Cloud | Available |
-| OCI (Oracle Cloud) | **Coming soon** |
+| OCI (Oracle Cloud) | Available |
 
 !!! warning "Tested against emulators only"
-    We tested cloud scans against local emulators of AWS, Azure and Google Cloud, never a real account. A check an emulator can't answer shows up as a coverage gap, never as a pass.
+    We tested cloud scans against local emulators of AWS, Azure, Google Cloud and OCI, never a real account. A service an emulator can't answer shows up as a coverage gap, and its open findings stay open. Some of that service's checks may still count as passed, because the cloud scanner reads a failed call as an empty list.
 
 ## Give Berite read-only access to AWS
 
@@ -72,6 +72,56 @@ Berite scans every project the service account can read. A service whose API is 
 !!! warning "Not verified yet"
     The commands above are standard Google Cloud CLI calls but haven't been run as part of these docs.
 
+## Give Berite read-only access to OCI
+
+Create a user for Berite only, put it in a group of its own, and give that group a read-only policy in the tenancy (the root compartment). Never add the user to the `Administrators` group.
+
+Save the six tenancy-level statements from the "Required Permissions" section of [Prowler's OCI guide](https://docs.prowler.com/user-guide/providers/oci/getting-started-oci#required-permissions), with your group's name, as `berite-audit-policy.json`:
+
+```json
+[
+  "Allow group berite-audit to inspect all-resources in tenancy",
+  "Allow group berite-audit to read all-resources in tenancy",
+  "Allow group berite-audit to read audit-events in tenancy",
+  "Allow group berite-audit to read cloud-guard-config in tenancy",
+  "Allow group berite-audit to read cloud-guard-problems in tenancy",
+  "Allow group berite-audit to read cloud-guard-targets in tenancy"
+]
+```
+
+Then create the user, the group and the policy:
+
+```sh
+oci iam user create --name berite-audit --description "Berite cloud scans"
+oci iam group create --name berite-audit --description "Read-only access for Berite"
+oci iam group add-user --group-id <group-ocid> --user-id <user-ocid>
+oci iam policy create --compartment-id <tenancy-ocid> --name berite-audit --description "Read-only access for Berite" --statements file://berite-audit-policy.json
+```
+
+The `inspect` and `read` verbs can't create, change or delete anything. Unlike the AWS policies, `read all-resources` also lets the user download the objects in your buckets. Prowler's guide lists narrower `inspect` statements per service if you want less; the checks they don't cover then show up as coverage gaps that say "access denied", never as passes.
+
+Make an API key for the user and upload its public half:
+
+```sh
+openssl genrsa -out berite-oci.pem 2048
+openssl rsa -pubout -in berite-oci.pem -out berite-oci-public.pem
+oci iam user api-key upload --user-id <user-ocid> --key-file berite-oci-public.pem
+```
+
+Keep `berite-oci.pem` outside the repository, with mode `0400` and owned by `SCAN_UID`, and put its absolute path in `.env` with the user, the tenancy and its home region:
+
+```sh
+BERITE_OCI_TENANCY_ID=ocid1.tenancy.oc1..<id>
+BERITE_OCI_USER_ID=ocid1.user.oc1..<id>
+BERITE_OCI_KEY_FILE=/etc/berite/berite-oci.pem
+BERITE_OCI_REGION=us-ashburn-1
+```
+
+Set all four or none. Berite works out the key's fingerprint itself, so there is no fingerprint setting. Compose mounts the key read-only into the worker and the Prowler container. Berite scans every compartment of the tenancy, in every region the tenancy is subscribed to. If any compartment can't be read for a service (a policy that leaves it out, or throttling), that service's open findings all stay open for that scan, also in the compartments that answered, and the service shows up as a [coverage gap](coverage-gaps.md). A report that names another tenancy fails the scan with `scanner_failed`.
+
+!!! warning "Not verified yet"
+    The `oci` commands above are standard OCI CLI calls but haven't been run as part of these docs. The `openssl` commands and the `.env` settings were checked against an OCI emulator.
+
 ## Turn it on
 
 1. Put the credentials of each provider in `.env`, as in the sections above.
@@ -82,7 +132,7 @@ Berite scans every project the service account can read. A service whose API is 
 <a href="../assets/screens/scan-start-cloud-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-cloud-mobile-light.webp 1.5x"><img src="../assets/screens/scan-start-cloud-light.webp#only-light" alt="The Start scan form with Cloud account selected and AWS chosen as the provider"></picture></a>
 <a href="../assets/screens/scan-start-cloud-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-cloud-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-start-cloud-dark.webp#only-dark" alt="The Start scan form with Cloud account selected and AWS chosen as the provider"></picture></a>
 
-Or use the API with `aws`, `azure` or `gcp` (`$auth` is set as in [API → Authentication](../api/index.md#authentication)):
+Or use the API with `aws`, `azure`, `gcp` or `oci` (`$auth` is set as in [API → Authentication](../api/index.md#authentication)):
 
 ```sh
 curl -s -H "$auth" -H 'Content-Type: application/json' -d '{"cloud":"azure"}' http://127.0.0.1:8080/v1/scans
@@ -119,6 +169,8 @@ A Google Cloud finding names the project, the region and the resource:
 <a href="../assets/screens/finding-cloud-gcp-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-cloud-gcp-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-cloud-gcp-dark.webp#only-dark" alt="A critical Google Cloud finding: bucket demo-public is publicly accessible, with the service, resource, project, region and remediation"></picture></a>
 
 These screenshots come from scans of emulators: the AWS account is `000000000000`, the Azure subscription is `00000000-0000-0000-0000-000000000001`, and the Google Cloud project is `floci-local`. The second Azure id, `…0002`, is the tenant: Prowler gives it as the account of tenant-wide results (Microsoft Entra), so it is listed next to the subscriptions, under "Subscription or tenant". The 13 Azure services not run come from the emulator: it doesn't offer those services, or answers in a form Prowler can't read. With the API: `GET /v1/scans/{id}` (`cloud_accounts`, `cloud_results`, `coverage_gaps`) and `GET /v1/findings?kind=cloud`.
+
+An OCI scan has one account, the tenancy's OCID. Checks that cover the whole tenancy, such as Cloud Guard and the event rules, show the region `global`, and a bucket shows as `<namespace>/<bucket>`. On the OCI emulator, 8 services are listed as cloud checks not run (analytics, audit, block storage, Cloud Guard, compute, file storage, identity and integration), because the emulator doesn't offer the calls their checks need.
 
 ## What you should know
 

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-27
+revision_date: 2026-12-08
 ---
 
 # Configuration
@@ -104,11 +104,15 @@ Off until you set credentials. Read [Cloud accounts](../use/cloud-accounts.md) f
 | `BERITE_AZURE_CA_FILE` | worker, docker-guard | empty | Absolute path of the PEM file of that emulator's CA, for example `/etc/berite/floci-az-ca.pem`. Only with `BERITE_AZURE_ENDPOINT_URL`. Azure scans then trust this CA instead of the public ones; no other scan does. |
 | `BERITE_GCP_CREDENTIALS_FILE` | worker, docker-guard | empty (off) | Absolute path of a service account key (JSON, `"type": "service_account"`), mode `0400`, owned by `SCAN_UID`. Its `token_uri` must be Google's token endpoint, as in a key Google issues (`https://oauth2.googleapis.com/token`). |
 | `BERITE_GCP_ENDPOINT_URL` | worker | empty (real Google Cloud) | A GCP-compatible API on the cloud network, for tests against an emulator, for example `http://floci-gcp:4588`. The key file's `token_uri` must then be under it (`http://floci-gcp:4588/token`). Needs `BERITE_GCP_CREDENTIALS_FILE`. |
+| `BERITE_OCI_TENANCY_ID`, `BERITE_OCI_USER_ID`, `BERITE_OCI_REGION` | worker | empty (off) | The tenancy's OCID (`ocid1.tenancy.…`), the OCID of a read-only API key user (`ocid1.user.…`) and the tenancy's home region, for example `us-ashburn-1`. Set these three and `BERITE_OCI_KEY_FILE`, or none. Scans still cover every region the tenancy is subscribed to. |
+| `BERITE_OCI_KEY_FILE` | worker, docker-guard | empty (off) | Absolute path of that user's API private key: PEM, RSA, not encrypted, mode `0400`, owned by `SCAN_UID`. Berite works out the fingerprint from it. |
+| `BERITE_OCI_ENDPOINT_URL` | worker | empty (real OCI) | An OCI-compatible API on the cloud network, for tests against an emulator, for example `https://floci-oci:4599`. HTTPS only: signed requests never go over plain HTTP. Needs the four OCI settings above. |
+| `BERITE_OCI_CA_FILE` | worker, docker-guard | empty | Absolute path of the PEM file of that emulator's CA, for example `/etc/berite/floci-oci-ca.pem`. Only with `BERITE_OCI_ENDPOINT_URL`. OCI scans then trust this CA instead of the public ones; no other scan does. |
 | `BERITE_CLOUD_MIN_INTERVAL` | api | `1h` | No new cloud scan of a provider within this long after its last one finished; `0` turns it off. Not passed by Compose. |
 | `BERITE_CLOUD_NETWORK` | worker, docker-guard | `berite_cloud` | The internal Docker network the cloud scanner joins. Compose creates it. |
 | `BERITE_CLOUD_PROXY` | worker | `http://cloud-proxy:3128` in Compose | The allow-list proxy the cloud scanner goes through. A provider with an endpoint setting doesn't use it. |
 
-An endpoint setting is only a scheme, a host and a port from 1 to 65535 (or none): no path, query, user or fragment. It is for an emulator container on `BERITE_CLOUD_NETWORK`: that provider's scans reach it directly, never through `cloud-proxy`. Nothing outside that network can be reached, so a real cloud endpoint or a store on your LAN fails the scan with `cloud_unreachable`. Every container attached to that network can be reached by those scans. The worker refuses to start when an endpoint setting has the wrong form or lacks its credentials, when `BERITE_AZURE_CA_FILE` is set without `BERITE_AZURE_ENDPOINT_URL` or holds no PEM certificate, or when the GCP key file is not a service account key or its `token_uri` is neither Google's (`https://oauth2.googleapis.com/token`) nor, with `BERITE_GCP_ENDPOINT_URL`, under that endpoint. The messages are in [Troubleshooting](troubleshooting.md#the-worker-or-api-doesnt-start).
+An endpoint setting is only a scheme, a host and a port from 1 to 65535 (or none): no path, query, user or fragment. It is for an emulator container on `BERITE_CLOUD_NETWORK`: that provider's scans reach it directly, never through `cloud-proxy`. Nothing outside that network can be reached, so a real cloud endpoint or a store on your LAN fails the scan with `cloud_unreachable`. Every container attached to that network can be reached by those scans. The worker refuses to start when an endpoint setting has the wrong form or lacks its credentials, when `BERITE_AZURE_CA_FILE` or `BERITE_OCI_CA_FILE` is set without its endpoint setting or holds no PEM certificate, when the GCP key file is not a service account key or its `token_uri` is neither Google's (`https://oauth2.googleapis.com/token`) nor, with `BERITE_GCP_ENDPOINT_URL`, under that endpoint, or when only some OCI settings are set, an OCID or the region has the wrong form, or the OCI key file is not an unencrypted PEM RSA private key. The messages are in [Troubleshooting](troubleshooting.md#the-worker-or-api-doesnt-start).
 
 ## Scanner images
 
@@ -130,7 +134,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_NUCLEI_IMAGE` | `berite-nuclei:3.11.1` |
 | `BERITE_ARTEMIS_IMAGE` | `berite-artemis:4.0.0-b1` (built only with `artemis` in `COMPOSE_PROFILES`) |
 | `BERITE_GIT_IMAGE` | `berite-git:2.54.0` |
-| `BERITE_PROWLER_IMAGE` | `berite-prowler:5.50.0` |
+| `BERITE_PROWLER_IMAGE` | `berite-prowler:5.50.0-b1` |
 
 `BERITE_OPENGREP_RULES` (worker, not passed by Compose) mounts a folder of code rules over the image's own, for rule development; see [Adding a code rule](../contribute/rules.md).
 
