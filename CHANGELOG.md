@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/berite-dev/berite/compare/v0.1.3...v0.1.4) (2026-12-08)
+
+
+### Bug Fixes
+
+* **scan:** fix VEX race, big SBOMs, worker lease, VEX version, indexes ([#71](https://github.com/berite-dev/berite/issues/71)) ([38fbfcb](https://github.com/berite-dev/berite/commit/38fbfcb0d7f1ac81b6632f32995e9119cdb4cba5))
+
 ## [0.1.3](https://github.com/berite-dev/berite/compare/v0.1.2...v0.1.3) (2026-12-08)
 
 
