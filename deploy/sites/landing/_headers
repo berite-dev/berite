@@ -8,3 +8,11 @@
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
   Strict-Transport-Security: max-age=31536000
+
+# Cloudflare sends .txt files as text/plain with no charset, so browsers misread the UTF-8 names in them.
+/humans.txt
+  Content-Type: text/plain; charset=utf-8
+/lawyers.txt
+  Content-Type: text/plain; charset=utf-8
+/.well-known/security.txt
+  Content-Type: text/plain; charset=utf-8
