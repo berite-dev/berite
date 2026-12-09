@@ -621,7 +621,7 @@ func TestSecretsOut(t *testing.T) {
 // TestOutbound: the list follows the config in each on/off combination: dbupdate's hosts always, Git hosts only
 // with a token, cloud hosts only for configured providers (from ParseClouds), DAST targets marked internal.
 func TestOutbound(t *testing.T) {
-	gh, gl, _ := NewGitHosts("https://gitlab.example.com")
+	gh, gl, _, _ := NewGitHosts(envOf("BERITE_GITLAB_URL", "https://gitlab.example.com"))
 	aws, _ := ParseClouds(func(k string) string {
 		return map[string]string{"BERITE_AWS_ACCESS_KEY_ID": "a", "BERITE_AWS_SECRET_ACCESS_KEY": "b"}[k]
 	})

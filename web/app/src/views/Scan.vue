@@ -1,8 +1,8 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, all, download, isLive, stateWord, usePoll } from '../api.js'
-import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText, cryptoText, reveal } from '../format.js'
+import { api, all, getRepos, download, isLive, stateWord, usePoll } from '../api.js'
+import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText, cryptoText, reveal, repoProvider, prTag } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 import VexPanel from '../components/VexPanel.vue'
 
@@ -11,7 +11,7 @@ const scan = ref(null) // null = loading
 const error = ref('')
 const saving = ref('')
 const saveError = ref('')
-const scans = ref([]) // every scan, so a repo with a twin on the other provider is named apart
+const scans = ref([]) // every scan, so a repo with a twin on another provider is named apart
 
 async function fetchScan() {
   const s = await (await api(`/v1/scans/${route.params.id}`)).json()
@@ -21,6 +21,7 @@ async function load() {
   error.value = ''
   scan.value = null
   all('/v1/scans', 'scans').then((s) => { scans.value = s }, () => {}) // without them the name lacks the provider only
+  getRepos().catch(() => {}) // without it a self-hosted host reads as GitLab
   try { await fetchScan(); kick() } catch (e) {
     if (e.status === 404) error.value = `There is no scan ${route.params.id}.`
     else if (e.status !== 401) error.value = `Couldn't load scan ${route.params.id}: ${e.message}.`
@@ -122,7 +123,7 @@ const more = (g, grp) => (g.count <= g.examples.length ? '' : grp.check === 'vul
 // shortcut: a cloud scan of several accounts links to its first finding's account only; fine while a scan sees one
 const repo = computed(() => found.value?.[0] && assetOf(found.value[0], scans.value))
 // a PR scan's number, as its provider calls it (GitLab: merge request !n)
-const prText = (s) => (new URL(s.repo).host === 'github.com' ? ['Pull request', `#${s.pr}`] : ['Merge request', `!${s.pr}`])
+const prText = (s) => [repoProvider(s.repo) === 'gitlab' ? 'Merge request' : 'Pull request', prTag(s.repo, s.pr)]
 // "main at 3f9c2a7e5b1d"; a sha ref is its own commit; before the clone there is no commit yet
 const commitText = (s) => {
   const ref = s.ref === 'HEAD' ? 'default branch' : s.ref

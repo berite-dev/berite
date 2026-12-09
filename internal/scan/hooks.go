@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,12 +19,12 @@ import (
 	"github.com/berite-dev/berite/internal/web"
 )
 
-// maxHook caps a webhook body; GitHub and GitLab push/PR payloads are far smaller. shortcut: a push of thousands
-// of files can exceed it (413, no scan); raise it if that happens.
+// maxHook caps a webhook body; GitHub, GitLab and Gitea push/PR payloads are far smaller. shortcut: a push of
+// thousands of files can exceed it (413, no scan); raise it if that happens.
 const maxHook = 1 << 20
 
-// hookSlots is how many unauthenticated GitHub hook bodies are read at once; hookReadTimeout bounds each read (a var
-// for the test). GitLab checks its token before the body, so it needs neither.
+// hookSlots is how many unauthenticated signed-hook bodies (GitHub, Gitea) are read at once; hookReadTimeout bounds
+// each read (a var for the test). GitLab checks its token before the body, so it needs neither.
 var (
 	hookSlots       = make(chan struct{}, 4)
 	hookReadTimeout = 5 * time.Second
@@ -35,7 +36,19 @@ var (
 // → a scan of the head sha that posts feedback; closed (also merged) → its open findings fixed, once per delivery.
 // Anything else, and events for repos that are not registered, → 204. A scan → 202 {"id"}; the scan runs async.
 func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
-	if s.GitHubSecret == "" {
+	s.signedHook(w, r, "github", s.GitHubSecret, "X-Hub-Signature-256", "sha256=", "X-GitHub-Event")
+}
+
+// GiteaHook handles POST /v1/hooks/gitea like GitHubHook (Gitea's payloads are GitHub's shape): X-Gitea-Signature is
+// the bare hex HMAC-SHA256 of the body with BERITE_GITEA_WEBHOOK_SECRET, the event is in X-Gitea-Event. A new commit
+// on a PR is action synchronized, a retarget edited with changes.ref.
+func (s *Service) GiteaHook(w http.ResponseWriter, r *http.Request) {
+	s.signedHook(w, r, "gitea", s.GiteaSecret, "X-Gitea-Signature", "", "X-Gitea-Event")
+}
+
+// signedHook is a webhook whose body is signed with HMAC-SHA256: sigHeader = sigPrefix + its hex digest.
+func (s *Service) signedHook(w http.ResponseWriter, r *http.Request, provider, secret, sigHeader, sigPrefix, eventHeader string) {
+	if secret == "" {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
@@ -59,9 +72,9 @@ func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	m := hmac.New(sha256.New, []byte(s.GitHubSecret))
+	m := hmac.New(sha256.New, []byte(secret))
 	m.Write(body)
-	if !hmac.Equal([]byte(r.Header.Get("X-Hub-Signature-256")), []byte("sha256="+hex.EncodeToString(m.Sum(nil)))) {
+	if !hmac.Equal([]byte(r.Header.Get(sigHeader)), []byte(sigPrefix+hex.EncodeToString(m.Sum(nil)))) {
 		web.JSON(w, http.StatusUnauthorized, map[string]string{"error": "bad signature"})
 		return
 	}
@@ -69,13 +82,14 @@ func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 		Ref, After, Action string
 		Deleted            bool
 		Number             int
-		Changes            struct{ Base json.RawMessage } // set on an edited PR whose target branch changed
+		Changes            struct{ Base, Ref json.RawMessage } // set on an edited PR whose target branch changed (GitHub: base, Gitea: ref)
 		PullRequest        struct {
 			Head struct{ SHA string }
 			Base struct{ Ref string } // the target branch
 		} `json:"pull_request"`
 		Repository struct {
 			HTMLURL       string `json:"html_url"`
+			FullName      string `json:"full_name"`
 			DefaultBranch string `json:"default_branch"`
 		}
 	}
@@ -83,25 +97,37 @@ func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
 		return
 	}
-	switch r.Header.Get("X-GitHub-Event") {
+	repo := ev.Repository.HTMLURL
+	// Gitea builds html_url from the host the request that caused the event came in on (a PR opened through its API
+	// on an IP has http://<ip>/…), so a Gitea repo is its full_name on BERITE_GITEA_URL's host; parseRepo checks it.
+	if provider == "gitea" {
+		repo = "https://" + s.Gitea.Host + "/" + ev.Repository.FullName
+	}
+	// Each provider sends only its own words (GitHub synchronize/changes.base, Gitea synchronized/changes.ref), so
+	// accepting both from either changes nothing; a deleted branch has no `deleted` on Gitea, only a zero sha.
+	switch r.Header.Get(eventHeader) {
 	case "push":
-		if !ev.Deleted && ev.Ref == "refs/heads/"+ev.Repository.DefaultBranch {
-			s.hookScan(w, r, body, "github", ev.Repository.HTMLURL, ev.After, nil, "", false)
+		if deleted := ev.Deleted || ev.After != "" && strings.Trim(ev.After, "0") == ""; !deleted && ev.Ref == "refs/heads/"+ev.Repository.DefaultBranch {
+			s.hookScan(w, r, body, provider, repo, ev.After, nil, "", false)
 			return
 		}
 	case "pull_request":
 		if ev.Action == "closed" {
-			s.hookClose(w, r, body, "github", ev.Repository.HTMLURL, ev.Number)
+			s.hookClose(w, r, body, provider, repo, ev.Number)
 			return
 		}
-		// edited with changes.base = the PR was retargeted: rescan against the new target's file
-		if ev.Action == "opened" || ev.Action == "synchronize" || ev.Action == "reopened" || ev.Action == "edited" && ev.Changes.Base != nil {
-			s.hookScan(w, r, body, "github", ev.Repository.HTMLURL, ev.PullRequest.Head.SHA, &ev.Number, ev.PullRequest.Base.Ref, ev.Action == "edited")
+		// edited with a new target branch = the PR was retargeted: rescan against the new target's file
+		retarget := ev.Action == "edited" && (set(ev.Changes.Base) || set(ev.Changes.Ref))
+		if a := ev.Action; a == "opened" || a == "synchronize" || a == "synchronized" || a == "reopened" || retarget {
+			s.hookScan(w, r, body, provider, repo, ev.PullRequest.Head.SHA, &ev.Number, ev.PullRequest.Base.Ref, retarget)
 			return
 		}
 	}
 	w.WriteHeader(http.StatusNoContent) // ping, other events and actions, other branches
 }
+
+// set: a JSON field that is there and not null.
+func set(v json.RawMessage) bool { return len(v) > 0 && string(v) != "null" }
 
 // GitLabHook handles POST /v1/hooks/gitlab like GitHubHook, authenticated by X-Gitlab-Token =
 // BERITE_GITLAB_WEBHOOK_SECRET (constant-time; GitLab signs nothing, so the token is the only check). Push Hook to the
@@ -191,8 +217,14 @@ func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte,
 	}
 	delivery, sum := hookKey(r, provider, body)
 	var fixed int64
+	var url string
 	errSeen := errors.New("seen")
 	err = pgx.BeginFunc(r.Context(), s.Pool, func(tx pgx.Tx) error {
+		// a repo Berite doesn't know: nothing, not even the delivery's row (ErrNoRows → 204)
+		err := tx.QueryRow(r.Context(), `SELECT url FROM repo WHERE lower(url) = lower($1) AND provider = $2`, canon, provider).Scan(&url)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(r.Context(), `DELETE FROM hook_delivery WHERE received_at < now() - $1::interval`, hookWindow); err != nil {
 			return err
 		}
@@ -203,13 +235,16 @@ func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte,
 			return errSeen
 		}
 		if err == nil {
-			tag, err = tx.Exec(r.Context(), `UPDATE finding SET status = 'fixed', fixed_at = now()
-				WHERE asset = (SELECT url FROM repo WHERE lower(url) = lower($1) AND provider = $2) || $3 AND status = 'open'`, canon, provider, "#pr/"+strconv.Itoa(pr))
+			tag, err = tx.Exec(r.Context(), `UPDATE finding SET status = 'fixed', fixed_at = now() WHERE asset = $1 AND status = 'open'`,
+				url+"#pr/"+strconv.Itoa(pr))
 			fixed = tag.RowsAffected()
 		}
 		return err
 	})
 	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		w.WriteHeader(http.StatusNoContent)
+		return
 	case errors.Is(err, errSeen):
 		slog.Info("webhook delivery already seen", "provider", provider, "pr", pr)
 		web.JSON(w, http.StatusAccepted, map[string]any{"status": "duplicate"})
@@ -228,7 +263,7 @@ func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte,
 const maxQueuedHooks = 5
 
 // deliveryHeader names each provider's delivery id; hookWindow is how long a delivery is remembered.
-var deliveryHeader = map[string]string{"github": "X-GitHub-Delivery", "gitlab": "X-Gitlab-Event-UUID"}
+var deliveryHeader = map[string]string{"github": "X-GitHub-Delivery", "gitlab": "X-Gitlab-Event-UUID", "gitea": "X-Gitea-Delivery"}
 
 const hookWindow = "30 days"
 

@@ -32,7 +32,7 @@ func FuzzMCP(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Cleanup(pool.Close)
-	gh, gl, _ := scan.NewGitHosts("")
+	gh, gl, _, _ := scan.NewGitHosts(func(string) string { return "" })
 	svc := &scan.Service{Pool: pool, Root: f.TempDir(), BlobDir: f.TempDir(), Docker: docker.New(f.TempDir() + "/docker.sock"), GitHub: gh, GitLab: gl}
 	s := New(svc, "on", "fuzz", token)
 	meta := `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`

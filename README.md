@@ -14,7 +14,7 @@ Berite runs open-source security scanners on your own server and merges their re
 - **Code and infrastructure:** static checks for source code and infrastructure-as-code files.
 - **Web apps and container images:** checks against web apps you own (off by default) and images already on your Docker host.
 - **Cloud accounts:** read-only checks of AWS, Azure, Google Cloud and Oracle Cloud (OCI) accounts.
-- **Pull requests, triage and exports:** checks on GitHub and GitLab pull requests; mark findings as false positive or accepted risk; export SBOMs (CycloneDX, SPDX) and SARIF.
+- **Pull requests, triage and exports:** checks on GitHub, GitLab and Gitea pull requests; mark findings as false positive or accepted risk; export SBOMs (CycloneDX, SPDX) and SARIF.
 
 Every scanner runs in a locked-down container on your machine. The scanners and their versions are listed in [lawyers.txt](web/landing/lawyers.txt).
 

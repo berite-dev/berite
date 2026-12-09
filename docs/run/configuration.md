@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-08
+revision_date: 2026-12-09
 ---
 
 # Configuration
@@ -82,6 +82,10 @@ Dormant until you set them. Read [Repositories and pull requests](../use/reposit
 | `BERITE_GITLAB_URL` | api, worker, proxies | `https://gitlab.com` | Your GitLab, `https://host[:port]` with no path. |
 | `BERITE_GITHUB_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the GitHub webhook. Empty: `/v1/hooks/github` answers `404`. |
 | `BERITE_GITLAB_WEBHOOK_SECRET` | api | empty (webhook off) | Secret token of the GitLab webhook. Empty: `/v1/hooks/gitlab` answers `404`. |
+| `BERITE_GITEA_URL` | api, worker, proxies | empty (Gitea off) | Your Gitea, `https://host[:port]` with no path, on a host other than github.com and your GitLab's. Set alone, public repositories clone. A certificate from your own CA, or a self-signed one, also needs `BERITE_GIT_CA_FILE`. |
+| `BERITE_GITEA_TOKEN` | worker | empty | Access token of Berite's Gitea user, for private clones and pull request feedback. Needs `BERITE_GITEA_URL`. |
+| `BERITE_GITEA_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the Gitea webhook. Empty: `/v1/hooks/gitea` answers `404`. Needs `BERITE_GITEA_URL`. |
+| `BERITE_GIT_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your GitLab's or Gitea's HTTPS certificate, for example `/etc/berite/git-ca.pem`. Covers both: put both CAs in the file if they differ. Needs `BERITE_GITLAB_URL` or `BERITE_GITEA_URL`. Trusted only for the hosts in those two settings, next to the public CAs; github.com, the vulnerability data update and cloud scans never trust it. For gitlab.com, leave `BERITE_GITLAB_URL` empty, or gitlab.com trusts the CA too. Certificates only: a file that also holds a private key is refused. The path must be plain, without `..` or `.`. Compose mounts it read-only at the same path, and a path that doesn't exist stops `docker compose up`. See [A private certificate authority](../use/repositories.md#a-private-certificate-authority). |
 | `BERITE_PUBLIC_URL` | worker | empty | The URL your team opens Berite at. Pull request statuses and comments link to `<url>/app/#/scans/<id>`. |
 | `BERITE_REPO_MAX_BYTES` | worker | `2147483648` (2 GiB) | Largest repository tree a scan checks out. Bigger fails with `repo_too_large`. |
 | `BERITE_REPO_MAX_FILES` | worker | `300000` | Most files a scanned repository may have. More fails with `repo_too_large`. |

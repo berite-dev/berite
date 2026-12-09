@@ -29,7 +29,7 @@ test('TC-27 landing page weight ≤ 150 KB (all response bodies as transferred)'
 // so docker/curl/jq are not in the list.
 const TOOL_NAMES = [
   'Gitleaks', 'Syft', 'Grype', 'OSV-Scanner', 'Trivy', 'Opengrep', 'Semgrep', 'ZAP', 'Nuclei', 'Artemis', 'Prowler', 'GuardDog',
-  'Postgres', 'PostgreSQL', 'Debian', 'Alpine', 'JetBrains', 'Playwright', 'Penpot', 'Hadolint', 'GitHub', 'GitLab',
+  'Postgres', 'PostgreSQL', 'Debian', 'Alpine', 'JetBrains', 'Playwright', 'Penpot', 'Hadolint', 'GitHub', 'GitLab', 'Gitea',
   'Jira', 'Aikido', 'Strix', 'SonarQube', 'OpenVAS', 'Anchore',
 ];
 // The landing may name scanners, but each one must be backed by a /lawyers.txt notice. Case-sensitive on purpose:

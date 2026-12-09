@@ -1,15 +1,16 @@
 ---
-revision_date: 2026-11-27
+revision_date: 2026-12-09
 ---
 
 # Webhooks
 
-GitHub and GitLab call these routes on every push and pull or merge request, and Berite queues a scan. They don't take the API token; each checks its own secret instead.
+GitHub, GitLab and Gitea call these routes on every push and pull or merge request, and Berite queues a scan. They don't take the API token; each checks its own secret instead.
 
 | Route | Checks | Secret setting |
 |---|---|---|
 | `POST /v1/hooks/github` | `X-Hub-Signature-256` (HMAC-SHA256 of the body) | `BERITE_GITHUB_WEBHOOK_SECRET` |
 | `POST /v1/hooks/gitlab` | `X-Gitlab-Token` | `BERITE_GITLAB_WEBHOOK_SECRET` |
+| `POST /v1/hooks/gitea` | `X-Gitea-Signature` (HMAC-SHA256 of the body, plain hex) | `BERITE_GITEA_WEBHOOK_SECRET` |
 
 While a secret is unset, its route doesn't exist:
 
@@ -18,15 +19,22 @@ $ curl -s -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8
 {"error":"not found"}
 ```
 
+A delivery signed with another secret is refused:
+
+```console
+$ curl -s -X POST -H 'Content-Type: application/json' -H 'X-Gitea-Event: push' -H 'X-Gitea-Signature: 00' -d '{}' http://127.0.0.1:8080/v1/hooks/gitea
+{"error":"bad signature"}
+```
+
 ## Set it up
 
-1. Publish only the two webhook routes, through a TLS reverse proxy or a tunnel. Keep the app and the rest of the API on your network. A Caddy example:
+1. Publish only the webhook routes, through a TLS reverse proxy or a tunnel. Keep the app and the rest of the API on your network. A Caddy example:
 
     ```
     berite.example.org {
     	@hooks {
     		method POST
-    		path /v1/hooks/github /v1/hooks/gitlab
+    		path /v1/hooks/github /v1/hooks/gitlab /v1/hooks/gitea
     	}
     	handle @hooks {
     		reverse_proxy 127.0.0.1:8080
@@ -41,23 +49,26 @@ $ curl -s -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8
 3. Add the webhook in the provider with the same secret.
     - **GitHub:** Payload URL `https://berite.example.org/v1/hooks/github`, content type `application/json`, events **Pushes** and **Pull requests**.
     - **GitLab:** URL `https://berite.example.org/v1/hooks/gitlab`, the secret token, triggers **Push events** and **Merge request events**.
+    - **Gitea:** a system or organization webhook of type Gitea, Target URL `https://berite.example.org/v1/hooks/gitea`, `POST`, `application/json`, the secret, custom events **Push**, **Pull Request** and **Pull Request Synchronized**. See [Repositories and pull requests](../use/repositories.md#4-the-webhook) for where to add it, and why not per repository.
 4. [Register the repository](repos.md) in Berite. Events for other repositories are ignored.
 
 ## Answers
 
 | Status | Meaning |
 |---|---|
-| `202 {"id": …}` | A scan is queued. A repeat of an event whose scan is still waiting gets that scan's id. |
+| `202 {"id": …, "status": "queued"}` | A scan is queued. A repeat of an event whose scan is still waiting gets that scan's id. |
 | `202 {"id": …, "status": "duplicate"}` | Berite already got this delivery in the last 30 days |
 | `202 {"status": "duplicate"}` | Berite already got this closed or merged pull or merge request delivery in the last 30 days, so it fixes nothing again |
 | `204` | Nothing to do: another event, another branch, or a repository that isn't registered. Also the answer to a closed or merged pull or merge request |
-| `400` | The body isn't JSON, or the event has no commit sha or pull request number, or an invalid target branch name, or (GitHub) the body took over 5 s to arrive |
+| `400` | The body isn't JSON, or the event has no commit sha or pull request number, or an invalid target branch name, or (GitHub, Gitea) the body took over 5 s to arrive |
 | `401` | Wrong signature or token |
 | `404` | The secret isn't set |
 | `413` | The body is over 1 MiB |
-| `429` | The repository already has 5 queued scans, or (GitHub, with `Retry-After`) 4 other GitHub deliveries were being read for the 5 seconds this one waited for its turn; GitHub signs the body, so Berite reads only a few unchecked ones at a time |
+| `429` | The repository already has 5 queued scans, or (GitHub, Gitea, with `Retry-After`) 4 other GitHub or Gitea deliveries were being read for the 5 seconds this one waited for its turn; both sign the body, so Berite reads only a few unchecked ones at a time |
 
-A push to the default branch scans that branch as it is when the scan starts, not the pushed commit. While that scan waits, later pushes use it instead of queueing another one. A pull or merge request is scanned on its own and gets a [check](../use/repositories.md#pull-and-merge-request-checks). A new commit on it cancels its scans of older commits that are still waiting or running, so they don't hold the 5 places or report after the newer commit. Changing its target branch (GitHub `edited`, GitLab `update`) scans it again, even while a scan of the same commit is still waiting. Closing or merging it (GitHub `closed`, GitLab `close` or `merge`) marks its open findings fixed, since it isn't scanned again.
+A push to the default branch scans that branch as it is when the scan starts, not the pushed commit. While that scan waits, later pushes use it instead of queueing another one. A pull or merge request is scanned on its own and gets a [check](../use/repositories.md#pull-and-merge-request-checks). A new commit on it (GitHub `synchronize`, Gitea `synchronized`) cancels its scans of older commits that are still waiting or running, so they don't hold the 5 places or report after the newer commit. Changing its target branch (GitHub and Gitea `edited`, GitLab `update`) scans it again, even while a scan of the same commit is still waiting. Closing or merging it (GitHub and Gitea `closed`, GitLab `close` or `merge`) marks its open findings fixed, since it isn't scanned again.
+
+Gitea also sends its signature as `X-Hub-Signature-256` with a `sha256=` prefix; Berite checks only `X-Gitea-Signature`. For Gitea, Berite finds the repository from `repository.full_name` on your `BERITE_GITEA_URL` host, because Gitea builds the event's repository URL from the address the change came in on.
 
 !!! warning "Not verified yet"
-    Only the `404` answer was run for these docs. A signed delivery from GitHub or GitLab hasn't been tested end to end here.
+    For GitHub and GitLab, only the `404` answer was run for these docs; a signed delivery from them hasn't been tested end to end here. For Gitea, a local Gitea 28.4 container delivered push and pull request events to `/v1/hooks/gitea` and got `202` and `204`, and the `401` above was run.

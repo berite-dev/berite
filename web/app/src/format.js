@@ -1,4 +1,5 @@
 // Formatting shared by the views. Values stay in the API's shape; these only render them.
+import { shallowRef } from 'vue'
 
 export const SEVERITIES = ['critical', 'high', 'medium', 'low']
 export const sevRank = (s) => { const i = SEVERITIES.indexOf(s); return i < 0 ? SEVERITIES.length : i }
@@ -54,15 +55,19 @@ export function shortResource(r) {
 /** owner/repo (GitLab: group/…/project) of a repo URL https://host/owner/repo, as the API's full_name. */
 export const fullName = (url) => url.replace(/^https:\/\/[^/]+\//, '')
 
+// each git host's provider, filled from GET /v1/repos by getRepos(): a self-hosted host can be GitLab or Gitea
+export const gitHosts = shallowRef({})
+/** 'github' | 'gitlab' | 'gitea' of a repo URL; a host the API doesn't list (yet, or any more) reads as GitLab, as before Gitea. */
+export const repoProvider = (url) => { const h = url.split('/')[2]; return gitHosts.value[h] ?? (h === 'github.com' ? 'github' : 'gitlab') }
+
 /**
- * " · GitLab" when another of `urls` has the same owner/repo on another host, else '', so github.com/acme/app
- * and its GitLab twin don't read as one repo; two GitLab hosts with the same path get the host instead. The nbsp keeps
- * "· GitLab" together when a narrow cell wraps.
+ * " · GitLab" when another of `urls` has the same owner/repo on another provider, else '', so github.com/acme/app
+ * and its GitLab or Gitea twin don't read as one repo; two hosts of one provider with the same path get the host
+ * instead. The nbsp keeps "· GitLab" together when a narrow cell wraps.
  */
 export function twin(url, urls) {
-  const host = (u) => u.split('/')[2], prov = (u) => (host(u) === 'github.com' ? 'GitHub' : 'GitLab')
   const twins = urls.filter((u) => u && u !== url && fullName(u) === fullName(url))
-  return twins.length ? ` ·\u00a0${twins.some((u) => prov(u) === prov(url)) ? host(url) : prov(url)}` : ''
+  return twins.length ? ` ·\u00a0${twins.some((u) => repoProvider(u) === repoProvider(url)) ? url.split('/')[2] : providerName(repoProvider(url))}` : ''
 }
 
 /** A ref as people read it: a full commit sha (a PR head) cut to 7 characters, a branch as is. */
@@ -91,8 +96,8 @@ export const riskWhy = (f) => (f.kev == null && f.epss == null ? ''
   : [f.kev && 'Known exploited (CISA KEV)', f.kev && f.kev_ransomware && 'ransomware', epssText(f), f.severity && `${f.severity[0].toUpperCase()}${f.severity.slice(1)} severity`].filter(Boolean)
     .map((p) => p.replace(/ /g, '\u00a0')).join(' · ')) // nbsp: a narrow rail breaks between the parts, never inside one
 
-/** A pull request as its provider writes it: GitHub #12, GitLab merge request !12. */
-export const prTag = (url, n) => `${url.split('/')[2] === 'github.com' ? '#' : '!'}${n}`
+/** A pull request as its provider writes it: GitHub and Gitea #12, GitLab merge request !12. */
+export const prTag = (url, n) => `${repoProvider(url) === 'gitlab' ? '!' : '#'}${n}`
 /** A repo scan's ref, + its PR: "0c5d8e1 #12" */
 export const refText = (s) => shortRef(s.ref) + (s.pr ? ` ${prTag(s.repo, s.pr)}` : '')
 
@@ -246,11 +251,12 @@ const ERRORS = {
   dast_network: 'The DAST network (BERITE_DAST_NETWORK) is missing, not internal, or holds a container that is not an allow-listed target. The worker log names it; fix that, then scan again.',
   request_cap: 'The web app scan ran past its window of BERITE_DAST_MAX_REQUESTS / BERITE_DAST_RATE seconds. Raise the limit, then scan again.',
   git_network: 'The clone sandbox network is missing or not internal (BERITE_GIT_NETWORK). The worker log names it.',
-  clone_failed: 'The repository could not be cloned. Check the branch or commit; a private repository also needs the provider token (BERITE_GITHUB_TOKEN or BERITE_GITLAB_TOKEN).',
+  clone_failed: 'The repository could not be cloned. Check the branch or commit; a private repository also needs the provider token (BERITE_GITHUB_TOKEN, BERITE_GITLAB_TOKEN or BERITE_GITEA_TOKEN).',
+  git_cert: "The Git host's certificate isn't trusted. If your GitLab or Gitea uses an internal or self-signed certificate, set BERITE_GIT_CA_FILE to its CA (PEM), then run docker compose up -d.",
   clone_timeout: 'The clone took over 5 minutes, so Berite stopped it. Check that the Git host is reachable, or scan a smaller repository.',
   repo_too_large: 'The repository is over the size or file limit at that ref (BERITE_REPO_MAX_BYTES, BERITE_REPO_MAX_FILES); nothing was checked out. Raise the limits or scan a smaller ref.',
   repo_deleted: 'The repository was removed from Berite before the scan started. Add it again to scan it.',
-  repo_rejected: 'The worker refused this repository or ref. BERITE_GITLAB_URL may have changed since the repository was added.',
+  repo_rejected: 'The worker refused this repository or ref. BERITE_GITLAB_URL or BERITE_GITEA_URL may have changed since the repository was added.',
   image_missing: 'The image was no longer in this host’s Docker when the scan started. Pull or build it again, then scan again.',
   image_too_large: 'The image is over the size or file limit (BERITE_IMAGE_MAX_BYTES, BERITE_IMAGE_MAX_FILES; 8\u00a0GiB and 500,000 files by default), so it was not scanned. Raise the limits or scan a smaller image.',
   image_unsupported: 'A layer of this image is compressed with zstd or is damaged, so Berite can’t read it and nothing was scanned. Rebuild the image with gzip layers, then scan again.',
@@ -264,7 +270,8 @@ const SBOM_OOM = 'A scanner ran out of memory in its sandbox. The worker log nam
 export const errorText = (e, type) => (type === 'sbom' && e === 'scanner_oom' ? SBOM_OOM : ERRORS[e]) ?? 'The scan failed. The worker log has the details; scan again.'
 
 // providers as GET /v1/repos reports them: token_set comes from the worker (null = none has reported yet)
-const PROVIDERS = { github: ['GitHub', 'BERITE_GITHUB_TOKEN', 'BERITE_GITHUB_WEBHOOK_SECRET'], gitlab: ['GitLab', 'BERITE_GITLAB_TOKEN', 'BERITE_GITLAB_WEBHOOK_SECRET'] }
+const PROVIDERS = { github: ['GitHub', 'BERITE_GITHUB_TOKEN', 'BERITE_GITHUB_WEBHOOK_SECRET'], gitlab: ['GitLab', 'BERITE_GITLAB_TOKEN', 'BERITE_GITLAB_WEBHOOK_SECRET'],
+  gitea: ['Gitea', 'BERITE_GITEA_TOKEN', 'BERITE_GITEA_WEBHOOK_SECRET'] }
 export const providerName = (name) => PROVIDERS[name]?.[0] ?? name
 export function tokenText(p) {
   const [name, env] = PROVIDERS[p.name] ?? [p.name, 'its token']

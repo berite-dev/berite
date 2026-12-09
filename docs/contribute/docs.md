@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-07
+revision_date: 2026-12-09
 ---
 
 # These docs
@@ -48,6 +48,16 @@ BERITE_URL=http://127.0.0.1:8091 BERITE_TOKEN_FILE=/path/to/token node docs/scri
 ```
 
 The script finds the scans and findings it needs, says which one is missing, and writes WebP files of at most 150 KB: the desktop ones from a 1104-pixel-wide window (the narrowest that keeps the list and the details side by side), cropped to the part the page needs, and the phone ones from a 390-pixel-wide window at 1.5x. Name shots to retake only those, for example `node docs/scripts/screenshots.mjs network repos`. Look at every new image before you commit it.
+
+Screens of a Git host's own UI (the Gitea token form, system webhook form, webhook deliveries and a pull request) are desktop only, in that host's light and dark themes: `<name>-light.webp` and `<name>-dark.webp`. Write their HTML as above without the `<source>` element. Take them from a throwaway Gitea with public demo data: an admin with a system webhook to your demo Berite that has at least one delivery, the user the token is for, and a pull request #1 in `demo/NodeGoat` that Berite has scanned. The script fills the forms in but never submits them; the webhook form shows the docs' example URL and an empty secret. For a Gitea at `https://gitea.berite.test:3000` published on `127.0.0.1:3000`:
+
+```sh
+GITEA_URL=https://gitea.berite.test:3000 GITEA_HOST_RULES='MAP gitea.berite.test 127.0.0.1' \
+  GITEA_ADMIN=beriteadmin GITEA_BOT=berite-bot GITEA_PASSWORD_FILE=/path/to/password \
+  node docs/scripts/gitea-screenshots.mjs
+```
+
+The deliveries shot opens the newest delivery on its **Response** tab, so make the last event one that queues a scan.
 
 The diagrams on [Architecture](architecture.md) are hand-written SVG in `docs/assets/diagrams/`, with real text and a `<title>` and `<desc>`. Colours are attributes (`fill="#111a2e"`), not a `<style>` block: the CSP blocks inline styles when someone opens the SVG on its own. Edit only the `-dark.svg` file, then write the light one from it:
 

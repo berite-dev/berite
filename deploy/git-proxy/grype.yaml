@@ -1,4 +1,4 @@
-# grype ignore list for berite-git-proxy. Gate: grype -c deploy/git-proxy/grype.yaml docker:berite-git-proxy:1.11.3-b3 --fail-on high
+# grype ignore list for berite-git-proxy. Gate: grype -c deploy/git-proxy/grype.yaml docker:berite-git-proxy:1.11.3-b5 --fail-on high
 # Each rule is one CVE in one package version, so it stops matching when the image gets a newer OpenSSL.
 # Drop this file when Alpine 3.24 ships openssl > 3.5.9-r1 and the base digest is bumped.
 # OpenSSL 3.5.9-r1: 5 CVEs x libssl3/libcrypto3, no Alpine fix yet. Tinyproxy links only musl and relays CONNECT

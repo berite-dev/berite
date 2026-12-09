@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-08
+revision_date: 2026-12-09
 ---
 
 # What leaves your network
@@ -15,8 +15,8 @@ All of them are HTTPS on port 443 unless a port is named.
 | Destination | Who connects | Turned on by | Default |
 |---|---|---|---|
 | `grype.anchore.io`, `osv-vulnerabilities.storage.googleapis.com`, `vuln.go.dev`, `ghcr.io`, `pkg-containers.githubusercontent.com`, `github.com`, `codeload.github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | `dbupdate`; redirects to other hosts are refused | running `docker compose run --rm dbupdate`, by hand or from your cron | Only when you run it |
-| `github.com`, and your GitLab host (`gitlab.com` unless `BERITE_GITLAB_URL` says otherwise) | Clone containers, through `git-proxy` | `COMPOSE_PROFILES=git` | Off |
-| `api.github.com`, and your GitLab host | The `worker`'s pull request feedback, through `git-api-proxy` | `COMPOSE_PROFILES=git` and a provider token | Off |
+| `github.com`, your GitLab host (`gitlab.com` unless `BERITE_GITLAB_URL` says otherwise), and your Gitea host and port (`BERITE_GITEA_URL`, only when set) | Clone containers, through `git-proxy` | `COMPOSE_PROFILES=git` | Off |
+| `api.github.com`, your GitLab host, and your Gitea host and port | The `worker`'s pull request feedback, through `git-api-proxy` | `COMPOSE_PROFILES=git` and a provider token | Off |
 | AWS API hosts: `<service>[.<region>].amazonaws.com` for the services the cloud scanner reads, `<bucket>.s3[.<region>].amazonaws.com`, `<account>.s3-control.<region>.amazonaws.com` and `<account>.ddb.<region>.amazonaws.com` | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and AWS keys | Off |
 | Azure: `login.microsoftonline.com`, `management.azure.com`, `graph.microsoft.com`, `api.loganalytics.io` and `<vault>.vault.azure.net` | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and the Azure service principal | Off |
 | Google Cloud: `<name>.googleapis.com`, one label before `googleapis.com` (sign-in, API discovery and each service the cloud scanner reads) | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and a GCP key file | Off |
@@ -65,7 +65,11 @@ On a fresh install with nothing turned on:
 {"host":"gitlab.com","feature":"GitLab repo scans (public clones, when COMPOSE_PROFILES has git)","internal":false}
 ```
 
-The API can't see which Compose profiles are on, so it always lists the public clone hosts. They are reachable only when the `git` profile runs `git-proxy`.
+The API can't see which Compose profiles are on, so it always lists the public clone hosts. They are reachable only when the `git` profile runs `git-proxy`. Your Gitea is listed only while `BERITE_GITEA_URL` is set; with `BERITE_GITEA_URL=https://gitea.berite.test:3000` (a test install), the last line is:
+
+```json
+{"host":"gitea.berite.test:3000","feature":"Gitea repo scans (clone, API, PR/MR feedback)","internal":false}
+```
 
 ## No internet at all
 

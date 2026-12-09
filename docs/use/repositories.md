@@ -1,20 +1,20 @@
 ---
-revision_date: 2026-12-03
+revision_date: 2026-12-09
 ---
 
 # Repositories and pull requests
 
-Berite can clone a GitHub or GitLab repository and scan any branch, tag or commit. With a webhook, it scans every push and every pull or merge request, and reports back on it.
+Berite can clone a GitHub, GitLab or Gitea repository and scan any branch, tag or commit. With a webhook, it scans every push and every pull or merge request, and reports back on it.
 
 Repository scans are off until your administrator turns on the `git` profile (`COMPOSE_PROFILES=git`). Without it, you can register a repository but its scans fail with `clone_failed`.
 
 ## Register and scan
 
-1. In **Repositories**, paste the URL, for example `https://github.com/owner/repo`, and select **Add repository**. Only `https://` URLs on github.com or your GitLab host are accepted.
+1. In **Repositories**, paste the URL, for example `https://github.com/owner/repo`, and select **Add repository**. Only `https://` URLs on github.com, your GitLab host or your Gitea host are accepted.
 2. In **Scans**, pick **Repository**, choose it, and type a branch or commit. Leave it empty for the default branch. If a name is both a branch and a tag, Berite scans the branch.
 
-<a href="../assets/screens/repos-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/repos-mobile-light.webp 1.5x"><img src="../assets/screens/repos-light.webp#only-light" alt="The Repositories page: the GitHub and GitLab providers with their token and webhook state, and two registered GitHub repositories, juice-shop and NodeGoat"></picture></a>
-<a href="../assets/screens/repos-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/repos-mobile-dark.webp 1.5x"><img src="../assets/screens/repos-dark.webp#only-dark" alt="The Repositories page: the GitHub and GitLab providers with their token and webhook state, and two registered GitHub repositories, juice-shop and NodeGoat"></picture></a>
+<a href="../assets/screens/repos-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/repos-mobile-light.webp 1.5x"><img src="../assets/screens/repos-light.webp#only-light" alt="The Repositories page: GitHub and GitLab not connected, Gitea connected with webhooks on, and three registered repositories: juice-shop/juice-shop and OWASP/NodeGoat on GitHub, not scanned yet, and demo/NodeGoat on Gitea, whose last scan 5 of pull request #1 is done"></picture></a>
+<a href="../assets/screens/repos-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/repos-mobile-dark.webp 1.5x"><img src="../assets/screens/repos-dark.webp#only-dark" alt="The Repositories page: GitHub and GitLab not connected, Gitea connected with webhooks on, and three registered repositories: juice-shop/juice-shop and OWASP/NodeGoat on GitHub, not scanned yet, and demo/NodeGoat on Gitea, whose last scan 5 of pull request #1 is done"></picture></a>
 
 With the API: `POST /v1/repos {"url":"https://github.com/owner/repo"}`, then `POST /v1/scans {"repo_id":1,"ref":"main"}`. Public repositories need no token.
 
@@ -22,7 +22,7 @@ Each branch, tag or pull request keeps its own findings, so a scan of one never 
 
 ## Pull and merge request checks
 
-When a webhook reports a pull request (GitHub) or merge request (GitLab), Berite scans it and, if it has a token for that provider:
+When a webhook reports a pull request (GitHub, Gitea) or merge request (GitLab), Berite scans it and, if it has a token for that provider:
 
 - sets one commit status named `berite`: failed when the change brings a new critical or high finding that the default branch doesn't have, passed otherwise;
 - keeps one summary comment up to date with the open and new findings by severity, and the top 5 new ones.
@@ -31,12 +31,12 @@ New findings that the repository's `.beriteignore` ignored are counted in both a
 
 A new commit cancels the request's scans of older commits that are still waiting or running; each of those commits gets the status for a canceled scan, and the request's comment keeps showing the newest commit's scan. Once the request is closed or merged, its open findings are marked fixed.
 
-If a code scanner's results are missing from the scan (its report went over a limit, see [Coverage gaps](coverage-gaps.md#kinds-of-gap), Opengrep didn't finish, or gosec could load none of the Go code), Berite can't vouch for the change. The status is then an error (GitHub `error`, GitLab `failed`), which blocks a required check like a failed scan does. Its description names the tool first, for example `Bandit's results are missing (report had over 20000 findings); 0 new (0 critical/high), 0 open`, and the comment lists each such tool under **Not checked**. With the API, that tool is `null` in the scan's `sast_not_reported.by_tool`.
+If a code scanner's results are missing from the scan (its report went over a limit, see [Coverage gaps](coverage-gaps.md#kinds-of-gap), Opengrep didn't finish, or gosec could load none of the Go code), Berite can't vouch for the change. The status is then an error (GitHub and Gitea `error`, GitLab `failed`), which blocks a required check like a failed scan does. Its description names the tool first, for example `Bandit's results are missing (report had over 20000 findings); 0 new (0 critical/high), 0 open`, and the comment lists each such tool under **Not checked**. With the API, that tool is `null` in the scan's `sast_not_reported.by_tool`.
 
-To set this up, your administrator publishes the two webhook routes, sets a webhook secret and adds the webhook in GitHub or GitLab. See [Webhooks](../api/webhooks.md).
+To set this up, your administrator publishes the webhook routes, sets a webhook secret and adds the webhook in GitHub, GitLab or Gitea. See [Webhooks](../api/webhooks.md), and [Gitea](#gitea) below.
 
 !!! warning "Not verified yet"
-    The commit status and the comment need a real GitHub or GitLab repository with a token and a public webhook URL. We haven't run that end to end for these docs.
+    For GitHub and GitLab, the commit status and the comment need a real repository with a token and a public webhook URL. We haven't run that end to end for these docs. For Gitea we ran it against a local Gitea; see [On the pull request](#on-the-pull-request).
 
 ## Tokens
 
@@ -44,8 +44,115 @@ Create a token for Berite only, with the least access that works:
 
 - **GitHub** (`BERITE_GITHUB_TOKEN`): a fine-grained personal access token, for selected repositories only, with an expiry. Contents: read. For pull request checks, also Commit statuses: write and Pull requests: write. Never a classic token: its `repo` scope covers every repository you can reach.
 - **GitLab** (`BERITE_GITLAB_TOKEN`): a project access token (or group access token) with the Developer role and an expiry. `read_repository` to clone; add `api` only for merge request checks. Never a personal access token.
+- **Gitea** (`BERITE_GITEA_TOKEN`): an access token of a user made for Berite, not an admin. `read:repository` to clone. For pull request checks: `write:repository` (for the commit status), `write:issue` (for the comment) and `read:user` (so Berite finds its own comment). `write:repository` also lets the token push, so give it only if you want the checks. See [Gitea](#gitea).
 
 The token stays on the worker. git reads it from a short-lived file next to the clone; it never shows up in URLs, logs, the API or the database.
+
+## GitLab on your own server
+
+Berite uses gitlab.com until you name your own GitLab. In `.env`, with its address (`https://host[:port]`, no path) and a token as in [Tokens](#tokens):
+
+```sh
+COMPOSE_PROFILES=git
+BERITE_GITLAB_URL=https://gitlab.example.org
+BERITE_GITLAB_TOKEN=<the token>
+```
+
+If its certificate comes from your own certificate authority (CA) or is self-signed, follow [A private certificate authority](#a-private-certificate-authority) too. Then run `docker compose up -d`.
+
+!!! warning "Not verified yet"
+    We haven't run Berite against a self-hosted GitLab for these docs, with or without a private CA. GitLab uses the same CA setting and the same code as Gitea, which we did run.
+
+## Gitea
+
+Gitea must serve HTTPS. If its certificate comes from your own certificate authority (CA) or is self-signed, follow [A private certificate authority](#a-private-certificate-authority) too. Without that, every scan fails with `git_cert` and no check is posted.
+
+!!! warning "Tested against a local Gitea only"
+    We tested Gitea against a local Gitea 28.4 container, never a Gitea on the internet. For these docs we ran every step below on it: the token page, the system webhook, the deliveries, a pull request with its commit status and comment, and the settings checks. Its certificate came from a throwaway private CA, then was self-signed. Not tested: other Gitea versions, Gitea behind a reverse proxy, and pull requests from forks.
+
+### 1. A user and a token for Berite
+
+1. Make a Gitea user for Berite, not an admin, and give it **Write** access to each repository Berite scans: as a collaborator, or through an organization team.
+2. Signed in as that user, open **Settings → Applications** and fill in **Generate New Token**:
+    - **Token Name:** `berite`.
+    - **Repository and Organization Access:** **All** if any of the repositories is private, else **Public only**.
+    - **repository:** **Read and Write**, **issue:** **Read and Write**, **user:** **Read**. Without pull request checks: **repository:** **Read** only.
+
+    Select **Generate Token** and copy it: Gitea shows it once.
+
+<a href="../assets/screens/gitea-token-light.webp"><img src="../assets/screens/gitea-token-light.webp#only-light" alt="Gitea's Generate New Token form: name berite, access All, issue and repository set to Read and Write, user set to Read, every other permission No Access"></a>
+<a href="../assets/screens/gitea-token-dark.webp"><img src="../assets/screens/gitea-token-dark.webp#only-dark" alt="Gitea's Generate New Token form: name berite, access All, issue and repository set to Read and Write, user set to Read, every other permission No Access"></a>
+
+### 2. Settings
+
+In `.env`, with your Gitea's address (`https://host[:port]`, no path) and a new secret from `openssl rand -hex 32`:
+
+```sh
+COMPOSE_PROFILES=git
+BERITE_GITEA_URL=https://gitea.example.org
+BERITE_GITEA_TOKEN=<the token>
+BERITE_GITEA_WEBHOOK_SECRET=<the secret>
+```
+
+Then run `docker compose up -d`. **Repositories** now lists Gitea as connected, with webhooks on. See [Configuration](../run/configuration.md#repositories-and-pull-requests) for the rules of each setting. With a certificate from your own CA, add `BERITE_GIT_CA_FILE` as in [A private certificate authority](#a-private-certificate-authority).
+
+### 3. Register the repository
+
+Paste its URL, for example `https://gitea.example.org/owner/repo`, in **Repositories**. With the API: `POST /v1/repos {"url":"https://gitea.example.org/owner/repo"}`; see [Repositories](../api/repos.md#register-a-repository).
+
+### 4. The webhook
+
+Add one **system webhook**, or one webhook per organization, not one per repository. Everyone who can see a webhook can read its secret, and with Berite's secret a repository admin could send fake events for every other registered repository.
+
+1. Publish `/v1/hooks/gitea` as described in [Webhooks](../api/webhooks.md#set-it-up).
+2. As a Gitea admin: **Site Administration → Integrations → Webhooks**, then under **System Webhooks**, **Add Webhook → Gitea**. For an organization instead: the organization's **Settings → Webhooks → Add Webhook → Gitea**.
+3. Fill in:
+    - **Target URL:** `https://berite.example.org/v1/hooks/gitea`
+    - **HTTP Method:** `POST`, **POST Content Type:** `application/json`
+    - **Secret:** the value of `BERITE_GITEA_WEBHOOK_SECRET`
+    - **Trigger On:** **Custom Events…**, then **Push**, **Pull Request** and **Pull Request Synchronized** (new commits on a pull request)
+4. Select **Add Webhook**.
+
+<a href="../assets/screens/gitea-webhook-light.webp"><img src="../assets/screens/gitea-webhook-light.webp#only-light" alt="Gitea's Add System Webhook form: target URL https://berite.example.org/v1/hooks/gitea, POST, application/json, an empty secret field, and custom events with Push, Pull Request and Pull Request Synchronized checked"></a>
+<a href="../assets/screens/gitea-webhook-dark.webp"><img src="../assets/screens/gitea-webhook-dark.webp#only-dark" alt="Gitea's Add System Webhook form: target URL https://berite.example.org/v1/hooks/gitea, POST, application/json, an empty secret field, and custom events with Push, Pull Request and Pull Request Synchronized checked"></a>
+
+Gitea refuses to deliver to private addresses by default. If Berite's webhook URL resolves to a LAN address, add Berite's IP address or network (CIDR), or `private`, to `ALLOWED_HOST_LIST` in the `[security]` section of Gitea's `app.ini` (`[webhook]` before Gitea 28). A host name isn't enough for a private address. Our test Gitea used `ALLOWED_HOST_LIST = private`.
+
+The webhook's page lists each delivery under **Recent Deliveries**, with Berite's answer on the **Response** tab: `202` and the scan's id when a scan is queued, `204` when there is nothing to do, for example a push to another branch, and `401 {"error":"bad signature"}` when the secrets differ. See [Answers](../api/webhooks.md#answers).
+
+<a href="../assets/screens/gitea-deliveries-light.webp"><img src="../assets/screens/gitea-deliveries-light.webp#only-light" alt="Gitea's Recent Deliveries with one delivery open on the Response tab: status 202, Berite's response headers, and the body {&quot;id&quot;:4,&quot;status&quot;:&quot;queued&quot;}"></a>
+<a href="../assets/screens/gitea-deliveries-dark.webp"><img src="../assets/screens/gitea-deliveries-dark.webp#only-dark" alt="Gitea's Recent Deliveries with one delivery open on the Response tab: status 202, Berite's response headers, and the body {&quot;id&quot;:4,&quot;status&quot;:&quot;queued&quot;}"></a>
+
+### On the pull request
+
+Each scan of a pull request sets the commit status `berite` and keeps one comment by Berite's user up to date, as described in [Pull and merge request checks](#pull-and-merge-request-checks). Here the pull request adds a route that passes a query parameter to `eval`: the check failed with 2 new high findings. After each new commit, Berite edited the same comment for the newest commit.
+
+<a href="../assets/screens/gitea-pr-light.webp"><img src="../assets/screens/gitea-pr-light.webp#only-light" alt="A Gitea pull request with three commits. Berite's comment, marked edited, says it scanned the newest commit: 375 open findings, 2 new, both high, with a table by severity and the 2 new code findings in app/routes/calc.js. The checks box says Some required checks failed, with berite: 2 new (2 critical/high), 375 open"></a>
+<a href="../assets/screens/gitea-pr-dark.webp"><img src="../assets/screens/gitea-pr-dark.webp#only-dark" alt="A Gitea pull request with three commits. Berite's comment, marked edited, says it scanned the newest commit: 375 open findings, 2 new, both high, with a table by severity and the 2 new code findings in app/routes/calc.js. The checks box says Some required checks failed, with berite: 2 new (2 critical/high), 375 open"></a>
+
+In Berite, the scan's heading ends with the pull request's number. Its **New in this scan** compares with the pull request's last scan, not with the default branch, so it can be 0 while the check counts 2 new.
+
+<a href="../assets/screens/scan-pr-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-pr-mobile-light.webp 1.5x"><img src="../assets/screens/scan-pr-light.webp#only-light" alt="Berite's scan page: Scan 5 of demo/NodeGoat@51caa43 #1, done, 375 open findings, 0 new in this scan, 0 fixed by this scan"></picture></a>
+<a href="../assets/screens/scan-pr-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-pr-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-pr-dark.webp#only-dark" alt="Berite's scan page: Scan 5 of demo/NodeGoat@51caa43 #1, done, 375 open findings, 0 new in this scan, 0 fixed by this scan"></picture></a>
+
+## A private certificate authority
+
+If your GitLab or Gitea has an HTTPS certificate from your own certificate authority (CA), or a self-signed one, Berite refuses it until you give it that CA. Until then, every scan of it fails with `git_cert` and no check is posted. Your administrator sets this up once:
+
+1. Get the CA certificate as a PEM file, a text file that starts with `-----BEGIN CERTIFICATE-----`, from whoever issued the server's certificate. For a self-signed certificate, use the certificate itself. If the server doesn't send its intermediate certificates, add them to the same file. With both a GitLab and a Gitea on different CAs, put both CAs in the file. Put certificates only in it, never the CA's private key: Berite refuses a file that holds a key, and some PKI tools write the key and the certificate into one `.pem` file.
+2. Copy it to the Berite server, for example to `/etc/berite/git-ca.pem`, and make it readable: `chmod 644 /etc/berite/git-ca.pem`. A CA certificate is public, so that is safe. Write the path plainly, without `..` or `.` in it: Berite refuses any other path at startup.
+3. Check it against your server from the Berite server:
+
+    ```sh
+    curl -sS -o /dev/null -w '%{http_code}\n' --cacert /etc/berite/git-ca.pem https://gitea.example.org/
+    ```
+
+    It prints a status such as `200`. With the wrong CA, curl says `curl: (60) SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)`.
+
+4. In `.env`, add `BERITE_GIT_CA_FILE=/etc/berite/git-ca.pem`, then run `docker compose up -d`. Compose recreates `docker-guard` and `worker`. If you later change the file but not its path, run `docker compose restart worker`.
+5. Scan the repository again: a scan that failed with `git_cert` isn't retried.
+
+Berite trusts this CA only for the hosts in `BERITE_GITLAB_URL` and `BERITE_GITEA_URL`, next to the public CAs, so a GitLab with a public certificate and a Gitea with a private one work together. github.com, the vulnerability data update and cloud scans never trust it. For gitlab.com, leave `BERITE_GITLAB_URL` empty: set to `https://gitlab.com`, gitlab.com would trust your CA too. See [Configuration](../run/configuration.md#repositories-and-pull-requests) for the setting's rules, and [Troubleshooting](../run/troubleshooting.md#the-worker-or-api-doesnt-start) if the worker doesn't start.
 
 ## Limits
 

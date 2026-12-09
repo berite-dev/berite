@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -333,6 +334,19 @@ func TestGoModCache(t *testing.T) {
 		if p, err := goModCache(v); err == nil || p != "" || !strings.Contains(err.Error(), "BERITE_GO_MODCACHE") {
 			t.Errorf("%q accepted: %q %v", v, p, err)
 		}
+	}
+}
+
+// TestFileRoots: a CA or key setting reaches docker-guard as a bind root only when it is a regular file (a symlink
+// to one too); a folder, a missing path, a device or "" is left out.
+func TestFileRoots(t *testing.T) {
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.pem")
+	os.WriteFile(ca, []byte("x"), 0o644)
+	os.Symlink(ca, filepath.Join(dir, "link.pem"))
+	got := fileRoots("", dir, filepath.Join(dir, "nope.pem"), "/dev/null", ca, filepath.Join(dir, "link.pem"))
+	if want := []string{ca, filepath.Join(dir, "link.pem")}; !slices.Equal(got, want) {
+		t.Errorf("fileRoots: %q, want %q", got, want)
 	}
 }
 

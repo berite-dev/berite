@@ -180,19 +180,35 @@ func TestOutboundProxies(t *testing.T) {
 		return out
 	}
 
-	for _, gitlab := range []string{"", "https://gitlab.example.com:8443"} {
-		gh, gl, err := NewGitHosts(gitlab)
+	for _, c := range [][]string{{}, {"BERITE_GITLAB_URL=https://gitlab.example.com:8443"},
+		{"BERITE_GITLAB_URL=https://gitlab.example.com:8443", "BERITE_GITEA_URL=https://gitea.example.com:3000"},
+		{"BERITE_GITEA_URL=https://gitea.example.com"}} {
+		gh, gl, gt, err := NewGitHosts(func(k string) string {
+			for _, kv := range c {
+				if v, ok := strings.CutPrefix(kv, k+"="); ok {
+					return v
+				}
+			}
+			return ""
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		env := "BERITE_GITLAB_URL=" + gitlab
-		clone, feedback := filter("BERITE_PROXY_ROLE=clone", env), filter("BERITE_PROXY_ROLE=feedback", env)
+		name := strings.Join(c, " ")
+		clone, feedback := filter(append([]string{"BERITE_PROXY_ROLE=clone"}, c...)...), filter(append([]string{"BERITE_PROXY_ROLE=feedback"}, c...)...)
+		all := func(d []destination) []string {
+			return slices.Concat(listed(d, "GitHub"), listed(d, "GitLab"), listed(d, "Gitea"))
+		}
 		// no tokens: public clones only
-		d := outbound(nil, []GitHost{gh, gl}, nil, nil)
-		same("clone "+gitlab, slices.Concat(listed(d, "GitHub"), listed(d, "GitLab")), clone)
-		// both tokens: clones + API (feedback)
-		d = outbound(map[string]bool{"github": true, "gitlab": true}, []GitHost{gh, gl}, nil, nil)
-		same("clone+feedback "+gitlab, slices.Concat(listed(d, "GitHub"), listed(d, "GitLab")), slices.Compact(slices.Sorted(slices.Values(slices.Concat(clone, feedback)))))
+		same("clone "+name, all(outbound(nil, []GitHost{gh, gl, gt}, nil, nil)), clone)
+		// every token: clones + API (feedback)
+		d := outbound(map[string]bool{"github": true, "gitlab": true, "gitea": true}, []GitHost{gh, gl, gt}, nil, nil)
+		same("clone+feedback "+name, all(d), slices.Compact(slices.Sorted(slices.Values(slices.Concat(clone, feedback)))))
+		// Gitea is in both lists exactly when it is configured
+		if hasGitea := strings.Contains(name, "GITEA"); hasGitea != slices.ContainsFunc(clone, func(l string) bool { return strings.Contains(l, "gitea") }) ||
+			hasGitea != slices.ContainsFunc(feedback, func(l string) bool { return strings.Contains(l, "gitea") }) || hasGitea != (len(listed(d, "Gitea")) == 1) {
+			t.Errorf("%s: Gitea in clone %v, feedback %v, outbound %v", name, clone, feedback, listed(d, "Gitea"))
+		}
 	}
 
 	key := gcpKeyFile(t, googleKey)

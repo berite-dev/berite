@@ -22,7 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// forge is a fake GitHub or GitLab REST API: commit statuses, the token owner (/user), PR comments / MR notes. It
+// forge is a fake GitHub, GitLab or Gitea REST API: commit statuses, the token owner (/user), PR comments / MR notes. It
 // answers 401 without the token and 403 when someone edits a comment they don't own, like the real ones.
 type forge struct {
 	*httptest.Server
@@ -65,7 +65,7 @@ func fakeForge(t *testing.T, provider, token, project string, pr int) *forge {
 	}
 	list := func(w http.ResponseWriter, r *http.Request) {
 		out := []map[string]any{}
-		if r.URL.Query().Get("page") == "1" {
+		if r.URL.Query().Get("page") == "1" || provider == "gitea" { // Gitea ignores page: every comment, every time
 			for _, c := range f.comments {
 				who := map[string]any{"login": c.User}
 				if provider == "gitlab" {
@@ -112,12 +112,13 @@ func fakeForge(t *testing.T, provider, token, project string, pr int) *forge {
 		w.Write([]byte(`{}`))
 	}
 	n := strconv.Itoa(pr)
-	if provider == "github" {
-		mux.HandleFunc("GET /user", auth(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, `{"login":%q}`, forgeUser) }))
-		mux.HandleFunc("POST /repos/"+project+"/statuses/{sha}", auth(status))
-		mux.HandleFunc("GET /repos/"+project+"/issues/"+n+"/comments", auth(list))
-		mux.HandleFunc("POST /repos/"+project+"/issues/"+n+"/comments", auth(create))
-		mux.HandleFunc("PATCH /repos/"+project+"/issues/comments/{id}", auth(edit))
+	if provider != "gitlab" { // Gitea: GitHub's routes under /api/v1
+		v := map[string]string{"gitea": "/api/v1"}[provider]
+		mux.HandleFunc("GET "+v+"/user", auth(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, `{"login":%q}`, forgeUser) }))
+		mux.HandleFunc("POST "+v+"/repos/"+project+"/statuses/{sha}", auth(status))
+		mux.HandleFunc("GET "+v+"/repos/"+project+"/issues/"+n+"/comments", auth(list))
+		mux.HandleFunc("POST "+v+"/repos/"+project+"/issues/"+n+"/comments", auth(create))
+		mux.HandleFunc("PATCH "+v+"/repos/"+project+"/issues/comments/{id}", auth(edit))
 	} else {
 		// The project id is the escaped path (g%2Fsub%2Fp): one segment, so a raw "/" in it would 404 here.
 		p := "/api/v4/projects/" + strings.ReplaceAll(project, "/", "%2F")
@@ -142,16 +143,16 @@ func randHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// gitDBService is a dbService with both providers configured: repos on github.com and gitlab.test, unique owner
-// names per run, and everything the test registers deleted afterwards.
+// gitDBService is a dbService with every provider configured: repos on github.com, gitlab.test and gitea.test,
+// unique owner names per run, and everything the test registers deleted afterwards.
 func gitDBService(t *testing.T) (*Service, context.Context, string) {
 	t.Helper()
 	s, ctx := dbService(t, t.TempDir())
-	gh, gl, err := NewGitHosts("https://gitlab.test")
+	gh, gl, gt, err := NewGitHosts(envOf("BERITE_GITLAB_URL", "https://gitlab.test", "BERITE_GITEA_URL", "https://gitea.test"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.GitHub, s.GitLab = gh, gl
+	s.GitHub, s.GitLab, s.Gitea = gh, gl, gt
 	s.RepoMaxBytes, s.RepoMaxFiles = 1<<30, 300000
 	owner := "bt" + randHex(4)
 	t.Cleanup(func() {
@@ -246,9 +247,10 @@ func TestReposAndHooks(t *testing.T) {
 		}
 	}
 	json.Unmarshal(b, &list)
-	if code != 200 || len(list.Repos) < 2 || list.Repos[0].ID != gl.ID || len(list.Providers) != 2 ||
+	if code != 200 || len(list.Repos) < 2 || list.Repos[0].ID != gl.ID || len(list.Providers) != 3 ||
 		list.Providers[0].Name != "github" || list.Providers[0].TokenSet == nil || !*list.Providers[0].TokenSet || !list.Providers[0].Webhook ||
-		list.Providers[1].Host != "gitlab.test" || list.Providers[1].TokenSet == nil || *list.Providers[1].TokenSet {
+		list.Providers[1].Host != "gitlab.test" || list.Providers[1].TokenSet == nil || *list.Providers[1].TokenSet ||
+		list.Providers[2].Name != "gitea" || list.Providers[2].Host != "gitea.test" || list.Providers[2].Webhook {
 		t.Errorf("list: %d %s", code, b)
 	}
 	if bytes.Contains(b, []byte(s.GitHubSecret)) || bytes.Contains(b, []byte(s.GitLabSecret)) {
@@ -514,24 +516,24 @@ func TestReposAndHooks(t *testing.T) {
 	}
 }
 
-// TestFeedback posts the summary of a seeded PR/MR scan to fake GitHub and GitLab APIs, twice: one status per scan,
-// one comment created then edited (never a second one), a look-alike comment by someone else left alone, repo text
-// escaped, the app link; a failed scan gets an error status; no token = no request at all.
+// TestFeedback posts the summary of a seeded PR/MR scan to fake GitHub, GitLab and Gitea APIs, twice: one status per
+// scan, one comment created then edited (never a second one), a look-alike comment by someone else left alone, repo
+// text escaped, the app link; a failed scan gets an error status; no token = no request at all.
 func TestFeedback(t *testing.T) {
-	for _, provider := range []string{"github", "gitlab"} {
+	for _, provider := range []string{"github", "gitlab", "gitea"} {
 		t.Run(provider, func(t *testing.T) {
 			s, ctx, owner := gitDBService(t)
 			project, base := owner+"/app", "https://github.com/"
-			if provider == "gitlab" {
+			switch provider {
+			case "gitlab":
 				project, base = owner+"/sub/app", "https://gitlab.test/"
+			case "gitea":
+				base = "https://gitea.test/"
 			}
 			token := "fake-" + randHex(16)
 			f := fakeForge(t, provider, token, project, 5)
 			h := s.host(provider)
-			h.API = f.URL
-			if provider == "gitlab" {
-				h.API += "/api/v4"
-			}
+			h.API = f.URL + map[string]string{"gitlab": "/api/v4", "gitea": "/api/v1"}[provider]
 			s.PublicURL = "https://berite.example"
 			var repoID int64
 			if err := s.Pool.QueryRow(ctx, `INSERT INTO repo (provider, url) VALUES ($1, $2) RETURNING id`, provider, base+project).Scan(&repoID); err != nil {
@@ -618,6 +620,42 @@ func TestFeedback(t *testing.T) {
 			}
 			if c := f.comments[2].Body; !strings.HasPrefix(c, summaryMarker) || !strings.Contains(c, "could not scan") || !strings.Contains(c, "`clone_failed`") {
 				t.Errorf("comment after the failed scan: %q", c)
+			}
+		})
+	}
+}
+
+// TestFeedbackSameCommit: two scans of one PR head (a retarget rescans the same commit). The newer one posts first; the
+// older one ending late then leaves both the commit status and the comment alone.
+func TestFeedbackSameCommit(t *testing.T) {
+	for _, provider := range []string{"github", "gitea"} {
+		t.Run(provider, func(t *testing.T) {
+			s, ctx, owner := gitDBService(t)
+			project, base := owner+"/app", map[string]string{"github": "https://github.com/", "gitea": "https://gitea.test/"}[provider]
+			token := "fake-" + randHex(16)
+			f := fakeForge(t, provider, token, project, 5)
+			h := s.host(provider)
+			h.API, h.Token = f.URL+map[string]string{"gitea": "/api/v1"}[provider], token
+			var repoID, older, newer int64
+			if err := s.Pool.QueryRow(ctx, `INSERT INTO repo (provider, url) VALUES ($1, $2) RETURNING id`, provider, base+project).Scan(&repoID); err != nil {
+				t.Fatal(err)
+			}
+			sha := randHex(20)
+			for _, c := range []struct {
+				id     *int64
+				status string
+			}{{&older, "failed"}, {&newer, "done"}} {
+				if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, repo_id, ref, commit_sha, pr, status, error) VALUES ($1, $2, $3, $4, $4, 5, $5,
+					CASE WHEN $5 = 'failed' THEN 'clone_failed' END) RETURNING id`, base+project, scanners, repoID, sha, c.status).Scan(c.id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.feedback(ctx, newer)
+			s.feedback(ctx, older)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.bad != 0 || len(f.statuses) != 1 || f.statuses[0]["state"] != "success" || f.statuses[0]["sha"] != sha || f.creates != 1 || f.edits != 0 {
+				t.Errorf("%d bad, statuses %+v, %d comments created, %d edited; want only the newer scan's", f.bad, f.statuses, f.creates, f.edits)
 			}
 		})
 	}

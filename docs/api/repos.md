@@ -1,10 +1,10 @@
 ---
-revision_date: 2026-11-05
+revision_date: 2026-12-09
 ---
 
 # Repositories
 
-Register a GitHub or GitLab repository before you scan it with `{"repo_id": …}`. See [Repositories and pull requests](../use/repositories.md) for the setup.
+Register a GitHub, GitLab or Gitea repository before you scan it with `{"repo_id": …}`. See [Repositories and pull requests](../use/repositories.md) for the setup.
 
 ## Register a repository
 
@@ -19,10 +19,17 @@ Location: /v1/repos/3
 {"id":3,"provider":"github","url":"https://github.com/berite-dev/berite","full_name":"berite-dev/berite","created_at":"2026-11-05T05:05:48.57102Z"}
 ```
 
-The host must be github.com (`owner/repo`) or your GitLab host (`group/project`, with any subgroups). A URL with `http://`, credentials, a port, a query or a fragment is refused:
+The host must be github.com (`owner/repo`), your GitLab host (`group/project`, with any subgroups) or your Gitea host (`owner/repo`). A URL with `http://`, credentials, a query or a fragment is refused (the JSON escapes `<` and `>` as `\u003c` and `\u003e`):
 
 ```json
-{"error":"url must be https://github.com/<owner>/<repo> or https://gitlab.com/<group>/<project>, without credentials, query or fragment"}
+{"error":"url must be https://github.com/\u003cowner\u003e/\u003crepo\u003e or https://gitlab.com/\u003cgroup\u003e/\u003cproject\u003e, without credentials, query or fragment"}
+```
+
+So is a URL on another host, or with a port other than the one in `BERITE_GITLAB_URL` or `BERITE_GITEA_URL`. With Gitea set up, both messages name it too. On a test install with `BERITE_GITEA_URL=https://gitea.berite.test:3000`:
+
+```json
+{"error":"url must be https://github.com/\u003cowner\u003e/\u003crepo\u003e or https://gitlab.com/\u003cgroup\u003e/\u003cproject\u003e or https://gitea.berite.test:3000/\u003cowner\u003e/\u003crepo\u003e, without credentials, query or fragment"}
+{"error":"host must be github.com or gitlab.com (BERITE_GITLAB_URL) or gitea.berite.test:3000 (BERITE_GITEA_URL)"}
 ```
 
 ## List repositories
@@ -41,7 +48,11 @@ The host must be github.com (`owner/repo`) or your GitLab host (`group/project`,
 }
 ```
 
-`token_set` is `null` until a worker has started.
+`token_set` is `null` until a worker has started. Gitea is listed only while `BERITE_GITEA_URL` is set; on the test install:
+
+```json
+{"name":"gitea","host":"gitea.berite.test:3000","token_set":true,"webhook":true}
+```
 
 ## Remove a repository
 

@@ -3,6 +3,9 @@ package scan
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,61 +27,171 @@ import (
 	"github.com/berite-dev/berite/internal/web"
 )
 
-// GitHub + GitLab with tokens from .env (shortcut: a PoC stand-in for a GitHub App / GitLab OAuth). A registered
-// repo is cloned per scan in a sandbox and then scanned like a path; PR/MR scans post feedback.
+// GitHub, GitLab and Gitea with tokens from .env (shortcut: a PoC stand-in for a GitHub App / GitLab OAuth). A
+// registered repo is cloned per scan in a sandbox and then scanned like a path; PR/MR scans post feedback.
 
 // GitHost is one git provider.
 type GitHost struct {
-	Name  string // github | gitlab
-	Host  string // host[:port] repo URLs must have: github.com, or BERITE_GITLAB_URL's (lower case)
-	Web   string // clone base: https://github.com, BERITE_GITLAB_URL; tests point it at a local git server
-	API   string // REST base: https://api.github.com, BERITE_GITLAB_URL + /api/v4
+	Name  string // github | gitlab | gitea
+	Host  string // host[:port] repo URLs must have: github.com, or BERITE_GITLAB_URL's / BERITE_GITEA_URL's (lower case); "" = off
+	Web   string // clone base: https://github.com, BERITE_GITLAB_URL, BERITE_GITEA_URL; tests point it at a local git server
+	API   string // REST base: https://api.github.com, BERITE_GITLAB_URL + /api/v4, BERITE_GITEA_URL + /api/v1
 	Token string // worker only, from .env; "" = public clones only and no feedback
+	CA    string // worker only: BERITE_GIT_CA_FILE when this host's URL is set ("" = the default trust store)
+	// client trusts the system roots plus CA, for this host's API only; nil = gitHTTP
+	client *http.Client
+	// custom: the user set this host's URL (BERITE_GITLAB_URL, BERITE_GITEA_URL), the only hosts a cert error can
+	// mean a missing BERITE_GIT_CA_FILE (git_cert + the hint); github.com and the default gitlab.com never trust it
+	custom bool
 }
 
-// NewGitHosts returns the two providers for BERITE_GITLAB_URL ("" = https://gitlab.com): https, a host, nothing else.
-func NewGitHosts(gitlabURL string) (gh, gl GitHost, err error) {
-	u, err := url.Parse(cmp.Or(gitlabURL, "https://gitlab.com"))
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
-		return gh, gl, errors.New("BERITE_GITLAB_URL: want https://<host>[:port] (no path, no credentials)")
+// untrustedCert is the fix a certificate error on a custom GitLab or Gitea host names.
+const untrustedCert = "the git host's certificate isn't trusted: set BERITE_GIT_CA_FILE"
+
+// GitCA reads BERITE_GIT_CA_FILE (worker): a PEM file with the CA(s) of BERITE_GITLAB_URL's and BERITE_GITEA_URL's
+// hosts. Only those two hosts trust it, and only when their URL is set: never github.com or the default gitlab.com.
+func GitCA(getenv func(string) string, gl, gt *GitHost) error {
+	f := getenv("BERITE_GIT_CA_FILE")
+	if f == "" {
+		return nil
+	}
+	set := map[*GitHost]bool{gl: gl.custom, gt: gt.custom}
+	if !set[gl] && !set[gt] {
+		return errors.New("BERITE_GIT_CA_FILE needs BERITE_GITLAB_URL or BERITE_GITEA_URL: it is trusted only for those hosts")
+	}
+	if set[gl] && slices.Contains([]string{"github.com:443", "api.github.com:443"}, hostPort(gl.Host)) {
+		return errors.New("BERITE_GIT_CA_FILE: BERITE_GITLAB_URL is github.com's, which never trusts a private CA")
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		roots = x509.NewCertPool()
+	}
+	bad := errors.New("BERITE_GIT_CA_FILE: want the absolute path of a PEM CA file the worker can read")
+	var b []byte
+	// never reads a FIFO or device; docker-guard binds only a clean path
+	if regularFile(f) && filepath.Clean(f) == f {
+		b, _ = os.ReadFile(f)
+	}
+	// the file is mounted into every GitLab/Gitea clone: certificates only, never a key (no block is printed)
+	for blk, rest := pem.Decode(b); blk != nil; blk, rest = pem.Decode(rest) {
+		if strings.Contains(blk.Type, "PRIVATE KEY") {
+			return errors.New("BERITE_GIT_CA_FILE: holds a private key; keep only the CA certificate(s)")
+		}
+		if blk.Type != "CERTIFICATE" {
+			return bad
+		}
+	}
+	if !roots.AppendCertsFromPEM(b) {
+		return bad
+	}
+	t := http.DefaultTransport.(*http.Transport).Clone() // keeps HTTPS_PROXY (git-api-proxy)
+	t.TLSClientConfig = &tls.Config{RootCAs: roots}
+	c := &http.Client{Timeout: gitHTTP.Timeout, CheckRedirect: gitHTTP.CheckRedirect, Transport: t}
+	for h, on := range set {
+		if on {
+			h.CA, h.client = f, c
+		}
+	}
+	return nil
+}
+
+// caConfig points git at the system roots plus the CA file (cloneScript's /tmp/ca.pem) for h's origin (h.Web) only.
+func caConfig(h *GitHost) string { return "http." + h.Web + ".sslCAInfo=/tmp/ca.pem" }
+
+// hostPort is host:port with https's default, so github.com:443 is github.com.
+func hostPort(h string) string {
+	if !strings.Contains(h, ":") {
+		return h + ":443"
+	}
+	return h
+}
+
+// NewGitHosts returns the providers from BERITE_GITLAB_URL ("" = https://gitlab.com) and BERITE_GITEA_URL ("" = no
+// Gitea, and then BERITE_GITEA_TOKEN and BERITE_GITEA_WEBHOOK_SECRET must be empty too): https, a host, nothing else.
+func NewGitHosts(getenv func(string) string) (gh, gl, gt GitHost, err error) {
+	gh = GitHost{Name: "github", Host: "github.com", Web: "https://github.com", API: "https://api.github.com"}
+	if gl, err = forgeHost("gitlab", "BERITE_GITLAB_URL", cmp.Or(getenv("BERITE_GITLAB_URL"), "https://gitlab.com"), "/api/v4"); err != nil {
+		return
+	}
+	gl.custom = getenv("BERITE_GITLAB_URL") != ""
+	if getenv("BERITE_GITEA_URL") == "" {
+		if getenv("BERITE_GITEA_TOKEN") != "" || getenv("BERITE_GITEA_WEBHOOK_SECRET") != "" {
+			err = errors.New("BERITE_GITEA_TOKEN and BERITE_GITEA_WEBHOOK_SECRET need BERITE_GITEA_URL: set it, or leave all three empty")
+		}
+		return gh, gl, GitHost{Name: "gitea"}, err
+	}
+	// api.github.com would get the Gitea token too
+	if gt, err = forgeHost("gitea", "BERITE_GITEA_URL", getenv("BERITE_GITEA_URL"), "/api/v1"); err == nil &&
+		slices.Contains([]string{hostPort(gl.Host), hostPort(gh.Host), "api.github.com:443"}, hostPort(gt.Host)) {
+		err = errors.New("BERITE_GITEA_URL: want a host other than github.com and BERITE_GITLAB_URL's")
+	}
+	gt.custom = true
+	return
+}
+
+// forgeHostRe is git-proxy's host rule: letters, digits, '.' and '-', no '.' at either end.
+var forgeHostRe = regexp.MustCompile(`^[A-Za-z0-9-]([A-Za-z0-9.-]*[A-Za-z0-9-])?$`)
+
+// forgeHost is a self-hosted provider at raw: https://<host>[:port], no path, credentials, query or fragment. It
+// refuses whatever git-proxy refuses (same host rule, a port 1–65535), so api and worker never start with a value
+// the proxy can't allow.
+func forgeHost(name, setting, raw, api string) (GitHost, error) {
+	u, err := url.Parse(raw)
+	host, port, hasPort := "", "", false
+	if err == nil {
+		host, port, hasPort = strings.Cut(u.Host, ":")
+	}
+	p, perr := strconv.Atoi(port)
+	if err != nil || !strings.HasPrefix(raw, "https://") || u.User != nil || u.Path != "" && u.Path != "/" || strings.ContainsAny(raw, "?#") ||
+		!forgeHostRe.MatchString(host) || hasPort && (perr != nil || p < 1 || p > 65535 || strconv.Itoa(p) != port) {
+		return GitHost{}, errors.New(setting + ": want https://<host>[:port] (no path, no credentials)")
 	}
 	base := "https://" + strings.ToLower(u.Host)
-	return GitHost{Name: "github", Host: "github.com", Web: "https://github.com", API: "https://api.github.com"},
-		GitHost{Name: "gitlab", Host: strings.ToLower(u.Host), Web: base, API: base + "/api/v4"}, nil
+	return GitHost{Name: name, Host: strings.ToLower(u.Host), Web: base, API: base + api}, nil
 }
 
 func (s *Service) host(name string) *GitHost {
-	if name == "github" {
+	switch name {
+	case "github":
 		return &s.GitHub
+	case "gitea":
+		return &s.Gitea
 	}
 	return &s.GitLab
 }
 
+// hosts are the providers in a fixed order; a Gitea without BERITE_GITEA_URL has Host "".
+func (s *Service) hosts() []*GitHost { return []*GitHost{&s.GitHub, &s.GitLab, &s.Gitea} }
+
 // repoSeg is one owner/group/repo path segment as GitHub and GitLab allow them (no leading '.' or '-').
 var repoSeg = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$`)
 
-// parseRepo checks a repo URL: https, host github.com (exactly owner/repo) or the GitLab host (group[/subgroup…]/
-// project), no credentials, port, query, fragment or escapes. It returns the provider and the canonical URL
-// (host lower case, no trailing / or .git).
+// parseRepo checks a repo URL: https, host github.com or the Gitea host (exactly owner/repo) or the GitLab host
+// (group[/subgroup…]/project), no credentials, port, query, fragment or escapes. It returns the provider and the
+// canonical URL (host lower case, no trailing / or .git).
 func (s *Service) parseRepo(raw string) (*GitHost, string, error) {
-	bad := errors.New("url must be https://github.com/<owner>/<repo> or https://" + s.GitLab.Host + "/<group>/<project>, without credentials, query or fragment")
+	forms, hosts := "https://github.com/<owner>/<repo> or https://"+s.GitLab.Host+"/<group>/<project>", "github.com or "+s.GitLab.Host+" (BERITE_GITLAB_URL)"
+	if s.Gitea.Host != "" {
+		forms, hosts = forms+" or https://"+s.Gitea.Host+"/<owner>/<repo>", hosts+" or "+s.Gitea.Host+" (BERITE_GITEA_URL)"
+	}
+	bad := errors.New("url must be " + forms + ", without credentials, query or fragment")
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery ||
 		u.Fragment != "" || strings.ContainsAny(raw, "#?@\\ \t\r\n") {
 		return nil, "", bad
 	}
 	var h *GitHost
-	for _, c := range []*GitHost{&s.GitHub, &s.GitLab} {
+	for _, c := range s.hosts() {
 		if c.Host != "" && strings.EqualFold(u.Host, c.Host) {
 			h = c
 		}
 	}
 	if h == nil {
-		return nil, "", errors.New("host must be github.com or " + s.GitLab.Host + " (BERITE_GITLAB_URL)")
+		return nil, "", errors.New("host must be " + hosts)
 	}
 	p := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), "/"), ".git")
 	segs := strings.Split(p, "/")
-	if len(segs) < 2 || len(segs) > 20 || h.Name == "github" && len(segs) != 2 || h.Name == "gitlab" && gitlabReserved[strings.ToLower(segs[0])] {
+	if len(segs) < 2 || len(segs) > 20 || h.Name != "gitlab" && len(segs) != 2 || h.Name == "gitlab" && gitlabReserved[strings.ToLower(segs[0])] {
 		return nil, "", bad
 	}
 	for _, seg := range segs {
@@ -182,6 +296,9 @@ func (s *Service) ListRepos(w http.ResponseWriter, r *http.Request) {
 		Webhook  bool   `json:"webhook"`
 	}
 	ps := []provider{{Name: "github", Host: s.GitHub.Host, Webhook: s.GitHubSecret != ""}, {Name: "gitlab", Host: s.GitLab.Host, Webhook: s.GitLabSecret != ""}}
+	if s.Gitea.Host != "" { // listed only when BERITE_GITEA_URL is set: Gitea has no public default host
+		ps = append(ps, provider{Name: "gitea", Host: s.Gitea.Host, Webhook: s.GiteaSecret != ""})
+	}
 	for i := range ps {
 		if err == nil {
 			err = s.Pool.QueryRow(r.Context(), `SELECT token_set FROM git_provider WHERE name = $1`, ps[i].Name).Scan(&ps[i].TokenSet)
@@ -224,7 +341,7 @@ func (s *Service) DeleteRepo(w http.ResponseWriter, r *http.Request) {
 
 // ReportProviders records whether this worker has each provider's token, for GET /v1/repos (the api never sees them).
 func (s *Service) ReportProviders(ctx context.Context) error {
-	for _, h := range []*GitHost{&s.GitHub, &s.GitLab} {
+	for _, h := range s.hosts() {
 		if _, err := s.Pool.Exec(ctx, `INSERT INTO git_provider (name, token_set) VALUES ($1, $2)
 			ON CONFLICT (name) DO UPDATE SET token_set = EXCLUDED.token_set, updated_at = now()`, h.Name, h.Token != ""); err != nil {
 			return err
@@ -255,7 +372,10 @@ const gitImage = "berite-git:2.54.0"
 // symlink, a name git quotes, or once the section has sent over maxVEXTree bytes.
 // $1 = clone URL, $2 = ref, $3 = max bytes, $4 = max files, $5 = branches or "", $6 = max .beriteignore bytes + 1,
 // $7 = $2 if it may name a branch, else "".
+// With BERITE_GIT_CA_FILE it first writes /tmp/ca.pem = the image's CA bundle + that file: git's sslCAInfo for the
+// host (caConfig) replaces the default store, and a host with a public certificate must keep working.
 var cloneScript = `set -e
+[ ! -f /run/berite/ca.pem ] || cat /etc/ssl/certs/ca-certificates.crt /run/berite/ca.pem >/tmp/ca.pem
 cd /out
 git init -q --template= .
 r="$2"
@@ -401,6 +521,13 @@ var cloneConfig = []string{"protocol.allow=never", "http.followRedirects=false",
 	"core.hooksPath=/dev/null", "core.symlinks=false", "transfer.fsckObjects=true", "submodule.recurse=false",
 	"http.lowSpeedLimit=1000", "http.lowSpeedTime=60", "maintenance.auto=false", "gc.auto=0"}
 
+// credHelper is the clone's credential helper: it prints the token file (cat), and only for h's origin (h.Web, the
+// clone URL's scheme://host[:port]), so git never offers the token to another host a redirect names.
+func credHelper(h *GitHost) string {
+	user := map[string]string{"github": "x-access-token", "gitlab": "oauth2", "gitea": "oauth2"}[h.Name] // Gitea takes any name with a token
+	return `credential.` + h.Web + `.helper=!f() { test "$1" = get || return 0; echo username=` + user + `; printf password=; cat /run/berite/token; echo; }; f`
+}
+
 // cloneTimeout bounds one clone; http.lowSpeedLimit/Time end a trickling remote sooner.
 // shortcut: fixed 5 min (~2 GiB at 7 MB/s); make it a setting if a real repo needs longer.
 const cloneTimeout = 5 * time.Minute
@@ -409,6 +536,10 @@ const cloneTimeout = 5 * time.Minute
 // 4xx but 408 and 429, which are temporary: a timeout and a rate limit), an ERR packet, or objects fsck refused.
 var cloneFinal = regexp.MustCompile(`remote error|fsck|Authentication failed|could not read Username|couldn't find remote ref|not our ref|` +
 	`[Rr]epository not found|(returned error:|HTTP) (3[0-9][0-9]|4(0[0-79]|1[0-9]|2[0-8]|[3-9][0-9]))`)
+
+// certBad matches git's (curl's) certificate verification errors: "SSL certificate problem: …" or, newer, "SSL
+// certificate OpenSSL verify result: …".
+var certBad = regexp.MustCompile(`SSL certificate (problem|OpenSSL verify result)|server certificate verification failed`)
 
 // hide replaces tok in s: a hostile remote can echo the token back, and redact misses short ones.
 func hide(s, tok string) string {
@@ -499,9 +630,12 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 		if os.Getuid() == 0 {
 			os.Lchown(tok, uid, gid)
 		}
-		user := map[string]string{"github": "x-access-token", "gitlab": "oauth2"}[h.Name]
-		cfg = append(cfg, `credential.helper=!f() { test "$1" = get || return 0; echo username=`+user+`; printf password=; cat /run/berite/token; echo; }; f`)
+		cfg = append(cfg, credHelper(h))
 		mounts = append(mounts, docker.Mount{Type: "bind", Source: tok, Target: "/run/berite/token", ReadOnly: true})
+	}
+	if h.CA != "" {
+		cfg = append(cfg, caConfig(h))
+		mounts = append(mounts, docker.Mount{Type: "bind", Source: h.CA, Target: "/run/berite/ca.pem", ReadOnly: true})
 	}
 	if s.GitProxy != "" {
 		cfg = append(cfg, "http.proxy="+s.GitProxy)
@@ -538,6 +672,8 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 		return dir, "", false, nil, &classErr{"clone_failed", err}
 	case exit == 3:
 		return dir, "", false, nil, &classErr{"repo_too_large", fmt.Errorf("%w: %s @ %q: tree over BERITE_REPO_MAX_BYTES (%d) or BERITE_REPO_MAX_FILES (%d)", queue.ErrNoRetry, repoURL, ref, s.RepoMaxBytes, s.RepoMaxFiles)}
+	case exit != 0 && h.custom && certBad.MatchString(msg): // github.com, the default gitlab.com: no setting can help
+		return dir, "", false, nil, &classErr{"git_cert", fmt.Errorf("%w: %s (git exited %d: %s)", queue.ErrNoRetry, untrustedCert, exit, msg)}
 	case exit != 0 && cloneFinal.MatchString(msg):
 		return dir, "", false, nil, &classErr{"clone_failed", fmt.Errorf("%w: git exited %d: %s", queue.ErrNoRetry, exit, msg)}
 	case exit != 0:
