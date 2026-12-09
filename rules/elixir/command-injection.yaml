@@ -1,0 +1,110 @@
+# Berite rule pack, Elixir. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.elixir.command-injection
+    message: >-
+      Request data reaches the program a command runs (System.cmd, System.shell, :os.cmd, Port.open or a shell's -c
+      script). An attacker can run any command on the server.
+    severity: HIGH
+    languages: [elixir]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Run a fixed program with System.cmd("convert", [arg1, arg2]): the arguments are passed without a shell. Never
+        put request data in the program name, in System.shell or :os.cmd, or in a sh -c script; check values against
+        an allow list.
+    mode: taint
+    # >>> shared Elixir request sources (rules/elixir/README.md); edit in gen.py, not here
+    pattern-sources:
+      # a Phoenix controller action's params: the argument after conn (also a map pattern on it), not a plug's opts
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  def $A($C, $P) do
+                    ...
+                  end
+              - pattern-inside: |
+                  def $A($C, $P) when $G do
+                    ...
+                  end
+          - focus-metavariable: $P
+          - metavariable-regex:
+              metavariable: $C
+              regex: ^_?conn$
+          - metavariable-regex:
+              metavariable: $A
+              regex: ^(?!(call|init)$)
+      # LiveView callbacks: event and URL params
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  def handle_event($E, $P, $S) do
+                    ...
+                  end
+              - pattern-inside: |
+                  def handle_params($P, $U, $S) do
+                    ...
+                  end
+              - pattern-inside: |
+                  def mount($P, $SESSION, $S) do
+                    ...
+                  end
+          - focus-metavariable: $P
+      # the conn itself: params, headers, cookies, the path and query string
+      - patterns:
+          - pattern-either:
+              - pattern: $C.params
+              - pattern: $C.query_params
+              - pattern: $C.body_params
+              - pattern: $C.path_params
+              - pattern: $C.req_headers
+              - pattern: $C.req_cookies
+              - pattern: $C.cookies
+              - pattern: $C.query_string
+              - pattern: $C.request_path
+              - pattern: $C.path_info
+          - metavariable-regex:
+              metavariable: $C
+              regex: ^conn$
+      - pattern: get_req_header(...)
+      - pattern: Plug.Conn.get_req_header(...)
+      - pattern: read_body(...)
+      - pattern: Plug.Conn.read_body(...)
+    # <<< shared Elixir request sources
+    # >>> shared Elixir app-call sanitizer (rules/elixir/README.md); edit in gen.py, not here
+    pattern-sanitizers:
+      # a call into the app's own modules (Accounts.get_user!, MyAppWeb.Router.Helpers...) returns app data, not the
+      # request text; standard library, Ecto, Phoenix, Plug and HTTP client calls pass request data through
+      - patterns:
+          - pattern: $MOD.$FN(...)
+          - metavariable-regex:
+              metavariable: $MOD
+              regex: ^(?!(Map|String|URI|Base|Keyword|List|Enum|Jason|Poison|Path|Kernel|Atom|Tuple|IO|File|Code|EEx|System|Port|Module|Postgrex|MyXQL|HTTPoison|Req|Tesla|Finch|Integer|Float)$)(?!(Ecto|Phoenix|Plug|Mint)([.]|$))(?!(.*[.])?Repo$)[A-Z]
+      # a value the app has checked: validate_redirect_uri(client, params["redirect_uri"])
+      - patterns:
+          - pattern: $FN(...)
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^_?(validate|verify|sanitize|whitelist|allowlist|allowed|safe)_
+    # <<< shared Elixir app-call sanitizer
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: System.cmd($X, ...)
+              - pattern: System.shell($X, ...)
+              - pattern: :os.cmd($X, ...)
+              - pattern: Port.open({:spawn, $X}, ...)
+              - pattern: Port.open({:spawn_executable, $X}, ...)
+          - focus-metavariable: $X
+      # the script of a shell: System.cmd("sh", ["-c", script])
+      - patterns:
+          - pattern: System.cmd($SH, [$FLAG, $X, ...], ...)
+          - metavariable-regex:
+              metavariable: $SH
+              regex: ^"(/bin/|/usr/bin/)?(sh|bash|zsh|dash|ash)"$
+          - metavariable-regex:
+              metavariable: $FLAG
+              regex: ^"-\w*c"$
+          - focus-metavariable: $X

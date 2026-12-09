@@ -1,0 +1,81 @@
+# Berite rule pack, Lua. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.lua.ssrf
+    message: >-
+      Request data picks the target of a subrequest or an outgoing HTTP request (ngx.location.capture, ngx.exec,
+      lua-resty-http, LuaSocket). An attacker can reach internal locations, services or cloud metadata endpoints.
+    severity: HIGH
+    languages: [lua]
+    metadata:
+      cwe: ["CWE-918"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use a fixed location or URL and pass the input only as an escaped argument (args = { q = value } or
+        ngx.escape_uri), or check the host against an allow list.
+    mode: taint
+    # A URL built from a fixed server and a value an app function derived from the request (a consumer lookup, a
+    # token parse) is not one the client picks: only values that flow without a call in between count. A table
+    # looked up by request data (backends[name]) holds the app's own values, so the key's taint stops there too.
+    options:
+      taint_assume_safe_functions: true
+      taint_assume_safe_indexes: true
+    # >>> shared Lua request sources (rules/lua/README.md); edit in gen.py, not here
+    # test suites (Test::Nginx t/, busted spec/) call the code with made-up requests
+    paths:
+      exclude: ["t/", "spec/", "test/", "*_spec.lua", "*_test.lua"]
+    pattern-sources:
+      # OpenResty: the request variables a client sets (ngx.var.arg_x, http_x, cookie_x, the URI and query), not the
+      # ones nginx or the app set (upstream_*, server_port, ...), and the request API
+      - patterns:
+          - pattern-either:
+              - pattern: ngx.var.$V
+              - patterns:
+                  - pattern: $CTX.var.$V
+                  - metavariable-regex:
+                      metavariable: $CTX
+                      regex: ^(ctx|api_ctx)$
+          - metavariable-regex:
+              metavariable: $V
+              regex: ^(arg_[A-Za-z0-9_]+|http_[A-Za-z0-9_]+|cookie_[A-Za-z0-9_]+|uri|request_uri|document_uri|args|query_string|request_body|request|host|remote_user)$
+      - patterns:
+          - pattern: ngx.var[$V]
+          - metavariable-regex:
+              metavariable: $V
+              regex: ^["'](arg_[A-Za-z0-9_]+|http_[A-Za-z0-9_]+|cookie_[A-Za-z0-9_]+|uri|request_uri|document_uri|args|query_string|request_body|request|host|remote_user)["']$
+      - patterns:
+          - pattern: ngx.req.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(get_uri_args|get_post_args|get_headers|get_body_data|raw_header)$
+      # Kong plugin PDK and Apache APISIX request helpers
+      - patterns:
+          - pattern: kong.request.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(get_header|get_headers|get_query|get_query_arg|get_raw_query|get_body|get_raw_body|get_path|get_raw_path|get_path_with_query|get_uri_captures)$
+      - patterns:
+          - pattern: $CORE.request.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(get_uri_args|get_post_args|get_body|header|headers|get_headers)$
+    # <<< shared Lua request sources
+    pattern-sanitizers:
+      - pattern: ngx.escape_uri(...)
+      - pattern: ngx.encode_args(...)
+      - pattern: tonumber(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: ngx.location.capture($X, ...)
+              - pattern: ngx.exec($X, ...)
+              - pattern: $HTTPC:request_uri($X, ...)
+              - pattern: $HTTPC:connect($X, ...)
+              - pattern: http.request($X, ...)
+              - pattern: 'ngx.location.capture_multi({{$X, ...}, ...})'
+          - focus-metavariable: $X
+      # the path of a lua-resty-http request
+      - patterns:
+          - pattern: '$HTTPC:request({..., path = $X, ...})'
+          - focus-metavariable: $X

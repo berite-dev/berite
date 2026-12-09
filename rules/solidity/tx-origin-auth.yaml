@@ -1,0 +1,41 @@
+# Berite rule pack, Solidity. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.solidity.tx-origin-auth
+    message: >-
+      tx.origin is used to check who may call this code. Any contract the owner calls can then call yours with the
+      owner's rights, so a phishing contract can drain or take over it.
+    severity: HIGH
+    languages: [solidity]
+    metadata:
+      cwe: ["CWE-284", "CWE-477"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Check msg.sender instead: require(msg.sender == owner), or use an access-control modifier such as onlyOwner.
+        Use tx.origin only to tell externally owned accounts from contracts, if at all.
+    # >>> shared Solidity test skip (rules/solidity/README.md); edit in gen.py, not here
+    # Foundry tests and scripts; each rule also skips contracts that inherit forge-std's Test
+    paths:
+      exclude: ["*.t.sol", "*.s.sol"]
+    # <<< shared Solidity test skip
+    patterns:
+      - pattern-not-inside: 'contract $TC is ..., Test, ... { ... }'
+      - pattern-either:
+          - pattern: tx.origin == $X
+          - pattern: $X == tx.origin
+          - pattern: tx.origin != $X
+          - pattern: $X != tx.origin
+          - patterns:
+              - pattern: $M[tx.origin]
+              - pattern-either:
+                  - pattern-inside: require(...);
+                  - pattern-inside: if ($C) $S;
+                  - pattern-inside: if ($C) $S; else $T;
+      # tx.origin == msg.sender only tells an account from a contract; it grants no rights
+      - pattern-not: tx.origin == msg.sender
+      - pattern-not: msg.sender == tx.origin
+      - pattern-not: tx.origin != msg.sender
+      - pattern-not: msg.sender != tx.origin
+      - pattern-not: tx.origin == address(0)
+      - pattern-not: tx.origin != address(0)

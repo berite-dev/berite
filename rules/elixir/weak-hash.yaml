@@ -1,0 +1,31 @@
+# Berite rule pack, Elixir. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.elixir.weak-hash
+    message: >-
+      A password, token, key or other secret is hashed with MD5 or SHA-1 (:crypto). Both are fast and broken: a
+      leaked hash is cracked or a token predicted in seconds to hours on a GPU.
+    severity: MEDIUM
+    languages: [elixir]
+    metadata:
+      cwe: ["CWE-328", "CWE-916"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        For passwords use Argon2, Bcrypt or Pbkdf2 (the comeonin libraries); for tokens store
+        :crypto.hash(:sha256, token) of a :crypto.strong_rand_bytes/1 value; for signatures :crypto.mac(:hmac, :sha256,
+        key, data).
+    # the Have I Been Pwned range API takes the first characters of a password's SHA-1 by design
+    paths:
+      exclude: ["test/", "*_test.exs", "*pwned*", "*hibp*"]
+    patterns:
+      - pattern-either:
+          - pattern: :crypto.hash($ALG, $X)
+          - pattern: :crypto.mac(:hmac, $ALG, $K, $X)
+      - metavariable-regex:
+          metavariable: $ALG
+          regex: ^:(md4|md5|sha|ripemd160)$
+      # only a secret: MD5 and SHA-1 as checksums, cache keys or ETags are fine
+      - metavariable-regex:
+          metavariable: $X
+          regex: (?is)^.*(passw|pwd|secret|token|salt|\botp\b|api_?key|private_?key|credential|session)

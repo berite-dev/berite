@@ -1,0 +1,87 @@
+# Berite rule pack, Lua. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.lua.sql-injection
+    message: >-
+      Request data reaches the text of an SQL query (lua-resty-mysql, pgmoon, LuaSQL, or SQL text built by
+      concatenation). An attacker can change the query: read or change any row, or log in without a password.
+    severity: HIGH
+    languages: [lua]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Quote every value: ngx.quote_sql_str(v) for MySQL, pg:escape_literal(v) for PostgreSQL, or tonumber(v) for
+        numbers. For a column or sort order, map the input to a fixed list.
+    mode: taint
+    # >>> shared Lua request sources (rules/lua/README.md); edit in gen.py, not here
+    # test suites (Test::Nginx t/, busted spec/) call the code with made-up requests
+    paths:
+      exclude: ["t/", "spec/", "test/", "*_spec.lua", "*_test.lua"]
+    pattern-sources:
+      # OpenResty: the request variables a client sets (ngx.var.arg_x, http_x, cookie_x, the URI and query), not the
+      # ones nginx or the app set (upstream_*, server_port, ...), and the request API
+      - patterns:
+          - pattern-either:
+              - pattern: ngx.var.$V
+              - patterns:
+                  - pattern: $CTX.var.$V
+                  - metavariable-regex:
+                      metavariable: $CTX
+                      regex: ^(ctx|api_ctx)$
+          - metavariable-regex:
+              metavariable: $V
+              regex: ^(arg_[A-Za-z0-9_]+|http_[A-Za-z0-9_]+|cookie_[A-Za-z0-9_]+|uri|request_uri|document_uri|args|query_string|request_body|request|host|remote_user)$
+      - patterns:
+          - pattern: ngx.var[$V]
+          - metavariable-regex:
+              metavariable: $V
+              regex: ^["'](arg_[A-Za-z0-9_]+|http_[A-Za-z0-9_]+|cookie_[A-Za-z0-9_]+|uri|request_uri|document_uri|args|query_string|request_body|request|host|remote_user)["']$
+      - patterns:
+          - pattern: ngx.req.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(get_uri_args|get_post_args|get_headers|get_body_data|raw_header)$
+      # Kong plugin PDK and Apache APISIX request helpers
+      - patterns:
+          - pattern: kong.request.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(get_header|get_headers|get_query|get_query_arg|get_raw_query|get_body|get_raw_body|get_path|get_raw_path|get_path_with_query|get_uri_captures)$
+      - patterns:
+          - pattern: $CORE.request.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(get_uri_args|get_post_args|get_body|header|headers|get_headers)$
+    # <<< shared Lua request sources
+    pattern-sanitizers:
+      - pattern: tonumber(...)
+      - pattern: ngx.quote_sql_str(...)
+      - pattern: ndk.set_var.set_quote_sql_str(...)
+      - pattern: ndk.set_var.set_quote_pgsql_str(...)
+      - pattern: $DB:escape_literal(...)
+      - pattern: $DB:escape_identifier(...)
+      - pattern: $DB:escape(...)
+      - pattern: $DB:quote(...)
+    pattern-sinks:
+      # a query method of a database handle
+      - patterns:
+          - pattern-either:
+              - pattern: $DB:query($Q, ...)
+              - pattern: $DB:send_query($Q, ...)
+              - pattern: $DB:execute($Q, ...)
+          - metavariable-regex:
+              metavariable: $DB
+              regex: (?i)^.*(db|conn|pg|mysql|sql|database|client|cli)$
+          - focus-metavariable: $Q
+      # SQL text built by concatenation or string.format, wherever it is sent (a subrequest to an SQL upstream, a
+      # query call)
+      - patterns:
+          - pattern-either:
+              - pattern: $SQL .. $X
+              - pattern: string.format($SQL, ..., $X, ...)
+          - metavariable-regex:
+              metavariable: $SQL
+              regex: (?is)^["'\[=]*\s*(select|insert|update|delete|replace|with)\s.*
+          - focus-metavariable: $X

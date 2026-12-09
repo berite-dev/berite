@@ -1,0 +1,51 @@
+# Berite rule pack, Solidity. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.solidity.reentrancy
+    message: >-
+      State is written after a low-level external call (.call), in a function without a reentrancy guard. The
+      callee can call back in before the write and act on the old state, for example withdraw the same balance again.
+    severity: HIGH
+    languages: [solidity]
+    metadata:
+      cwe: ["CWE-841", "CWE-696"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Follow checks-effects-interactions: update balances and other state before the external call, or add a
+        reentrancy guard (OpenZeppelin ReentrancyGuard's nonReentrant) to the function.
+    # >>> shared Solidity test skip (rules/solidity/README.md); edit in gen.py, not here
+    # Foundry tests and scripts; each rule also skips contracts that inherit forge-std's Test
+    paths:
+      exclude: ["*.t.sol", "*.s.sol"]
+    # <<< shared Solidity test skip
+    match:
+      all:
+        - not:
+            inside: 'contract $TC is ..., Test, ... { ... }'
+        - any:
+            - inside: |
+                $A.call{value: $V}(...);
+                ...
+            - inside: |
+                $A.call{value: $V, gas: $G}(...);
+                ...
+            - inside: |
+                $A.call(...);
+                ...
+        - any:
+            - $M[$K] = $E;
+            - $M[$K] -= $E;
+            - $M[$K] += $E;
+            - delete $M[$K];
+            - $M[$K].$F = $E;
+            - $M[$K].$F -= $E;
+            - $M[$K][$J] = $E;
+            - $M[$K][$J] -= $E;
+        # not in a function with a reentrancy guard
+        - not:
+            all:
+              - inside: 'function $FN(...) $MOD(...) { ... }'
+            where:
+              - metavariable: $MOD
+                regex: ^(?i).*(nonreentrant|noreentran|reentrancyguard|lock|mutex|guarded)

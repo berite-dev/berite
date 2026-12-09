@@ -1,0 +1,28 @@
+# Berite rule pack, Elixir. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep has no EEx or HEEx parser, so this rule reads templates as text.
+rules:
+  - id: berite.elixir.template-raw-output
+    message: >-
+      A template prints an assign or a field with raw/1, so Phoenix does not escape it. If the value holds user text,
+      it runs as script in the page (XSS).
+    severity: LOW
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-79"]
+      # most raw output in Phoenix apps is markup the app rendered itself (markdown, highlighted code); a hint to
+      # review, below the default reporting threshold
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Print the value with <%= value %> or {value} (escaped). For rich text, sanitize it first with an allow-list
+        HTML sanitizer and mark only the sanitized result as safe.
+    paths:
+      include: ["*.heex", "*.eex", "*.leex", "*.ex"]
+    # Only a plain assign, variable or field (@comment.body, post.text): a helper call builds its own markup, and a
+    # name ending in html is markup the app rendered on purpose.
+    pattern-either:
+      # EEx output: <%= raw @x %> or <%= raw(post.body) %>
+      - pattern-regex: <%=\s*+(?:Phoenix\.HTML\.)?raw[\s(]\s*+(?!@?[\w.]*html\b)@?[a-z_]\w*(?:\.[a-z_]\w*)*\s*\)?\s*%>
+      # HEEx interpolation: {raw(@x)} in a tag body or attribute
+      - pattern-regex: \{\s*+(?:Phoenix\.HTML\.)?raw\(\s*(?!@?[\w.]*html\b)@?[a-z_]\w*(?:\.[a-z_]\w*)*\s*\)\s*\}

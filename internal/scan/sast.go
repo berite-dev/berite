@@ -387,13 +387,13 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 
 // sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod (gosec runs) and a code (codeEcosystem)
 // or IaC (iacEcosystem) file outside node_modules (Opengrep runs), lists the files the rules can't read or read only
-// in part (ERB, Blade, Razor, Web Forms and Visualforce templates: template rules only; .rake/.ru/Rakefile, HAML/Slim,
-// non-executable ruby scripts, Scala .sc/.sbt, PHP in .inc/.php5-style files, C# scripts, .ashx/.asmx handlers,
-// C++ in .H/.h++/.ino: not read at all) and the code or IaC files that are not valid UTF-8 (Opengrep's
-// regex-backed rules silently skip those). .git is skipped. skip lists the Rust build output, vendored crates and
-// vendored Go modules Opengrep leaves out on purpose (rustSkipDir, goVendorDir), each safe to pass as an --exclude
-// pattern. scripts maps the executable extension-less Ruby, JavaScript, PHP, Python and shell scripts to their
-// ecosystem; Opengrep reads them only if it knows their #! line (unreadScripts).
+// in part (ERB, Blade, Razor, Web Forms, Visualforce and EEx/HEEx templates: template rules only; .rake/.ru/Rakefile,
+// HAML/Slim, non-executable ruby scripts, Scala .sc/.sbt, PHP in .inc/.php5-style files, C# scripts, .ashx/.asmx
+// handlers, C++ in .H/.h++/.ino, Lua inside nginx configs: not read at all) and the code or IaC files that are not
+// valid UTF-8 (Opengrep's regex-backed rules silently skip those). .git is skipped. skip lists the Rust build output,
+// vendored crates and vendored Go modules Opengrep leaves out on purpose (rustSkipDir, goVendorDir), each safe to pass
+// as an --exclude pattern. scripts maps the executable extension-less Ruby, JavaScript, PHP, Python, Elixir, Lua and
+// shell scripts to their ecosystem; Opengrep reads them only if it knows their #! line (unreadScripts).
 func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []string, scripts map[string]string) {
 	scripts = map[string]string{}
 	var others []string // entries named like a skip dir but not skipped: an --exclude pattern matching them would hide them
@@ -417,7 +417,7 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 				py = true
 			case d.Name() == "go.mod":
 				gomod = true
-			case unparsedCode(p) || phpInclude(root, p) || visualforce(root, p):
+			case unparsedCode(p) || phpInclude(root, p) || visualforce(root, p) || nginxLua(root, p):
 				og, unparsed = true, append(unparsed, p)
 			case path.Ext(p) == "":
 				eco := scriptEcosystem(root, p)
@@ -510,9 +510,9 @@ func skipGaps(root *os.Root, skip []string) (gaps []coverageGap) {
 const opengrepMaxBytes = 1_000_000
 
 // scriptEcosystem is the ecosystem a file's #! line names: Ruby (any word containing ruby), PHP (any word containing
-// php), Python (any word containing python), JavaScript (node, nodejs, ts-node, bun or deno as a word, also after
-// env -S), Bash (sh or bash as a word, which Opengrep reads as Bash; dash, zsh and ksh it doesn't), "" for anything
-// else.
+// php), Python (any word containing python), Elixir (any word containing elixir), JavaScript (node, nodejs, ts-node,
+// bun or deno as a word, also after env -S), Bash (sh or bash as a word, which Opengrep reads as Bash; dash, zsh and
+// ksh it doesn't), Lua (lua, luajit or OpenResty's resty as a word), "" for anything else.
 func scriptEcosystem(root *os.Root, p string) string {
 	f, err := root.Open(p)
 	if err != nil {
@@ -535,6 +535,9 @@ func scriptEcosystem(root *os.Root, p string) string {
 	if bytes.Contains(line, []byte("python")) {
 		return "Python"
 	}
+	if bytes.Contains(line, []byte("elixir")) {
+		return "Elixir"
+	}
 	eco := ""
 	for _, w := range strings.Fields(string(line)) {
 		switch path.Base(w) {
@@ -543,12 +546,16 @@ func scriptEcosystem(root *os.Root, p string) string {
 		case "sh", "bash":
 			eco = "Bash"
 		}
+		if slices.Contains([]string{"lua", "luajit", "resty"}, path.Base(w)) {
+			return "Lua"
+		}
 	}
 	return eco
 }
 
 // codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin,
-// Scala, PHP, C#, Visual Basic, Apex, Python, Go, C, C++, Swift, Dart, Bash, and .NET for Web Forms pages) or name
+// Scala, PHP, C#, Visual Basic, Apex, Python, Go, C, C++, Swift, Dart, Elixir, Solidity,
+// Lua, Bash, and .NET for Web Forms pages) or name
 // (JSON: only package.json, the one JSON file Berite's rules read), "" for any other file. The extensions are the
 // ones Opengrep's parsers take (2.x; it also reads .tpl as PHP, left out here as Smarty templates use it too; it skips
 // .pyw), plus the templates only Berite's template rules read (templateExts).
@@ -598,13 +605,19 @@ func codeEcosystem(p string) string {
 		return "Dart"
 	case ".sh", ".bash":
 		return "Bash"
+	case ".ex", ".exs", ".eex", ".heex", ".leex":
+		return "Elixir"
+	case ".sol":
+		return "Solidity"
+	case ".lua":
+		return "Lua"
 	}
 	return ""
 }
 
 // templateExts: templates Opengrep has no parser for, read only by Berite's regex rules (ERB; Razor; Web Forms pages,
-// whose code may be C# or Visual Basic).
-var templateExts = []string{".erb", ".cshtml", ".razor", ".vbhtml", ".aspx", ".ascx", ".master"}
+// whose code may be C# or Visual Basic; EEx and HEEx).
+var templateExts = []string{".erb", ".cshtml", ".razor", ".vbhtml", ".aspx", ".ascx", ".master", ".eex", ".heex", ".leex"}
 
 // unparsedCode: Ruby code Opengrep never picks up, because its Ruby parser only takes .rb files (v1.33.1), HAML/Slim
 // templates (no parser at all), Scala scripts and sbt builds (its Scala parser only takes .scala files, 2.0.0), PHP
@@ -643,6 +656,26 @@ func phpInclude(root *os.Root, p string) bool {
 	return bytes.Contains(b[:n], []byte("<?php"))
 }
 
+// nginxLua: an nginx config with inline OpenResty Lua (*_by_lua_block { } or *_by_lua '...'). Opengrep reads Lua only
+// from .lua files; *_by_lua_file points at one, so it doesn't count.
+func nginxLua(root *os.Root, p string) bool {
+	if path.Ext(p) != ".conf" {
+		return false
+	}
+	f, err := root.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b, _ := io.ReadAll(io.LimitReader(f, opengrepMaxBytes))
+	for _, k := range []string{"_by_lua_block", "_by_lua "} {
+		if bytes.Contains(b, []byte(k)) {
+			return true
+		}
+	}
+	return false
+}
+
 // unreadScripts: the executable scripts (path -> ecosystem) Opengrep did not list as scanned. Which #! lines it knows
 // depends on its version (2.x skips `#!/bin/env ruby`, 1.33.1 `#!/usr/bin/env -S ruby …`; neither reads bun or
 // deno), so its own list decides. One gap per directory and ecosystem; files are blind (an earlier version or #! line
@@ -652,9 +685,9 @@ func unreadScripts(unread map[string]string) (gaps []coverageGap, files []string
 	return dirGaps(files, func(f string) (string, string) { return unread[f], unreadScriptReason }), files
 }
 
-// unparsedGaps: one non-blind code gap per directory and kind (ERB, Blade, Razor, Web Forms and Visualforce templates,
-// HAML/Slim templates, other Ruby files, Scala scripts and sbt builds, PHP files, C# scripts, ASP.NET handlers, C++ in
-// extensions Opengrep skips) for
+// unparsedGaps: one non-blind code gap per directory and kind (ERB, Blade, Razor, Web Forms, Visualforce and EEx/HEEx
+// templates, HAML/Slim templates, other Ruby files, Scala scripts and sbt builds, PHP files, C# scripts, ASP.NET
+// handlers, C++ in extensions Opengrep skips, nginx configs with inline Lua) for
 // files the rules never read or read only with the template rules. Not blind: no other rule ever reports on them, and
 // the template rules read a template whole (a non-UTF-8 one is a blind gap of its own), so nothing there can be wrongly
 // fixed.
@@ -682,6 +715,10 @@ func unparsedGaps(files []string) []coverageGap {
 			return "Apex", visualforceGapReason
 		case ".H", ".h++", ".ino":
 			return "C++", cppExtGapReason
+		case ".eex", ".heex", ".leex":
+			return "Elixir", eexGapReason
+		case ".conf":
+			return "Lua", nginxLuaGapReason
 		}
 		return "Ruby", rubyExtGapReason
 	})
@@ -729,6 +766,8 @@ const (
 	csxGapReason         = "Opengrep reads C# only from .cs files, so these C# scripts (.csx, .cake) were not checked"
 	visualforceGapReason = "Opengrep has no Visualforce parser: only Berite's template rule (escape=\"false\") ran on these pages and components; the expressions inside {! } and their scripts were not checked"
 	cppExtGapReason      = "Opengrep reads C and C++ only from .c, .h, .cc, .cpp, .cxx, .c++, .C, .hh, .hpp, .hxx, .inl, .ipp and .tpp files, so these C++ files (.H, .h++, Arduino .ino) were not checked"
+	eexGapReason         = "Opengrep has no EEx or HEEx parser: only Berite's template rule (raw/1) ran on these templates; the Elixir code inside <%= %> and { } was not checked"
+	nginxLuaGapReason    = "Opengrep reads Lua only from .lua files, so the Lua inside these nginx configs (*_by_lua_block and *_by_lua directives) was not checked"
 )
 
 // opengrepSeverity maps a rule's severity (CRITICAL/HIGH/MEDIUM/LOW/INFO, or the older ERROR/WARNING) to a finding's.
