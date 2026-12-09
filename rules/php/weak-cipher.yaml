@@ -1,0 +1,30 @@
+# Berite rule pack, PHP. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.php.weak-cipher
+    message: >-
+      Data is encrypted with a broken cipher or mode (DES, 3DES, RC2, RC4, Blowfish, ECB mode, or the removed
+      mcrypt extension). An attacker can decrypt it or see patterns in it.
+    severity: MEDIUM
+    languages: [php]
+    metadata:
+      cwe: ["CWE-327"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use openssl_encrypt with aes-256-gcm (keep the tag) or sodium_crypto_secretbox / sodium_crypto_aead_*;
+        Laravel: Crypt::encryptString. Never ECB.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: openssl_encrypt($D, $M, ...)
+              - pattern: openssl_decrypt($D, $M, ...)
+              - pattern: openssl_cipher_iv_length($M)
+          - metavariable-regex:
+              metavariable: $M
+              regex: (?i)^["'](des|des-|des3|desx|rc2|rc4|bf|blowfish|cast5|idea|seed|[\w-]*-ecb)\b
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^mcrypt_(encrypt|decrypt|generic|module_open|cbc|cfb|ecb|ofb)$

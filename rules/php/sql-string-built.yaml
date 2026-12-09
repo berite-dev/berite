@@ -1,0 +1,63 @@
+# Berite rule pack, PHP. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.php.sql-string-built
+    message: >-
+      SQL text is built by joining or interpolating a variable into a query on a database driver (mysqli, PDO,
+      pg, SQLite3, WordPress $wpdb, Doctrine DBAL and DQL). If the value can ever come from a user, the query can
+      be changed (SQL injection).
+    severity: MEDIUM
+    languages: [php]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Bind values with placeholders (PDO prepare + execute, mysqli bind_param, $wpdb->prepare('... %s', $x),
+        Doctrine setParameter) and map table, column and sort names to a fixed list.
+    paths:
+      exclude: ["*Test.php", "tests/", "test/", "migrations/"]
+    patterns:
+      - pattern-either:
+          - pattern: mysqli_query($C, $Q, ...)
+          - pattern: mysqli_real_query($C, $Q)
+          - pattern: mysqli_multi_query($C, $Q)
+          - pattern: mysqli_prepare($C, $Q)
+          - pattern: mysql_query($Q, ...)
+          - pattern: pg_query($C, $Q)
+          - pattern: pg_query($Q)
+          - pattern: pg_prepare($C, $N, $Q)
+          - pattern: sqlsrv_query($C, $Q, ...)
+          - pattern: oci_parse($C, $Q)
+          - patterns:
+              - pattern: $DB->$M($Q, ...)
+              - metavariable-regex:
+                  metavariable: $M
+                  regex: ^(query|exec|prepare|real_query|multi_query|querySingle|executeQuery|executeStatement|executeUpdate|fetchAssociative|fetchAllAssociative|fetchNumeric|fetchAllNumeric|fetchOne|fetchFirstColumn|fetchAllKeyValue|fetchAssoc|fetchAll|createQuery|createNativeQuery|get_results|get_row|get_var|get_col)$
+              - metavariable-regex:
+                  metavariable: $DB
+                  regex: (?i)^\$(this->)?\w*(db|pdo|mysqli|conn|connection|database|sqlite|em|entityManager|manager|wpdb)$
+      # the query text joins or interpolates a variable that is not inside a call or a cast (escaped, quoted,
+      # counted or turned into a number)
+      - metavariable-pattern:
+          metavariable: $Q
+          patterns:
+            - pattern-either:
+                - pattern-inside: $A . $B
+                - pattern-inside: |
+                    "...$X..."
+            - pattern: $V
+            # a table prefix ($wpdb->prefix) is set by the site, not by a user; a value named like a table, column or
+            # database name is usually the app's own identifier
+            - metavariable-regex:
+                metavariable: $V
+                regex: (?i)^(?!.*(prefix|table|column|alias|database|db_?name|schema))\$\w+(\[[^\]]*\]|->\w+)*$
+            - pattern-not-inside: $V->$P
+            - pattern-not-inside: $V[$I]
+            - pattern-not-inside: $F(...)
+            - pattern-not-inside: $O->$F(...)
+            - pattern-not-inside: $K::$F(...)
+            - pattern-not-inside: (int) $E
+            - pattern-not-inside: (float) $E
+            - pattern-not-inside: '$E1 ? $E2 : $E3'
+      - focus-metavariable: $Q

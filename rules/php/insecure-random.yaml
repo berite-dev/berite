@@ -1,0 +1,62 @@
+# Berite rule pack, PHP. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.php.insecure-random
+    message: >-
+      A token, password, key, salt or session id is made with a predictable generator (rand, mt_rand, lcg_value,
+      uniqid, str_shuffle, array_rand, or md5/sha1 of time or such a value). An attacker who sees a few values can
+      predict the next ones.
+    severity: MEDIUM
+    languages: [php]
+    metadata:
+      cwe: ["CWE-338", "CWE-330"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use random_bytes() (bin2hex(random_bytes(32)) for a token) or random_int() for a number; Laravel:
+        Str::random(); Symfony: ByteString::fromRandom().
+    pattern-either:
+      # stored in a variable, property, array key or cookie named like a secret
+      - patterns:
+          - pattern-either:
+              - pattern: $V = $E;
+              - pattern: $O->$V = $E;
+              - pattern: $A[$V] = $E;
+              - pattern: "[..., $V => $E, ...]"
+              - pattern: setcookie($V, $E, ...)
+          - metavariable-regex:
+              metavariable: $V
+              regex: (?i)^["']?\$?\w*(token|passw|pwd|secret|salt|nonce|csrf|otp|session_?id|sessid|session|api_?key|auth_?key|reset_?code|verif\w*_?code|activation)\w*["']?$
+          - metavariable-pattern:
+              metavariable: $E
+              pattern-either:
+                - pattern: <... rand(...) ...>
+                - pattern: <... mt_rand(...) ...>
+                - pattern: <... lcg_value() ...>
+                - pattern: <... uniqid(...) ...>
+                - pattern: <... str_shuffle(...) ...>
+                - pattern: <... array_rand(...) ...>
+                - pattern: <... md5(<... time() ...>) ...>
+                - pattern: <... sha1(<... time() ...>) ...>
+                - pattern: <... md5(<... microtime(...) ...>) ...>
+                - pattern: <... sha1(<... microtime(...) ...>) ...>
+          - focus-metavariable: $E
+      # returned by a function named like one
+      - patterns:
+          - pattern-inside: |
+              function $FN(...) { ... }
+          - pattern: return $E;
+          - metavariable-regex:
+              metavariable: $FN
+              regex: (?i)^\w*(token|password|secret|salt|nonce|csrf|otp|sessionid|apikey)\w*$
+          - metavariable-pattern:
+              metavariable: $E
+              pattern-either:
+                - pattern: <... rand(...) ...>
+                - pattern: <... mt_rand(...) ...>
+                - pattern: <... lcg_value() ...>
+                - pattern: <... uniqid(...) ...>
+                - pattern: <... str_shuffle(...) ...>
+                - pattern: <... array_rand(...) ...>
+                - pattern: <... md5(<... time() ...>) ...>
+                - pattern: <... sha1(<... time() ...>) ...>

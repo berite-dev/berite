@@ -240,9 +240,10 @@ Opengrep 2.0.0
   Source:    https://github.com/opengrep/opengrep/tree/v2.0.0
   URL:       https://github.com/opengrep/opengrep
   Used for:  finding security problems in JavaScript, TypeScript, Ruby,
-             Rust, Java, Kotlin and Scala code, only with Berite's own rules
-             (written for Berite, AGPL-3.0, in rules/ of Berite's source). We
-             ship upstream's signed release binary unmodified and run it as a
+             Rust, Java, Kotlin, Scala and PHP code, only with Berite's own
+             rules (written for Berite, AGPL-3.0, in rules/ of Berite's
+             source). We ship upstream's signed release binary unmodified
+             and run it as a
              separate program. That binary is statically linked and
              bundles the OCaml runtime and libraries, tree-sitter
              grammars, the musl C library (MIT), libstdc++ (GPL-3.0 with

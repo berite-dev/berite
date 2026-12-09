@@ -22,7 +22,7 @@ import (
 // pack, at least 20 for a main one (fewer for Kotlin and Scala), one test file each. Needs the Docker socket.
 func TestOpengrepRules(t *testing.T) {
 	rules, _ := filepath.Abs("../../rules")
-	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*", "rust": ".rs", "java": ".java", "kotlin": ".kt", "scala": ".scala"} // test file glob after the rule name
+	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*", "rust": ".rs", "java": ".java", "kotlin": ".kt", "scala": ".scala", "php": ".[bpt]*[pg]"} // test file glob after the rule name (.php pack: .php, .blade.php, .twig)
 	least := map[string]int{"kotlin": 15, "scala": 5}
 	var yamls []string
 	for p := range packs {

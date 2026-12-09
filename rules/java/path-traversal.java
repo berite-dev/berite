@@ -53,7 +53,7 @@ public class FileController {
 
     @PostMapping("/copy")
     public void copy(@RequestParam String name, @RequestParam String other) throws IOException {
-        Jenkins.checkGoodName(name);
+        Names.checkGoodName(name);
         // ok: berite.java.path-traversal
         Files.copy(template, base.resolve(name));
         Objects.requireNonNull(other);
