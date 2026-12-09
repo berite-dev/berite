@@ -1,0 +1,93 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.command-injection
+    message: >-
+      Input (the command line, the environment, or bytes read from a socket, file or stdin) reaches a shell command.
+      An attacker who controls it can run any command with the program's rights.
+    severity: HIGH
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Don't build shell text. Run the program with fork and execv or posix_spawn and pass each value as its own
+        argument, or check the value against a fixed list first.
+    mode: taint
+    # >>> shared C input sources (rules/c/README.md); edit in gen.py, not here
+    pattern-sources:
+      # the command line: main's argv
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $T main(int $C, char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, char *$V[], ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char *$V[], ...) { ... }
+          - pattern: $V
+      # the environment; a CGI program gets the query string, the form fields' length and the headers there
+      - pattern-either:
+          - pattern: getenv(...)
+          - pattern: secure_getenv(...)
+          - pattern: std::getenv(...)
+      # bytes read from a socket, a file, a pipe or stdin into the buffer passed in
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, $B, ...)
+              - pattern: recvfrom($FD, $B, ...)
+              - pattern: read($FD, $B, ...)
+              - pattern: fread($B, ...)
+              - pattern: fgets($B, ...)
+              - pattern: gets($B)
+              - pattern: scanf($F, ..., $B, ...)
+              - pattern: fscanf($S, $F, ..., $B, ...)
+          - focus-metavariable: $B
+      # the same into a variable or struct passed by address: read(fd, &len, sizeof len)
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, &$B, ...)
+              - pattern: recvfrom($FD, &$B, ...)
+              - pattern: read($FD, &$B, ...)
+              - pattern: fread(&$B, ...)
+              - pattern: scanf($F, ..., &$B, ...)
+              - pattern: fscanf($S, $F, ..., &$B, ...)
+          - focus-metavariable: $B
+    # copies carry the input into their destination buffer
+    pattern-propagators:
+      - {pattern: "strcpy($D, $S)", from: $S, to: $D}
+      - {pattern: "strncpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strcat($D, $S)", from: $S, to: $D}
+      - {pattern: "strncat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memmove($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "sprintf($D, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "snprintf($D, $N, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "sscanf($S, $F, ..., $D, ...)", from: $S, to: $D}
+    # <<< shared C input sources
+    pattern-sanitizers:
+      # a number parsed from the input can't carry shell syntax
+      - pattern-either:
+          - pattern: atoi(...)
+          - pattern: atol(...)
+          - pattern: strtol(...)
+          - pattern: strtoul(...)
+          - pattern: strtoll(...)
+          - pattern: strtoull(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: system($X)
+              - pattern: std::system($X)
+              - pattern: popen($X, ...)
+              - pattern: _popen($X, ...)
+              - pattern: execl($SH, $A, "-c", $X, ...)
+              - pattern: execlp($SH, $A, "-c", $X, ...)
+          - focus-metavariable: $X

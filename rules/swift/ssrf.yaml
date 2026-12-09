@@ -1,0 +1,63 @@
+# Berite rule pack, Swift. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.swift.ssrf
+    message: >-
+      Request data is used as the URL of an outgoing HTTP request. An attacker can make the server call internal
+      services or cloud metadata endpoints and read the answer.
+    severity: HIGH
+    languages: [swift]
+    metadata:
+      cwe: ["CWE-918"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Build the URL from a fixed scheme and host and put only checked values into its path or query; if the host must
+        vary, check it against an allow-list.
+    mode: taint
+    # >>> shared Swift request sources (rules/swift/README.md); edit in gen.py, not here
+    pattern-sources:
+      # a Vapor request (named req or request): query, route parameters, body, headers, cookies and the URL
+      - patterns:
+          - pattern-either:
+              - pattern: $R.query
+              - pattern: $R.parameters
+              - pattern: $R.content
+              - pattern: $R.body
+              - pattern: $R.headers
+              - pattern: $R.cookies
+              - pattern: $R.url
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request)$
+          # a value read with a number, bool or UUID type can't carry text
+          - pattern-not-inside: '$R.$PART.get($K, as: Int.self)'
+          - pattern-not-inside: '$R.$PART.get(Int.self, ...)'
+          - pattern-not-inside: '$R.$PART[Int.self, ...]'
+          - pattern-not-inside: '$R.$PART.get($K, as: Double.self)'
+          - pattern-not-inside: '$R.$PART.get(Double.self, ...)'
+          - pattern-not-inside: '$R.$PART[Double.self, ...]'
+          - pattern-not-inside: '$R.$PART.get($K, as: Bool.self)'
+          - pattern-not-inside: '$R.$PART.get(Bool.self, ...)'
+          - pattern-not-inside: '$R.$PART[Bool.self, ...]'
+          - pattern-not-inside: '$R.$PART.get($K, as: UUID.self)'
+          - pattern-not-inside: '$R.$PART.get(UUID.self, ...)'
+          - pattern-not-inside: '$R.$PART[UUID.self, ...]'
+    # <<< shared Swift request sources
+    pattern-sinks:
+      - patterns:
+          - pattern: '$R.client.$M($X, ...)'
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(get|post|put|patch|delete|send)$
+          - focus-metavariable: $X
+      - patterns:
+          - pattern-either:
+              - pattern: '$C.execute(url: $X, ...)'
+              - pattern: 'HTTPClientRequest(url: $X)'
+              - pattern: 'HTTPClient.Request(url: $X, ...)'
+              - pattern: '$S.data(from: $X, ...)'
+              - pattern: '$S.dataTask(with: $X, ...)'
+              - pattern: '$S.download(from: $X, ...)'
+              - pattern: 'Data(contentsOf: $X, ...)'
+          - focus-metavariable: $X

@@ -1,0 +1,23 @@
+# Berite rule pack, Swift. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.swift.weak-cipher
+    message: >-
+      A weak cipher or mode is used with CommonCrypto (DES, 3DES, RC4, RC2, Blowfish, CAST, or ECB mode). Data it
+      protects can be decrypted or its patterns read.
+    severity: MEDIUM
+    languages: [swift]
+    metadata:
+      cwe: ["CWE-327"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use AES.GCM or ChaChaPoly from CryptoKit, which also authenticate the data, with a fresh nonce per message.
+    pattern-either:
+      - pattern: kCCAlgorithmDES
+      - pattern: kCCAlgorithm3DES
+      - pattern: kCCAlgorithmRC4
+      - pattern: kCCAlgorithmRC2
+      - pattern: kCCAlgorithmBlowfish
+      - pattern: kCCAlgorithmCAST
+      - pattern: kCCOptionECBMode

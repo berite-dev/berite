@@ -1,0 +1,24 @@
+# Berite rule pack, Dart. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.dart.weak-cipher
+    message: >-
+      A weak cipher or mode is used (ECB mode, DES, 3DES, RC4, Blowfish or Salsa20 without a MAC). Data it protects can
+      be decrypted, changed, or its patterns read.
+    severity: MEDIUM
+    languages: [dart]
+    metadata:
+      cwe: ["CWE-327"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use AES-GCM (AESMode.gcm in package:encrypt, GCMBlockCipher or AesGcm in package:cryptography) or
+        ChaCha20-Poly1305, with a fresh random nonce per message.
+    pattern-either:
+      - pattern: AESMode.ecb
+      - pattern: ECBBlockCipher(...)
+      - pattern: DESedeEngine()
+      - pattern: DESEngine()
+      - pattern: RC4Engine()
+      - pattern: BlowfishEngine()
+      - pattern: Salsa20(...)

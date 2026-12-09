@@ -903,6 +903,68 @@ func TestSASTTargetsPythonGo(t *testing.T) {
 	}
 }
 
+// TestSASTTargetsNative: C and C++ (.c/.h and the C++ extensions Opengrep 2.1.0 reads), Swift and Dart files run
+// Opengrep with their ecosystems. .H, .h++ and Arduino .ino are C++ it never reads: a non-blind gap. A file Opengrep
+// parses only in part (errors recorded from real C, Swift and Dart code) is a blind gap of its ecosystem.
+func TestSASTTargetsNative(t *testing.T) {
+	for p, want := range map[string]string{"a.c": "C", "inc/a.h": "C", "a.cc": "C++", "a.cpp": "C++", "a.cxx": "C++",
+		"a.c++": "C++", "a.C": "C++", "a.hh": "C++", "a.hpp": "C++", "a.hxx": "C++", "a.inl": "C++", "a.ipp": "C++",
+		"a.tpp": "C++", "App.swift": "Swift", "lib/main.dart": "Dart", "a.H": "", "a.h++": "", "s.ino": "", "a.m": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte("x\n"), 0o600)
+	}
+	run := func() (bool, []string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, _ := sastTargets(r)
+		return og, unparsed
+	}
+	for _, p := range []string{"src/main.c", "include/util.h", "src/engine.cpp", "Sources/App/routes.swift", "lib/main.dart"} {
+		os.RemoveAll(dir)
+		put(p)
+		if og, unparsed := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	os.RemoveAll(dir)
+	for _, p := range []string{"src/Point.H", "src/vec.h++", "sketch/blink.ino", "ios/AppDelegate.m"} {
+		put(p)
+	}
+	og, unparsed := run()
+	got := []string{}
+	for _, g := range unparsedGaps(unparsed) {
+		got = append(got, fmt.Sprintf("%s %s %d %v %v %v", g.File, g.Ecosystem, g.Count, g.Examples, g.blind, g.Reason == cppExtGapReason))
+	}
+	if want := "[sketch C++ 1 [blink.ino] false true src C++ 2 [Point.H vec.h++] false true]"; !og || fmt.Sprint(got) != want {
+		t.Errorf("og %v gaps %v", og, got)
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/net/transfer.c", "start": {"line": 1772, "col": 35, "offset": 0}, "end": {"line": 1772, "col": 44, "offset": 9}}]],
+	 "message": "Syntax error at line /src/net/transfer.c:1772:\n ` + "`FMT_LEN`" + ` was unexpected", "path": "/src/net/transfer.c"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/Sources/App/Report.swift", "start": {"line": 210, "col": 27, "offset": 0}, "end": {"line": 210, "col": 31, "offset": 4}}]],
+	 "message": "Syntax error at line /src/Sources/App/Report.swift:210:\n ` + "`else`" + ` was unexpected", "path": "/src/Sources/App/Report.swift"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/lib/pages/options.dart", "start": {"line": 466, "col": 34, "offset": 0}, "end": {"line": 466, "col": 119, "offset": 85}}]],
+	 "message": "Syntax error at line /src/lib/pages/options.dart:466:\n ` + "`switch (a != null || b != null)`" + ` was unexpected", "path": "/src/lib/pages/options.dart"}]}`
+	var gaps []coverageGap
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(gaps, func(a, b coverageGap) int { return strings.Compare(a.File, b.File) })
+	if len(gaps) != 3 || gaps[0].Ecosystem != "Swift" || gaps[1].Ecosystem != "Dart" || gaps[2].File != "net/transfer.c" ||
+		gaps[2].Ecosystem != "C" || !gaps[2].blind || !strings.HasPrefix(gaps[2].Reason, "Opengrep checked this file only in part") {
+		t.Errorf("partial parse gaps %+v", gaps)
+	}
+}
+
 // TestSASTBelow: the severity threshold. At low everything is reported (info too); medium drops low and info; high keeps
 // only high and critical.
 func TestSASTBelow(t *testing.T) {

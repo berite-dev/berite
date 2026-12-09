@@ -1,0 +1,109 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.buffer-copy-input
+    message: >-
+      Input is copied into a buffer with no length limit (strcpy, strcat, sprintf with %s, vsprintf). Input longer
+      than the buffer overwrites the memory after it.
+    severity: HIGH
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-120"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Check the length first, or copy with a bound: snprintf(buf, sizeof buf, "%s", s), strlcpy, or a std::string.
+    mode: taint
+    # >>> shared C input sources (rules/c/README.md); edit in gen.py, not here
+    pattern-sources:
+      # the command line: main's argv
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $T main(int $C, char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, char *$V[], ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char *$V[], ...) { ... }
+          - pattern: $V
+      # the environment; a CGI program gets the query string, the form fields' length and the headers there
+      - pattern-either:
+          - pattern: getenv(...)
+          - pattern: secure_getenv(...)
+          - pattern: std::getenv(...)
+      # bytes read from a socket, a file, a pipe or stdin into the buffer passed in
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, $B, ...)
+              - pattern: recvfrom($FD, $B, ...)
+              - pattern: read($FD, $B, ...)
+              - pattern: fread($B, ...)
+              - pattern: fgets($B, ...)
+              - pattern: gets($B)
+              - pattern: scanf($F, ..., $B, ...)
+              - pattern: fscanf($S, $F, ..., $B, ...)
+          - focus-metavariable: $B
+      # the same into a variable or struct passed by address: read(fd, &len, sizeof len)
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, &$B, ...)
+              - pattern: recvfrom($FD, &$B, ...)
+              - pattern: read($FD, &$B, ...)
+              - pattern: fread(&$B, ...)
+              - pattern: scanf($F, ..., &$B, ...)
+              - pattern: fscanf($S, $F, ..., &$B, ...)
+          - focus-metavariable: $B
+    # copies carry the input into their destination buffer
+    pattern-propagators:
+      - {pattern: "strcpy($D, $S)", from: $S, to: $D}
+      - {pattern: "strncpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strcat($D, $S)", from: $S, to: $D}
+      - {pattern: "strncat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memmove($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "sprintf($D, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "snprintf($D, $N, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "sscanf($S, $F, ..., $D, ...)", from: $S, to: $D}
+    # <<< shared C input sources
+    pattern-sanitizers:
+      # a length check on the source (if (strlen(s) >= sizeof buf) return) counts from then on
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: strlen($X) < $Y
+              - pattern: strlen($X) > $Y
+              - pattern: strlen($X) <= $Y
+              - pattern: strlen($X) >= $Y
+              - pattern: $Y < strlen($X)
+              - pattern: $Y > strlen($X)
+              - pattern: $Y <= strlen($X)
+              - pattern: $Y >= strlen($X)
+          - focus-metavariable: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: strcpy($D, $X)
+              - pattern: strcat($D, $X)
+              - pattern: wcscpy($D, $X)
+              - pattern: wcscat($D, $X)
+              - pattern: vsprintf($D, $F, $X)
+              - patterns:
+                  - pattern: sprintf($D, $F, ..., $X, ...)
+                  # a %s without a precision (%.20s) copies the whole string
+                  - metavariable-regex:
+                      metavariable: $F
+                      regex: ^"(.*[^%])?(%%)*%-?[0-9]*s
+          # a buffer sized from the source itself (malloc(strlen(s) + 1)) fits it
+          - pattern-not-inside: |
+              $D = malloc(<... strlen($X) ...>);
+              ...
+          - pattern-not-inside: |
+              $T *$D = malloc(<... strlen($X) ...>);
+              ...
+          - focus-metavariable: $X
