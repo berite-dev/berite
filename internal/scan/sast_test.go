@@ -776,6 +776,73 @@ func TestSASTTargetsJVM(t *testing.T) {
 	}
 }
 
+// TestSASTTargetsDotnet: .cs, .vb and .cls/.trigger run Opengrep with ecosystems C#, Visual Basic and Apex (the
+// extensions its parsers take). Razor and Web Forms pages are read only by the template rules, and so are Visualforce
+// pages and components next to their -meta.xml (without one, a .page is no Salesforce file): a non-blind gap each. C#
+// scripts and .ashx/.asmx handlers are never read. A file Opengrep parses only in part (errors recorded from real C# 12
+// and Apex user-mode DML) is a blind gap of its ecosystem.
+func TestSASTTargetsDotnet(t *testing.T) {
+	for p, want := range map[string]string{"A.cs": "C#", "Views/Home/Index.cshtml": "C#", "Pages/Counter.razor": "C#",
+		"M.vb": "Visual Basic", "Views/x.vbhtml": "Visual Basic", "classes/Svc.cls": "Apex", "triggers/T.trigger": "Apex",
+		"Default.aspx": ".NET", "build.cake": "", "s.csx": "", "H.ashx": "", "a.page": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte("x\n"), 0o600)
+	}
+	run := func() (bool, []string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, _ := sastTargets(r)
+		return og, unparsed
+	}
+	for _, p := range []string{"src/Api/UserController.cs", "src/App/Module1.vb", "force-app/classes/Svc.cls", "force-app/triggers/T.trigger"} {
+		os.RemoveAll(dir)
+		put(p)
+		if og, unparsed := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	os.RemoveAll(dir)
+	for _, p := range []string{"Views/Home/Index.cshtml", "Views/Home/Old.vbhtml", "Web/Default.aspx", "Web/Site.master",
+		"Web/Upload.ashx", "tools/build.cake", "vf/pages/Edit.page", "vf/pages/Edit.page-meta.xml", "vf/components/Out.component",
+		"vf/components/Out.component-meta.xml", "site/home.page"} {
+		put(p)
+	}
+	og, unparsed := run()
+	got := []string{}
+	for _, g := range unparsedGaps(unparsed) {
+		got = append(got, fmt.Sprintf("%s %s %d %v %v %v", g.File, g.Ecosystem, g.Count, g.Examples, g.blind,
+			map[string]string{razorGapReason: "razor", webFormsGapReason: "webforms", csxGapReason: "csx", visualforceGapReason: "vf"}[g.Reason]))
+	}
+	if want := "[Views/Home C# 1 [Index.cshtml] false razor Views/Home Visual Basic 1 [Old.vbhtml] false razor " +
+		"Web .NET 3 [Default.aspx Site.master Upload.ashx] false webforms tools C# 1 [build.cake] false csx " +
+		"vf/components Apex 1 [Out.component] false vf vf/pages Apex 1 [Edit.page] false vf]"; !og || fmt.Sprint(got) != want {
+		t.Errorf("og %v gaps %v", og, got)
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/Core/Models/Data.cs", "start": {"line": 67, "col": 20, "offset": 0}, "end": {"line": 67, "col": 21, "offset": 1}}]],
+	 "message": "Syntax error at line /src/Core/Models/Data.cs:67:\n ` + "`.`" + ` was unexpected", "path": "/src/Core/Models/Data.cs"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/classes/AccountService.cls", "start": {"line": 128, "col": 13, "offset": 0}, "end": {"line": 128, "col": 27, "offset": 14}}]],
+	 "message": "Syntax error at line /src/classes/AccountService.cls:128:\n ` + "`update as user`" + ` was unexpected", "path": "/src/classes/AccountService.cls"}]}`
+	var gaps []coverageGap
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(gaps, func(a, b coverageGap) int { return strings.Compare(a.File, b.File) })
+	if len(gaps) != 2 || gaps[0].File != "Core/Models/Data.cs" || gaps[0].Ecosystem != "C#" || gaps[1].Ecosystem != "Apex" ||
+		!gaps[1].blind || !strings.HasPrefix(gaps[1].Reason, "Opengrep checked this file only in part") {
+		t.Errorf("partial parse gaps %+v", gaps)
+	}
+}
+
 // TestSASTBelow: the severity threshold. At low everything is reported (info too); medium drops low and info; high keeps
 // only high and critical.
 func TestSASTBelow(t *testing.T) {

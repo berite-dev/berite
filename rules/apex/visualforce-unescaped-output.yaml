@@ -1,0 +1,24 @@
+# Berite rule pack, Apex. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Visualforce markup is read as text: Opengrep has no Visualforce parser.
+rules:
+  - id: berite.apex.visualforce-unescaped-output
+    message: >-
+      A Visualforce page prints a value with escape="false". If the value holds user text, it runs as script in the
+      page (XSS).
+    severity: MEDIUM
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-79"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Remove escape="false" (Visualforce escapes by default). For rich text, sanitize it first and print only the
+        sanitized value; in script blocks use JSENCODE, in URLs URLENCODE.
+    paths:
+      include: ["*.page", "*.component"]
+    patterns:
+      - pattern-regex: <apex:\w+\b[^>]*\bescape\s*=\s*["'](?:false|\{!\s*false\s*\})["'][^>]*>
+      # a value named as already made safe, or an IF that can only print fixed text, is not user text
+      - pattern-not-regex: <apex:\w+\b[^>]*\bvalue\s*=\s*"\{!\s*(?![\w.]*(?i:unsafe))[\w.]*(?i:safe|sanitiz|escaped)\w*\s*\}"[^>]*>
+      - pattern-not-regex: <apex:\w+\b[^>]*\bvalue\s*=\s*"\{!\s*IF\([^,'"]+,\s*(?:'[^']*'|IF\([^,'"]+,\s*'[^']*'\s*,\s*'[^']*'\s*\))\s*,\s*(?:'[^']*'|IF\([^,'"]+,\s*'[^']*'\s*,\s*'[^']*'\s*\))\s*\)\s*\}"[^>]*>

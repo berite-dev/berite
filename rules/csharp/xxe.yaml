@@ -1,0 +1,26 @@
+# Berite rule pack, C#. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.csharp.xxe
+    message: >-
+      An XML parser is set to process DTDs or to resolve external entities (DtdProcessing.Parse, ProhibitDtd = false,
+      an XmlUrlResolver). A crafted document can read files from the server or make it call other hosts (XXE).
+    severity: HIGH
+    languages: [csharp]
+    metadata:
+      cwe: ["CWE-611"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Leave DtdProcessing at Prohibit (or Ignore) and XmlResolver at null, which are the defaults of XmlReader.Create
+        and of XmlDocument on .NET 4.5.2 and later. Never set an XmlUrlResolver on a parser that reads outside input.
+    pattern-either:
+      - pattern: $S.DtdProcessing = DtdProcessing.Parse
+      - patterns:
+          - pattern: 'new XmlReaderSettings { ..., DtdProcessing = DtdProcessing.Parse, ... }'
+          # DTDs read with no resolver: no external entity can be fetched
+          - pattern-not: 'new XmlReaderSettings { ..., XmlResolver = null, ... }'
+      - pattern: $S.ProhibitDtd = false
+      - pattern: 'new XmlReaderSettings { ..., ProhibitDtd = false, ... }'
+      - pattern: $S.XmlResolver = new XmlUrlResolver(...)
+      - pattern: 'new $T { ..., XmlResolver = new XmlUrlResolver(...), ... }'

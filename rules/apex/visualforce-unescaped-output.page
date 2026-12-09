@@ -1,0 +1,19 @@
+<!-- Test cases for berite.apex.visualforce-unescaped-output (opengrep --test). AGPL-3.0, see LICENSE. -->
+<apex:page controller="AccountSearchController">
+    <!-- ruleid: berite.apex.visualforce-unescaped-output -->
+    <apex:outputText value="{!$CurrentPage.parameters.msg}" escape="false"/>
+    <!-- ok: berite.apex.visualforce-unescaped-output -->
+    <apex:outputText value="{!$CurrentPage.parameters.msg}"/>
+    <!-- ruleid: berite.apex.visualforce-unescaped-output -->
+    <apex:outputText escape="false" value="{!account.Description}"/>
+    <!-- ok: berite.apex.visualforce-unescaped-output -->
+    <apex:outputText value="{!account.Name}" escape="true"/>
+    <!-- ok: berite.apex.visualforce-unescaped-output -->
+    <apex:outputText escape="false" value="{!safeHtml}" styleClass="{!styleClass}"/>
+    <!-- ruleid: berite.apex.visualforce-unescaped-output -->
+    <apex:outputText escape="false" value="{!unsafeHtml}"/>
+    <!-- ok: berite.apex.visualforce-unescaped-output -->
+    <apex:outputText value="{!IF(sortField=f, IF(sortAsc, ' &#8593;' , ' &#8595;'), '')}" escape="false" />
+    <!-- ruleid: berite.apex.visualforce-unescaped-output -->
+    <apex:outputText value="{!IF(showNote, account.Description, '')}" escape="false" />
+</apex:page>

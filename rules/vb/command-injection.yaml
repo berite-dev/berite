@@ -1,0 +1,107 @@
+# Berite rule pack, Visual Basic. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.vb.command-injection
+    message: >-
+      Request data reaches a program the app starts (Process.Start, ProcessStartInfo or Shell). An attacker can run
+      commands on the server.
+    severity: HIGH
+    languages: [vb]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Don't build commands from request data. Start a fixed program with UseShellExecute = False and pass each value
+        through ProcessStartInfo.ArgumentList after checking it against an allow list.
+    mode: taint
+    # generated code (designer files, EF migrations) never handles a request
+    paths:
+      exclude: ["*.Designer.vb", "*.designer.vb", "*ModelSnapshot.vb", "Migrations/"]
+    # >>> shared VB request sources (rules/vb/README.md); edit in gen.py, not here
+    pattern-sources:
+      # the request of ASP.NET Core, MVC 5 and Web Forms (Request, HttpContext.Request, a request variable): query,
+      # form, headers, cookies, route values, body, path and uploaded files
+      - patterns:
+          - pattern: $R.$P
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(.*\.)?(Request|request|req|httpRequest|HttpRequest)(\.Unvalidated)?$
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(Query|QueryString|Form|Headers|Cookies|Params|ServerVariables|RouteValues|Path|PathInfo|RawUrl|Url|UrlReferrer|Body|InputStream|Files)$
+      - patterns:
+          - pattern: $R($K)
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(.*\.)?Request$
+      # String parameters of a public action of a controller or Razor Pages model: model binding fills them
+      - patterns:
+          - pattern-inside: |
+              Class $C
+                Inherits $B
+                ...
+              End Class
+          - metavariable-regex:
+              metavariable: $B
+              regex: ^(\w+\.)*\w*(Controller|ControllerBase|PageModel|ApiController)$
+          - pattern-inside: |
+              Public Function $M(..., $P As $T, ...) As $RET
+                ...
+              End Function
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|String\(\))$
+          - pattern: $P
+      # Web Forms input controls by their usual names (txtName.Text, hfId.Value, ddlSort.SelectedValue)
+      - patterns:
+          - pattern-either:
+              - pattern: $CTL.Text
+              - pattern: $CTL.Value
+              - pattern: $CTL.SelectedValue
+          - metavariable-regex:
+              metavariable: $CTL
+              regex: ^(txt|tb|hf|hdn|ddl)[A-Z_]\w*$|^\w*(TextBox|Txt)$
+    # <<< shared VB request sources
+    pattern-sanitizers:
+    # >>> shared VB sanitizers (rules/vb/README.md); edit in gen.py, not here
+      - patterns:
+          - pattern: $T.Parse(...)
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(Integer|Long|Short|Byte|Boolean|Decimal|Double|Int32|Int64|Guid|Date|DateTime)$
+      # VB's conversion operators (CInt and the rest are operators, so each is listed)
+      - pattern-either:
+          - pattern: CInt(...)
+          - pattern: CLng(...)
+          - pattern: CShort(...)
+          - pattern: CByte(...)
+          - pattern: CBool(...)
+          - pattern: CDec(...)
+          - pattern: CDbl(...)
+          - pattern: CSng(...)
+          - pattern: CDate(...)
+          - pattern: Val(...)
+          - pattern: Convert.ToInt32(...)
+          - pattern: Convert.ToInt64(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $F(...)
+              - pattern: $O.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^((is|has|equals|contains|startsWith|endsWith|any|count)([A-Z_]\w*)?|(?!.*unsafe).*(safe|sanitiz|validat|allowed|allowlist|whitelist).*)$
+          - pattern-not: Regex.$F(...)
+    # <<< shared VB sanitizers
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Process.Start($X, ...)
+              - pattern: Process.Start($F, $X, ...)
+              - pattern: New ProcessStartInfo($X, ...)
+              - pattern: New ProcessStartInfo($F, $X, ...)
+              - pattern: $P.FileName = $X
+              - pattern: $P.Arguments = $X
+              - pattern: Shell($X, ...)
+              - pattern: Interaction.Shell($X, ...)
+          - focus-metavariable: $X

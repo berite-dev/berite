@@ -1,0 +1,36 @@
+# Berite rule pack, Visual Basic. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.vb.tls-verify-disabled
+    message: >-
+      TLS certificate checks are turned off (a validation callback that always returns True, or the handler's
+      accept-any-certificate validator). Anyone on the network path can read and change the traffic.
+    severity: HIGH
+    languages: [vb]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Remove the callback so the platform checks certificates. For a private CA, add it to the trust store, or compare
+        the certificate's thumbprint or chain in the callback instead of returning True.
+    pattern-either:
+      - pattern: $X.ServerCertificateValidationCallback = Function($A, $B, $C, $D) True
+      - pattern: $X.ServerCertificateCustomValidationCallback = Function($A, $B, $C, $D) True
+      - pattern: $X.RemoteCertificateValidationCallback = Function($A, $B, $C, $D) True
+      - pattern: New RemoteCertificateValidationCallback(Function($A, $B, $C, $D) True)
+      - pattern: HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+      # a callback method that only returns True
+      - patterns:
+          - pattern-either:
+              - pattern: $X.ServerCertificateValidationCallback = AddressOf $F
+              - pattern: $X.ServerCertificateValidationCallback = New RemoteCertificateValidationCallback(AddressOf $F)
+              - pattern: $X.ServerCertificateCustomValidationCallback = AddressOf $F
+          - pattern-inside: |
+              Class $K
+                ...
+                Function $F(...) As Boolean
+                  Return True
+                End Function
+                ...
+              End Class

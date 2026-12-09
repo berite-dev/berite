@@ -1,0 +1,28 @@
+# Berite rule pack, Visual Basic. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.vb.json-type-name-handling
+    message: >-
+      Json.NET is set to read type names from the JSON (TypeNameHandling other than None) without a serialization
+      binder. JSON from an attacker can name a dangerous type and run code on the server while it is read.
+    severity: HIGH
+    languages: [vb]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep TypeNameHandling.None. If you need polymorphic JSON, set a SerializationBinder that allows only your own
+        types.
+    patterns:
+      - pattern-either:
+          - pattern: $S.TypeNameHandling = TypeNameHandling.$H
+          - pattern: New JsonSerializerSettings With {..., .TypeNameHandling = TypeNameHandling.$H, ...}
+      - metavariable-regex:
+          metavariable: $H
+          regex: ^(All|Auto|Objects|Arrays)$
+      - pattern-not: New JsonSerializerSettings With {..., .SerializationBinder = $B, ...}
+      - pattern-not-inside: |
+          $S.TypeNameHandling = $ANY
+          ...
+          $S.SerializationBinder = $B

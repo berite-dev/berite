@@ -1,0 +1,59 @@
+# Berite rule pack, Visual Basic. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.vb.sql-string-built
+    message: >-
+      SQL text is joined with a value that is not a constant (&, +, String.Format, $"...{x}") and run as a query. If the
+      value can come from a user, they can change the query (SQL injection).
+    severity: MEDIUM
+    languages: [vb]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Keep the query text fixed and pass values as parameters (cmd.Parameters.AddWithValue). For a table, column or sort
+        order, map the value to a fixed list of names.
+    paths:
+      exclude: ["*Tests.vb", "*Test.vb", "test/", "tests/"]
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: '"$SQL" & $X'
+              - pattern: '"$SQL" + $X'
+          # constants (UPPER_CASE names) and literals are fixed text; a name of the database, schema, table or
+          # collation comes from settings, not from a user
+          - pattern-not: '"$SQL" & "$Y"'
+          - pattern-not: '"$SQL" + "$Y"'
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?![A-Z][A-Z0-9_]*$)(?![\w.]*(?i:schema|table|database|db_?name|collation|charset|settings|config)\w*$)
+          - metavariable-regex:
+              metavariable: $SQL
+              regex: (?is)^"?\s*(select\s.*\bfrom\b|insert\s+into\b|update\s+\w+\s+set\b|delete\s+from\b|.*\s(where|and|or|having)\s+[\w.\[\]]+\s*(=|<>|!=|<=|>=|<|>|like|in)\s*\(?'?%?"?$|.*\border\s+by\s*"?$)
+      - patterns:
+          - pattern: String.Format("$SQL", ...)
+          - metavariable-regex:
+              metavariable: $SQL
+              regex: (?is)^"?\s*(select\s.*\bfrom\b|insert\s+into\b|update\s+\w+\s+set\b|delete\s+from\b|.*\s(where|and|or|having)\s+[\w.\[\]]+\s*(=|<>|!=|<=|>=|<|>|like|in)\s*\(?'?%?"?$|.*\border\s+by\s*"?$)
+      - patterns:
+          - pattern: $"...{$X}..."
+          # the SQL words must be in this literal ([^"] never runs past its closing quote); a literal whose every
+          # hole names the database, schema, table or collation is built from settings
+          - pattern-not-regex: (?i)\$"(?:[^"{]|""|\{\{|\{[\w.]*(?:schema|table|database|db_?name|collation|charset|settings|config)\w*\})*"
+          - pattern-regex: (?is)\$"\s*(select\s[^"]*\bfrom\b|insert\s+into\b|update\s+\w+\s+set\b|delete\s+from\b|[^"]*\s(where|and|or|having)\s+[\w.\[\]]+\s*(=|<>|!=|<=|>=|<|>|like|in)\s*\(?'?%?\{|[^"]*\border\s+by\s*\{)
+    pattern-sanitizers:
+      - pattern: CInt(...)
+      - pattern: CLng(...)
+      - pattern: Integer.Parse(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: New $CMD($Q, ...)
+                  - metavariable-regex:
+                      metavariable: $CMD
+                      regex: ^(\w+\.)*(Sql|SqlCe|Sqlite|OleDb|Odbc|Oracle|Npgsql|MySql|DB2|Db2)(Command|DataAdapter)$
+              - pattern: $C.CommandText = $Q
+          - focus-metavariable: $Q

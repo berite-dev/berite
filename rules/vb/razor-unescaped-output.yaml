@@ -1,0 +1,22 @@
+# Berite rule pack, Visual Basic. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep has no Razor parser, so this rule reads VB Razor views as text.
+rules:
+  - id: berite.vb.razor-unescaped-output
+    message: >-
+      A VB Razor view prints request data or a ViewBag/ViewData/TempData value without HTML encoding (Html.Raw). If the
+      value holds user text, it runs as script in the page (XSS).
+    severity: MEDIUM
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-79"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Print with @value (Razor encodes it). For rich text, sanitize the HTML with an allow list first and only then pass
+        the sanitized result to Html.Raw.
+    paths:
+      include: ["*.vbhtml"]
+    # Html.Raw over model properties is how apps print rich text an editor wrote, so only values that come straight from
+    # the request or from loosely typed view data are flagged
+    pattern-regex: '@?\bHtml\.Raw\(\s*(?:(?:Context\.|HttpContext\.)?Request\b|ViewBag\.|ViewData\(|TempData\()'

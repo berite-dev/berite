@@ -1,0 +1,78 @@
+# Berite rule pack, Apex. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.apex.ssrf
+    message: >-
+      Request data picks the endpoint of an HTTP callout (HttpRequest.setEndpoint). An attacker can make Salesforce call
+      hosts of their choice, with any credentials the callout adds.
+    severity: MEDIUM
+    languages: [apex]
+    metadata:
+      cwe: ["CWE-918"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Call a named credential (callout:Name/path) and put the request value only into the path or query, escaped with
+        EncodingUtil.urlEncode; never let it choose the host.
+    mode: taint
+    # >>> shared Apex request sources (rules/apex/README.md); edit in gen.py, not here
+    pattern-sources:
+      # the current Visualforce page request: URL parameters, headers, cookies, the URL itself
+      - pattern: ApexPages.currentPage()
+      # the request of an Apex REST service: parameters, body, headers, URI
+      - pattern: RestContext.request
+      - pattern: System.RestContext.request
+      # parameters of methods a browser, a Lightning component or an outside caller can call directly; a number,
+      # boolean, id or date can't carry an attack string
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @$A
+                  $RET $M(..., $T $P, ...) { ... }
+              - pattern-inside: |
+                  @$A(...)
+                  $RET $M(..., $T $P, ...) { ... }
+          - metavariable-regex:
+              metavariable: $A
+              regex: (?i)^(AuraEnabled|RemoteAction|HttpGet|HttpPost|HttpPut|HttpPatch|HttpDelete|InvocableMethod)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: (?i)^(?!(Integer|Long|Decimal|Double|Boolean|Id|Date|Datetime|Time)$)
+          - pattern: $P
+          # after an if that matches it against a fixed pattern (if (!P.matcher(x).matches()) throw ...)
+          - pattern-not-inside: |
+              if (<... $PAT.matcher($P).matches() ...>) { ... }
+              ...
+    # <<< shared Apex request sources
+    pattern-sanitizers:
+    # >>> shared Apex sanitizers (rules/apex/README.md); edit in gen.py, not here
+      - patterns:
+          - pattern: $T.valueOf(...)
+          - metavariable-regex:
+              metavariable: $T
+              regex: (?i)^(Integer|Long|Decimal|Double|Boolean|Id|Date|Datetime)$
+      - patterns:
+          - pattern-either:
+              - pattern: $F(...)
+              - pattern: $O.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^((is|has|equals|contains|startsWith|endsWith)([A-Z_]\w*)?|(?!.*unsafe).*(safe|sanitiz|validat|allowed|allowlist|whitelist).*)$
+      # a record's Id field holds an 18-character id, never text a user chose
+      - patterns:
+          - pattern: $O.$F
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^id$
+    # <<< shared Apex sanitizers
+      # a named credential or a fixed https://host/ before the request value
+      - patterns:
+          - pattern: "'$PFX' + $X"
+          - metavariable-regex:
+              metavariable: $PFX
+              regex: ^'?(callout:\w+|https?://[^/']+/|/[^/']|[?#&])
+      - pattern: EncodingUtil.urlEncode(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: $REQ.setEndpoint($U)
+          - focus-metavariable: $U

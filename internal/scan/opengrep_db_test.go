@@ -19,11 +19,12 @@ import (
 
 // TestOpengrepRules: every rule in rules/ passes its own ruleid:/ok: tests (`opengrep scan --test --strict`)
 // in the Opengrep image (BERITE_OPENGREP_IMAGE or the default), sandboxed like a scan; up to 30 rules per language
-// pack, at least 20 for a main one (fewer for Kotlin and Scala), one test file each. Needs the Docker socket.
+// pack, at least 20 for a main one (fewer for Kotlin, Scala, Visual Basic and Apex), one test file each. Needs the Docker socket.
 func TestOpengrepRules(t *testing.T) {
 	rules, _ := filepath.Abs("../../rules")
-	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*", "rust": ".rs", "java": ".java", "kotlin": ".kt", "scala": ".scala", "php": ".[bpt]*[pg]"} // test file glob after the rule name (.php pack: .php, .blade.php, .twig)
-	least := map[string]int{"kotlin": 15, "scala": 5}
+	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*", "rust": ".rs", "java": ".java", "kotlin": ".kt", "scala": ".scala", "php": ".[bpt]*[pg]",
+		"csharp": ".c*", "vb": ".vb*", "apex": ".[cp]*"} // test file glob after the rule name (.php, .blade.php, .twig; .cs, .cshtml, .config; .vb, .vbhtml; .cls, .page)
+	least := map[string]int{"kotlin": 15, "scala": 5, "vb": 15, "apex": 5}
 	var yamls []string
 	for p := range packs {
 		y, _ := filepath.Glob(filepath.Join(rules, p, "*.yaml"))
