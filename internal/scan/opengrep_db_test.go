@@ -21,7 +21,7 @@ import (
 // pack (js, ruby), one test file each. Needs the Docker socket.
 func TestOpengrepRules(t *testing.T) {
 	rules, _ := filepath.Abs("../../rules")
-	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*", "rust": ".rs"} // test file glob after the rule name (.rb, .erb, .rs)
+	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*", "rust": ".rs", "php": ".[bpt]*[pg]"} // test file glob after the rule name (.rb, .erb, .rs, .php, .blade.php, .twig)
 	var yamls []string
 	for p := range packs {
 		y, _ := filepath.Glob(filepath.Join(rules, p, "*.yaml"))

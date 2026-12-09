@@ -678,6 +678,48 @@ func TestSASTTargetsRust(t *testing.T) {
 	}
 }
 
+// TestSASTTargetsPHP: .php and .phtml run Opengrep (ecosystem PHP). Blade templates are read only in part, and PHP
+// in extensions Opengrep skips (.php5, a .inc starting with <?php) is not read: one non-blind PHP gap per directory
+// and kind. A .inc or .theme without a PHP tag is no PHP; an executable php script is a script.
+func TestSASTTargetsPHP(t *testing.T) {
+	dir := t.TempDir()
+	put := func(p, s string, mode os.FileMode) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte(s), mode)
+	}
+	run := func() (bool, []string, map[string]string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, scripts := sastTargets(r)
+		return og, unparsed, scripts
+	}
+	put("app/Http/UserController.php", "<?php\n", 0o600)
+	if og, unparsed, _ := run(); !og || unparsed != nil || codeEcosystem("a/b.php") != "PHP" || codeEcosystem("v.phtml") != "PHP" {
+		t.Errorf("php: %v %v", og, unparsed)
+	}
+	put("resources/views/home.blade.php", "<p>{!! $x !!}</p>\n", 0o600)
+	put("legacy/db.inc", "<?php\n$db = 1;\n", 0o600)
+	put("legacy/old.php5", "<?php\n", 0o600)
+	put("asm/macros.inc", "%macro x 0\n", 0o600)
+	put("themes/dark.theme", "[Theme]\nName=dark\n", 0o600)
+	put("artisan", "#!/usr/bin/env php\n<?php\n", 0o700)
+	og, unparsed, scripts := run()
+	if !og || fmt.Sprint(unparsed) != "[legacy/db.inc legacy/old.php5 resources/views/home.blade.php]" || fmt.Sprint(scripts) != "map[artisan:PHP]" {
+		t.Fatalf("og %v unparsed %v scripts %v", og, unparsed, scripts)
+	}
+	got := []string{}
+	for _, g := range unparsedGaps(unparsed) {
+		got = append(got, fmt.Sprintf("%s %s %d %v %v %v", g.File, g.Ecosystem, g.Count, g.Examples, g.blind,
+			map[string]string{bladeGapReason: "blade", phpExtGapReason: "php"}[g.Reason]))
+	}
+	if want := "[legacy PHP 2 [db.inc old.php5] false php resources/views PHP 1 [home.blade.php] false blade]"; fmt.Sprint(got) != want {
+		t.Errorf("gaps %v", got)
+	}
+}
+
 // TestSASTBelow: the severity threshold. At low everything is reported (info too); medium drops low and info; high keeps
 // only high and critical.
 func TestSASTBelow(t *testing.T) {

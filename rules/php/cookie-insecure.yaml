@@ -1,0 +1,62 @@
+# Berite rule pack, PHP. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.php.cookie-insecure
+    message: >-
+      A session or auth cookie is set without HttpOnly, or with httponly or secure switched off (setcookie,
+      session settings, Laravel's session config, Symfony Cookie). Script on the page (any XSS) can read it, or it
+      is sent over plain HTTP, so the session can be stolen.
+    severity: MEDIUM
+    languages: [php]
+    metadata:
+      cwe: ["CWE-1004", "CWE-614"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Pass the options array: setcookie($name, $value, ['httponly' => true, 'secure' => true, 'samesite' =>
+        'Lax']); set session.cookie_httponly and session.cookie_secure to 1; Laravel: keep 'http_only' => true and
+        set 'secure' => true in config/session.php.
+    paths:
+      exclude: ["*Test.php", "tests/", "test/"]
+    pattern-either:
+      # a session or auth cookie set without the httponly argument (PHP's default is off)
+      - patterns:
+          - pattern-either:
+              - pattern: setcookie($N, $V)
+              - pattern: setcookie($N, $V, $E)
+              - pattern: setcookie($N, $V, $E, $P)
+              - pattern: setcookie($N, $V, $E, $P, $D)
+              - pattern: setcookie($N, $V, $E, $P, $D, $S)
+              - pattern: setrawcookie($N, $V)
+              - pattern: setrawcookie($N, $V, $E)
+              - pattern: setrawcookie($N, $V, $E, $P)
+              - pattern: setrawcookie($N, $V, $E, $P, $D)
+              - pattern: setrawcookie($N, $V, $E, $P, $D, $S)
+          - pattern-not: setcookie($N, $V, [...])
+          - pattern-not: setrawcookie($N, $V, [...])
+          - metavariable-regex:
+              metavariable: $N
+              regex: (?i)^["']\w*(sess|auth|token|remember|login|jwt|sid)\w*["']$
+      # httponly or secure switched off explicitly
+      - pattern: setcookie($N, $V, $E, $P, $D, $S, false)
+      - pattern: setcookie($N, $V, $E, $P, $D, false, ...)
+      - pattern: setrawcookie($N, $V, $E, $P, $D, $S, false)
+      - pattern: setrawcookie($N, $V, $E, $P, $D, false, ...)
+      - pattern: session_set_cookie_params($L, $P, $D, $S, false)
+      - pattern: session_set_cookie_params($L, $P, $D, false, ...)
+      - pattern: "setcookie($N, $V, [..., 'httponly' => false, ...])"
+      - pattern: "setcookie($N, $V, [..., 'secure' => false, ...])"
+      - pattern: "session_set_cookie_params([..., 'httponly' => false, ...])"
+      - pattern: "session_set_cookie_params([..., 'secure' => false, ...])"
+      - pattern: ini_set("=~/^session\.cookie_(httponly|secure)$/", "=~/^(0|off|false|)$/i")
+      - pattern: ini_set("=~/^session\.cookie_(httponly|secure)$/", 0)
+      - pattern: ini_set("=~/^session\.cookie_(httponly|secure)$/", false)
+      # Laravel's config/session.php; the line of the option, not of the array
+      - patterns:
+          - pattern: "[..., $K => false, ...]"
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^["']http_only["']$
+          - focus-metavariable: $K
+      - pattern: new Cookie($N, $V, $E, $P, $D, $S, false, ...)
+      - pattern: Cookie::create($N, $V, $E, $P, $D, $S, false, ...)

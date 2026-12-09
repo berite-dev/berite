@@ -1,0 +1,42 @@
+# Berite rule pack, PHP. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.php.mass-assignment
+    message: >-
+      The whole request is written into a model or into local variables (Eloquent create / update / fill /
+      forceFill with $request->all() or $_POST, extract() on request data, parse_str without a result array). An
+      attacker can set fields you didn't mean to expose, such as is_admin or a price, or overwrite variables.
+    severity: MEDIUM
+    languages: [php]
+    metadata:
+      cwe: ["CWE-915", "CWE-621"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Pass only the fields you expect: $request->validated(), $request->only(['name', 'email']), or a form
+        request; keep $fillable short and never use forceFill with request data. Read request values by name
+        instead of extract(), and always give parse_str a result array.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: $M->$F($R, ...)
+              - pattern: $M::$F($R, ...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(create|update|fill|forceFill|forceCreate|insert|insertOrIgnore|updateOrCreate|firstOrCreate|firstOrNew|updateOrInsert|upsert|createOrFirst|updateQuietly|fillable)$
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(\$(request|req)->(all|input|post|json)\(\)|request\(\)->(all|input|post)\(\)|Request::all\(\)|Input::all\(\)|\$_(POST|GET|REQUEST))$
+      - patterns:
+          - pattern-either:
+              - pattern: extract($_GET, ...)
+              - pattern: extract($_POST, ...)
+              - pattern: extract($_REQUEST, ...)
+              - pattern: extract($_COOKIE, ...)
+              - pattern: extract($_FILES, ...)
+              - pattern: extract($_SERVER, ...)
+              - pattern: extract($request->all(), ...)
+              - pattern: extract(request()->all(), ...)
+          # EXTR_SKIP still adds new variables; only a prefix keeps them apart
+          - pattern-not: extract($X, EXTR_PREFIX_ALL, ...)
+      - pattern: parse_str($S)

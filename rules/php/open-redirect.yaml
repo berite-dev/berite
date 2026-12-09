@@ -1,0 +1,242 @@
+# Berite rule pack, PHP. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.php.open-redirect
+    message: >-
+      Request data is used as a redirect target (a Location header, Laravel redirect() or Redirect::to, Symfony
+      RedirectResponse or redirect(), wp_redirect). An attacker can send users from your site to a phishing page.
+    severity: MEDIUM
+    languages: [php]
+    metadata:
+      cwe: ["CWE-601"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Redirect only to a path on your own site: check that the target starts with a single / (not // or /\), or
+        map the input to a fixed list of pages. Laravel: redirect()->intended() or a named route; WordPress:
+        wp_safe_redirect().
+    mode: taint
+    # >>> shared PHP request sources (rules/php/README.md); edit in gen.py, not here
+    # a value read from a fixed array with a request key ($pages[$_GET['p']]) is the array's, not the request's
+    options:
+      taint_assume_safe_indexes: true
+    pattern-sources:
+      # the request superglobals; of an upload only the parts the client sets (name, full_path, type), not the
+      # server's tmp_name, size or error
+      - patterns:
+          - pattern-either:
+              - pattern: $_GET
+              - pattern: $_POST
+              - pattern: $_REQUEST
+              - pattern: $_COOKIE
+              - pattern: $_FILES
+          - pattern-not-inside: $_FILES[$F][$K]
+      - patterns:
+          - pattern: $_FILES[$F][$K]
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^["'](name|full_path|type)["']$
+      # the $_SERVER keys the client sets: headers, the URL and its parts
+      - patterns:
+          - pattern: $_SERVER[$K]
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^["'](HTTP_\w+|QUERY_STRING|REQUEST_URI|PATH_INFO|ORIG_PATH_INFO|PATH_TRANSLATED|PHP_SELF|REDIRECT_URL)["']$
+      - pattern: getallheaders()
+      - pattern: apache_request_headers()
+      - pattern: file_get_contents("php://input")
+      # filter_input without a filter, or with one that keeps text (a number, boolean or IP filter can't carry an
+      # attack string)
+      - patterns:
+          - pattern-either:
+              - pattern: filter_input(...)
+              - pattern: filter_input_array(...)
+          - pattern-not: filter_input($T, $N, FILTER_VALIDATE_INT, ...)
+          - pattern-not: filter_input($T, $N, FILTER_VALIDATE_FLOAT, ...)
+          - pattern-not: filter_input($T, $N, FILTER_VALIDATE_BOOLEAN, ...)
+          - pattern-not: filter_input($T, $N, FILTER_VALIDATE_BOOL, ...)
+          - pattern-not: filter_input($T, $N, FILTER_VALIDATE_IP, ...)
+          - pattern-not: filter_input($T, $N, FILTER_SANITIZE_NUMBER_INT, ...)
+          - pattern-not: filter_input($T, $N, FILTER_SANITIZE_NUMBER_FLOAT, ...)
+      # a request object (by name): its getters, and its properties (Laravel input by name, Symfony's query,
+      # request, cookies, headers, files, server and attributes bags)
+      - patterns:
+          - pattern: $R->$M(...)
+          - pattern-not: $R->route()
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(\$(request|req|httpRequest|serverRequest)|\$this->(request|input)|request\(\))$
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(input|get|query|post|all|only|except|cookie|cookies|header|headers|server|string|str|json|getContent|getPayload|toArray|keys|collect|segment|segments|route|url|fullUrl|fullUrlWithQuery|path|decodedPath|getPathInfo|getRequestUri|getUri|getQueryString|getQueryParams|getParsedBody|getBody|getCookieParams|getHeader|getHeaderLine|getHeaders|getServerParams|getAttribute|getUploadedFiles|userAgent|getData|getQuery|getVar|getGet|getPost|getPostGet|getGetPost|getCookie|getParam|get_post|post_get|request_headers|get_request_header|user_agent)$
+      - patterns:
+          - pattern: $R->$P
+          - pattern-not-inside: $R->$P(...)
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(\$(request|req|httpRequest|serverRequest)|\$this->(request|input)|request\(\))$
+      # Laravel's request('name') helper and Request / Input facades
+      - pattern: request($NAME, ...)
+      - patterns:
+          - pattern-either:
+              - pattern: Request::$M(...)
+              - pattern: Input::$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(input|get|query|post|all|only|except|cookie|cookies|header|headers|server|string|str|json|getContent|getPayload|toArray|keys|collect|segment|segments|route|url|fullUrl|fullUrlWithQuery|path|decodedPath|getPathInfo|getRequestUri|getUri|getQueryString|getQueryParams|getParsedBody|getBody|getCookieParams|getHeader|getHeaderLine|getHeaders|getServerParams|getAttribute|getUploadedFiles|userAgent|getData|getQuery|getVar|getGet|getPost|getPostGet|getGetPost|getCookie|getParam|get_post|post_get|request_headers|get_request_header|user_agent)$
+      # the client's name and type of an uploaded file (Laravel, Symfony, PSR-7)
+      - patterns:
+          - pattern: $U->$M()
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(getClientOriginalName|getClientOriginalExtension|getClientMimeType|getClientFilename|getClientMediaType|getClientOriginalPath)$
+      # a Laravel route closure's parameters, Route::get('/user/{name}', function ($name) { ... })
+      - patterns:
+          - pattern-inside: |
+              Route::$VERB($URI, function (..., $P, ...) { ... })
+          - metavariable-regex:
+              metavariable: $URI
+              regex: .*\{
+          - pattern: $P
+      # a controller action's string parameters (Laravel and Symfony bind route and query values to them)
+      - patterns:
+          - pattern-inside: |
+              class $C extends $BASE { ... }
+          - metavariable-regex:
+              metavariable: $BASE
+              regex: ^\\?(\w+\\)*(Abstract)?Controller$
+          - pattern-inside: |
+              public function $F(..., string $P, ...) { ... }
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(?!__construct$)
+          - pattern: $P
+    # <<< shared PHP request sources
+    pattern-sanitizers:
+    # >>> shared PHP sanitizers (rules/php/README.md); edit in gen.py, not here
+      # numbers and booleans can't carry an attack string
+      - pattern-either:
+          - pattern: (int) $X
+          - pattern: (integer) $X
+          - pattern: (float) $X
+          - pattern: (double) $X
+          - pattern: (bool) $X
+          - pattern: (boolean) $X
+          - pattern: filter_var($X, FILTER_VALIDATE_INT, ...)
+          - pattern: filter_var($X, FILTER_VALIDATE_FLOAT, ...)
+          - pattern: filter_var($X, FILTER_VALIDATE_BOOLEAN, ...)
+          - pattern: filter_var($X, FILTER_VALIDATE_BOOL, ...)
+          - pattern: filter_var($X, FILTER_SANITIZE_NUMBER_INT, ...)
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(intval|floatval|boolval|abs|round|count|strlen|mb_strlen|in_array|array_key_exists|ctype_\w+|is_\w+|md5|sha1|crc32|hash|hash_hmac|password_hash|password_verify|bin2hex|number_format)$
+      # the typed getters of Symfony's parameter bags and Laravel's request
+      - patterns:
+          - pattern: $O->$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(getInt|getBoolean|getDigits|getAlnum|getAlpha|integer|boolean|float|date|enum|has|hasAny|filled|anyFilled|missing|exists|isNotFilled|isMethod|count)$
+      # a call named like a check or a cleaner (sanitize_text_field, isValidName, $v->escape, esc_html, safePath)
+      - patterns:
+          - pattern-either:
+              - pattern: $F(...)
+              - pattern: $O->$F(...)
+              - pattern: $C::$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^((is|has)(_[a-z]\w*|[A-Z]\w*)|esc_\w+|(?i:(?!.*unsafe).*(safe|sanitiz|valid|escape|clean|allowed|allowlist|whitelist).*))$
+      # a lookup returns stored data, not the key ($repo->findBySlugOrFail($slug), Model::find($id)). The receiver
+      # must be a plain name: a sanitizer also clears the calls inside it, so a query built in the receiver
+      # (whereRaw(...)->first()) would hide; not fetch*, which also names SQL calls
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: $O->$F(...)
+                  - metavariable-regex:
+                      metavariable: $O
+                      regex: ^\$[\w>-]+$
+              - pattern: $C::$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(find\w*|get\w+By\w*|get\w*OrFail)$
+      # inside an if that checks the value: a number, a plain word, one of a fixed list, or a whole-string regex
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-inside: |
+                      if (<... $CHECK($X, ...) ...>) { ... }
+                  - metavariable-regex:
+                      metavariable: $CHECK
+                      regex: ^(is_numeric|is_int|ctype_digit|ctype_alnum|ctype_alpha|ctype_xdigit|in_array)$
+              - patterns:
+                  - pattern-inside: |
+                      if (<... preg_match($RE, $X, ...) ...>) { ... }
+                  - metavariable-regex:
+                      metavariable: $RE
+                      regex: ^["'](.)\^.*\$\1[a-zA-Z]*["']$
+          - pattern: $X
+    # <<< shared PHP sanitizers
+      - pattern-either:
+          - pattern: urlencode(...)
+          - pattern: rawurlencode(...)
+          - pattern: http_build_query(...)
+      # a URL the app builds for its own objects or routes ($page->getUrl(), route('home')), or one a redirect
+      # helper checked ($this->redirectHelper->to($url)); not the request's own URL getters, which are sources
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: $O->$M(...)
+                  - metavariable-regex:
+                      metavariable: $O
+                      regex: (?i)^(?!.*\b(request|req)\b)
+              - patterns:
+                  - pattern: $M(...)
+                  # not url($x): it passes an absolute URL through
+                  - metavariable-regex:
+                      metavariable: $M
+                      regex: ^(?!url$)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(get\w*Url|\w*[uU]rl|getLink|link|getPath|route|getRoute|action|getPermalink|get_permalink|home_url|site_url|admin_url|generateUrl)$
+      - patterns:
+          - pattern: $O->$M(...)
+          - metavariable-regex:
+              metavariable: $O
+              regex: (?i)^.*redirect\w*helper\w*$
+      # the Referer: sending users back where they came from gives an attacker nothing new
+      - pattern: $_SERVER['HTTP_REFERER']
+      - patterns:
+          - pattern-either:
+              - pattern: $H->get($NAME, ...)
+              - pattern: $R->header($NAME, ...)
+              - pattern: $R->headers->get($NAME, ...)
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: (?i)^["']referr?er["']$
+      - pattern: url()->previous(...)
+    pattern-sinks:
+      # a Location (or Refresh) header whose value starts with request data
+      - patterns:
+          - pattern: header($H, ...)
+          - metavariable-regex:
+              metavariable: $H
+              regex: (?i)^["']\s*(location\s*:\s*|refresh\s*:[^"']*url=)(["']\s*\.|\{?\$)
+          - focus-metavariable: $H
+      # redirect helpers: the target must not start with a fixed path or a fixed scheme and host
+      - patterns:
+          - pattern-either:
+              - pattern: redirect($U, ...)
+              - pattern: redirect()->to($U, ...)
+              - pattern: redirect()->away($U, ...)
+              - pattern: Redirect::to($U, ...)
+              - pattern: Redirect::away($U, ...)
+              - pattern: new RedirectResponse($U, ...)
+              - pattern: RedirectResponse::create($U, ...)
+              - pattern: $this->redirect($U, ...)
+              - pattern: wp_redirect($U, ...)
+          - metavariable-regex:
+              metavariable: $U
+              regex: ^(?!["'](/[^/\\"']|[\w.-]+\.php|\?|https?://[^/"'${]+/))
+          - focus-metavariable: $U
