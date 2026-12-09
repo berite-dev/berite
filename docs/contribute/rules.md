@@ -32,3 +32,20 @@ Each rule is one YAML file, `rules/<language>/<name>.yaml`, with the id `berite.
 6. To ship it, rebuild the image: `docker compose build opengrep`. The rules are its last layer, so this takes seconds.
 
 Rule tests and scans run with `--taint-intrafile`: taint follows calls inside one file, not across files.
+
+## Trivy checks
+
+Opengrep's findings on Dockerfiles, Terraform and YAML files are IaC findings, like Trivy's (see [Findings](../use/findings.md#iac-findings-from-two-scanners)). When your rule finds a problem a Trivy check also finds, name that check in the rule, so the two show as one finding:
+
+```yaml
+    metadata:
+      cwe: ["CWE-250: Execution with Unnecessary Privileges"]
+      confidence: HIGH
+      fix_hint: Switch to a non-root user with USER.
+      trivy: [DS-0002]
+```
+
+- Write `trivy` as a one-line list of check ids, `[DS-0002]` or `[AWS-0086, AWS-0092]`. A rule that overlaps no Trivy check leaves it out.
+- The id is the one Trivy reports, the `ID` of a misconfiguration in its JSON (`DS-0002`, `AWS-0092`, `KSV-0017`), not the `AVD-` alias or the long name. To find it, scan your rule's test file with Berite or Trivy and read the IaC finding's `rule_id`, or look up `custom.id` in the check's Rego file in the checks bundle (`<BERITE_VULNDB_DIR>/trivy/policy/content/`).
+- A finding joins Trivy's only when it is in the same file and its line is inside the lines Trivy gives for the resource. For a Dockerfile, that is the one instruction Trivy flags: match that instruction, not the whole file.
+- `TestRuleTrivyChecks` (in `internal/scan`, needs `BERITE_VULNDB_DIR`) fails if a rule names an id the checks bundle doesn't know, so a renamed check shows up there and not as findings that stop merging.

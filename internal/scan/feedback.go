@@ -226,10 +226,11 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", "", err
 	}
-	// An iac gap (an inline Trivy ignore, or a file too big to check for one) lets the author hide what Trivy would
-	// report, so it is an error too, until the repo moves the ignore to .beriteignore.
+	// An iac gap of Trivy's (an inline Trivy ignore, or a file too big to check for one) lets the author hide what Trivy
+	// would report, so it is an error too, until the repo moves the ignore to .beriteignore. Opengrep's iac gaps (a file
+	// it could not read, which names its type) are not, as its code gaps are not.
 	rows, err = s.Pool.Query(ctx, `SELECT x->>'file', x->>'reason', count(*) OVER () FROM scan, jsonb_array_elements(coalesce(coverage_gaps, '[]')) x
-		WHERE id = $1 AND x->>'check' = 'iac' LIMIT 5`, scanID)
+		WHERE id = $1 AND x->>'check' = 'iac' AND coalesce(x->>'ecosystem', '') = '' LIMIT 5`, scanID)
 	if err != nil {
 		return "", "", "", err
 	}

@@ -39,11 +39,18 @@ var trivy = scanner{
 	version: "0.76.2",
 }
 
-// iacReport is one failed Trivy check at one resource.
+// iacReport is one failed Trivy check at one resource, at lines line..end (0: no location).
 type iacReport struct {
 	ruleID, title, message, resolution, severity, file, resource string
-	line                                                         int
+	line, end                                                    int
 	refs                                                         []string
+}
+
+// iacSpan is a Trivy finding of this scan (key without suffix) at lines from..to of its file: an Opengrep report of a
+// rule naming check that falls inside joins it.
+type iacSpan struct {
+	key, check string
+	from, to   int
 }
 
 // parseTrivy streams Trivy's JSON report (`config --format json`): one report per failed check, per file.
@@ -57,8 +64,8 @@ func parseTrivy(r io.Reader, add func(iacReport)) (checks int, err error) {
 				ID, Title, Description, Message, Resolution, Severity, Status string
 				References                                                    []string
 				CauseMetadata                                                 struct {
-					Resource  string
-					StartLine int
+					Resource           string
+					StartLine, EndLine int
 				}
 			}
 		}
@@ -73,7 +80,7 @@ func parseTrivy(r io.Reader, add func(iacReport)) (checks int, err error) {
 			// a Dockerfile check quotes its RUN line, which can hold a secret
 			add(iacReport{ruleID: strings.ToUpper(m.ID), title: scrub(capText(m.Title)), message: scrub(capText(m.Message)), resolution: m.Resolution,
 				severity: wordSeverity(m.Severity), file: strings.TrimPrefix(res.Target, "/src/"), resource: m.CauseMetadata.Resource,
-				line: m.CauseMetadata.StartLine, refs: m.References})
+				line: m.CauseMetadata.StartLine, end: max(m.CauseMetadata.EndLine, m.CauseMetadata.StartLine), refs: m.References})
 		}
 		return nil
 	}, "Results")
@@ -109,8 +116,7 @@ func trivyIgnoreGaps(ctx context.Context, root *os.Root) ([]coverageGap, error) 
 			return fs.SkipDir
 		case !d.Type().IsRegular():
 			return nil
-		case !slices.Contains([]string{".tf", ".tofu", ".tfvars", ".hcl", ".yaml", ".yml", ".tpl"}, path.Ext(name)) &&
-			!strings.Contains(name, "dockerfile") && !strings.Contains(name, "containerfile"):
+		case !trivyReads(name):
 			return nil // JSON has no comments; docs and code are not IaC
 		}
 		f, err := root.Open(p)
@@ -136,6 +142,31 @@ func trivyIgnoreGaps(ctx context.Context, root *os.Root) ([]coverageGap, error) 
 		return nil, err
 	}
 	return capGaps(gaps), nil
+}
+
+// trivyReads: a file (lower-case name) Trivy's IaC side reads that can hold comments: Terraform/OpenTofu/HCL, YAML,
+// Helm templates, Dockerfiles and Containerfiles.
+func trivyReads(name string) bool {
+	return slices.Contains([]string{".tf", ".tofu", ".tfvars", ".hcl", ".yaml", ".yml", ".tpl"}, path.Ext(name)) ||
+		strings.Contains(name, "dockerfile") || strings.Contains(name, "containerfile")
+}
+
+// iacEcosystem is the IaC type of a file for Opengrep, "" if it is not IaC: the files trivyReads picks, less Helm's .tpl
+// (Opengrep reads it as PHP), code files (dockerfile.js) and lockfiles (pnpm-lock.yaml is dependency data). An Opengrep
+// finding or gap on such a file is kind iac, not code.
+func iacEcosystem(p string) string {
+	name := strings.ToLower(path.Base(p))
+	if b := strings.TrimSuffix(name, path.Ext(name)); !trivyReads(name) || path.Ext(name) == ".tpl" || codeEcosystem(name) != "" ||
+		strings.HasSuffix(b, "-lock") || strings.HasSuffix(b, ".lock") {
+		return ""
+	}
+	switch path.Ext(name) {
+	case ".tf", ".tofu", ".tfvars", ".hcl":
+		return "Terraform"
+	case ".yaml", ".yml":
+		return "YAML"
+	}
+	return "Dockerfile"
 }
 
 // ignoreGap is file's iac gap for the inline Trivy ignore comments in b (Count 0: none).
@@ -166,6 +197,7 @@ func mergeIaC(reps []iacReport) []iacReport {
 		} else if r.line != 0 && (out[i].line == 0 || r.line < out[i].line) {
 			out[i].line = r.line
 		}
+		out[i].end = max(out[i].end, r.end)
 		if r.message != "" && !slices.Contains(msgs[i], r.message) {
 			msgs[i] = append(msgs[i], r.message)
 		}

@@ -134,11 +134,12 @@ func capRead(r io.Reader, max int64, base int, parse func(io.Reader) error) erro
 
 const capGapReason = "%[1]s's %[2]s, so %[1]s's results are missing from this scan and its earlier findings stay open"
 
-// sastReport is one Bandit/gosec issue or one imported SARIF result, normalised.
+// sastReport is one Bandit/gosec issue or one imported SARIF result, normalised. trivy: the Trivy check ids an
+// Opengrep rule says it duplicates (metadata.trivy), upper case.
 type sastReport struct {
 	ruleID, title, description, file, snippet, norm, severity, confidence string
 	line                                                                  int
-	cwe, refs                                                             []string
+	cwe, refs, trivy                                                      []string
 }
 
 // toolSeverity maps a tool's HIGH/MEDIUM/LOW to a finding severity; anything else (Bandit's UNDEFINED) is info.
@@ -385,11 +386,11 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 }
 
 // sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod (gosec runs) and a JavaScript/TypeScript,
-// Ruby, Rust, Java, Kotlin, Scala, PHP, C#, Visual Basic or Apex file outside node_modules (Opengrep runs), lists the
-// files the rules can't read or read only in part (ERB, Blade, Razor, Web Forms and Visualforce templates: template
-// rules only; .rake/.ru/Rakefile, HAML/Slim, non-executable ruby scripts, Scala .sc/.sbt, PHP in .inc/.php5-style
-// files, C# scripts, .ashx/.asmx handlers: not read at all) and the code
-// files that are not valid UTF-8 (Opengrep's regex-backed rules silently skip those). .git is skipped. skip
+// Ruby, Rust, Java, Kotlin, Scala, PHP, C#, Visual Basic, Apex or IaC (iacEcosystem) file outside node_modules (Opengrep
+// runs), lists the files the rules can't read or read only in part (ERB, Blade, Razor, Web Forms and Visualforce
+// templates: template rules only; .rake/.ru/Rakefile, HAML/Slim, non-executable ruby scripts, Scala .sc/.sbt, PHP in
+// .inc/.php5-style files, C# scripts, .ashx/.asmx handlers: not read at all) and the code or IaC files that are not
+// valid UTF-8 (Opengrep's regex-backed rules silently skip those). .git is skipped. skip
 // lists the Rust build output and vendored crates Opengrep leaves out on purpose (rustSkipDir), each safe to pass
 // as an --exclude pattern. scripts maps the executable extension-less Ruby, JavaScript and PHP scripts to their
 // ecosystem; Opengrep reads them only if it knows their #! line (unreadScripts).
@@ -427,7 +428,7 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 					og, unparsed = true, append(unparsed, p)
 				}
 			}
-			if d.Type().IsRegular() && codeEcosystem(p) != "" {
+			if d.Type().IsRegular() && (codeEcosystem(p) != "" || iacEcosystem(p) != "") {
 				og = true
 				if strings.HasSuffix(p, ".blade.php") || slices.Contains(templateExts, path.Ext(p)) {
 					unparsed = append(unparsed, p)
@@ -671,6 +672,30 @@ func opengrepSeverity(s string) string {
 		"low": "low"}[strings.ToLower(s)], "info")
 }
 
+// gapOf is the check and ecosystem of an Opengrep gap on file: iac and its IaC type for an IaC file, else code.
+func gapOf(file string) (check, ecosystem string) {
+	if e := iacEcosystem(file); e != "" {
+		return "iac", e
+	}
+	return "code", codeEcosystem(file)
+}
+
+// trivyIDs reads a rule's metadata.trivy (a list of Trivy check ids, or one), upper case as Trivy's reports are.
+func trivyIDs(raw json.RawMessage) []string {
+	var ids []string
+	if json.Unmarshal(raw, &ids) != nil {
+		var one string
+		if json.Unmarshal(raw, &one) != nil || one == "" {
+			return nil
+		}
+		ids = []string{one}
+	}
+	for i := range ids {
+		ids[i] = strings.ToUpper(strings.TrimSpace(ids[i]))
+	}
+	return ids
+}
+
 // parseOpengrep streams Opengrep's JSON report (--json --verbose). results become reports: the rule message's first
 // sentence is the title, message + fix hint the description, the matched lines the code. errors with a path (a file it
 // could not parse, a rule timeout) and skipped files (over the size limit, minified, too many matches) become one code
@@ -686,7 +711,8 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 		file = strings.TrimPrefix(file, "/src/")
 		g := gaps[file]
 		if g == nil {
-			g = &coverageGap{File: file, Check: "code", Ecosystem: cmp.Or(codeEcosystem(file), "Code"), blind: true}
+			check, eco := gapOf(file)
+			g = &coverageGap{File: file, Check: check, Ecosystem: cmp.Or(eco, "Code"), blind: true}
 			gaps[file] = g
 		}
 		g.Count++
@@ -710,7 +736,8 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 						Metadata                 struct {
 							CWE        json.RawMessage // a list or one string
 							Confidence string
-							FixHint    string `json:"fix_hint"`
+							FixHint    string          `json:"fix_hint"`
+							Trivy      json.RawMessage // a list or one string
 						}
 					}
 				}
@@ -723,7 +750,8 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 					title += "."
 				}
 				rep := sastReport{ruleID: o.CheckID, title: title, file: strings.TrimPrefix(o.Path, "/src/"), line: o.Start.Line,
-					severity: opengrepSeverity(o.Extra.Severity), confidence: confidence(o.Extra.Metadata.Confidence)}
+					severity: opengrepSeverity(o.Extra.Severity), confidence: confidence(o.Extra.Metadata.Confidence),
+					trivy: trivyIDs(o.Extra.Metadata.Trivy)}
 				if h := strings.Join(strings.Fields(o.Extra.Metadata.FixHint), " "); h != "" {
 					msg += "\n\nFix: " + h
 				}
@@ -795,8 +823,8 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 						return err
 					}
 					// the ERB regex rule makes Opengrep look at every file (fonts, images, caches): only a file some
-					// rule reads (a code file, or an extension-less script) is a gap
-					if codeEcosystem(s.Path) == "" && path.Ext(s.Path) != "" {
+					// rule reads (a code or IaC file, or an extension-less script) is a gap
+					if codeEcosystem(s.Path) == "" && iacEcosystem(s.Path) == "" && path.Ext(s.Path) != "" {
 						return nil
 					}
 					switch s.Reason { // the rest are our own exclusions (node_modules, .git) or files no rule targets
@@ -879,10 +907,12 @@ type sastSpot struct {
 // and line, as dependency findings merge. Existing findings keep their keys: a report joins the finding that already
 // holds it (its own key, or its src_key in a merged one), else a finding another scanner reported at that spot (in
 // this scan, else stored), else it makes its own. A finding gets at most one report per scanner. at holds the keys
-// reported at each spot so far in this scan.
+// reported at each spot so far in this scan. An Opengrep report on an IaC file is an iac finding: its spot is a Trivy
+// finding of this scan in that file (trivy) whose check the rule names and whose lines hold the report's line.
 type sastMerger struct {
-	seed maphash.Seed
-	at   map[sastSpot][]string
+	seed  maphash.Seed
+	at    map[sastSpot][]string
+	trivy map[string][]iacSpan
 }
 
 // queue upserts one scanner's reports (deduped, numbered, norm = the report's own key, without suffix).
@@ -908,7 +938,11 @@ func (m *sastMerger) queue(ctx context.Context, s *Service, tool, asset, suffix 
 				continue
 			}
 			r := &reps[i]
+			kind := "sast"
 			classes, _ := weakness(r.cwe)
+			if iacEcosystem(r.file) != "" {
+				kind, classes = "iac", nil // no code spot: CWE classes don't join Trivy's checks
+			}
 			fh := maphash.String(m.seed, r.file)
 			k := homes[i]
 			if k == "" || mine[k] {
@@ -927,6 +961,12 @@ func (m *sastMerger) queue(ctx context.Context, s *Service, tool, asset, suffix 
 						break
 					}
 				}
+				for _, sp := range m.trivy[r.file] {
+					if kind == "iac" && r.line > 0 && sp.from <= r.line && r.line <= sp.to && slices.Contains(r.trivy, sp.check) &&
+						free([]string{sp.key}) {
+						break
+					}
+				}
 				if k == r.norm {
 					free(nears[i])
 				}
@@ -937,7 +977,7 @@ func (m *sastMerger) queue(ctx context.Context, s *Service, tool, asset, suffix 
 					m.at[sp] = append(m.at[sp], k)
 				}
 			}
-			if err := upsert(up{key: k, kind: "sast", scanner: tool, ruleID: r.ruleID, title: r.title, file: r.file, line: r.line,
+			if err := upsert(up{key: k, kind: kind, scanner: tool, ruleID: r.ruleID, title: r.title, file: r.file, line: r.line,
 				severity: r.severity, description: r.description, refs: r.refs, cwe: r.cwe, snippet: r.snippet, confidence: r.confidence,
 				srcKey: r.norm}); err != nil {
 				return err
@@ -957,6 +997,9 @@ func (s *Service) sastHomes(ctx context.Context, asset, suffix, tool string, rep
 		var lines []int
 		for _, r := range c {
 			_, ids := weakness(r.cwe)
+			if iacEcosystem(r.file) != "" {
+				ids = nil // an iac report joins only Trivy's findings of this scan (sastMerger)
+			}
 			keys, files, lines, cwes = append(keys, r.norm+suffix), append(files, r.file), append(lines, r.line), append(cwes, strings.Join(ids, ","))
 		}
 		rows, err := s.Pool.Query(ctx, `SELECT coalesce(h.key, ''), CASE WHEN h.key IS NULL AND r.line > 0 AND r.cwes <> '' THEN ARRAY(
@@ -985,11 +1028,11 @@ func (s *Service) sastHomes(ctx context.Context, asset, suffix, tool string, rep
 	return homes, near, nil
 }
 
-// mergedFiles maps each scanner of asset's open merged code findings (two or more scanners) to their files, each
-// false (not seen by it in this scan yet).
+// mergedFiles maps each scanner of asset's open merged code and IaC findings (two or more scanners) to their files,
+// each false (not seen by it in this scan yet).
 func (s *Service) mergedFiles(ctx context.Context, asset string) (map[string]map[string]bool, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT fs.scanner, f.file FROM finding f JOIN finding_source fs ON fs.finding_id = f.id
-		WHERE f.asset = $1 AND f.kind = 'sast' AND f.status = 'open' AND f.file IS NOT NULL
+		WHERE f.asset = $1 AND f.kind IN ('sast', 'iac') AND f.status = 'open' AND f.file IS NOT NULL
 		AND EXISTS (SELECT 1 FROM finding_source o WHERE o.finding_id = f.id AND o.scanner <> fs.scanner)`, asset)
 	if err != nil {
 		return nil, err
@@ -1009,9 +1052,10 @@ func (s *Service) mergedFiles(ctx context.Context, asset string) (map[string]map
 // runSAST runs Bandit, gosec and/or Opengrep on dir and queues their findings at or above the threshold; the rest
 // are only counted (nr). blind maps a scanner to the files/package dirs it could not check at all; their open findings
 // are kept (keepOpen), never fixed by this scan. The scan's findings live on asset+suffix (a PR head: "#pr/<n>").
-// Reports of different scanners on one weakness at one line become one finding (sastMerger).
+// Reports of different scanners on one weakness at one line become one finding (sastMerger); Opengrep's reports on IaC
+// files are iac findings, joined to this scan's Trivy findings in trivy (file → spans) and never under the threshold.
 func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, droot *os.Root, checkDir func() error,
-	upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, nr *sastNotReported, err error) {
+	trivy map[string][]iacSpan, upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, nr *sastNotReported, err error) {
 	py, gomod, og, unparsed, invalid, rustSkip, scripts := sastTargets(droot)
 	unread := maps.Clone(scripts) // executable scripts until Opengrep lists them as scanned
 	listed := map[string]bool{}
@@ -1037,7 +1081,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 			}
 		})
 	}
-	m := sastMerger{seed: maphash.MakeSeed(), at: map[sastSpot][]string{}}
+	m := sastMerger{seed: maphash.MakeSeed(), at: map[sastSpot][]string{}, trivy: trivy}
 	blind = map[string][]string{}
 	nr = &sastNotReported{ByTool: map[string]*int{"bandit": new(int), "gosec": new(int), "opengrep": new(int)}, Min: s.sastMin()}
 	// Rust build output and vendored crates are left out on purpose (rustSkipDir): unseen, so their earlier findings
@@ -1097,7 +1141,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 		steps(ctx).start(t.sc.title)
 		var reps []sastReport
 		add := func(r sastReport) {
-			if sastBelow(r.severity, nr.Min) {
+			if sastBelow(r.severity, nr.Min) && iacEcosystem(r.file) == "" { // IaC findings are reported at every severity, as Trivy's
 				nr.Count++
 				*nr.ByTool[t.sc.name]++
 			} else if len(reps) <= maxSASTReports { // one over marks the overflow
@@ -1121,7 +1165,8 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 				addGap(g)
 			}
 			for _, f := range invalid {
-				addGap(coverageGap{File: f, Check: "code", Ecosystem: codeEcosystem(f), Count: 1, Examples: []string{"not valid UTF-8"},
+				check, eco := gapOf(f)
+				addGap(coverageGap{File: f, Check: check, Ecosystem: eco, Count: 1, Examples: []string{"not valid UTF-8"},
 					Reason: notUTF8GapReason, blind: true})
 			}
 			// Opengrep's --timeout bounds a rule on a file, not its parser; one crafted file can hang it
@@ -1221,12 +1266,13 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 	return raw, gaps, blind, nr, nil
 }
 
-// unlistedFindings adds to unread every extension-less file of asset with open Opengrep findings that still
+// unlistedFindings adds to unread every extension-less file of asset with open Opengrep code findings (a Dockerfile's
+// are iac, not a script's) that still
 // exists and that Opengrep did not list as scanned (not executable, or a #! line no version reads: tsx, zx), so its
 // findings stay open whatever the engine or the #! form. Its ecosystem is the rules' language.
 func (s *Service) unlistedFindings(ctx context.Context, asset string, root *os.Root, listed map[string]bool, unread map[string]string) error {
 	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT ON (file) file, rule_id FROM finding
-		WHERE asset = $1 AND scanner = 'opengrep' AND status = 'open'`, asset)
+		WHERE asset = $1 AND scanner = 'opengrep' AND kind = 'sast' AND status = 'open'`, asset)
 	if err != nil {
 		return err
 	}
