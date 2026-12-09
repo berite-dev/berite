@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-03
+revision_date: 2026-12-09
 ---
 
 # What Berite checks
@@ -12,7 +12,7 @@ Berite doesn't write its own scanners. It runs well-known open-source ones, each
 | `dependency` | Dependencies | Syft 1.57.2, then Grype 0.122.0 and OSV-Scanner 2.7.1 | Known vulnerabilities in the packages you use. Syft lists the packages, the other two match them against vulnerability data. |
 | `license` | Licenses | Grant 0.8.0 | Packages under a license you don't allow |
 | `iac` | IaC | Trivy 0.76.2 | Risky settings in Terraform, Kubernetes, Dockerfiles and similar files, and in a container image's config (a root user, no health check) |
-| `sast` | Code | Bandit 1.9.4 (Python), gosec 2.30.0 (Go), Opengrep 2.0.0 (JavaScript, TypeScript, Ruby, Rust) | Risky code: injection, weak crypto, unsafe deserialization |
+| `sast` | Code | Bandit 1.9.4 (Python), gosec 2.30.0 (Go), Opengrep 2.1.0 (JavaScript, TypeScript, Ruby, Rust) | Risky code: injection, weak crypto, unsafe deserialization |
 | `dast` | DAST | ZAP 2.17.0, Nuclei 3.11.1, optionally Artemis 4.0.0 | Problems a running web app shows from the outside; with Artemis, also exposed files and, if you turn them on, injection flaws. Off by default, see [Web apps](web-apps.md). |
 | `cloud` | Cloud | Prowler 5.50.0 | Risky settings in a cloud account, see [Cloud accounts](cloud-accounts.md) |
 | `crypto` | Crypto | Trivy 0.76.2 | Private keys, weak keys and expired or expiring certificates in a container image, see [Crypto findings](crypto.md) |

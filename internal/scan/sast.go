@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -71,14 +72,14 @@ var (
 	opengrep = scanner{
 		name:  "opengrep",
 		title: "Opengrep",
-		image: "berite-opengrep:2.0.0",
+		image: "berite-opengrep:2.1.0",
 		cmd: []string{"scan", "--config", "/rules", "--json", "--verbose", "--no-rewrite-rule-ids",
 			"--disable-nosem", "--x-ignore-semgrepignore-files", "--no-git-ignore", "--taint-intrafile",
 			"--exclude", "node_modules", "--exclude", ".git", "--exclude-minified-files",
 			"--jobs", "2", "--timeout", "10", "--max-memory", "700", "/src"},
 		env:     []string{"HOME=/tmp", "TMPDIR=/tmp"},
 		kind:    "sast",
-		version: "2.0.0",
+		version: "2.1.0",
 	}
 )
 
@@ -523,7 +524,7 @@ func unparsedRuby(p string) bool {
 }
 
 // unreadScripts: the executable scripts (path -> ecosystem) Opengrep did not list as scanned. Which #! lines it knows
-// depends on its version (2.0.0 skips `#!/bin/env ruby`, 1.33.1 `#!/usr/bin/env -S ruby …`; neither reads bun or
+// depends on its version (2.x skips `#!/bin/env ruby`, 1.33.1 `#!/usr/bin/env -S ruby …`; neither reads bun or
 // deno), so its own list decides. One gap per directory and ecosystem; files are blind (an earlier version or #! line
 // may have been read, so their findings stay open).
 func unreadScripts(unread map[string]string) (gaps []coverageGap, files []string) {
@@ -762,17 +763,198 @@ func sastBase(asset, tool string, r *sastReport) string {
 	return key("sast", asset, tool, r.ruleID, r.file, r.norm)
 }
 
+// sameWeakness maps a CWE id to its class's id where scanners name one bug differently, so their findings on one
+// line merge: command injection 77/78, XSS 79/80, code injection 94/95, weak hash 327/328 (Bandit 327, gosec 328),
+// weak random 330/338 (Bandit 330, gosec 338), hard-coded credentials 259/321/798 (Bandit 259, gosec 798).
+var sameWeakness = map[string]string{"CWE-77": "CWE-78", "CWE-80": "CWE-79", "CWE-95": "CWE-94", "CWE-328": "CWE-327",
+	"CWE-338": "CWE-330", "CWE-259": "CWE-798", "CWE-321": "CWE-798"}
+
+// weakness returns the classes of cwe (sameWeakness) and every CWE id in them, for the lookup in stored findings.
+func weakness(cwe []string) (classes, ids []string) {
+	for _, c := range cwe {
+		if cl := cmp.Or(sameWeakness[c], c); !slices.Contains(classes, cl) {
+			classes = append(classes, cl)
+			ids = append(ids, cl)
+			for id, to := range sameWeakness {
+				if to == cl {
+					ids = append(ids, id)
+				}
+			}
+		}
+	}
+	return classes, ids
+}
+
+// sastSpot is a file (hashed: a path can be KBs), a line and a weakness class.
+type sastSpot struct {
+	file  uint64
+	line  int
+	class string
+}
+
+// sastMerger makes one finding of the reports of different scanners in one scan on the same weakness at the same file
+// and line, as dependency findings merge. Existing findings keep their keys: a report joins the finding that already
+// holds it (its own key, or its src_key in a merged one), else a finding another scanner reported at that spot (in
+// this scan, else stored), else it makes its own. A finding gets at most one report per scanner. at holds the keys
+// reported at each spot so far in this scan.
+type sastMerger struct {
+	seed maphash.Seed
+	at   map[sastSpot][]string
+}
+
+// queue upserts one scanner's reports (deduped, numbered, norm = the report's own key, without suffix).
+func (m *sastMerger) queue(ctx context.Context, s *Service, tool, asset, suffix string, reps []sastReport, upsert func(up) error) error {
+	homes, nears, err := s.sastHomes(ctx, asset+suffix, suffix, tool, reps)
+	if err != nil {
+		return err
+	}
+	mine := map[string]bool{} // findings this scanner reported into in this scan
+	// its own key first, then a src_key home, then the rest: a merge never takes a finding a later report owns
+	pass := func(i int) int {
+		switch homes[i] {
+		case reps[i].norm:
+			return 0
+		case "":
+			return 2
+		}
+		return 1
+	}
+	for p := range 3 {
+		for i := range reps {
+			if pass(i) != p {
+				continue
+			}
+			r := &reps[i]
+			classes, _ := weakness(r.cwe)
+			fh := maphash.String(m.seed, r.file)
+			k := homes[i]
+			if k == "" || mine[k] {
+				k = r.norm
+				free := func(keys []string) bool {
+					for _, c := range keys {
+						if !mine[c] {
+							k = c
+							return true
+						}
+					}
+					return false
+				}
+				for _, cl := range classes {
+					if r.line > 0 && free(m.at[sastSpot{fh, r.line, cl}]) {
+						break
+					}
+				}
+				if k == r.norm {
+					free(nears[i])
+				}
+			}
+			mine[k] = true
+			for _, cl := range classes {
+				if sp := (sastSpot{fh, r.line, cl}); r.line > 0 && !slices.Contains(m.at[sp], k) {
+					m.at[sp] = append(m.at[sp], k)
+				}
+			}
+			if err := upsert(up{key: k, kind: "sast", scanner: tool, ruleID: r.ruleID, title: r.title, file: r.file, line: r.line,
+				severity: r.severity, description: r.description, refs: r.refs, cwe: r.cwe, snippet: r.snippet, confidence: r.confidence,
+				srcKey: r.norm}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// sastHomes looks up each of tool's reports (norm = own key) on asset (suffix included): home is the finding holding
+// it (keyed by its own key, or by tool's src_key in a merged one), "" for none; near lists, oldest first, the code
+// findings at its file and line with a CWE of its classes that another of Berite's scanners reported. In chunks: a
+// report's path can be KBs.
+func (s *Service) sastHomes(ctx context.Context, asset, suffix, tool string, reps []sastReport) (homes []string, near [][]string, err error) {
+	for c := range slices.Chunk(reps, 1000) {
+		var keys, files, cwes []string
+		var lines []int
+		for _, r := range c {
+			_, ids := weakness(r.cwe)
+			keys, files, lines, cwes = append(keys, r.norm+suffix), append(files, r.file), append(lines, r.line), append(cwes, strings.Join(ids, ","))
+		}
+		rows, err := s.Pool.Query(ctx, `SELECT coalesce(h.key, ''), CASE WHEN h.key IS NULL AND r.line > 0 AND r.cwes <> '' THEN ARRAY(
+				SELECT f.key FROM finding f WHERE f.asset = $1 AND f.kind = 'sast' AND md5(f.file) = md5(r.file) AND f.line = r.line
+				AND f.file = r.file AND f.cwe && string_to_array(r.cwes, ',') AND f.scanner = ANY($3)
+				AND EXISTS (SELECT 1 FROM finding_source o WHERE o.finding_id = f.id AND o.scanner <> $2) ORDER BY f.id LIMIT 5) END
+			FROM unnest($4::text[], $5::text[], $6::int[], $7::text[]) WITH ORDINALITY r(k, file, line, cwes, i)
+			CROSS JOIN LATERAL (SELECT coalesce((SELECT f.key FROM finding f WHERE f.key = r.k),
+				(SELECT f.key FROM finding_source fs JOIN finding f ON f.id = fs.finding_id WHERE fs.src_key = r.k AND fs.scanner = $2 LIMIT 1)) key) h
+			ORDER BY r.i`, asset, tool, sastScanners, keys, files, lines, cwes)
+		if err != nil {
+			return nil, nil, err
+		}
+		var h string
+		var n []string
+		if _, err := pgx.ForEachRow(rows, []any{&h, &n}, func() error {
+			for i := range n {
+				n[i] = strings.TrimSuffix(n[i], suffix)
+			}
+			homes, near = append(homes, strings.TrimSuffix(h, suffix)), append(near, n)
+			return nil
+		}); err != nil {
+			return nil, nil, err
+		}
+	}
+	return homes, near, nil
+}
+
+// mergedFiles maps each scanner of asset's open merged code findings (two or more scanners) to their files, each
+// false (not seen by it in this scan yet).
+func (s *Service) mergedFiles(ctx context.Context, asset string) (map[string]map[string]bool, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT fs.scanner, f.file FROM finding f JOIN finding_source fs ON fs.finding_id = f.id
+		WHERE f.asset = $1 AND f.kind = 'sast' AND f.status = 'open' AND f.file IS NOT NULL
+		AND EXISTS (SELECT 1 FROM finding_source o WHERE o.finding_id = f.id AND o.scanner <> fs.scanner)`, asset)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]map[string]bool{}
+	var sc, f string
+	_, err = pgx.ForEachRow(rows, []any{&sc, &f}, func() error {
+		if out[sc] == nil {
+			out[sc] = map[string]bool{}
+		}
+		out[sc][f] = false
+		return nil
+	})
+	return out, err
+}
+
 // runSAST runs Bandit, gosec and/or Opengrep on dir and queues their findings at or above the threshold; the rest
 // are only counted (nr). blind maps a scanner to the files/package dirs it could not check at all; their open findings
 // are kept (keepOpen), never fixed by this scan. The scan's findings live on asset+suffix (a PR head: "#pr/<n>").
+// Reports of different scanners on one weakness at one line become one finding (sastMerger).
 func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, droot *os.Root, checkDir func() error,
 	upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, nr *sastNotReported, err error) {
 	py, gomod, og, unparsed, invalid, rustSkip, scripts := sastTargets(droot)
 	unread := maps.Clone(scripts) // executable scripts until Opengrep lists them as scanned
 	listed := map[string]bool{}
-	parseOG := func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
-		return parseOpengrep(r, add, gap, opengrepScanned(listed, unread))
+	// A merged finding is fixed only once every scanner of it ran on its file: a scanner that did not (not run,
+	// or Opengrep not listing the file) keeps it open there, as if blind
+	merged, err := s.mergedFiles(ctx, asset+suffix)
+	if err != nil {
+		return 0, nil, nil, nil, err
 	}
+	unseen := func(tool string) {
+		for f := range merged[tool] {
+			if fi, err := droot.Stat(f); err == nil && fi.Mode().IsRegular() && !merged[tool][f] {
+				blind[tool] = append(blind[tool], f)
+			}
+		}
+	}
+	scannedOG := opengrepScanned(listed, unread)
+	parseOG := func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
+		return parseOpengrep(r, add, gap, func(p string) {
+			scannedOG(p)
+			if _, ok := merged["opengrep"][p]; ok {
+				merged["opengrep"][p] = true
+			}
+		})
+	}
+	m := sastMerger{seed: maphash.MakeSeed(), at: map[sastSpot][]string{}}
 	blind = map[string][]string{}
 	nr = &sastNotReported{ByTool: map[string]*int{"bandit": new(int), "gosec": new(int), "opengrep": new(int)}, Min: s.sastMin()}
 	// Rust build output and vendored crates are left out on purpose (rustSkipDir): unseen, so their earlier findings
@@ -820,6 +1002,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 		return parseBandit(r, add, gap, banditTotal)
 	}}, {&gosec, gomod, "Go", parseGosec}, {&ogs, og, "Code", parseOG}} {
 		if !t.on {
+			unseen(t.sc.name)
 			if t.sc == &ogs {
 				if err := unreadGaps(); err != nil {
 					return 0, nil, nil, nil, err
@@ -930,6 +1113,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 				addGap(g)
 			}
 			if t.sc == &ogs {
+				unseen(t.sc.name)
 				if err := unreadGaps(); err != nil {
 					return 0, nil, nil, nil, err
 				}
@@ -939,16 +1123,16 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 		raw += len(reps)
 		slices.SortFunc(reps, func(a, b sastReport) int { return cmp.Or(strings.Compare(a.norm, b.norm), a.line-b.line) }) // norm = base (add)
 		var o occ
-		for _, r := range reps {
-			k, dup := o.next(r.norm, r.line)
-			if dup {
-				continue
+		n := 0
+		for _, r := range reps { // deduped and numbered in place; norm becomes the report's own key
+			if k, dup := o.next(r.norm, r.line); !dup {
+				r.norm = s.fingerprint(k)
+				reps[n] = r
+				n++
 			}
-			if err := upsert(up{key: s.fingerprint(k), kind: "sast", scanner: t.sc.name, ruleID: r.ruleID, title: r.title, file: r.file,
-				line: r.line, severity: r.severity, description: r.description, refs: r.refs, cwe: r.cwe, snippet: r.snippet,
-				confidence: r.confidence}); err != nil {
-				return 0, nil, nil, nil, err
-			}
+		}
+		if err := m.queue(ctx, s, t.sc.name, asset, suffix, reps[:n], upsert); err != nil {
+			return 0, nil, nil, nil, err
 		}
 	}
 	return raw, gaps, blind, nr, nil
@@ -993,14 +1177,15 @@ func opengrepScanned(listed map[string]bool, unread map[string]string) func(stri
 }
 
 // keepOpen marks the open findings of scanner in blind paths (files, or package dirs; "." = all) as seen by this
-// scan, so a scan that could not check them does not fix them.
+// scan, so a scan that could not check them does not fix them. A merged finding counts for each of its scanners.
 func (s *Service) keepOpen(ctx context.Context, scanID int64, asset string, blind map[string][]string) error {
 	for sc, paths := range blind {
 		for i, p := range paths { // a tree's raw name: Postgres refuses invalid UTF-8, a scanner's report has U+FFFD
 			paths[i] = strings.ToValidUTF8(p, "\uFFFD")
 		}
-		if _, err := s.Pool.Exec(ctx, `UPDATE finding SET last_seen_scan_id = $1
-			WHERE asset = $2 AND scanner = $3 AND status = 'open' AND last_seen_scan_id <> $1
+		if _, err := s.Pool.Exec(ctx, `UPDATE finding f SET last_seen_scan_id = $1
+			WHERE asset = $2 AND status = 'open' AND last_seen_scan_id <> $1
+			AND (scanner = $3 OR EXISTS (SELECT 1 FROM finding_source fs WHERE fs.finding_id = f.id AND fs.scanner = $3))
 			AND EXISTS (SELECT 1 FROM unnest($4::text[]) p WHERE p IN ('.', file) OR starts_with(file, p || '/'))`,
 			scanID, asset, sc, paths); err != nil {
 			return err
