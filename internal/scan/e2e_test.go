@@ -168,13 +168,23 @@ func call(t *testing.T, h func(w http.ResponseWriter, r *http.Request), target s
 	return w
 }
 
-// e2eService is a worker Service rooted at root on DATABASE_URL (migrated), the real Docker socket and
-// BERITE_VULNDB_DIR, with a random fingerprint key. Scans and findings under root are deleted afterwards.
+// e2eService is dbService for tests that run real scanners: it also skips without BERITE_VULNDB_DIR.
 func e2eService(t *testing.T, root string) (*Service, context.Context) {
 	t.Helper()
-	url, vulndb := os.Getenv("DATABASE_URL"), os.Getenv("BERITE_VULNDB_DIR")
-	if url == "" || vulndb == "" {
+	if os.Getenv("DATABASE_URL") == "" || os.Getenv("BERITE_VULNDB_DIR") == "" {
 		t.Skip("DATABASE_URL or BERITE_VULNDB_DIR not set")
+	}
+	return dbService(t, root)
+}
+
+// dbService is a worker Service rooted at root on DATABASE_URL (migrated), the real Docker socket and
+// BERITE_VULNDB_DIR, with a random fingerprint key. Scans and findings under root are deleted afterwards.
+// It skips only without DATABASE_URL, so CI (no vulnerability data) runs the tests that start no scanner.
+func dbService(t *testing.T, root string) (*Service, context.Context) {
+	t.Helper()
+	url, vulndb := os.Getenv("DATABASE_URL"), os.Getenv("BERITE_VULNDB_DIR")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	t.Cleanup(cancel)

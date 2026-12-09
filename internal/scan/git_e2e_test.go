@@ -38,6 +38,9 @@ import (
 // Needs DATABASE_URL, BERITE_VULNDB_DIR, the Docker socket, the git image (BERITE_GIT_IMAGE or berite-git:2.54.0)
 // and git on the host. Sends nothing off this host.
 func TestRepoScanE2E(t *testing.T) {
+	if os.Getenv("BERITE_VULNDB_DIR") == "" { // gitDBService needs only the DB; this test runs the scanners
+		t.Skip("DATABASE_URL or BERITE_VULNDB_DIR not set")
+	}
 	s, ctx, owner := gitDBService(t)
 	network, gateway := dastNetwork(t, ctx)
 	gitBin, err := exec.LookPath("git")

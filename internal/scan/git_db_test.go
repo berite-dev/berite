@@ -142,11 +142,11 @@ func randHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// gitDBService is an e2eService with both providers configured: repos on github.com and gitlab.test, unique owner
+// gitDBService is a dbService with both providers configured: repos on github.com and gitlab.test, unique owner
 // names per run, and everything the test registers deleted afterwards.
 func gitDBService(t *testing.T) (*Service, context.Context, string) {
 	t.Helper()
-	s, ctx := e2eService(t, t.TempDir())
+	s, ctx := dbService(t, t.TempDir())
 	gh, gl, err := NewGitHosts("https://gitlab.test")
 	if err != nil {
 		t.Fatal(err)
