@@ -44,7 +44,7 @@ func outbound(gitTokens map[string]bool, gitHosts []GitHost, clouds map[string][
 	}
 	for _, p := range cloudNames {
 		for _, h := range clouds[p] {
-			out = append(out, destination{Host: h, Feature: map[string]string{"aws": "AWS", "azure": "Azure", "gcp": "GCP"}[p] + " cloud scans (Prowler)"})
+			out = append(out, destination{Host: h, Feature: cloudEco[p] + " cloud scans (Prowler)"})
 		}
 	}
 	for _, t := range dast {

@@ -11,6 +11,8 @@
 #              azure login.microsoftonline.com, management.azure.com, graph.microsoft.com, api.loganalytics.io (logs
 #                    checks), <vault>.vault.azure.net (Key Vault: a refused vault drops the whole vault from Prowler)
 #              gcp   <1 label>.googleapis.com: oauth2, www (API discovery), <service>
+#              oci   <service>.<region>.[oci.|ocp.]oraclecloud.com for the oci SDK clients Prowler 5.50.0 creates,
+#                    <vault>-management.kms.<region> (a vault's keys), idcs-<32 hex>.identity (identity domains)
 # Matching is case-insensitive on the whole request target, so plain-HTTP requests ("http://…"), other names, IPs,
 # ports or a trailing-dot name never match and get 403 before Tinyproxy connects anywhere.
 set -eu
@@ -47,7 +49,12 @@ if [ "$role" = cloud ]; then
       azure) printf '%s\n' '^login\.microsoftonline\.com:443$' '^management\.azure\.com:443$' \
         '^graph\.microsoft\.com:443$' '^api\.loganalytics\.io:443$' "^$l\\.vault\\.azure\\.net:443\$" ;;
       gcp) echo "^$l\\.googleapis\\.com:443\$" ;;
-      *) echo "git-proxy: BERITE_CLOUD_PROVIDERS: unknown provider '$p' (aws, azure, gcp)" >&2; exit 1 ;;
+      oci) # commercial realm (oraclecloud.com) only; shortcut: add the government realms' domains when such tenancies come
+        printf '%s\n' "^(audit|database|iaas|kms|notification|objectstorage|telemetry)\\.$r\\.oraclecloud\\.com:443\$" \
+          "^(cloudguard-cp-api|events|filestorage|functions|identity|logging|query)\\.$r\\.oci\\.oraclecloud\\.com:443\$" \
+          "^(analytics|integration)\\.$r\\.ocp\\.oraclecloud\\.com:443\$" "^$l-management\\.kms\\.$r\\.oraclecloud\\.com:443\$" \
+          '^idcs-[0-9a-f]{32}\.identity\.oraclecloud\.com:443$' ;;
+      *) echo "git-proxy: BERITE_CLOUD_PROVIDERS: unknown provider '$p' (aws, azure, gcp, oci)" >&2; exit 1 ;;
     esac >> /tmp/filter
   done
   allow="$(tr '\n' ' ' < /tmp/filter)"

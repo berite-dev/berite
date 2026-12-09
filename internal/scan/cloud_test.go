@@ -1,6 +1,11 @@
 package scan
 
 import (
+	"cmp"
+	"crypto/md5"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -9,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/berite-dev/berite/internal/docker"
 )
 
 // parseProwlerFile runs parseProwler on a testdata report and returns the FAIL reports, the counts and the check+region pairs.
@@ -72,6 +79,9 @@ func TestParseProwler(t *testing.T) {
 			resource: "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/demo-rg/providers/Microsoft.Network/networkSecurityGroups/demo-nsg"}},
 		"gcp-floci.ocsf.json": {cloudCounts{Pass: 1, Fail: 3}, cloudReport{check: "kms_key_rotation_enabled", account: "floci-local",
 			region: "us-central1", service: "kms", resource: "projects/floci-local/locations/us-central1/keyRings/demo-ring/cryptoKeys/demo-key"}},
+		// OCI: the tenancy is the account, a bucket's resource is namespace/name
+		"oci-floci.ocsf.json": {cloudCounts{Pass: 1, Fail: 3, Manual: 1}, cloudReport{check: "objectstorage_bucket_not_publicly_accessible",
+			account: ociTenancy, region: "us-ashburn-1", service: "objectstorage", resource: "floci-local/e2e-public"}},
 	} {
 		reps, n, _ := parseProwlerFile(t, name)
 		i := slices.IndexFunc(reps, func(r cloudReport) bool { return r.check == want.rep.check })
@@ -79,6 +89,10 @@ func TestParseProwler(t *testing.T) {
 			reps[i].service != want.rep.service || reps[i].resource != want.rep.resource || reps[i].title == "" || reps[i].remediation == "" {
 			t.Errorf("%s: %+v %+v", name, n, reps)
 		}
+	}
+	// a tenancy-wide OCI check runs in region "global"
+	if _, _, seen := parseProwlerFile(t, "oci-floci.ocsf.json"); !seen["cloudguard_enabled global "+ociTenancy] {
+		t.Errorf("oci seen %v", seen)
 	}
 }
 
@@ -194,6 +208,14 @@ func TestParseProwlerLogAzureGCP(t *testing.T) {
 			"vertexai": {Reason: cloudDisabled, Count: 1, Examples: []string{"notebooks API disabled"}},
 			"compute":  {Reason: cloudUnreadable, Count: 6, Examples: []string{"HttpError"}},
 		}, []string{"floci-local", "floci-gcp", "demo-key"}},
+		// OCI: what floci-oci 0.8.0 doesn't serve is a 404 NotFound (not offered), never a pass
+		"oci": {20, map[string]coverageGap{
+			"analytics":    {Reason: cloudUnsupported, Count: 2, Examples: []string{"us-ashburn-1: list_analytics_instances (NotFound)"}},
+			"audit":        {Reason: cloudUnsupported, Count: 1, Examples: []string{"get_configuration (NotFound)"}},
+			"blockstorage": {Reason: cloudUnsupported, Count: 4, Examples: []string{"us-ashburn-1: list_volumes (NotFound)", "us-ashburn-1: list_boot_volumes (NotFound)"}},
+			"identity": {Reason: cloudUnsupported, Count: 7, Examples: []string{"list_db_credentials (NotFound)", "us-ashburn-1: list_dynamic_groups (NotFound)",
+				"us-ashburn-1: list_domains (NotFound)", "get_authentication_policy (NotFound)", "us-ashburn-1: search_resources (NotFound)"}},
+		}, []string{"ocid1.user", "floci-oci", "opc-request-id", "The requested resource"}},
 	} {
 		f, err := os.Open(filepath.Join("testdata", "prowler", p+"-floci.log"))
 		if err != nil {
@@ -238,6 +260,38 @@ func TestParseProwlerLogAzureGCP(t *testing.T) {
 	if lg := parseProwlerLog(strings.NewReader(unknown), "azure"); lg.blind != "" || len(lg.gaps) != 1 {
 		t.Errorf("azure service module: %+v", lg)
 	}
+
+	// OCI: a failed service thread names its service; one without the name, or any provider warning (a compartment,
+	// region or client Prowler could not set up, so it audits less) is blind; denied calls are 404 NotAuthorizedOrNotFound
+	oci := func(level, module, msg string) cloudLog {
+		return parseProwlerLog(strings.NewReader(`{"timestamp": "2026-12-08 13:22:16,477", "filename": "x.py:1", "level": "`+level+
+			`", "module": "`+module+`", "message": "`+msg+`"}`+"\n"), "oci")
+	}
+	const denied = `us-ashburn-1 -- ServiceError[85]: {'target_service': 'compute', 'status': 404, 'code': 'NotAuthorizedOrNotFound', 'opc-request-id': 'X', 'message': 'Authorization failed or requested resource not found.', 'operation_name': 'list_instances'}`
+	if lg := oci("ERROR", "service", "COMPUTE - Error in threaded execution: "+denied[len("us-ashburn-1 -- "):]); lg.blind != "" || len(lg.gaps) != 1 ||
+		lg.gaps[0].Service != "compute" || lg.gaps[0].Reason != cloudDenied || !slices.Equal(lg.gaps[0].Examples, []string{"list_instances (NotAuthorizedOrNotFound)"}) ||
+		!slices.Equal(lg.services, []string{"compute"}) {
+		t.Errorf("oci thread: %+v", lg)
+	}
+	if lg := oci("ERROR", "compute_service", denied); len(lg.gaps) != 1 || lg.gaps[0].Reason != cloudDenied || lg.gaps[0].Examples[0] != "us-ashburn-1: list_instances (NotAuthorizedOrNotFound)" {
+		t.Errorf("oci denied: %+v", lg)
+	}
+	if lg := oci("ERROR", "network_service", `us-ashburn-1 -- RequestException[90]: ('Connection aborted.', RemoteDisconnected())`); len(lg.gaps) != 1 || lg.gaps[0].Reason != cloudUnreachable {
+		t.Errorf("oci no answer: %+v", lg)
+	}
+	for _, c := range [][3]string{{"ERROR", "service", "Error in threaded execution"}, {"WARNING", "oraclecloud_provider",
+		"Could not list compartments under ocid1.tenancy.oc1..x: boom"}, {"ERROR", "oraclecloud_provider", "Error creating compute client for region us-ashburn-1: boom"}} {
+		if lg := oci(c[0], c[1], c[2]); lg.blind == "" {
+			t.Errorf("not blind: %v %+v", c, lg)
+		}
+	}
+	if lg := oci("WARNING", "identity_service", "a warning elsewhere"); lg.blind != "" || len(lg.gaps) != 0 {
+		t.Errorf("oci service warning: %+v", lg)
+	}
+	// on GCP the provider's warnings mean nothing
+	if lg := parseProwlerLog(strings.NewReader(`{"timestamp": "2026-12-08 13:22:16,477", "filename": "x.py:1", "level": "WARNING", "module": "oraclecloud_provider", "message": "x"}`+"\n"), "gcp"); lg.blind != "" {
+		t.Errorf("gcp: %+v", lg)
+	}
 }
 
 // TestCloudFingerprint: provider + account + region + check + resource, each part counts; stable across scans; keyed.
@@ -270,7 +324,118 @@ func gcpKeyFile(t *testing.T, body string) string {
 const (
 	googleKey = `{"type":"service_account","token_uri":"https://oauth2.googleapis.com/token"}`
 	flociKey  = `{"type":"service_account","token_uri":"http://floci-gcp:4588/token"}`
+	// floci-oci's default tenancy
+	ociTenancy = "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000"
 )
+
+// ociKeyFile writes a new RSA API key (unencrypted PEM, PKCS#8) and returns its path and the key.
+func ociKeyFile(t *testing.T) (string, *rsa.PrivateKey) {
+	t.Helper()
+	pk, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKCS8PrivateKey(pk)
+	f := filepath.Join(t.TempDir(), "oci.pem")
+	if err := os.WriteFile(f, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	return f, pk
+}
+
+// TestParseCloudsOCI: the four OCI settings turn it on together; OCIDs, region, key, endpoint and CA are checked
+// before the worker starts; the key stays a read-only mount, its fingerprint is worked out from it.
+func TestParseCloudsOCI(t *testing.T) {
+	key, pk := ociKeyFile(t)
+	pkcs1 := filepath.Join(t.TempDir(), "pkcs1.pem")
+	os.WriteFile(pkcs1, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(pk)}), 0o400)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not parsed")}), 0o444)
+	const user = "ocid1.user.oc1..aaaaaaaaberitetestuser000000000000000000000000000000000000"
+	oci := func(kv ...string) func(string) string { // the four settings, kv overrides or adds
+		m := map[string]string{"BERITE_OCI_TENANCY_ID": ociTenancy, "BERITE_OCI_USER_ID": user, "BERITE_OCI_KEY_FILE": key, "BERITE_OCI_REGION": "us-ashburn-1"}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return func(k string) string { return m[k] }
+	}
+	emu := []string{"BERITE_OCI_ENDPOINT_URL", "https://floci-oci:4599/", "BERITE_OCI_CA_FILE", ca}
+	mode := func(perm os.FileMode) string { // a copy of the key with perm (chmod: the umask may drop bits)
+		b, _ := os.ReadFile(key)
+		f := filepath.Join(t.TempDir(), "oci.pem")
+		os.WriteFile(f, b, 0o600)
+		os.Chmod(f, perm)
+		return f
+	}
+	for _, c := range []struct {
+		name string
+		env  func(string) string
+		bad  bool
+	}{
+		{"oci", oci(), false},
+		{"oci PKCS#1 key", oci("BERITE_OCI_KEY_FILE", pkcs1), false},
+		{"oci gov region", oci("BERITE_OCI_REGION", "us-gov-phoenix-1"), false},
+		{"oci emulator", oci(emu...), false},
+		{"oci half", oci("BERITE_OCI_USER_ID", ""), true},
+		{"oci no region", oci("BERITE_OCI_REGION", ""), true},
+		{"oci tenancy is a user", oci("BERITE_OCI_TENANCY_ID", user), true},
+		{"oci tenancy not an OCID", oci("BERITE_OCI_TENANCY_ID", "floci-local"), true},
+		{"oci tenancy with a newline", oci("BERITE_OCI_TENANCY_ID", ociTenancy+"\nkey_file=/etc/shadow"), true},
+		{"oci user is a tenancy", oci("BERITE_OCI_USER_ID", ociTenancy), true},
+		{"oci bad region", oci("BERITE_OCI_REGION", "Ashburn"), true},
+		{"oci key missing", oci("BERITE_OCI_KEY_FILE", key+".none"), true},
+		{"oci key relative", oci("BERITE_OCI_KEY_FILE", "oci.pem"), true},
+		{"oci key is a certificate", oci("BERITE_OCI_KEY_FILE", ca), true},
+		{"oci key a directory", oci("BERITE_OCI_KEY_FILE", filepath.Dir(key)), true},
+		{"oci key world-readable", oci("BERITE_OCI_KEY_FILE", mode(0o644)), true},
+		{"oci key other-writable", oci("BERITE_OCI_KEY_FILE", mode(0o602)), true},
+		{"oci key group-readable", oci("BERITE_OCI_KEY_FILE", mode(0o440)), false},
+		{"oci endpoint with a path", oci("BERITE_OCI_ENDPOINT_URL", "https://floci-oci:4599/20160918"), true},
+		{"oci endpoint http", oci("BERITE_OCI_ENDPOINT_URL", "http://floci-oci:4599"), true},
+		{"oci endpoint with a user", oci("BERITE_OCI_ENDPOINT_URL", "https://u@floci-oci:4599"), true},
+		{"oci endpoint, no credentials", oci("BERITE_OCI_TENANCY_ID", "", "BERITE_OCI_USER_ID", "", "BERITE_OCI_KEY_FILE", "", "BERITE_OCI_REGION", "",
+			"BERITE_OCI_ENDPOINT_URL", "https://floci-oci:4599"), true},
+		{"oci CA, no endpoint", oci("BERITE_OCI_CA_FILE", ca), true},
+		{"oci CA not PEM", oci("BERITE_OCI_ENDPOINT_URL", "https://floci-oci:4599", "BERITE_OCI_CA_FILE", key), true},
+	} {
+		got, err := ParseClouds(c.env)
+		if (err != nil) != c.bad || !c.bad && got["oci"] == nil {
+			t.Errorf("%s: err %v, %v", c.name, err, got)
+		}
+	}
+
+	// no endpoint: the real hosts through cloud-proxy; the config names the key's sandbox path and its fingerprint
+	got, _ := ParseClouds(oci())
+	a := got["oci"]
+	der, _ := x509.MarshalPKIXPublicKey(&pk.PublicKey)
+	sum := md5.Sum(der)
+	fp := fmt.Sprintf("%x", sum[:1])
+	for _, b := range sum[1:] {
+		fp += fmt.Sprintf(":%02x", b)
+	}
+	if !slices.Equal(a.Args, []string{"--oci-config-file", "/out/oci.config", "--log-level", "WARNING"}) || len(a.Env) != 0 || a.Direct || a.Account != ociTenancy ||
+		!slices.Equal(a.Hosts, []string{"*.oraclecloud.com"}) || len(a.Mounts) != 1 || a.Mounts[0] != (docker.Mount{Type: "bind", Source: key, Target: "/creds/oci.pem", ReadOnly: true}) ||
+		a.Config != "[DEFAULT]\nuser="+user+"\nfingerprint="+fp+"\nkey_file=/creds/oci.pem\ntenancy="+ociTenancy+"\nregion=us-ashburn-1\n" {
+		t.Errorf("oci %+v", a)
+	}
+	if got, _ := ParseClouds(oci("BERITE_OCI_KEY_FILE", pkcs1)); got["oci"].Config != a.Config {
+		t.Errorf("PKCS#1 key, other fingerprint: %s", got["oci"].Config)
+	}
+	// the emulator: one host, no cloud-proxy, its CA mounted read-only and trusted only by this run
+	got, _ = ParseClouds(oci(emu...))
+	a = got["oci"]
+	if !slices.Equal(a.Env, []string{"BERITE_OCI_ENDPOINT_URL=https://floci-oci:4599", "REQUESTS_CA_BUNDLE=/creds/oci-ca.pem", "SSL_CERT_FILE=/creds/oci-ca.pem"}) ||
+		!slices.Equal(a.Hosts, []string{"floci-oci:4599"}) || !a.Direct || len(a.Mounts) != 2 ||
+		a.Mounts[1] != (docker.Mount{Type: "bind", Source: ca, Target: "/creds/oci-ca.pem", ReadOnly: true}) {
+		t.Errorf("oci emulator %+v", a)
+	}
+	// the private key itself is nowhere but the mount's file
+	b, _ := os.ReadFile(key)
+	body := strings.Split(string(b), "\n")[1]
+	if strings.Contains(fmt.Sprint(a.Env, a.Args, a.Config, a.Hosts), body) {
+		t.Error("the private key left its file")
+	}
+}
 
 // TestParseClouds: what turns each provider on, half-set configs fail, and credentials only ever land in Env.
 func TestParseClouds(t *testing.T) {
@@ -438,6 +603,12 @@ func TestOutbound(t *testing.T) {
 	flociGCP, _ := ParseClouds(func(k string) string {
 		return map[string]string{"BERITE_GCP_CREDENTIALS_FILE": gcpKey, "BERITE_GCP_ENDPOINT_URL": "http://floci-gcp:4588"}[k]
 	})
+	ociKey, _ := ociKeyFile(t)
+	ociVars := map[string]string{"BERITE_OCI_TENANCY_ID": ociTenancy, "BERITE_OCI_USER_ID": "ocid1.user.oc1..a", "BERITE_OCI_KEY_FILE": ociKey, "BERITE_OCI_REGION": "us-ashburn-1"}
+	oci, _ := ParseClouds(func(k string) string { return ociVars[k] })
+	flociOCI, _ := ParseClouds(func(k string) string {
+		return cmp.Or(ociVars[k], map[string]string{"BERITE_OCI_ENDPOINT_URL": "https://floci-oci:4599"}[k])
+	})
 	hosts := func(c map[string]*CloudAccount) map[string][]string { // what ReportClouds stores and Outbound reads back
 		m := map[string][]string{}
 		for p, a := range c {
@@ -461,6 +632,8 @@ func TestOutbound(t *testing.T) {
 		{"azure", nil, hosts(azure), nil, append(pub, "login.microsoftonline.com", "management.azure.com", "graph.microsoft.com", "api.loganalytics.io", "*.vault.azure.net")},
 		{"azure via emulator", nil, hosts(flociAz), nil, append(pub, "floci-az:4577")},
 		{"gcp via emulator", nil, hosts(flociGCP), nil, append(pub, "floci-gcp:4588")},
+		{"oci", nil, hosts(oci), nil, append(pub, "*.oraclecloud.com")},
+		{"oci via emulator", nil, hosts(flociOCI), nil, append(pub, "floci-oci:4599")},
 		{"dast", nil, nil, []string{"http://juice-shop:3000"}, append(pub, "!juice-shop:3000")},
 		{"everything", map[string]bool{"github": true}, hosts(aws), []string{"https://app.internal"}, []string{"github.com", "api.github.com", "gitlab.example.com", "*.amazonaws.com", "!app.internal"}},
 	} {

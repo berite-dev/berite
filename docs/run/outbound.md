@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-23
+revision_date: 2026-12-08
 ---
 
 # What leaves your network
@@ -20,14 +20,16 @@ All of them are HTTPS on port 443 unless a port is named.
 | AWS API hosts: `<service>[.<region>].amazonaws.com` for the services the cloud scanner reads, `<bucket>.s3[.<region>].amazonaws.com`, `<account>.s3-control.<region>.amazonaws.com` and `<account>.ddb.<region>.amazonaws.com` | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and AWS keys | Off |
 | Azure: `login.microsoftonline.com`, `management.azure.com`, `graph.microsoft.com`, `api.loganalytics.io` and `<vault>.vault.azure.net` | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and the Azure service principal | Off |
 | Google Cloud: `<name>.googleapis.com`, one label before `googleapis.com` (sign-in, API discovery and each service the cloud scanner reads) | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and a GCP key file | Off |
+| OCI: `<service>.<region>.oraclecloud.com` for audit, database, iaas, kms, notification, objectstorage and telemetry; `<service>.<region>.oci.oraclecloud.com` for cloudguard-cp-api, events, filestorage, functions, identity, logging and query; `analytics.<region>.ocp.oraclecloud.com`, `integration.<region>.ocp.oraclecloud.com`, `<vault>-management.kms.<region>.oraclecloud.com` and `idcs-<id>.identity.oraclecloud.com` (identity domains) | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and the OCI API key settings | Off |
 | Your web app targets (`BERITE_DAST_TARGETS`) | The web app scanners (ZAP, Nuclei, Artemis) | the allow-list | Off. Targets must be containers on the internal DAST network, so this traffic never leaves the host. |
 | The sources the Dockerfiles pin: Docker Hub, `gcr.io`, `ghcr.io`, `pypi.org` and `files.pythonhosted.org`, `dl-cdn.alpinelinux.org`, `proxy.golang.org`, `registry.npmjs.org`, GitHub release downloads and source archives (`codeload.github.com`) | Your Docker daemon and the build steps | `docker compose build` or `up --build` | Only when you build |
 
-An endpoint setting (`BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL` or `BERITE_GCP_ENDPOINT_URL`) is for an emulator container on `BERITE_CLOUD_NETWORK`, for tests. That provider's scans reach it directly, never through `cloud-proxy`. Nothing outside that network can be reached: a real cloud endpoint or an S3-compatible store on your LAN fails the scan with `cloud_unreachable`. But every container attached to that network can be reached by those scans, so attach only the emulators. A host Prowler still has built in fails there instead of going out: Azure scans look up the tenant name on `graph.microsoft.com`, which shows up as a coverage gap on `azure_provider`. `GET /v1/outbound` lists only the endpoint hosts; with both emulator settings of the [Configuration](configuration.md#cloud-accounts) examples:
+An endpoint setting (`BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BERITE_GCP_ENDPOINT_URL` or `BERITE_OCI_ENDPOINT_URL`) is for an emulator container on `BERITE_CLOUD_NETWORK`, for tests. That provider's scans reach it directly, never through `cloud-proxy`. Nothing outside that network can be reached: a real cloud endpoint or an S3-compatible store on your LAN fails the scan with `cloud_unreachable`. But every container attached to that network can be reached by those scans, so attach only the emulators. A host Prowler still has built in fails there instead of going out: Azure scans look up the tenant name on `graph.microsoft.com`, which shows up as a coverage gap on `azure_provider`. `GET /v1/outbound` lists only the endpoint hosts; with the Azure, GCP and OCI emulator settings of the [Configuration](configuration.md#cloud-accounts) examples:
 
 ```json
 {"host":"floci-az:4577","feature":"Azure cloud scans (Prowler)","internal":false}
 {"host":"floci-gcp:4588","feature":"GCP cloud scans (Prowler)","internal":false}
+{"host":"floci-oci:4599","feature":"OCI cloud scans (Prowler)","internal":false}
 ```
 
 The proxies refuse everything not on their list with `403` before they connect anywhere: other host names (also look-alikes such as `github.com.evil` or a trailing dot), IP addresses, other ports and plain HTTP. They log one line per request (client, method, host and port), never headers, so never a token.
@@ -36,7 +38,7 @@ The worker never pulls an image from a registry. Every scanner image must alread
 
 ## Ask your install
 
-In the app, open **Network**. It lists the hosts your running configuration can reach and the feature that needs each one.
+In the app, open **Network**. It lists the hosts your running configuration can reach and the feature that needs each one. Some lines are summaries: OCI shows as `*.oraclecloud.com`, and `cloud-proxy` lets through only the patterns in the table above.
 
 <a href="../assets/screens/network-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/network-mobile-light.webp 1.5x"><img src="../assets/screens/network-light.webp#only-light" alt="The Network page: the vulnerability data hosts, the GitHub and GitLab clone hosts, the cloud API endpoint and the DAST target, each with the feature that needs it"></picture></a>
 <a href="../assets/screens/network-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/network-mobile-dark.webp 1.5x"><img src="../assets/screens/network-dark.webp#only-dark" alt="The Network page: the vulnerability data hosts, the GitHub and GitLab clone hosts, the cloud API endpoint and the DAST target, each with the feature that needs it"></picture></a>

@@ -13,7 +13,7 @@ import (
 // doesn't parse, or a record that doesn't end must set blind; and a log that isn't blind accounts for every ERROR or
 // CRITICAL record in its gaps.
 func FuzzProwlerLog(f *testing.F) {
-	for name, p := range map[string]uint8{"aws-floci.log": 0, "aws-malformed.log": 0, "azure-floci.log": 1, "gcp-floci.log": 2} { // p: provider below
+	for name, p := range map[string]uint8{"aws-floci.log": 0, "aws-malformed.log": 0, "azure-floci.log": 1, "gcp-floci.log": 2, "oci-floci.log": 3} { // p: provider below
 		if b, err := os.ReadFile("testdata/prowler/" + name); err == nil {
 			f.Add(string(b), p)
 		}
@@ -28,12 +28,14 @@ func FuzzProwlerLog(f *testing.F) {
 		head + `iam_service", "message": "unterminated`,
 		`{"timestamp": "broken`,
 		head + `check", "message": "no check id here"}`,
+		head + `oraclecloud_provider", "message": "Could not list compartments under x: boom"}` + "\n",
+		head + `service", "message": "COMPUTE - Error in threaded execution: RequestException[1]: x"}` + "\n",
 	} {
 		f.Add(s, uint8(1))
 	}
 	recordHead := regexp.MustCompile(`^\{"timestamp": "[^"]*", "filename": "[^"]*", "level": "([A-Z]+)", "module": "[A-Za-z0-9_]*", "message": "`)
 	f.Fuzz(func(t *testing.T, log string, p uint8) {
-		provider := []string{"aws", "azure", "gcp", ""}[p%4]
+		provider := []string{"aws", "azure", "gcp", "oci", ""}[p%5]
 		out := parseProwlerLog(strings.NewReader(log), provider)
 		// an independent reading of the record format: what must make the log blind, and how many errors it holds
 		why, errs, open, last, level, msg := "", 0, false, "", "", ""
@@ -94,7 +96,7 @@ func FuzzProwlerLog(f *testing.F) {
 // (a cut-off or trailing-garbage report fails the scan, never reads as fewer results = a silent pass); every FAIL it
 // counts reaches add with a check id and account.
 func FuzzProwler(f *testing.F) {
-	for _, name := range []string{"testdata/prowler/aws-floci.ocsf.json", "testdata/prowler/azure-floci.ocsf.json", "testdata/prowler/gcp-floci.ocsf.json"} {
+	for _, name := range []string{"testdata/prowler/aws-floci.ocsf.json", "testdata/prowler/azure-floci.ocsf.json", "testdata/prowler/gcp-floci.ocsf.json", "testdata/prowler/oci-floci.ocsf.json"} {
 		if b, err := os.ReadFile(name); err == nil {
 			f.Add(b)
 		}

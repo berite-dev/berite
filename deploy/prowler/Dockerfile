@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
-# Berite's Prowler image: Python + Prowler and the SDKs its AWS, Azure and GCP providers need (requirements.in
+# Berite's Prowler image: Python + Prowler and the SDKs its AWS, Azure, GCP and OCI providers need (requirements.in
 # lists what is left out). Upstream prowlercloud/prowler:5.50.0 (Debian + PowerShell + Trivy + zizmor + the dev deps
 # in its venv) is 4.5 GB; this one is Alpine, no compiler.
-# Build: docker compose build prowler (or: docker build -t berite-prowler:5.50.0 deploy/prowler)
-# Gate:  grype -c deploy/prowler/grype.yaml docker:berite-prowler:5.50.0 --fail-on high (ignores: 4 sqlite-libs + 5 openssl CVEs, no Alpine fix)
+# Build: docker compose build prowler (or: docker build -t berite-prowler:5.50.0-b1 deploy/prowler)
+# Gate:  grype -c deploy/prowler/grype.yaml docker:berite-prowler:5.50.0-b1 --fail-on high (ignores: 4 sqlite-libs + 5 openssl CVEs, no Alpine fix)
 # Pins: base image by digest; apk packages by version; Prowler (prowler.txt), its deps (requirements.txt), the two C
 #   sdists (native.txt) and the build tools (build.txt) by version and sha256. Regenerate: the command in
 #   requirements.in; `uv pip compile prowler.in --no-deps --generate-hashes` and
@@ -41,11 +41,13 @@ RUN set -e; export PIP_NO_CACHE_DIR=1 PIP_ROOT_USER_ACTION=ignore PIP_DISABLE_PI
       -r /tmp/requirements.txt -r /tmp/prowler.txt; \
     pip uninstall -y setuptools setuptools-scm vcs-versioning wheel pkgconfig pip; \
     rm -r /tmp/*.txt /tmp/wheels /usr/local/lib/python3.12/ensurepip
-# Emulator endpoints: the worker sets BERITE_AZURE_ENDPOINT_URL / BERITE_GCP_ENDPOINT_URL only with an override
+# Emulator endpoints: the worker sets BERITE_{AZURE,GCP,OCI}_ENDPOINT_URL only with an override
 # (tests: Floci); unset, every line below does what upstream does. Why each patch:
 # 1. Prowler hard-codes Azure's ARM, Graph and Logs hosts per cloud (regions.py): the override replaces all three.
 # 2. MSAL asks login.microsoftonline.com about any login host it doesn't know (instance discovery) before a token.
 # 3. Every GCP client comes from a discovery doc with a *.googleapis.com root and no client_options from Prowler.
+# 4. The oci SDK has no URL override (per-service hosts) and Prowler also uses endpoints from API answers (KMS vault,
+#    identity domain): every client gets the override.
 RUN set -e; cd /usr/local/lib/python3.12/site-packages; \
     sed -i 's|^\(AZURE_GENERIC_[A-Z_]*\) = \("https://[^"]*"\)$|\1 = __import__("os").environ.get("BERITE_AZURE_ENDPOINT_URL", \2)  # Berite|' \
       prowler/providers/azure/lib/regions/regions.py; \
@@ -58,7 +60,22 @@ RUN set -e; cd /usr/local/lib/python3.12/site-packages; \
       googleapiclient/discovery.py; \
     grep -q '^    base = urllib.parse.urljoin(os.environ.get("BERITE_GCP_ENDPOINT_URL", service\["rootUrl"\]), service\["servicePath"\])  # Berite$' \
       googleapiclient/discovery.py; \
-    python3 -m compileall -q prowler/providers/azure/lib/regions/regions.py prowler/providers/azure/azure_provider.py googleapiclient/discovery.py
+    sed -i 's|^    def endpoint(self, endpoint):$|&\n        endpoint = os.environ.get("BERITE_OCI_ENDPOINT_URL") or endpoint  # Berite|' oci/base_client.py; \
+    [ "$(grep -c '^        endpoint = os.environ.get("BERITE_OCI_ENDPOINT_URL") or endpoint  # Berite$' oci/base_client.py)" = 1 ]; \
+    python3 -m compileall -q prowler/providers/azure/lib/regions/regions.py prowler/providers/azure/azure_provider.py googleapiclient/discovery.py \
+      oci/base_client.py
+# Errors Prowler's OCI services swallow, logged at ERROR so the worker sees a coverage gap and keeps findings open:
+# 5. an NSG whose rules can't be read would pass with no rules.
+# 6. any Cloud Guard config error reads as "disabled" (a FAIL), logged only at INFO.
+RUN set -e; cd /usr/local/lib/python3.12/site-packages/prowler/providers/oraclecloud/services; \
+    sed -i '/^                    except Exception:$/{N;s|^\(                    \)except Exception:\n\(                        \)nsg_rules = \[\]$|\1except Exception as error:  # Berite\n\2logger.error(f"{region_key} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}")\n\2nsg_rules = []|}' \
+      network/network_service.py; \
+    [ "$(grep -c '^                    except Exception as error:  # Berite$' network/network_service.py)" = 1 ]; \
+    grep -q '^                        logger.error(f"{region_key} -- {error.__class__.__name__}\[{error.__traceback__.tb_lineno}\]: {error}")$' network/network_service.py; \
+    sed -i 's|^\( *\)logger.info(f"CloudGuard - Cloud Guard not configured: {error}")$|\1logger.error(f"CloudGuard - Cloud Guard not configured: {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}")  # Berite|' \
+      cloudguard/cloudguard_service.py; \
+    [ "$(grep -c 'logger.error(f"CloudGuard - Cloud Guard not configured: .*  # Berite$' cloudguard/cloudguard_service.py)" = 1 ]; \
+    python3 -m compileall -q network/network_service.py cloudguard/cloudguard_service.py
 ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1
 WORKDIR /
 USER 65534:65534

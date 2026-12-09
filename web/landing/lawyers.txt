@@ -360,13 +360,18 @@ Prowler 5.50.0
   Licence:   Apache-2.0 (checked 2026-11-18)
              https://github.com/prowler-cloud/prowler/blob/5.50.0/LICENSE
   URL:       https://github.com/prowler-cloud/prowler
-  Used for:  read-only checks of the AWS, Azure and GCP accounts you
-             connect. Our image installs the published release
+  Used for:  read-only checks of the AWS, Azure, GCP and OCI accounts
+             you connect. Our image installs the published release
              (pypi.org/project/prowler) with only the cloud SDKs those
-             three providers need; Prowler is not modified.
+             four providers need. The build changes a few lines: in two of
+             Prowler's Azure files, the Google API client and the OCI
+             SDK, so a test emulator can be reached (without an emulator
+             setting, they do what upstream does), and in two of
+             Prowler's OCI files, so two read errors it hides are logged
+             and show up as coverage gaps.
 
 Python packages in the Prowler image
-  174 packages besides Prowler: the 172 pinned with their hashes in
+  178 packages besides Prowler: the 176 pinned with their hashes in
   deploy/prowler/requirements.txt of Berite's source, plus lz4 4.4.5 and
   zstd 1.5.7.2 (BSD-3-Clause), which we compile from their published
   source because no Alpine build exists. The large ones: boto3, botocore
@@ -376,12 +381,14 @@ Python packages in the Prowler image
   Kubernetes and Alibaba Cloud SDKs (Apache-2.0), pydantic (MIT) and
   Kingfisher 1.104.0 (MongoDB, Inc., Apache-2.0; a secret scanner Prowler
   bundles as a program).
-  By licence: 84 MIT, 59 Apache-2.0 (requests, aiofiles, propcache and
-  yarl also with a NOTICE, section 6), 19 BSD (2- and 3-clause), 4 PSF
+  By licence: 84 MIT, 60 Apache-2.0 (requests, aiofiles, propcache and
+  yarl also with a NOTICE, section 6), 20 BSD (2- and 3-clause), 4 PSF
   (aiohappyeyeballs, contextlib2, defusedxml, typing-extensions), 4 under
   Apache-2.0 or BSD at your choice (cryptography, packaging,
   python-dateutil, uritemplate), 2 ISC (dnspython, requests-oauthlib),
   2 Unlicense (email-validator, filelock), aiohttp (Apache-2.0 AND MIT),
+  oci 2.184.1 (UPL-1.0 or Apache-2.0 at your choice), crc32c 2.8
+  (LGPL-2.1-or-later; both checked 2026-12-08),
   regex 2026.5.9 (Apache-2.0 AND CNRI-Python, checked 2026-11-18)
   and certifi 2026.10.19 (MPL-2.0; source:
   https://pypi.org/project/certifi/).

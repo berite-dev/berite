@@ -93,7 +93,7 @@ func TestCloudScanE2E(t *testing.T) {
 	if err := s.ReportClouds(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for body, want := range map[string]int{`{"cloud": "azure"}`: 400, `{"cloud": "gcp"}`: 400, `{"cloud": "AWS"}`: 400, `{"cloud": "aws", "path": "x"}`: 400} {
+	for body, want := range map[string]int{`{"cloud": "azure"}`: 400, `{"cloud": "gcp"}`: 400, `{"cloud": "oci"}`: 400, `{"cloud": "AWS"}`: 400, `{"cloud": "aws", "path": "x"}`: 400} {
 		if c, _ := create(t, s, body); c != want {
 			t.Errorf("%s: %d, want %d", body, c, want)
 		}

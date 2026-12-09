@@ -1,4 +1,4 @@
-# grype ignore list for berite-prowler. Gate: grype -c deploy/prowler/grype.yaml docker:berite-prowler:5.50.0 --fail-on high
+# grype ignore list for berite-prowler. Gate: grype -c deploy/prowler/grype.yaml docker:berite-prowler:5.50.0-b1 --fail-on high
 # Each rule is one CVE in one package version, so it stops matching when the image gets a newer package.
 # Drop this file when Alpine 3.24 has sqlite >= 3.54 and openssl > 3.5.9-r1 and the base digest is bumped.
 ignore:
