@@ -1,0 +1,55 @@
+# Berite rule pack, Java. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.java.sql-string-built
+    message: >-
+      SQL text is built by joining strings with a non-constant value, then run as a query. If any part of that value
+      can come from a user, the query can be changed (SQL injection).
+    severity: MEDIUM
+    languages: [java]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep the SQL text fixed and bind the values with ? or :name placeholders (PreparedStatement, JPA setParameter,
+        JdbcTemplate arguments). For a table, column or sort order, pick the name from a fixed list.
+    # written as a taint rule: the source is an SQL-looking literal joined with a value, the sinks are the query calls
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: '"$SQL" + $X'
+                  # constants (UPPER_CASE names) and literals are fixed text; numbers can't change the statement
+                  - pattern-not: '"$SQL" + "$Y"'
+                  - pattern-not: '"$SQL" + $Y.$CONST'
+                  - metavariable-regex:
+                      metavariable: $X
+                      regex: ^(?![A-Z][A-Z0-9_]*$)
+                  - pattern-not: '"$SQL" + (int $Y)'
+                  - pattern-not: '"$SQL" + (long $Y)'
+                  - pattern-not: '"$SQL" + (Integer $Y)'
+                  - pattern-not: '"$SQL" + (Long $Y)'
+              - pattern: String.format("$SQL", ...)
+              - pattern: '"$SQL".formatted(...)'
+          # a statement start, or a clause that ends in a comparison or ORDER BY waiting for the value
+          - metavariable-regex:
+              metavariable: $SQL
+              regex: (?is)^"?\s*(select\s.*\bfrom\b|insert\s+into\b|update\s+\w+\s+set\b|delete\s+from\b|merge\s+into\b|.*\s(where|and|or|having)\s+[\w.]+\s*(=|<>|!=|<=|>=|<|>|like|in)\s*\(?'?%?$|.*\border\s+by\s*$)
+    pattern-sinks:
+      - patterns:
+          - pattern: $O.$F($Q, ...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(executeQuery|executeUpdate|executeLargeUpdate|addBatch|prepareStatement|prepareCall|createQuery|createNativeQuery|createSQLQuery|createNativeMutationQuery|createMutationQuery|createSelectionQuery|queryForObject|queryForList|queryForMap|queryForRowSet|queryForStream|batchUpdate)$
+          - focus-metavariable: $Q
+      - patterns:
+          - pattern: $O.$F($Q, ...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(execute|query|update|sql)$
+          - metavariable-regex:
+              metavariable: $O
+              regex: (?i)^(\w*(stmt|statement|jdbc|jdbctemplate|jdbcclient)|st|ps|conn|connection|db|database|session|handle|jdbi|.*\.createStatement\(\))$
+          - focus-metavariable: $Q

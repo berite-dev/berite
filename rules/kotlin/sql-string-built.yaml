@@ -1,0 +1,43 @@
+# Berite rule pack, Kotlin. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.kotlin.sql-string-built
+    message: >-
+      SQL text is built from a string template or by joining strings with a non-constant value, then run as a query.
+      If any part of that value can come from a user, the query can be changed (SQL injection).
+    severity: MEDIUM
+    languages: [kotlin]
+    paths:
+      exclude: ["src/test/", "test/", "*Test.kt", "*Tests.kt"]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep the SQL text fixed and bind the values with ? or :name placeholders (PreparedStatement, JPA setParameter,
+        JdbcTemplate arguments), or use Exposed's DSL. For a table, column or sort order, pick the name from a fixed
+        list.
+    patterns:
+      - pattern-either:
+          - pattern: $O.$F($Q, ...)
+          - patterns:
+              - pattern-inside: |
+                  val $V = $Q
+                  ...
+              - pattern: $O.$F($V, ...)
+          - patterns:
+              - pattern-inside: |
+                  var $V = $Q
+                  ...
+              - pattern: $O.$F($V, ...)
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(executeQuery|executeUpdate|executeLargeUpdate|execute|addBatch|prepareStatement|prepareCall|createQuery|createNativeQuery|queryForObject|queryForList|queryForMap|queryForRowSet|queryForStream|query|update|batchUpdate|exec|sql)$
+      # SQL text (a statement start, or a comparison or ORDER BY) with a ${...} / $name template or a + join
+      - metavariable-regex:
+          metavariable: $Q
+          regex: (?is)^"\s*(select\s.*\bfrom\b|insert\s+into\b|update\s+\w+\s+set\b|delete\s+from\b|merge\s+into\b).*(\$\{?[a-z_]|"\s*\+\s*[a-z_])
+      # constants (UPPER_CASE names) and numbers can't change the statement
+      - metavariable-regex:
+          metavariable: $Q
+          regex: (?s)^(?!(?:[^$+]|\$\{?[A-Z][A-Z0-9_]*\b\}?|\+\s*[A-Z][A-Z0-9_]*\b)*$)

@@ -384,8 +384,9 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 }
 
 // sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod (gosec runs) and a JavaScript/TypeScript,
-// Ruby or Rust file outside node_modules (Opengrep runs), lists the Ruby files the Ruby rules can't read (ERB templates:
-// template rules only; .rake/.ru/Rakefile, HAML/Slim, non-executable ruby scripts: not read at all) and the code
+// Ruby, Rust, Java, Kotlin or Scala file outside node_modules (Opengrep runs), lists the Ruby and Scala files the rules
+// can't read (ERB templates: template rules only; .rake/.ru/Rakefile, HAML/Slim, non-executable ruby scripts, Scala
+// .sc/.sbt: not read at all) and the code
 // files that are not valid UTF-8 (Opengrep's regex-backed rules silently skip those). .git is skipped. skip
 // lists the Rust build output and vendored crates Opengrep leaves out on purpose (rustSkipDir), each safe to pass
 // as an --exclude pattern. scripts maps the executable extension-less Ruby and JavaScript scripts to their ecosystem;
@@ -413,7 +414,7 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 				py = true
 			case d.Name() == "go.mod":
 				gomod = true
-			case unparsedRuby(p):
+			case unparsedCode(p):
 				og, unparsed = true, append(unparsed, p)
 			case path.Ext(p) == "":
 				eco := scriptEcosystem(root, p)
@@ -499,8 +500,8 @@ func scriptEcosystem(root *os.Root, p string) string {
 	return ""
 }
 
-// codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust), "" for any other
-// file.
+// codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin,
+// Scala), "" for any other file. The extensions are the ones Opengrep's parsers take (2.0.0).
 func codeEcosystem(p string) string {
 	switch path.Ext(p) {
 	case ".js", ".jsx", ".mjs", ".cjs":
@@ -511,14 +512,20 @@ func codeEcosystem(p string) string {
 		return "Ruby"
 	case ".rs":
 		return "Rust"
+	case ".java":
+		return "Java"
+	case ".kt", ".kts", ".ktm":
+		return "Kotlin"
+	case ".scala":
+		return "Scala"
 	}
 	return ""
 }
 
-// unparsedRuby: Ruby code Opengrep never picks up, because its Ruby parser only takes .rb files (v1.33.1),
-// and HAML/Slim templates (no parser at all).
-func unparsedRuby(p string) bool {
-	return slices.Contains([]string{".rake", ".ru", ".thor", ".jbuilder", ".builder", ".rabl", ".gemspec", ".haml", ".slim"}, path.Ext(p)) ||
+// unparsedCode: Ruby code Opengrep never picks up, because its Ruby parser only takes .rb files (v1.33.1), HAML/Slim
+// templates (no parser at all), and Scala scripts and sbt builds (its Scala parser only takes .scala files, 2.0.0).
+func unparsedCode(p string) bool {
+	return slices.Contains([]string{".rake", ".ru", ".thor", ".jbuilder", ".builder", ".rabl", ".gemspec", ".haml", ".slim", ".sc", ".sbt"}, path.Ext(p)) ||
 		slices.Contains([]string{"Rakefile", "Gemfile", "Capfile", "Guardfile", "Vagrantfile"}, path.Base(p))
 }
 
@@ -531,9 +538,9 @@ func unreadScripts(unread map[string]string) (gaps []coverageGap, files []string
 	return dirGaps(files, func(f string) (string, string) { return unread[f], unreadScriptReason }), files
 }
 
-// unparsedGaps: one non-blind code gap per directory and kind (ERB templates, HAML/Slim templates, other Ruby files)
-// for files the Ruby rules never read. Not blind: no Ruby rule ever reports on them, and the template rules read a
-// template whole (a non-UTF-8 one is a blind gap of its own), so nothing there can be wrongly fixed.
+// unparsedGaps: one non-blind code gap per directory and kind (ERB templates, HAML/Slim templates, other Ruby files,
+// Scala scripts and sbt builds) for files the rules never read. Not blind: no rule ever reports on them, and the template
+// rules read a template whole (a non-UTF-8 one is a blind gap of its own), so nothing there can be wrongly fixed.
 func unparsedGaps(files []string) []coverageGap {
 	return dirGaps(files, func(f string) (string, string) {
 		switch path.Ext(f) {
@@ -541,6 +548,8 @@ func unparsedGaps(files []string) []coverageGap {
 			return "Ruby", erbGapReason
 		case ".haml", ".slim":
 			return "Ruby", templateGapReason
+		case ".sc", ".sbt":
+			return "Scala", scalaExtGapReason
 		}
 		return "Ruby", rubyExtGapReason
 	})
@@ -579,6 +588,7 @@ const (
 	erbGapReason       = "Opengrep has no ERB parser: only Berite's template rules (unescaped <%== output, raw, html_safe) ran on these files; the Ruby code inside <% %> was not checked"
 	templateGapReason  = "Opengrep has no HAML or Slim parser: these templates (and the Ruby inside them) were not checked"
 	rubyExtGapReason   = "Opengrep reads Ruby only from .rb files and executable scripts, so these Ruby files (.rake, .ru, .thor, .jbuilder, .builder, .rabl, .gemspec, Rakefile, Gemfile, Capfile, Guardfile, Vagrantfile, non-executable ruby scripts) were not checked"
+	scalaExtGapReason  = "Opengrep reads Scala only from .scala files, so these Scala scripts and sbt build files (.sc, .sbt) were not checked"
 )
 
 // opengrepSeverity maps a rule's severity (CRITICAL/HIGH/MEDIUM/LOW/INFO, or the older ERROR/WARNING) to a finding's.

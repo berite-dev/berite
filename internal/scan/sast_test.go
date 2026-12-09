@@ -678,6 +678,62 @@ func TestSASTTargetsRust(t *testing.T) {
 	}
 }
 
+// TestSASTTargetsJVM: .java, .kt/.kts/.ktm and .scala files run Opengrep with ecosystems Java, Kotlin and Scala (the
+// extensions its parsers take). Scala scripts and sbt builds are never read: a non-blind Scala gap. A file Opengrep
+// parses only in part (errors recorded from real Java 21 and Kotlin 2 code) is a blind gap of its ecosystem.
+func TestSASTTargetsJVM(t *testing.T) {
+	for p, want := range map[string]string{"A.java": "Java", "a/b.kt": "Kotlin", "build.gradle.kts": "Kotlin", "x.ktm": "Kotlin",
+		"Main.scala": "Scala", "build.sbt": "", "s.sc": "", "b.groovy": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte("object A\n"), 0o600)
+	}
+	run := func() (bool, []string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, _ := sastTargets(r)
+		return og, unparsed
+	}
+	put("build.sbt")
+	put("project/plugins.sbt")
+	put("scripts/run.sc")
+	og, unparsed := run()
+	gaps := unparsedGaps(unparsed)
+	if !og || gapLines(gaps) != "[. code Scala 1 [build.sbt] false project code Scala 1 [plugins.sbt] false scripts code Scala 1 [run.sc] false]" ||
+		gaps[0].Reason != scalaExtGapReason {
+		t.Errorf("sbt and .sc only: og %v gaps %v", og, gapLines(gaps))
+	}
+	for _, p := range []string{"src/main/java/A.java", "app/src/main/kotlin/B.kt", "app/Main.scala"} {
+		os.RemoveAll(dir)
+		put(p)
+		if og, unparsed := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/api/Role.java", "start": {"line": 103, "col": 32, "offset": 0}, "end": {"line": 103, "col": 58, "offset": 26}}]],
+	 "message": "Syntax error at line /src/api/Role.java:103:\n ` + "`String @Nullable ... items`" + ` was unexpected", "path": "/src/api/Role.java"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/app/TimeProvider.kt", "start": {"line": 34, "col": 69, "offset": 0}, "end": {"line": 42, "col": 16, "offset": 259}}]],
+	 "message": "Syntax error at line /src/app/TimeProvider.kt:34:\n ` + "`field =`" + ` was unexpected", "path": "/src/app/TimeProvider.kt"}]}`
+	gaps = nil
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(gaps, func(a, b coverageGap) int { return strings.Compare(a.File, b.File) })
+	if len(gaps) != 2 || gaps[0].File != "api/Role.java" || gaps[0].Ecosystem != "Java" || gaps[1].Ecosystem != "Kotlin" ||
+		!gaps[0].blind || !strings.HasPrefix(gaps[1].Reason, "Opengrep checked this file only in part") {
+		t.Errorf("partial parse gaps %+v", gaps)
+	}
+}
+
 // TestSASTBelow: the severity threshold. At low everything is reported (info too); medium drops low and info; high keeps
 // only high and critical.
 func TestSASTBelow(t *testing.T) {

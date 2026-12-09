@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -17,15 +18,16 @@ import (
 )
 
 // TestOpengrepRules: every rule in rules/ passes its own ruleid:/ok: tests (`opengrep scan --test --strict`)
-// in the Opengrep image (BERITE_OPENGREP_IMAGE or the default), sandboxed like a scan; 20 to 30 rules per language
-// pack (js, ruby), one test file each. Needs the Docker socket.
+// in the Opengrep image (BERITE_OPENGREP_IMAGE or the default), sandboxed like a scan; up to 30 rules per language
+// pack, at least 20 for a main one (fewer for Kotlin and Scala), one test file each. Needs the Docker socket.
 func TestOpengrepRules(t *testing.T) {
 	rules, _ := filepath.Abs("../../rules")
-	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*", "rust": ".rs"} // test file glob after the rule name (.rb, .erb, .rs)
+	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*", "rust": ".rs", "java": ".java", "kotlin": ".kt", "scala": ".scala"} // test file glob after the rule name
+	least := map[string]int{"kotlin": 15, "scala": 5}
 	var yamls []string
 	for p := range packs {
 		y, _ := filepath.Glob(filepath.Join(rules, p, "*.yaml"))
-		if len(y) < 20 || len(y) > 30 {
+		if len(y) < cmp.Or(least[p], 20) || len(y) > 30 {
 			t.Errorf("%s: %d rules", p, len(y))
 		}
 		yamls = append(yamls, y...)

@@ -1,0 +1,61 @@
+# Berite rule pack, Java. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.java.xxe
+    message: >-
+      An XML parser is created without turning off DTDs or external entities (DOM, SAX, StAX, XSLT, Schema, dom4j or
+      JDOM). A crafted document can read local files, call internal URLs or exhaust memory (XXE).
+    severity: HIGH
+    languages: [java]
+    paths:
+      exclude: ["src/test/", "test/", "*Test.java", "*Tests.java"]
+    metadata:
+      cwe: ["CWE-611"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Before parsing, turn DTDs off: factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl",
+        true), or for StAX setProperty(XMLInputFactory.SUPPORT_DTD, false); for XSLT and Schema set
+        XMLConstants.ACCESS_EXTERNAL_DTD and ACCESS_EXTERNAL_STYLESHEET (or SCHEMA) to "".
+    # shortcut: a factory kept in a field is not checked (only one made inside a method), upgrade when real code
+    # shows unhardened field factories
+    patterns:
+      - pattern-inside: |
+          $RET $M(...) { ... }
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: $FAC.newInstance(...)
+                  - pattern: $FAC.newDefaultInstance(...)
+                  - pattern: $FAC.newFactory(...)
+                  - pattern: $FAC.newDefaultFactory(...)
+              - metavariable-regex:
+                  metavariable: $FAC
+                  regex: ^(javax\.xml\.\w+\.)?(DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SAXTransformerFactory|SchemaFactory)$
+          - pattern: XMLReaderFactory.createXMLReader(...)
+          - pattern: new SAXReader(...)
+          - pattern: new SAXBuilder(...)
+          - pattern: DocumentHelper.parseText(...)
+      # any hardening call in the same method counts: the parser, the factory or the reader
+      - pattern-not-inside: |
+          $RET $M(...) { ... $Y.setFeature(...); ... }
+      - pattern-not-inside: |
+          $RET $M(...) { ... $Y.setProperty(...); ... }
+      - pattern-not-inside: |
+          $RET $M(...) { ... $Y.setAttribute(...); ... }
+      - pattern-not-inside: |
+          $RET $M(...) { ... $Y.setEntityResolver(...); ... }
+      - pattern-not-inside: |
+          $RET $M(...) { ... $Y.setXMLResolver(...); ... }
+      - pattern-not-inside: |
+          $RET $M(...) { ... $Y.setExpandEntityReferences(false); ... }
+      # hardening through a helper: the method names the DTD feature or secure processing
+      - pattern-not-inside: |
+          $RET $M(...) { ... $F(..., "http://apache.org/xml/features/disallow-doctype-decl", ...); ... }
+      - pattern-not-inside: |
+          $RET $M(...) { ... $F(..., XMLConstants.FEATURE_SECURE_PROCESSING, ...); ... }
+      # XML this method just wrote itself (an XStream toXML or a StringWriter it filled) is not outside input
+      - pattern-not-inside: |
+          $RET $M(...) { ... $T $V = <... $X.toXML(...) ...>; ... }
+      - pattern-not-inside: |
+          $RET $M(...) { ... StringWriter $SW = new StringWriter(); ... }

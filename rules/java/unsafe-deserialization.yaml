@@ -1,0 +1,51 @@
+# Berite rule pack, Java. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.java.unsafe-deserialization
+    message: >-
+      Data is turned back into Java objects with a deserializer that can build any class (ObjectInputStream without a
+      filter, XMLDecoder, SerializationUtils, XStream without type permissions, Kryo without registration). If the
+      data can come from outside, a crafted payload can run code on the server.
+    severity: HIGH
+    languages: [java]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Prefer a data format such as JSON bound to fixed classes. If you must read Java serialization, set an
+        ObjectInputFilter that allows only your own classes (or override resolveClass), give XStream an allow-list
+        with allowTypes, and keep Kryo registration required.
+    paths:
+      exclude: ["src/test/", "test/", "*Test.java", "*Tests.java"]
+    pattern-either:
+      - patterns:
+          - pattern: new ObjectInputStream(...)
+          # a subclass (anonymous or named) that checks classes in resolveClass
+          - pattern-not: new ObjectInputStream(...) { ... }
+          - pattern-not-inside: |
+              class $C extends ObjectInputStream { ... }
+          - pattern-not-inside: |
+              $RET $M(...) { ... $O.setObjectInputFilter(...); ... }
+          - pattern-not-inside: |
+              $RET $M(...) { ... ObjectInputFilter.Config.setSerialFilter(...); ... }
+          # a deep copy: the bytes were just written by this code
+          - pattern-not: new ObjectInputStream(new ByteArrayInputStream($B.toByteArray()))
+      - pattern: new XMLDecoder(...)
+      - pattern: SerializationUtils.deserialize(...)
+      - patterns:
+          - pattern: $X.fromXML(...)
+          - pattern-inside: |
+              $RET $M(...) { ... }
+          - pattern-not-inside: |
+              $RET $M(...) { ... $X.allowTypes(...); ... }
+          - pattern-not-inside: |
+              $RET $M(...) { ... $X.allowTypesByWildcard(...); ... }
+          - pattern-not-inside: |
+              $RET $M(...) { ... $X.allowTypesByRegExp(...); ... }
+          - pattern-not-inside: |
+              $RET $M(...) { ... $X.addPermission(...); ... }
+          - metavariable-regex:
+              metavariable: $X
+              regex: (?i)^\w*xstream\w*$
+      - pattern: $K.setRegistrationRequired(false)
