@@ -1,0 +1,45 @@
+# Berite rule pack, Scala. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.scala.unsafe-deserialization
+    message: >-
+      Data is turned back into objects with a deserializer that can build any class (ObjectInputStream without a
+      filter, XMLDecoder, SerializationUtils, or Kryo without registration). If the data can come from outside, a
+      crafted payload can run code on the server.
+    severity: HIGH
+    languages: [scala]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Prefer JSON bound to case classes (play-json, circe). If you must read Java serialization, set an
+        ObjectInputFilter that allows only your own classes (or override resolveClass), and keep Kryo registration
+        required.
+    paths:
+      exclude: ["src/test/", "test/", "*Test.scala", "*Spec.scala", "*Suite.scala"]
+    pattern-either:
+      - patterns:
+          - pattern: new ObjectInputStream(...)
+          # a subclass that checks classes in resolveClass
+          - pattern-not: new ObjectInputStream(...) { ... }
+          - pattern-not-inside: |
+              class $C(...) extends ObjectInputStream(...) { ... }
+          - pattern-not-inside: |
+              def $M(...) = {
+                ...
+                $O.setObjectInputFilter(...)
+                ...
+              }
+          - pattern-not-inside: |
+              def $M(...): $R = {
+                ...
+                $O.setObjectInputFilter(...)
+                ...
+              }
+          # a deep copy: the bytes were just written by this code
+          - pattern-not: new ObjectInputStream(new ByteArrayInputStream($B.toByteArray))
+          - pattern-not: new ObjectInputStream(new ByteArrayInputStream($B.toByteArray()))
+      - pattern: new XMLDecoder(...)
+      - pattern: SerializationUtils.deserialize(...)
+      - pattern: $K.setRegistrationRequired(false)

@@ -1,0 +1,36 @@
+# Berite rule pack, Scala. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.scala.sql-string-built
+    message: >-
+      SQL text is built from a non-constant value: a Slick #$ splice, Anorm SQL or Doobie Fragment.const given a
+      string built with s"..." or +, or a JDBC query built the same way. If any part of that value can come from a
+      user, the query can be changed (SQL injection).
+    severity: MEDIUM
+    languages: [scala]
+    paths:
+      exclude: ["src/test/", "test/", "*Test.scala", "*Spec.scala", "*Suite.scala"]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Bind values instead of splicing them: Slick $value (not #$value), Anorm SQL"..." or .on(...), Doobie fr"...",
+        PreparedStatement with ?. For a table, column or sort order, pick the name from a fixed list.
+    pattern-either:
+      # a #$ splice of anything but a constant (an UpperCamel or UPPER_CASE name)
+      - patterns:
+          - pattern-regex: '\b(?:sql|sqlu|tsql|infix)(?:"{3}(?:[^"]|"(?!""))*?|"(?:[^"\\\n]|\\.)*?)\K#\$(?:\{[^}\n]*\}|[A-Za-z_][\w.]*)'
+          - pattern-not-regex: '#\$(\{\s*)?([A-Z][\w]*)(\s*\})?(?![\w.(])'
+      - patterns:
+          - pattern-either:
+              - pattern: SQL($Q)
+              - pattern: anorm.SQL($Q)
+              - pattern: Fragment.const($Q)
+              - pattern: $C.prepareStatement($Q, ...)
+              - pattern: $S.executeQuery($Q, ...)
+              - pattern: $S.executeUpdate($Q, ...)
+          # SQL text built with an s"..." template or a + join of a non-constant
+          - metavariable-regex:
+              metavariable: $Q
+              regex: (?is)^(s"(?=.*\$\{?[a-z_]).*|".*"\s*\+\s*[a-z_].*)$

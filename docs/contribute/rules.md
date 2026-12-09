@@ -6,7 +6,7 @@ revision_date: 2026-12-09
 
 Opengrep runs only Berite's own rules, in `rules/`. They are written from scratch: rules from other rule sets can't be copied in, because their licenses don't allow it.
 
-Each rule is one YAML file, `rules/<language>/<name>.yaml`, with the id `berite.<language>.<name>`. Next to it is a test file with the same name: `<name>.js`, `.ts`, `.rb`, `.erb`, `.rs`, `.php`, `.blade.php` or `.twig`.
+Each rule is one YAML file, `rules/<language>/<name>.yaml`, with the id `berite.<language>.<name>`. Next to it is a test file with the same name: `<name>.js`, `.ts`, `.rb`, `.erb`, `.rs`, `.java`, `.kt`, `.scala`, `.php`, `.blade.php` or `.twig`.
 
 ## Add a rule
 

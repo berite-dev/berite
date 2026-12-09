@@ -1,0 +1,84 @@
+# Berite rule pack, Kotlin. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.kotlin.unsafe-deserialization
+    message: >-
+      Data is turned back into objects with a deserializer that can build any class (ObjectInputStream without a
+      filter, XMLDecoder, SerializationUtils, XStream without type permissions, Kryo without registration). If the
+      data can come from outside, a crafted payload can run code on the server.
+    severity: HIGH
+    languages: [kotlin]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Prefer kotlinx.serialization or JSON bound to fixed classes. If you must read Java serialization, set an
+        ObjectInputFilter that allows only your own classes (or override resolveClass), give XStream an allow-list
+        with allowTypes, and keep Kryo registration required.
+    paths:
+      exclude: ["src/test/", "test/", "*Test.kt", "*Tests.kt"]
+    pattern-either:
+      - patterns:
+          - pattern: ObjectInputStream(...)
+          # a subclass that checks classes in resolveClass
+          - pattern-not-regex: ':\s*ObjectInputStream\([^)]*\)'
+          - pattern-not-inside: |
+              fun $M(...) {
+                ...
+                $O.setObjectInputFilter(...)
+                ...
+              }
+          - pattern-not-inside: |
+              fun $M(...): $R {
+                ...
+                $O.setObjectInputFilter(...)
+                ...
+              }
+          - pattern-not-inside: |
+              fun $M(...) {
+                ...
+                $O.objectInputFilter = $F
+                ...
+              }
+          - pattern-not-inside: |
+              fun $M(...): $R {
+                ...
+                $O.objectInputFilter = $F
+                ...
+              }
+          # a deep copy: the bytes were just written by this code
+          - pattern-not: ObjectInputStream(ByteArrayInputStream($B.toByteArray()))
+      - pattern: XMLDecoder(...)
+      - pattern: SerializationUtils.deserialize(...)
+      - patterns:
+          - pattern: $X.fromXML(...)
+          - metavariable-regex:
+              metavariable: $X
+              regex: (?i)^\w*xstream\w*$
+          - pattern-not-inside: |
+              fun $M(...) {
+                ...
+                $X.allowTypes(...)
+                ...
+              }
+          - pattern-not-inside: |
+              fun $M(...): $R {
+                ...
+                $X.allowTypes(...)
+                ...
+              }
+          - pattern-not-inside: |
+              fun $M(...) {
+                ...
+                $X.addPermission(...)
+                ...
+              }
+          - pattern-not-inside: |
+              fun $M(...): $R {
+                ...
+                $X.addPermission(...)
+                ...
+              }
+      - pattern: $K.setRegistrationRequired(false)
+      - pattern: $K.isRegistrationRequired = false

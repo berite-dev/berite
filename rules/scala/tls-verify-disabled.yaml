@@ -1,0 +1,36 @@
+# Berite rule pack, Scala. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.scala.tls-verify-disabled
+    message: >-
+      TLS certificate or host name checks are turned off (a trust-all TrustManager, a HostnameVerifier that accepts
+      every host, or a no-op verifier). Anyone on the network path can read and change the traffic.
+    severity: HIGH
+    languages: [scala]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep the default TrustManager and HostnameVerifier. For a private CA, load it into a KeyStore and build the
+        SSLContext from a TrustManagerFactory initialised with that store. In Play WS, never set
+        play.ws.ssl.loose.acceptAnyCertificate.
+    paths:
+      exclude: ["src/test/", "test/", "*Test.scala", "*Spec.scala", "*Suite.scala"]
+    pattern-either:
+      - pattern: NoopHostnameVerifier.INSTANCE
+      - pattern: new NoopHostnameVerifier()
+      - pattern: TrustAllStrategy.INSTANCE
+      - pattern: InsecureTrustManagerFactory.INSTANCE
+      - pattern: |
+          def verify($H: String, $S: SSLSession): Boolean = true
+      - pattern: |
+          def checkServerTrusted(...): Unit = ()
+      - pattern: |
+          def checkServerTrusted(...): Unit = {}
+      - pattern: |
+          def checkServerTrusted(...) = ()
+      - pattern: |
+          def checkServerTrusted(...) = {}
+      - pattern: '($H: String, $S: SSLSession) => true'
+      - pattern: '(_: String, _: SSLSession) => true'

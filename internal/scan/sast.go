@@ -384,9 +384,9 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 }
 
 // sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod (gosec runs) and a JavaScript/TypeScript,
-// Ruby, Rust or PHP file outside node_modules (Opengrep runs), lists the files the rules can't read or read only in
-// part (ERB and Blade templates: template rules only; .rake/.ru/Rakefile, HAML/Slim, non-executable ruby scripts,
-// PHP in .inc/.php5-style files: not read at all) and the code
+// Ruby, Rust, Java, Kotlin, Scala or PHP file outside node_modules (Opengrep runs), lists the files the rules can't read
+// or read only in part (ERB and Blade templates: template rules only; .rake/.ru/Rakefile, HAML/Slim, non-executable
+// ruby scripts, Scala .sc/.sbt, PHP in .inc/.php5-style files: not read at all) and the code
 // files that are not valid UTF-8 (Opengrep's regex-backed rules silently skip those). .git is skipped. skip
 // lists the Rust build output and vendored crates Opengrep leaves out on purpose (rustSkipDir), each safe to pass
 // as an --exclude pattern. scripts maps the executable extension-less Ruby, JavaScript and PHP scripts to their
@@ -503,9 +503,9 @@ func scriptEcosystem(root *os.Root, p string) string {
 	return ""
 }
 
-// codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust, PHP), "" for any
-// other file. The extensions are the ones Opengrep's parsers take (2.0.0; it also reads .tpl as PHP, left out here as
-// Smarty templates use it too).
+// codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin,
+// Scala, PHP), "" for any other file. The extensions are the ones Opengrep's parsers take (2.0.0; it also reads .tpl as
+// PHP, left out here as Smarty templates use it too).
 func codeEcosystem(p string) string {
 	switch path.Ext(p) {
 	case ".js", ".jsx", ".mjs", ".cjs":
@@ -516,17 +516,24 @@ func codeEcosystem(p string) string {
 		return "Ruby"
 	case ".rs":
 		return "Rust"
+	case ".java":
+		return "Java"
+	case ".kt", ".kts", ".ktm":
+		return "Kotlin"
+	case ".scala":
+		return "Scala"
 	case ".php", ".phtml":
 		return "PHP"
 	}
 	return ""
 }
 
-// unparsedCode: Ruby code Opengrep never picks up, because its Ruby parser only takes .rb files (v1.33.1),
-// HAML/Slim templates (no parser at all), and PHP in the older or framework extensions its PHP parser skips (2.0.0).
+// unparsedCode: Ruby code Opengrep never picks up, because its Ruby parser only takes .rb files (v1.33.1), HAML/Slim
+// templates (no parser at all), Scala scripts and sbt builds (its Scala parser only takes .scala files, 2.0.0), and PHP
+// in the older or framework extensions its PHP parser skips (2.0.0).
 func unparsedCode(p string) bool {
 	return slices.Contains([]string{".rake", ".ru", ".thor", ".jbuilder", ".builder", ".rabl", ".gemspec", ".haml", ".slim",
-		".php3", ".php4", ".php5", ".php7", ".php8", ".phps", ".pht", ".phpt", ".ctp"}, path.Ext(p)) ||
+		".sc", ".sbt", ".php3", ".php4", ".php5", ".php7", ".php8", ".phps", ".pht", ".phpt", ".ctp"}, path.Ext(p)) ||
 		slices.Contains([]string{"Rakefile", "Gemfile", "Capfile", "Guardfile", "Vagrantfile"}, path.Base(p))
 }
 
@@ -556,9 +563,9 @@ func unreadScripts(unread map[string]string) (gaps []coverageGap, files []string
 }
 
 // unparsedGaps: one non-blind code gap per directory and kind (ERB and Blade templates, HAML/Slim templates, other
-// Ruby files, PHP files) for files the rules never read or read only with the template rules. Not blind: no other
-// rule ever reports on them, and the template rules read a template whole (a non-UTF-8 one is a blind gap of its
-// own), so nothing there can be wrongly fixed.
+// Ruby files, Scala scripts and sbt builds, PHP files) for files the rules never read or read only with the template
+// rules. Not blind: no other rule ever reports on them, and the template rules read a template whole (a non-UTF-8 one
+// is a blind gap of its own), so nothing there can be wrongly fixed.
 func unparsedGaps(files []string) []coverageGap {
 	return dirGaps(files, func(f string) (string, string) {
 		if strings.HasSuffix(f, ".blade.php") {
@@ -569,6 +576,8 @@ func unparsedGaps(files []string) []coverageGap {
 			return "Ruby", erbGapReason
 		case ".haml", ".slim":
 			return "Ruby", templateGapReason
+		case ".sc", ".sbt":
+			return "Scala", scalaExtGapReason
 		case ".php3", ".php4", ".php5", ".php7", ".php8", ".phps", ".pht", ".phpt", ".ctp", ".inc", ".module", ".install", ".theme":
 			return "PHP", phpExtGapReason
 		}
@@ -611,6 +620,7 @@ const (
 	rubyExtGapReason   = "Opengrep reads Ruby only from .rb files and executable scripts, so these Ruby files (.rake, .ru, .thor, .jbuilder, .builder, .rabl, .gemspec, Rakefile, Gemfile, Capfile, Guardfile, Vagrantfile, non-executable ruby scripts) were not checked"
 	bladeGapReason     = "Opengrep reads a Blade template as HTML: only Berite's template rule (unescaped {!! !!} output) and the rules for plain <?php ?> blocks ran on these files; the PHP inside @php blocks and {{ }} was not checked"
 	phpExtGapReason    = "Opengrep reads PHP only from .php and .phtml files and executable scripts, so these PHP files (.inc, .module, .install, .theme, .php5 and other numbered extensions, .phps, .pht, .phpt, .ctp) were not checked"
+	scalaExtGapReason  = "Opengrep reads Scala only from .scala files, so these Scala scripts and sbt build files (.sc, .sbt) were not checked"
 )
 
 // opengrepSeverity maps a rule's severity (CRITICAL/HIGH/MEDIUM/LOW/INFO, or the older ERROR/WARNING) to a finding's.

@@ -1,0 +1,38 @@
+# Berite rule pack, Kotlin. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.kotlin.jackson-default-typing
+    message: >-
+      JSON is read with Jackson default typing open to any class. A crafted document can name gadget classes that
+      run code on the server.
+    severity: HIGH
+    languages: [kotlin]
+    paths:
+      exclude: ["src/test/", "test/", "*Test.kt", "*Tests.kt"]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Turn default typing off. If you need polymorphic JSON, use JsonTypeInfo.Id.NAME with a fixed list of
+        JsonSubTypes, or activateDefaultTyping with a BasicPolymorphicTypeValidator that allows only your own
+        packages.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: $M.enableDefaultTyping(...)
+              - pattern: $M.enableDefaultTypingAsProperty(...)
+          # Spring Security's helper installs its own allow-list
+          - pattern-not: SecurityJackson2Modules.enableDefaultTyping(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $M.activateDefaultTyping($V, ...)
+              - pattern: $M.activateDefaultTypingAsProperty($V, ...)
+          - metavariable-pattern:
+              metavariable: $V
+              pattern-either:
+                - pattern: LaissezFaireSubTypeValidator.instance
+                - pattern: $B.allowIfBaseType(Any::class.java)
+                - pattern: $B.allowIfBaseType(Object::class.java)
+                - pattern: $B.allowIfSubType(Any::class.java)
+                - pattern: $B.allowIfSubType(Object::class.java)
