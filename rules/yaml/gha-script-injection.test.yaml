@@ -1,0 +1,30 @@
+on:
+  issues:
+    types: [opened]
+  pull_request:
+jobs:
+  triage:
+    runs-on: ubuntu-24.04
+    steps:
+      # ruleid: berite.yaml.gha-script-injection
+      - run: 'echo "New issue: ${{ github.event.issue.title }}"'
+      # ruleid: berite.yaml.gha-script-injection
+      - run: |
+          git fetch origin
+          git checkout ${{ github.head_ref }}
+      # ok: berite.yaml.gha-script-injection
+      - run: echo "New issue $TITLE"
+        env:
+          TITLE: ${{ github.event.issue.title }}
+      # ok: berite.yaml.gha-script-injection
+      - run: echo "PR number ${{ github.event.pull_request.number }} at ${{ github.sha }}"
+      - uses: actions/github-script@v8
+        with:
+          # ruleid: berite.yaml.gha-script-injection
+          script: |
+            console.log("${{ github.event.comment.body }}")
+      - uses: actions/github-script@v8
+        with:
+          # ok: berite.yaml.gha-script-injection
+          script: |
+            console.log(context.payload.comment.body)

@@ -1,0 +1,34 @@
+# Berite rule pack, Dockerfile. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.dockerfile.base-image-unpinned
+    message: >-
+      The base image has no version tag, or uses latest. Each build can pull a different image, so a broken or
+      compromised upstream release lands in your image without a change on your side.
+    severity: LOW
+    languages: [dockerfile]
+    metadata:
+      cwe: ["CWE-1357: Reliance on Insufficiently Trustworthy Component"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Name a version tag (FROM alpine:3.22), and for repeatable builds a digest as well
+        (FROM alpine:3.22@sha256:<digest>).
+      trivy: [DS-0001]
+    patterns:
+      - pattern-either:
+          - pattern: FROM $IMG
+          - pattern: FROM $IMG AS $ALIAS
+          - pattern: FROM --platform=$P $IMG
+          - pattern: FROM --platform=$P $IMG AS $ALIAS
+      # no tag after the last /, or :latest; never scratch, a build arg or a digest
+      - pattern-regex: (?im)^[ \t]*FROM[ \t]+(?:--platform=\S+[ \t]+)?(?!scratch\b)(?:[^\s$@]*/)?[^\s$@:/]+(?::latest)?(?:[ \t]+AS[ \t]+\S+)?[ \t]*$
+      # an earlier build stage, not an image
+      - pattern-not-inside: |
+          FROM $BASE AS $IMG
+          ...
+          FROM $IMG
+      - pattern-not-inside: |
+          FROM --platform=$P2 $BASE AS $IMG
+          ...
+          FROM $IMG

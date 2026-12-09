@@ -1,0 +1,26 @@
+# Berite rule pack, YAML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.yaml.docker-socket-mount
+    message: >-
+      The Docker (or containerd) socket of the host is mounted into a container. Whoever controls the container can
+      start a privileged container with the host's disk mounted, which is root on the host.
+    severity: HIGH
+    languages: [yaml]
+    metadata:
+      cwe: ["CWE-250: Execution with Unnecessary Privileges"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Don't hand the socket to an app container. If a tool needs the Docker API, put a filtering proxy in front of
+        the socket that allows only the calls it needs, or use a rootless or remote builder.
+      trivy: [KSV-0006]
+    # a Kubernetes pod's or a Compose service's volumes list naming a socket path (hostPath path, "src:dst" or
+    # source:); one report per list, as Trivy reports one per workload
+    patterns:
+      - pattern: |
+          volumes: $LIST
+      - metavariable-pattern:
+          metavariable: $LIST
+          patterns:
+            - pattern-regex: (?m)^[ \t]*(?:-[ \t]+)?(?:(?:path|source):[ \t]+)?["']?/(?:var/)?run/(?:docker|containerd/containerd|crio/crio)\.sock\b

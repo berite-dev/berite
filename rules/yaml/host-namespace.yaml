@@ -1,0 +1,24 @@
+# Berite rule pack, YAML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.yaml.host-namespace
+    message: >-
+      A pod or service shares the host's network, process or IPC namespace. It can then reach services bound to the
+      host's localhost, see and signal every process on the host, or read shared memory.
+    severity: HIGH
+    languages: [yaml]
+    metadata:
+      cwe: ["CWE-668: Exposure of Resource to Wrong Sphere"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Drop hostNetwork/hostPID/hostIPC (Kubernetes) or network_mode/pid/ipc: host (Compose) and publish only the
+        ports the service needs.
+      trivy: [KSV-0008, KSV-0009, KSV-0010]
+    pattern-either:
+      - pattern: "hostNetwork: true"
+      - pattern: "hostPID: true"
+      - pattern: "hostIPC: true"
+      - pattern: "network_mode: host"
+      - pattern: "pid: host"
+      - pattern: "ipc: host"

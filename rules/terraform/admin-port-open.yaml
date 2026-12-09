@@ -1,0 +1,167 @@
+# Berite rule pack, Terraform. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.terraform.admin-port-open
+    message: >-
+      A firewall or security group rule lets the whole internet reach SSH or RDP (port 22 or 3389, or all ports).
+      These ports are scanned and brute-forced all day, and one weak password or unpatched service is enough.
+    severity: HIGH
+    languages: [hcl]
+    metadata:
+      cwe: ["CWE-284: Improper Access Control"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Allow only your own address ranges (a VPN or office CIDR), or close the port and use a bastion or the cloud
+        provider's session manager instead.
+      trivy: [AWS-0107, GCP-0027, AZU-0047, AZU-0048, AZU-0050]
+    pattern-either:
+      # AWS: an ingress block, an aws_security_group_rule of type ingress, or an aws_vpc_security_group_ingress_rule
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  ingress {
+                    ...
+                  }
+              - patterns:
+                  - pattern-inside: resource "aws_security_group_rule" $N {...}
+                  - pattern-inside: |
+                      resource "aws_security_group_rule" $N {
+                        ...
+                        type = "ingress"
+                        ...
+                      }
+              - pattern-inside: resource "aws_vpc_security_group_ingress_rule" $N {...}
+          - pattern-either:
+              - pattern-inside: |
+                  $BLOCK {
+                    ...
+                    from_port = $FROM
+                    ...
+                    to_port = $TO
+                    ...
+                  }
+              - pattern-inside: |
+                  $BLOCK {
+                    ...
+                    to_port = $TO
+                    ...
+                    from_port = $FROM
+                    ...
+                  }
+              - pattern-inside: |
+                  resource $T $N {
+                    ...
+                    from_port = $FROM
+                    ...
+                    to_port = $TO
+                    ...
+                  }
+              - pattern-inside: |
+                  resource $T $N {
+                    ...
+                    to_port = $TO
+                    ...
+                    from_port = $FROM
+                    ...
+                  }
+          - pattern-either:
+              - pattern: cidr_blocks = [..., "0.0.0.0/0", ...]
+              - pattern: ipv6_cidr_blocks = [..., "::/0", ...]
+              - pattern: cidr_ipv4 = "0.0.0.0/0"
+              - pattern: cidr_ipv6 = "::/0"
+          # the range holds 22 or 3389; 0 to 0 is every port (protocol -1)
+          - metavariable-comparison:
+              comparison: ($FROM <= 22 and $TO >= 22) or ($FROM <= 3389 and $TO >= 3389) or ($FROM == 0 and $TO == 0)
+      # Google Cloud: a firewall rule from anywhere allowing port 22 or 3389, or every port
+      - patterns:
+          - pattern-inside: resource "google_compute_firewall" $N {...}
+          - pattern-not-inside: |
+              resource "google_compute_firewall" $N {
+                ...
+                direction = "EGRESS"
+                ...
+              }
+          - pattern-either:
+              - pattern-inside: |
+                  resource "google_compute_firewall" $N {
+                    ...
+                    allow {
+                      ...
+                      ports = [..., "$PORT", ...]
+                      ...
+                    }
+                    ...
+                  }
+              - patterns:
+                  - pattern-inside: |
+                      resource "google_compute_firewall" $N {
+                        ...
+                        allow {
+                          ...
+                        }
+                        ...
+                      }
+                  - pattern-not-inside: |
+                      resource "google_compute_firewall" $N {
+                        ...
+                        allow {
+                          ...
+                          ports = $P
+                          ...
+                        }
+                        ...
+                      }
+          - pattern: source_ranges = [..., "0.0.0.0/0", ...]
+          - metavariable-regex:
+              metavariable: $PORT
+              regex: ^(22|3389|0-65535|1-65535)$
+      # Azure: an inbound allow rule to port 22, 3389 or every port: the any-source line (where Trivy reports)
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-inside: resource "azurerm_network_security_rule" $N {...}
+                  - pattern-inside: |
+                      resource $T $N {
+                        ...
+                        direction = "Inbound"
+                        ...
+                      }
+                  - pattern-inside: |
+                      resource $T $N {
+                        ...
+                        access = "Allow"
+                        ...
+                      }
+                  - pattern-inside: |
+                      resource $T $N {
+                        ...
+                        destination_port_range = "$PORT"
+                        ...
+                      }
+              - patterns:
+                  - pattern-inside: |
+                      security_rule {
+                        ...
+                        direction = "Inbound"
+                        ...
+                      }
+                  - pattern-inside: |
+                      security_rule {
+                        ...
+                        access = "Allow"
+                        ...
+                      }
+                  - pattern-inside: |
+                      security_rule {
+                        ...
+                        destination_port_range = "$PORT"
+                        ...
+                      }
+          - pattern: source_address_prefix = "$SRC"
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: ^(\*|0\.0\.0\.0/0|Internet|Any)$
+          - metavariable-regex:
+              metavariable: $PORT
+              regex: ^(22|3389|\*|0-65535|1-65535)$

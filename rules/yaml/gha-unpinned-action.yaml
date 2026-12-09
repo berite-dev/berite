@@ -1,0 +1,25 @@
+# Berite rule pack, YAML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.yaml.gha-unpinned-action
+    message: >-
+      A third-party GitHub Action is used by tag or branch, not by commit SHA. Whoever controls that repository (or
+      takes it over) can move the tag and run new code in your workflow, with its token and secrets.
+    severity: LOW
+    languages: [yaml]
+    metadata:
+      cwe: ["CWE-829: Inclusion of Functionality from Untrusted Control Sphere"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Pin the action to the full 40-character commit SHA of the release you checked, with the tag in a comment
+        (uses: owner/action@<sha> # v1.2.3), and let Dependabot or Renovate update it.
+    paths:
+      include: ["/.github/workflows/", "/action.yml", "/action.yaml", "/.github/actions/"]
+    patterns:
+      - pattern: |
+          uses: $ACTION
+      # owner/repo[/path]@ref with ref not a full SHA; local (./) and GitHub's own actions/ and github/ are left out
+      - metavariable-regex:
+          metavariable: $ACTION
+          regex: ^(?!\./|docker://|actions/|github/)[\w.-]+/[\w./-]+@(?![0-9a-f]{40}$)\S+$

@@ -1,0 +1,14 @@
+stages: [build]
+build:
+  stage: build
+  script:
+    # ruleid: berite.yaml.gitlab-ci-script-injection
+    - eval "echo $CI_COMMIT_MESSAGE"
+    # ruleid: berite.yaml.gitlab-ci-script-injection
+    - sh -c "deploy --branch ${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}"
+    # ok: berite.yaml.gitlab-ci-script-injection
+    - echo "$CI_COMMIT_TITLE"
+    # ok: berite.yaml.gitlab-ci-script-injection
+    - docker build -t "app:$CI_COMMIT_SHORT_SHA" .
+    # ok: berite.yaml.gitlab-ci-script-injection
+    - sh -c "make test"

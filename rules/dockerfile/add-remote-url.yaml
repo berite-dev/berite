@@ -1,0 +1,18 @@
+# Berite rule pack, Dockerfile. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.dockerfile.add-remote-url
+    message: >-
+      ADD downloads a file from a URL without a checksum. Whoever controls the server or the network path decides
+      what goes into the image, and a rebuild can silently get a different file.
+    severity: MEDIUM
+    languages: [dockerfile]
+    metadata:
+      cwe: ["CWE-494: Download of Code Without Integrity Check"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Pin the file: ADD --checksum=sha256:<digest> <url> <dest>, or download it in a RUN step and check it with
+        sha256sum -c before use.
+    # ADD of an http(s) URL with no --checksum flag (Dockerfile 1.6+ checks it)
+    pattern-regex: (?im)^[ \t]*ADD\b(?![^\n]*--checksum=)[^\n]*?[ \t]https?://
