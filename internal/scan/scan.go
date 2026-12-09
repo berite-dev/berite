@@ -940,19 +940,32 @@ const upsertFinding = `WITH f AS (
 		NULLIF($27, ''), NULLIF($28, ''), NULLIF($29, ''), NULLIF($30, '')::jsonb,
 		$31::boolean, $32::boolean, NULLIF($33, '')::date, $34::float8, $35::float8, $36::float8, coalesce($37::text[], '{}'))
 	ON CONFLICT (key) DO UPDATE SET last_seen = now(), last_seen_scan_id = EXCLUDED.last_seen_scan_id,
-		line = EXCLUDED.line, title = EXCLUDED.title, file = EXCLUDED.file, purl = EXCLUDED.purl,
-		severity = CASE WHEN finding.kind = 'sast' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+		-- an iac finding Opengrep joins in the scan Trivy reported it keeps Trivy's line and text, and gets
+		-- Opengrep's code; it keeps its resource (part of Trivy's key) when only Opengrep reports it
+		line = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id THEN finding.line ELSE EXCLUDED.line END,
+		title = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id THEN finding.title ELSE EXCLUDED.title END,
+		file = EXCLUDED.file, purl = EXCLUDED.purl,
+		severity = CASE WHEN finding.kind IN ('sast', 'iac') AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
 			AND array_position(ARRAY['info', 'low', 'medium', 'high', 'critical'], finding.severity) >
 				array_position(ARRAY['info', 'low', 'medium', 'high', 'critical'], EXCLUDED.severity)
 			THEN finding.severity ELSE EXCLUDED.severity END,
-		fixed_in = EXCLUDED.fixed_in, description = EXCLUDED.description, resource = EXCLUDED.resource,
-		resolution = EXCLUDED.resolution, license = EXCLUDED.license,
-		refs = CASE WHEN finding.kind = 'sast' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+		fixed_in = EXCLUDED.fixed_in,
+		description = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			THEN coalesce(finding.description, EXCLUDED.description) ELSE EXCLUDED.description END,
+		resource = CASE WHEN finding.kind = 'iac' THEN coalesce(EXCLUDED.resource, finding.resource) ELSE EXCLUDED.resource END,
+		resolution = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			THEN coalesce(finding.resolution, EXCLUDED.resolution) ELSE EXCLUDED.resolution END,
+		license = EXCLUDED.license,
+		refs = CASE WHEN finding.kind IN ('sast', 'iac') AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
 			THEN ARRAY(SELECT DISTINCT unnest(finding.refs || EXCLUDED.refs) ORDER BY 1) ELSE EXCLUDED.refs END,
 		url = EXCLUDED.url, method = EXCLUDED.method, parameter = EXCLUDED.parameter, evidence = EXCLUDED.evidence,
-		cwe = CASE WHEN finding.kind = 'sast' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+		cwe = CASE WHEN finding.kind IN ('sast', 'iac') AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
 			THEN ARRAY(SELECT DISTINCT unnest(finding.cwe || EXCLUDED.cwe) ORDER BY 1) ELSE EXCLUDED.cwe END,
-		snippet = EXCLUDED.snippet, confidence = EXCLUDED.confidence, reachable = EXCLUDED.reachable,
+		snippet = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			THEN coalesce(finding.snippet, EXCLUDED.snippet) ELSE EXCLUDED.snippet END,
+		confidence = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			THEN coalesce(finding.confidence, EXCLUDED.confidence) ELSE EXCLUDED.confidence END,
+		reachable = EXCLUDED.reachable,
 		account = EXCLUDED.account, region = EXCLUDED.region, service = EXCLUDED.service, compliance = EXCLUDED.compliance,
 		-- refreshed on every scan (EPSS changes daily)
 		kev = EXCLUDED.kev, kev_ransomware = EXCLUDED.kev_ransomware, kev_added = EXCLUDED.kev_added,
@@ -1189,8 +1202,11 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	}
 	steps(ctx).end(tv.title)
 	raw += len(iacs)
+	spans := map[string][]iacSpan{} // file → this scan's Trivy findings, for Opengrep's IaC reports to join
 	for _, m := range mergeIaC(iacs) {
-		if err := queueUpsert(up{key: s.fingerprint(key("iac", asset, m.ruleID, m.file, m.resource)), kind: "iac", scanner: tv.name,
+		k := s.fingerprint(key("iac", asset, m.ruleID, m.file, m.resource))
+		spans[m.file] = append(spans[m.file], iacSpan{key: k, check: m.ruleID, from: m.line, to: m.end})
+		if err := queueUpsert(up{key: k, kind: "iac", scanner: tv.name,
 			ruleID: m.ruleID, title: m.title, file: m.file, line: m.line, severity: m.severity,
 			description: m.message, resource: m.resource, resolution: m.resolution, refs: m.refs}); err != nil {
 			return err
@@ -1240,8 +1256,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 			return err
 		}
 	}
-	// 6. SAST: Bandit on Python files, gosec on Go modules; what they could not check at all stays open.
-	sastRaw, codeGaps, blind, notReported, err := s.runSAST(ctx, asset, suffix, dir, user, droot, checkDir, queueUpsert)
+	// 6. SAST: Bandit on Python files, gosec on Go modules; what they could not check at all stays open. Opengrep's
+	// reports on IaC files join Trivy's findings (spans).
+	sastRaw, codeGaps, blind, notReported, err := s.runSAST(ctx, asset, suffix, dir, user, droot, checkDir, spans, queueUpsert)
 	if err != nil {
 		return err
 	}
@@ -1553,11 +1570,13 @@ func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int
 	})
 }
 
-// iacBlind fails a scan in which Trivy ran no check at all while a file with open iac findings is still there: that
-// is a broken checks bundle, not a fix, so nothing may turn fixed. Not retried. Findings in deleted files
-// still get fixed. root nil (an image): its config is always there, so any open iac finding fails it.
+// iacBlind fails a scan in which Trivy ran no check at all while a file with open iac findings of Trivy is still there:
+// that is a broken checks bundle, not a fix, so nothing may turn fixed. Not retried. Findings in deleted files
+// still get fixed, and findings only Opengrep reports don't count (Trivy's bundle can't hide them).
+// root nil (an image): its config is always there, so any open iac finding fails it.
 func (s *Service) iacBlind(ctx context.Context, path string, root *os.Root) error {
-	rows, _ := s.Pool.Query(ctx, `SELECT DISTINCT file FROM finding WHERE asset = $1 AND kind = 'iac' AND status = 'open'`, path)
+	rows, _ := s.Pool.Query(ctx, `SELECT DISTINCT file FROM finding f WHERE asset = $1 AND kind = 'iac' AND status = 'open'
+		AND (scanner = 'trivy' OR EXISTS (SELECT 1 FROM finding_source fs WHERE fs.finding_id = f.id AND fs.scanner = 'trivy'))`, path)
 	files, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return err

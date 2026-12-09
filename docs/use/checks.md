@@ -11,7 +11,7 @@ Berite doesn't write its own scanners. It runs well-known open-source ones, each
 | `secret` | Secrets | Gitleaks 8.30.1 | Passwords, API keys and tokens in your files, and in each layer and the config of a [container image](container-images.md#secrets-and-settings) |
 | `dependency` | Dependencies | Syft 1.57.2, then Grype 0.122.0 and OSV-Scanner 2.7.1 | Known vulnerabilities in the packages you use. Syft lists the packages, the other two match them against vulnerability data. |
 | `license` | Licenses | Grant 0.8.0 | Packages under a license you don't allow |
-| `iac` | IaC | Trivy 0.76.2 | Risky settings in Terraform, Kubernetes, Dockerfiles and similar files, and in a container image's config (a root user, no health check) |
+| `iac` | IaC | Trivy 0.76.2, Opengrep 2.1.0 (Berite's rules for Dockerfiles, Terraform and YAML) | Risky settings in Terraform, Kubernetes, Dockerfiles and similar files, and in a container image's config (a root user, no health check) |
 | `sast` | Code | Bandit 1.9.4 (Python), gosec 2.30.0 (Go), Opengrep 2.1.0 (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin, Scala, PHP, C#, Visual Basic, Apex) | Risky code: injection, weak crypto, unsafe deserialization |
 | `dast` | DAST | ZAP 2.17.0, Nuclei 3.11.1, optionally Artemis 4.0.0 | Problems a running web app shows from the outside; with Artemis, also exposed files and, if you turn them on, injection flaws. Off by default, see [Web apps](web-apps.md). |
 | `cloud` | Cloud | Prowler 5.50.0 | Risky settings in a cloud account, see [Cloud accounts](cloud-accounts.md) |
@@ -36,4 +36,4 @@ Grant needs license data in your lockfile. npm's `package-lock.json` (version 2 
 
 ## Code rules
 
-Opengrep runs only Berite's own rules, written from scratch for JavaScript, TypeScript, Ruby, ERB templates, Rust, Java, Kotlin, Scala, PHP, Blade and Twig templates, C#, Visual Basic, Razor views, `web.config` files, Apex and Visualforce pages. Bandit and gosec run their default rules. Code findings below medium severity are counted but not stored; your administrator can lower the threshold with `BERITE_SAST_MIN_SEVERITY`.
+Opengrep runs only Berite's own rules, written from scratch for JavaScript, TypeScript, Ruby, ERB templates, Rust, Java, Kotlin, Scala, PHP, Blade and Twig templates, C#, Visual Basic, Razor views, `web.config` files, Apex and Visualforce pages. Bandit and gosec run their default rules. Code findings below medium severity are counted but not stored; your administrator can lower the threshold with `BERITE_SAST_MIN_SEVERITY`. Opengrep's findings on Dockerfiles, Terraform and YAML files are IaC findings, stored at every severity like Trivy's, and merged with Trivy's where both find one problem (see [Findings](findings.md#iac-findings-from-two-scanners)).
