@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/berite-dev/berite/compare/v0.2.0...v0.2.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **compose:** stop on a missing credential file, never make a directory ([#77](https://github.com/berite-dev/berite/issues/77)) ([e05c85e](https://github.com/berite-dev/berite/commit/e05c85e192b1524047b82c1550668f6bf609ed05))
+
 ## [0.2.0](https://github.com/berite-dev/berite/compare/v0.1.4...v0.2.0) (2026-12-09)
 
 
