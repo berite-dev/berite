@@ -139,7 +139,8 @@ func TestCloudScanE2E(t *testing.T) {
 	var gaps []coverageGap
 	json.Unmarshal(sc.CoverageGaps, &gaps)
 	t.Logf("results %+v, %d findings, %d gaps", res, *sc.Findings, len(gaps))
-	if res.Fail != *sc.Findings || res.Pass == 0 {
+	// s3 and ec2 both have a gap on Floci (calls it doesn't emulate), so their passes count as to check by hand
+	if res.Fail != *sc.Findings || res.Pass+res.Manual == 0 {
 		t.Errorf("results %+v vs findings %d", res, *sc.Findings)
 	}
 	// Floci emulates no EC2 instance-metadata defaults: an ec2 gap, never a silent pass

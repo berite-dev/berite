@@ -134,14 +134,14 @@ var (
 	ociRegion = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]+$`)
 )
 
-// pemCA reports whether f is the absolute path of a regular file holding a PEM certificate (never reads a FIFO or device).
+// pemCA reports whether f is the absolute path of a regular file holding at least one PEM certificate that parses
+// (never reads a FIFO or device).
 func pemCA(f string) bool {
 	if !regularFile(f) {
 		return false
 	}
 	b, _ := os.ReadFile(f)
-	blk, _ := pem.Decode(b)
-	return blk != nil && blk.Type == "CERTIFICATE"
+	return x509.NewCertPool().AppendCertsFromPEM(b)
 }
 
 // ociFingerprint is the fingerprint OCI gives an API key (MD5 of the public key's DER, hex pairs with colons) of the
@@ -387,9 +387,13 @@ func (s *Service) createCloud(w http.ResponseWriter, r *http.Request, provider s
 		return
 	}
 	if wait > 0 {
+		article := "an" // AWS, Azure, OCI
+		if provider == "gcp" {
+			article = "a"
+		}
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait)+1))
-		web.JSON(w, http.StatusTooManyRequests, map[string]string{"error": fmt.Sprintf("a %s scan finished less than %s ago (BERITE_CLOUD_MIN_INTERVAL): try again in %ds",
-			provider, s.CloudMinInterval, int(wait)+1)})
+		web.JSON(w, http.StatusTooManyRequests, map[string]string{"error": fmt.Sprintf("%s %s scan finished less than %s ago (BERITE_CLOUD_MIN_INTERVAL): try again in %ds",
+			article, cloudEco[provider], s.CloudMinInterval, int(wait)+1)})
 		return
 	}
 	w.Header().Set("Location", "/v1/scans/"+strconv.FormatInt(id, 10))
@@ -404,8 +408,8 @@ type cloudReport struct {
 }
 
 // cloudCounts are a scan's Prowler results by outcome (scan.cloud_results). MANUAL results (checks Prowler can't
-// decide, e.g. "security contact registered") are only counted, like PASS; muted ones (Prowler's default mutelist:
-// Control Tower resources) too.
+// decide, e.g. "security contact registered") are only counted, like PASS; so is a PASS of a check or service that
+// errored in the same scan, under Manual; muted ones (Prowler's default mutelist: Control Tower resources) too.
 type cloudCounts struct {
 	Pass   int `json:"pass"`
 	Fail   int `json:"fail"`
@@ -462,8 +466,9 @@ func (j *jsonCaps) Read(p []byte) (int, error) {
 }
 
 // parseProwler streams Prowler's JSON-OCSF array: FAIL results go to add, every result's check + region to seen (so
-// the scan knows which checks ran where), the accounts to accounts.
-func parseProwler(r io.Reader, add func(cloudReport) error, seen func(check, region, account string)) (n cloudCounts, err error) {
+// the scan knows which checks ran where), the accounts to accounts. A PASS whose check or service is in notRun (it
+// errored in this scan) counts as Manual: it may rest on a call that failed, which Prowler reads as an empty list.
+func parseProwler(r io.Reader, add func(cloudReport) error, seen func(check, region, account string), notRun map[string]bool) (n cloudCounts, err error) {
 	dec := json.NewDecoder(&jsonCaps{r: r, base: 1})
 	if t, err := dec.Token(); err != nil || t != json.Delim('[') {
 		return n, fmt.Errorf("prowler output: want a JSON array (%v)", err)
@@ -517,11 +522,11 @@ func parseProwler(r io.Reader, add func(cloudReport) error, seen func(check, reg
 		case o.Status == "Suppressed":
 			n.Muted++
 			continue
+		case o.StatusCode == "MANUAL" || o.StatusCode == "PASS" && (notRun[rep.check] || notRun[rep.service]):
+			n.Manual++
+			continue
 		case o.StatusCode == "PASS":
 			n.Pass++
-			continue
-		case o.StatusCode == "MANUAL":
-			n.Manual++
 			continue
 		case o.StatusCode != "FAIL":
 			continue
@@ -600,6 +605,9 @@ var gcpAPIServices = map[string][]string{
 
 var cloudEco = map[string]string{"aws": "AWS", "azure": "Azure", "gcp": "GCP", "oci": "OCI"}
 
+// pyStr is a value as Python's repr writes a str or None: '…' or "…" with backslash escapes.
+const pyStr = `(?:None|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")`
+
 var (
 	logRegion  = regexp.MustCompile(`^([a-z]{2}(?:-[a-z]+)+-[0-9]+|global|[a-z]+[0-9]*) -- `)
 	logCall    = regexp.MustCompile(`\(([A-Za-z0-9.]*)\) when calling the ([A-Za-z0-9]+) operation`)
@@ -608,9 +616,11 @@ var (
 	// module finding (prowler/lib/outputs/finding.py): "Check <id> has no resource_uid." or a ValidationError quoting
 	// CheckMetadata(…, CheckID='<id>', …) first, before any resource field.
 	logDropped = regexp.MustCompile(`^Check ([a-z0-9]+(?:_[a-z0-9]+)+) has no |CheckID='([a-z0-9]+(?:_[a-z0-9]+)+)'`)
-	// the oci SDK's ServiceError (status, code, operation; the server's free text in between is skipped) and the
-	// head of an OCI service thread's error
-	logOCIError  = regexp.MustCompile(`ServiceError\[[0-9]+\]: \{'target_service': '[a-z_]*', 'status': (-?[0-9]+), 'code': '([A-Za-z]*)'(?:.*?'operation_name': '([a-z_]+)')?`)
+	// the oci SDK's ServiceError (status, code, operation) and the head of an OCI service thread's error. The server's
+	// request id and message come between code and operation: each is read whole as a Python string literal, so text
+	// inside them can't pose as the operation.
+	logOCIError = regexp.MustCompile(`ServiceError\[[0-9]+\]: \{'target_service': '[a-z_]*', 'status': (-?[0-9]+), 'code': '([A-Za-z]*)'` +
+		`(?:, 'opc-request-id': ` + pyStr + `, 'message': ` + pyStr + `, 'operation_name': '([a-z_]+)')?`)
 	logOCIThread = regexp.MustCompile(`^([A-Z_]+) - Error in `)
 )
 
@@ -957,6 +967,13 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 		want = c.Account
 	}
 	errForeign := &classErr{"scanner_failed", errors.New("prowler: the report names another tenancy than the configured one")}
+	notRun := map[string]bool{} // checks and services that errored: their passes are not counted as passed
+	for _, x := range slices.Concat(lg.checks, lg.services) {
+		notRun[x] = true
+	}
+	for _, g := range lg.gaps {
+		notRun[g.Service] = true
+	}
 	lr := &io.LimitedReader{R: f, N: maxProwlerOutput + 1}
 	counts, err := parseProwler(lr, func(r cloudReport) error {
 		if foreign { // seen ran first for this result
@@ -971,7 +988,7 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 		if account != "" && !slices.Contains(accounts, account) {
 			accounts = append(accounts, account)
 		}
-	})
+	}, notRun)
 	if lr.N <= 0 {
 		return &classErr{"scanner_failed", fmt.Errorf("prowler report over %d bytes", maxProwlerOutput)}
 	}
@@ -1008,6 +1025,7 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 				Reason: cloudBlind})
 		}
 		lg.checks, lg.services, seen = nil, nil, nil
+		counts.Manual, counts.Pass = counts.Manual+counts.Pass, 0 // any pass may rest on an unseen error
 	}
 	// Only this scan's accounts; another account's findings are never "seen" here. OCI: the account is the whole
 	// tenancy but a failure hits one compartment, so a check or service that errored keeps all its open findings open,

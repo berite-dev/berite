@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-08
+revision_date: 2026-12-09
 ---
 
 # Cloud accounts
@@ -16,7 +16,7 @@ Each failed check on a resource becomes a `cloud` finding with the resource, acc
 | OCI (Oracle Cloud) | Available |
 
 !!! warning "Tested against emulators only"
-    We tested cloud scans against local emulators of AWS, Azure, Google Cloud and OCI, never a real account. A service an emulator can't answer shows up as a coverage gap, and its open findings stay open. Some of that service's checks may still count as passed, because the cloud scanner reads a failed call as an empty list.
+    We tested cloud scans against local emulators of AWS, Azure, Google Cloud and OCI, never a real account. A service an emulator can't answer shows up as a coverage gap, and its open findings stay open. A check of that service that passes in the same scan counts as to check by hand, not as passed, because the cloud scanner reads a failed call as an empty list.
 
 ## Give Berite read-only access to AWS
 
@@ -150,7 +150,7 @@ Until the worker has credentials for that provider, the API answers with the set
 
 ## Read the results
 
-The scan shows the account and Prowler's tally: failed, passed and to check by hand. Each failed check on a resource is a finding.
+The scan shows the account and Prowler's tally: failed, passed and to check by hand. A passed check whose service is listed under cloud checks not run in the same scan counts as to check by hand. Each failed check on a resource is a finding.
 
 <a href="../assets/screens/scan-cloud-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-cloud-mobile-light.webp 1.5x"><img src="../assets/screens/scan-cloud-light.webp#only-light" alt="A finished AWS scan: provider AWS, account 000000000000, the check results and the scanner, next to the Exports panel with the SARIF download"></picture></a>
 <a href="../assets/screens/scan-cloud-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-cloud-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-cloud-dark.webp#only-dark" alt="A finished AWS scan: provider AWS, account 000000000000, the check results and the scanner, next to the Exports panel with the SARIF download"></picture></a>

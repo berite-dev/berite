@@ -109,7 +109,7 @@ func TestParseProwlerCaps(t *testing.T) {
 		"string": {`[{"status_detail":"`, &endless{pat: "a"}, maxJSONString},
 		"result": {`[{"x":[`, &endless{pat: "1,"}, maxJSONValue},
 	} {
-		_, err := parseProwler(io.MultiReader(strings.NewReader(c.prefix), c.e), func(cloudReport) error { return nil }, func(_, _, _ string) {})
+		_, err := parseProwler(io.MultiReader(strings.NewReader(c.prefix), c.e), func(cloudReport) error { return nil }, func(_, _, _ string) {}, nil)
 		var ce *classErr
 		if !errors.As(err, &ce) || ce.class != "scanner_failed" || c.e.n > c.limit+1<<20 {
 			t.Errorf("%s: %v after %d bytes", name, err, c.e.n)

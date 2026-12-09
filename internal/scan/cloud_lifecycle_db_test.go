@@ -95,6 +95,10 @@ func TestCloudLifecycle(t *testing.T) {
 		}
 		return m
 	}
+	results := func(sc scanRow) (n cloudCounts) {
+		json.Unmarshal(sc.CloudResults, &n)
+		return n
+	}
 	for _, c := range []struct {
 		provider, x, xService, y, yService, errLog string
 	}{
@@ -142,17 +146,21 @@ func TestCloudLifecycle(t *testing.T) {
 			}
 		}
 
-		// x's service errored with quotes/newlines in the message and reported nothing: x stays open
-		sc2 := cloudScan(t, ctx, s, p, []string{res("FAIL", c.y, c.yService, "A")}, c.errLog)
+		// x's service errored with quotes/newlines in the message and reported nothing: x stays open. Another check of
+		// that service passed: it may rest on the failed call, so it counts as to check by hand, not as passed.
+		sc2 := cloudScan(t, ctx, s, p, []string{res("FAIL", c.y, c.yService, "A"), res("PASS", c.xService+"_other_check", c.xService, "A")}, c.errLog)
 		if st, _ := status(p, "A", c.x); *sc2.FixedFindings != 0 || st != "open" || gaps(sc2)[c.xService] == "" || gaps(sc2)[c.xService] == cloudBlind {
 			t.Errorf("%s service error: fixed %d, %s %s, gaps %v", p, *sc2.FixedFindings, c.x, st, gaps(sc2))
+		}
+		if n := results(sc2); n != (cloudCounts{Fail: 1, Manual: 1}) {
+			t.Errorf("%s service error: results %+v, want 1 failed, 1 to check by hand", p, n)
 		}
 
 		// a log that isn't whole records: blind, every service of the account stays open (y passes, still not fixed)
 		sc3 := cloudScan(t, ctx, s, p, []string{res("PASS", c.y, c.yService, "A")}, "garbage\n"+c.errLog)
 		g := gaps(sc3)
-		if *sc3.FixedFindings != 0 || g[c.xService] != cloudBlind || g[c.yService] != cloudBlind {
-			t.Errorf("%s blind log: fixed %d, gaps %v", p, *sc3.FixedFindings, g)
+		if *sc3.FixedFindings != 0 || g[c.xService] != cloudBlind || g[c.yService] != cloudBlind || results(sc3) != (cloudCounts{Manual: 1}) {
+			t.Errorf("%s blind log: fixed %d, gaps %v, results %+v", p, *sc3.FixedFindings, g, results(sc3))
 		}
 		for _, check := range []string{c.x, c.y} {
 			if st, last := status(p, "A", check); st != "open" || last != sc3.ID {
@@ -162,8 +170,8 @@ func TestCloudLifecycle(t *testing.T) {
 
 		// control: a clean log and both checks passing fix both, and only A's
 		sc4 := cloudScan(t, ctx, s, p, []string{res("PASS", c.x, c.xService, "A"), res("PASS", c.y, c.yService, "A")}, "")
-		if st, _ := status(p, "B", c.x); *sc4.FixedFindings != 2 || st != "open" {
-			t.Errorf("%s control: fixed %d, B's %s", p, *sc4.FixedFindings, st)
+		if st, _ := status(p, "B", c.x); *sc4.FixedFindings != 2 || st != "open" || results(sc4) != (cloudCounts{Pass: 2}) {
+			t.Errorf("%s control: fixed %d, B's %s, results %+v", p, *sc4.FixedFindings, st, results(sc4))
 		}
 	}
 }
@@ -225,11 +233,14 @@ func TestCloudOCICompartmentError(t *testing.T) {
 	denied := logRec("ERROR", "network_service", "r1 -- ServiceError[180]: {'target_service': 'virtual_network', 'status': 404, 'code': 'NotAuthorizedOrNotFound', "+
 		"'opc-request-id': 'x', 'message': 'Authorization failed or requested resource not found', 'operation_name': 'list_network_security_groups', "+
 		"'timestamp': '2026-12-08T13:24:05.153771+00:00'}")
-	sc2 := cloudScan(t, ctx, s, "oci", []string{res("FAIL", "nsg-a")}, denied)
+	sc2 := cloudScan(t, ctx, s, "oci", []string{res("FAIL", "nsg-a"), prowlerResult("PASS", "network_other_check", "network", ociTenancy, "x")}, denied)
 	var gaps []coverageGap
 	json.Unmarshal(sc2.CoverageGaps, &gaps)
-	if st := status("nsg-b"); *sc2.FixedFindings != 0 || st != "open" || len(gaps) != 1 || gaps[0].Service != "network" || gaps[0].Reason != cloudDenied {
-		t.Errorf("compartment b denied: fixed %d, nsg-b %s, gaps %+v", *sc2.FixedFindings, st, gaps)
+	var n cloudCounts
+	json.Unmarshal(sc2.CloudResults, &n)
+	if st := status("nsg-b"); *sc2.FixedFindings != 0 || st != "open" || len(gaps) != 1 || gaps[0].Service != "network" || gaps[0].Reason != cloudDenied ||
+		n != (cloudCounts{Fail: 1, Manual: 1}) {
+		t.Errorf("compartment b denied: fixed %d, nsg-b %s, gaps %+v, results %+v", *sc2.FixedFindings, st, gaps, n)
 	}
 	if sc3 := cloudScan(t, ctx, s, "oci", []string{res("PASS", "nsg-a")}, ""); *sc3.FixedFindings != 2 {
 		t.Errorf("control: %+v", sc3)
@@ -320,8 +331,23 @@ func TestCloudScanLimit(t *testing.T) {
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	s.Create(w, r)
-	if ra, _ := strconv.Atoi(w.Header().Get("Retry-After")); w.Code != http.StatusTooManyRequests || ra < 3500 || ra > 3601 {
+	if ra, _ := strconv.Atoi(w.Header().Get("Retry-After")); w.Code != http.StatusTooManyRequests || ra < 3500 || ra > 3601 ||
+		!strings.Contains(w.Body.String(), `"an AWS scan finished less than 1h0m0s ago (BERITE_CLOUD_MIN_INTERVAL): try again in `) {
 		t.Errorf("within the interval: %d Retry-After %q %s", w.Code, w.Header().Get("Retry-After"), w.Body)
+	}
+	// "a GCP scan": the article follows the name as read
+	s.Clouds["gcp"] = &CloudAccount{Hosts: []string{"*.googleapis.com"}}
+	if err := s.ReportClouds(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, gid := create(t, s, `{"cloud": "gcp"}`)
+	s.Pool.Exec(ctx, "UPDATE scan SET status = 'done', finished_at = now() WHERE id = $1", gid)
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest("POST", "/v1/scans", strings.NewReader(`{"cloud": "gcp"}`))
+	r.Header.Set("Content-Type", "application/json")
+	s.Create(w, r)
+	if !strings.Contains(w.Body.String(), `"a GCP scan finished less than`) {
+		t.Errorf("gcp within the interval: %d %s", w.Code, w.Body)
 	}
 	s.Pool.Exec(ctx, "UPDATE scan SET finished_at = now() - interval '61 minutes' WHERE id = $1", ids[0])
 	if c, id := create(t, s, `{"cloud": "aws"}`); c != http.StatusAccepted || id == ids[0] {
