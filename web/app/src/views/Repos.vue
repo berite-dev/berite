@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, nextTick } from 'vue'
-import { api, all, addRepo, removeRepo, startScan, isLive, stateWord, usePoll } from '../api.js'
+import { all, getRepos, addRepo, removeRepo, startScan, isLive, stateWord, usePoll } from '../api.js'
 import { when, plural, providerName, tokenText, webhookText, refText, twin } from '../format.js'
 
 // GET /v1/repos: {repos, providers}; scans give each repo its latest scan
@@ -13,7 +13,7 @@ const liveScan = ref(0) // the scan the live line names, linked
 async function load() {
   error.value = ''
   try {
-    const [d, s] = await Promise.all([api('/v1/repos').then((r) => r.json()), all('/v1/scans', 'scans')])
+    const [d, s] = await Promise.all([getRepos(), all('/v1/scans', 'scans')])
     data.value = d
     scans.value = s
     kick()
@@ -25,12 +25,16 @@ const kick = usePoll(async () => { scans.value = await all('/v1/scans', 'scans')
 onMounted(load)
 
 const repos = computed(() => data.value?.repos ?? [])
-// a repo whose owner/repo is also on the other provider gets it in the names read without the URL (buttons, forms, live lines)
+// a repo whose owner/repo is also on another provider gets it in the names read without the URL (buttons, forms, live lines)
 const urls = computed(() => repos.value.map((x) => x.url))
 const name = (r) => r.full_name + twin(r.url, urls.value)
 const providers = computed(() => data.value?.providers ?? [])
 const provider = (name) => providers.value.find((p) => p.name === name)
-const gitlabHost = computed(() => provider('gitlab')?.host ?? 'your GitLab host')
+// "github.com, gitlab.com or git.example.org": Gitea is listed only when BERITE_GITEA_URL is set
+const hosts = computed(() => {
+  const h = ['github.com', provider('gitlab')?.host ?? 'your GitLab host', provider('gitea')?.host].filter(Boolean)
+  return `${h.slice(0, -1).join(', ')} or ${h.at(-1)}`
+})
 const lastScan = (r) => scans.value.find((s) => s.repo_id === r.id) // newest first
 // the soonest scheduled rescan of any of its refs (null on every scan while BERITE_RESCAN_INTERVAL is off)
 const nextRescan = (r) => scans.value.filter((s) => s.repo_id === r.id && s.next_rescan_at).map((s) => s.next_rescan_at).sort()[0]
@@ -133,7 +137,7 @@ const summary = computed(() => (repos.value.length
         <input id="repo-url" v-model="url" name="url" class="input mono" inputmode="url" autocomplete="off" spellcheck="false" required
           aria-describedby="repo-url-hint repo-add-error" :aria-invalid="addError ? 'true' : null">
         <button class="btn primary" type="submit" :aria-disabled="adding">{{ adding ? 'Adding…' : 'Add repository' }}</button>
-        <p id="repo-url-hint" class="hint">An https URL on github.com or {{ gitlabHost }}, such as <code>https://github.com/owner/repo</code>.</p>
+        <p id="repo-url-hint" class="hint">An https URL on {{ hosts }}, such as <code>https://github.com/owner/repo</code>.</p>
         <p id="repo-add-error" class="field-error" role="alert">{{ addError }}</p>
       </form>
     </div>
@@ -158,7 +162,7 @@ const summary = computed(() => (repos.value.length
 
       <div v-if="data && !repos.length" class="panel empty">
         <strong>Add your first repository</strong>
-        <p>Paste a GitHub or GitLab URL above. Then scan a branch or a commit; the findings show up like a directory’s.</p>
+        <p>Paste a {{ provider('gitea') ? 'GitHub, GitLab or Gitea' : 'GitHub or GitLab' }} URL above. Then scan a branch or a commit; the findings show up like a directory’s.</p>
       </div>
 
       <div v-else class="list panel">
@@ -193,7 +197,7 @@ const summary = computed(() => (repos.value.length
                   </template>
                   <span v-else class="muted">Not scanned yet</span>
                 </td>
-                <td class="c-wide mono">{{ when(r.created_at).slice(0, 10) }}</td>
+                <td class="c-wide c-seen mono">{{ when(r.created_at).slice(0, 10) }}</td>
                 <td class="actions">
                   <button :id="`scan-${r.id}`" class="btn" type="button" :aria-expanded="open?.id === r.id && open.what === 'scan'"
                     @click="open?.id === r.id && open.what === 'scan' ? close() : show(r, 'scan')">Scan<span class="sr-only"> {{ name(r) }}</span></button>

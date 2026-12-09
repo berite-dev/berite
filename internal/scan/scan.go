@@ -66,16 +66,16 @@ type Service struct {
 	DASTArtemis               string
 	DASTNetwork               string
 	DASTRate, DASTMaxRequests int
-	// Git providers (git.go). GitHub, GitLab: both roles (Host checks repo URLs); tokens in the worker only.
-	// Worker: the clone sandbox's network and optional proxy, the clone dir, the app link in PR/MR feedback.
+	// Git providers (git.go). GitHub, GitLab, Gitea: both roles (Host checks repo URLs; Gitea's "" = off); tokens in the
+	// worker only. Worker: the clone sandbox's network and optional proxy, the clone dir, the app link in PR/MR feedback.
 	// Api: the webhook secrets ("" = that webhook answers 404).
-	GitHub, GitLab                 GitHost
-	GitNetwork, GitProxy, CloneDir string
-	RepoMaxBytes                   int64 // BERITE_REPO_MAX_BYTES (worker): a clone's tree over this fails repo_too_large
-	RepoMaxFiles                   int64 // BERITE_REPO_MAX_FILES (worker): a clone's tree with more entries fails repo_too_large
-	ImageMaxBytes, ImageMaxFiles   int64 // BERITE_IMAGE_MAX_BYTES/_FILES (worker): an image whose layers unpack over either fails image_too_large; 0 = default
-	PublicURL                      string
-	GitHubSecret, GitLabSecret     string
+	GitHub, GitLab, Gitea                   GitHost
+	GitNetwork, GitProxy, CloneDir          string
+	RepoMaxBytes                            int64 // BERITE_REPO_MAX_BYTES (worker): a clone's tree over this fails repo_too_large
+	RepoMaxFiles                            int64 // BERITE_REPO_MAX_FILES (worker): a clone's tree with more entries fails repo_too_large
+	ImageMaxBytes, ImageMaxFiles            int64 // BERITE_IMAGE_MAX_BYTES/_FILES (worker): an image whose layers unpack over either fails image_too_large; 0 = default
+	PublicURL                               string
+	GitHubSecret, GitLabSecret, GiteaSecret string
 	// BERITE_RESCAN_INTERVAL (both roles): the worker rescans every asset whose last finished scan is older; 0 = off.
 	RescanInterval time.Duration
 	// Cloud posture (cloud.go), worker only: per provider the credentials (ParseClouds; absent = off), the internal

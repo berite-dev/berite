@@ -239,20 +239,22 @@ services:
     networks: [cloud] # joins only so `up` creates the network; exits at once
 
   # The only ways out for Git providers: CONNECT proxies (Tinyproxy), one per side. git-proxy, for clone
-  # sandboxes on `git`, lets through exactly github.com:443 + BERITE_GITLAB_URL's host; git-api-proxy, for the worker's
-  # PR/MR feedback on `git-feedback`, exactly api.github.com:443 + that host (both on 443 + that URL's port). Any other
-  # name, IP or port gets 403 before it connects. Only these, cloud-proxy and dbupdate are on `egress`. Off unless the
+  # sandboxes on `git`, lets through exactly github.com:443 + BERITE_GITLAB_URL's host (+ BERITE_GITEA_URL's, if set);
+  # git-api-proxy, for the worker's PR/MR feedback on `git-feedback`, exactly api.github.com:443 + those hosts (on 443
+  # + those URLs' ports). Any other name, IP or port gets 403 before it connects. Only these, cloud-proxy and dbupdate
+  # are on `egress`. Off unless the
   # `git` profile is on (COMPOSE_PROFILES=git in .env): without it repo scans fail clone_failed. README "What leaves
   # your network". Log: one line per request, method + host:port (never headers).
   git-proxy: &git-proxy
     <<: *hardening
     build: deploy/git-proxy
     # Tinyproxy version + -b<n>, bumped on every entrypoint.sh change: `up` without --build then can't reuse an old image.
-    image: berite-git-proxy:1.11.3-b4
+    image: berite-git-proxy:1.11.3-b5
     profiles: [git]
     environment:
       BERITE_PROXY_ROLE: clone
       BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-}
+      BERITE_GITEA_URL: ${BERITE_GITEA_URL:-}
     tmpfs: [/tmp]
     mem_limit: 32m
     cpus: 0.5
@@ -263,6 +265,7 @@ services:
     environment:
       BERITE_PROXY_ROLE: feedback
       BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-}
+      BERITE_GITEA_URL: ${BERITE_GITEA_URL:-}
     networks: [git-feedback, egress]
   # Prowler's only way out (same image, role `cloud`): CONNECT on 443 to the API hosts of the providers whose
   # credentials are set (list in deploy/git-proxy/entrypoint.sh). It gets only the provider names, never a credential.
@@ -320,6 +323,7 @@ services:
       BERITE_AZURE_CA_FILE: ${BERITE_AZURE_CA_FILE:-}
       BERITE_OCI_KEY_FILE: ${BERITE_OCI_KEY_FILE:-}
       BERITE_OCI_CA_FILE: ${BERITE_OCI_CA_FILE:-}
+      BERITE_GIT_CA_FILE: ${BERITE_GIT_CA_FILE:-}
       BERITE_GO_MODCACHE: ${BERITE_GO_MODCACHE:-}
       BERITE_DAST_NETWORK: ${BERITE_DAST_NETWORK:-berite_dast}
       BERITE_GIT_NETWORK: ${BERITE_GIT_NETWORK:-berite_git}
@@ -334,6 +338,7 @@ services:
       - { type: bind, source: "${BERITE_AZURE_CA_FILE:-/dev/null}", target: "${BERITE_AZURE_CA_FILE:-/run/berite-no-azure-ca}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_OCI_KEY_FILE:-/dev/null}", target: "${BERITE_OCI_KEY_FILE:-/run/berite-no-oci-key}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_OCI_CA_FILE:-/dev/null}", target: "${BERITE_OCI_CA_FILE:-/run/berite-no-oci-ca}", read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${BERITE_GIT_CA_FILE:-/dev/null}", target: "${BERITE_GIT_CA_FILE:-/run/berite-no-git-ca}", read_only: true, bind: { create_host_path: false } }
       # The guard resolves the Go module cache's real path; a typo fails `up` instead of creating an empty dir.
       - { type: bind, source: "${BERITE_GO_MODCACHE:-/dev/null}", target: "${BERITE_GO_MODCACHE:-/run/berite-no-go-modcache}", read_only: true, bind: { create_host_path: false } }
     healthcheck:
@@ -390,11 +395,13 @@ services:
       BERITE_BLOB_DIR: ${BERITE_BLOB_DIR}
       BERITE_DAST_TARGETS: ${BERITE_DAST_TARGETS:-} # DAST allow-list (origins); empty = DAST off. Same value on worker
       BERITE_DAST_ARTEMIS: ${BERITE_DAST_ARTEMIS:-off} # off | detect | inject: the Artemis runs a new scan gets. Same on worker
-      # The api checks repo URLs against BERITE_GITLAB_URL and verifies webhooks; it never gets a provider token.
+      # The api checks repo URLs against BERITE_GITLAB_URL/BERITE_GITEA_URL and verifies webhooks; never gets a token.
       # Empty secret = that /v1/hooks/* route answers 404.
       BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-}
+      BERITE_GITEA_URL: ${BERITE_GITEA_URL:-}
       BERITE_GITHUB_WEBHOOK_SECRET: ${BERITE_GITHUB_WEBHOOK_SECRET:-}
       BERITE_GITLAB_WEBHOOK_SECRET: ${BERITE_GITLAB_WEBHOOK_SECRET:-}
+      BERITE_GITEA_WEBHOOK_SECRET: ${BERITE_GITEA_WEBHOOK_SECRET:-}
       BERITE_RESCAN_INTERVAL: ${BERITE_RESCAN_INTERVAL:-} # same value on worker; the api shows next_rescan_at
       BERITE_DOCKER_SOCKET: /run/docker-proxy/docker.sock # image-scan lookup, through docker-proxy only
     depends_on:
@@ -470,10 +477,13 @@ services:
       BERITE_GITHUB_TOKEN: ${BERITE_GITHUB_TOKEN:-}
       BERITE_GITLAB_TOKEN: ${BERITE_GITLAB_TOKEN:-}
       BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-} # same value as the api and git-proxy; empty = https://gitlab.com
+      BERITE_GITEA_TOKEN: ${BERITE_GITEA_TOKEN:-}
+      BERITE_GITEA_URL: ${BERITE_GITEA_URL:-} # same value as the api and git-proxy; empty = no Gitea
+      BERITE_GIT_CA_FILE: ${BERITE_GIT_CA_FILE:-} # their CA (host path, mounted below); trusted only for those two hosts
       BERITE_PUBLIC_URL: ${BERITE_PUBLIC_URL:-} # link in PR/MR statuses and comments
       BERITE_GIT_NETWORK: ${BERITE_GIT_NETWORK:-berite_git} # = networks.git below (the worker refuses a non-internal one)
-      BERITE_GIT_PROXY: http://git-proxy:3128 # clone sandboxes: the repo hosts only (github.com, your GitLab)
-      # Worker's own HTTPS = PR/MR feedback only (api.github.com, your GitLab's API); Docker + DB don't use it.
+      BERITE_GIT_PROXY: http://git-proxy:3128 # clone sandboxes: the repo hosts only (github.com, your GitLab, Gitea)
+      # Worker's own HTTPS = PR/MR feedback only (api.github.com, your GitLab's and Gitea's API); Docker + DB don't use it.
       HTTPS_PROXY: http://git-api-proxy:3128
       BERITE_REPO_MAX_BYTES: ${BERITE_REPO_MAX_BYTES:-2147483648} # 2 GiB; a bigger tree fails repo_too_large
       BERITE_REPO_MAX_FILES: ${BERITE_REPO_MAX_FILES:-300000} # more tree entries fail repo_too_large (inode bomb)
@@ -518,6 +528,7 @@ services:
       - { type: bind, source: "${BERITE_AZURE_CA_FILE:-/dev/null}", target: "${BERITE_AZURE_CA_FILE:-/run/berite-no-azure-ca}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_OCI_KEY_FILE:-/dev/null}", target: "${BERITE_OCI_KEY_FILE:-/run/berite-no-oci-key}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_OCI_CA_FILE:-/dev/null}", target: "${BERITE_OCI_CA_FILE:-/run/berite-no-oci-ca}", read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${BERITE_GIT_CA_FILE:-/dev/null}", target: "${BERITE_GIT_CA_FILE:-/run/berite-no-git-ca}", read_only: true, bind: { create_host_path: false } }
     healthcheck:
       disable: true # no HTTP listener in the worker role; "berite healthcheck" only probes /healthz
 

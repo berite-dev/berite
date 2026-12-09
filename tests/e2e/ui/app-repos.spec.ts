@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Locator } from '@playwright/test';
+import { test, expect, type Page, type Locator, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { TOKEN, signIn } from './app-helpers';
 
@@ -62,7 +62,7 @@ test('Repositories view: nav, provider status = API (connected / not connected),
   const prov = page.locator('section.providers li');
   for (const p of api.providers) {
     const li = prov.filter({ hasText: p.host });
-    const name = p.name === 'github' ? 'GitHub' : 'GitLab';
+    const name = ({ github: 'GitHub', gitlab: 'GitLab', gitea: 'Gitea' } as Record<string, string>)[p.name];
     await expect(li).toContainText(p.token_set ? `${name} connected` : p.token_set === false ? `${name} not connected` : 'no worker has reported');
     await expect(li).toContainText(p.webhook ? 'Webhooks on.' : 'Webhooks off');
   }
@@ -223,4 +223,59 @@ test('AI assist: Planned, 3 actions announced unavailable, readable, look inacti
   }
   await axe0(page, 'finding detail with AI assist');
   if (OUT) await page.screenshot({ path: `${OUT}/ai-1280.png` });
+});
+
+// A self-hosted host can be GitLab or Gitea, so the app takes each host's provider from GET /v1/repos, never the URL.
+// Stubbed /v1 (page.route): acme/app on GitHub, GitLab and a Gitea on a port, one PR/MR scan each.
+test('Gitea: provider row, column, URL hint, twin names and #n pull requests come from the API, not the URL', async ({ page }) => {
+  const GT = 'gitea.test:3000', T0 = '2026-12-09T08:00:00Z', sha = 'a'.repeat(40);
+  const providers = [{ name: 'github', host: 'github.com', token_set: true, webhook: true }, { name: 'gitlab', host: 'gitlab.com', token_set: true, webhook: true },
+    { name: 'gitea', host: GT, token_set: false, webhook: false }];
+  const repo = (id: number, provider: string, host: string) => ({ id, provider, url: `https://${host}/acme/app`, full_name: 'acme/app', created_at: T0 });
+  const repos = [repo(3, 'gitea', GT), repo(2, 'gitlab', 'gitlab.com'), repo(1, 'github', 'github.com')];
+  const scan = (id: number, r: { id: number; url: string }, extra: object = {}) => ({ id, path: null, repo: r.url, repo_id: r.id, ref: sha, commit: sha, pr: id,
+    status: 'done', type: 'scan', scanner: 'gitleaks', created_at: T0, started_at: T0, finished_at: T0, findings: 0, new_findings: 0, fixed_findings: 0,
+    coverage_gaps: [], progress: null, ...extra });
+  const scans = [scan(14, repos[0], { status: 'failed', error: 'clone_failed', pr: null, ref: 'main', commit: null }), scan(12, repos[0]), scan(7, repos[1]), scan(3, repos[2])];
+  let list = { repos, providers };
+  await page.route(/\/v1\/repos(\?|$)/, (r: Route) => r.fulfill({ json: list }));
+  await page.route(/\/v1\/scans(\?|$)/, (r: Route) => r.fulfill({ json: { scans } }));
+  await page.route(/\/v1\/scans\/\d+$/, (r: Route) => r.fulfill({ json: scans.find((s) => r.request().url().endsWith(`/${s.id}`)) }));
+  const finding = { id: 1, asset: `https://${GT}/acme/app#pr/12`, kind: 'secret', severity: 'high', status: 'open', scanner: 'gitleaks', rule_id: 'demo',
+    title: 'Demo secret', file: 'a.txt', line: 1, first_seen: T0, last_seen: T0, last_seen_scan_id: 12, fingerprint: 'h1:0000000000000001', reopen_count: 0,
+    references: [], description: '', cwe: [], sources: [{ scanner: 'gitleaks', rule_id: 'demo' }], fixed_in: [], kev: null, epss: null, risk: null };
+  await page.route(/\/v1\/findings(\?|$)/, (r: Route) => r.fulfill({ json: { findings: /scan=|status=(fixed|ignored)/.test(r.request().url()) ? [] : [finding] } }));
+
+  await signIn(page, '#/repos');
+  await ready(page);
+  const gitea = page.locator('section.providers li', { hasText: GT });
+  await expect(gitea).toContainText('Gitea not connected: set BERITE_GITEA_TOKEN.');
+  await expect(gitea).toContainText('Webhooks off: set BERITE_GITEA_WEBHOOK_SECRET.');
+  await expect(page.locator('#repo-url-hint')).toContainText(`An https URL on github.com, gitlab.com or ${GT},`);
+  const row = page.locator('table.repos tbody tr', { hasText: `https://${GT}/acme/app` });
+  await expect(row.locator('td.c-wide').first()).toHaveText('Gitea');
+  await expect(page.locator('#scan-3')).toHaveAccessibleName(/^Scan acme\/app\s·\sGitea$/);
+  await expect(page.locator('#scan-2')).toHaveAccessibleName(/^Scan acme\/app\s·\sGitLab$/);
+  await expect(page.locator('table.repos tbody tr', { hasText: `https://gitlab.com/acme/app` }).locator('.c-dir')).toContainText('!7');
+  await expect(page.locator('table.repos tbody tr', { hasText: `https://github.com/acme/app` }).locator('.c-dir')).toContainText('#3');
+  await axe0(page, 'repos with Gitea');
+
+  await page.goto('/app/#/scans');
+  const scanRow = (id: number) => page.locator('tbody tr', { has: page.locator(`#scan-link-${id}`) }).locator('td.c-dir .path');
+  await expect(scanRow(12)).toHaveText(/^acme\/app@aaaaaaa #12\s·\sGitea$/);
+  await expect(scanRow(7)).toHaveText(/^acme\/app@aaaaaaa !7\s·\sGitLab$/);
+
+  await page.goto('/app/#/scans/12');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^Scan 12 of acme\/app@aaaaaaa #12\s·\sGitea$/);
+  await expect(page.locator('dt', { hasText: 'Pull request' }).locator('+ dd')).toHaveText('#12');
+  await axe0(page, 'Gitea PR scan');
+  await page.goto('/app/#/scans/14');
+  await expect(page.locator('main')).toContainText('BERITE_GITEA_TOKEN');
+
+  await page.goto('/app/#/findings');
+  await expect(page.locator('tr[data-id="1"]')).toContainText(/acme\/app #12\s·\sGitea/);
+
+  list = { repos: [], providers };
+  await page.goto('/app/#/repos');
+  await expect(page.getByText('Paste a GitHub, GitLab or Gitea URL above.')).toBeVisible();
 });

@@ -128,7 +128,7 @@ func run(ctx context.Context, role string) error {
 		}
 	}
 	// Both roles check repo URLs against the hosts; tokens go to the worker, webhook secrets to the api.
-	if svc.GitHub, svc.GitLab, err = scan.NewGitHosts(os.Getenv("BERITE_GITLAB_URL")); err != nil {
+	if svc.GitHub, svc.GitLab, svc.Gitea, err = scan.NewGitHosts(os.Getenv); err != nil {
 		return err
 	}
 	// Both roles read the rescan interval (the worker rescans, the api shows next_rescan_at); "" = off.
@@ -174,7 +174,10 @@ func run(ctx context.Context, role string) error {
 			return err
 		}
 		svc.DASTNetwork = env("BERITE_DAST_NETWORK", "berite_dast")
-		svc.GitHub.Token, svc.GitLab.Token = os.Getenv("BERITE_GITHUB_TOKEN"), os.Getenv("BERITE_GITLAB_TOKEN")
+		svc.GitHub.Token, svc.GitLab.Token, svc.Gitea.Token = os.Getenv("BERITE_GITHUB_TOKEN"), os.Getenv("BERITE_GITLAB_TOKEN"), os.Getenv("BERITE_GITEA_TOKEN")
+		if err := scan.GitCA(os.Getenv, &svc.GitLab, &svc.Gitea); err != nil {
+			return err
+		}
 		svc.GitNetwork, svc.CloneDir = env("BERITE_GIT_NETWORK", "berite_git"), absEnv("BERITE_CLONE_DIR", "/var/lib/berite/clones")
 		if svc.RepoMaxBytes, err = strconv.ParseInt(env("BERITE_REPO_MAX_BYTES", "2147483648"), 10, 64); err != nil || svc.RepoMaxBytes < 1 {
 			return errors.New("BERITE_REPO_MAX_BYTES: want the largest repo tree to scan in bytes, an integer >= 1 (default 2147483648 = 2 GiB)")
@@ -265,7 +268,7 @@ func run(ctx context.Context, role string) error {
 		slog.Info("worker started", "scan_root", svc.Root, "blob_dir", svc.BlobDir, "vulndb", svc.VulnDB, "rescan_interval", svc.RescanInterval)
 	}
 	if role == "api" || role == "all" {
-		svc.GitHubSecret, svc.GitLabSecret = os.Getenv("BERITE_GITHUB_WEBHOOK_SECRET"), os.Getenv("BERITE_GITLAB_WEBHOOK_SECRET")
+		svc.GitHubSecret, svc.GitLabSecret, svc.GiteaSecret = os.Getenv("BERITE_GITHUB_WEBHOOK_SECRET"), os.Getenv("BERITE_GITLAB_WEBHOOK_SECRET"), os.Getenv("BERITE_GITEA_WEBHOOK_SECRET")
 		wg.Go(func() {
 			if err := serve(ctx, pool, svc); err != nil {
 				errc <- err
@@ -317,6 +320,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 	// Webhooks authenticate with their own secret (HMAC / token), not the API token; the Host check stays.
 	mux.HandleFunc("POST /v1/hooks/github", web.RequireHost(hosts, svc.GitHubHook))
 	mux.HandleFunc("POST /v1/hooks/gitlab", web.RequireHost(hosts, svc.GitLabHook))
+	mux.HandleFunc("POST /v1/hooks/gitea", web.RequireHost(hosts, svc.GiteaHook))
 
 	srv := &http.Server{
 		Addr:              addr,
@@ -421,10 +425,24 @@ func dockerGuard(ctx context.Context) error {
 	}
 	g := dockerguard.New(up, scan.SandboxImages(images()),
 		[]string{env("BERITE_DAST_NETWORK", "berite_dast"), env("BERITE_GIT_NETWORK", "berite_git"), env("BERITE_CLOUD_NETWORK", "berite_cloud")},
-		[]string{os.Getenv("BERITE_SCAN_ROOT"), os.Getenv("BERITE_OPENGREP_RULES"), os.Getenv("BERITE_GCP_CREDENTIALS_FILE"),
-			os.Getenv("BERITE_AZURE_CA_FILE"), os.Getenv("BERITE_OCI_KEY_FILE"), os.Getenv("BERITE_OCI_CA_FILE"), modcache, "/dev/null"},
+		append([]string{os.Getenv("BERITE_SCAN_ROOT"), os.Getenv("BERITE_OPENGREP_RULES"), modcache, "/dev/null"},
+			fileRoots(os.Getenv("BERITE_GCP_CREDENTIALS_FILE"), os.Getenv("BERITE_AZURE_CA_FILE"), os.Getenv("BERITE_OCI_KEY_FILE"),
+				os.Getenv("BERITE_OCI_CA_FILE"), os.Getenv("BERITE_GIT_CA_FILE"))...),
 		vols[0], vols[1], []string{filepath.Join(vulndb, "grype.new")})
 	return dockerguard.Serve(ctx, env("BERITE_GUARD_SOCKET", "/run/docker-guard/docker.sock"), g)
+}
+
+// fileRoots are the CA and key settings the guard may bind: only regular files. A folder there would make every
+// file in it readable to guard clients (dbupdate too); it is left out like a missing root, so its binds are refused.
+func fileRoots(paths ...string) (out []string) {
+	for _, p := range paths {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			out = append(out, p)
+		} else if p != "" {
+			slog.Warn("docker-guard: bind root left out, not a regular file", "root", p)
+		}
+	}
+	return out
 }
 
 // goModCache checks BERITE_GO_MODCACHE ("" = off): a clean absolute path and, where this process sees it (the guard),

@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, all, triage } from '../api.js'
+import { api, all, triage, getRepos } from '../api.js'
 import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal } from '../format.js'
 
 // the severity cards: DAST's info findings get one too, so the cards add up to the list
@@ -20,6 +20,7 @@ async function load() {
   const want = ['open', 'ignored', ...(['fixed', 'all'].includes(q.value.status) ? ['fixed'] : [])].filter((s) => !got.value.includes(s))
   if (!want.length) return
   error.value = ''
+  if (!got.value.length) getRepos().catch(() => {}) // without it a self-hosted host reads as GitLab
   try {
     const [s, ...f] = await Promise.all([got.value.length ? scans.value : all('/v1/scans', 'scans'), ...want.map((st) => all(`/v1/findings?status=${st}`, 'findings'))])
     scans.value = s

@@ -1,8 +1,9 @@
 #!/bin/sh
 # Renders Tinyproxy's config into /tmp (the rootfs is read-only) from BERITE_PROXY_ROLE and runs it in the foreground.
 # One instance per role, so each side gets only the hosts it needs, all as CONNECT:
-#   clone    = git's repo hosts:  github.com:443     + <GitLab host>:<port> (BERITE_GITLAB_URL)
-#   feedback = the provider APIs: api.github.com:443 + <GitLab host>:<port> (GitLab serves git and API on one host)
+#   clone    = git's repo hosts:  github.com:443     + <GitLab host>:<port> (BERITE_GITLAB_URL) [+ <Gitea host>:<port>]
+#   feedback = the provider APIs: api.github.com:443 + <GitLab host>:<port> [+ <Gitea host>:<port>] (GitLab and Gitea
+#              serve git and API on one host; Gitea only when BERITE_GITEA_URL is set)
 #   cloud    = Prowler's cloud APIs, on 443, for each provider in BERITE_CLOUD_PROVIDERS (compose derives it from
 #              which provider's credentials are set; the proxy never sees the credentials). None = deny everything.
 #              aws   <svc>[.<region>].amazonaws.com for the API hosts Prowler 5.50.0's AWS services use (aws_svc below,
@@ -18,7 +19,7 @@
 set -eu
 esc() { printf %s "$1" | sed 's/\./\\./g'; }
 role=${BERITE_PROXY_ROLE:-}
-port=443
+ports=443
 case "$role" in
   clone) gh=github.com ;;
   feedback) gh=api.github.com ;;
@@ -59,16 +60,24 @@ if [ "$role" = cloud ]; then
   done
   allow="$(tr '\n' ' ' < /tmp/filter)"
 else
-  gl=${BERITE_GITLAB_URL:-https://gitlab.com}
-  gl=${gl%/}
-  case "$gl" in https://*) ;; *) echo "git-proxy: BERITE_GITLAB_URL must be https://<host>[:port]" >&2; exit 1 ;; esac
-  hp=${gl#https://}
-  host=${hp%:*}
-  case "$hp" in *:*) port=${hp##*:} ;; esac
-  case "$host" in "" | *[!A-Za-z0-9.-]* | .* | *.) echo "git-proxy: bad host in BERITE_GITLAB_URL" >&2; exit 1 ;; esac
-  case "$port" in "" | *[!0-9]*) echo "git-proxy: bad port in BERITE_GITLAB_URL" >&2; exit 1 ;; esac
-  printf '%s\n' "^$(esc "$gh"):443\$" "^$(esc "$host"):$port\$" > /tmp/filter
-  allow="$gh:443 $host:$port"
+  # forge VAR URL: one more CONNECT target, URL's host:port (https://<host>[:port], nothing else)
+  forge() {
+    u=${2%/}
+    case "$u" in https://*) ;; *) echo "git-proxy: $1 must be https://<host>[:port]" >&2; exit 1 ;; esac
+    hp=${u#https://}
+    host=${hp%:*}
+    p=443
+    case "$hp" in *:*) p=${hp##*:} ;; esac
+    case "$host" in "" | *[!A-Za-z0-9.-]* | .* | *.) echo "git-proxy: bad host in $1" >&2; exit 1 ;; esac
+    case "$p" in "" | *[!0-9]*) echo "git-proxy: bad port in $1" >&2; exit 1 ;; esac
+    echo "^$(esc "$host"):$p\$" >> /tmp/filter
+    allow="$allow $host:$p"
+    case " $ports " in *" $p "*) ;; *) ports="$ports $p" ;; esac
+  }
+  echo "^$(esc "$gh"):443\$" > /tmp/filter
+  allow="$gh:443"
+  forge BERITE_GITLAB_URL "${BERITE_GITLAB_URL:-https://gitlab.com}"
+  [ -z "${BERITE_GITEA_URL:-}" ] || forge BERITE_GITEA_URL "$BERITE_GITEA_URL" # off unless set: no public default
 fi
 {
   echo 'Port 3128'
@@ -82,8 +91,7 @@ fi
   echo 'FilterType ere'
   echo 'FilterDefaultDeny Yes'
   # Only this instance's ports; the name filter above still has to match the exact host:port.
-  echo 'ConnectPort 443'
-  [ "$port" = 443 ] || echo "ConnectPort $port"
+  for p in $ports; do echo "ConnectPort $p"; done
 } > /tmp/tinyproxy.conf
 echo "git-proxy ($role): allow CONNECT ${allow:-nothing (no cloud provider configured)}, nothing else" >&2
 exec tinyproxy -d -c /tmp/tinyproxy.conf

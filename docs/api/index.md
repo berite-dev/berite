@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-03
+revision_date: 2026-12-09
 ---
 
 # API
@@ -66,6 +66,7 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 | [`DELETE /v1/repos/{id}`](repos.md#remove-a-repository) | Remove a repository |
 | [`POST /v1/hooks/github`](webhooks.md) | GitHub webhook |
 | [`POST /v1/hooks/gitlab`](webhooks.md) | GitLab webhook |
+| [`POST /v1/hooks/gitea`](webhooks.md) | Gitea webhook |
 | [`GET /v1/outbound`](meta.md#outbound) | Hosts this install can reach |
 | [`GET /v1/meta`](meta.md#meta) | Name, version, license, source |
 

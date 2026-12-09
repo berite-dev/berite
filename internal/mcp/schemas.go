@@ -90,7 +90,7 @@ const listFindingsOut = `{"type":"object","required":["findings","next_cursor"],
 
 const reposOut = `{"type":"object","required":["repos","providers"],"properties":{` +
 	`"repos":{"type":"array","items":{"type":"object","required":["id","provider","url"],"properties":{"id":{"type":"integer"},` +
-	`"provider":{"enum":["github","gitlab"]},"url":` + str + `,"full_name":` + str + `,"created_at":` + str + `}}},` +
+	`"provider":{"enum":["github","gitlab","gitea"]},"url":` + str + `,"full_name":` + str + `,"created_at":` + str + `}}},` +
 	`"providers":{"type":"array","items":{"type":"object","properties":{"name":` + str + `,"host":` + str +
 	`,"token_set":` + boolNul + `,"webhook":{"type":"boolean"}}}}}}`
 

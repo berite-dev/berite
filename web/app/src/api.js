@@ -1,4 +1,5 @@
 import { ref, onUnmounted } from 'vue'
+import { gitHosts } from './format.js'
 
 // shortcut: token in sessionStorage, single-user PoC; replace with session auth before multi-user
 const KEY = 'berite.token'
@@ -66,6 +67,13 @@ export const startScan = async (body) => (await api('/v1/scans', {
 export const importFile = async (query, file, type = 'application/sarif+json') => (await api(`/v1/imports?${new URLSearchParams(query)}`, {
   method: 'POST', headers: { 'Content-Type': type }, body: file,
 })).json()
+
+/** GET /v1/repos: {repos, providers}; also tells format.js each git host's provider (twin names, PR tags). */
+export async function getRepos() {
+  const d = await (await api('/v1/repos')).json()
+  gitHosts.value = Object.fromEntries(d.providers.map((p) => [p.host, p.name]))
+  return d
+}
 
 /** POST /v1/repos: the repo, new (201) or the one already registered (200). */
 export const addRepo = async (url) => (await api('/v1/repos', {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,11 +43,12 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64) error {
 	var provider, repoURL, status string
 	var errClass, sha *string
 	var pr int
-	var newer bool
+	var newer, sameNewer bool
 	err := s.Pool.QueryRow(ctx, `SELECT r.provider, r.url, s.status, s.error, coalesce(s.commit_sha, s.ref), s.pr,
-		EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = s.repo_id AND n.pr = s.pr AND n.id > s.id)
-		FROM scan s JOIN repo r ON r.id = s.repo_id WHERE s.id = $1 AND s.pr IS NOT NULL`, scanID).Scan(&provider, &repoURL, &status, &errClass, &sha, &pr, &newer)
-	if errors.Is(err, pgx.ErrNoRows) { // not a PR/MR scan, or the repo was deleted
+		EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = s.repo_id AND n.pr = s.pr AND n.id > s.id),
+		EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = s.repo_id AND n.pr = s.pr AND n.id > s.id AND coalesce(n.commit_sha, n.ref) = coalesce(s.commit_sha, s.ref))
+		FROM scan s JOIN repo r ON r.id = s.repo_id WHERE s.id = $1 AND s.pr IS NOT NULL`, scanID).Scan(&provider, &repoURL, &status, &errClass, &sha, &pr, &newer, &sameNewer)
+	if errors.Is(err, pgx.ErrNoRows) || sameNewer { // not a PR/MR scan, the repo was deleted, or a newer scan of this commit owns its status
 		return nil
 	}
 	if err != nil {
@@ -73,9 +75,10 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64) error {
 	if link != "" {
 		st["target_url"] = link
 	}
-	// Paths are concatenated, not formatted: GitLab's project id is the path-escaped full name (g%2Fp).
+	// Paths are concatenated, not formatted: GitLab's project id is the path-escaped full name (g%2Fp). Gitea's API is
+	// GitHub's shape under /api/v1.
 	var statusPath, listPath, editPath, editMethod, createPath string
-	if provider == "github" {
+	if provider != "gitlab" {
 		st["context"] = "berite"
 		statusPath = "/repos/" + repo + "/statuses/" + *sha
 		createPath = "/repos/" + repo + "/issues/" + n + "/comments"
@@ -116,7 +119,7 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64) error {
 				break
 			}
 		}
-		if len(items) < 100 {
+		if len(items) < 100 || provider == "gitea" { // Gitea ignores page and returns every comment at once
 			break
 		}
 	}
@@ -364,8 +367,8 @@ func hidden(r rune) bool {
 	return unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
-// gitAPI sends one REST call with the provider's token (GitHub: Bearer; GitLab: PRIVATE-TOKEN) and decodes a 2xx
-// reply into out. Errors name the method, path and status, never the token.
+// gitAPI sends one REST call with the provider's token (GitHub, Gitea: Bearer; GitLab: PRIVATE-TOKEN) and decodes a
+// 2xx reply into out. Errors name the method, path and status, never the token.
 func (s *Service) gitAPI(ctx context.Context, h *GitHost, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
@@ -379,19 +382,24 @@ func (s *Service) gitAPI(ctx context.Context, h *GitHost, method, path string, i
 	if err != nil {
 		return err
 	}
-	if h.Name == "github" {
+	if h.Name == "gitlab" {
+		req.Header.Set("PRIVATE-TOKEN", h.Token)
+	} else {
 		req.Header.Set("Authorization", "Bearer "+h.Token)
+	}
+	if h.Name == "github" {
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	} else {
-		req.Header.Set("PRIVATE-TOKEN", h.Token)
 	}
 	req.Header.Set("User-Agent", "berite")
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := gitHTTP.Do(req)
+	resp, err := cmp.Or(h.client, gitHTTP).Do(req)
 	if err != nil {
+		if h.custom && errors.As(err, new(*tls.CertificateVerificationError)) {
+			return fmt.Errorf("%s %s: %s (%w)", method, path, untrustedCert, err)
+		}
 		return err
 	}
 	defer resp.Body.Close()

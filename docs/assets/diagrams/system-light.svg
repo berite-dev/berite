@@ -99,7 +99,7 @@
 <text fill="#4a5873" font-size="12" x="618" y="555" text-anchor="middle">shallow, read-only clone</text>
 <text fill="#1f5fd1" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" x="618" y="596" text-anchor="middle">network: git (internal)</text>
 <path stroke="#4a5873" fill="none" stroke-width="1.4" d="M618 604V626" marker-end="url(#a)"/>
-<text fill="#0a1020" font-size="12" x="618" y="644" text-anchor="middle">git-proxy → GitHub, your GitLab</text>
+<text fill="#0a1020" font-size="12" x="618" y="644" text-anchor="middle">git-proxy → GitHub, GitLab, Gitea</text>
 
 <rect fill="#ffffff" stroke="#4a5873" stroke-width="1.2" x="744" y="512" width="220" height="56" rx="4"/>
 <text fill="#0a1020" font-weight="600" font-size="14" x="854" y="536" text-anchor="middle">Cloud scanner</text>

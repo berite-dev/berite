@@ -24,15 +24,18 @@ type destination struct {
 // public clones through without a token; the api can't see COMPOSE_PROFILES), its API host when the worker has
 // its token (feedback role), the API hosts of each configured cloud provider and the DAST targets.
 // Built from the same values the proxies are configured from, never a hand-kept list: vulnDBHosts is dbupdate's
-// redirect allow-list, Git hosts are BERITE_GITLAB_URL's, cloud hosts come from ParseClouds via the worker;
-// TestOutboundProxies checks them against deploy/git-proxy/entrypoint.sh.
+// redirect allow-list, Git hosts are BERITE_GITLAB_URL's and BERITE_GITEA_URL's, cloud hosts come from ParseClouds
+// via the worker; TestOutboundProxies checks them against deploy/git-proxy/entrypoint.sh.
 func outbound(gitTokens map[string]bool, gitHosts []GitHost, clouds map[string][]string, dast []string) []destination {
 	out := []destination{}
 	for _, h := range vulnDBHosts {
 		out = append(out, destination{Host: h, Feature: "vulnerability data update (berite dbupdate)"})
 	}
 	for _, g := range gitHosts {
-		name := map[string]string{"github": "GitHub", "gitlab": "GitLab"}[g.Name]
+		if g.Host == "" { // Gitea without BERITE_GITEA_URL
+			continue
+		}
+		name := map[string]string{"github": "GitHub", "gitlab": "GitLab", "gitea": "Gitea"}[g.Name]
 		if !gitTokens[g.Name] {
 			out = append(out, destination{Host: g.Host, Feature: name + " repo scans (public clones, when COMPOSE_PROFILES has git)"})
 			continue
@@ -73,5 +76,5 @@ func (s *Service) Outbound(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	web.JSON(w, http.StatusOK, map[string]any{"destinations": outbound(tokens, []GitHost{s.GitHub, s.GitLab}, clouds, s.DASTTargets)})
+	web.JSON(w, http.StatusOK, map[string]any{"destinations": outbound(tokens, []GitHost{s.GitHub, s.GitLab, s.Gitea}, clouds, s.DASTTargets)})
 }

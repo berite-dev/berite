@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { all, api, startScan, importFile, isLive, stateWord, usePoll } from '../api.js'
+import { all, api, getRepos, startScan, importFile, isLive, stateWord, usePoll } from '../api.js'
 import { when, whenShort, duration, plural, errorText, unchecked, scanLabel, providerName, tokenText, twin, importText, bytes, shortDigest, CLOUDS, cloudName, sbomType } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 
@@ -39,7 +39,7 @@ const repoNote = computed(() => {
   return p?.token_set === false ? `${tokenText(p)} A public repository still clones; a private one fails.` : ''
 })
 
-// twin repos (one path on GitHub and GitLab) are told apart against the listed scans
+// twin repos (one path on two providers) are told apart against the listed scans
 const label = (s) => scanLabel(s, scans.value ?? [])
 
 function line(s) {
@@ -76,7 +76,7 @@ async function refresh() {
 const kick = usePoll(refresh, () => scans.value?.some((s) => isLive(s)))
 async function loadRepos() {
   try {
-    repoData.value = await (await api('/v1/repos')).json()
+    repoData.value = await getRepos()
     if (!repo.value) repoId.value = repoData.value.repos[0]?.id ?? ''
   } catch { repoData.value = false } // Repository mode then says it couldn't load them
 }

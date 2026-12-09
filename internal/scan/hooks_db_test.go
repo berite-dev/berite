@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net"
 	"net/http"
@@ -42,6 +43,147 @@ func ghEvent(s *Service, event, body string) (int, string) {
 func glEvent(s *Service, event, body string) (int, string) {
 	code, b := req(s.GitLabHook, "POST", "/v1/hooks/gitlab", body, map[string]string{"X-Gitlab-Event": event, "X-Gitlab-Token": s.GitLabSecret})
 	return code, string(b)
+}
+
+// gtEvent sends body as Gitea does: X-Gitea-Event, X-Gitea-Delivery and the bare-hex HMAC-SHA256 X-Gitea-Signature.
+func gtEvent(s *Service, event, delivery, body string) (int, string) {
+	code, b := req(s.GiteaHook, "POST", "/v1/hooks/gitea", body, map[string]string{"X-Gitea-Event": event, "X-Gitea-Delivery": delivery,
+		"X-Gitea-Signature": strings.TrimPrefix(ghSig(s.GiteaSecret, []byte(body)), "sha256=")})
+	return code, string(b)
+}
+
+// TestHookCloseUnknownRepo: a signed closed-PR delivery for a repo Berite doesn't know answers 204 and writes nothing,
+// not even its delivery row (GitHub and Gitea; GitLab shares the same close handler).
+func TestHookCloseUnknownRepo(t *testing.T) {
+	s, owner, ctx, gh, _ := hookService(t)
+	s.GiteaSecret = randHex(16)
+	o := strings.Split(gh, "/")[3]
+	var sums [][]byte
+	for i := range 3 {
+		name := fmt.Sprintf("%s/unknown%d", o, i)
+		for _, p := range []string{"github", "gitea"} {
+			body := `{"action":"closed","number":1,"pull_request":{"number":1,"merged":false},"repository":{"full_name":"` + name +
+				`","html_url":"https://github.com/` + name + `","default_branch":"main"},"sender":{"login":"` + p + `"}}`
+			sum := sha256.Sum256([]byte(body))
+			sums = append(sums, sum[:])
+			var code int
+			var b string
+			if p == "github" {
+				code, b = ghEvent(s, "pull_request", body)
+			} else {
+				code, b = gtEvent(s, "pull_request", randHex(16), body)
+			}
+			if code != 204 {
+				t.Errorf("%s closed for %s: %d %s, want 204", p, name, code, b)
+			}
+		}
+	}
+	var n int
+	if err := owner.Pool.QueryRow(ctx, `SELECT count(*) FROM hook_delivery WHERE body_sha256 = ANY($1)`, sums).Scan(&n); err != nil || n != 0 {
+		t.Errorf("closed deliveries for unknown repos wrote %d hook_delivery rows (%v)", n, err)
+	}
+}
+
+// TestGiteaHooks: Gitea's deliveries (payload shapes as Gitea 28 sends them) through the shared hook logic. A push to
+// the default branch queues HEAD and its redelivery answers the same scan; other branches, a deleted branch (zero sha),
+// comments, title edits and a repo Berite doesn't know (by full_name: html_url follows the request's host) do nothing; a
+// bad signature changes nothing. A PR's opened and
+// synchronized queue its head and cancel its older scans, a running one too (stopped by the worker); a retarget
+// (changes.ref) rescans the same commit against the new target; closed fixes its open findings once.
+func TestGiteaHooks(t *testing.T) {
+	s, owner, ctx, gh, _ := hookService(t)
+	s.GiteaSecret = randHex(16)
+	o := strings.Split(gh, "/")[3]
+	gt := "https://gitea.test/" + o + "/app"
+	if code, b := req(s.CreateRepo, "POST", "/v1/repos", fmt.Sprintf(`{"url":%q}`, gt), nil); code != 201 || !strings.Contains(string(b), `"provider":"gitea"`) {
+		t.Fatalf("register %s: %d %s", gt, code, b)
+	}
+	repo := func(url string) string {
+		return `"repository":{"id":1,"name":"app","full_name":"` + o + `/app","html_url":"` + url + `","private":true,"default_branch":"main"}`
+	}
+	push := func(ref, after string) string {
+		return `{"ref":"` + ref + `","before":"` + randHex(20) + `","after":"` + after + `","compare_url":"","commits":[],` + repo(gt) + `}`
+	}
+	pull := func(action, sha, base, changes string) string {
+		return `{"action":"` + action + `","number":1,"pull_request":{"id":1,"number":1,"head":{"ref":"feature","sha":"` + sha + `"},"base":{"ref":"` + base +
+			`"},"merged":false},` + changes + repo(gt) + `,"commit_id":""}`
+	}
+	scanOf := func(code int, b string) (id int64) {
+		t.Helper()
+		if fmt.Sscanf(b, `{"id":%d`, &id); code != 202 || id == 0 {
+			t.Fatalf("%d %s, want 202 and a scan", code, b)
+		}
+		return id
+	}
+	state := func(id int64) (st string) {
+		owner.Pool.QueryRow(ctx, `SELECT s.status || ':' || coalesce(s.ref, '') || ':' || coalesce(s.pr::text, '') || ':' || (s.cancel_requested_at IS NOT NULL)::text ||
+			':' || coalesce(j.payload->>'base', '') FROM scan s LEFT JOIN job j ON j.payload->>'scan_id' = s.id::text WHERE s.id = $1`, id).Scan(&st)
+		return st
+	}
+	var before int
+	owner.Pool.QueryRow(ctx, `SELECT count(*) FROM scan WHERE path = $1`, gt).Scan(&before)
+
+	// A bad signature, and events that start nothing.
+	if code, _ := req(s.GiteaHook, "POST", "/v1/hooks/gitea", push("refs/heads/main", randHex(20)), map[string]string{"X-Gitea-Event": "push", "X-Gitea-Signature": randHex(32)}); code != 401 {
+		t.Errorf("forged push: %d", code)
+	}
+	for name, c := range map[string][2]string{
+		"other branch":   {"push", push("refs/heads/feature", randHex(20))},
+		"deleted branch": {"push", push("refs/heads/main", strings.Repeat("0", 40))},
+		"comment":        {"issue_comment", `{"action":"created","issue":{"number":1},"comment":{"body":"hi"},"is_pull":true,` + repo(gt) + `}`},
+		"title edit":     {"pull_request", pull("edited", randHex(20), "main", `"changes":{"title":{"from":"x"},"added_labels":null},`)},
+		"label":          {"pull_request", pull("label_updated", randHex(20), "main", "")},
+		"unknown repo":   {"push", strings.Replace(push("refs/heads/main", randHex(20)), `"full_name":"`+o+`/app"`, `"full_name":"`+o+`/other"`, 1)},
+		"bad full_name":  {"push", strings.Replace(push("refs/heads/main", randHex(20)), `"full_name":"`+o+`/app"`, `"full_name":"`+o+`/app/../x"`, 1)},
+	} {
+		if code, b := gtEvent(s, c[0], randHex(16), c[1]); code != 204 {
+			t.Errorf("%s: %d %s, want 204", name, code, b)
+		}
+	}
+	var n int
+	if owner.Pool.QueryRow(ctx, `SELECT count(*) FROM scan WHERE path = $1`, gt).Scan(&n); n != before {
+		t.Fatalf("%d scans after events that start none", n-before)
+	}
+
+	// A push to main queues HEAD; Gitea's redelivery (same X-Gitea-Delivery and body) answers that scan.
+	body, delivery := push("refs/heads/main", randHex(20)), randHex(16)
+	first := scanOf(gtEvent(s, "push", delivery, body))
+	if again, b := gtEvent(s, "push", delivery, body); again != 202 || b != fmt.Sprintf(`{"id":%d,"status":"duplicate"}`, first)+"\n" {
+		t.Errorf("redelivery: %d %s", again, b)
+	}
+	if st := state(first); st != "queued:HEAD::false:" {
+		t.Errorf("push scan: %s", st)
+	}
+
+	// PR opened, then a new commit while that scan runs: the running one is told to stop, the new head is queued.
+	a := scanOf(gtEvent(s, "pull_request", randHex(16), pull("opened", randHex(20), "main", "")))
+	owner.Pool.Exec(ctx, `UPDATE scan SET status = 'running', started_at = now() WHERE id = $1`, a)
+	shaB := randHex(20)
+	b := scanOf(gtEvent(s, "pull_request", randHex(16), pull("synchronized", shaB, "main", "")))
+	if sa, sb := state(a), state(b); !strings.HasPrefix(sa, "running:") || !strings.HasSuffix(sa, ":1:true:main") || sb != "queued:"+shaB+":1:false:main" {
+		t.Errorf("after synchronized: old %s, new %s", sa, sb)
+	}
+	// Retargeted to release (changes.ref): the same commit again, against release's file; the queued scan is canceled.
+	c := scanOf(gtEvent(s, "pull_request", randHex(16), pull("edited", shaB, "release", `"changes":{"ref":{"from":"release"},"added_labels":null},`)))
+	if sb, sc := state(b), state(c); c == b || sb != "canceled:"+shaB+":1:true:main" || sc != "queued:"+shaB+":1:false:release" {
+		t.Errorf("after the retarget: %d %s, %d %s", b, sb, c, sc)
+	}
+
+	// Closed: the PR's open findings turn fixed; its redelivery fixes nothing more.
+	if _, err := owner.Pool.Exec(ctx, `INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, severity, status, last_seen_scan_id)
+		VALUES ($1, $2, 'secret', 'gitleaks', 'r', 'r', 'a.txt', 'high', 'open', $3)`, randHex(8), gt+"#pr/1", first); err != nil {
+		t.Fatal(err)
+	}
+	closed, cd := pull("closed", shaB, "release", ""), randHex(16)
+	if code, b := gtEvent(s, "pull_request", cd, closed); code != 204 {
+		t.Errorf("closed: %d %s", code, b)
+	}
+	var fixed int
+	owner.Pool.QueryRow(ctx, `SELECT count(*) FROM finding WHERE asset = $1 AND status = 'fixed'`, gt+"#pr/1").Scan(&fixed)
+	owner.Pool.Exec(ctx, `UPDATE finding SET status = 'open', fixed_at = NULL WHERE asset = $1`, gt+"#pr/1")
+	if code, b := gtEvent(s, "pull_request", cd, closed); fixed != 1 || code != 202 || !strings.Contains(b, `"duplicate"`) {
+		t.Errorf("close: %d fixed; replay %d %s", fixed, code, b)
+	}
 }
 
 // A closed or merged pull/merge request's open findings turn fixed (its asset is never scanned again); ignored ones,

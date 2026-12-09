@@ -2,6 +2,7 @@ package scan
 
 import (
 	"crypto/hmac"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -56,13 +57,121 @@ func TestCloneNoMaintenance(t *testing.T) {
 	}
 }
 
+// TestCredHelperScope: git asks the clone's credential helper only for the clone's own origin (scheme, host and port),
+// so a redirect to any other host gets no token. Host git; the helper reads a temp file instead of /run/berite/token.
+func TestCredHelperScope(t *testing.T) {
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git on the host:", err)
+	}
+	tok := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tok, []byte("fake-"+randHex(8)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	k, v, _ := strings.Cut(credHelper(&GitHost{Name: "gitea", Web: "https://gitea.example:3000"}), "=")
+	for _, c := range []struct {
+		url  string
+		want bool
+	}{
+		{"https://gitea.example:3000/o/app.git", true}, {"https://GITEA.example:3000/o/app.git", true},
+		{"https://github.com/o/app.git", false}, {"https://gitea.example/o/app.git", false}, {"https://gitea.example:3001/o/app.git", false},
+		{"http://gitea.example:3000/o/app.git", false}, {"https://evil.gitea.example:3000/o/app.git", false},
+	} {
+		cmd := exec.Command(gitBin, "credential", "fill")
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=",
+			"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=" + k,
+			"GIT_CONFIG_VALUE_0=" + strings.ReplaceAll(v, "/run/berite/token", tok)}
+		cmd.Stdin = strings.NewReader("url=" + c.url + "\n\n")
+		out, _ := cmd.CombinedOutput()
+		if got := strings.Contains(string(out), "password=fake-"); got != c.want {
+			t.Errorf("%s: token given = %v, want %v", c.url, got, c.want)
+		}
+	}
+}
+
 func gitService(t *testing.T) *Service {
 	t.Helper()
-	gh, gl, err := NewGitHosts("https://GitLab.Example:8443")
+	gh, gl, gt, err := NewGitHosts(envOf("BERITE_GITLAB_URL", "https://GitLab.Example:8443", "BERITE_GITEA_URL", "https://Gitea.Example:3000"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Service{GitHub: gh, GitLab: gl}
+	return &Service{GitHub: gh, GitLab: gl, Gitea: gt}
+}
+
+// envOf is a getenv over key, value pairs.
+func envOf(kv ...string) func(string) string {
+	return func(k string) string {
+		for i := 0; i+1 < len(kv); i += 2 {
+			if kv[i] == k {
+				return kv[i+1]
+			}
+		}
+		return ""
+	}
+}
+
+// TestNewGitHosts: the GitLab and Gitea URL settings (https://host[:port] only) and Gitea's all-or-nothing rule.
+func TestNewGitHosts(t *testing.T) {
+	gh, gl, gt, err := NewGitHosts(envOf())
+	if err != nil || gh.Host != "github.com" || gl.Host != "gitlab.com" || gl.API != "https://gitlab.com/api/v4" || gt.Name != "gitea" || gt.Host != "" {
+		t.Errorf("defaults: %+v %+v %+v %v", gh, gl, gt, err)
+	}
+	_, _, gt, err = NewGitHosts(envOf("BERITE_GITEA_URL", "https://Gitea.Example:3000/", "BERITE_GITEA_TOKEN", "t", "BERITE_GITEA_WEBHOOK_SECRET", "s"))
+	if want := (GitHost{Name: "gitea", Host: "gitea.example:3000", Web: "https://gitea.example:3000", API: "https://gitea.example:3000/api/v1", custom: true}); err != nil || gt != want {
+		t.Errorf("gitea: %+v %v, want %+v", gt, err, want)
+	}
+	urlErr := ": want https://<host>[:port] (no path, no credentials)"
+	needURL := "BERITE_GITEA_TOKEN and BERITE_GITEA_WEBHOOK_SECRET need BERITE_GITEA_URL: set it, or leave all three empty"
+	other := "BERITE_GITEA_URL: want a host other than github.com and BERITE_GITLAB_URL's"
+	for _, c := range []struct {
+		env  []string
+		want string
+	}{
+		{[]string{"BERITE_GITLAB_URL", "http://gitlab.example"}, "BERITE_GITLAB_URL" + urlErr},
+		{[]string{"BERITE_GITLAB_URL", "https://gitlab.example/sub"}, "BERITE_GITLAB_URL" + urlErr},
+		{[]string{"BERITE_GITLAB_URL", "https://u@gitlab.example"}, "BERITE_GITLAB_URL" + urlErr},
+		{[]string{"BERITE_GITLAB_URL", "gitlab.example"}, "BERITE_GITLAB_URL" + urlErr},
+		{[]string{"BERITE_GITEA_URL", "http://gitea.example:3000"}, "BERITE_GITEA_URL" + urlErr},
+		{[]string{"BERITE_GITEA_URL", "https://gitea.example/gitea"}, "BERITE_GITEA_URL" + urlErr},
+		{[]string{"BERITE_GITEA_URL", "https://bot:pw@gitea.example"}, "BERITE_GITEA_URL" + urlErr},
+		{[]string{"BERITE_GITEA_URL", "https://gitea.example?x=1"}, "BERITE_GITEA_URL" + urlErr},
+		{[]string{"BERITE_GITEA_URL", "https://gitea.example#x"}, "BERITE_GITEA_URL" + urlErr},
+		{[]string{"BERITE_GITEA_URL", "gitea.example"}, "BERITE_GITEA_URL" + urlErr},
+		{[]string{"BERITE_GITEA_TOKEN", "t"}, needURL},
+		{[]string{"BERITE_GITEA_WEBHOOK_SECRET", "s"}, needURL},
+		{[]string{"BERITE_GITEA_URL", "https://GitHub.com"}, other},
+		{[]string{"BERITE_GITLAB_URL", "https://git.example:8443", "BERITE_GITEA_URL", "https://git.example:8443"}, other},
+		{[]string{"BERITE_GITEA_URL", "https://gitlab.com"}, other},
+		// git-proxy refuses an empty port and a host starting or ending with '.', so Go must too (more below)
+		{[]string{"BERITE_GITLAB_URL", "https://gitlab.example:"}, "BERITE_GITLAB_URL" + urlErr},
+		{[]string{"BERITE_GITLAB_URL", "https://.gitlab.example"}, "BERITE_GITLAB_URL" + urlErr},
+		// the same host:port as GitHub's or GitLab's, written with or without :443, or GitHub's API host
+		{[]string{"BERITE_GITEA_URL", "https://github.com:443"}, other},
+		{[]string{"BERITE_GITEA_URL", "https://gitlab.com:443"}, other},
+		{[]string{"BERITE_GITEA_URL", "https://API.GitHub.com:443/"}, other},
+		{[]string{"BERITE_GITEA_URL", "https://api.github.com"}, other},
+		{[]string{"BERITE_GITLAB_URL", "https://git.example:443", "BERITE_GITEA_URL", "https://git.example"}, other},
+	} {
+		if _, _, _, err := NewGitHosts(envOf(c.env...)); err == nil || err.Error() != c.want {
+			t.Errorf("%v: %v, want %q", c.env, err, c.want)
+		}
+	}
+	// what git-proxy refuses: an empty query or fragment, a path of two "/", an upper-case scheme, a host it can't
+	// allow, an empty, out-of-range or non-canonical port
+	for _, v := range []string{"https://gitea.example//", "https://gitea.example/?", "https://gitea.example?", "https://gitea.example#",
+		"HTTPS://gitea.example", "https://:3000", "https://gitea.example:", "https://[::1]:3000", "https://gitea.example.",
+		"https://.gitea.example", "https://*.gitea.example", "https://gitea_example", "https://gitea.example;evil.example",
+		"https://gitea.example:0", "https://gitea.example:99999", "https://gitea.example:03000", "https://gitea.example:+3000"} {
+		if _, _, _, err := NewGitHosts(envOf("BERITE_GITEA_URL", v)); err == nil || err.Error() != "BERITE_GITEA_URL"+urlErr {
+			t.Errorf("%q: %v, want refused", v, err)
+		}
+	}
+	for _, v := range []string{"https://gitea.example", "https://gitea.example:3000", "https://Gitea.Example:3000", "https://gitea.example/",
+		"https://gitea.example:3000/", "https://gitea.example:1", "https://gitea.example:65535", "https://127.0.0.1:3000", "https://git-1.example"} {
+		if _, _, _, err := NewGitHosts(envOf("BERITE_GITEA_URL", v)); err != nil {
+			t.Errorf("%q refused: %v", v, err)
+		}
+	}
 }
 
 // TestCloneScript runs cloneScript itself with host git and sh on a file:// remote (/out and /tmp moved into the test
@@ -187,6 +296,13 @@ func TestParseRepoURL(t *testing.T) {
 		{"https://gitlab.example:8443/api/v4/projects", "", ""}, // GitLab reserved route
 		{"https://gitlab.example:8443/Users/x", "", ""},         // also in another case
 		{"https://gitlab.example/g/p", "", ""},                  // GitLab host without its port
+		{"https://gitea.example:3000/o/r", "gitea", "https://gitea.example:3000/o/r"},
+		{"https://GITEA.example:3000/O/R.git", "gitea", "https://gitea.example:3000/O/R"},
+		{"https://gitea.example:3000/o/r/pulls/1", "", ""}, // Gitea: exactly owner/repo
+		{"https://gitea.example:3000/o", "", ""},           // no repo
+		{"https://gitea.example/o/r", "", ""},              // Gitea host without its port
+		{"http://gitea.example:3000/o/r", "", ""},          // not https
+		{"https://tok@gitea.example:3000/o/r", "", ""},     // token as user
 		{"", "", ""},
 	} {
 		h, got, err := s.parseRepo(c.in)
@@ -197,13 +313,13 @@ func TestParseRepoURL(t *testing.T) {
 			t.Errorf("%q = %v %q %v, want %s %q", c.in, h, got, err, c.provider, c.want)
 		}
 	}
-	if _, _, err := NewGitHosts(""); err != nil {
-		t.Errorf("default BERITE_GITLAB_URL: %v", err)
+	// The refusals name every configured host, and Gitea only when it is configured.
+	if _, _, err := s.parseRepo("https://evil.example/o/r"); err == nil || err.Error() != "host must be github.com or gitlab.example:8443 (BERITE_GITLAB_URL) or gitea.example:3000 (BERITE_GITEA_URL)" {
+		t.Errorf("other host: %v", err)
 	}
-	for _, bad := range []string{"http://gitlab.example", "https://gitlab.example/sub", "https://u@gitlab.example", "gitlab.example"} {
-		if _, _, err := NewGitHosts(bad); err == nil {
-			t.Errorf("BERITE_GITLAB_URL %q accepted", bad)
-		}
+	s.Gitea.Host = ""
+	if _, _, err := s.parseRepo("https://gitea.example:3000/o/r"); err == nil || strings.Contains(err.Error(), "gitea") {
+		t.Errorf("Gitea off: %v", err)
 	}
 }
 
@@ -300,7 +416,16 @@ func TestHookAuth(t *testing.T) {
 	if c := send(s.GitLabHook, body, map[string]string{"X-Gitlab-Token": ""}); c != 404 {
 		t.Errorf("gitlab, no secret: %d", c)
 	}
-	s.GitHubSecret, s.GitLabSecret = "gh-hook-secret", "gl-hook-secret"
+	if c := send(s.GiteaHook, body, map[string]string{"X-Gitea-Signature": strings.TrimPrefix(sig("", body), "sha256=")}); c != 404 {
+		t.Errorf("gitea, no secret: %d", c)
+	}
+	s.GitHubSecret, s.GitLabSecret, s.GiteaSecret = "gh-hook-secret", "gl-hook-secret", "gt-hook-secret"
+	gitea := func(secret, b string) string { return strings.TrimPrefix(sig(secret, b), "sha256=") } // Gitea: bare hex
+	sha1Hex := func(secret, b string) string {
+		m := hmac.New(sha1.New, []byte(secret))
+		m.Write([]byte(b))
+		return hex.EncodeToString(m.Sum(nil))
+	}
 	for name, c := range map[string]struct {
 		hdr  map[string]string
 		body string
@@ -317,10 +442,24 @@ func TestHookAuth(t *testing.T) {
 		"gitlab missing":       {map[string]string{"X-Gitlab-Event": "Push Hook"}, body, 401},
 		"gitlab wrong":         {map[string]string{"X-Gitlab-Token": "gl-hook-secreT", "X-Gitlab-Event": "Push Hook"}, body, 401},
 		"gitlab github secret": {map[string]string{"X-Gitlab-Token": "gh-hook-secret", "X-Gitlab-Event": "Push Hook"}, body, 401},
+		// Gitea: X-Gitea-Signature only, bare lower-case hex of HMAC-SHA256; a comment event does nothing
+		"gitea valid, other":    {map[string]string{"X-Gitea-Signature": gitea("gt-hook-secret", body), "X-Gitea-Event": "issue_comment"}, body, 204},
+		"gitea missing":         {map[string]string{"X-Gitea-Event": "push"}, body, 401},
+		"gitea wrong secret":    {map[string]string{"X-Gitea-Signature": gitea("gh-hook-secret", body), "X-Gitea-Event": "push"}, body, 401},
+		"gitea other body":      {map[string]string{"X-Gitea-Signature": gitea("gt-hook-secret", body), "X-Gitea-Event": "push"}, `{"zen":"y"}`, 401},
+		"gitea sha256= prefix":  {map[string]string{"X-Gitea-Signature": sig("gt-hook-secret", body), "X-Gitea-Event": "push"}, body, 401},
+		"gitea sha1":            {map[string]string{"X-Gitea-Signature": sha1Hex("gt-hook-secret", body), "X-Gitea-Event": "push"}, body, 401},
+		"gitea upper-case hex":  {map[string]string{"X-Gitea-Signature": strings.ToUpper(gitea("gt-hook-secret", body)), "X-Gitea-Event": "push"}, body, 401},
+		"gitea github header":   {map[string]string{"X-Hub-Signature-256": sig("gt-hook-secret", body), "X-Gitea-Event": "push"}, body, 401},
+		"gitea empty signature": {map[string]string{"X-Gitea-Signature": "", "X-Gitea-Event": "push"}, "", 401},
+		"gitea too big":         {map[string]string{"X-Gitea-Signature": gitea("gt-hook-secret", body)}, strings.Repeat(" ", maxHook+1), 413},
 	} {
 		h := s.GitHubHook
-		if strings.HasPrefix(name, "gitlab") {
+		switch {
+		case strings.HasPrefix(name, "gitlab"):
 			h = s.GitLabHook
+		case strings.HasPrefix(name, "gitea"):
+			h = s.GiteaHook
 		}
 		if got := send(h, c.body, c.hdr); got != c.want {
 			t.Errorf("%s: %d, want %d", name, got, c.want)

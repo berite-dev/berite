@@ -53,6 +53,7 @@ const S = {
   get sbomDrop() { return scan((s) => s.sbom?.warning, 'an SBOM import with the component-drop warning') },
   get vex() { return scan((s) => s.vex?.files && s.vex.documents, 'a folder scan with a VEX file and an uploaded VEX document') },
   get crypto() { return scan((s) => s.crypto?.private_keys, 'an image scan with private keys in its crypto inventory') },
+  get pr() { return scan((s) => s.pr, 'a pull request') },
 }
 // Which finding each detail shot opens: the first row on screen that passes the test (so it is visible in the list).
 const F = {
@@ -118,6 +119,7 @@ const SHOTS = {
   get 'scan-image'() { return [`/scans/${S.image.id}`, ['.crumb', '.pair']] },
   get 'scan-cloud'() { return [`/scans/${S.cloud.id}`, ['.crumb', '.pair'], null, ['.pair']] }, // on a phone the coverage gaps sit between them
   get 'scan-cloud-azure'() { return [`/scans/${S.azure.id}`, ['.crumb', '.pair'], null, ['.pair']] },
+  get 'scan-pr'() { return [`/scans/${S.pr.id}`, ['.crumb', '.kpis']] },
   get 'scan-sbom'() { return [`/scans/${S.sbomDrop.id}`, ['.crumb', '.kpis']] },
   get 'scan-vex'() { return [`/scans/${S.vex.id}`, ['section[aria-labelledby="gaps-vex-h"]', 'p.unreported']] },
   // the panel sits under the findings table, below 2400 px on a phone: a taller viewport keeps it above the fixed bar
