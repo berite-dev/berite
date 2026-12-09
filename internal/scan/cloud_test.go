@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,7 +30,7 @@ func parseProwlerFile(t *testing.T, name string) ([]cloudReport, cloudCounts, ma
 	var reps []cloudReport
 	seen := map[string]bool{}
 	n, err := parseProwler(f, func(r cloudReport) error { reps = append(reps, r); return nil },
-		func(check, region, account string) { seen[check+" "+region+" "+account] = true })
+		func(check, region, account string) { seen[check+" "+region+" "+account] = true }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestParseProwlerEdges(t *testing.T) {
 		{"status_code":"FAIL","status":"New","severity":"Informational","status_detail":"` + long + `","metadata":{"event_code":"iam_x"},
 		 "cloud":{"account":{"uid":"1"},"region":"eu-west-1"},"resources":[{"uid":"arn:x","region":""}]}]`
 	var reps []cloudReport
-	n, err := parseProwler(strings.NewReader(in), func(r cloudReport) error { reps = append(reps, r); return nil }, func(_, _, _ string) {})
+	n, err := parseProwler(strings.NewReader(in), func(r cloudReport) error { reps = append(reps, r); return nil }, func(_, _, _ string) {}, nil)
 	if err != nil || n != (cloudCounts{Fail: 1, Muted: 1}) || len(reps) != 1 {
 		t.Fatalf("%v %+v %d", err, n, len(reps))
 	}
@@ -115,14 +116,23 @@ func TestParseProwlerEdges(t *testing.T) {
 	reps = nil
 	in = `[{"status_code":"FAIL","metadata":{"event_code":"network_x"},"cloud":{"account":{"uid":"1"}},
 		"resources":[{"uid":"demo\u202egpj.exe\u0007\u001b[31m","region":"west\u202eeurope"}]}]`
-	if _, err := parseProwler(strings.NewReader(in), func(r cloudReport) error { reps = append(reps, r); return nil }, func(_, _, _ string) {}); err != nil ||
+	if _, err := parseProwler(strings.NewReader(in), func(r cloudReport) error { reps = append(reps, r); return nil }, func(_, _, _ string) {}, nil); err != nil ||
 		len(reps) != 1 || reps[0].resource != "demo gpj.exe  [31m" || reps[0].region != "west europe" {
 		t.Errorf("%v %+v", err, reps)
 	}
 	for _, bad := range []string{`{"a":1}`, `[{"status_code":"FAIL","metadata":{"event_code":"x"}}]`, `[{"status_code":`} {
-		if _, err := parseProwler(strings.NewReader(bad), func(cloudReport) error { return nil }, func(_, _, _ string) {}); err == nil {
+		if _, err := parseProwler(strings.NewReader(bad), func(cloudReport) error { return nil }, func(_, _, _ string) {}, nil); err == nil {
 			t.Errorf("%s: no error", bad)
 		}
+	}
+	// a PASS of a check or service that errored in this scan counts as to check by hand, not as passed
+	in = `[{"status_code":"PASS","metadata":{"event_code":"iam_a"},"cloud":{"account":{"uid":"1"}}},
+		{"status_code":"PASS","metadata":{"event_code":"s3_b"},"cloud":{"account":{"uid":"1"}}},
+		{"status_code":"PASS","metadata":{"event_code":"ec2_c"},"cloud":{"account":{"uid":"1"}},"resources":[{"uid":"x","group":{"name":"vpc"}}]},
+		{"status_code":"PASS","metadata":{"event_code":"kms_d"},"cloud":{"account":{"uid":"1"}}}]`
+	if n, err := parseProwler(strings.NewReader(in), func(cloudReport) error { return nil }, func(_, _, _ string) {},
+		map[string]bool{"iam": true, "s3_b": true, "vpc": true}); err != nil || n != (cloudCounts{Pass: 1, Manual: 3}) {
+		t.Errorf("passes of errored checks: %v %+v", err, n)
 	}
 }
 
@@ -276,6 +286,16 @@ func TestParseProwlerLogAzureGCP(t *testing.T) {
 	if lg := oci("ERROR", "compute_service", denied); len(lg.gaps) != 1 || lg.gaps[0].Reason != cloudDenied || lg.gaps[0].Examples[0] != "us-ashburn-1: list_instances (NotAuthorizedOrNotFound)" {
 		t.Errorf("oci denied: %+v", lg)
 	}
+	// the server's request id and message can't pose as the operation: only the field after the message counts
+	for _, fake := range []string{
+		`'opc-request-id': 'X', 'message': "it's 'operation_name': 'faked'"`,
+		`'opc-request-id': "x', 'operation_name': 'faked'", 'message': 'm \', \'operation_name\': \'faked\''`,
+	} {
+		msg := strings.Replace(denied, `'opc-request-id': 'X', 'message': 'Authorization failed or requested resource not found.'`, fake, 1)
+		if lg := oci("ERROR", "compute_service", msg); len(lg.gaps) != 1 || lg.gaps[0].Examples[0] != "us-ashburn-1: list_instances (NotAuthorizedOrNotFound)" {
+			t.Errorf("oci faked operation: %+v", lg)
+		}
+	}
 	if lg := oci("ERROR", "network_service", `us-ashburn-1 -- RequestException[90]: ('Connection aborted.', RemoteDisconnected())`); len(lg.gaps) != 1 || lg.gaps[0].Reason != cloudUnreachable {
 		t.Errorf("oci no answer: %+v", lg)
 	}
@@ -328,6 +348,22 @@ const (
 	ociTenancy = "ocid1.tenancy.oc1..flocilocaltenancy0000000000000000000000000000000000000000"
 )
 
+// caFiles writes a PEM CA file with a real self-signed certificate (ca) and one whose CERTIFICATE block holds no
+// certificate (fake), and returns their paths.
+func caFiles(t *testing.T) (ca, fake string) {
+	t.Helper()
+	k, _ := rsa.GenerateKey(rand.Reader, 2048)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, fake = filepath.Join(t.TempDir(), "ca.pem"), filepath.Join(t.TempDir(), "fake.pem")
+	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o444)
+	os.WriteFile(fake, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not a certificate")}), 0o444)
+	return ca, fake
+}
+
 // ociKeyFile writes a new RSA API key (unencrypted PEM, PKCS#8) and returns its path and the key.
 func ociKeyFile(t *testing.T) (string, *rsa.PrivateKey) {
 	t.Helper()
@@ -349,8 +385,7 @@ func TestParseCloudsOCI(t *testing.T) {
 	key, pk := ociKeyFile(t)
 	pkcs1 := filepath.Join(t.TempDir(), "pkcs1.pem")
 	os.WriteFile(pkcs1, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(pk)}), 0o400)
-	ca := filepath.Join(t.TempDir(), "ca.pem")
-	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not parsed")}), 0o444)
+	ca, fakeCA := caFiles(t)
 	const user = "ocid1.user.oc1..aaaaaaaaberitetestuser000000000000000000000000000000000000"
 	oci := func(kv ...string) func(string) string { // the four settings, kv overrides or adds
 		m := map[string]string{"BERITE_OCI_TENANCY_ID": ociTenancy, "BERITE_OCI_USER_ID": user, "BERITE_OCI_KEY_FILE": key, "BERITE_OCI_REGION": "us-ashburn-1"}
@@ -397,6 +432,7 @@ func TestParseCloudsOCI(t *testing.T) {
 			"BERITE_OCI_ENDPOINT_URL", "https://floci-oci:4599"), true},
 		{"oci CA, no endpoint", oci("BERITE_OCI_CA_FILE", ca), true},
 		{"oci CA not PEM", oci("BERITE_OCI_ENDPOINT_URL", "https://floci-oci:4599", "BERITE_OCI_CA_FILE", key), true},
+		{"oci CA header without a certificate", oci("BERITE_OCI_ENDPOINT_URL", "https://floci-oci:4599", "BERITE_OCI_CA_FILE", fakeCA), true},
 	} {
 		got, err := ParseClouds(c.env)
 		if (err != nil) != c.bad || !c.bad && got["oci"] == nil {
@@ -451,8 +487,7 @@ func TestParseClouds(t *testing.T) {
 		return env(append([]string{"BERITE_GCP_CREDENTIALS_FILE", gcpKeyFile(t, key)}, kv...)...)
 	}
 	const id, secret = "AKIAEXAMPLEKEYID0001", "s3cr3t/Example+Value"
-	ca := filepath.Join(t.TempDir(), "ca.pem")
-	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not parsed")}), 0o444)
+	ca, fakeCA := caFiles(t)
 	notPEM := filepath.Join(t.TempDir(), "ca.der")
 	os.WriteFile(notPEM, []byte("\x30\x82\x01\x0a"), 0o444)
 	az := func(kv ...string) func(string) string { // a service principal made up now, + kv
@@ -504,6 +539,7 @@ func TestParseClouds(t *testing.T) {
 		{"gcp Google token_uri with endpoint", gcp(googleKey, "BERITE_GCP_ENDPOINT_URL", "http://floci-gcp:4588"), nil, true},
 		// a CA that isn't PEM, and ports that can only fail at run time
 		{"azure CA not PEM", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:4577", "BERITE_AZURE_CA_FILE", notPEM), nil, true},
+		{"azure CA header without a certificate", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:4577", "BERITE_AZURE_CA_FILE", fakeCA), nil, true},
 		{"azure endpoint empty port", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:"), nil, true},
 		{"azure endpoint port 0", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:0"), nil, true},
 		{"azure endpoint port 99999", az("BERITE_AZURE_ENDPOINT_URL", "https://floci-az:99999"), nil, true},

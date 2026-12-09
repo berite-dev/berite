@@ -112,7 +112,7 @@ func FuzzProwler(f *testing.F) {
 				t.Fatalf("FAIL report without check or account: %+v", r)
 			}
 			return nil
-		}, func(_, _, _ string) {})
+		}, func(_, _, _ string) {}, nil)
 		if err != nil {
 			return
 		}
