@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/berite-dev/berite/compare/v0.2.2...v0.3.0) (2026-12-09)
+
+
+### Features
+
+* **scan:** add Gitea repositories, webhooks and pull request feedback ([#89](https://github.com/berite-dev/berite/issues/89)) ([0fdd47d](https://github.com/berite-dev/berite/commit/0fdd47db505ad008525ab8c4369951c33119b6d9))
+
+
+### Bug Fixes
+
+* **scan:** say a scan timed out when a scanner's output is cut off ([#87](https://github.com/berite-dev/berite/issues/87)) ([35ea45b](https://github.com/berite-dev/berite/commit/35ea45bd16e853400789302a0a4aaa0474781aa7))
+
 ## [0.2.2](https://github.com/berite-dev/berite/compare/v0.2.1...v0.2.2) (2026-12-09)
 
 
