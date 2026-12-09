@@ -1,0 +1,23 @@
+<!-- Test cases for berite.html.missing-sri (opengrep --test). AGPL-3.0, see LICENSE. -->
+<head>
+  <!-- ruleid: berite.html.missing-sri -->
+  <script src="https://cdn.example/lib@3.7.1/lib.min.js"></script>
+  <!-- ruleid: berite.html.missing-sri -->
+  <link rel="stylesheet" href="//cdn.example/theme@2.0.0/theme.css">
+  <!-- ruleid: berite.html.missing-sri -->
+  <script defer
+    src="https://cdn.example/widget.js"></script>
+
+  <!-- ok: berite.html.missing-sri -->
+  <script src="https://cdn.example/lib@3.7.1/lib.min.js" integrity="sha384-AAAA" crossorigin="anonymous"></script>
+  <!-- ok: berite.html.missing-sri -->
+  <link rel="stylesheet" href="https://cdn.example/t.css" integrity="sha384-BBBB" crossorigin="anonymous">
+  <!-- ok: berite.html.missing-sri -->
+  <script src="/static/app.js"></script>
+  <!-- ok: berite.html.missing-sri -->
+  <link rel="preconnect" href="https://cdn.example">
+  <!-- ok: berite.html.missing-sri -->
+  <script src="http://cdn.example/old.js"></script>
+  <!-- ok: berite.html.missing-sri -->
+  <script src="{{ static('app.js') }}"></script>
+</head>

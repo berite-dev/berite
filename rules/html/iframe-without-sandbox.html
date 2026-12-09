@@ -1,0 +1,15 @@
+<!-- Test cases for berite.html.iframe-without-sandbox (opengrep --test). AGPL-3.0, see LICENSE. -->
+<!-- ruleid: berite.html.iframe-without-sandbox -->
+<iframe src="https://video.example/embed/123" allowfullscreen></iframe>
+<!-- ruleid: berite.html.iframe-without-sandbox -->
+<iframe width="560" height="315"
+  src="//maps.example/embed?q=x"></iframe>
+
+<!-- ok: berite.html.iframe-without-sandbox -->
+<iframe src="https://video.example/embed/123" sandbox="allow-scripts allow-same-origin"></iframe>
+<!-- ok: berite.html.iframe-without-sandbox -->
+<iframe sandbox src="https://widget.example/"></iframe>
+<!-- ok: berite.html.iframe-without-sandbox -->
+<iframe src="/reports/preview"></iframe>
+<!-- ok: berite.html.iframe-without-sandbox -->
+<iframe src="{{ embed_url }}" title="Preview"></iframe>

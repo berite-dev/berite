@@ -1,0 +1,24 @@
+<!-- Test cases for berite.html.mixed-content (opengrep --test). AGPL-3.0, see LICENSE. -->
+<head>
+  <!-- ruleid: berite.html.mixed-content -->
+  <script src="http://cdn.example/lib.js"></script>
+  <!-- ruleid: berite.html.mixed-content -->
+  <link rel="stylesheet" href="http://cdn.example/site.css">
+  <!-- ruleid: berite.html.mixed-content -->
+  <link href="http://cdn.example/theme.css" type="text/css" rel="stylesheet" />
+  <!-- ruleid: berite.html.mixed-content -->
+  <iframe width="300" src="http://maps.example/embed"></iframe>
+
+  <!-- ok: berite.html.mixed-content -->
+  <script src="https://cdn.example/lib.js"></script>
+  <!-- ok: berite.html.mixed-content -->
+  <link rel="stylesheet" href="/static/site.css">
+  <!-- ok: berite.html.mixed-content -->
+  <link rel="canonical" href="http://www.example/page">
+  <!-- ok: berite.html.mixed-content -->
+  <script src="http://localhost:35729/livereload.js"></script>
+  <!-- ok: berite.html.mixed-content -->
+  <a href="http://www.example/">plain link</a>
+  <!-- ok: berite.html.mixed-content -->
+  <img src="http://img.example/a.png" alt="">
+</head>

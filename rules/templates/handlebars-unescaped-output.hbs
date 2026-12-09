@@ -1,0 +1,22 @@
+<!-- Test cases for berite.templates.handlebars-unescaped-output (opengrep --test). AGPL-3.0, see LICENSE. -->
+<article>
+  <!-- ruleid: berite.templates.handlebars-unescaped-output -->
+  <div class="bio">{{{user.bio}}}</div>
+  <!-- ruleid: berite.templates.handlebars-unescaped-output -->
+  <p>{{{ comment.text }}}</p>
+  <!-- ruleid: berite.templates.handlebars-unescaped-output -->
+  <p>{{& message}}</p>
+  <!-- ruleid: berite.templates.handlebars-unescaped-output -->
+  <p>{{{~markdown post.body~}}}</p>
+
+  <!-- ok: berite.templates.handlebars-unescaped-output -->
+  <div class="bio">{{user.bio}}</div>
+  <!-- ok: berite.templates.handlebars-unescaped-output -->
+  <main>{{{body}}}</main>
+  <!-- ok: berite.templates.handlebars-unescaped-output -->
+  <div>{{{post.contentHtml}}}</div>
+  <!-- ok: berite.templates.handlebars-unescaped-output -->
+  {{#if user}}{{> profile-card}}{{/if}}
+  <!-- ok: berite.templates.handlebars-unescaped-output -->
+  {{!-- a comment --}}
+</article>

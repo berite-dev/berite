@@ -1,0 +1,47 @@
+<!-- Test cases for berite.templates.jinja-unescaped-output (opengrep --test). AGPL-3.0, see LICENSE. -->
+{% extends "base.html" %}
+{% block content %}
+<!-- ruleid: berite.templates.jinja-unescaped-output -->
+<div class="bio">{{ profile.bio|safe }}</div>
+<!-- ruleid: berite.templates.jinja-unescaped-output -->
+<p>{{ comment.text | markdown | safe }}</p>
+<!-- ruleid: berite.templates.jinja-unescaped-output -->
+<ul>{{ tags|safeseq|join:", " }}</ul>
+<!-- ruleid: berite.templates.jinja-unescaped-output -->
+{%- set x = 1 -%}{{- params.get("q") | safe -}}
+<!-- ruleid: berite.templates.jinja-unescaped-output -->
+{% autoescape off %}
+  <h2>{{ message }}</h2>
+{% endautoescape %}
+<!-- ruleid: berite.templates.jinja-unescaped-output -->
+{% autoescape false %}<p>{{ note }}</p>{% endautoescape %}
+
+<!-- ok: berite.templates.jinja-unescaped-output -->
+<div class="bio">{{ profile.bio }}</div>
+<!-- ok: berite.templates.jinja-unescaped-output -->
+<p>{{ "<br>"|safe }}</p>
+<!-- ok: berite.templates.jinja-unescaped-output -->
+<p>{{ comment.text|linebreaksbr|safe }}</p>
+<!-- ok: berite.templates.jinja-unescaped-output -->
+<p>{{ comment.text|bleach_clean|safe }}</p>
+<!-- ok: berite.templates.jinja-unescaped-output -->
+<script>var cfg = {{ config|tojson|safe }};</script>
+<!-- ok: berite.templates.jinja-unescaped-output -->
+<p>{{ comment.text|escape|safe }}</p>
+<!-- ok: berite.templates.jinja-unescaped-output -->
+<div>{{ block.super|safe }}</div>
+<!-- ok: berite.templates.jinja-unescaped-output -->
+<div>{{ caller()|safe }}</div>
+<!-- ok: berite.templates.jinja-unescaped-output -->
+<div>{{ rendered_html|safe }}</div>
+<!-- ok: berite.templates.jinja-unescaped-output -->
+<p>{{ safety_notes }}</p>
+<!-- ok: berite.templates.jinja-unescaped-output -->
+<p>{{ request.args.get("q")|safe }}</p>
+<!-- ok: berite.templates.jinja-unescaped-output -->
+{% autoescape off %}<p>{{ request.GET.q }}</p>{% endautoescape %}
+<!-- ok: berite.templates.jinja-unescaped-output -->
+{% autoescape on %}<p>{{ note }}</p>{% endautoescape %}
+<!-- ok: berite.templates.jinja-unescaped-output -->
+{% autoescape off %}{{ "fixed" }}{% endautoescape %}
+{% endblock %}

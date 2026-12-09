@@ -6,7 +6,7 @@ revision_date: 2026-12-09
 
 Opengrep runs only Berite's own rules, in `rules/`. They are written from scratch: rules from other rule sets can't be copied in, because their licenses don't allow it.
 
-Each rule is one YAML file, `rules/<language>/<name>.yaml`, with the id `berite.<language>.<name>`. Next to it is a test file with the same name: `<name>.js`, `.ts`, `.rb`, `.erb`, `.rs`, `.java`, `.kt`, `.scala`, `.php`, `.blade.php`, `.twig`, `.cs`, `.cshtml`, `.config`, `.vb`, `.vbhtml`, `.cls`, `.page`, `.py`, `.html`, `.go`, `.c`, `.cpp`, `.swift`, `.dart`, `.ex`, `.heex`, `.sol`, `.lua`, `.clj`, `.cr`, `.jl`, `.ml`, `.R`, `.dockerfile`, `.tf`, `.sh` or `.json`. A YAML rule's test file is `<name>.test.yaml`. A Go test file starts with `//go:build ignore`, so that `go build ./...` and `go vet ./...` skip it.
+Each rule is one YAML file, `rules/<language>/<name>.yaml`, with the id `berite.<language>.<name>`. Next to it is a test file with the same name: `<name>.js`, `.ts`, `.rb`, `.erb`, `.rs`, `.java`, `.kt`, `.scala`, `.php`, `.blade.php`, `.twig`, `.cs`, `.cshtml`, `.config`, `.vb`, `.vbhtml`, `.cls`, `.page`, `.py`, `.html`, `.go`, `.c`, `.cpp`, `.swift`, `.dart`, `.ex`, `.heex`, `.sol`, `.lua`, `.clj`, `.cr`, `.jl`, `.ml`, `.R`, `.hbs`, `.ejs`, `.tmpl`, `.xml`, `.dockerfile`, `.tf`, `.sh` or `.json`. A YAML rule's test file is `<name>.test.yaml`. A Go test file starts with `//go:build ignore`, so that `go build ./...` and `go vet ./...` skip it.
 
 ## Add a rule
 

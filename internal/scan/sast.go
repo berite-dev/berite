@@ -563,7 +563,9 @@ func scriptEcosystem(root *os.Root, p string) string {
 // OCaml, R, Bash, and .NET for Web Forms pages) or name (JSON: only package.json, the one JSON file Berite's rules
 // read), "" for any other file. The extensions are the ones Opengrep's parsers take (2.x; it also reads .tpl as PHP,
 // left out here as Smarty templates use it too, and Lisp and Scheme files, left out as Berite has no rules for them;
-// it skips .pyw), plus the templates only Berite's template rules read (templateExts).
+// it skips .pyw), plus the templates only Berite's template rules read (templateExts) and the HTML and XML files its
+// text rules read. None of those is an extension a language parser takes (Opengrep's JavaScript parser reads no
+// .html, .ejs or .vue file), so the text rules never run on a file a language pack already checks.
 func codeEcosystem(p string) string {
 	if path.Base(p) == "package.json" {
 		return "JSON"
@@ -626,13 +628,27 @@ func codeEcosystem(p string) string {
 		return "OCaml"
 	case ".r", ".R":
 		return "R"
+	case ".html", ".htm", ".xhtml":
+		return "HTML"
+	case ".xml", ".xsl", ".xslt":
+		return "XML"
+	}
+	if slices.Contains(textTemplateExts, path.Ext(p)) {
+		return "Templates"
 	}
 	return ""
 }
 
 // templateExts: templates Opengrep has no parser for, read only by Berite's regex rules (ERB; Razor; Web Forms pages,
-// whose code may be C# or Visual Basic; EEx and HEEx).
-var templateExts = []string{".erb", ".cshtml", ".razor", ".vbhtml", ".aspx", ".ascx", ".master", ".eex", ".heex", ".leex"}
+// whose code may be C# or Visual Basic; EEx and HEEx; Jinja, Nunjucks, Twig, Liquid, Handlebars, Mustache, EJS and Go
+// templates). Jinja, Django and Go templates named .html are read the same way but are not listed: nothing tells them
+// from plain HTML.
+var templateExts = append([]string{".erb", ".cshtml", ".razor", ".vbhtml", ".aspx", ".ascx", ".master", ".eex", ".heex", ".leex"},
+	textTemplateExts...)
+
+// textTemplateExts: the template files the template pack reads (ecosystem Templates).
+var textTemplateExts = []string{".jinja", ".jinja2", ".j2", ".njk", ".twig", ".liquid", ".hbs", ".handlebars", ".mustache",
+	".ejs", ".tmpl", ".gohtml", ".gotmpl"}
 
 // unparsedCode: Ruby code Opengrep never picks up, because its Ruby parser only takes .rb files (v1.33.1), HAML/Slim
 // templates (no parser at all), Scala scripts and sbt builds (its Scala parser only takes .scala files, 2.0.0), PHP
@@ -735,6 +751,9 @@ func unparsedGaps(files []string) []coverageGap {
 		case ".conf":
 			return "Lua", nginxLuaGapReason
 		}
+		if slices.Contains(textTemplateExts, path.Ext(f)) {
+			return "Templates", textTemplateGapReason
+		}
 		return "Ruby", rubyExtGapReason
 	})
 }
@@ -763,26 +782,27 @@ func dirGaps(files []string, what func(f string) (ecosystem, reason string)) (ga
 }
 
 const (
-	opengrepBlind        = "Opengrep could not check this file (%s), so its earlier findings stay open"
-	opengrepPartial      = "Opengrep checked this file only in part (%s): findings in the rest may be missing, so its earlier findings stay open"
-	opengrepUnfinished   = "Opengrep did not finish (%s), so no file was checked by it and earlier findings stay open"
-	rustSkipGapReason    = "Rust build output and vendored crates (target/ or vendor/ next to a Cargo.toml, .cargo) are left out of the code check on purpose, so their earlier findings stay open"
-	goVendorGapReason    = "Vendored Go modules (vendor/ next to a go.mod) are third-party code, left out of the Opengrep check on purpose, so their earlier findings stay open"
-	unreadScriptReason   = "Opengrep did not check these extension-less scripts (a #! line it does not recognise, or not executable), so their earlier findings stay open"
-	notUTF8GapReason     = "Not valid UTF-8: some rules can't run on this file, so its earlier findings stay open"
-	erbGapReason         = "Opengrep has no ERB parser: only Berite's template rules (unescaped <%== output, raw, html_safe) ran on these files; the Ruby code inside <% %> was not checked"
-	templateGapReason    = "Opengrep has no HAML or Slim parser: these templates (and the Ruby inside them) were not checked"
-	rubyExtGapReason     = "Opengrep reads Ruby only from .rb files and executable scripts, so these Ruby files (.rake, .ru, .thor, .jbuilder, .builder, .rabl, .gemspec, Rakefile, Gemfile, Capfile, Guardfile, Vagrantfile, non-executable ruby scripts) were not checked"
-	bladeGapReason       = "Opengrep reads a Blade template as HTML: only Berite's template rule (unescaped {!! !!} output) and the rules for plain <?php ?> blocks ran on these files; the PHP inside @php blocks and {{ }} was not checked"
-	phpExtGapReason      = "Opengrep reads PHP only from .php and .phtml files and executable scripts, so these PHP files (.inc, .module, .install, .theme, .php5 and other numbered extensions, .phps, .pht, .phpt, .ctp) were not checked"
-	scalaExtGapReason    = "Opengrep reads Scala only from .scala files, so these Scala scripts and sbt build files (.sc, .sbt) were not checked"
-	razorGapReason       = "Opengrep has no Razor parser: only Berite's template rule (Html.Raw over request or view data) ran on these files; the C# or Visual Basic code inside @{ }, @code and @functions was not checked"
-	webFormsGapReason    = "Opengrep has no Web Forms parser: only Berite's rule for turned-off request validation ran on .aspx, .ascx and .master files; the code inside <% %> and <script runat=\"server\">, and .ashx and .asmx handlers, were not checked"
-	csxGapReason         = "Opengrep reads C# only from .cs files, so these C# scripts (.csx, .cake) were not checked"
-	visualforceGapReason = "Opengrep has no Visualforce parser: only Berite's template rule (escape=\"false\") ran on these pages and components; the expressions inside {! } and their scripts were not checked"
-	cppExtGapReason      = "Opengrep reads C and C++ only from .c, .h, .cc, .cpp, .cxx, .c++, .C, .hh, .hpp, .hxx, .inl, .ipp and .tpp files, so these C++ files (.H, .h++, Arduino .ino) were not checked"
-	eexGapReason         = "Opengrep has no EEx or HEEx parser: only Berite's template rule (raw/1) ran on these templates; the Elixir code inside <%= %> and { } was not checked"
-	nginxLuaGapReason    = "Opengrep reads Lua only from .lua files, so the Lua inside these nginx configs (*_by_lua_block and *_by_lua directives) was not checked"
+	opengrepBlind         = "Opengrep could not check this file (%s), so its earlier findings stay open"
+	opengrepPartial       = "Opengrep checked this file only in part (%s): findings in the rest may be missing, so its earlier findings stay open"
+	opengrepUnfinished    = "Opengrep did not finish (%s), so no file was checked by it and earlier findings stay open"
+	rustSkipGapReason     = "Rust build output and vendored crates (target/ or vendor/ next to a Cargo.toml, .cargo) are left out of the code check on purpose, so their earlier findings stay open"
+	goVendorGapReason     = "Vendored Go modules (vendor/ next to a go.mod) are third-party code, left out of the Opengrep check on purpose, so their earlier findings stay open"
+	unreadScriptReason    = "Opengrep did not check these extension-less scripts (a #! line it does not recognise, or not executable), so their earlier findings stay open"
+	notUTF8GapReason      = "Not valid UTF-8: some rules can't run on this file, so its earlier findings stay open"
+	erbGapReason          = "Opengrep has no ERB parser: only Berite's template rules (unescaped <%== output, raw, html_safe) ran on these files; the Ruby code inside <% %> was not checked"
+	templateGapReason     = "Opengrep has no HAML or Slim parser: these templates (and the Ruby inside them) were not checked"
+	rubyExtGapReason      = "Opengrep reads Ruby only from .rb files and executable scripts, so these Ruby files (.rake, .ru, .thor, .jbuilder, .builder, .rabl, .gemspec, Rakefile, Gemfile, Capfile, Guardfile, Vagrantfile, non-executable ruby scripts) were not checked"
+	bladeGapReason        = "Opengrep reads a Blade template as HTML: only Berite's template rule (unescaped {!! !!} output) and the rules for plain <?php ?> blocks ran on these files; the PHP inside @php blocks and {{ }} was not checked"
+	phpExtGapReason       = "Opengrep reads PHP only from .php and .phtml files and executable scripts, so these PHP files (.inc, .module, .install, .theme, .php5 and other numbered extensions, .phps, .pht, .phpt, .ctp) were not checked"
+	scalaExtGapReason     = "Opengrep reads Scala only from .scala files, so these Scala scripts and sbt build files (.sc, .sbt) were not checked"
+	razorGapReason        = "Opengrep has no Razor parser: only Berite's template rule (Html.Raw over request or view data) ran on these files; the C# or Visual Basic code inside @{ }, @code and @functions was not checked"
+	webFormsGapReason     = "Opengrep has no Web Forms parser: only Berite's rule for turned-off request validation ran on .aspx, .ascx and .master files; the code inside <% %> and <script runat=\"server\">, and .ashx and .asmx handlers, were not checked"
+	csxGapReason          = "Opengrep reads C# only from .cs files, so these C# scripts (.csx, .cake) were not checked"
+	visualforceGapReason  = "Opengrep has no Visualforce parser: only Berite's template rule (escape=\"false\") ran on these pages and components; the expressions inside {! } and their scripts were not checked"
+	cppExtGapReason       = "Opengrep reads C and C++ only from .c, .h, .cc, .cpp, .cxx, .c++, .C, .hh, .hpp, .hxx, .inl, .ipp and .tpp files, so these C++ files (.H, .h++, Arduino .ino) were not checked"
+	eexGapReason          = "Opengrep has no EEx or HEEx parser: only Berite's template rule (raw/1) ran on these templates; the Elixir code inside <%= %> and { } was not checked"
+	nginxLuaGapReason     = "Opengrep reads Lua only from .lua files, so the Lua inside these nginx configs (*_by_lua_block and *_by_lua directives) was not checked"
+	textTemplateGapReason = "Opengrep has no parser for these templates (Jinja, Nunjucks, Twig, Liquid, Handlebars, Mustache, EJS, Go): only Berite's template and HTML rules ran on them, as text; the code inside {% %}, <% %> and {{ }} tags and inline scripts were not checked"
 )
 
 // opengrepSeverity maps a rule's severity (CRITICAL/HIGH/MEDIUM/LOW/INFO, or the older ERROR/WARNING) to a finding's.

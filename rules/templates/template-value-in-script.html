@@ -1,0 +1,58 @@
+<!-- Test cases for berite.templates.template-value-in-script (opengrep --test). AGPL-3.0, see LICENSE. -->
+<script>
+  // ruleid: berite.templates.template-value-in-script
+  var name = {{ user.name }};
+  // ruleid: berite.templates.template-value-in-script
+  showGreeting({{ greeting }});
+  // ruleid: berite.templates.template-value-in-script
+  var opts = {theme: {{ theme }}, size: 3};
+  // ruleid: berite.templates.template-value-in-script
+  var label = <%= label %>;
+  // ruleid: berite.templates.template-value-in-script
+  var product = {{ product.title | upcase }};
+
+  // ok: berite.templates.template-value-in-script
+  var quoted = "{{ user.name }}";
+  // ok: berite.templates.template-value-in-script
+  var msg = 'Error: {{ error }}';
+  // ok: berite.templates.template-value-in-script
+  var cfg = {{ config|tojson }};
+  // ok: berite.templates.template-value-in-script
+  var data = {{ data|json_encode|raw }};
+  // ok: berite.templates.template-value-in-script
+  var id = {{ user.id }};
+  // ok: berite.templates.template-value-in-script
+  var total = {{ items|length }};
+  // ok: berite.templates.template-value-in-script
+  var item = {{ item_id }};
+  // ok: berite.templates.template-value-in-script
+  var title = {{ .Title }};
+  // ok: berite.templates.template-value-in-script
+  var s = {{ name|e('js') }};
+  // ok: berite.templates.template-value-in-script
+  var cart = {{ cart | json }};
+  // ok: berite.templates.template-value-in-script
+  var state = <%= JSON.stringify(state) %>;
+  // ok: berite.templates.template-value-in-script
+  var mode = {{ 'dark' if dark_mode else 'light' }};
+  // ok: berite.templates.template-value-in-script
+  window.framing = {{ allow_framing ? '"sameorigin"' : 'false' }};
+  // ok: berite.templates.template-value-in-script
+  var cfg2 = {{ designer_config|raw }};
+  // ok: berite.templates.template-value-in-script
+  var back = {{ url_for('index') }};
+</script>
+<!-- ok: berite.templates.template-value-in-script -->
+<p>x = {{ outside }};</p>
+<script type="text/x-handlebars-template" id="row">
+  <!-- ok: berite.templates.template-value-in-script -->
+  <td>x, {{ client.side }}</td>
+</script>
+<script type="application/json" id="cfg">
+  <!-- ok: berite.templates.template-value-in-script -->
+  {"name": {{ name }}}
+</script>
+<script type="module">
+  // ruleid: berite.templates.template-value-in-script
+  init({{ settings }});
+</script>

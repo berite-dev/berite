@@ -1,0 +1,22 @@
+<!-- Test cases for berite.templates.template-value-in-style (opengrep --test). AGPL-3.0, see LICENSE. -->
+<!-- ruleid: berite.templates.template-value-in-style -->
+<div style="color: {{ profile.color }}">x</div>
+<!-- ruleid: berite.templates.template-value-in-style -->
+<div style='background: url({{ banner }})'>x</div>
+<style>
+  /* ruleid: berite.templates.template-value-in-style */
+  .header { background: {{ theme.background }}; }
+</style>
+
+<!-- ok: berite.templates.template-value-in-style -->
+<div style="width: {{ progress }}%">x</div>
+<!-- ok: berite.templates.template-value-in-style -->
+<div style="width: {{ ratio|floatformat }}%">x</div>
+<!-- ok: berite.templates.template-value-in-style -->
+<div style="height: {{ item.height }}px">x</div>
+<!-- ok: berite.templates.template-value-in-style -->
+<div class="theme-{{ theme.name }}">x</div>
+<!-- ok: berite.templates.template-value-in-style -->
+<div style="color: {{ .Color }}">x</div>
+<!-- ok: berite.templates.template-value-in-style -->
+<p>{{ text }}</p>

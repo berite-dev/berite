@@ -1,0 +1,20 @@
+<!-- Test cases for berite.html.form-posts-over-http (opengrep --test). AGPL-3.0, see LICENSE. -->
+<!-- ruleid: berite.html.form-posts-over-http -->
+<form method="post" action="http://shop.example/login">
+  <input type="password" name="password">
+</form>
+<!-- ruleid: berite.html.form-posts-over-http -->
+<form action='HTTP://shop.example/subscribe' method="post"></form>
+<!-- ruleid: berite.html.form-posts-over-http -->
+<button type="submit" formaction="http://shop.example/pay">Pay</button>
+
+<!-- ok: berite.html.form-posts-over-http -->
+<form method="post" action="https://shop.example/login"></form>
+<!-- ok: berite.html.form-posts-over-http -->
+<form method="post" action="/login"></form>
+<!-- ok: berite.html.form-posts-over-http -->
+<form method="post" action="http://localhost:8080/dev"></form>
+<!-- ok: berite.html.form-posts-over-http -->
+<form method="post" action="http://127.0.0.1/dev"></form>
+<!-- ok: berite.html.form-posts-over-http -->
+<a href="http://shop.example/">Shop</a>

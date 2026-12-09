@@ -1,0 +1,32 @@
+<!-- Test cases for berite.templates.template-value-in-event-handler (opengrep --test). AGPL-3.0, see LICENSE. -->
+<!-- ruleid: berite.templates.template-value-in-event-handler -->
+<button onclick="selectUser('{{ user.name }}')">Pick</button>
+<!-- ruleid: berite.templates.template-value-in-event-handler -->
+<img src="/a.png" onerror="report({{ msg }})">
+<!-- ruleid: berite.templates.template-value-in-event-handler -->
+<a href="#" onClick='show("<%= note %>")'>show</a>
+<!-- ruleid: berite.templates.template-value-in-event-handler -->
+<body onload="init('{{ page.title }}', 2)">
+
+<!-- ok: berite.templates.template-value-in-event-handler -->
+<button data-name="{{ user.name }}" class="pick">Pick</button>
+<!-- ok: berite.templates.template-value-in-event-handler -->
+<button onclick="selectUser('{{ user.name|escapejs }}')">Pick</button>
+<!-- ok: berite.templates.template-value-in-event-handler -->
+<button onclick="remove({{ item.id }})">x</button>
+<!-- ok: berite.templates.template-value-in-event-handler -->
+<button onclick="go({{ forloop.counter }})">x</button>
+<!-- ok: berite.templates.template-value-in-event-handler -->
+<button onclick="pick({{ choice|tojson }})">x</button>
+<!-- ok: berite.templates.template-value-in-event-handler -->
+<button onclick="pick('{{ name|e('js') }}')">x</button>
+<!-- ok: berite.templates.template-value-in-event-handler -->
+<button onclick="toggle()" title="{{ hint }}">x</button>
+<!-- ok: berite.templates.template-value-in-event-handler -->
+<button onclick="pick('{{ .Name }}')">x</button>
+<!-- ok: berite.templates.template-value-in-event-handler -->
+<button onclick="window.location.href='{{ url_for('lab') }}'">Lab</button>
+<!-- ok: berite.templates.template-value-in-event-handler -->
+<select onchange="check('{{ column.md5|escape('js') }}', '{{ row|escape('js') }}')"></select>
+<!-- ruleid: berite.templates.template-value-in-event-handler -->
+<select onchange="check('{{ column.md5|escape('js') }}', '{{ column.type }}')"></select>
