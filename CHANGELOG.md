@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/berite-dev/berite/compare/v0.2.1...v0.2.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **scan:** stricter CA and OCI log checks, gap-aware pass count ([#81](https://github.com/berite-dev/berite/issues/81)) ([ae246fa](https://github.com/berite-dev/berite/commit/ae246faeb38f3dc243ff80f2df5832f9b4ba4181))
+
 ## [0.2.1](https://github.com/berite-dev/berite/compare/v0.2.0...v0.2.1) (2026-12-09)
 
 
