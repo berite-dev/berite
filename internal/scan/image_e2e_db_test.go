@@ -358,22 +358,28 @@ func TestRescanDB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, _ := s.Pool.Query(ctx, `SELECT path || ' ' || coalesce(ref, '-') || ' ' || coalesce(image, '-') || ' ' || coalesce(target, '-') || ' ' || include_untracked
+	// Rescan is DB-wide, so rows other tests left may be due too: n counts every copy, the list only this test's assets.
+	copies := func() (got []string, total int) {
+		rows, _ := s.Pool.Query(ctx, `SELECT path, path || ' ' || coalesce(ref, '-') || ' ' || coalesce(image, '-') || ' ' || coalesce(target, '-') || ' ' || include_untracked
 		|| ' ' || status || ' ' || (SELECT count(*) FROM job WHERE payload->>'scan_id' = scan.id::text) FROM scan WHERE id > $1`, before)
-	var got []string
-	for rows.Next() {
-		var v string
-		rows.Scan(&v)
-		got = append(got, strings.TrimPrefix(v, root+"/"))
+		for rows.Next() {
+			var path, v string
+			rows.Scan(&path, &v)
+			if total++; strings.HasPrefix(path, root+"/") || slices.Contains(paths, any(path)) {
+				got = append(got, strings.TrimPrefix(v, root+"/"))
+			}
+		}
+		slices.Sort(got)
+		return got, total
 	}
+	got, total := copies()
 	want := []string{"dir - - - true queued 1", "slow - - - false queued 1", admin + " - - " + admin + " false queued 1",
 		"http://shop.test:3000/ - - http://shop.test:3000/ false queued 1",
 		alias + " - " + alias + " - false queued 1", repoURL + " main - - false queued 1", pushURL + " HEAD - - false queued 1",
 		sbomP + " - - - false queued 1"}
 	slices.Sort(want)
-	slices.Sort(got)
-	if n != 8 || !slices.Equal(got, want) {
-		t.Errorf("rescans %d: %q, want %q", n, got, want)
+	if n != total || !slices.Equal(got, want) {
+		t.Errorf("rescans %d of %d: %q, want %q", n, total, got, want)
 	}
 	// the SBOM's rescan is an sbom scan of the same product that re-matches the last one's stored SBOM (job "from")
 	var typ, scanner, sb, from string
@@ -382,8 +388,10 @@ func TestRescanDB(t *testing.T) {
 		typ != "sbom" || scanner != "grype,osv-scanner,grant" || sb != `{"product": "p", "components": 3}` || from != strconv.FormatInt(sbomID, 10) {
 		t.Errorf("sbom rescan: %v %s %s %s from %s, want from %d", err, typ, scanner, sb, from, sbomID)
 	}
-	if n, err := s.Rescan(ctx, time.Hour); err != nil || n != 0 {
-		t.Errorf("second pass: %d %v", n, err)
+	n, err = s.Rescan(ctx, time.Hour)
+	again, total2 := copies()
+	if err != nil || n != total2-total || !slices.Equal(again, got) {
+		t.Errorf("second pass: %d %v, copies %q", n, err, again)
 	}
 	// next_rescan_at: on fresh's (newest) scan = finished + interval; not on dir's old scans (a newer one is queued)
 	s.RescanInterval = time.Hour
