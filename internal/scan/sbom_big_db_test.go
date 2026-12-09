@@ -27,7 +27,7 @@ import (
 // and the scanner images.
 func TestSBOMScanBig(t *testing.T) {
 	root := t.TempDir()
-	s, ctx := e2eService(t, root)
+	s, _ := e2eService(t, root) // each scan gets its own deadline below
 	defer debug.SetMemoryLimit(debug.SetMemoryLimit(48 << 20))
 	tag := "bbig-" + randHex(4)
 	t.Cleanup(func() {
@@ -69,6 +69,7 @@ func TestSBOMScanBig(t *testing.T) {
 		}},
 	} {
 		t.Run(v.name, func(t *testing.T) {
+			ctx := jobCtx(t)
 			pr, pw := io.Pipe()
 			size := 0
 			go func() { // written as it is read: the test holds none of it
@@ -130,7 +131,8 @@ func TestSBOMScanBig(t *testing.T) {
 			grew := peak.Load() - min(base, peak.Load())
 			var status string
 			var findings int
-			s.Pool.QueryRow(ctx, "SELECT status, (SELECT count(*) FROM finding WHERE asset = $2) FROM scan WHERE id = $1", out.ID, "sbom://"+tag+"-"+v.name).Scan(&status, &findings)
+			// Background: the status is shown also after the scan's deadline
+			s.Pool.QueryRow(context.Background(), "SELECT status, (SELECT count(*) FROM finding WHERE asset = $2) FROM scan WHERE id = $1", out.ID, "sbom://"+tag+"-"+v.name).Scan(&status, &findings)
 			t.Logf("%s: %d MiB, %d components: %s in %s, %d findings; live heap %d MiB before, at most %d MiB more; heap in use at most %d MiB",
 				v.name, size>>20, out.Components, status, time.Since(start).Round(time.Millisecond), findings, base>>20, grew>>20, inuse.Load()>>20)
 			if err != nil || status != "done" {
@@ -149,7 +151,7 @@ func TestSBOMScanBig(t *testing.T) {
 // scanner_oom at the cap on what the merge holds, with no finding stored. The live heap grows at most 32 MiB under the
 // worker's GOMEMLIMIT. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the scanner images.
 func TestSBOMScanKernels(t *testing.T) {
-	s, ctx := e2eService(t, t.TempDir())
+	s, _ := e2eService(t, t.TempDir()) // each scan gets its own deadline below
 	defer debug.SetMemoryLimit(debug.SetMemoryLimit(48 << 20))
 	tag := "bkern-" + randHex(4)
 	t.Cleanup(func() {
@@ -172,6 +174,7 @@ func TestSBOMScanKernels(t *testing.T) {
 		}, "failed/scanner_oom"},
 	} {
 		t.Run(v.name, func(t *testing.T) {
+			ctx := jobCtx(t)
 			comps := []string{`{"type":"operating-system","name":"debian","version":"11"}`}
 			for i, ver := range []string{"5.10.46-4", "5.10.70-1", "5.10.84-1", "5.10.92-1", "5.10.103-1"} {
 				comps = append(comps, v.comp(i, ver))
@@ -210,7 +213,7 @@ func TestSBOMScanKernels(t *testing.T) {
 			grew := peak.Load() - min(base, peak.Load())
 			var status, class string
 			var raw, findings int
-			s.Pool.QueryRow(ctx, "SELECT status, coalesce(error, ''), coalesce(raw_findings, 0), (SELECT count(*) FROM finding WHERE asset = $2) FROM scan WHERE id = $1",
+			s.Pool.QueryRow(context.Background(), "SELECT status, coalesce(error, ''), coalesce(raw_findings, 0), (SELECT count(*) FROM finding WHERE asset = $2) FROM scan WHERE id = $1",
 				out.ID, "sbom://"+tag+"-"+v.name).Scan(&status, &class, &raw, &findings)
 			t.Logf("%s: %s/%s in %s (%v), %d matches, %d findings; live heap %d MiB before, at most %d MiB more", v.name, status, class,
 				time.Since(start).Round(time.Second), err, raw, findings, base>>20, grew>>20)
