@@ -19,6 +19,7 @@ import (
 	"github.com/berite-dev/berite/internal/db"
 	"github.com/berite-dev/berite/internal/queue"
 	"github.com/berite-dev/berite/internal/sarif"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Needs a throwaway Postgres; skipped when DATABASE_URL is unset.
@@ -34,17 +35,18 @@ func TestFailStaleAndRekey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close) // not defer: that would close it before the cleanup below deletes the rows
 	if err := db.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	tag := "/test-scan-" + strconv.FormatInt(time.Now().UnixNano(), 10)
-	t.Cleanup(func() {
-		c := context.Background()
-		pool.Exec(c, "DELETE FROM finding WHERE asset LIKE $1", tag+"%")
-		pool.Exec(c, "DELETE FROM job WHERE payload->>'scan_id' IN (SELECT id::text FROM scan WHERE path LIKE $1)", tag+"%")
-		pool.Exec(c, "DELETE FROM scan WHERE path LIKE $1", tag+"%")
-	})
+	ns := time.Now().UnixNano()
+	tag := "/test-scan-" + strconv.FormatInt(ns, 10)
+	deleteTestRows(t, pool, "/test-scan-", 0, ns-int64(10*time.Minute))
+	// and a killed run's retry scans below, whose path is its temp dir
+	if _, err := pool.Exec(ctx, `DELETE FROM scan WHERE path ~ '/TestFailStaleAndRekey[0-9]+/' AND created_at < now() - interval '10 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { deleteTestRows(t, pool, "/test-scan-", ns, ns) })
 	newScan := func(name, status string) (id int64) {
 		if err := pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, status) VALUES ($1, 'gitleaks', $2) RETURNING id",
 			tag+name, status).Scan(&id); err != nil {
@@ -177,6 +179,22 @@ func TestFailStaleAndRekey(t *testing.T) {
 	}
 }
 
+// deleteTestRows deletes the scans (with their jobs) and findings under prefix + a UnixNano tag from lo to hi: a
+// test's own rows, or the rows of runs over 10 minutes old that were killed before their cleanup ran. Rows of a run
+// still going on the shared dev DB are younger, so they stay.
+func deleteTestRows(t *testing.T, pool *pgxpool.Pool, prefix string, lo, hi int64) {
+	tagged := func(col string) string {
+		return "substring(" + col + " from '^" + prefix + `(\d{1,19})(/|$)')::bigint BETWEEN $1 AND $2`
+	}
+	for _, q := range []string{"DELETE FROM finding WHERE " + tagged("asset"),
+		"DELETE FROM job WHERE payload->>'scan_id' IN (SELECT id::text FROM scan WHERE " + tagged("path") + ")",
+		"DELETE FROM scan WHERE " + tagged("path")} {
+		if _, err := pool.Exec(context.Background(), q, lo, hi); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestFindingsFingerprint(t *testing.T) { // /v1/findings carries SARIF's partialFingerprints value
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
@@ -188,15 +206,14 @@ func TestFindingsFingerprint(t *testing.T) { // /v1/findings carries SARIF's par
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close) // not defer: that would close it before the cleanup below deletes the rows
 	if err := db.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	asset := "/test-fp-" + strconv.FormatInt(time.Now().UnixNano(), 10)
-	t.Cleanup(func() {
-		pool.Exec(context.Background(), "DELETE FROM finding WHERE asset = $1", asset)
-		pool.Exec(context.Background(), "DELETE FROM scan WHERE path = $1", asset)
-	})
+	ns := time.Now().UnixNano()
+	asset := "/test-fp-" + strconv.FormatInt(ns, 10)
+	deleteTestRows(t, pool, "/test-fp-", 0, ns-int64(10*time.Minute))
+	t.Cleanup(func() { deleteTestRows(t, pool, "/test-fp-", ns, ns) })
 	var scanID int64
 	if err := pool.QueryRow(ctx, "INSERT INTO scan (path, scanner) VALUES ($1, 'x') RETURNING id", asset).Scan(&scanID); err != nil {
 		t.Fatal(err)
