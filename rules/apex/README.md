@@ -74,7 +74,7 @@ URL or path (`getInternalUrlPath`), are clean.
 
 - Taint is followed inside one file only. A controller that hands the value to a selector class is missed.
 - `webservice` methods are not sources, and `insert as user` and the other user-mode DML statements can't be written
-  as patterns; Opengrep 2.0.0 also parses a class with user-mode DML only in part, which Berite shows as a coverage
+  as patterns; Opengrep 2.x also parses a class with user-mode DML only in part, which Berite shows as a coverage
   gap.
 - dml-without-access-check accepts any earlier check in the method, also one for another object, and skips DML on a
   variable named like custom settings (`settings`, `giftSettings`).

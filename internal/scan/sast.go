@@ -507,7 +507,7 @@ func scriptEcosystem(root *os.Root, p string) string {
 
 // codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin,
 // Scala, PHP, C#, Visual Basic, Apex, and .NET for Web Forms pages), "" for any other file. The extensions are the ones
-// Opengrep's parsers take (2.0.0; it also reads .tpl as PHP, left out here as Smarty templates use it too), plus the
+// Opengrep's parsers take (2.x; it also reads .tpl as PHP, left out here as Smarty templates use it too), plus the
 // templates only Berite's template rules read (templateExts).
 func codeEcosystem(p string) string {
 	switch path.Ext(p) {
@@ -547,7 +547,7 @@ var templateExts = []string{".erb", ".cshtml", ".razor", ".vbhtml", ".aspx", ".a
 
 // unparsedCode: Ruby code Opengrep never picks up, because its Ruby parser only takes .rb files (v1.33.1), HAML/Slim
 // templates (no parser at all), Scala scripts and sbt builds (its Scala parser only takes .scala files, 2.0.0), PHP
-// in the older or framework extensions its PHP parser skips (2.0.0), C# scripts and ASP.NET handlers (its C# parser
+// in the older or framework extensions its PHP parser skips (2.x), C# scripts and ASP.NET handlers (its C# parser
 // only takes .cs files, 2.0.0).
 func unparsedCode(p string) bool {
 	return slices.Contains([]string{".rake", ".ru", ".thor", ".jbuilder", ".builder", ".rabl", ".gemspec", ".haml", ".slim",

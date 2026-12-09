@@ -98,7 +98,7 @@ value (`IsValid`, `SafePath`, `Sanitize`), and what a lookup returns (`Find(id)`
   (`.csx`, `.cake`) and `.ashx`/`.asmx` handlers, as coverage gaps.
 - The taint rules skip generated code (`*.Designer.cs`, `*.g.cs`, Entity Framework migrations and model snapshots),
   and the pattern rules skip test code.
-- Newer C# syntax Opengrep 2.0.0 can't parse makes the file a partly checked coverage gap.
+- Newer C# syntax Opengrep 2.x can't parse makes the file a partly checked coverage gap.
 
 ## Licence
 
