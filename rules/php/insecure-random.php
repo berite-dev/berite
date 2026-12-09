@@ -4,7 +4,7 @@
 // ruleid: berite.php.insecure-random
 $token = md5(uniqid(mt_rand(), true));
 // ruleid: berite.php.insecure-random
-$cookieValue = setcookie('dvwaSession', mt_rand());
+$cookieValue = setcookie('session', mt_rand());
 // ruleid: berite.php.insecure-random
 $_SESSION['csrf_token'] = sha1(time() . rand());
 // ruleid: berite.php.insecure-random

@@ -2,7 +2,7 @@
 // Test cases for berite.php.cookie-insecure (opengrep --test). AGPL-3.0, see LICENSE.
 
 // ruleid: berite.php.cookie-insecure
-setcookie('dvwaSession', $cookie_value);
+setcookie('session', $cookie_value);
 // ruleid: berite.php.cookie-insecure
 setcookie('remember_token', $token, time() + 3600, '/', '', true);
 // ruleid: berite.php.cookie-insecure
