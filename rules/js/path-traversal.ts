@@ -3,10 +3,10 @@ const fs = require('fs')
 const path = require('path')
 const { readFile } = require('fs/promises')
 
-app.get('/ftp/:file', (req, res) => {
-  const file = req.params.file
+app.get('/files/:doc', (req, res) => {
+  const doc = req.params.doc
   // ruleid: berite.js.path-traversal
-  res.sendFile(path.resolve('ftp/', file))
+  res.sendFile(path.resolve('files/', doc))
   // ruleid: berite.js.path-traversal
   fs.readFile(path.join(__dirname, 'uploads', req.query.name), (e, d) => res.send(d))
   // ruleid: berite.js.path-traversal
@@ -16,7 +16,7 @@ app.get('/ftp/:file', (req, res) => {
   // ruleid: berite.js.path-traversal
   require('./plugins/' + req.query.plugin)
   // ok: berite.js.path-traversal
-  res.sendFile(file, { root: path.join(__dirname, 'ftp') })
+  res.sendFile(doc, { root: path.join(__dirname, 'files') })
   // ok: berite.js.path-traversal
   fs.readFile(path.join('uploads', path.basename(req.query.name)), () => {})
   // ok: berite.js.path-traversal
@@ -24,26 +24,26 @@ app.get('/ftp/:file', (req, res) => {
 })
 
 // a guard visible at the sink
-app.get('/keys/:file', ({ params }, res, next) => {
-  const file = params.file
-  if (!file.includes('/')) {
+app.get('/keys/:key', (req, res, next) => {
+  const key = req.params.key
+  if (!key.includes('/')) {
     // ok: berite.js.path-traversal
-    res.sendFile(path.resolve('keys/', file))
+    res.sendFile(path.resolve('keys/', key))
   } else {
     next(new Error('no slashes'))
   }
 })
 
-// a guard that doesn't enclose the sink. (A guard in the caller and the sink in a helper, e.g. Juice Shop's
-// Poison Null Byte, needs --taint-intrafile, which `scan --test` doesn't pass.)
-app.get('/ftp2/:file', ({ params }, res) => {
-  const file = params.file
+// a guard that doesn't enclose the sink. (A guard in the caller and the sink in a helper needs --taint-intrafile,
+// which `scan --test` doesn't pass.)
+app.get('/files2/:doc', (req, res) => {
+  const doc = req.params.doc
   let plain = false
-  if (!file.includes('/')) {
+  if (!doc.includes('/')) {
     plain = true
   }
   // ruleid: berite.js.path-traversal
-  res.sendFile(path.resolve('ftp/', file))
+  res.sendFile(path.resolve('files/', doc))
 })
 
 app.get('/early', (req, res) => {

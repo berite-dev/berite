@@ -875,6 +875,29 @@ func (s *Service) Rekey(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	total := 0
+	// the merged sources' own keys first (same form as a finding key; no uniqueness to keep)
+	for {
+		rows, err := s.Pool.Query(ctx, `SELECT DISTINCT src_key FROM finding_source WHERE src_key NOT LIKE 'h1:%' LIMIT 500`)
+		if err != nil {
+			return 0, err
+		}
+		old, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return 0, err
+		}
+		if len(old) == 0 {
+			break
+		}
+		keyed := make([]string, len(old))
+		for i, k := range old {
+			n := min(len(k), 64)
+			keyed[i] = s.fingerprint(k[:n]) + k[n:]
+		}
+		if _, err := s.Pool.Exec(ctx, `UPDATE finding_source fs SET src_key = r.key FROM unnest($1::text[], $2::text[]) r(old, key)
+			WHERE fs.src_key = r.old`, old, keyed); err != nil {
+			return 0, err
+		}
+	}
 	for {
 		rows, err := s.Pool.Query(ctx, `SELECT id, key FROM finding WHERE key NOT LIKE 'h1:%' ORDER BY id LIMIT 500`)
 		if err != nil {
@@ -904,7 +927,9 @@ func (s *Service) Rekey(ctx context.Context) (int, error) {
 // upsertFinding inserts or refreshes one finding and the source row of the scanner reporting it ($4), so a
 // finding two scanners report gets two finding_source rows. 0 / "" / nil for line / purl / fixed_in store
 // NULL / NULL / {}. An ignored finding stays ignored: only 'fixed' flips back to open. Seen again means not
-// fixed, so fixed_at is cleared (for an ignored finding too: Triage's restore reads it). Arguments: upArgs.
+// fixed, so fixed_at is cleared (for an ignored finding too: Triage's restore reads it). A code finding reported by a
+// second scanner in the same scan (mergeSAST) keeps the higher severity and every CWE and reference; a source whose
+// own key ($38) is not the finding's keeps it in src_key. Arguments: upArgs.
 const upsertFinding = `WITH f AS (
 	INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, line, severity, purl, first_seen_scan_id, last_seen_scan_id, fixed_in,
 		description, resource, resolution, refs, license, url, method, parameter, evidence, cwe, snippet, confidence, reachable,
@@ -915,11 +940,19 @@ const upsertFinding = `WITH f AS (
 		NULLIF($27, ''), NULLIF($28, ''), NULLIF($29, ''), NULLIF($30, '')::jsonb,
 		$31::boolean, $32::boolean, NULLIF($33, '')::date, $34::float8, $35::float8, $36::float8, coalesce($37::text[], '{}'))
 	ON CONFLICT (key) DO UPDATE SET last_seen = now(), last_seen_scan_id = EXCLUDED.last_seen_scan_id,
-		line = EXCLUDED.line, title = EXCLUDED.title, severity = EXCLUDED.severity, file = EXCLUDED.file, purl = EXCLUDED.purl,
+		line = EXCLUDED.line, title = EXCLUDED.title, file = EXCLUDED.file, purl = EXCLUDED.purl,
+		severity = CASE WHEN finding.kind = 'sast' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			AND array_position(ARRAY['info', 'low', 'medium', 'high', 'critical'], finding.severity) >
+				array_position(ARRAY['info', 'low', 'medium', 'high', 'critical'], EXCLUDED.severity)
+			THEN finding.severity ELSE EXCLUDED.severity END,
 		fixed_in = EXCLUDED.fixed_in, description = EXCLUDED.description, resource = EXCLUDED.resource,
-		resolution = EXCLUDED.resolution, refs = EXCLUDED.refs, license = EXCLUDED.license,
+		resolution = EXCLUDED.resolution, license = EXCLUDED.license,
+		refs = CASE WHEN finding.kind = 'sast' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			THEN ARRAY(SELECT DISTINCT unnest(finding.refs || EXCLUDED.refs) ORDER BY 1) ELSE EXCLUDED.refs END,
 		url = EXCLUDED.url, method = EXCLUDED.method, parameter = EXCLUDED.parameter, evidence = EXCLUDED.evidence,
-		cwe = EXCLUDED.cwe, snippet = EXCLUDED.snippet, confidence = EXCLUDED.confidence, reachable = EXCLUDED.reachable,
+		cwe = CASE WHEN finding.kind = 'sast' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			THEN ARRAY(SELECT DISTINCT unnest(finding.cwe || EXCLUDED.cwe) ORDER BY 1) ELSE EXCLUDED.cwe END,
+		snippet = EXCLUDED.snippet, confidence = EXCLUDED.confidence, reachable = EXCLUDED.reachable,
 		account = EXCLUDED.account, region = EXCLUDED.region, service = EXCLUDED.service, compliance = EXCLUDED.compliance,
 		-- refreshed on every scan (EPSS changes daily)
 		kev = EXCLUDED.kev, kev_ransomware = EXCLUDED.kev_ransomware, kev_added = EXCLUDED.kev_added,
@@ -931,8 +964,9 @@ const upsertFinding = `WITH f AS (
 		reopen_count = finding.reopen_count + (finding.status = 'fixed')::int,
 		reopened_scan_id = CASE WHEN finding.status = 'fixed' THEN EXCLUDED.last_seen_scan_id ELSE finding.reopened_scan_id END
 	RETURNING id)
-INSERT INTO finding_source (finding_id, scanner, rule_id, last_seen_scan_id) SELECT id, $4, $12, $11 FROM f
-ON CONFLICT (finding_id, scanner) DO UPDATE SET rule_id = EXCLUDED.rule_id, last_seen_scan_id = EXCLUDED.last_seen_scan_id`
+INSERT INTO finding_source (finding_id, scanner, rule_id, last_seen_scan_id, src_key) SELECT id, $4, $12, $11, NULLIF(NULLIF($38, ''), $1) FROM f
+ON CONFLICT (finding_id, scanner) DO UPDATE SET rule_id = EXCLUDED.rule_id, last_seen_scan_id = EXCLUDED.last_seen_scan_id,
+	src_key = EXCLUDED.src_key`
 
 // sameDir reports whether path (not following a final symlink) is still the directory opened as root.
 func sameDir(root *os.Root, path string) bool {
@@ -1340,6 +1374,9 @@ func (s *Service) upserter(ctx context.Context, scanID int64, suffix, asset stri
 			enc = gob.NewEncoder(w)
 		}
 		u.key += suffix
+		if u.srcKey != "" {
+			u.srcKey += suffix
+		}
 		args := upArgs(u, asset, scanID)
 		for i, a := range args {
 			if v := reflect.ValueOf(a); v.Kind() == reflect.Pointer && v.IsNil() {
@@ -1445,6 +1482,7 @@ type up struct {
 	account, region, service, compliance                              string   // cloud; compliance = JSON object
 	exploit                                                           exploit  // dependency: Grype's KEV/EPSS/risk; zero = null
 	aliases                                                           []string // dependency: every id and alias of its sources
+	srcKey                                                            string   // sast: the scanner's own key when key is a merged finding's
 }
 
 // upArgs are upsertFinding's arguments for u, reported on asset by scan scanID.
@@ -1452,7 +1490,7 @@ func upArgs(u up, asset string, scanID int64) []any {
 	return []any{u.key, asset, u.kind, u.scanner, u.ruleID, u.title, u.file, u.line, u.severity, u.purl, scanID,
 		cmp.Or(u.sourceID, u.ruleID), u.fixedIn, u.description, u.resource, u.resolution, u.refs, u.license,
 		u.url, u.method, u.parameter, u.evidence, u.cwe, u.snippet, u.confidence, u.reachable, u.account, u.region, u.service, u.compliance,
-		u.exploit.kev, u.exploit.ransomware, u.exploit.added, u.exploit.epss, u.exploit.pct, u.exploit.risk, u.aliases}
+		u.exploit.kev, u.exploit.ransomware, u.exploit.added, u.exploit.epss, u.exploit.pct, u.exploit.risk, u.aliases, u.srcKey}
 }
 
 // finish closes a successful scan of path. Anything open that the scan could have seen but no longer reports is

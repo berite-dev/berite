@@ -11,9 +11,9 @@ import (
 )
 
 // TestOpengrepRustScanE2E: a Rust-only tree runs Opengrep with the Rust pack. The handler's SQL injection is
-// found by the taint rule and its search twin; a file the pinned parser reads only in part (an async closure) is a
-// blind Rust code gap; target/ and vendor/ next to Cargo.toml are left out on purpose: no finding, no gap. Needs
-// DATABASE_URL, BERITE_VULNDB_DIR, Docker and the image.
+// found by the taint rule and its search twin; a file the pinned parser reads only in part (unstable `builtin #`
+// syntax; async closures parse since 2.1.0) is a blind Rust code gap; target/ and vendor/ next to Cargo.toml are left
+// out on purpose: no finding, no gap. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the image.
 func TestOpengrepRustScanE2E(t *testing.T) {
 	root := t.TempDir()
 	s, ctx := e2eService(t, root)
@@ -27,7 +27,7 @@ func TestOpengrepRustScanE2E(t *testing.T) {
 	for p, body := range map[string]string{
 		"Cargo.toml":                "[package]\nname = \"app\"\n",
 		"src/main.rs":               vuln,
-		"src/tx.rs":                 "fn tx(c: &Conn) {\n    c.transaction(async || {\n        Ok(())\n    });\n}\n",
+		"src/tx.rs":                 "fn off() -> usize {\n    builtin # offset_of(S, a)\n}\n",
 		"target/debug/build/gen.rs": vuln,
 		"vendor/dep/src/lib.rs":     vuln,
 		"-x/Cargo.toml":             "[package]\nname = \"x\"\n", // --exclude=-x/target, not an option
@@ -60,7 +60,7 @@ func TestOpengrepRustScanE2E(t *testing.T) {
 		}
 	}
 	if sc.Status != "done" || fmt.Sprint(got) != "[berite.rust.sql-injection src/main.rs berite.rust.sql-string-built src/main.rs]" ||
-		fmt.Sprint(code) != "[. Rust true [-x/target target vendor] src/tx.rs Rust true [PartialParsing: 2: `||` was unexpected]]" {
+		fmt.Sprint(code) != "[. Rust true [-x/target target vendor] src/tx.rs Rust true [PartialParsing: 2: `builtin #` was unexpected]]" {
 		t.Fatalf("scan %+v: findings %v, code gaps %v (%s)", sc, got, code, sc.CoverageGaps)
 	}
 }

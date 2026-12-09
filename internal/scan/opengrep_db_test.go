@@ -93,7 +93,7 @@ func TestOpengrepRubyScanE2E(t *testing.T) {
 	os.MkdirAll(filepath.Join(app, "views"), 0o700)
 	os.WriteFile(filepath.Join(app, "tools.rb"), []byte("class Tools < ApplicationController\n  def ping\n    system(\"ping -c 1 #{params[:host]}\")\n  end\nend\n"), 0o600)
 	os.WriteFile(filepath.Join(app, "views", "show.html.erb"), []byte("<% x = params[:x] %>\n<p><%== params[:q] %></p>\n"), 0o600)
-	// An executable ruby script whose #! line neither Opengrep 1.33.1 nor 2.0.0 recognises: a blind gap
+	// An executable ruby script whose #! line neither Opengrep 1.33.1 nor 2.x recognises: a blind gap
 	os.MkdirAll(filepath.Join(app, "bin"), 0o700)
 	os.WriteFile(filepath.Join(app, "bin", "setup"), []byte("#!/usr/bin/env ruby -w\nsystem(\"ls #{ARGV[0]}\")\n"), 0o700)
 	sc := runScan(t, ctx, s, app, true)
@@ -284,7 +284,7 @@ func TestOpengrepScanE2E(t *testing.T) {
 }
 
 // TestOpengrepJSScriptE2E: an executable node script read by the pinned Opengrep gets its findings; once
-// its #! line is one Opengrep does not read (`#!/bin/env node`: 2.0.0, bun: no version), it is one blind JavaScript
+// its #! line is one Opengrep does not read (`#!/bin/env node`: 2.x, bun: no version), it is one blind JavaScript
 // gap for its directory and its findings stay open (fixed 0). Back on a read #! line: no gap, nothing new or fixed.
 // The same for a #! line no version reads (tsx, zx) and for a non-executable script, with or without other
 // code next to it; a removed script still fixes its findings.

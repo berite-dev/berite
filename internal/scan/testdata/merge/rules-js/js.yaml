@@ -1,0 +1,12 @@
+# A JavaScript-only test rule set: Opengrep runs, but reads no Python file. Written for Berite's tests.
+rules:
+  - id: berite.js.test-eval
+    languages: [javascript]
+    severity: HIGH
+    message: >-
+      eval call. Test rule.
+    metadata:
+      cwe: ["CWE-95: Eval Injection"]
+      confidence: HIGH
+      fix_hint: Do not eval.
+    pattern: eval(...)
