@@ -232,12 +232,12 @@ govulncheck 1.10.0 (golang.org/x/vuln)
              Go Authors (the LICENSE file in each repository, e.g.
              https://github.com/golang/tools/blob/v0.53.0/LICENSE)
 
-Opengrep 2.0.0
+Opengrep 2.1.0
   Copyright: Semgrep, Inc. and the Opengrep contributors (Opengrep is a
              fork of Semgrep)
-  Licence:   LGPL-2.1 (checked 2026-11-18)
-             https://github.com/opengrep/opengrep/blob/v2.0.0/LICENSE
-  Source:    https://github.com/opengrep/opengrep/tree/v2.0.0
+  Licence:   LGPL-2.1 (checked 2026-12-09)
+             https://github.com/opengrep/opengrep/blob/v2.1.0/LICENSE
+  Source:    https://github.com/opengrep/opengrep/tree/v2.1.0
   URL:       https://github.com/opengrep/opengrep
   Used for:  finding security problems in JavaScript, TypeScript, Ruby,
              Rust, Java, Kotlin, Scala, PHP, C#, Visual Basic and Apex

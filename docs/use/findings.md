@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-03
+revision_date: 2026-12-09
 ---
 
 # Findings
@@ -66,6 +66,19 @@ A dependency finding also has `aliases`, the ids its sources gave the vulnerabil
 
 Some Rust advisories are notices, not known vulnerabilities: a crate nobody maintains, or unsound code. They are low findings, titled for example "Unmaintained crate (RustSec notice): `atty` is unmaintained". If another source rates the same problem higher, its severity counts.
 
+Code findings from different scanners merge when they are in the same file, on the same line and name the same weakness (CWE). For example, Bandit's `B602` and an Opengrep rule tagged CWE-78 on one `subprocess.call(cmd, shell=True)` line are one finding with both under `sources`, at the higher of their two severities and with both scanners' CWE ids. A few CWE ids count as one weakness, because scanners tag the same bug differently:
+
+| Weakness | CWE ids that merge |
+|---|---|
+| OS command injection | 77, 78 |
+| Cross-site scripting | 79, 80 |
+| Code injection | 94, 95 |
+| Weak hash | 327, 328 |
+| Weak random numbers | 330, 338 |
+| Hard-coded credentials | 259, 321, 798 |
+
+Other CWE ids merge only with the same id, so two scanners that tag one bug with unrelated ids still show two findings. Two reports of one scanner on a line stay two findings. A finding keeps its id, fingerprint and triage when a second scanner joins it, also when its lines move later. Imported SARIF results never merge with a scan's findings.
+
 ## Status
 
 | Status | Meaning |
@@ -84,6 +97,7 @@ A scan marks a finding fixed only if it could have seen it. Some examples:
 - A scan of the `feature` branch never fixes a finding on `main`. Each branch, tag or pull request keeps its own findings.
 - A web app scan fixes findings only after Nuclei and Artemis ran all their checks, and only findings that every scanner which reported them checked again: turning Artemis or its injection checks off leaves their findings open.
 - A cloud service the scanner couldn't read keeps its open findings open.
+- A code finding two scanners reported stays open while either still reports it. It is fixed only when both ran on its file and neither reports it.
 - An image scan whose crypto check couldn't run keeps the image's open crypto findings open, see [Crypto findings](crypto.md#when-the-check-cant-run).
 - An [imported SBOM](sbom-import.md) fixes only findings of its own product, and only those it no longer lists. Their location is the whole SBOM (`file` is `.`).
 

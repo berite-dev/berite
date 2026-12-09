@@ -90,7 +90,7 @@ These are not sources:
 
 ## Notes for rule writers
 
-Measured on Opengrep 1.33.1 and on the pinned 2.0.0.
+Measured on Opengrep 1.33.1 and 2.0.0.
 
 - Type paths: Opengrep 2 matches a type as written (`web::Bytes`, `&actix_web::HttpRequest`, `uuid::Uuid`), while 1.x
   matched its last segment. So every type regex allows an `a::b::` prefix.

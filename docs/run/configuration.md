@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-08
+revision_date: 2026-12-09
 ---
 
 # Configuration
@@ -128,7 +128,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_GRANT_IMAGE` | `berite-grant:0.8.0` |
 | `BERITE_BANDIT_IMAGE` | `berite-bandit:1.9.4` |
 | `BERITE_GOSEC_IMAGE` | `berite-gosec:2.30.0` |
-| `BERITE_OPENGREP_IMAGE` | `berite-opengrep:2.0.0` |
+| `BERITE_OPENGREP_IMAGE` | `berite-opengrep:2.1.0` |
 | `BERITE_GOVULNCHECK_IMAGE` | `berite-govulncheck:1.10.0` |
 | `BERITE_ZAP_IMAGE` | `berite-zap:2.17.0` |
 | `BERITE_NUCLEI_IMAGE` | `berite-nuclei:3.11.1` |

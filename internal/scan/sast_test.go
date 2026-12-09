@@ -603,7 +603,7 @@ func gapLines(gaps []coverageGap) string {
 }
 
 // TestUnreadJSScripts: executable extension-less scripts whose #! line names node (`#!/bin/env node`,
-// which Opengrep 2.0.0 does not read) or bun (read by no version) are scripts of ecosystem JavaScript; unread, they
+// which Opengrep 2.x does not read) or bun (read by no version) are scripts of ecosystem JavaScript; unread, they
 // make one blind JavaScript gap per directory, next to a Ruby one in the same directory. A non-executable node script
 // and a sh script running node are no scripts.
 func TestUnreadJSScripts(t *testing.T) {

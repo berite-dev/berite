@@ -5,7 +5,7 @@
 # minutes). Usage: rules/rust/timing.sh (Docker as for rules/test.sh). Licence: AGPL-3.0, see LICENSE.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-image=${BERITE_OPENGREP_IMAGE:-berite-opengrep:2.0.0}
+image=${BERITE_OPENGREP_IMAGE:-berite-opengrep:2.1.0}
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 {
