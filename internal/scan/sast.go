@@ -386,14 +386,15 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 }
 
 // sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod (gosec runs) and a JavaScript/TypeScript,
-// Ruby, Rust, Java, Kotlin, Scala, PHP, C#, Visual Basic, Apex or IaC (iacEcosystem) file outside node_modules (Opengrep
-// runs), lists the files the rules can't read or read only in part (ERB, Blade, Razor, Web Forms and Visualforce
-// templates: template rules only; .rake/.ru/Rakefile, HAML/Slim, non-executable ruby scripts, Scala .sc/.sbt, PHP in
-// .inc/.php5-style files, C# scripts, .ashx/.asmx handlers: not read at all) and the code or IaC files that are not
-// valid UTF-8 (Opengrep's regex-backed rules silently skip those). .git is skipped. skip
-// lists the Rust build output and vendored crates Opengrep leaves out on purpose (rustSkipDir), each safe to pass
-// as an --exclude pattern. scripts maps the executable extension-less Ruby, JavaScript and PHP scripts to their
-// ecosystem; Opengrep reads them only if it knows their #! line (unreadScripts).
+// Ruby, Rust, Java, Kotlin, Scala, PHP, C#, Visual Basic, Apex, Python, Go or IaC (iacEcosystem) file outside
+// node_modules (Opengrep runs), lists the files the rules can't read or read only in part (ERB, Blade, Razor, Web
+// Forms and Visualforce templates: template rules only; .rake/.ru/Rakefile, HAML/Slim, non-executable ruby scripts,
+// Scala .sc/.sbt, PHP in .inc/.php5-style files, C# scripts, .ashx/.asmx handlers: not read at all) and the code or
+// IaC files that are not valid UTF-8 (Opengrep's regex-backed rules silently skip those). .git is skipped. skip
+// lists the Rust build output, vendored crates and vendored Go modules Opengrep leaves out on purpose (rustSkipDir,
+// goVendorDir), each safe to pass as an --exclude pattern. scripts maps the executable extension-less Ruby,
+// JavaScript, PHP and Python scripts to their ecosystem; Opengrep reads them only if it knows their #! line
+// (unreadScripts).
 func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []string, scripts map[string]string) {
 	scripts = map[string]string{}
 	var others []string // entries named like a skip dir but not skipped: an --exclude pattern matching them would hide them
@@ -405,7 +406,7 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 			case d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules"):
 				return fs.SkipDir
 			case skipping && p != dir && rustSkipNames[d.Name()]:
-				if d.IsDir() && rustSkipDir(root, p) {
+				if d.IsDir() && (rustSkipDir(root, p) || goVendorDir(root, p)) {
 					skip = append(skip, p)
 					return fs.SkipDir
 				}
@@ -474,11 +475,44 @@ func rustSkipDir(root *os.Root, p string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
+// goVendorDir: `go mod vendor` puts copies of the module's dependencies in vendor/ next to go.mod; third-party
+// code, skipped on purpose like node_modules, not a gap.
+func goVendorDir(root *os.Root, p string) bool {
+	if path.Base(p) != "vendor" {
+		return false
+	}
+	fi, err := root.Stat(path.Join(path.Dir(p), "go.mod"))
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// skipGaps: one non-blind code gap for the skipped Rust dirs and one for the vendored Go modules (none for none).
+func skipGaps(root *os.Root, skip []string) (gaps []coverageGap) {
+	var rs, gs []string
+	for _, d := range skip {
+		if goVendorDir(root, d) {
+			gs = append(gs, d)
+		} else {
+			rs = append(rs, d)
+		}
+	}
+	for _, k := range []struct {
+		eco, reason string
+		dirs        []string
+	}{{"Rust", rustSkipGapReason, rs}, {"Go", goVendorGapReason, gs}} {
+		if len(k.dirs) > 0 {
+			gaps = append(gaps, coverageGap{File: ".", Check: "code", Ecosystem: k.eco, Count: len(k.dirs),
+				Examples: k.dirs[:min(len(k.dirs), maxGapExamples)], Reason: k.reason})
+		}
+	}
+	return gaps
+}
+
 // opengrepMaxBytes is Opengrep's --max-target-bytes default: bigger files are skipped (a blind gap of their own).
 const opengrepMaxBytes = 1_000_000
 
 // scriptEcosystem is the ecosystem a file's #! line names: Ruby (any word containing ruby), PHP (any word containing
-// php), JavaScript (node, nodejs, ts-node, bun or deno as a word, also after env -S), "" for anything else.
+// php), Python (any word containing python), JavaScript (node, nodejs, ts-node, bun or deno as a word, also after
+// env -S), "" for anything else.
 func scriptEcosystem(root *os.Root, p string) string {
 	f, err := root.Open(p)
 	if err != nil {
@@ -498,6 +532,9 @@ func scriptEcosystem(root *os.Root, p string) string {
 	if bytes.Contains(line, []byte("php")) {
 		return "PHP"
 	}
+	if bytes.Contains(line, []byte("python")) {
+		return "Python"
+	}
 	for _, w := range strings.Fields(string(line)) {
 		if slices.Contains([]string{"node", "nodejs", "ts-node", "bun", "deno"}, path.Base(w)) {
 			return "JavaScript"
@@ -507,9 +544,9 @@ func scriptEcosystem(root *os.Root, p string) string {
 }
 
 // codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin,
-// Scala, PHP, C#, Visual Basic, Apex, and .NET for Web Forms pages), "" for any other file. The extensions are the ones
-// Opengrep's parsers take (2.x; it also reads .tpl as PHP, left out here as Smarty templates use it too), plus the
-// templates only Berite's template rules read (templateExts).
+// Scala, PHP, C#, Visual Basic, Apex, Python, Go, and .NET for Web Forms pages), "" for any other file. The extensions
+// are the ones Opengrep's parsers take (2.x; it also reads .tpl as PHP, left out here as Smarty templates use it too;
+// it skips .pyw), plus the templates only Berite's template rules read (templateExts).
 func codeEcosystem(p string) string {
 	switch path.Ext(p) {
 	case ".js", ".jsx", ".mjs", ".cjs":
@@ -538,6 +575,10 @@ func codeEcosystem(p string) string {
 		return "Apex"
 	case ".aspx", ".ascx", ".master":
 		return ".NET"
+	case ".py", ".pyi":
+		return "Python"
+	case ".go":
+		return "Go"
 	}
 	return ""
 }
@@ -652,6 +693,7 @@ const (
 	opengrepPartial      = "Opengrep checked this file only in part (%s): findings in the rest may be missing, so its earlier findings stay open"
 	opengrepUnfinished   = "Opengrep did not finish (%s), so no file was checked by it and earlier findings stay open"
 	rustSkipGapReason    = "Rust build output and vendored crates (target/ or vendor/ next to a Cargo.toml, .cargo) are left out of the code check on purpose, so their earlier findings stay open"
+	goVendorGapReason    = "Vendored Go modules (vendor/ next to a go.mod) are third-party code, left out of the Opengrep check on purpose, so their earlier findings stay open"
 	unreadScriptReason   = "Opengrep did not check these extension-less scripts (a #! line it does not recognise, or not executable), so their earlier findings stay open"
 	notUTF8GapReason     = "Not valid UTF-8: some rules can't run on this file, so its earlier findings stay open"
 	erbGapReason         = "Opengrep has no ERB parser: only Berite's template rules (unescaped <%== output, raw, html_safe) ran on these files; the Ruby code inside <% %> was not checked"
@@ -1084,16 +1126,16 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 	m := sastMerger{seed: maphash.MakeSeed(), at: map[sastSpot][]string{}, trivy: trivy}
 	blind = map[string][]string{}
 	nr = &sastNotReported{ByTool: map[string]*int{"bandit": new(int), "gosec": new(int), "opengrep": new(int)}, Min: s.sastMin()}
-	// Rust build output and vendored crates are left out on purpose (rustSkipDir): unseen, so their earlier findings
-	// stay open, and one non-blind gap shows the skip. "=" so a dir named -x is no option.
+	// Rust build output, vendored crates and vendored Go modules are left out on purpose (rustSkipDir,
+	// goVendorDir): unseen, so their earlier findings stay open, and one non-blind gap per language shows the skip.
+	// "=" so a dir named -x is no option.
 	ogs := opengrep
 	for _, d := range rustSkip {
 		ogs.cmd = append(slices.Clip(ogs.cmd), "--exclude="+d)
 	}
 	if len(rustSkip) > 0 {
 		blind["opengrep"] = slices.Clone(rustSkip)
-		gaps = append(gaps, coverageGap{File: ".", Check: "code", Ecosystem: "Rust", Count: len(rustSkip),
-			Examples: rustSkip[:min(len(rustSkip), maxGapExamples)], Reason: rustSkipGapReason})
+		gaps = append(gaps, skipGaps(droot, rustSkip)...)
 	}
 	// Above low, Bandit doesn't print the reports under the threshold (on a big repo nearly all are low); its
 	// metrics still count them, so Bandit's share of nr comes from there

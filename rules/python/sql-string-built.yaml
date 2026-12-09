@@ -1,0 +1,75 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.python.sql-string-built
+    message: >-
+      SQL text is built by joining, formatting or interpolating a value into a query that is then run (DB-API
+      execute, SQLAlchemy text(), Django raw(), RawSQL, pandas read_sql). If the value can ever come from a user,
+      the query can be changed (SQL injection).
+    severity: MEDIUM
+    languages: [python]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Pass values as parameters (cursor.execute("... WHERE id = %s", (id,)), text("... = :id") with a dict,
+        raw("... = %s", [id])) and map table, column and sort names to a fixed list.
+    paths:
+      exclude: ["tests/", "test/", "*_test.py", "test_*.py", "migrations/"]
+    patterns:
+      - pattern-either:
+          # built inline in the call
+          - pattern: $C.execute($Q, ...)
+          - pattern: $C.executemany($Q, ...)
+          - pattern: $C.executescript($Q)
+          - pattern: $C.exec_driver_sql($Q, ...)
+          - pattern: sqlalchemy.text($Q, ...)
+          - pattern: $M.objects.raw($Q, ...)
+          - pattern: django.db.models.expressions.RawSQL($Q, ...)
+          - pattern: pandas.read_sql($Q, ...)
+          - pattern: pandas.read_sql_query($Q, ...)
+          # built in a variable first: the finding is where the text is built
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      $V = $Q
+                      ...
+                      $C.execute($V, ...)
+                  - pattern-inside: |
+                      $V = $Q
+                      ...
+                      $C.executemany($V, ...)
+                  - pattern-inside: |
+                      $V = $Q
+                      ...
+                      sqlalchemy.text($V, ...)
+                  - pattern-inside: |
+                      $V = $Q
+                      ...
+                      $M.objects.raw($V, ...)
+              - pattern: $V = $Q
+      - metavariable-pattern:
+          metavariable: $Q
+          patterns:
+            - pattern-either:
+                - pattern: '"$S" + $X'
+                - pattern: '"$S" % $X'
+                - pattern: '"$S".format(...)'
+                - pattern: f"..."
+            # placeholders joined in (", ".join(["%s"] * n)) or a number are no injection
+            - pattern-not: '"$S" % ", ".join(...)'
+            - pattern-not: '"$S" % (", ".join(...),)'
+            - pattern-not: '"$S".format(", ".join(...))'
+            - pattern-not: '"$S" % len(...)'
+            - pattern-not: '"$S" + str(len(...))'
+      # the text starts like a query
+      - metavariable-regex:
+          metavariable: $Q
+          regex: (?is)^\(?\s*f?r?("""|'''|"|')\s*(select|insert|update|delete|replace|merge|with)\s
+      # a value named like a column, table or sort order is usually the app's own identifier (the taint rule still
+      # reports one that comes from a request)
+      - metavariable-regex:
+          metavariable: $Q
+          regex: (?is)^(?!.*([+%,(]\s*[\w.]*(column|table|order|sort|field|cols|limit|offset)\w*\s*([+,)]|$)|\{[\w.]*(column|table|order|sort|field|cols|limit|offset)\w*(![rsa])?(:[^}]*)?\}))
+      - focus-metavariable: $Q

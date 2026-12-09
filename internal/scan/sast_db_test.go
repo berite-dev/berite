@@ -525,7 +525,8 @@ func TestSASTCapE2E(t *testing.T) {
 	root := t.TempDir()
 	s, ctx := e2eService(t, root)
 	s.Images["bandit"], s.Images["gosec"], s.Images["opengrep"] = os.Getenv("BERITE_BANDIT_IMAGE"), os.Getenv("BERITE_GOSEC_IMAGE"), os.Getenv("BERITE_OPENGREP_IMAGE")
-	s.OpengrepRules, _ = filepath.Abs("../../rules")
+	// JavaScript rules only: Opengrep reports web.js alone, so only Bandit goes over the report cap at scan 2
+	s.OpengrepRules, _ = filepath.Abs("testdata/merge/rules-js")
 	s.SASTMinSeverity = "low"
 	app := filepath.Join(root, "app")
 	os.MkdirAll(filepath.Join(app, "gox"), 0o700)

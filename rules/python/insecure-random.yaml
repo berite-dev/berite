@@ -1,0 +1,41 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.python.insecure-random
+    message: >-
+      A token, password, key, salt, one-time code or session id is made with the random module. Its output can
+      be predicted from earlier values, so an attacker can guess the secret.
+    severity: MEDIUM
+    languages: [python]
+    metadata:
+      # 330 and 338: other scanners file the random module under one or the other
+      cwe: ["CWE-338", "CWE-330"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use the secrets module instead of random (its token_hex, choice and randbelow functions, or its URL-safe
+        token helper).
+    patterns:
+      - pattern: random.$F(...)
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(random|randint|randrange|choice|choices|sample|getrandbits|randbytes|uniform|shuffle)$
+      - pattern-either:
+          # stored under a secret-looking name
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: $V = ...
+                  - pattern-inside: $V += ...
+                  - pattern-inside: $O.$V = ...
+                  - pattern-inside: $D[$V] = ...
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i).*(token|secret|passw|pwd|nonce|salt|otp|api_?key|session_?id|csrf|reset_?code|verif\w*code|auth\w*code|invite\w*code|activation|one_?time)
+          # inside a function that makes one
+          - patterns:
+              - pattern-inside: |
+                  def $FN(...):
+                    ...
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: (?i).*(token|secret|passw|nonce|salt|otp|api_?key|session_?id|csrf|reset_?code|verif\w*code|auth_?code|invite_?code|activation_?code)

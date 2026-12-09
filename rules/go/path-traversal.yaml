@@ -1,0 +1,146 @@
+# Berite rule pack, Go. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.go.path-traversal
+    message: >-
+      Request data picks a file path that is opened, read, written, deleted or served (os and ioutil file calls,
+      http.ServeFile, gin and echo File and Attachment, fiber SendFile), also through filepath.Join. With ../ an
+      attacker can reach any file the server can read or write.
+    severity: HIGH
+    languages: [go]
+    metadata:
+      cwe: ["CWE-22"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep only the file name (filepath.Base) or look it up in a fixed list. For a sub-path, open it through an
+        os.Root for the base directory (Go 1.24+), or check with filepath.IsLocal before joining. filepath.Join
+        and filepath.Clean alone keep leading ../ parts.
+    mode: taint
+    # >>> shared Go request sources (rules/go/README.md); edit in gen.py, not here
+    # test code and vendored modules are not the app's request handling
+    paths:
+      exclude: ["*_test.go", "testdata/", "vendor/", "*test/", "examples/", "example/"]
+    pattern-sources:
+      # net/http: what the client sets on an *http.Request (form and query values, body, headers, cookies, URL)
+      - patterns:
+          - pattern: "($R : *http.Request).$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(FormValue|PostFormValue|FormFile|Cookie|Cookies|Referer|UserAgent|PathValue|MultipartReader|BasicAuth)$
+      - patterns:
+          - pattern: "($R : *http.Request).$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # gin
+      - patterns:
+          - pattern-either:
+              - pattern: "($C : *gin.Context).$M(...)"
+              - pattern: "($C : *gin.Context).Request.$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Query|DefaultQuery|GetQuery|QueryArray|GetQueryArray|QueryMap|GetQueryMap|Param|PostForm|DefaultPostForm|GetPostForm|PostFormArray|GetPostFormArray|PostFormMap|GetPostFormMap|FormFile|MultipartForm|GetHeader|Cookie|GetRawData)$
+      - patterns:
+          - pattern: "($C : *gin.Context).Request.$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # echo
+      - patterns:
+          - pattern-either:
+              - pattern: "($C : echo.Context).$M(...)"
+              - pattern: "($C : echo.Context).Request().$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(QueryParam|QueryParams|QueryString|Param|ParamValues|FormValue|FormParams|FormFile|MultipartForm|Cookie|Cookies)$
+      - patterns:
+          - pattern: "($C : echo.Context).Request().$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # fiber
+      - patterns:
+          - pattern: "($C : *fiber.Ctx).$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Params|Query|Queries|FormValue|FormFile|Body|BodyRaw|Get|Cookies|OriginalURL|Path|AllParams)$
+      # chi, gorilla/mux and httprouter path parameters
+      - pattern: chi.URLParam(...)
+      - pattern: chi.URLParamFromCtx(...)
+      - pattern: mux.Vars(...)
+      - pattern: "($P : httprouter.Params).ByName(...)"
+      # a struct the framework fills from the body, query or path (c.ShouldBindJSON(&req))
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: "($C : *gin.Context).$M(&$X, ...)"
+              - pattern: "($C : echo.Context).$M(&$X)"
+              - pattern: "($C : *fiber.Ctx).$M(&$X)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Bind|BindJSON|BindXML|BindQuery|BindUri|BindHeader|BindWith|ShouldBind|ShouldBindJSON|ShouldBindXML|ShouldBindQuery|ShouldBindUri|ShouldBindHeader|ShouldBindWith|ShouldBindBodyWith|BodyParser|QueryParser|ParamsParser|ReqHeaderParser)$
+          - focus-metavariable: $X
+      - by-side-effect: true
+        patterns:
+          - pattern: "json.NewDecoder(($R : *http.Request).Body).Decode(&$X)"
+          - focus-metavariable: $X
+    # <<< shared Go request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: os.Open($P)
+              - pattern: os.OpenFile($P, ...)
+              - pattern: os.ReadFile($P)
+              - pattern: os.WriteFile($P, ...)
+              - pattern: os.Create($P)
+              - pattern: os.Remove($P)
+              - pattern: os.RemoveAll($P)
+              - pattern: os.Mkdir($P, ...)
+              - pattern: os.MkdirAll($P, ...)
+              - pattern: os.ReadDir($P)
+              - pattern: os.Rename($P, ...)
+              - pattern: os.Rename($OLD, $P)
+              - pattern: os.Chmod($P, ...)
+              - pattern: os.Symlink($OLD, $P)
+              - pattern: ioutil.ReadFile($P)
+              - pattern: ioutil.WriteFile($P, ...)
+              - pattern: ioutil.ReadDir($P)
+              - pattern: http.ServeFile($W, $R, $P)
+              - pattern: http.Dir($P)
+              - pattern: "($C : *gin.Context).File($P)"
+              - pattern: "($C : *gin.Context).FileAttachment($P, ...)"
+              - pattern: "($C : *gin.Context).SaveUploadedFile($F, $P)"
+              - pattern: "($C : echo.Context).File($P)"
+              - pattern: "($C : echo.Context).Attachment($P, ...)"
+              - pattern: "($C : echo.Context).Inline($P, ...)"
+              - pattern: "($C : *fiber.Ctx).SendFile($P, ...)"
+              - pattern: "($C : *fiber.Ctx).Download($P, ...)"
+              - pattern: "($C : *fiber.Ctx).SaveFile($F, $P)"
+          - focus-metavariable: $P
+    # >>> shared Go sanitizers (rules/go/README.md); edit in gen.py, not here
+    pattern-sanitizers:
+      # numbers, booleans, ids, addresses and lengths can't carry an attack string
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(strconv\.(Atoi|ParseInt|ParseUint|ParseFloat|ParseBool)|uuid\.(Parse|MustParse|FromString)|len|net\.ParseIP|netip\.ParseAddr|time\.Parse\w*)$
+      # a call named like a check or an escaper (html.EscapeString, url.QueryEscape, ldap.EscapeFilter,
+      # isValidName, sanitizePath); not filepath.Clean, which keeps leading ../
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^(?!.*unescape)([\w.]*\.)?\w*(sanitiz|valid|escape|quote|allowed|allowlist|whitelist)\w*$
+    # <<< shared Go sanitizers
+      # only the last part of the path is kept
+      - pattern: filepath.Base(...)
+      - pattern: path.Base(...)
+      # a value checked to stay inside its directory
+      - patterns:
+          - pattern-inside: |
+              if filepath.IsLocal($X) {
+                ...
+              }
+          - pattern: $X

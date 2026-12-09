@@ -532,7 +532,8 @@ func TestUnparsedGaps(t *testing.T) {
 	}
 }
 
-// TestSASTTargets: Opengrep runs only with a JavaScript/TypeScript or Ruby file (or a template) outside node_modules.
+// TestSASTTargets: Opengrep runs only with a code file it reads (JavaScript/TypeScript, Ruby, Python, ...) or a template
+// outside node_modules.
 func TestSASTTargets(t *testing.T) {
 	dir := t.TempDir()
 	open := func() *os.Root {
@@ -545,9 +546,13 @@ func TestSASTTargets(t *testing.T) {
 	}
 	os.MkdirAll(filepath.Join(dir, "node_modules", "x"), 0o700)
 	os.WriteFile(filepath.Join(dir, "node_modules", "x", "index.js"), nil, 0o600)
+	os.WriteFile(filepath.Join(dir, "README.md"), nil, 0o600)
+	if py, gomod, og, _, _, _, _ := sastTargets(open()); py || gomod || og {
+		t.Errorf("node_modules only: %v %v %v", py, gomod, og)
+	}
 	os.WriteFile(filepath.Join(dir, "main.py"), nil, 0o600)
-	if py, gomod, og, _, _, _, _ := sastTargets(open()); !py || gomod || og {
-		t.Errorf("py + node_modules only: %v %v %v", py, gomod, og)
+	if py, gomod, og, _, _, _, _ := sastTargets(open()); !py || gomod || !og {
+		t.Errorf("py + node_modules: %v %v %v", py, gomod, og)
 	}
 	os.WriteFile(filepath.Join(dir, "app.tsx"), nil, 0o600)
 	if _, _, og, _, _, _, _ := sastTargets(open()); !og {
@@ -577,7 +582,7 @@ func TestSASTTargets(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "ok.js"), []byte("// café\n"), 0o600)
 	os.WriteFile(filepath.Join(dir, "x.py"), []byte("# caf\xe9\n"), 0o600)
 	if _, _, og, unparsed, invalid, _, scripts := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Gemfile Rakefile a.html.haml plain show.html.erb]" ||
-		fmt.Sprint(invalid) != "[l1.rb show.html.erb]" || fmt.Sprint(scripts) != "map[tool:Ruby]" {
+		fmt.Sprint(invalid) != "[l1.rb show.html.erb x.py]" || fmt.Sprint(scripts) != "map[tool:Ruby]" {
 		t.Errorf("Ruby targets and unparsed files: %v %v %v %v", og, unparsed, invalid, scripts)
 	}
 }
@@ -839,6 +844,61 @@ func TestSASTTargetsDotnet(t *testing.T) {
 	slices.SortFunc(gaps, func(a, b coverageGap) int { return strings.Compare(a.File, b.File) })
 	if len(gaps) != 2 || gaps[0].File != "Core/Models/Data.cs" || gaps[0].Ecosystem != "C#" || gaps[1].Ecosystem != "Apex" ||
 		!gaps[1].blind || !strings.HasPrefix(gaps[1].Reason, "Opengrep checked this file only in part") {
+		t.Errorf("partial parse gaps %+v", gaps)
+	}
+}
+
+// TestSASTTargetsPythonGo: .py/.pyi and .go files run Opengrep with ecosystems Python and Go (.pyw is not read by its
+// parser), an executable #! python script is a Python script, and vendor/ next to a go.mod is left out (one non-blind
+// Go gap) unless another dir named vendor would be hidden too. A Go file Opengrep parses only in part (error recorded
+// from Opengrep 2.1.0) is a blind Go gap.
+func TestSASTTargetsPythonGo(t *testing.T) {
+	for p, want := range map[string]string{"app.py": "Python", "stubs/x.pyi": "Python", "gui.pyw": "", "main.go": "Go",
+		"go.mod": "", "a/b.go": "Go"} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p, s string, mode os.FileMode) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte(s), mode)
+	}
+	put("web/app.py", "import os\n", 0o600)
+	put("bin/tool", "#!/usr/bin/env python3\nimport os\n", 0o700)
+	put("bin/notes", "#!/usr/bin/env python3\n", 0o600)
+	put("go.mod", "module example.com/m\n", 0o600)
+	put("main.go", "package main\n", 0o600)
+	put("vendor/github.com/x/y/y.go", "package y\n", 0o600)
+	run := func() (py, gomod, og bool, unparsed, skip []string, scripts map[string]string, gaps []coverageGap) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		py, gomod, og, unparsed, _, skip, scripts = sastTargets(r)
+		return py, gomod, og, unparsed, skip, scripts, skipGaps(r, append(skip, "crate/target"))
+	}
+	py, gomod, og, unparsed, skip, scripts, gaps := run()
+	if !py || !gomod || !og || unparsed != nil || fmt.Sprint(skip) != "[vendor]" || fmt.Sprint(scripts) != "map[bin/tool:Python]" {
+		t.Fatalf("py %v gomod %v og %v unparsed %v skip %v scripts %v", py, gomod, og, unparsed, skip, scripts)
+	}
+	if got := gapLines(gaps); got != "[. code Rust 1 [crate/target] false . code Go 1 [vendor] false]" {
+		t.Errorf("skip gaps %v", got)
+	}
+	// --exclude=vendor would also hide this one, so both are scanned
+	put("web/static/vendor/lib.py", "x = 1\n", 0o600)
+	if _, _, _, _, skip, _, _ := run(); len(skip) != 0 {
+		t.Errorf("skip with a second vendor dir: %v", skip)
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/pkg/broken.go", "start": {"line": 3, "col": 1, "offset": 0}, "end": {"line": 3, "col": 10, "offset": 9}}]],
+	 "message": "Syntax error at line /src/pkg/broken.go:3", "path": "/src/pkg/broken.go"}]}`
+	gaps = nil
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(gaps) != 1 || gaps[0].File != "pkg/broken.go" || gaps[0].Ecosystem != "Go" || !gaps[0].blind {
 		t.Errorf("partial parse gaps %+v", gaps)
 	}
 }

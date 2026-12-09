@@ -50,6 +50,8 @@ For Java, Kotlin and Scala, a file that Opengrep can parse only in part gets a `
 
 The same holds for C#, Visual Basic and Apex, for example with some newer C# syntax or Apex DML that runs in user mode (`update as user`). Opengrep reads every `.cls` file as Apex, so a LaTeX class file can show up as an Apex gap.
 
+For Python and Go, Opengrep reads `.py`, `.pyi` and `.go` files and executable scripts that start with a `#!` line naming python; a file it can parse only in part gets a `code` gap, and its earlier findings stay open. It leaves vendored Go modules (`vendor/` next to a `go.mod`) out on purpose: one Go `code` gap names the folder, and findings already in it stay open.
+
 `unchecked_dependencies` on the scan counts only the `vulnerabilities` gaps.
 
 Findings in a file or service with a gap stay as they were. Berite won't mark them fixed just because nothing was checked.

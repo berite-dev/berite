@@ -1,0 +1,43 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.python.cookie-insecure
+    message: >-
+      A session or auth cookie is sent without its protection flags (Django or Flask settings with
+      SESSION_COOKIE_SECURE, CSRF_COOKIE_SECURE or SESSION_COOKIE_HTTPONLY off, or set_cookie with secure or
+      httponly False). Scripts in the page can read it, or it travels over plain HTTP.
+    severity: MEDIUM
+    languages: [python]
+    metadata:
+      cwe: ["CWE-614", "CWE-1004"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep SESSION_COOKIE_SECURE, CSRF_COOKIE_SECURE and SESSION_COOKIE_HTTPONLY True in production settings,
+        and set session or token cookies with set_cookie(..., secure=True, httponly=True, samesite="Lax").
+    paths:
+      exclude: ["tests/", "test/", "*_test.py", "test_*.py", "*dev*", "*local*"]
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: $NAME = False
+              - pattern: $APP.config[$NAME] = False
+              - pattern: $APP.config.update(..., $NAME=False, ...)
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: ^["']?(SESSION_COOKIE_SECURE|CSRF_COOKIE_SECURE|SESSION_COOKIE_HTTPONLY|REMEMBER_COOKIE_SECURE|REMEMBER_COOKIE_HTTPONLY|LANGUAGE_COOKIE_SECURE)["']?$
+          - pattern-not-inside: |
+              def $F(...):
+                ...
+      - pattern: $RESP.set_cookie(..., secure=False, ...)
+      - pattern: $RESP.set_cookie(..., httponly=False, ...)
+      # a session or auth cookie set without HttpOnly
+      - patterns:
+          - pattern: $RESP.set_cookie($KEY, ...)
+          - pattern-not: $RESP.set_cookie(..., httponly=True, ...)
+          # clearing a cookie (empty value) sends nothing to protect
+          - pattern-not: $RESP.set_cookie($KEY, "", ...)
+          - pattern-not: $RESP.set_cookie($KEY, value="", ...)
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: (?i)^(key=)?["'][\w.-]*(session|sess_?id|auth|token|jwt|remember)[\w.-]*["']$

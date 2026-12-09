@@ -140,14 +140,9 @@ func TestSASTMergeE2E(t *testing.T) {
 	if sc6 := runScan(t, ctx, s, app, true); byID(sastRows(t, ctx, s.Pool, app), mShell.id).status != "open" {
 		t.Fatalf("scan 6 (Opengrep did not read app.py): %+v %+v", sc6, sastRows(t, ctx, s.Pool, app))
 	}
-	// 7. Opengrep not run at all (no file it has rules for): kept open
-	s.OpengrepRules = rules
-	os.Rename(filepath.Join(app, "web.js"), filepath.Join(root, "web.js"))
-	if sc7 := runScan(t, ctx, s, app, true); byID(sastRows(t, ctx, s.Pool, app), mShell.id).status != "open" {
-		t.Fatalf("scan 7 (Opengrep not run): %+v %+v", sc7, sastRows(t, ctx, s.Pool, app))
-	}
+	// 7. (Opengrep reads every .py file now, so a Python tree always runs it: "not run" can't happen with app.py)
 	// 8. both ran, neither reports it: fixed; the merged md5 finding is still open
-	os.Rename(filepath.Join(root, "web.js"), filepath.Join(app, "web.js"))
+	s.OpengrepRules = rules
 	sc8 := runScan(t, ctx, s, app, true)
 	eight := sastRows(t, ctx, s.Pool, app)
 	if byID(eight, mShell.id).status != "fixed" || at(eight, "app.py", md5, both[md5]).status != "open" || *sc8.FixedFindings != 1 {

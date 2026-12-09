@@ -1,0 +1,130 @@
+# Berite rule pack, Go. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.go.ssrf
+    message: >-
+      Request data picks the URL or host the server sends a request to (http.Get, Post, NewRequest, an
+      http.Client, net.Dial). An attacker can make the server call internal services or cloud metadata endpoints
+      (SSRF).
+    severity: HIGH
+    languages: [go]
+    metadata:
+      cwe: ["CWE-918"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep the scheme and host fixed in code and put request data only in the path or query, escaped with
+        url.PathEscape or url.Values. If the host must vary, check it against an allow list after url.Parse, and
+        block private and link-local addresses in the dialer (net.Dialer Control).
+    mode: taint
+    # >>> shared Go request sources (rules/go/README.md); edit in gen.py, not here
+    # test code and vendored modules are not the app's request handling
+    paths:
+      exclude: ["*_test.go", "testdata/", "vendor/", "*test/", "examples/", "example/"]
+    pattern-sources:
+      # net/http: what the client sets on an *http.Request (form and query values, body, headers, cookies, URL)
+      - patterns:
+          - pattern: "($R : *http.Request).$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(FormValue|PostFormValue|FormFile|Cookie|Cookies|Referer|UserAgent|PathValue|MultipartReader|BasicAuth)$
+      - patterns:
+          - pattern: "($R : *http.Request).$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # gin
+      - patterns:
+          - pattern-either:
+              - pattern: "($C : *gin.Context).$M(...)"
+              - pattern: "($C : *gin.Context).Request.$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Query|DefaultQuery|GetQuery|QueryArray|GetQueryArray|QueryMap|GetQueryMap|Param|PostForm|DefaultPostForm|GetPostForm|PostFormArray|GetPostFormArray|PostFormMap|GetPostFormMap|FormFile|MultipartForm|GetHeader|Cookie|GetRawData)$
+      - patterns:
+          - pattern: "($C : *gin.Context).Request.$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # echo
+      - patterns:
+          - pattern-either:
+              - pattern: "($C : echo.Context).$M(...)"
+              - pattern: "($C : echo.Context).Request().$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(QueryParam|QueryParams|QueryString|Param|ParamValues|FormValue|FormParams|FormFile|MultipartForm|Cookie|Cookies)$
+      - patterns:
+          - pattern: "($C : echo.Context).Request().$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # fiber
+      - patterns:
+          - pattern: "($C : *fiber.Ctx).$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Params|Query|Queries|FormValue|FormFile|Body|BodyRaw|Get|Cookies|OriginalURL|Path|AllParams)$
+      # chi, gorilla/mux and httprouter path parameters
+      - pattern: chi.URLParam(...)
+      - pattern: chi.URLParamFromCtx(...)
+      - pattern: mux.Vars(...)
+      - pattern: "($P : httprouter.Params).ByName(...)"
+      # a struct the framework fills from the body, query or path (c.ShouldBindJSON(&req))
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: "($C : *gin.Context).$M(&$X, ...)"
+              - pattern: "($C : echo.Context).$M(&$X)"
+              - pattern: "($C : *fiber.Ctx).$M(&$X)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Bind|BindJSON|BindXML|BindQuery|BindUri|BindHeader|BindWith|ShouldBind|ShouldBindJSON|ShouldBindXML|ShouldBindQuery|ShouldBindUri|ShouldBindHeader|ShouldBindWith|ShouldBindBodyWith|BodyParser|QueryParser|ParamsParser|ReqHeaderParser)$
+          - focus-metavariable: $X
+      - by-side-effect: true
+        patterns:
+          - pattern: "json.NewDecoder(($R : *http.Request).Body).Decode(&$X)"
+          - focus-metavariable: $X
+    # <<< shared Go request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: http.Get($U)
+              - pattern: http.Head($U)
+              - pattern: http.Post($U, ...)
+              - pattern: http.PostForm($U, ...)
+              - pattern: http.NewRequest($M, $U, ...)
+              - pattern: http.NewRequestWithContext($CTX, $M, $U, ...)
+              - pattern: "($C : *http.Client).Get($U)"
+              - pattern: "($C : *http.Client).Head($U)"
+              - pattern: "($C : *http.Client).Post($U, ...)"
+              - pattern: "($C : *http.Client).PostForm($U, ...)"
+              - pattern: net.Dial($N, $U)
+              - pattern: net.DialTimeout($N, $U, ...)
+              - pattern: "($D : *net.Dialer).Dial($N, $U)"
+              - pattern: "($D : *net.Dialer).DialContext($CTX, $N, $U)"
+          - focus-metavariable: $U
+    # >>> shared Go sanitizers (rules/go/README.md); edit in gen.py, not here
+    pattern-sanitizers:
+      # numbers, booleans, ids, addresses and lengths can't carry an attack string
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(strconv\.(Atoi|ParseInt|ParseUint|ParseFloat|ParseBool)|uuid\.(Parse|MustParse|FromString)|len|net\.ParseIP|netip\.ParseAddr|time\.Parse\w*)$
+      # a call named like a check or an escaper (html.EscapeString, url.QueryEscape, ldap.EscapeFilter,
+      # isValidName, sanitizePath); not filepath.Clean, which keeps leading ../
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^(?!.*unescape)([\w.]*\.)?\w*(sanitiz|valid|escape|quote|allowed|allowlist|whitelist)\w*$
+    # <<< shared Go sanitizers
+      # a URL whose scheme and host are fixed in code: request data only picks the path or query
+      - patterns:
+          - pattern-either:
+              - pattern: '"$S" + $X'
+              - pattern: fmt.Sprintf("$S", ...)
+          - metavariable-regex:
+              metavariable: $S
+              regex: ^"?https?://[^/%"]+/
