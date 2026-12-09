@@ -182,7 +182,7 @@ func TestPRStatusIaCGap(t *testing.T) {
 // finish stores at most about maxGapsJSON of gaps, whatever the scan found; the migration trims rows stored before.
 func TestFinishCapsGaps(t *testing.T) {
 	root := t.TempDir()
-	s, ctx := e2eService(t, root)
+	s, ctx := dbService(t, root)
 	var gaps []coverageGap
 	for i := range 20000 {
 		gaps = append(gaps, coverageGap{File: strconv.Itoa(i) + ".js", Check: "code", Ecosystem: "JavaScript", Count: 1, Examples: []string{}, Reason: "could not be parsed"})

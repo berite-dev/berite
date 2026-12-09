@@ -277,7 +277,7 @@ func TestReachabilityE2E(t *testing.T) {
 // finished scan + the interval, only on an asset's newest scan. Needs DATABASE_URL.
 func TestRescanDB(t *testing.T) {
 	root := t.TempDir()
-	s, ctx := e2eService(t, root)
+	s, ctx := dbService(t, root)
 	s.DASTTargets = []string{"http://shop.test:3000"}
 	p := func(n string) string { return root + "/" + n }
 	repoURL := "https://github.com/berite-test/" + randHex(4)

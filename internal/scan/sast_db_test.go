@@ -40,7 +40,7 @@ func rolePool(t *testing.T, ctx context.Context, role string) *pgxpool.Pool {
 // import fixes only its own tool's findings on its own asset, and a scan never fixes imported ones.
 func TestImports(t *testing.T) {
 	root := t.TempDir()
-	s, ctx := e2eService(t, root)
+	s, ctx := dbService(t, root)
 	owner := s.Pool
 	app := filepath.Join(root, "app")
 	os.Mkdir(app, 0o700)
@@ -261,7 +261,7 @@ func TestImports(t *testing.T) {
 // network address; a failed import's staged rows are deleted.
 func TestImportLimits(t *testing.T) {
 	root := t.TempDir()
-	s, ctx := e2eService(t, root)
+	s, ctx := dbService(t, root)
 	owner := s.Pool
 	app := filepath.Join(root, "app")
 	os.Mkdir(app, 0o700)

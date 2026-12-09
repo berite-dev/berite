@@ -16,11 +16,11 @@ import (
 	"time"
 )
 
-// cloudDBService is an e2eService for the cloud lifecycle tests: every cloud scan, finding, job and provider row is
+// cloudDBService is a dbService for the cloud lifecycle tests: every cloud scan, finding, job and provider row is
 // deleted before and after.
 func cloudDBService(t *testing.T) (*Service, context.Context) {
 	t.Helper()
-	s, ctx := e2eService(t, t.TempDir())
+	s, ctx := dbService(t, t.TempDir())
 	clean := func() {
 		c := context.Background()
 		s.Pool.Exec(c, "DELETE FROM finding WHERE kind = 'cloud'")
