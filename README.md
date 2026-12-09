@@ -22,7 +22,7 @@ Status: version 0.2.0. It's early, so expect rough edges and breaking changes be
 
 ## Quick start
 
-Needs Docker Engine 26+ with Compose v2, and about 7 GB of free disk for the vulnerability data. Use rootless Docker or a server or VM that does nothing else: the worker reaches Docker only through `docker-guard`, but the guard itself holds the Docker socket.
+Needs Docker Engine 26+ with Compose 2.20.2+, and about 7 GB of free disk for the vulnerability data. Use rootless Docker or a server or VM that does nothing else: the worker reaches Docker only through `docker-guard`, but the guard itself holds the Docker socket.
 
 ```sh
 git clone https://github.com/berite-dev/berite.git && cd berite

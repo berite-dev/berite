@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-27
+revision_date: 2026-12-09
 ---
 
 # Prerequisites
@@ -40,7 +40,7 @@ Run one `worker` per database, as the shipped `compose.yaml` does. Two workers t
 
 ## Software
 
-- Linux with **Docker Engine 26 or later** and the **Docker Compose v2** plugin (`docker compose`, not `docker-compose`). `docker-guard` hands folders to the scanners as volume subpaths, which need Engine 26 (Docker API 1.45). Berite is tested with Docker Engine 29.10 and Compose 5.7.
+- Linux with **Docker Engine 26 or later** and the **Docker Compose plugin 2.20.2 or later** (`docker compose`, not `docker-compose`). `docker-guard` hands folders to the scanners as volume subpaths, which need Engine 26 (Docker API 1.45). Older Compose versions refuse `compose.yaml`'s healthcheck `start_interval`. Berite is tested with Docker Engine 29.10 and Compose 5.7.
 - `git` to get the source, and `openssl` to make passwords and keys.
 - Internet access from the server, once for building the images and daily for vulnerability data. A server without internet access works too; see [Air-gapped installs](vulnerability-data.md#air-gapped-installs).
 
