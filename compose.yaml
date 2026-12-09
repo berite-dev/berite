@@ -288,7 +288,7 @@ services:
     cpus: 0.25
     pids_limit: 32
     volumes:
-      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - { type: bind, source: "${DOCKER_SOCKET:-/var/run/docker.sock}", target: /var/run/docker.sock, bind: { create_host_path: false } }
       - docker-proxy:/run/docker-proxy
 
   # The only service with the Docker socket. worker and dbupdate reach Docker only through its unix socket in the
@@ -325,15 +325,15 @@ services:
       BERITE_GIT_NETWORK: ${BERITE_GIT_NETWORK:-berite_git}
       BERITE_CLOUD_NETWORK: ${BERITE_CLOUD_NETWORK:-berite_cloud}
     volumes:
-      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - { type: bind, source: "${DOCKER_SOCKET:-/var/run/docker.sock}", target: /var/run/docker.sock, bind: { create_host_path: false } }
       - docker-guard:/run/docker-guard
       - { type: bind, source: "${BERITE_SCAN_ROOT}", target: "${BERITE_SCAN_ROOT}", read_only: true, bind: { create_host_path: false } }
       - vulndb:${BERITE_VULNDB_DIR}:ro
       - blobs:${BERITE_BLOB_DIR}:ro
-      - ${BERITE_GCP_CREDENTIALS_FILE:-/dev/null}:${BERITE_GCP_CREDENTIALS_FILE:-/run/berite-no-gcp-key}:ro
-      - ${BERITE_AZURE_CA_FILE:-/dev/null}:${BERITE_AZURE_CA_FILE:-/run/berite-no-azure-ca}:ro
-      - ${BERITE_OCI_KEY_FILE:-/dev/null}:${BERITE_OCI_KEY_FILE:-/run/berite-no-oci-key}:ro
-      - ${BERITE_OCI_CA_FILE:-/dev/null}:${BERITE_OCI_CA_FILE:-/run/berite-no-oci-ca}:ro
+      - { type: bind, source: "${BERITE_GCP_CREDENTIALS_FILE:-/dev/null}", target: "${BERITE_GCP_CREDENTIALS_FILE:-/run/berite-no-gcp-key}", read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${BERITE_AZURE_CA_FILE:-/dev/null}", target: "${BERITE_AZURE_CA_FILE:-/run/berite-no-azure-ca}", read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${BERITE_OCI_KEY_FILE:-/dev/null}", target: "${BERITE_OCI_KEY_FILE:-/run/berite-no-oci-key}", read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${BERITE_OCI_CA_FILE:-/dev/null}", target: "${BERITE_OCI_CA_FILE:-/run/berite-no-oci-ca}", read_only: true, bind: { create_host_path: false } }
       # The guard resolves the Go module cache's real path; a typo fails `up` instead of creating an empty dir.
       - { type: bind, source: "${BERITE_GO_MODCACHE:-/dev/null}", target: "${BERITE_GO_MODCACHE:-/run/berite-no-go-modcache}", read_only: true, bind: { create_host_path: false } }
     healthcheck:
@@ -512,11 +512,12 @@ services:
       - docker-guard:/run/docker-guard:ro # the checked Docker API; the worker never sees the Docker socket
       # The GCP service account key and OCI API key (0400, owner SCAN_UID) at their host paths, which the Prowler
       # sandbox binds ro.
-      # Unset = /dev/null on a path nothing reads.
-      - ${BERITE_GCP_CREDENTIALS_FILE:-/dev/null}:${BERITE_GCP_CREDENTIALS_FILE:-/run/berite-no-gcp-key}:ro
-      - ${BERITE_AZURE_CA_FILE:-/dev/null}:${BERITE_AZURE_CA_FILE:-/run/berite-no-azure-ca}:ro
-      - ${BERITE_OCI_KEY_FILE:-/dev/null}:${BERITE_OCI_KEY_FILE:-/run/berite-no-oci-key}:ro
-      - ${BERITE_OCI_CA_FILE:-/dev/null}:${BERITE_OCI_CA_FILE:-/run/berite-no-oci-ca}:ro
+      # Unset = /dev/null on a path nothing reads. Long syntax (here, in docker-guard and for DOCKER_SOCKET): a missing
+      # file fails `up` instead of Docker creating a root-owned directory at that path.
+      - { type: bind, source: "${BERITE_GCP_CREDENTIALS_FILE:-/dev/null}", target: "${BERITE_GCP_CREDENTIALS_FILE:-/run/berite-no-gcp-key}", read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${BERITE_AZURE_CA_FILE:-/dev/null}", target: "${BERITE_AZURE_CA_FILE:-/run/berite-no-azure-ca}", read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${BERITE_OCI_KEY_FILE:-/dev/null}", target: "${BERITE_OCI_KEY_FILE:-/run/berite-no-oci-key}", read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${BERITE_OCI_CA_FILE:-/dev/null}", target: "${BERITE_OCI_CA_FILE:-/run/berite-no-oci-ca}", read_only: true, bind: { create_host_path: false } }
     healthcheck:
       disable: true # no HTTP listener in the worker role; "berite healthcheck" only probes /healthz
 

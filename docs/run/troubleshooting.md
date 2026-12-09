@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-08
+revision_date: 2026-12-09
 ---
 
 # Troubleshooting
@@ -100,9 +100,10 @@ Read it with `docker compose logs worker` (or `api`), fix `.env`, and run `docke
 | `BERITE_OCI_TENANCY_ID: want the tenancy's OCID …` | Use the OCID from the tenancy's details, `ocid1.tenancy.…`, not a compartment's. |
 | `BERITE_OCI_USER_ID: want the API key user's OCID …` | Use the user's OCID, `ocid1.user.…`, not its name. |
 | `BERITE_OCI_REGION: want the tenancy's home region …` | Use the region identifier, for example `us-ashburn-1`, not its display name. |
-| `BERITE_OCI_KEY_FILE: want …` | Give the absolute path of the API private key (PEM, RSA) that `SCAN_UID` can read. A key with a passphrase is refused; write a copy without it with `openssl rsa -in berite-oci.pem -out berite-oci-plain.pem`. If the path didn't exist when you started Compose, Docker made an empty directory there: delete it, then put the key file there. |
+| `BERITE_OCI_KEY_FILE: want …` | Give the absolute path of the API private key (PEM, RSA) that `SCAN_UID` can read. A key with a passphrase is refused; write a copy without it with `openssl rsa -in berite-oci.pem -out berite-oci-plain.pem`. If the file doesn't exist, `docker compose up` stops before Berite starts, with `bind source path does not exist: <path>`; put the key file at that path and start again. |
 | `BERITE_OCI_KEY_FILE: the key is readable by other users (chmod 0400)` | Run `chmod 0400` on the key file, or `0440` if the group needs it, then restart the worker. |
-| `refers to undefined volume <name>` (from `docker compose`) | A credential or CA file setting such as `BERITE_OCI_KEY_FILE` or `BERITE_GCP_CREDENTIALS_FILE` is a relative path. Use the absolute path. |
+| `bind source path does not exist: <path>` (from `docker compose up`) | A credential or CA file setting such as `BERITE_OCI_KEY_FILE` or `BERITE_GCP_CREDENTIALS_FILE`, or `DOCKER_SOCKET`, names a file that doesn't exist. Put the file there or fix the path, then start again. |
+| `mount path must be absolute` (from `docker compose up`) | A credential or CA file setting such as `BERITE_OCI_KEY_FILE` or `BERITE_GCP_CREDENTIALS_FILE` is a relative path. Use the absolute path. |
 | `BERITE_OCI_ENDPOINT_URL: want https://<host>[:port] of an OCI-compatible API` | Use `https://`, no path, and a port from 1 to 65535 or none, for example `https://floci-oci:4599`. |
 | `BERITE_OCI_ENDPOINT_URL needs BERITE_OCI_TENANCY_ID, …` | Set the four OCI settings too, or empty `BERITE_OCI_ENDPOINT_URL`. |
 | `BERITE_OCI_CA_FILE needs BERITE_OCI_ENDPOINT_URL` | The CA file is only for an emulator. Empty `BERITE_OCI_CA_FILE` to scan real OCI. |
