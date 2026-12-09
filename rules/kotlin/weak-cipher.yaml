@@ -1,0 +1,33 @@
+# Berite rule pack, Kotlin. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.kotlin.weak-cipher
+    message: >-
+      Data is encrypted with a broken or weak cipher or mode (DES, 3DES, RC2, RC4, Blowfish, ECB, or "AES" with no
+      mode, which the JDK runs as ECB). An attacker can recover or tamper with the data.
+    severity: MEDIUM
+    languages: [kotlin]
+    paths:
+      exclude: ["src/test/", "test/", "*Test.kt", "*Tests.kt"]
+    metadata:
+      cwe: ["CWE-327"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use an authenticated mode: Cipher.getInstance("AES/GCM/NoPadding") with a fresh random 12-byte IV for every
+        message, or ChaCha20-Poly1305. Keep old ciphers only to read legacy data.
+    pattern-either:
+      - patterns:
+          - pattern: Cipher.getInstance($ALG, ...)
+          - metavariable-regex:
+              metavariable: $ALG
+              regex: (?i)^"(des|desede|tripledes|3des|rc2|rc4|arcfour|arc4|blowfish|aes|(des|desede|tripledes|rc2|rc4|blowfish)/.*|(?!rsa)[\w-]+/ecb/.*)"$
+      - patterns:
+          - pattern-either:
+              - pattern: KeyGenerator.getInstance($ALG, ...)
+              - pattern: SecretKeyFactory.getInstance($ALG, ...)
+              - pattern: SecretKeySpec($K, $ALG)
+          - metavariable-regex:
+              metavariable: $ALG
+              regex: (?i)^"(des|desede|tripledes|3des|rc2|rc4|arcfour|arc4|blowfish)"$
+      - pattern: NullCipher()

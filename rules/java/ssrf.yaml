@@ -1,0 +1,166 @@
+# Berite rule pack, Java. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.java.ssrf
+    message: >-
+      A URL built from request data is fetched by the server (URL.openConnection, RestTemplate, WebClient, RestClient,
+      the JDK HttpClient, Apache HttpClient, OkHttp or Jsoup). An attacker can make the server call internal services or
+      cloud metadata endpoints.
+    severity: HIGH
+    languages: [java]
+    metadata:
+      cwe: ["CWE-918"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Don't take a whole URL or host from the request. Keep the scheme and host fixed in code (or pick them from an
+        allow-list by key) and put request values only into the path or the query, encoded.
+    mode: taint
+    # >>> shared Java request sources (rules/java/README.md); edit in gen.py, not here
+    pattern-sources:
+      # Spring MVC and JAX-RS handler parameters bound from the request; a number, boolean, date or UUID can't carry
+      # an attack string
+      - patterns:
+          - pattern-either:
+              - pattern-inside: '$RET $M(..., @$A $T $P, ...) { ... }'
+              - pattern-inside: '$RET $M(..., @$A(...) $T $P, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $A
+              regex: ^(RequestParam|PathVariable|RequestBody|RequestHeader|CookieValue|MatrixVariable|RequestPart|ModelAttribute|QueryParam|PathParam|FormParam|HeaderParam|CookieParam|MatrixParam|BeanParam)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(?!(int|long|short|byte|boolean|double|float|char|Integer|Long|Short|Byte|Boolean|Double|Float|UUID|LocalDate|LocalDateTime|LocalTime|OffsetDateTime|ZonedDateTime|Instant|Date|BigDecimal|BigInteger|Pageable|Sort|Locale)$)
+          - pattern: $P
+      # the Servlet request, Spring's WebRequest and WebFlux's request types, by declared type
+      - patterns:
+          - pattern-either:
+              - pattern: (HttpServletRequest $R).$M(...)
+              - pattern: (ServletRequest $R).$M(...)
+              - pattern: (MultipartHttpServletRequest $R).$M(...)
+              - pattern: (WebRequest $R).$M(...)
+              - pattern: (NativeWebRequest $R).$M(...)
+              - pattern: (ServerHttpRequest $R).$M(...)
+              - pattern: (ServerRequest $R).$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(getParameter|getParameterValues|getParameterMap|getParameterNames|getHeader|getHeaders|getHeaderValues|getHeaderNames|getQueryString|getRequestURI|getRequestURL|getPathInfo|getCookies|getInputStream|getReader|getPart|getParts|getFile|getFiles|getFileMap|getQueryParams|getBody|getURI|queryParam|queryParams|pathVariable|pathVariables|bodyToMono|bodyToFlux|formData|multipartData|cookies|headers|uri)$
+      # a Servlet request whose type the file doesn't show (a field, a lambda parameter), by name; only the Servlet
+      # getters, as an outgoing request in a client interceptor is often named request too
+      - patterns:
+          - pattern: $R.$M(...)
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|httpRequest|servletRequest|httpServletRequest)$
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(getParameter|getParameterValues|getParameterMap|getHeader|getQueryString|getRequestURI|getRequestURL|getPathInfo|getCookies|getInputStream|getReader|getPart|getParts)$
+      # JAX-RS context objects: UriInfo and HttpHeaders
+      - patterns:
+          - pattern: (UriInfo $R).$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(getQueryParameters|getPathParameters|getRequestUri|getPath|getPathSegments)$
+      - pattern: $R.getHeaderString(...)
+      - pattern: $R.getRequestHeader(...)
+    # a value added to a list, map or StringBuilder taints the container
+    pattern-propagators:
+      - pattern: $C.add($X)
+        from: $X
+        to: $C
+      - pattern: $C.addAll($X)
+        from: $X
+        to: $C
+      - pattern: $C.append($X)
+        from: $X
+        to: $C
+      - pattern: $C.put($K, $X)
+        from: $X
+        to: $C
+    # <<< shared Java request sources
+    pattern-sanitizers:
+    # >>> shared Java sanitizers (rules/java/README.md); edit in gen.py, not here
+      - pattern-either:
+          - pattern: Integer.parseInt(...)
+          - pattern: Integer.valueOf(...)
+          - pattern: Long.parseLong(...)
+          - pattern: Long.valueOf(...)
+          - pattern: Double.parseDouble(...)
+          - pattern: Boolean.parseBoolean(...)
+          - pattern: Boolean.valueOf(...)
+          - pattern: UUID.fromString(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $F(...)
+              - pattern: $O.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^((is|has|equals|contains|startsWith|endsWith|matches|size|length|count|hashCode|compareTo)([A-Z_]\w*)?|(?!.*unsafe).*(safe|sanitiz|validat|allowed|allowlist|whitelist).*)$
+      # what a lookup by key returns is stored data, not the key (the key must be a plain name, as a sanitizer also
+      # clears everything inside its arguments)
+      - patterns:
+          - pattern: $O.$F($K, ...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^((find|fetch)(?!All$)\w*|load(?!Class)\w*|get\w*By[A-Z]\w*|getItem\w*)$
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^[A-Za-z_]\w*$
+      # a value passed to a check that throws when it is bad (checkGoodName(name), validatePath(p)); a null or
+      # emptiness check doesn't look at the content
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $C.$CHECK(..., $X, ...);
+                  ...
+              - pattern-inside: |
+                  $CHECK(..., $X, ...);
+                  ...
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: (?i)^(check|validate|verify|ensure|assert|require)(?!.*(null|empty|blank|state|argument|permission|access))\w*$
+          - pattern: $X
+    # <<< shared Java sanitizers
+      # a fixed scheme and host before the request value: the value can only change the path
+      - patterns:
+          - pattern-either:
+              - pattern: '"$PFX" + $X'
+              - pattern: String.format("$PFX", ...)
+          - metavariable-regex:
+              metavariable: $PFX
+              regex: ^"?https?://[^/"%]+/
+      - pattern-either:
+          - pattern: URLEncoder.encode(...)
+          - pattern: UriUtils.encode(...)
+          - pattern: UriUtils.encodePathSegment(...)
+          - pattern: Integer.parseInt(...)
+          - pattern: Long.parseLong(...)
+    pattern-sinks:
+      # RestTemplate: the URL is the first argument
+      - patterns:
+          - pattern: $RT.$M($U, ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(getForObject|getForEntity|postForObject|postForEntity|postForLocation|patchForObject|headForHeaders|optionsForAllow|exchange)$
+          - focus-metavariable: $U
+      - patterns:
+          - pattern-either:
+              - pattern: $U.openConnection(...)
+              - pattern: $U.openStream()
+              - pattern: $C.uri($U, ...)
+              - pattern: $C.baseUrl($U)
+              - pattern: WebClient.create($U)
+              - pattern: RestClient.create($U)
+              - pattern: HttpRequest.newBuilder($U)
+              - pattern: new HttpGet($U)
+              - pattern: new HttpPost($U)
+              - pattern: new HttpPut($U)
+              - pattern: new HttpPatch($U)
+              - pattern: new HttpDelete($U)
+              - pattern: new HttpHead($U)
+              - pattern: new HttpOptions($U)
+              - pattern: Request.Get($U)
+              - pattern: Request.Post($U)
+              - pattern: (Request.Builder $B).url($U)
+              - pattern: new Request.Builder().url($U)
+              - pattern: Jsoup.connect($U)
+          - focus-metavariable: $U

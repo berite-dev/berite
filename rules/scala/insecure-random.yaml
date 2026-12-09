@@ -1,0 +1,47 @@
+# Berite rule pack, Scala. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.scala.insecure-random
+    message: >-
+      A token, password, key, nonce or code is made with a predictable random generator (scala.util.Random,
+      java.util.Random or Math.random). An attacker who sees a few values can guess the next ones.
+    severity: MEDIUM
+    languages: [scala]
+    paths:
+      exclude: ["src/test/", "test/", "*Test.scala", "*Spec.scala", "*Suite.scala"]
+    metadata:
+      cwe: ["CWE-330", "CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use java.security.SecureRandom (one shared instance), for example 32 random bytes encoded with
+        Base64.getUrlEncoder.withoutPadding, or new scala.util.Random(new SecureRandom()).
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: val $V = $E
+                  - pattern: 'val $V: $T = $E'
+                  - pattern: var $V = $E
+                  - pattern: $V = $E
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i)^\w*(token|secret|password|passwd|pwd|nonce|otp|salt|sessionid|session_id|apikey|api_key|csrf|resetcode|reset_code|verificationcode|verification_code|activationcode|captcha|authcode|auth_code|smscode|sms_code)$
+          - patterns:
+              - pattern-either:
+                  - pattern: def $M(...) = $E
+                  - pattern: 'def $M(...): $R = $E'
+              - metavariable-regex:
+                  metavariable: $M
+                  regex: (?i)^(generate|create|new|make|random|gen|issue)\w*(token|secret|password|passwd|pwd|nonce|otp|salt|sessionid|apikey|key|code|captcha|pin)$
+      - metavariable-pattern:
+          metavariable: $E
+          pattern-either:
+            - pattern: Math.random()
+            - pattern: Random.$F(...)
+            - pattern: scala.util.Random.$F(...)
+            - pattern: Random.$F
+            - pattern: new Random().$F(...)
+            - pattern: new scala.util.Random().$F(...)
+            - pattern: new java.util.Random().$F(...)
+            - pattern: ThreadLocalRandom.current().$F(...)
