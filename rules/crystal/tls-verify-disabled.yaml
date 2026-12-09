@@ -1,0 +1,20 @@
+# Berite rule pack, Crystal. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.crystal.tls-verify-disabled
+    message: >-
+      TLS certificate checks are turned off (VerifyMode::NONE, Context::Client.insecure). Anyone on the network path
+      can read and change the traffic.
+    severity: MEDIUM
+    languages: [crystal]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep the default OpenSSL::SSL::Context::Client (it checks the certificate and host name). For a private CA,
+        load it with context.ca_certificates = "/path/ca.pem".
+    pattern-either:
+      - pattern: OpenSSL::SSL::VerifyMode::NONE
+      - pattern: OpenSSL::SSL::Context::Client.insecure
+      - pattern: OpenSSL::SSL::Context::Client.insecure($X)

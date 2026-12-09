@@ -1,0 +1,27 @@
+# Berite rule pack, Crystal. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.crystal.shell-interpolation
+    message: >-
+      Request data is interpolated into a backtick or %x() shell command. An attacker can run any command on the
+      server.
+    severity: HIGH
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use Process.run with a fixed program and an args array (no shell), or Process.quote each value before it goes
+        into the command line. Check values against an allow list.
+    # Opengrep's Crystal parser gives no node for backtick commands, so the taint rule can't see them: this text rule
+    # catches request reads written inside the command itself
+    paths:
+      include: ["*.cr"]
+      exclude: ["spec/", "*_spec.cr"]
+    patterns:
+      - pattern-either:
+          - pattern-regex: '(?m)(?:^[ \t]*|[=(,|&][ \t]*|\b(?:return|if|unless|puts|print|p)[ \t]+)`[^`\n]*#\{(?!\s*Process\.quote)[^}`\n]*(\.params\.(query|body|url|json)|\.request\.(headers|cookies|body|query|query_params|form_params|resource|path)|\bparams(\.get\??\(|\[))[^`\n]*`'
+          - pattern-regex: '%x[(\[{<|][^\n]*#\{(?!\s*Process\.quote)[^}\n]*(\.params\.(query|body|url|json)|\.request\.(headers|cookies|body|query|query_params|form_params|resource|path)|\bparams(\.get\??\(|\[))'
+      # a comment that only shows a command
+      - pattern-not-regex: '(?m)^[ \t]*#.*'

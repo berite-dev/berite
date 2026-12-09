@@ -1,0 +1,27 @@
+# Berite rule pack, Julia. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.julia.tls-verify-disabled
+    message: >-
+      TLS certificate checks are turned off (require_ssl_verification = false, MbedTLS.SSLConfig(false),
+      JULIA_SSL_NO_VERIFY_HOSTS). Anyone on the network path can read and change the traffic.
+    severity: MEDIUM
+    languages: [julia]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Remove the setting. For a private CA, point the client at it: set JULIA_SSL_CA_ROOTS_PATH to the CA file, or
+        build an SSLConfig that loads it.
+    pattern-either:
+      - pattern: "$F(..., require_ssl_verification = false, ...)"
+      - pattern: "$F(...; require_ssl_verification = false)"
+      - pattern: "$F(..., require_ssl_verification=false, ...)"
+      - pattern: MbedTLS.SSLConfig(false)
+      - pattern: SSLConfig(false)
+      - patterns:
+          - pattern: ENV[$K] = $V
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^"JULIA_(SSL_)?NO_VERIFY_HOSTS"$

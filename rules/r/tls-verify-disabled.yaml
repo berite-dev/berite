@@ -1,0 +1,25 @@
+# Berite rule pack, R. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.r.tls-verify-disabled
+    message: >-
+      TLS certificate checks are turned off (ssl_verifypeer or ssl_verifyhost set to 0 or FALSE in httr, httr2 or
+      curl, ssl.verifypeer in RCurl). Anyone on the network path can read and change the traffic.
+    severity: MEDIUM
+    languages: [r]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Remove the option. For a private CA, point curl at it: httr::config(cainfo = "/path/ca.pem") or
+        curl::handle_setopt(h, cainfo = "/path/ca.pem").
+    patterns:
+      - pattern-either:
+          - pattern: $F(..., ssl_verifypeer = $V, ...)
+          - pattern: $F(..., ssl_verifyhost = $V, ...)
+          - pattern: $F(..., ssl.verifypeer = $V, ...)
+          - pattern: $F(..., ssl.verifyhost = $V, ...)
+      - metavariable-regex:
+          metavariable: $V
+          regex: ^(FALSE|F|0L?)$

@@ -1,0 +1,45 @@
+# Berite rule pack, Julia. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.julia.insecure-random
+    message: >-
+      rand, randstring or a seeded generator (MersenneTwister, Xoshiro) makes a token, session id, password, key,
+      nonce or code. These generators are not cryptographic, so an attacker can predict the value.
+    severity: MEDIUM
+    languages: [julia]
+    metadata:
+      cwe: ["CWE-330", "CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Pass the operating system's generator: randstring(RandomDevice(), 32) or rand(RandomDevice(), UInt8, 32).
+    paths:
+      exclude: ["test/"]
+    patterns:
+      - pattern-either:
+          - pattern: rand(...)
+          - pattern: randstring(...)
+          - pattern: Random.randstring(...)
+          - pattern: randperm(...)
+      # RandomDevice reads the operating system's cryptographic source
+      - pattern-not: rand(RandomDevice(), ...)
+      - pattern-not: randstring(RandomDevice(), ...)
+      - pattern-not: Random.randstring(RandomDevice(), ...)
+      - pattern-not: rand(Random.RandomDevice(), ...)
+      - pattern-not: randstring(Random.RandomDevice(), ...)
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: $V = $E
+                  - pattern-inside: $O.$V = $E
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i).*(token|secret|passw|session|nonce|salt|otp|api_?key|csrf|reset|verif)
+          - patterns:
+              - pattern-inside: |
+                  function $N(...)
+                    ...
+                  end
+              - metavariable-regex:
+                  metavariable: $N
+                  regex: (?i).*(token|secret|passw|session|nonce|salt|otp|api_?key|csrf)

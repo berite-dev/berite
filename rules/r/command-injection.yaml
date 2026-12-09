@@ -1,0 +1,65 @@
+# Berite rule pack, R. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.r.command-injection
+    message: >-
+      Request data reaches a shell command (system, system2, shell, pipe). An attacker can run any command on the
+      server.
+    severity: HIGH
+    languages: [r]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Run a fixed program without a shell, processx::run("convert", c(file, "out.png")), or quote each value with
+        shQuote(). Check values against an allow list.
+    mode: taint
+    # >>> shared R request sources (rules/r/README.md); edit in gen.py, not here
+    # testthat suites call the code with made-up requests
+    paths:
+      exclude: ["tests/", "test-*.R", "test-*.r"]
+    pattern-sources:
+      # plumber and Rook/httpuv requests: parsed arguments, body, query string, path, headers, cookies
+      - patterns:
+          - pattern: $R$$F
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request)$
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(args|argsQuery|argsBody|argsPath|body|bodyRaw|postBody|QUERY_STRING|PATH_INFO|cookies|rook\.input)$
+      # header fields (req$HTTP_X_NAME): Opengrep's R parser binds no field metavariable to these names
+      - pattern-regex: \b(req|request)\$HTTP_[A-Z0-9_]+\b
+      - patterns:
+          - pattern: $R[[$K]]
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request)$
+      # Shiny: every input value comes from the browser
+      - pattern: input$$X
+      - pattern: input[[$X]]
+      - pattern: parseQueryString(...)
+      - pattern: shiny::parseQueryString(...)
+    # a number parsed from the value, or a value the database driver quoted, is no longer request text
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^((base|DBI|glue)::)?(as\.integer|as\.numeric|as\.double|as\.logical|dbQuoteString|dbQuoteLiteral|dbQuoteIdentifier|sqlInterpolate|glue_sql|shQuote)$
+    # <<< shared R request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: system($X, ...)
+              - pattern: base::system($X, ...)
+              # system2 pastes the command and its args into one shell line
+              - pattern: system2($X, ...)
+              - pattern: system2($C, $X, ...)
+              - pattern: system2($C, ..., args = $X, ...)
+              - pattern: base::system2($X, ...)
+              - pattern: base::system2($C, $X, ...)
+              - pattern: shell($X, ...)
+              - pattern: pipe($X, ...)
+          - focus-metavariable: $X

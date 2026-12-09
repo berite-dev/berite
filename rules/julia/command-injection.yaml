@@ -1,0 +1,69 @@
+# Berite rule pack, Julia. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.julia.command-injection
+    message: >-
+      Request data reaches a shell's -c command or picks the program a command runs. An attacker can run any command
+      on the server.
+    severity: HIGH
+    languages: [julia]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Run a fixed program and interpolate request values as arguments, run(`convert $file out.png`): Julia passes
+        each one as a single argument without a shell. Never put them after sh -c, and check them against an allow
+        list.
+    mode: taint
+    # >>> shared Julia request sources (rules/julia/README.md); edit in gen.py, not here
+    # test suites call handlers with made-up requests
+    paths:
+      exclude: ["test/"]
+    pattern-sources:
+      # HTTP.jl: the request's target, headers and body, and the query parsed from it
+      - patterns:
+          - pattern: $R.$F
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|http_request)$
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(target|body|headers)$
+      - pattern: HTTP.queryparams(...)
+      - pattern: HTTP.header($R, ...)
+      - pattern: HTTP.payload($R, ...)
+      # Genie route parameters and payload; Oxygen's request helpers
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^((Genie\.)?(Requests\.)?(params|payload|getpayload|postpayload|jsonpayload|rawpayload|filespayload|query)|(Oxygen\.)?queryparams|(Oxygen\.)?formdata)$
+      - patterns:
+          - pattern: $F($R)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Oxygen\.)?(json|text|binary)$
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request)$
+    # a number parsed from the value is no longer request text
+    pattern-sanitizers:
+      - pattern: parse($T, ...)
+      - pattern: tryparse($T, ...)
+    # <<< shared Julia request sources
+    pattern-sinks:
+      # a command literal whose program is interpolated, or that runs a shell with -c; other interpolated values
+      # are single arguments, not shell text
+      - patterns:
+          - pattern: $C
+          - metavariable-regex:
+              metavariable: $C
+              regex: ^`\s*(\$|(\S*/)?(sh|bash|zsh|dash|ksh|cmd|pwsh|powershell)(\.exe)?\s+(-\w*c|/c|-Command)\b)
+      - patterns:
+          - pattern-either:
+              - pattern: Cmd($V, ...)
+              - pattern: Base.Cmd($V, ...)
+          - metavariable-regex:
+              metavariable: $V
+              regex: ^\[\s*("(\S*/)?(sh|bash|zsh|dash|ksh)"\s*,\s*"-\w*c"|[^"\s])

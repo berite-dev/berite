@@ -56,6 +56,8 @@ C, C++, Swift and Dart files get such gaps more often: Opengrep reads C and C++ 
 
 Elixir, Solidity and Lua files get them too: Opengrep parses some newer Solidity only in part (named mapping parameters, `assembly ("memory-safe")`), and it doesn't parse a `.lua` file that starts with a `#!` line at all. Each is a `code` gap for that file.
 
+Clojure, Crystal, Julia, OCaml and R files get them too: Opengrep parses a Crystal named argument called `as` (`db.query_one(sql, as: String)`) and the short block form `&.[key]` only in part, and Dream templates (`.eml.ml`) mix HTML into OCaml: each such file is a `code` gap. Opengrep doesn't read executable scripts that start with `#!/usr/bin/env Rscript`, `julia` or `bb`: they are a `code` gap too.
+
 `unchecked_dependencies` on the scan counts only the `vulnerabilities` gaps.
 
 Findings in a file or service with a gap stay as they were. Berite won't mark them fixed just because nothing was checked.
