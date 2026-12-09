@@ -1,0 +1,162 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.python.command-injection
+    message: >-
+      Request data reaches a shell command or the program a process runs (os.system, os.popen, subprocess with
+      shell=True or a program name from the request, os.exec*, asyncio shell). An attacker can run any command on
+      the server.
+    severity: HIGH
+    languages: [python]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Run a fixed program with a list of arguments and no shell: subprocess.run(["convert", path, out]). Map
+        the input to a fixed list of allowed values; if a shell is unavoidable, quote each value with
+        shlex.quote().
+    mode: taint
+    # >>> shared Python request sources (rules/python/README.md); edit in gen.py, not here
+    # test code is not the app's request handling
+    paths:
+      exclude: ["tests/", "test/", "*_test.py", "test_*.py", "conftest.py"]
+    pattern-sources:
+      # the parts of a request object the client sets: Flask (request.args, form, json, cookies, headers, files),
+      # Django and DRF (request.GET, POST, body, META, data), Starlette and FastAPI (request.query_params,
+      # path_params, cookies), aiohttp (request.query, match_info)
+      - patterns:
+          - pattern: $REQ.$A
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(self\.)?(request|req)$
+          - metavariable-regex:
+              metavariable: $A
+              regex: ^(args|form|values|json|data|files|cookies|headers|view_args|path|full_path|url|base_url|query_string|stream|GET|POST|COOKIES|META|FILES|body|query_params|path_params|query|match_info|content|rel_url|raw_path|text)$
+      - patterns:
+          - pattern: $REQ.$M(...)
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(self\.)?(request|req)$
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(get_json|get_data|get_full_path|json|form|body|post|read|text|stream|multipart)$
+      # Tornado handlers read arguments and cookies through self
+      - patterns:
+          - pattern: self.$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(get_argument|get_arguments|get_query_argument|get_query_arguments|get_body_argument|get_body_arguments|get_cookie)$
+      # the parameters of a route function (Flask and Quart @app.route and @bp.get, FastAPI @app.get and
+      # @router.post): path, query and body values. Not injected dependencies (= Depends(...)) or the request.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @$APP.$VERB(...)
+                  def $F(..., $P, ...):
+                    ...
+              - pattern-inside: |
+                  @$APP.$VERB(...)
+                  async def $F(..., $P, ...):
+                    ...
+          - metavariable-regex:
+              metavariable: $VERB
+              regex: ^(route|get|post|put|patch|delete|api_route|websocket)$
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(?!(self|cls|request|req|websocket|ws|db|session|conn|background_tasks|response|current_user|user|settings|app)$)
+          - pattern-not-inside: |
+              def $F(..., $P = Depends(...), ...):
+                ...
+          - pattern-not-inside: |
+              async def $F(..., $P = Depends(...), ...):
+                ...
+          - pattern-not-inside: |
+              def $F(..., $P: $T = Depends(...), ...):
+                ...
+          - pattern-not-inside: |
+              async def $F(..., $P: $T = Depends(...), ...):
+                ...
+          - focus-metavariable: $P
+      # a Django view's URL parameters (path("<slug>/", view)), function or class-based
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  def $F(request, ..., $P, ...):
+                    ...
+              - pattern-inside: |
+                  def $F(self, request, ..., $P, ...):
+                    ...
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(?!(self|cls|request|req|websocket|ws|db|session|conn|background_tasks|response|current_user|user|settings|app)$)
+          - focus-metavariable: $P
+    # <<< shared Python request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: os.system($X)
+              - pattern: os.popen($X, ...)
+              - pattern: subprocess.getoutput($X)
+              - pattern: subprocess.getstatusoutput($X)
+              - pattern: commands.getoutput($X)
+              - pattern: asyncio.create_subprocess_shell($X, ...)
+              - pattern: "subprocess.$F($X, ..., shell=True, ...)"
+              - pattern: "subprocess.$F(args=$X, ..., shell=True, ...)"
+          - focus-metavariable: $X
+      # the program itself: the first item of the argument list, or a program name without a shell
+      - patterns:
+          - pattern: asyncio.create_subprocess_exec($PROG, ...)
+          - focus-metavariable: $PROG
+      - patterns:
+          - pattern: os.$EXEC($PROG, ...)
+          - metavariable-regex:
+              metavariable: $EXEC
+              regex: ^(execl|execle|execlp|execlpe|execv|execve|execvp|execvpe)$
+          - focus-metavariable: $PROG
+      - patterns:
+          - pattern: subprocess.$F([$PROG, ...], ...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(run|call|check_call|check_output|Popen)$
+          - focus-metavariable: $PROG
+      - patterns:
+          - pattern: os.$SPAWN($MODE, $PROG, ...)
+          - metavariable-regex:
+              metavariable: $SPAWN
+              regex: ^spawn\w+$
+          - focus-metavariable: $PROG
+    # >>> shared Python sanitizers (rules/python/README.md); edit in gen.py, not here
+    pattern-sanitizers:
+      # numbers, booleans, ids and lengths can't carry an attack string
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(int|float|bool|len|abs|round|ord|hash|uuid\.UUID|UUID|decimal\.Decimal|Decimal|ipaddress\.ip_address|ip_address)$
+      # a call named like a check or a cleaner (shlex.quote, html.escape, secure_filename, bleach.clean,
+      # is_valid_name); not mark_safe, which marks text as safe without cleaning it
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^(?!.*(unsafe|mark_safe|safestring|safetext))([\w.]*\.)?\w*(escape|sanitiz|valid|clean|quote|secure_filename|allowed|allowlist|whitelist)\w*$
+      # the parts of a request the server sets: the app, its state, the user and the session
+      - patterns:
+          - pattern: $REQ.$A
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(self\.)?(request|req)$
+          - metavariable-regex:
+              metavariable: $A
+              regex: ^(app|state|scope|user|session|auth|method|client|scheme|resolver_match|site|LANGUAGE_CODE|is_secure|is_json|endpoint|blueprint)$
+      # a database lookup returns stored rows, not the key it was given (Model.objects.get(slug=slug)); not raw,
+      # extra or annotate, which take SQL
+      - patterns:
+          - pattern: $M.objects.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(get|first|last|filter|exclude|current|get_or_create|latest|earliest|in_bulk|exists|count)$
+      - pattern: django.shortcuts.get_object_or_404(...)
+      - pattern: django.shortcuts.get_list_or_404(...)
+    # <<< shared Python sanitizers

@@ -1,0 +1,133 @@
+# Berite rule pack, Go. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.go.reflected-xss
+    message: >-
+      Request data is written into the response without HTML escaping (ResponseWriter Write, fmt.Fprint to it,
+      io.WriteString, echo HTML, gin Data as text/html). Go sniffs such a response as HTML, so markup in the
+      value runs as script in the page (XSS).
+    severity: HIGH
+    languages: [go]
+    metadata:
+      cwe: ["CWE-79"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Render HTML with html/template, which escapes by context, or escape the value with html.EscapeString.
+        For other content, set Content-Type (application/json, text/plain) before writing.
+    mode: taint
+    # >>> shared Go request sources (rules/go/README.md); edit in gen.py, not here
+    # test code and vendored modules are not the app's request handling
+    paths:
+      exclude: ["*_test.go", "testdata/", "vendor/", "*test/", "examples/", "example/"]
+    pattern-sources:
+      # net/http: what the client sets on an *http.Request (form and query values, body, headers, cookies, URL)
+      - patterns:
+          - pattern: "($R : *http.Request).$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(FormValue|PostFormValue|FormFile|Cookie|Cookies|Referer|UserAgent|PathValue|MultipartReader|BasicAuth)$
+      - patterns:
+          - pattern: "($R : *http.Request).$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # gin
+      - patterns:
+          - pattern-either:
+              - pattern: "($C : *gin.Context).$M(...)"
+              - pattern: "($C : *gin.Context).Request.$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Query|DefaultQuery|GetQuery|QueryArray|GetQueryArray|QueryMap|GetQueryMap|Param|PostForm|DefaultPostForm|GetPostForm|PostFormArray|GetPostFormArray|PostFormMap|GetPostFormMap|FormFile|MultipartForm|GetHeader|Cookie|GetRawData)$
+      - patterns:
+          - pattern: "($C : *gin.Context).Request.$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # echo
+      - patterns:
+          - pattern-either:
+              - pattern: "($C : echo.Context).$M(...)"
+              - pattern: "($C : echo.Context).Request().$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(QueryParam|QueryParams|QueryString|Param|ParamValues|FormValue|FormParams|FormFile|MultipartForm|Cookie|Cookies)$
+      - patterns:
+          - pattern: "($C : echo.Context).Request().$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # fiber
+      - patterns:
+          - pattern: "($C : *fiber.Ctx).$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Params|Query|Queries|FormValue|FormFile|Body|BodyRaw|Get|Cookies|OriginalURL|Path|AllParams)$
+      # chi, gorilla/mux and httprouter path parameters
+      - pattern: chi.URLParam(...)
+      - pattern: chi.URLParamFromCtx(...)
+      - pattern: mux.Vars(...)
+      - pattern: "($P : httprouter.Params).ByName(...)"
+      # a struct the framework fills from the body, query or path (c.ShouldBindJSON(&req))
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: "($C : *gin.Context).$M(&$X, ...)"
+              - pattern: "($C : echo.Context).$M(&$X)"
+              - pattern: "($C : *fiber.Ctx).$M(&$X)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Bind|BindJSON|BindXML|BindQuery|BindUri|BindHeader|BindWith|ShouldBind|ShouldBindJSON|ShouldBindXML|ShouldBindQuery|ShouldBindUri|ShouldBindHeader|ShouldBindWith|ShouldBindBodyWith|BodyParser|QueryParser|ParamsParser|ReqHeaderParser)$
+          - focus-metavariable: $X
+      - by-side-effect: true
+        patterns:
+          - pattern: "json.NewDecoder(($R : *http.Request).Body).Decode(&$X)"
+          - focus-metavariable: $X
+    # <<< shared Go request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: "($W : http.ResponseWriter).Write($X)"
+              - pattern: "io.WriteString(($W : http.ResponseWriter), $X)"
+              - pattern: "fmt.Fprintf(($W : http.ResponseWriter), $FMT, ..., $X, ...)"
+              - pattern: "fmt.Fprint(($W : http.ResponseWriter), ..., $X, ...)"
+              - pattern: "fmt.Fprintln(($W : http.ResponseWriter), ..., $X, ...)"
+              - pattern: "($C : echo.Context).HTML($CODE, $X)"
+              - pattern: "($C : echo.Context).HTMLBlob($CODE, $X)"
+              - pattern: "($C : *gin.Context).Data($CODE, \"text/html\", $X)"
+              - pattern: "($C : *gin.Context).Data($CODE, \"text/html; charset=utf-8\", $X)"
+              - pattern: "($C : *gin.Context).Writer.WriteString($X)"
+          # a response whose type is set to JSON or plain text is not read as HTML
+          - pattern-not-inside: |
+              $W.Header().Set("Content-Type", "application/json")
+              ...
+          - pattern-not-inside: |
+              $W.Header().Set("Content-Type", "application/json; charset=utf-8")
+              ...
+          - pattern-not-inside: |
+              $W.Header().Set("Content-Type", "text/plain")
+              ...
+          - pattern-not-inside: |
+              $W.Header().Set("Content-Type", "text/plain; charset=utf-8")
+              ...
+          - focus-metavariable: $X
+    # >>> shared Go sanitizers (rules/go/README.md); edit in gen.py, not here
+    pattern-sanitizers:
+      # numbers, booleans, ids, addresses and lengths can't carry an attack string
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(strconv\.(Atoi|ParseInt|ParseUint|ParseFloat|ParseBool)|uuid\.(Parse|MustParse|FromString)|len|net\.ParseIP|netip\.ParseAddr|time\.Parse\w*)$
+      # a call named like a check or an escaper (html.EscapeString, url.QueryEscape, ldap.EscapeFilter,
+      # isValidName, sanitizePath); not filepath.Clean, which keeps leading ../
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^(?!.*unescape)([\w.]*\.)?\w*(sanitiz|valid|escape|quote|allowed|allowlist|whitelist)\w*$
+    # <<< shared Go sanitizers
+      - pattern: json.Marshal(...)
+      - pattern: json.MarshalIndent(...)
+      - pattern: template.HTMLEscapeString(...)

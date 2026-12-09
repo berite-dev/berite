@@ -1,0 +1,34 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.python.tls-verify-disabled
+    message: >-
+      TLS certificate checks are turned off (verify=False in requests or httpx, an unverified ssl context,
+      CERT_NONE, check_hostname = False, ssl=False in aiohttp). Anyone on the network path can read and change
+      the traffic (man in the middle).
+    severity: MEDIUM
+    languages: [python]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep verification on. For a private CA, pass its bundle: requests.get(url, verify="/path/ca.pem") or
+        ssl.create_default_context(cafile="/path/ca.pem").
+    paths:
+      exclude: ["tests/", "test/", "*_test.py", "test_*.py"]
+    pattern-either:
+      - patterns:
+          - pattern: $F(..., verify=False, ...)
+          # a JWT library's verify flag is about signatures (jwt-verify-disabled)
+          - pattern-not: jwt.$M(...)
+      - pattern: $S.verify = False
+      - pattern: ssl._create_unverified_context(...)
+      - pattern: $C.verify_mode = ssl.CERT_NONE
+      - pattern: $C.check_hostname = False
+      - pattern: ssl.wrap_socket(..., cert_reqs=ssl.CERT_NONE, ...)
+      - pattern: urllib3.PoolManager(..., cert_reqs="CERT_NONE", ...)
+      - pattern: urllib3.PoolManager(..., cert_reqs=ssl.CERT_NONE, ...)
+      - pattern: aiohttp.TCPConnector(..., ssl=False, ...)
+      - pattern: aiohttp.TCPConnector(..., verify_ssl=False, ...)
+      - pattern: $SESSION.$M(..., ssl=False, ...)

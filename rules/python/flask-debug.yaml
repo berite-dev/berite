@@ -1,0 +1,24 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.python.flask-debug
+    message: >-
+      A Flask app runs in debug mode (app.run(debug=True), app.debug = True, DEBUG set in its config). The debug
+      page shows code and settings, and its console lets anyone who reaches it run Python on the server.
+    severity: MEDIUM
+    languages: [python]
+    metadata:
+      # 94 too: the debugger console runs code, and other scanners file debug mode under code injection
+      cwe: ["CWE-489", "CWE-94"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Read debug mode from the environment (FLASK_DEBUG, off by default) and never turn it on in code; run
+        production behind a WSGI server such as gunicorn, not app.run().
+    paths:
+      exclude: ["tests/", "test/", "*_test.py", "test_*.py", "conftest.py"]
+    pattern-either:
+      - pattern: $APP.run(..., debug=True, ...)
+      - pattern: $APP.debug = True
+      - pattern: $APP.config["DEBUG"] = True
+      - pattern: $APP.config.update(..., DEBUG=True, ...)

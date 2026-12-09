@@ -23,7 +23,7 @@ import (
 func TestOpengrepRules(t *testing.T) {
 	rules, _ := filepath.Abs("../../rules")
 	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*", "rust": ".rs", "java": ".java", "kotlin": ".kt", "scala": ".scala", "php": ".[bpt]*[pg]",
-		"csharp": ".c*", "vb": ".vb*", "apex": ".[cp]*"} // test file glob after the rule name (.php, .blade.php, .twig; .cs, .cshtml, .config; .vb, .vbhtml; .cls, .page)
+		"csharp": ".c*", "vb": ".vb*", "apex": ".[cp]*", "python": ".[ph]*[ly]", "go": ".go"} // test file glob after the rule name (.php, .blade.php, .twig; .cs, .cshtml, .config; .vb, .vbhtml; .cls, .page; .py, .html)
 	least := map[string]int{"kotlin": 15, "scala": 5, "vb": 15, "apex": 5}
 	var yamls []string
 	for p := range packs {

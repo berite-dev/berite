@@ -1,0 +1,38 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.python.weak-cipher
+    message: >-
+      Data is encrypted with a broken or weak cipher or mode (DES, 3DES, RC2, RC4, Blowfish, IDEA, CAST5, or
+      ECB mode) through PyCryptodome or cryptography. The ciphertext can be decrypted or its patterns read.
+    severity: MEDIUM
+    languages: [python]
+    metadata:
+      cwe: ["CWE-327"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use AES-GCM or ChaCha20-Poly1305 (cryptography's AESGCM / ChaCha20Poly1305, or Fernet), with a fresh
+        random nonce for every message.
+    pattern-either:
+      - pattern: Crypto.Cipher.DES.new(...)
+      - pattern: Crypto.Cipher.DES3.new(...)
+      - pattern: Crypto.Cipher.ARC2.new(...)
+      - pattern: Crypto.Cipher.ARC4.new(...)
+      - pattern: Crypto.Cipher.Blowfish.new(...)
+      - pattern: Crypto.Cipher.CAST.new(...)
+      - pattern: Crypto.Cipher.AES.new($K, Crypto.Cipher.AES.MODE_ECB, ...)
+      - pattern: Crypto.Cipher.AES.new($K, mode=Crypto.Cipher.AES.MODE_ECB, ...)
+      - pattern: Cryptodome.Cipher.DES.new(...)
+      - pattern: Cryptodome.Cipher.DES3.new(...)
+      - pattern: Cryptodome.Cipher.ARC4.new(...)
+      - pattern: Cryptodome.Cipher.Blowfish.new(...)
+      - pattern: Cryptodome.Cipher.AES.new($K, Cryptodome.Cipher.AES.MODE_ECB, ...)
+      - pattern: cryptography.hazmat.primitives.ciphers.algorithms.TripleDES(...)
+      - pattern: cryptography.hazmat.primitives.ciphers.algorithms.ARC4(...)
+      - pattern: cryptography.hazmat.primitives.ciphers.algorithms.Blowfish(...)
+      - pattern: cryptography.hazmat.primitives.ciphers.algorithms.IDEA(...)
+      - pattern: cryptography.hazmat.primitives.ciphers.algorithms.CAST5(...)
+      - pattern: cryptography.hazmat.primitives.ciphers.algorithms.SEED(...)
+      - pattern: cryptography.hazmat.decrepit.ciphers.algorithms.$ALG(...)
+      - pattern: cryptography.hazmat.primitives.ciphers.modes.ECB(...)

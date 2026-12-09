@@ -1,0 +1,35 @@
+# Berite rule pack, Go. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.go.shell-command-built
+    message: >-
+      A shell script is built from a value that is not a fixed string (exec.Command("sh", "-c", ...) and the
+      same with bash, cmd or PowerShell). If the value can ever come from a user, shell syntax in it runs commands
+      on the server.
+    severity: MEDIUM
+    languages: [go]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Run the program directly with separate arguments, without a shell: exec.Command("tar", "-xf", path). If a
+        shell is needed, pass values as positional arguments (sh -c 'tar -xf "$1"' sh path), not in the script.
+    paths:
+      exclude: ["*_test.go", "testdata/", "vendor/", "magefile.go"]
+    patterns:
+      - pattern-either:
+          - pattern: exec.Command($SH, $FLAG, $X, ...)
+          - pattern: exec.CommandContext($CTX, $SH, $FLAG, $X, ...)
+      - metavariable-regex:
+          metavariable: $SH
+          regex: ^"(/usr)?(/bin/)?(sh|bash|zsh|dash|ash|ksh|cmd|cmd\.exe|powershell|pwsh)"$
+      - metavariable-regex:
+          metavariable: $FLAG
+          regex: ^"(-c|/c|/C|-Command|-lc)"$
+      - metavariable-pattern:
+          metavariable: $X
+          patterns:
+            - pattern-not: '"..."'
+            - pattern-not: '`...`'
+      - focus-metavariable: $X

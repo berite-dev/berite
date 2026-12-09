@@ -1,0 +1,150 @@
+# Berite rule pack, Go. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.go.sql-injection
+    message: >-
+      Request data reaches the text of an SQL query (database/sql, sqlx, pgx, GORM Raw, Exec and Where). An
+      attacker can change the query: read or change any row, or log in without a password.
+    severity: HIGH
+    languages: [go]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Pass values as query arguments, never in the SQL text: db.Query("SELECT ... WHERE id = $1", id) (? for
+        MySQL and SQLite), sqlx named queries, GORM Where("name = ?", name). For a column or sort order, map the
+        input to a fixed list of names.
+    mode: taint
+    # >>> shared Go request sources (rules/go/README.md); edit in gen.py, not here
+    # test code and vendored modules are not the app's request handling
+    paths:
+      exclude: ["*_test.go", "testdata/", "vendor/", "*test/", "examples/", "example/"]
+    pattern-sources:
+      # net/http: what the client sets on an *http.Request (form and query values, body, headers, cookies, URL)
+      - patterns:
+          - pattern: "($R : *http.Request).$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(FormValue|PostFormValue|FormFile|Cookie|Cookies|Referer|UserAgent|PathValue|MultipartReader|BasicAuth)$
+      - patterns:
+          - pattern: "($R : *http.Request).$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # gin
+      - patterns:
+          - pattern-either:
+              - pattern: "($C : *gin.Context).$M(...)"
+              - pattern: "($C : *gin.Context).Request.$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Query|DefaultQuery|GetQuery|QueryArray|GetQueryArray|QueryMap|GetQueryMap|Param|PostForm|DefaultPostForm|GetPostForm|PostFormArray|GetPostFormArray|PostFormMap|GetPostFormMap|FormFile|MultipartForm|GetHeader|Cookie|GetRawData)$
+      - patterns:
+          - pattern: "($C : *gin.Context).Request.$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # echo
+      - patterns:
+          - pattern-either:
+              - pattern: "($C : echo.Context).$M(...)"
+              - pattern: "($C : echo.Context).Request().$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(QueryParam|QueryParams|QueryString|Param|ParamValues|FormValue|FormParams|FormFile|MultipartForm|Cookie|Cookies)$
+      - patterns:
+          - pattern: "($C : echo.Context).Request().$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # fiber
+      - patterns:
+          - pattern: "($C : *fiber.Ctx).$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Params|Query|Queries|FormValue|FormFile|Body|BodyRaw|Get|Cookies|OriginalURL|Path|AllParams)$
+      # chi, gorilla/mux and httprouter path parameters
+      - pattern: chi.URLParam(...)
+      - pattern: chi.URLParamFromCtx(...)
+      - pattern: mux.Vars(...)
+      - pattern: "($P : httprouter.Params).ByName(...)"
+      # a struct the framework fills from the body, query or path (c.ShouldBindJSON(&req))
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: "($C : *gin.Context).$M(&$X, ...)"
+              - pattern: "($C : echo.Context).$M(&$X)"
+              - pattern: "($C : *fiber.Ctx).$M(&$X)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Bind|BindJSON|BindXML|BindQuery|BindUri|BindHeader|BindWith|ShouldBind|ShouldBindJSON|ShouldBindXML|ShouldBindQuery|ShouldBindUri|ShouldBindHeader|ShouldBindWith|ShouldBindBodyWith|BodyParser|QueryParser|ParamsParser|ReqHeaderParser)$
+          - focus-metavariable: $X
+      - by-side-effect: true
+        patterns:
+          - pattern: "json.NewDecoder(($R : *http.Request).Body).Decode(&$X)"
+          - focus-metavariable: $X
+    # <<< shared Go request sources
+    pattern-sinks:
+      # the query is the first argument
+      - patterns:
+          - pattern: $DB.$M($Q, ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Query|QueryRow|Exec|Prepare|Queryx|QueryRowx|MustExec|NamedExec|NamedQuery|Preparex|Raw)$
+          # a prepared statement's Query and Exec take only the values
+          - metavariable-regex:
+              metavariable: $DB
+              regex: ^(?!.*(?i:stmt|statement|prepared))
+          - focus-metavariable: $Q
+      # ... or the second, after a context (database/sql *Context methods, pgx)
+      - patterns:
+          - pattern: $DB.$M($CTX, $Q, ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Query|QueryRow|Exec|QueryContext|QueryRowContext|ExecContext|PrepareContext|QueryxContext|QueryRowxContext|MustExecContext|NamedExecContext|NamedQueryContext|PreparexContext)$
+          - metavariable-regex:
+              metavariable: $DB
+              regex: ^(?!.*(?i:stmt|statement|prepared))
+          - metavariable-regex:
+              metavariable: $CTX
+              regex: (?i).*(ctx|context)
+          - focus-metavariable: $Q
+      # sqlx Get/Select(dest, query, ...) and their Context forms
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.$M($DEST, $Q, ...)
+              - pattern: $DB.$M($CTX, $DEST, $Q, ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Get|Select|GetContext|SelectContext)$
+          - metavariable-regex:
+              metavariable: $DB
+              regex: (?i).*(db|tx|sqlx|conn|pool)\w*$
+          - focus-metavariable: $Q
+      # GORM clauses that take SQL text
+      - patterns:
+          - pattern: $DB.$M($Q, ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Where|Or|Not|Order|Group|Having|Joins|Select)$
+          - metavariable-regex:
+              metavariable: $DB
+              regex: (?i).*(db|tx|gorm|orm|query)\w*(\(.*\))?$
+          - focus-metavariable: $Q
+    # >>> shared Go sanitizers (rules/go/README.md); edit in gen.py, not here
+    pattern-sanitizers:
+      # numbers, booleans, ids, addresses and lengths can't carry an attack string
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(strconv\.(Atoi|ParseInt|ParseUint|ParseFloat|ParseBool)|uuid\.(Parse|MustParse|FromString)|len|net\.ParseIP|netip\.ParseAddr|time\.Parse\w*)$
+      # a call named like a check or an escaper (html.EscapeString, url.QueryEscape, ldap.EscapeFilter,
+      # isValidName, sanitizePath); not filepath.Clean, which keeps leading ../
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^(?!.*unescape)([\w.]*\.)?\w*(sanitiz|valid|escape|quote|allowed|allowlist|whitelist)\w*$
+    # <<< shared Go sanitizers
