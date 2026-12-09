@@ -84,8 +84,9 @@ const GAP_GROUPS = [
   { check: 'code', id: 'gaps-code-h', title: 'Code not checked', one: 'error', many: 'errors', head: ['place', 'places'] },
   // a Go module govulncheck could not load offline; its findings stay listed with reachability unknown
   { check: 'reachability', id: 'gaps-reach-h', title: 'Reachability not checked', one: 'module', many: 'modules' },
-  // a file with inline Trivy ignore comments; its IaC findings stay open
-  { check: 'iac', id: 'gaps-iac-h', title: 'IaC not fully checked', one: 'ignore comment', many: 'ignore comments', head: ['file', 'files'] },
+  // a file with inline Trivy ignore comments (its IaC findings stay open), or an IaC file Opengrep could not check
+  // (it names the file type, and count = Opengrep's errors, as for code)
+  { check: 'iac', id: 'gaps-iac-h', title: 'IaC not fully checked', one: 'ignore comment', many: 'ignore comments', eco: ['error', 'errors'], head: ['file', 'files'] },
   // a cloud service Prowler could not (fully) read, per service and reason; count = its failed calls
   { check: 'cloud', id: 'gaps-cloud-h', title: 'Cloud checks not run', one: 'failed call', many: 'failed calls', head: ['service', 'services'] },
   // bad or over-broad lines, or a file too large/unreadable (count 1), so "problem" rather than "line"
@@ -104,9 +105,15 @@ const gapCheck = (g) => (KNOWN_CHECKS.has(g.check ?? 'vulnerabilities') ? g.chec
 const gapGroups = computed(() => GAP_GROUPS.map((grp) => {
   // a gap stored before the API cleaned its text can still hold hidden runes
   const gaps = (scan.value?.coverage_gaps ?? []).map((g) => ({ ...g, file: reveal(g.file), reason: reveal(g.reason), examples: g.examples.map(reveal) })).filter((g) => gapCheck(g) === grp.check).sort((a, b) => (b.file === '.') - (a.file === '.') || b.count - a.count) // a whole-scan gap (a tool that didn't run) first
-  const total = grp.check === 'cloud' ? new Set(gaps.map((g) => g.service)).size : grp.head ? gaps.length : gaps.reduce((n, g) => n + g.count, 0)
+  // a file Trivy and Opengrep both could not fully check is one file
+  const total = grp.check === 'cloud' ? new Set(gaps.map((g) => g.service)).size : grp.check === 'iac' ? new Set(gaps.map((g) => g.file)).size : grp.head ? gaps.length : gaps.reduce((n, g) => n + g.count, 0)
   return { ...grp, gaps, total }
 }).filter((grp) => grp.gaps.length))
+// "· 2 Python errors"; a group's `eco` words, if any, are for its gaps that name an ecosystem
+const gapCount = (g, grp) => {
+  const [one, many] = (g.ecosystem && grp.eco) || [grp.one, grp.many]
+  return plural(g.count, `${g.ecosystem ?? ''} ${one}`.trim(), `${g.ecosystem ?? ''} ${many}`.trim())
+}
 // cloud gaps under their reason, the reason with the fewest services first (access denied before "not emulated")
 const byReason = (gaps) => {
   const m = new Map()
@@ -224,7 +231,7 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
         <ul v-else>
           <li v-for="g in grp.gaps" :key="g.file + g.reason">
             <span v-if="g.file === '.'">Whole scan<span v-if="g.ecosystem" class="muted"> · {{ g.ecosystem }}</span></span>
-            <span v-else><span class="mono">{{ g.file }}</span> <span class="muted">· {{ plural(g.count, `${g.ecosystem ?? ''} ${grp.one}`.trim(), `${g.ecosystem ?? ''} ${grp.many}`.trim()) }}</span></span>
+            <span v-else><span class="mono">{{ g.file }}</span> <span class="muted">· {{ gapCount(g, grp) }}</span></span>
             <span>{{ g.reason[0].toUpperCase() + g.reason.slice(1) }}.</span>
             <!-- a blind crypto run's one example is the cause its reason already names -->
             <span class="muted">{{ g.examples.filter((e) => grp.check !== 'crypto' || !g.reason.includes(e)).join(', ') }}{{ more(g, grp) }}</span>

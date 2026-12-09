@@ -206,7 +206,7 @@ test('scan detail: per-kind counts, vulnerabilities + licenses gap groups, lockf
   expect(byKind.iac, `${IAC} has IaC findings`).toBeGreaterThan(0);
   const lic = (s.coverage_gaps ?? []).filter((g) => g.check === 'licenses');
   const vul = (s.coverage_gaps ?? []).filter((g) => (g.check ?? 'vulnerabilities') === 'vulnerabilities');
-  expect((s.coverage_gaps ?? []).every((g) => ['vulnerabilities', 'licenses', 'code', 'reachability'].includes(g.check ?? '')), 'every gap carries check').toBe(true);
+  expect((s.coverage_gaps ?? []).every((g) => ['vulnerabilities', 'licenses', 'code', 'reachability', 'iac'].includes(g.check ?? '')), 'every gap carries check').toBe(true);
   expect(lic.length, `${IAC} has licenses gaps`).toBeGreaterThan(0);
   await signIn(page, `#/scans/${s.id}`);
   const kpi = page.locator('.kpis .kpi-sub').first();
