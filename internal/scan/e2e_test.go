@@ -177,6 +177,15 @@ func e2eService(t *testing.T, root string) (*Service, context.Context) {
 	return dbService(t, root)
 }
 
+// jobCtx bounds one scan a test runs as the worker bounds a job: its own deadline, at BERITE_SCAN_TIMEOUT's default
+// 15 min, so a slow scan under load can't starve the next one of a deadline they share. The slowest big SBOM scan
+// measured under load took 355 s (141 s idle).
+func jobCtx(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	t.Cleanup(cancel)
+	return ctx
+}
+
 // dbService is a worker Service rooted at root on DATABASE_URL (migrated), the real Docker socket and
 // BERITE_VULNDB_DIR, with a random fingerprint key. Scans and findings under root are deleted afterwards.
 // It skips only without DATABASE_URL, so CI (no vulnerability data) runs the tests that start no scanner.

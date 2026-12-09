@@ -183,6 +183,15 @@ func (c *Client) Run(ctx context.Context, s Spec, stdout func(io.Reader) error) 
 	}
 	resp.Body.Close()
 	var w struct{ StatusCode int }
+	if cause := context.Cause(ctx); perr != nil && cause != nil {
+		// The HTTP client closed the stream for ctx; a parser that read on after the first error (json.Decoder.More
+		// drops it) would report only the closed socket.
+		why := "the scan was canceled"
+		if errors.Is(cause, context.DeadlineExceeded) {
+			why = "the scan ran out of time"
+		}
+		return 0, dm.stderr.String(), fmt.Errorf("output cut off, %s: %w", why, cause)
+	}
 	if perr != nil {
 		// Output ended early, so the container has stopped: its exit code may explain the bad output.
 		if errors.Is(perr, io.EOF) || errors.Is(perr, io.ErrUnexpectedEOF) {
