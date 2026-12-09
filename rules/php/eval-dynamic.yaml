@@ -1,0 +1,32 @@
+# Berite rule pack, PHP. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.php.eval-dynamic
+    message: >-
+      PHP code is run from a non-constant string (eval, create_function, assert with a string). If any part of the
+      string can come from a user, they can run code on the server.
+    severity: MEDIUM
+    languages: [php]
+    metadata:
+      cwe: ["CWE-95"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Replace eval with real code: a closure, a match on a fixed list of actions, json_decode for data, or a
+        safe expression parser. Use closures instead of create_function.
+    pattern-either:
+      - patterns:
+          - pattern: eval($C)
+          - pattern-not: eval("...")
+      - patterns:
+          - pattern: create_function(...)
+          - pattern-not: create_function("...", "...")
+      # assert() evaluates a string argument as code (removed in PHP 8)
+      - patterns:
+          - pattern: assert($C, ...)
+          - metavariable-pattern:
+              metavariable: $C
+              pattern-either:
+                - pattern: $A . $B
+                - pattern: |
+                    "...$X..."

@@ -1,0 +1,64 @@
+# Berite rule pack, Kotlin. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.kotlin.insecure-random
+    message: >-
+      A token, password, key, nonce or code is made with a predictable random generator (kotlin.random.Random,
+      java.util.Random, Math.random or a collection's random()). An attacker who sees a few values can guess the next
+      ones.
+    severity: MEDIUM
+    languages: [kotlin]
+    paths:
+      exclude: ["src/test/", "test/", "*Test.kt", "*Tests.kt"]
+    metadata:
+      cwe: ["CWE-330", "CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use java.security.SecureRandom (one shared instance), for example 32 random bytes encoded with
+        Base64.getUrlEncoder().withoutPadding(), or pass it to Kotlin's helpers: chars.random(secureRandom.asKotlinRandom()).
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: val $V = $E
+                  - pattern: 'val $V: $T = $E'
+                  - pattern: var $V = $E
+                  - pattern: $V = $E
+                  - pattern: $O.$V = $E
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i)^\w*(token|secret|password|passwd|pwd|nonce|otp|salt|sessionid|session_id|apikey|api_key|csrf|resetcode|reset_code|verificationcode|verification_code|verifycode|activationcode|captcha|authcode|auth_code|smscode|sms_code)$
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      fun $M(...): $R { ... }
+                  - pattern-inside: |
+                      fun $M(...) { ... }
+              - pattern: return $E
+              - metavariable-regex:
+                  metavariable: $M
+                  regex: (?i)^(generate|create|new|make|random|gen|issue)\w*(token|secret|password|passwd|pwd|nonce|otp|salt|sessionid|apikey|key|code|captcha|pin)$
+          - patterns:
+              - pattern-either:
+                  - pattern: fun $M(...) = $E
+                  - pattern: 'fun $M(...): $R = $E'
+              - metavariable-regex:
+                  metavariable: $M
+                  regex: (?i)^(generate|create|new|make|random|gen|issue)\w*(token|secret|password|passwd|pwd|nonce|otp|salt|sessionid|apikey|key|code|captcha|pin)$
+      - metavariable-pattern:
+          metavariable: $E
+          pattern-either:
+            - pattern: Math.random()
+            - pattern: Random.$F(...)
+            - pattern: Random(...).$F(...)
+            - pattern: '($R: java.util.Random).$F(...)'
+            - pattern: '($R: Random).$F(...)'
+            - pattern: ThreadLocalRandom.current().$F(...)
+            - pattern: $C.random()
+            - pattern: $C.shuffled()
+            - patterns:
+                - pattern: RandomStringUtils.$F(...)
+                - metavariable-regex:
+                    metavariable: $F
+                    regex: ^random

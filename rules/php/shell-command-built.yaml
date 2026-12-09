@@ -1,0 +1,56 @@
+# Berite rule pack, PHP. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.php.shell-command-built
+    message: >-
+      A shell command is built by joining or interpolating a variable that is not escaped with escapeshellarg
+      (system, exec, shell_exec, passthru, popen, proc_open, backticks). If the value can ever come from a user,
+      it can add its own commands (command injection).
+    severity: MEDIUM
+    languages: [php]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Pass an array to proc_open or Symfony/Laravel Process so no shell runs, or wrap every value in
+        escapeshellarg() when you build the command string.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: system($C, ...)
+              - pattern: exec($C, ...)
+              - pattern: shell_exec($C)
+              - pattern: passthru($C, ...)
+              - pattern: popen($C, ...)
+              - pattern: proc_open($C, ...)
+              - pattern: Process::fromShellCommandline($C, ...)
+          # the command joins or interpolates a variable that is not inside a call (escapeshellarg) or a cast
+          - metavariable-pattern:
+              metavariable: $C
+              patterns:
+                - pattern-either:
+                    - pattern-inside: $A . $B
+                    - pattern-inside: |
+                        "...$X..."
+                - pattern: $V
+                - metavariable-regex:
+                    metavariable: $V
+                    regex: ^\$\w+(\[[^\]]*\]|->\w+)*$
+                - pattern-not-inside: $V->$P
+                - pattern-not-inside: $V[$I]
+                - pattern-not-inside: $F(...)
+                - pattern-not-inside: $O->$F(...)
+                - pattern-not-inside: $K::$F(...)
+                - pattern-not-inside: (int) $E
+                - pattern-not-inside: (float) $E
+          - focus-metavariable: $C
+      - patterns:
+          - pattern-inside: |
+              `...`
+          - pattern: $V
+          - metavariable-regex:
+              metavariable: $V
+              regex: ^\$\w+(\[[^\]]*\]|->\w+)*$
+          - pattern-not-inside: $V->$P
+          - pattern-not-inside: $V[$I]

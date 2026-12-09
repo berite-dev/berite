@@ -1,0 +1,36 @@
+# Berite rule pack, PHP. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.php.error-details-exposed
+    message: >-
+      Error details or server internals are shown to visitors (display_errors switched on, phpinfo(), a stack trace
+      printed, or Laravel's 'debug' => true hard-coded in config). Paths, queries, versions and secrets in them help
+      an attacker.
+    severity: MEDIUM
+    languages: [php]
+    metadata:
+      cwe: ["CWE-209", "CWE-200", "CWE-489"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Log errors (log_errors = On) and show a generic page; keep display_errors Off in production. Remove
+        phpinfo() pages. Laravel: 'debug' => (bool) env('APP_DEBUG', false) and APP_DEBUG=false in production.
+    paths:
+      exclude: ["*Test.php", "tests/", "test/"]
+    pattern-either:
+      - pattern: ini_set("=~/^display_(startup_)?errors$/", "=~/^(1|on|true|stdout|stderr)$/i")
+      - pattern: ini_set("=~/^display_(startup_)?errors$/", 1)
+      - pattern: ini_set("=~/^display_(startup_)?errors$/", true)
+      - pattern: phpinfo(...)
+      - pattern: echo <... $E->getTraceAsString() ...>;
+      - pattern: print_r($E->getTrace(), ...)
+      - pattern: var_dump($E->getTrace())
+      # Laravel's config/app.php, the line of the option
+      - patterns:
+          - pattern: "[..., $K => true, ...]"
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^["']debug["']$
+          - pattern-inside: |
+              return [...];
+          - focus-metavariable: $K

@@ -1,0 +1,53 @@
+# Berite rule pack, Java. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.java.insecure-random
+    message: >-
+      A token, password, key, nonce or code is made with a predictable random generator (java.util.Random,
+      Math.random, ThreadLocalRandom or Commons RandomStringUtils). An attacker who sees a few values can guess the
+      next ones.
+    severity: MEDIUM
+    languages: [java]
+    paths:
+      exclude: ["src/test/", "test/", "*Test.java", "*Tests.java"]
+    metadata:
+      cwe: ["CWE-330", "CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use java.security.SecureRandom (one shared instance), for example 32 random bytes encoded with
+        Base64.getUrlEncoder().withoutPadding(), or RandomStringUtils.secure() in Commons Lang 3.15 and later.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: $T $V = $E;
+                  - pattern: $V = $E;
+                  - pattern: $O.$V = $E;
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i)^\w*(token|secret|password|passwd|pwd|nonce|otp|salt|sessionid|session_id|apikey|api_key|csrf|resetcode|reset_code|verificationcode|verification_code|verifycode|activationcode|captcha|authcode|auth_code|smscode|sms_code)$
+          - patterns:
+              - pattern-inside: |
+                  $RET $M(...) { ... }
+              - metavariable-regex:
+                  metavariable: $M
+                  regex: (?i)^(generate|create|new|make|random|gen|issue)\w*(token|secret|password|passwd|pwd|nonce|otp|salt|sessionid|apikey|key|code|captcha|pin)$
+              - pattern: return $E;
+      - metavariable-pattern:
+          metavariable: $E
+          pattern-either:
+            - pattern: Math.random()
+            - pattern: new Random(...).$F(...)
+            - pattern: (Random $R).$F(...)
+            - pattern: ThreadLocalRandom.current().$F(...)
+            - patterns:
+                - pattern: RandomStringUtils.$F(...)
+                - metavariable-regex:
+                    metavariable: $F
+                    regex: ^random
+            - patterns:
+                - pattern: RandomUtils.$F(...)
+                - metavariable-regex:
+                    metavariable: $F
+                    regex: ^next
