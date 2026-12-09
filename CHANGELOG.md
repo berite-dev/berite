@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/berite-dev/berite/compare/v0.1.4...v0.2.0) (2026-12-09)
+
+
+### Features
+
+* **scan:** scan Oracle Cloud (OCI) accounts ([#73](https://github.com/berite-dev/berite/issues/73)) ([e7f33a7](https://github.com/berite-dev/berite/commit/e7f33a72385722c2f5d91d9ddd1d9e8b3395925b))
+
 ## [0.1.4](https://github.com/berite-dev/berite/compare/v0.1.3...v0.1.4) (2026-12-08)
 
 
