@@ -5,7 +5,7 @@ Thank you. Berite is built on software and data that other people made
 and chose to share. This file names them, says what Berite uses each one
 for, and carries the notices their licences ask for.
 
-Last updated: 2026-11-16
+Last updated: 2026-12-09
 Questions or corrections: hello@berite.dev
 
 
@@ -381,12 +381,12 @@ Python packages in the Prowler image
   Kubernetes and Alibaba Cloud SDKs (Apache-2.0), pydantic (MIT) and
   Kingfisher 1.104.0 (MongoDB, Inc., Apache-2.0; a secret scanner Prowler
   bundles as a program).
-  By licence: 84 MIT, 60 Apache-2.0 (requests, aiofiles, propcache and
+  By licence: 84 MIT, 58 Apache-2.0 (requests, aiofiles, propcache and
   yarl also with a NOTICE, section 6), 20 BSD (2- and 3-clause), 4 PSF
   (aiohappyeyeballs, contextlib2, defusedxml, typing-extensions), 4 under
   Apache-2.0 or BSD at your choice (cryptography, packaging,
   python-dateutil, uritemplate), 2 ISC (dnspython, requests-oauthlib),
-  2 Unlicense (email-validator, filelock), aiohttp (Apache-2.0 AND MIT),
+  Unlicense (email-validator), aiohttp (Apache-2.0 AND MIT),
   oci 2.184.1 (UPL-1.0 or Apache-2.0 at your choice), crc32c 2.8
   (LGPL-2.1-or-later; both checked 2026-12-08),
   regex 2026.5.9 (Apache-2.0 AND CNRI-Python, checked 2026-11-18)
@@ -394,7 +394,7 @@ Python packages in the Prowler image
   https://pypi.org/project/certifi/).
   Each package's own licence file ships with it in the image
   (site-packages/<name>.dist-info). Licences as recorded there and on
-  https://pypi.org (checked 2026-10-30).
+  https://pypi.org (counted from the built image on 2026-12-09).
   Used for:  Prowler's cloud API clients and its output
 
 Python 3.14.10 and 3.12.16
