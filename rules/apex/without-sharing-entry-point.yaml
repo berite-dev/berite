@@ -1,0 +1,37 @@
+# Berite rule pack, Apex. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.apex.without-sharing-entry-point
+    message: >-
+      A method that a browser, a Lightning component or an outside caller can call directly (@AuraEnabled,
+      @RemoteAction, webservice, Apex REST) runs in a class declared without sharing. It reads and changes records
+      regardless of the user's sharing rules.
+    severity: MEDIUM
+    languages: [apex]
+    metadata:
+      cwe: ["CWE-284", "CWE-862"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Declare the class with sharing (or inherited sharing) and move the few operations that need system access into a
+        small without sharing helper that checks what the user may do first.
+    paths:
+      exclude: ["*Test.cls", "*Tests.cls", "*_TEST.cls", "tests/"]
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              without sharing class $C { ... }
+      - pattern-either:
+          - pattern: |
+              @$A
+              $RET $M(...) { ... }
+          - pattern: |
+              @$A(...)
+              $RET $M(...) { ... }
+      - pattern-not: |
+          @IsTest
+          $RET $M(...) { ... }
+      - metavariable-regex:
+          metavariable: $A
+          regex: (?i)^(AuraEnabled|RemoteAction|HttpGet|HttpPost|HttpPut|HttpPatch|HttpDelete)$
+      - focus-metavariable: $M

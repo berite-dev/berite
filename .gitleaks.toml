@@ -5,6 +5,6 @@ useDefault = true
 [[allowlists]]
 description = "Test fixtures with made-up secrets (a rule test file, recorded scanner output)"
 paths = [
-  '''(^|/)rules/[a-z-]+/hardcoded-secret\.[a-z.]+$''',
+  '''(^|/)rules/[a-z-]+/hardcoded-(secret|credentials)\.[a-z.]+$''',
   '''(^|/)internal/scan/testdata/opengrep\.json$''',
 ]

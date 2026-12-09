@@ -1,0 +1,20 @@
+@* Test cases for berite.csharp.razor-unescaped-output (opengrep --test). AGPL-3.0, see LICENSE. *@
+@model ProductPage
+
+<h1>@Model.Title</h1>
+<!-- ruleid: berite.csharp.razor-unescaped-output -->
+<p>@Html.Raw(ViewBag.Message)</p>
+<!-- ruleid: berite.csharp.razor-unescaped-output -->
+<p>You searched for @Html.Raw(Context.Request.Query["q"])</p>
+<!-- ruleid: berite.csharp.razor-unescaped-output -->
+<div>@Html.Raw(TempData["Notice"])</div>
+<!-- ok: berite.csharp.razor-unescaped-output -->
+<div class="description">@Model.Description</div>
+<!-- ok: berite.csharp.razor-unescaped-output -->
+<div class="description">@Html.Raw(Model.FullDescription)</div>
+<!-- ok: berite.csharp.razor-unescaped-output -->
+@Html.Raw("<br/>")
+<script>
+    <!-- ok: berite.csharp.razor-unescaped-output -->
+    var data = @Html.Raw(Json.Serialize(Model.Items));
+</script>

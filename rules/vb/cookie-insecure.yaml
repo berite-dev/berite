@@ -1,0 +1,39 @@
+# Berite rule pack, Visual Basic. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.vb.cookie-insecure
+    message: >-
+      A cookie is set without the Secure or HttpOnly flag (Secure = False, HttpOnly = False, CookieSecurePolicy.None, or
+      a Web Forms HttpCookie that never gets HttpOnly). It can leak over plain HTTP or be read by script after an XSS.
+    severity: MEDIUM
+    languages: [vb]
+    metadata:
+      cwe: ["CWE-614", "CWE-1004"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Set Secure = True and HttpOnly = True (CookieOptions, HttpCookie), SecurePolicy = CookieSecurePolicy.Always for auth
+        and session cookies, and requireSSL / httpOnlyCookies in web.config for Web Forms apps.
+    paths:
+      exclude: ["*Tests.vb", "*Test.vb", "test/", "tests/"]
+    pattern-either:
+      - pattern: $C.Secure = False
+      - pattern: $C.HttpOnly = False
+      - pattern: New $T With {..., .Secure = False, ...}
+      - pattern: New $T With {..., .HttpOnly = False, ...}
+      - pattern: $C.SecurePolicy = CookieSecurePolicy.None
+      - patterns:
+          - pattern: New HttpCookie(...)
+          - pattern-not: New HttpCookie(...) With {..., .HttpOnly = True, ...}
+          - pattern-not-inside: |
+              Dim $C As New HttpCookie(...)
+              ...
+              $C.HttpOnly = True
+          - pattern-not-inside: |
+              Dim $C = New HttpCookie(...)
+              ...
+              $C.HttpOnly = True
+          - pattern-not-inside: |
+              $C = New HttpCookie(...)
+              ...
+              $C.HttpOnly = True

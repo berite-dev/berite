@@ -1,0 +1,29 @@
+# Berite rule pack, C#. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# web.config and Web Forms pages are read as text: ASP.NET settings that are unsafe in production.
+rules:
+  - id: berite.csharp.web-config-insecure
+    message: >-
+      An ASP.NET setting that is unsafe in production: custom errors off, debug compilation, tracing on, request
+      validation off, or cookies without requireSSL / httpOnlyCookies. Users see stack traces and debug data, or lose
+      a protection against XSS and cookie theft.
+    severity: MEDIUM
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-489", "CWE-209", "CWE-614", "CWE-1004"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        In web.config set customErrors mode="RemoteOnly" or "On", compilation debug="false" (or remove it in the
+        release transform), trace enabled="false", keep request validation on, and set httpCookies
+        requireSSL="true" httpOnlyCookies="true".
+    paths:
+      include: ["*.config", "*.aspx", "*.ascx", "*.master"]
+      exclude: ["*.Debug.config", "packages.config", "nuget.config", "NuGet.config", "NuGet.Config"]
+    pattern-either:
+      - pattern-regex: <customErrors\b[^>]*\bmode\s*=\s*["']Off["']
+      - pattern-regex: <compilation\b[^>]*\bdebug\s*=\s*["']true["']
+      - pattern-regex: <trace\b[^>]*\benabled\s*=\s*["']true["']
+      - pattern-regex: (?i)\bvalidateRequest\s*=\s*["']false["']
+      - pattern-regex: \brequestValidationMode\s*=\s*["']2\.0["']
+      - pattern-regex: <httpCookies\b[^>]*\b(requireSSL|httpOnlyCookies)\s*=\s*["']false["']

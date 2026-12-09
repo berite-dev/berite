@@ -1,0 +1,37 @@
+# Berite rule pack, C#. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.csharp.json-type-name-handling
+    message: >-
+      Json.NET is set to read type names from the JSON (TypeNameHandling other than None) without a serialization
+      binder. JSON from an attacker can name a dangerous type and run code on the server while it is read.
+    severity: HIGH
+    languages: [csharp]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep TypeNameHandling.None. If you need polymorphic JSON, set a SerializationBinder that allows only your
+        own types, or use System.Text.Json with [JsonDerivedType].
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: '$S.TypeNameHandling = TypeNameHandling.$H'
+              - pattern: 'new JsonSerializerSettings { ..., TypeNameHandling = TypeNameHandling.$H, ... }'
+              - pattern: 'new JsonSerializer { ..., TypeNameHandling = TypeNameHandling.$H, ... }'
+          - metavariable-regex:
+              metavariable: $H
+              regex: ^(All|Auto|Objects|Arrays)$
+          # a binder that allows only known types closes the hole
+          - pattern-not: 'new JsonSerializerSettings { ..., SerializationBinder = $B, ... }'
+          - pattern-not: 'new JsonSerializerSettings { ..., Binder = $B, ... }'
+          - pattern-not-inside: |
+              $S.TypeNameHandling = $ANY;
+              ...
+              $S.SerializationBinder = $B;
+          - pattern-not-inside: |
+              $S.SerializationBinder = $B;
+              ...
+      # the attribute form on one property (attributes are read as text)
+      - pattern-regex: \[\s*JsonProperty\s*\([^\]]*\b(Item)?TypeNameHandling\s*=\s*TypeNameHandling\.(All|Auto|Objects|Arrays)\b

@@ -1,0 +1,23 @@
+# Berite rule pack, C#. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.csharp.jwt-signature-not-checked
+    message: >-
+      JWT validation accepts tokens whose signature is not checked (RequireSignedTokens turned off, or a
+      SignatureValidator that only parses the token). Anyone can forge a token and log in as any user.
+    severity: HIGH
+    languages: [csharp]
+    metadata:
+      cwe: ["CWE-347"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Leave RequireSignedTokens and ValidateIssuerSigningKey on, with IssuerSigningKey(s) set, and remove
+        any custom SignatureValidator that doesn't verify the signature.
+    pattern-either:
+      - pattern: $P.RequireSignedTokens = false
+      - pattern: 'new TokenValidationParameters { ..., RequireSignedTokens = false, ... }'
+      - pattern: '$P.SignatureValidator = ($T, $V) => new JwtSecurityToken($T)'
+      - pattern: '$P.SignatureValidator = ($T, $V) => new JsonWebToken($T)'
+      - pattern: 'new TokenValidationParameters { ..., SignatureValidator = ($T, $V) => new JwtSecurityToken($T), ... }'
+      - pattern: 'new TokenValidationParameters { ..., SignatureValidator = ($T, $V) => new JsonWebToken($T), ... }'
