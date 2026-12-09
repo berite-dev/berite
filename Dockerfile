@@ -11,7 +11,7 @@ COPY cmd/ cmd/
 COPY internal/ internal/
 COPY migrations/ migrations/
 # x-release-please-start-version
-ARG VERSION=0.2.0
+ARG VERSION=0.2.1
 # x-release-please-end
 # Cache mounts are shared with every build on this builder: re-hash the modules in the step that compiles,
 # and mount no build cache, since nothing checks what is in it.
