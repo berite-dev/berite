@@ -1,16 +1,16 @@
 ---
-revision_date: 2026-12-09
+revision_date: 2026-12-10
 ---
 
 # Webhooks
 
-GitHub, GitLab and Gitea call these routes on every push and pull or merge request, and Berite queues a scan. They don't take the API token; each checks its own secret instead.
+GitHub, GitLab, Gitea and Forgejo call these routes on every push and pull or merge request, and Berite queues a scan. They don't take the API token; each checks its own secret instead.
 
 | Route | Checks | Secret setting |
 |---|---|---|
 | `POST /v1/hooks/github` | `X-Hub-Signature-256` (HMAC-SHA256 of the body) | `BERITE_GITHUB_WEBHOOK_SECRET` |
 | `POST /v1/hooks/gitlab` | `X-Gitlab-Token` | `BERITE_GITLAB_WEBHOOK_SECRET` |
-| `POST /v1/hooks/gitea` | `X-Gitea-Signature` (HMAC-SHA256 of the body, plain hex) | `BERITE_GITEA_WEBHOOK_SECRET` |
+| `POST /v1/hooks/gitea` (Gitea and Forgejo) | `X-Gitea-Signature`, or Forgejo's `X-Forgejo-Signature` (HMAC-SHA256 of the body, plain hex) | `BERITE_GITEA_WEBHOOK_SECRET` |
 
 While a secret is unset, its route doesn't exist:
 
@@ -50,6 +50,7 @@ $ curl -s -X POST -H 'Content-Type: application/json' -H 'X-Gitea-Event: push' -
     - **GitHub:** Payload URL `https://berite.example.org/v1/hooks/github`, content type `application/json`, events **Pushes** and **Pull requests**.
     - **GitLab:** URL `https://berite.example.org/v1/hooks/gitlab`, the secret token, triggers **Push events** and **Merge request events**.
     - **Gitea:** a system or organization webhook of type Gitea, Target URL `https://berite.example.org/v1/hooks/gitea`, `POST`, `application/json`, the secret, custom events **Push**, **Pull Request** and **Pull Request Synchronized**. See [Repositories and pull requests](../use/repositories.md#4-the-webhook) for where to add it, and why not per repository.
+    - **Forgejo:** as for Gitea, with a webhook of type Forgejo and custom events **Push**, and **Modification** and **Synchronized** under pull request events. See [Forgejo](../use/repositories.md#forgejo).
 4. [Register the repository](repos.md) in Berite. Events for other repositories are ignored.
 
 ## Answers
@@ -68,7 +69,7 @@ $ curl -s -X POST -H 'Content-Type: application/json' -H 'X-Gitea-Event: push' -
 
 A push to the default branch scans that branch as it is when the scan starts, not the pushed commit. While that scan waits, later pushes use it instead of queueing another one. A pull or merge request is scanned on its own and gets a [check](../use/repositories.md#pull-and-merge-request-checks). A new commit on it (GitHub `synchronize`, Gitea `synchronized`) cancels its scans of older commits that are still waiting or running, so they don't hold the 5 places or report after the newer commit. Changing its target branch (GitHub and Gitea `edited`, GitLab `update`) scans it again, even while a scan of the same commit is still waiting. Closing or merging it (GitHub and Gitea `closed`, GitLab `close` or `merge`) marks its open findings fixed, since it isn't scanned again.
 
-Gitea also sends its signature as `X-Hub-Signature-256` with a `sha256=` prefix; Berite checks only `X-Gitea-Signature`. For Gitea, Berite finds the repository from `repository.full_name` on your `BERITE_GITEA_URL` host, because Gitea builds the event's repository URL from the address the change came in on.
+Gitea and Forgejo also send the signature as `X-Hub-Signature-256` with a `sha256=` prefix; Berite checks only `X-Gitea-Signature`, or `X-Forgejo-Signature` when a delivery has no `X-Gitea-Signature`, and reads the event from `X-Gitea-Event` or `X-Forgejo-Event` the same way. For Gitea and Forgejo, Berite finds the repository from `repository.full_name` on your `BERITE_GITEA_URL` host, because they build the event's repository URL from the address the change came in on.
 
 !!! warning "Not verified yet"
-    For GitHub and GitLab, only the `404` answer was run for these docs; a signed delivery from them hasn't been tested end to end here. For Gitea, a local Gitea 28.4 container delivered push and pull request events to `/v1/hooks/gitea` and got `202` and `204`, and the `401` above was run.
+    For GitHub and GitLab, only the `404` answer was run for these docs; a signed delivery from them hasn't been tested end to end here. For Gitea, a local Gitea 28.4 container delivered push and pull request events to `/v1/hooks/gitea` and got `202` and `204`, and the `401` above was run. For Forgejo, a local Forgejo 17.0.2 container did the same, and a delivery signed with only the `X-Forgejo-*` headers got `204`.

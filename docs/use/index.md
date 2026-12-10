@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-09
+revision_date: 2026-12-10
 ---
 
 # Use Berite
@@ -10,7 +10,7 @@ The app has four pages:
 
 - **Scans:** start a scan and see every past one.
 - **Findings:** the merged list of problems, with filters for kind, severity, status and reachability.
-- **Repositories:** the GitHub, GitLab and Gitea repositories Berite may clone.
+- **Repositories:** the GitHub, GitLab, Gitea and Forgejo repositories Berite may clone.
 - **Network:** every host your install can reach outside your network, and why.
 
 <a href="../assets/screens/hero-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/hero-mobile-light.webp 1.5x"><img src="../assets/screens/hero-light.webp#only-light" alt="The Findings page of the app: the page menu, open findings counted by severity, the filters, the list and the details of the selected finding"></picture></a>

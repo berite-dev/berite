@@ -47,8 +47,14 @@ func glEvent(s *Service, event, body string) (int, string) {
 
 // gtEvent sends body as Gitea does: X-Gitea-Event, X-Gitea-Delivery and the bare-hex HMAC-SHA256 X-Gitea-Signature.
 func gtEvent(s *Service, event, delivery, body string) (int, string) {
-	code, b := req(s.GiteaHook, "POST", "/v1/hooks/gitea", body, map[string]string{"X-Gitea-Event": event, "X-Gitea-Delivery": delivery,
-		"X-Gitea-Signature": strings.TrimPrefix(ghSig(s.GiteaSecret, []byte(body)), "sha256=")})
+	return forgeEvent(s, "X-Gitea-", event, delivery, body)
+}
+
+// forgeEvent sends body to /v1/hooks/gitea with the event, delivery id and signature in prefix's headers: X-Gitea-*,
+// or X-Forgejo-* as Forgejo names them.
+func forgeEvent(s *Service, prefix, event, delivery, body string) (int, string) {
+	code, b := req(s.GiteaHook, "POST", "/v1/hooks/gitea", body, map[string]string{prefix + "Event": event, prefix + "Delivery": delivery,
+		prefix + "Signature": strings.TrimPrefix(ghSig(s.GiteaSecret, []byte(body)), "sha256=")})
 	return code, string(b)
 }
 
@@ -89,10 +95,20 @@ func TestHookCloseUnknownRepo(t *testing.T) {
 // comments, title edits and a repo Berite doesn't know (by full_name: html_url follows the request's host) do nothing; a
 // bad signature changes nothing. A PR's opened and
 // synchronized queue its head and cancel its older scans, a running one too (stopped by the worker); a retarget
-// (changes.ref) rescans the same commit against the new target; closed fixes its open findings once.
+// (changes.ref) rescans the same commit against the new target; closed fixes its open findings once. The same again
+// with only Forgejo's own header names (X-Forgejo-Event, -Delivery, -Signature).
 func TestGiteaHooks(t *testing.T) {
+	for _, prefix := range []string{"X-Gitea-", "X-Forgejo-"} {
+		t.Run(strings.Trim(prefix, "X-"), func(t *testing.T) { giteaHooks(t, prefix) })
+	}
+}
+
+func giteaHooks(t *testing.T, prefix string) {
 	s, owner, ctx, gh, _ := hookService(t)
 	s.GiteaSecret = randHex(16)
+	gtEvent := func(_ *Service, event, delivery, body string) (int, string) {
+		return forgeEvent(s, prefix, event, delivery, body)
+	}
 	o := strings.Split(gh, "/")[3]
 	gt := "https://gitea.test/" + o + "/app"
 	if code, b := req(s.CreateRepo, "POST", "/v1/repos", fmt.Sprintf(`{"url":%q}`, gt), nil); code != 201 || !strings.Contains(string(b), `"provider":"gitea"`) {
@@ -124,7 +140,7 @@ func TestGiteaHooks(t *testing.T) {
 	owner.Pool.QueryRow(ctx, `SELECT count(*) FROM scan WHERE path = $1`, gt).Scan(&before)
 
 	// A bad signature, and events that start nothing.
-	if code, _ := req(s.GiteaHook, "POST", "/v1/hooks/gitea", push("refs/heads/main", randHex(20)), map[string]string{"X-Gitea-Event": "push", "X-Gitea-Signature": randHex(32)}); code != 401 {
+	if code, _ := req(s.GiteaHook, "POST", "/v1/hooks/gitea", push("refs/heads/main", randHex(20)), map[string]string{prefix + "Event": "push", prefix + "Signature": randHex(32)}); code != 401 {
 		t.Errorf("forged push: %d", code)
 	}
 	for name, c := range map[string][2]string{

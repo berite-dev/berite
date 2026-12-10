@@ -6,6 +6,7 @@
 // users log in with the one password in the file. It fills in
 // forms but never submits them, so it changes nothing. GITEA_HOST_RULES (Chromium's --host-resolver-rules) maps a
 // test host name to 127.0.0.1. Certificate errors are ignored: a demo Gitea has a throwaway certificate.
+// GITEA_KIND=forgejo takes the same shots from a demo Forgejo, as forgejo-*.webp.
 import { createRequire } from 'node:module'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 
@@ -16,31 +17,45 @@ const base = process.env.GITEA_URL ?? fail('set GITEA_URL')
 const password = readFileSync(process.env.GITEA_PASSWORD_FILE ?? '', 'utf8').trim()
 const out = new URL('docs/assets/screens/', root)
 const MAX = 150_000 // bytes per image (docs/contribute/docs.md)
-const deliveries = 'h4:has-text("Recent Deliveries")'
+const deliveries = 'h4:has-text("Recent Deliveries")' // :has-text ignores case: Forgejo's "Recent deliveries" too
+
+// Forgejo is a Gitea fork: the same pages under other paths and labels, and a <select> per token scope
+const kind = process.env.GITEA_KIND ?? 'gitea'
+const UI = {
+  gitea: {
+    admin: '/-/admin', newToken: 'Generate New Token', tokenName: 'Token Name', rw: 'Read and Write', custom: 'Custom Events…', merge: '.pull-merge-box',
+    scope: (p, scope, level) => p.locator('tr', { has: p.locator('td', { hasText: new RegExp(`^${scope}$`) }) }).getByText(level, { exact: true }).click(),
+    events: (p) => ['Push', 'Pull Request', 'Pull Request Synchronized'].map((e) => p.getByRole('checkbox', { name: e, exact: true })),
+  },
+  forgejo: {
+    admin: '/admin', newToken: 'New access token', tokenName: 'Token name', rw: 'Read and write', custom: 'Custom events…', merge: '.timeline-item.merge.box',
+    scope: (p, scope, level) => p.locator(`#access-token-scope-${scope}`).selectOption({ label: level }),
+    // Push, then Modification and Synchronized under the pull request events (issues have a Modification box too)
+    events: (p) => ['push', 'pull_request', 'pull_request_sync'].map((e) => p.locator(`input[name=${e}]`)),
+  },
+}[kind] ?? fail('GITEA_KIND must be gitea or forgejo')
 
 // name: [user, path, crop (the union of the first match of each selector), prepare]
 const SHOTS = {
-  'gitea-token': [process.env.GITEA_BOT, '/user/settings/applications', ['form:has(#name)'], async (p) => {
-    if (!(await p.getByLabel('Token Name').isVisible())) await p.getByText('Generate New Token').click()
-    await p.getByLabel('Token Name').fill('berite')
+  [`${kind}-token`]: [process.env.GITEA_BOT, '/user/settings/applications', ['form:has(#name)'], async (p) => {
+    if (!(await p.getByLabel(UI.tokenName).isVisible())) await p.getByText(UI.newToken).click()
+    await p.getByLabel(UI.tokenName).fill('berite')
     await p.getByText('All (public, private, and limited)', { exact: true }).click()
-    for (const [scope, level] of [['repository', 'Read and Write'], ['issue', 'Read and Write'], ['user', 'Read']]) {
-      await p.locator('tr', { has: p.locator('td', { hasText: new RegExp(`^${scope}$`) }) }).getByText(level, { exact: true }).click()
-    }
+    for (const [scope, level] of [['repository', UI.rw], ['issue', UI.rw], ['user', 'Read']]) await UI.scope(p, scope, level)
   }],
-  'gitea-webhook': [process.env.GITEA_ADMIN, '/-/admin/system-hooks/gitea/new', ['.admin-setting-content'], async (p) => {
+  [`${kind}-webhook`]: [process.env.GITEA_ADMIN, `${UI.admin}/system-hooks/${kind}/new`, ['.admin-setting-content'], async (p) => {
     await p.getByLabel('Target URL').fill('https://berite.example.org/v1/hooks/gitea') // the docs' example, not the demo's
-    await p.getByText('Custom Events…').click()
-    for (const e of ['Push', 'Pull Request', 'Pull Request Synchronized']) await p.getByRole('checkbox', { name: e, exact: true }).check()
+    await p.getByText(UI.custom).click()
+    for (const box of UI.events(p)) await box.check()
   }],
-  'gitea-deliveries': [process.env.GITEA_ADMIN, '/-/admin/hooks', [deliveries, `${deliveries} + .segment`], async (p) => {
-    await p.locator('a[href*="/-/admin/hooks/"]').first().click() // the first system webhook
+  [`${kind}-deliveries`]: [process.env.GITEA_ADMIN, `${UI.admin}/hooks`, [deliveries, `${deliveries} + .segment`], async (p) => {
+    await p.locator(`a[href*="${UI.admin}/hooks/"]`).first().click() // the first system webhook
     const first = p.locator(`${deliveries} + .segment .item`).first()
-    await first.locator('button.toggle').click()
+    await first.locator('.toggle').click() // Gitea: a button, Forgejo: a link
     await first.locator('a.item[data-tab^="response"]').click()
   }],
   // the title down to the merge box, with Berite's comment and its commit status in between
-  'gitea-pr': [process.env.GITEA_ADMIN, '/demo/NodeGoat/pulls/1', ['.issue-title-header', '.pull-merge-box']],
+  [`${kind}-pr`]: [process.env.GITEA_ADMIN, '/demo/NodeGoat/pulls/1', ['.issue-title-header', UI.merge]],
 }
 
 const only = process.argv.slice(2)
@@ -51,14 +66,14 @@ for (const scheme of ['dark', 'light']) for (const name of Object.keys(SHOTS)) {
   if (only.length && !only.includes(name)) continue
   const [user, path, crop, prepare] = SHOTS[name]
   if (!user) fail(`${name}: set GITEA_ADMIN and GITEA_BOT`)
-  // Gitea's default theme follows the browser's colour scheme
+  // Gitea's and Forgejo's default themes follow the browser's colour scheme
   // tall, so nothing scrolls and the boxes are page coordinates
   const ctx = await browser.newContext({ viewport: { width: 1104, height: 3000 }, colorScheme: scheme, reducedMotion: 'reduce', ignoreHTTPSErrors: true })
   const page = await ctx.newPage()
   await page.goto(`${base}/user/login`)
   await page.locator('#user_name').fill(user)
   await page.locator('#password').fill(password)
-  await page.getByRole('button', { name: 'Sign In' }).click()
+  await page.getByRole('button', { name: /^sign in$/i }).click() // Forgejo: "Sign in"
   await page.waitForURL((u) => !u.pathname.startsWith('/user/login'))
   await page.goto(base + path)
   if (prepare) await prepare(page)
@@ -69,7 +84,8 @@ for (const scheme of ['dark', 'light']) for (const name of Object.keys(SHOTS)) {
   const x = Math.max(0, Math.min(...boxes.map((b) => b.x)) - 8)
   const y = Math.max(0, Math.min(...boxes.map((b) => b.y)) - 8)
   const clip = { x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) + 8 - x, height: Math.max(...boxes.map((b) => b.y + b.height)) + 8 - y }
-  const png = await page.screenshot({ clip, animations: 'disabled', caret: 'hide' })
+  // fullPage: Forgejo's deliveries sit below its long webhook form, past the window
+  const png = await page.screenshot({ clip, fullPage: true, animations: 'disabled', caret: 'hide' })
   for (const q of [0.9, 0.8, 0.7, 0.6]) {
     const bytes = Buffer.from(await enc.evaluate(async ([b64, q]) => {
       const img = new Image()

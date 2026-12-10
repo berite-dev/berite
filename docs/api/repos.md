@@ -1,10 +1,10 @@
 ---
-revision_date: 2026-12-09
+revision_date: 2026-12-10
 ---
 
 # Repositories
 
-Register a GitHub, GitLab or Gitea repository before you scan it with `{"repo_id": …}`. See [Repositories and pull requests](../use/repositories.md) for the setup.
+Register a GitHub, GitLab, Gitea or Forgejo repository before you scan it with `{"repo_id": …}`. See [Repositories and pull requests](../use/repositories.md) for the setup.
 
 ## Register a repository
 
