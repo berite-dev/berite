@@ -1002,6 +1002,70 @@ func TestSASTTargetsNative(t *testing.T) {
 	}
 }
 
+// TestSASTTargetsBeamSol: .ex/.exs, .sol and .lua run Opengrep with ecosystems Elixir, Solidity and Lua (the
+// extensions its parsers take). EEx/HEEx templates are read only by the template rule, and the Lua inside an nginx
+// config (*_by_lua_block, *_by_lua) is never read: a non-blind gap each. A config with only *_by_lua_file is no Lua.
+// Executable elixir and lua scripts are scripts. A .lua file with a #! line (error recorded from Opengrep 2.1.0) is a
+// blind Lua gap.
+func TestSASTTargetsBeamSol(t *testing.T) {
+	for p, want := range map[string]string{"lib/app.ex": "Elixir", "mix.exs": "Elixir", "lib/app_web/page.html.heex": "Elixir",
+		"t/x.eex": "Elixir", "contracts/Vault.sol": "Solidity", "src/init.lua": "Lua", "nginx.conf": "", "a.erl": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p, s string, mode os.FileMode) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte(s), mode)
+	}
+	run := func() (bool, []string, map[string]string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, scripts := sastTargets(r)
+		return og, unparsed, scripts
+	}
+	for _, p := range []string{"lib/app.ex", "contracts/Vault.sol", "src/init.lua"} {
+		os.RemoveAll(dir)
+		put(p, "x\n", 0o600)
+		if og, unparsed, _ := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	os.RemoveAll(dir)
+	put("conf/nginx.conf", "location / {\n  content_by_lua_block {\n    ngx.say(ngx.var.arg_x)\n  }\n}\n", 0o600)
+	put("conf/inline.conf", "set_by_lua $x 'return ngx.var.arg_x';\n", 0o600)
+	put("conf/file.conf", "location / {\n  content_by_lua_file lua/app.lua;\n}\n", 0o600)
+	put("lib/app_web/page.html.heex", "<p><%= raw @x %></p>\n", 0o600)
+	put("bin/migrate", "#!/usr/bin/env elixir\nIO.puts 1\n", 0o700)
+	put("bin/tool", "#!/usr/bin/env luajit\nprint(1)\n", 0o700)
+	put("bin/resty-tool", "#!/usr/local/openresty/bin/resty\nngx.say(1)\n", 0o700)
+	og, unparsed, scripts := run()
+	got := []string{}
+	for _, g := range unparsedGaps(unparsed) {
+		got = append(got, fmt.Sprintf("%s %s %d %v %v %v", g.File, g.Ecosystem, g.Count, g.Examples, g.blind,
+			map[string]string{eexGapReason: "eex", nginxLuaGapReason: "nginx"}[g.Reason]))
+	}
+	if want := "[conf Lua 2 [inline.conf nginx.conf] false nginx lib/app_web Elixir 1 [page.html.heex] false eex]"; !og || fmt.Sprint(got) != want ||
+		fmt.Sprint(scripts) != "map[bin/migrate:Elixir bin/resty-tool:Lua bin/tool:Lua]" {
+		t.Errorf("og %v gaps %v scripts %v", og, got, scripts)
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/s.lua", "start": {"line": 1, "col": 2, "offset": 0}, "end": {"line": 2, "col": 11, "offset": 28}}]],
+	 "message": "Syntax error at line /src/s.lua:1:\n ` + "`!/usr/bin/env lua\\nos.execute`" + ` was unexpected", "path": "/src/s.lua"}]}`
+	var gaps []coverageGap
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(gaps) != 1 || gaps[0].File != "s.lua" || gaps[0].Ecosystem != "Lua" || !gaps[0].blind ||
+		!strings.HasPrefix(gaps[0].Reason, "Opengrep checked this file only in part") {
+		t.Errorf("#! lua gap %+v", gaps)
+	}
+}
+
 // TestSASTBelow: the severity threshold. At low everything is reported (info too); medium drops low and info; high keeps
 // only high and critical.
 func TestSASTBelow(t *testing.T) {

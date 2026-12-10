@@ -1,0 +1,45 @@
+# Berite rule pack, Lua. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.lua.insecure-random
+    message: >-
+      math.random makes a token, session id, password, key, nonce or code. Its output is predictable (and often
+      seeded with the time), so an attacker can guess the value.
+    severity: MEDIUM
+    languages: [lua]
+    metadata:
+      cwe: ["CWE-330", "CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use a cryptographic source: resty.random.bytes(16, true) with resty.string.to_hex in OpenResty, or read
+        /dev/urandom.
+    paths:
+      exclude: ["spec/", "test/", "t/", "*_spec.lua", "*_test.lua"]
+    pattern-either:
+      # assigned to a secret-named variable or table field
+      - patterns:
+          - pattern: $V = $E
+          - metavariable-pattern:
+              metavariable: $E
+              pattern: math.random(...)
+          - metavariable-regex:
+              metavariable: $V
+              regex: (?i)^.*(token|secret|passw|session|sid$|nonce|salt|otp|api_?key|csrf|code$|uuid|cookie)
+      # inside a function named like a secret generator
+      - patterns:
+          - pattern: math.random(...)
+          - pattern-either:
+              - pattern-inside: |
+                  function $F(...) ... end
+              - pattern-inside: |
+                  local function $F(...) ... end
+              - pattern-inside: |
+                  $F = function(...) ... end
+              - pattern-inside: |
+                  $T.$F = function(...) ... end
+              - pattern-inside: |
+                  function $T.$F(...) ... end
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^.*(token|secret|passw|session|nonce|salt|otp|api_?key|csrf|uuid)

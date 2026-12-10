@@ -1,0 +1,61 @@
+# Berite rule pack, Solidity. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.solidity.selfdestruct-unprotected
+    message: >-
+      selfdestruct can be reached by anyone: the public or external function that calls it has no access check. Any
+      caller can send the contract's whole balance to an address of their choice (and on older chains delete the
+      contract).
+    severity: HIGH
+    languages: [solidity]
+    metadata:
+      cwe: ["CWE-284", "CWE-749"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Remove selfdestruct (it is deprecated), or guard the function with an access check such as onlyOwner or
+        require(msg.sender == owner).
+    # >>> shared Solidity test skip (rules/solidity/README.md); edit in gen.py, not here
+    # Foundry tests and scripts; each rule also skips contracts that inherit forge-std's Test
+    paths:
+      exclude: ["*.t.sol", "*.s.sol"]
+    # <<< shared Solidity test skip
+    match:
+      all:
+        - any:
+            - selfdestruct(...)
+            - suicide(...)
+        # >>> shared Solidity access checks (rules/solidity/README.md); edit in gen.py, not here
+        # not in a function guarded by an access modifier (onlyOwner, onlyRole(...), auth, ...)
+        - not:
+            all:
+              - inside: 'function $FN(...) $MOD(...) { ... }'
+            where:
+              - metavariable: $MOD
+                regex: ^(?i)(only(?!(proxy|initializing|delegatecall|delegated|notdelegated|eoa|initialized|once)$)|.*(auth|owner|admin|role|govern|guardian|operator|restricted|whitelist|allowlist|permission|keeper|manager|controller|minter|dao|timelock))
+        # nor after a check of msg.sender in the body
+        - not:
+            inside: |
+              require(<... msg.sender ...>, ...);
+              ...
+        - not:
+            inside: |
+              if (<... msg.sender ...>) $THEN;
+              ...
+        - not:
+            all:
+              - inside: |
+                  $CHK(...);
+                  ...
+            where:
+              - metavariable: $CHK
+                regex: ^_?(check|only|require|authorize|auth|assert)
+        # nor in a function only this contract can reach
+        - not:
+            inside: 'function $FN(...) internal { ... }'
+        - not:
+            inside: 'function $FN(...) private { ... }'
+        # nor in a test contract
+        - not:
+            inside: 'contract $TC is ..., Test, ... { ... }'
+        # <<< shared Solidity access checks

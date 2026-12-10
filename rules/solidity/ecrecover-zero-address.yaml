@@ -1,0 +1,68 @@
+# Berite rule pack, Solidity. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.solidity.ecrecover-zero-address
+    message: >-
+      The address returned by ecrecover is used without a check against address(0). ecrecover returns zero for an
+      invalid signature, so a bad signature passes wherever the expected signer is unset or zero.
+    severity: MEDIUM
+    languages: [solidity]
+    metadata:
+      cwe: ["CWE-347", "CWE-252"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Check the result: require(signer != address(0) && signer == expected), or use OpenZeppelin's ECDSA.recover,
+        which reverts on invalid and malleable signatures.
+    # >>> shared Solidity test skip (rules/solidity/README.md); edit in gen.py, not here
+    # Foundry tests and scripts; each rule also skips contracts that inherit forge-std's Test
+    paths:
+      exclude: ["*.t.sol", "*.s.sol"]
+    # <<< shared Solidity test skip
+    patterns:
+      - pattern-not-inside: 'contract $TC is ..., Test, ... { ... }'
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: address $S = ecrecover(...);
+                  - pattern: $S = ecrecover(...);
+              # checked against zero or msg.sender (never zero) later, or handed back to a caller that checks
+              - pattern-not-inside: |
+                  $S = ecrecover(...);
+                  ...
+                  <... address(0) ...>;
+              - pattern-not-inside: |
+                  address $S = ecrecover(...);
+                  ...
+                  <... address(0) ...>;
+              - pattern-not-inside: |
+                  $S = ecrecover(...);
+                  ...
+                  if (<... address(0) ...>) $THEN;
+              - pattern-not-inside: |
+                  address $S = ecrecover(...);
+                  ...
+                  if (<... address(0) ...>) $THEN;
+              - pattern-not-inside: |
+                  address $S = ecrecover(...);
+                  ...
+                  <... msg.sender == $S ...>;
+              - pattern-not-inside: |
+                  address $S = ecrecover(...);
+                  ...
+                  <... $S == msg.sender ...>;
+              - pattern-not-inside: |
+                  $S = ecrecover(...);
+                  ...
+                  return $S;
+              - pattern-not-inside: |
+                  address $S = ecrecover(...);
+                  ...
+                  return $S;
+          # compared to the expected signer straight away
+          - patterns:
+              - pattern-either:
+                  - pattern: ecrecover(...) == $X
+                  - pattern: $X == ecrecover(...)
+              - pattern-not: ecrecover(...) == msg.sender
+              - pattern-not: msg.sender == ecrecover(...)
