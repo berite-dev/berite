@@ -1,0 +1,26 @@
+# Berite rule pack, Terraform. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.terraform.tls-below-1-2
+    message: >-
+      A load balancer, CDN, API endpoint, storage account, database or web app accepts TLS older than 1.2 (or no
+      TLS). TLS 1.0 and 1.1 have known weaknesses, so a network attacker has a better chance to read or change
+      the traffic.
+    severity: MEDIUM
+    languages: [hcl]
+    metadata:
+      cwe: ["CWE-326: Inadequate Encryption Strength"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Require TLS 1.2 or newer: a TLS13 or TLS-1-2 ELB policy, TLSv1.2_2021 on CloudFront, TLS_1_2 on API
+        Gateway and Compute SSL policies, "TLS1_2" or "1.2" on Azure.
+      trivy: [AWS-0047, AWS-0013, AWS-0005, AWS-0126, AZU-0011, AZU-0026, AZU-0006, GCP-0039]
+    patterns:
+      - pattern: $ATTR = "$V"
+      - metavariable-regex:
+          metavariable: $ATTR
+          regex: ^(ssl_policy|minimum_protocol_version|security_policy|tls_security_policy|min_tls_version|minimum_tls_version|ssl_minimal_tls_version_enforced)$
+      - metavariable-regex:
+          metavariable: $V
+          regex: ^(ELBSecurityPolicy-(2015-05|2016-08|TLS-1-0-.*|TLS-1-1-.*|FS-2018-06|FS-1-1-.*)|SSLv3|TLSv1|TLSv1_2016|TLSv1\.1_2016|TLS_1_0|TLS_1_1|Policy-Min-TLS-1-0-2019-07|TLS1_0|TLS1_1|1\.0|1\.1|TLSEnforcementDisabled)$

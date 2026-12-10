@@ -1,0 +1,17 @@
+on: push
+# ruleid: berite.yaml.gha-write-all-permissions
+permissions: write-all
+jobs:
+  build:
+    # ok: berite.yaml.gha-write-all-permissions
+    permissions: read-all
+    runs-on: ubuntu-24.04
+    steps:
+      - run: make
+  release:
+    # ok: berite.yaml.gha-write-all-permissions
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - run: make release

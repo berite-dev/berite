@@ -609,8 +609,8 @@ func gapLines(gaps []coverageGap) string {
 
 // TestUnreadJSScripts: executable extension-less scripts whose #! line names node (`#!/bin/env node`,
 // which Opengrep 2.x does not read) or bun (read by no version) are scripts of ecosystem JavaScript; unread, they
-// make one blind JavaScript gap per directory, next to a Ruby one in the same directory. A non-executable node script
-// and a sh script running node are no scripts.
+// make one blind JavaScript gap per directory, next to a Ruby one in the same directory. A non-executable node
+// script is no script, and a sh script running node is a Bash script.
 func TestUnreadJSScripts(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "bin"), 0o700)
@@ -627,13 +627,50 @@ func TestUnreadJSScripts(t *testing.T) {
 	}
 	defer r.Close()
 	_, _, og, unparsed, _, _, scripts := sastTargets(r)
-	if !og || unparsed != nil || fmt.Sprint(scripts) != "map[bin/b:JavaScript bin/node2:JavaScript bin/r:Ruby d:JavaScript]" {
+	if !og || unparsed != nil || fmt.Sprint(scripts) != "map[bin/b:JavaScript bin/node2:JavaScript bin/r:Ruby bin/sh:Bash d:JavaScript]" {
 		t.Fatalf("og %v unparsed %v scripts %v", og, unparsed, scripts)
 	}
-	delete(scripts, "d") // read by Opengrep
+	delete(scripts, "d") // read by Opengrep, like bin/sh
+	delete(scripts, "bin/sh")
 	gaps, files := unreadScripts(scripts)
 	if got := gapLines(gaps); got != "[bin code JavaScript 2 [b node2] true bin code Ruby 1 [r] true]" || fmt.Sprint(files) != "[bin/b bin/node2 bin/r]" {
 		t.Errorf("gaps %v files %v", got, files)
+	}
+}
+
+// TestSASTTargetsBashJSON: .sh and .bash files are Bash, package.json (the one JSON file the rules read) is JSON, and
+// either alone runs Opengrep; other JSON, zsh and ksh files don't. Executable extension-less scripts whose #! line
+// names sh or bash are Bash scripts (Opengrep reads them); dash and non-executable ones are no scripts.
+func TestSASTTargetsBashJSON(t *testing.T) {
+	for p, want := range map[string]string{"a.sh": "Bash", "lib/b.bash": "Bash", "package.json": "JSON", "web/package.json": "JSON",
+		"tsconfig.json": "", "package.json5": "", "c.zsh": "", "d.ksh": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	for file, want := range map[string]bool{"install.sh": true, "package.json": true, "tsconfig.json": false, "c.zsh": false} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, file), []byte("x\n"), 0o600)
+		r, _ := os.OpenRoot(dir)
+		_, _, og, _, _, _, _ := sastTargets(r)
+		r.Close()
+		if og != want {
+			t.Errorf("%s alone: og %v", file, og)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p, s string, mode os.FileMode) { os.WriteFile(filepath.Join(dir, p), []byte(s), mode) }
+	put("run", "#!/bin/sh\neval \"$1\"\n", 0o700)
+	put("deploy", "#!/usr/bin/env bash\n", 0o700)
+	put("d", "#!/bin/dash\n", 0o700)
+	put("plain", "#!/bin/bash\n", 0o600)
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, _, og, _, _, _, scripts := sastTargets(r); !og || fmt.Sprint(scripts) != "map[deploy:Bash run:Bash]" {
+		t.Errorf("og %v scripts %v", og, scripts)
 	}
 }
 

@@ -1,0 +1,16 @@
+# Berite rule pack, YAML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.yaml.privilege-escalation
+    message: >-
+      A container is allowed to gain more privileges than its parent process (allowPrivilegeEscalation: true), so
+      a setuid binary or file capability in the image can turn a compromised process into root.
+    severity: MEDIUM
+    languages: [yaml]
+    metadata:
+      cwe: ["CWE-269: Improper Privilege Management"]
+      confidence: HIGH
+      category: security
+      fix_hint: Set allowPrivilegeEscalation to false in the container's securityContext.
+      trivy: [KSV-0001]
+    pattern: "allowPrivilegeEscalation: true"

@@ -1,0 +1,19 @@
+# Berite rule pack, YAML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.yaml.gha-write-all-permissions
+    message: >-
+      A workflow or job gives its token write access to everything (permissions: write-all). Any step, including
+      every third-party action, can then push code, publish releases and change settings of the repository.
+    severity: MEDIUM
+    languages: [yaml]
+    metadata:
+      cwe: ["CWE-250: Execution with Unnecessary Privileges"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Set permissions: read-all (or contents: read) at the top, and grant each job only the scopes it needs
+        (for example contents: write for a release job).
+    paths:
+      include: ["/.github/workflows/"]
+    pattern: "permissions: write-all"

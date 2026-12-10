@@ -385,16 +385,15 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 	return err
 }
 
-// sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod (gosec runs) and a JavaScript/TypeScript,
-// Ruby, Rust, Java, Kotlin, Scala, PHP, C#, Visual Basic, Apex, Python, Go, C, C++, Swift, Dart or IaC
-// (iacEcosystem) file outside node_modules (Opengrep runs), lists the files the rules can't read or read only in
-// part (ERB, Blade, Razor, Web Forms and Visualforce templates: template rules only; .rake/.ru/Rakefile, HAML/Slim,
+// sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod (gosec runs) and a code (codeEcosystem)
+// or IaC (iacEcosystem) file outside node_modules (Opengrep runs), lists the files the rules can't read or read only
+// in part (ERB, Blade, Razor, Web Forms and Visualforce templates: template rules only; .rake/.ru/Rakefile, HAML/Slim,
 // non-executable ruby scripts, Scala .sc/.sbt, PHP in .inc/.php5-style files, C# scripts, .ashx/.asmx handlers,
 // C++ in .H/.h++/.ino: not read at all) and the code or IaC files that are not valid UTF-8 (Opengrep's
 // regex-backed rules silently skip those). .git is skipped. skip lists the Rust build output, vendored crates and
 // vendored Go modules Opengrep leaves out on purpose (rustSkipDir, goVendorDir), each safe to pass as an --exclude
-// pattern. scripts maps the executable extension-less Ruby, JavaScript, PHP and Python scripts to their ecosystem;
-// Opengrep reads them only if it knows their #! line (unreadScripts).
+// pattern. scripts maps the executable extension-less Ruby, JavaScript, PHP, Python and shell scripts to their
+// ecosystem; Opengrep reads them only if it knows their #! line (unreadScripts).
 func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []string, scripts map[string]string) {
 	scripts = map[string]string{}
 	var others []string // entries named like a skip dir but not skipped: an --exclude pattern matching them would hide them
@@ -512,7 +511,8 @@ const opengrepMaxBytes = 1_000_000
 
 // scriptEcosystem is the ecosystem a file's #! line names: Ruby (any word containing ruby), PHP (any word containing
 // php), Python (any word containing python), JavaScript (node, nodejs, ts-node, bun or deno as a word, also after
-// env -S), "" for anything else.
+// env -S), Bash (sh or bash as a word, which Opengrep reads as Bash; dash, zsh and ksh it doesn't), "" for anything
+// else.
 func scriptEcosystem(root *os.Root, p string) string {
 	f, err := root.Open(p)
 	if err != nil {
@@ -535,19 +535,27 @@ func scriptEcosystem(root *os.Root, p string) string {
 	if bytes.Contains(line, []byte("python")) {
 		return "Python"
 	}
+	eco := ""
 	for _, w := range strings.Fields(string(line)) {
-		if slices.Contains([]string{"node", "nodejs", "ts-node", "bun", "deno"}, path.Base(w)) {
+		switch path.Base(w) {
+		case "node", "nodejs", "ts-node", "bun", "deno":
 			return "JavaScript"
+		case "sh", "bash":
+			eco = "Bash"
 		}
 	}
-	return ""
+	return eco
 }
 
 // codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin,
-// Scala, PHP, C#, Visual Basic, Apex, Python, Go, C, C++, Swift, Dart, and .NET for Web Forms pages), "" for any
-// other file. The extensions are the ones Opengrep's parsers take (2.x; it also reads .tpl as PHP, left out here as
-// Smarty templates use it too; it skips .pyw), plus the templates only Berite's template rules read (templateExts).
+// Scala, PHP, C#, Visual Basic, Apex, Python, Go, C, C++, Swift, Dart, Bash, and .NET for Web Forms pages) or name
+// (JSON: only package.json, the one JSON file Berite's rules read), "" for any other file. The extensions are the
+// ones Opengrep's parsers take (2.x; it also reads .tpl as PHP, left out here as Smarty templates use it too; it skips
+// .pyw), plus the templates only Berite's template rules read (templateExts).
 func codeEcosystem(p string) string {
+	if path.Base(p) == "package.json" {
+		return "JSON"
+	}
 	switch path.Ext(p) {
 	case ".js", ".jsx", ".mjs", ".cjs":
 		return "JavaScript"
@@ -588,6 +596,8 @@ func codeEcosystem(p string) string {
 		return "Swift"
 	case ".dart":
 		return "Dart"
+	case ".sh", ".bash":
+		return "Bash"
 	}
 	return ""
 }

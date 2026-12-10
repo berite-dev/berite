@@ -1,0 +1,32 @@
+# Berite rule pack, JSON. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.json.install-script-remote
+    message: >-
+      A package.json install hook (preinstall, install, postinstall, prepare) downloads code from the network or
+      pipes a download into a shell. It runs on every npm install, on developers' machines and in CI, with no
+      check of what was downloaded.
+    severity: HIGH
+    languages: [json]
+    metadata:
+      cwe: ["CWE-494: Download of Code Without Integrity Check"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Ship the code in the package or as a pinned dependency with a lockfile integrity hash. If a binary must be
+        downloaded, pin its SHA-256 in the package and check it before use.
+    paths:
+      include: ["package.json"]
+    patterns:
+      - pattern-inside: |
+          "scripts": {...}
+      - pattern: |
+          $HOOK: $CMD
+      # both bind with their JSON quotes
+      - metavariable-regex:
+          metavariable: $HOOK
+          regex: ^"(preinstall|install|postinstall|prepare|prepublish)"$
+      # curl/wget/Invoke-WebRequest, or node -e / a shell fed from a URL
+      - metavariable-regex:
+          metavariable: $CMD
+          regex: (?i).*(\b(curl|wget|iwr|invoke-webrequest)\b|https?://[^\s"]*\s*\|\s*(ba|z)?sh\b|node\s+-e\s+.*(https?[^.]{0,4}\.get|fetch\())

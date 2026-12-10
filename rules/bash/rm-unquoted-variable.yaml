@@ -1,0 +1,19 @@
+# Berite rule pack, Bash. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.bash.rm-unquoted-variable
+    message: >-
+      rm -r or rm -f gets an unquoted variable. If it is empty or holds spaces or wildcards, the shell splits and
+      expands it, so rm deletes other paths than intended, up to the whole filesystem (rm -rf $DIR/ with DIR
+      unset is rm -rf /).
+    severity: MEDIUM
+    languages: [bash]
+    metadata:
+      cwe: ["CWE-73: External Control of File Name or Path"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Quote it and stop on an empty value: rm -rf -- "${BUILD_DIR:?}/out". Add set -u at the top of the script.
+    # rm with -r/-R/-f (or --recursive/--force) and a word with a bare $NAME / ${NAME} outside quotes;
+    # ${NAME:?...} already stops on empty and is left out
+    pattern-regex: \brm[ \t]+(?:-[A-Za-z]*[rRf][A-Za-z]*|--recursive|--force)(?:[ \t]+-\S*)*(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|[^\s"'$;|&]+))*[ \t]+[^\s"'$;|&]*\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*(?![\w:#%/]))
