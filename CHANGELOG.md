@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/berite-dev/berite/compare/v0.3.0...v0.4.0) (2026-12-10)
+
+
+### Features
+
+* **scan:** accept Forgejo through the Gitea settings ([#94](https://github.com/berite-dev/berite/issues/94)) ([e5ddfd9](https://github.com/berite-dev/berite/commit/e5ddfd9ba431e553ca600154e56e36d9534f399e))
+
 ## [0.3.0](https://github.com/berite-dev/berite/compare/v0.2.2...v0.3.0) (2026-12-09)
 
 
