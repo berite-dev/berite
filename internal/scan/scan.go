@@ -763,7 +763,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 		if real, rerr := Resolve(s.Root, path); rerr != nil || real != path {
 			err = &classErr{"path_rejected", fmt.Errorf("path rejected: %v", rerr)}
 		} else {
-			err = s.run(ctx, p.ScanID, path, path, untracked, "", nil)
+			err = s.run(ctx, p.ScanID, path, path, untracked, "", nil, nil)
 		}
 	}
 	tr.close()
@@ -1033,8 +1033,9 @@ func (s *Service) sandboxed(ctx context.Context, sc *scanner, spec docker.Spec, 
 // scan (suffix "#pr/<n>") stores them on asset+suffix with key+suffix, so fork code never lands in the repo's own
 // findings and feedback can still tell what the base has. baseIgnore (PR/MR scans): the target branch's
 // .beriteignore (and the default branch's), each with its own tree, used instead of src's own, so a PR cannot hide
-// its own findings; nil = src's.
-func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untracked bool, suffix string, baseIgnore []ignoreSrc) error {
+// its own findings; nil = src's. def (a scan of a repo ref other than the default branch): the default branch's
+// .beriteignore, which src's own must equal to skip the 50 % check (ownIgnore); nil = src's skips it.
+func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untracked bool, suffix string, baseIgnore []ignoreSrc, def *ignoreSrc) error {
 	// No vuln data, no scan: a dependency scan must never pass silently without it.
 	if err := CheckVulnDB(s.VulnDB, s.VulnDBMaxAge, time.Now()); err != nil {
 		return err
@@ -1292,18 +1293,10 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		return err
 	}
 	// .beriteignore: a PR/MR scan's comes from its target branch (baseIgnore), never its own, and its share from that
-	// branch's tree; else the tree's, as the scanners saw it (a tracked-only scan: the tracked copy). copyTracked skips
-	// symlinks: one is still refused.
+	// branch's tree; else the tree's, as the scanners saw it (a tracked-only scan: the tracked copy).
 	srcs := baseIgnore
 	if srcs == nil {
-		var own ignoreSrc
-		if fi, err := root.Lstat(ignoreName); droot != root && err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-			own.err = errors.New("a symlink, not a regular file")
-		} else {
-			own.data, own.err = readTreeFile(droot, ignoreName, maxIgnoreBytes)
-		}
-		own.files = treeFiles(droot)
-		srcs = []ignoreSrc{own}
+		srcs = []ignoreSrc{ownIgnore(root, droot, def)}
 	}
 	ignoreGaps, err := s.applyIgnoreFile(ctx, scanID, asset+suffix, srcs...)
 	if err != nil {

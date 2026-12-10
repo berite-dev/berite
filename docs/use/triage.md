@@ -96,7 +96,9 @@ New findings that the file ignores still show up in review. The commit status en
 
 A line that matches half or more of the scanned files, such as `*`, `*.*` or `??*`, is not applied. Neither is `/`, or a line Berite can't read, such as `[abc` with no closing `]`. If the remaining lines together still match half or more of the files, none of them are applied; `!` lines don't count here, so `!*.md` can't bring a too-broad set of lines under the limit. Each case shows up as one [coverage gap](coverage-gaps.md) with check `ignore_file` and the lines, for example `line 2: *.* (100 % of files)`; the other lines still apply.
 
-The share counts files, not findings: Berite's own three lines match 17 % of its files, though they ignore 85 % of its findings. Files in `.git` and `node_modules` don't count. In a pull request scan, the target branch's file is measured on the target branch's files and the default branch's file on the default branch's, never on the pull request's. In a small repository the limit comes fast: with 2 of 4 files in `fixtures/`, a `fixtures/` line is not applied.
+The half-the-files check is for a file someone may have changed to hide findings, so a scan of the default branch or of a folder on the server skips it, and so does a file that is byte for byte the default branch's. Any other file gets it, and so does every file when Berite can't read the default branch's. Don't point a folder scan at code you don't trust, such as a pull request checkout: scan it as a pull request instead.
+
+The share counts files, not findings, so a few lines can still ignore most findings. Files in `.git` and `node_modules` don't count. In a pull request scan, the target branch's file is measured on the target branch's files and the default branch's file on the default branch's, never on the pull request's. In a small repository the limit comes fast: with 2 of 4 files in `fixtures/`, a `fixtures/` line in a file that differs from the default branch's is not applied.
 
 The whole file is not applied, with one gap, when it is over 64 KiB, binary (it has NUL bytes) or a symlink. A leading byte order mark (BOM) is fine.
 
