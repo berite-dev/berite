@@ -1,0 +1,30 @@
+# Berite rule pack, Circom. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.circom.division-unchecked-zero
+    message: >-
+      A signal's witness divides by a value that may be zero, with no check for zero. With a zero divisor the usual
+      constraint (out * d === n) holds for any out when n is zero too, so a prover can pick the result.
+    severity: LOW
+    languages: [circom]
+    metadata:
+      cwe: ["CWE-369"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Prove the divisor is not zero (an IsZero component whose output is constrained to 0, or d * dinv === 1), or
+        guard the witness: out <-- d != 0 ? n / d : 0 together with constraints for both cases.
+    patterns:
+      - pattern-inside: template $T(...) { ... }
+      - pattern-either:
+          - pattern-inside: $S <-- $E
+          - pattern-inside: $S <-- $E;
+      - pattern: $A / $B
+      # a constant divisor, or one the expression checks for zero first
+      - metavariable-regex:
+          metavariable: $B
+          regex: ^(?!\(*(0x[0-9a-fA-F]+|\d+)\)*$)
+      - pattern-not-inside: "$B != 0 ? $X : $Y"
+      - pattern-not-inside: "$B == 0 ? $X : $Y"
+      - pattern-not-inside: "0 != $B ? $X : $Y"
+      - pattern-not-inside: "0 == $B ? $X : $Y"

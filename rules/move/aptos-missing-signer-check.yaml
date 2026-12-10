@@ -1,0 +1,87 @@
+# Berite rule pack, Move. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.move.aptos-missing-signer-check
+    message: >-
+      A public or entry function sends funds or an object with a stored signer (from a SignerCapability or ExtendRef)
+      to an address the caller picks, or an entry function changes an owner or admin field, and it never checks who
+      calls it. Anyone can call it to drain the account or take over the module.
+    severity: HIGH
+    languages: [move_on_aptos]
+    metadata:
+      cwe: ["CWE-862"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Take the caller as &signer and check it first: assert!(signer::address_of(caller) == config.admin,
+        E_NOT_ADMIN), or check object ownership with object::is_owner. Make helpers that use stored authority private
+        or public(friend).
+    # >>> shared Move test skip (rules/move/README.md); edit in gen.py, not here
+    # Move unit tests run with made-up signers and objects
+    paths:
+      exclude: ["tests/", "*_tests.move", "*_test.move"]
+    # <<< shared Move test skip
+    patterns:
+      # >>> shared Aptos guard (rules/move/README.md); edit in gen.py, not here
+      # an Aptos module names the Aptos framework or takes a &signer
+      - pattern-regex: (?s)\A(?=.*(\baptos_\w+::|&signer\b)).*
+      # <<< shared Aptos guard
+      # Opengrep's Move patterns need the return type spelled out: each function shape comes with and without it
+      - pattern-either:
+          # a signer made from stored authority pays out to an address parameter
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      public fun $F(..., $TO: address, ...) { ... }
+                  - pattern-inside: |
+                      public fun $F(..., $TO: address, ...): $_ { ... }
+                  - pattern-inside: |
+                      public entry fun $F(..., $TO: address, ...) { ... }
+                  - pattern-inside: |
+                      entry fun $F(..., $TO: address, ...) { ... }
+              - pattern-either:
+                  - pattern-inside: |
+                      let $SIG = account::create_signer_with_capability(...);
+                      ...
+                  - pattern-inside: |
+                      let $SIG = object::generate_signer_for_extending(...);
+                      ...
+              - pattern-either:
+                  - pattern: coin::transfer<$T>(&$SIG, $TO, ...)
+                  - pattern: coin::transfer(&$SIG, $TO, ...)
+                  - pattern: aptos_account::transfer(&$SIG, $TO, ...)
+                  - pattern: aptos_account::transfer_coins<$T>(&$SIG, $TO, ...)
+                  - pattern: primary_fungible_store::transfer(&$SIG, $META, $TO, ...)
+                  - pattern: primary_fungible_store::transfer<$T>(&$SIG, $META, $TO, ...)
+                  - pattern: object::transfer(&$SIG, $OBJ, $TO)
+                  - pattern: object::transfer<$T>(&$SIG, $OBJ, $TO)
+          # an entry function (it can't take a capability or ref) rewrites who owns or runs the module
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: public entry fun $F(...) { ... }
+                  - pattern-inside: entry fun $F(...) { ... }
+              - pattern: $R.$FIELD = $V
+              - metavariable-regex:
+                  metavariable: $FIELD
+                  regex: ^(owner|admin|authority|operator|manager|governor|treasury|fee_to|fee_recipient|pending_admin|pending_owner)$
+      # a function that reads the caller's address or an object's owner, or hands its &signer to a check
+      - pattern-not-inside: |
+          fun $F(...) { ... signer::address_of(...); ... }
+      - pattern-not-inside: |
+          fun $F(...): $_ { ... signer::address_of(...); ... }
+      - pattern-not-inside: |
+          fun $F(...) { ... object::is_owner(...); ... }
+      - pattern-not-inside: |
+          fun $F(...): $_ { ... object::is_owner(...); ... }
+      - pattern-not-inside: |
+          fun $F(...) { ... object::owner(...); ... }
+      - pattern-not-inside: |
+          fun $F(...): $_ { ... object::owner(...); ... }
+      - pattern-not-inside: |
+          fun $F(..., $S: &signer, ...) { ... $CHECK(..., $S, ...); ... }
+      - pattern-not-inside: |
+          fun $F(..., $S: &signer, ...): $_ { ... $CHECK(..., $S, ...); ... }
+      - pattern-not-inside: |
+          fun $F(..., $S: &signer, ...) { ... $M::$CHECK(..., $S, ...); ... }
+      - pattern-not-inside: |
+          fun $F(..., $S: &signer, ...): $_ { ... $M::$CHECK(..., $S, ...); ... }

@@ -1,0 +1,37 @@
+# Berite rule pack, Circom. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.circom.unconstrained-assignment
+    message: >-
+      A signal gets its value with <-- and no constraint in the template uses it. <-- only computes the witness: a
+      dishonest prover can put any value there and the proof still verifies.
+    severity: HIGH
+    languages: [circom]
+    metadata:
+      cwe: ["CWE-345"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use <== when the expression is quadratic (it assigns and constrains). Otherwise add a constraint that pins the
+        value down, such as out * in === 1 after out <-- 1 / in, or pass the signal to a component that checks it.
+    patterns:
+      - pattern-inside: template $T(...) { ... }
+      - pattern-either:
+          - patterns:
+              - pattern: $S <-- $V
+              - metavariable-regex:
+                  metavariable: $S
+                  regex: ^[A-Za-z_$][\w$]*$
+          - pattern: $S[$I] <-- $V
+          - pattern: $S[$I][$J] <-- $V
+          - pattern: $S.$P <-- $V
+      # a constraint anywhere in the template that names the signal (also as an array or a component input). Each is
+      # wrapped in <... ...>: Opengrep's Circom parser reads a === b[0] as (a === b)[0]
+      - pattern-not-inside: |
+          template $T(...) { ... <... <... $S ...> === $X ...>; ... }
+      - pattern-not-inside: |
+          template $T(...) { ... <... $X === <... $S ...> ...>; ... }
+      - pattern-not-inside: |
+          template $T(...) { ... <... $X <== <... $S ...> ...>; ... }
+      - pattern-not-inside: |
+          template $T(...) { ... <... <... $S ...> ==> $X ...>; ... }

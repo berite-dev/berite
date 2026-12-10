@@ -1,0 +1,40 @@
+# Berite rule pack, Move. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.move.sui-random-in-public-function
+    message: >-
+      A public function takes the on-chain Random object. Another transaction step can call it, look at the result and
+      abort when it loses, so the caller can retry until the random outcome suits them.
+    severity: MEDIUM
+    languages: [move_on_sui]
+    metadata:
+      cwe: ["CWE-330"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Make every function that reads Random a private entry function (entry fun play(r: &Random, ...)), so no later
+        command in the same transaction can see and reject its result.
+    # >>> shared Move test skip (rules/move/README.md); edit in gen.py, not here
+    # Move unit tests run with made-up signers and objects
+    paths:
+      exclude: ["tests/", "*_tests.move", "*_test.move"]
+    # <<< shared Move test skip
+    patterns:
+      # >>> shared Sui guard (rules/move/README.md); edit in gen.py, not here
+      # a Sui module names the Sui framework or a TxContext
+      - pattern-regex: (?s)\A(?=.*(\bsui::|\bTxContext\b)).*
+      # <<< shared Sui guard
+      - pattern-either:
+          - pattern: |
+              public fun $F(..., $R: &Random, ...) { ... }
+          - pattern: |
+              public fun $F(..., $R: &Random, ...): $_ { ... }
+          - pattern: |
+              public entry fun $F(..., $R: &Random, ...) { ... }
+          - pattern: |
+              public fun $F(..., $R: &random::Random, ...) { ... }
+          - pattern: |
+              public fun $F(..., $R: &random::Random, ...): $_ { ... }
+          - pattern: |
+              public entry fun $F(..., $R: &random::Random, ...) { ... }
+      - focus-metavariable: $R

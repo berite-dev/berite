@@ -1230,6 +1230,64 @@ func TestSASTTargetsVue(t *testing.T) {
 	}
 }
 
+// TestSASTTargetsRare2: .hack/.hck, .move and .circom run Opengrep with ecosystems Hack, Move and Circom (the
+// extensions its parsers take). .hh is C++ (a C++ header far more often than Hack; the Hack rules skip it), and .cairo
+// (no rules) alone doesn't run it.
+// An executable #!/usr/bin/env hhvm script is a Hack script. A Move or Circom file Opengrep parses only in part (errors
+// recorded from Opengrep 2.1.0 on real Sui Move and Circom code) is a blind gap of its ecosystem.
+func TestSASTTargetsRare2(t *testing.T) {
+	for p, want := range map[string]string{"src/Router.hack": "Hack", "a.hck": "Hack", "web/index.php": "PHP",
+		"sources/pool.move": "Move", "circuits/eddsa.circom": "Circom", "include/a.hh": "C++", "src/lib.cairo": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p, body string, mode os.FileMode) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte(body), mode)
+	}
+	run := func() (bool, []string, map[string]string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, scripts := sastTargets(r)
+		return og, unparsed, scripts
+	}
+	for _, p := range []string{"src/Router.hack", "sources/pool.move", "circuits/eddsa.circom"} {
+		os.RemoveAll(dir)
+		put(p, "x\n", 0o600)
+		if og, unparsed, _ := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	os.RemoveAll(dir)
+	put("src/lib.cairo", "fn main() {}\n", 0o600)
+	if og, _, _ := run(); og {
+		t.Error(".cairo only: Opengrep runs")
+	}
+	put("bin/serve", "#!/usr/bin/env hhvm\n<?hh\n", 0o700)
+	if og, _, scripts := run(); !og || scripts["bin/serve"] != "Hack" {
+		t.Errorf("hhvm script: og %v scripts %v", og, scripts)
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/sources/vault.move", "start": {"line": 374, "col": 5, "offset": 0}, "end": {"line": 374, "col": 10, "offset": 5}}]],
+	 "message": "Syntax error at line /src/sources/vault.move:374:\n ` + "`abort`" + ` was unexpected", "path": "/src/sources/vault.move"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/circuits/hash/consts.circom", "start": {"line": 23, "col": 15, "offset": 0}, "end": {"line": 23, "col": 22, "offset": 7}}]],
+	 "message": "Syntax error at line /src/circuits/hash/consts.circom:23:\n ` + "`0x6a09e`" + ` was unexpected", "path": "/src/circuits/hash/consts.circom"}]}`
+	var gaps []coverageGap
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(gaps, func(a, b coverageGap) int { return strings.Compare(a.File, b.File) })
+	if len(gaps) != 2 || gaps[0].Ecosystem != "Circom" || gaps[1].File != "sources/vault.move" ||
+		gaps[1].Ecosystem != "Move" || !gaps[1].blind || !strings.HasPrefix(gaps[1].Reason, "Opengrep checked this file only in part") {
+		t.Errorf("partial parse gaps %+v", gaps)
+	}
+}
+
 // TestSASTBelow: the severity threshold. At low everything is reported (info too); medium drops low and info; high keeps
 // only high and critical.
 func TestSASTBelow(t *testing.T) {

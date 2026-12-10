@@ -393,7 +393,7 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 // handlers, C++ in .H/.h++/.ino, Lua inside nginx configs: not read at all) and the code or IaC files that are not
 // valid UTF-8 (Opengrep's regex-backed rules silently skip those). .git is skipped. skip lists the Rust build output,
 // vendored crates and vendored Go modules Opengrep leaves out on purpose (rustSkipDir, goVendorDir), each safe to pass
-// as an --exclude pattern. scripts maps the executable extension-less Ruby, JavaScript, PHP, Python, Elixir, Lua and
+// as an --exclude pattern. scripts maps the executable extension-less Ruby, JavaScript, PHP, Python, Elixir, Lua, Hack and
 // shell scripts to their ecosystem; Opengrep reads them only if it knows their #! line (unreadScripts).
 func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []string, scripts map[string]string) {
 	scripts = map[string]string{}
@@ -514,7 +514,7 @@ const opengrepMaxBytes = 1_000_000
 // php), Python (any word containing python), Elixir (any word containing elixir), JavaScript (node, nodejs, ts-node,
 // bun or deno as a word, also after env -S), Bash (sh or bash as a word, which Opengrep reads as Bash; dash, zsh and
 // ksh it doesn't), Lua (lua, luajit or OpenResty's resty as a word), Crystal, OCaml, R (Rscript), Julia, Clojure
-// (clojure, clj, bb), "" for anything else.
+// (clojure, clj, bb), Hack (hhvm as a word), "" for anything else.
 func scriptEcosystem(root *os.Root, p string) string {
 	f, err := root.Open(p)
 	if err != nil {
@@ -555,16 +555,20 @@ func scriptEcosystem(root *os.Root, p string) string {
 			"clojure": "Clojure", "clj": "Clojure", "bb": "Clojure"}[path.Base(w)]; eco != "" {
 			return eco
 		}
+		if path.Base(w) == "hhvm" {
+			return "Hack"
+		}
 	}
 	return eco
 }
 
 // codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin,
 // Scala, PHP, C#, Visual Basic, Apex, Python, Go, C, C++, Swift, Dart, Elixir, Solidity, Lua, Clojure, Crystal, Julia,
-// OCaml, R, Bash, and .NET for Web Forms pages) or name (JSON: only package.json, the one JSON file Berite's rules
+// OCaml, R, Hack, Move, Circom, Bash, and .NET for Web Forms pages) or name (JSON: only package.json, the one JSON file Berite's rules
 // read), "" for any other file. The extensions are the ones Opengrep's parsers take (2.x; it also reads .tpl as PHP,
 // left out here as Smarty templates use it too, and Lisp and Scheme files, left out as Berite has no rules for them;
-// it skips .pyw), plus the templates only Berite's template rules read (templateExts), the HTML and XML files its
+// it skips .pyw; Hack in a .php file is labelled PHP; .hh is a C++ header far more often than Hack, so the Hack
+// rules skip it; Cairo is left out as Berite has no rules for it), plus the templates only Berite's template rules read (templateExts), the HTML and XML files its
 // text rules read, and Vue components, which Berite's Vue rules read as text and the JavaScript and TypeScript rules
 // through vueScripts (Opengrep 2.x lists vue as a language but its parser fails on every .vue file). None of those is
 // an extension a language parser takes (Opengrep's JavaScript parser reads no .html, .ejs or .vue file), so the text
@@ -637,6 +641,12 @@ func codeEcosystem(p string) string {
 		return "XML"
 	case ".vue":
 		return "Vue"
+	case ".hack", ".hck":
+		return "Hack"
+	case ".move":
+		return "Move"
+	case ".circom":
+		return "Circom"
 	}
 	if slices.Contains(textTemplateExts, path.Ext(p)) {
 		return "Templates"

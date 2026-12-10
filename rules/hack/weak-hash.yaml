@@ -1,0 +1,31 @@
+# Berite rule pack, Hack. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.hack.weak-hash
+    message: >-
+      A password or secret is hashed with MD5, SHA-1 or CRC32. These are fast and broken: a leaked hash is cracked in
+      minutes.
+    severity: MEDIUM
+    languages: [hack]
+    metadata:
+      cwe: ["CWE-327", "CWE-916"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Store passwords with password_hash($password, PASSWORD_DEFAULT) and check them with password_verify. For other
+        secrets use hash('sha256', ...) or hash_hmac with a key.
+    paths:
+      exclude: ["*.hh", "tests/", "*Test.hack", "*Test.php"]
+    patterns:
+      - pattern-either:
+          - pattern: md5($X, ...)
+          - pattern: sha1($X, ...)
+          - pattern: crc32($X)
+          - pattern: hash("=~/^(md2|md4|md5|sha1|crc32b?)$/i", $X, ...)
+      - metavariable-pattern:
+          metavariable: $X
+          patterns:
+            - pattern: $V
+            - metavariable-regex:
+                metavariable: $V
+                regex: (?i)^(.*(passw|pwd|secret|pin_?code).*|\$(pass|pin)|.*(->|\[["'])pass(["']\])?)$
