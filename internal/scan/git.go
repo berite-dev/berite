@@ -243,7 +243,7 @@ const gitImage = "berite-git:2.54.0"
 // tree's blob sizes and counts its entries and exits 3 over $3 bytes or $4 files: a few KiB of pack can expand to
 // GiBs or millions of empty files. Then .git goes, so /out holds exactly the commit's files and the worker never
 // reads or copies git data.
-// $5 (a PR/MR scan: its target branch, then the default branch, HEAD): for each, it fetches that branch's commit
+// $5 (a PR/MR scan: its target branch, then the default branch, HEAD; any other scan: HEAD): for each, it fetches that branch's commit
 // without blobs (--filter=blob:none: trees only, so a fork PR with unrelated history does not pull a whole second
 // tree; a name as refs/heads/<name> only, so a tag can't stand in) and prints a section: baseMarker, the commit, its
 // regular files as treeFiles samples them (a count, then one path per line, git-quoted; the over-broad share's tree),
@@ -254,7 +254,8 @@ const gitImage = "berite-git:2.54.0"
 // folders right inside .vex/, and after each line its size and first maxVEXFile+1 bytes, or "-" for a folder, a
 // symlink, a name git quotes, or once the section has sent over maxVEXTree bytes.
 // $1 = clone URL, $2 = ref, $3 = max bytes, $4 = max files, $5 = branches or "", $6 = max .beriteignore bytes + 1,
-// $7 = $2 if it may name a branch, else "".
+// $7 = $2 if it may name a branch, else "", $8 non-empty: a branch that cannot be fetched ends the sections instead
+// of failing the clone (a branch scan only compares its own file with the default branch's).
 var cloneScript = `set -e
 cd /out
 git init -q --template= .
@@ -271,7 +272,7 @@ git rev-parse HEAD
 git ls-remote --symref -- "$1" HEAD || true
 for b in $5; do
   case "$b" in HEAD) ;; *) b="refs/heads/$b" ;; esac
-  git fetch -q --depth 1 --filter=blob:none --no-tags -- "$1" "$b"
+  git fetch -q --depth 1 --filter=blob:none --no-tags -- "$1" "$b" || { [ -n "$8" ] && break; exit 1; }
   echo '` + baseMarker + `'
   git rev-parse FETCH_HEAD
   git -c core.quotePath=false ls-tree -r --format='%(objectmode) %(path)' FETCH_HEAD >/tmp/tree
@@ -439,7 +440,7 @@ func (s *Service) runRepo(ctx context.Context, scanID int64, asset string, repoI
 	if err != nil || h.Name != provider || canon != repoURL || !validRef(ref) || base != "" && !validRef(base) {
 		return &classErr{"repo_rejected", fmt.Errorf("repo %s @ %q rejected by the worker: %v", repoURL, ref, err)}
 	}
-	var ignoreRefs []string // a branch scan reads its own tree's file
+	var ignoreRefs []string // none: clone reads the default branch's file, which a branch scan's own must equal
 	if pr != nil {
 		// The stricter of the target branch's file and the default branch's, so no choice of target can make a
 		// PR greener than the default branch's own rules (a retarget, one head in two PRs).
@@ -454,6 +455,13 @@ func (s *Service) runRepo(ctx context.Context, scanID int64, asset string, repoI
 	if _, err := s.Pool.Exec(ctx, `UPDATE scan SET commit_sha = $2 WHERE id = $1`, scanID, commit); err != nil {
 		return err
 	}
+	var def *ignoreSrc // nil: a PR/MR scan (ignore), or the default branch's own scan, whose file has no 50 % check
+	if pr == nil {
+		if !isBase {
+			def = &ignore[0]
+		}
+		ignore = nil // a branch scan reads its own tree's file
+	}
 	suffix := ""
 	switch {
 	case pr != nil:
@@ -461,7 +469,7 @@ func (s *Service) runRepo(ctx context.Context, scanID int64, asset string, repoI
 	case !isBase:
 		suffix = "@" + ref
 	}
-	return s.run(ctx, scanID, asset, dir, false, suffix, ignore)
+	return s.run(ctx, scanID, asset, dir, false, suffix, ignore, def)
 }
 
 // clone fetches repoURL at ref into BERITE_CLONE_DIR/<scan id> in the git sandbox and returns that dir (the caller
@@ -471,9 +479,14 @@ func (s *Service) runRepo(ctx context.Context, scanID int64, asset string, repoI
 // tests, a git server on that network). The token is a
 // 0400 file next to the clone dir, bind-mounted read-only and removed when git exits; git reads it through a
 // credential helper (cat), so it is never in a URL, argv, env, log, .git/config or the DB. ignoreRefs (a PR/MR scan:
-// branch names or HEAD): ignore holds each one's .beriteignore with its tree (none = no data, an error if it is
-// not a regular file); a branch at the same commit as the one before it is left out.
+// branch names or HEAD, the default branch last): ignore holds each one's .beriteignore with its tree (baseIgnores).
+// None (a scan of a branch or other ref): ignore holds only HEAD's, the default branch's file, or an error if HEAD
+// could not be fetched, for its own file to be compared with.
 func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, ref string, ignoreRefs ...string) (dir, commit string, base bool, ignore []ignoreSrc, err error) {
+	soft := "" // cloneScript's $8
+	if len(ignoreRefs) == 0 {
+		ignoreRefs, soft = []string{"HEAD"}, "1"
+	}
 	dir = filepath.Join(s.CloneDir, strconv.FormatInt(scanID, 10))
 	if internal, err := s.Docker.Internal(ctx, s.GitNetwork); err != nil || !internal {
 		return dir, "", false, nil, &classErr{"git_network", fmt.Errorf("BERITE_GIT_NETWORK %q must exist and be internal (%v)", s.GitNetwork, err)}
@@ -521,7 +534,7 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 	defer cancel()
 	exit, stderr, err := s.Docker.Run(cctx, docker.Spec{Image: cmp.Or(s.Images["git"], gitImage),
 		Cmd: []string{"sh", "-c", cloneScript, "sh", cloneURL, ref, strconv.FormatInt(s.RepoMaxBytes, 10), strconv.FormatInt(s.RepoMaxFiles, 10),
-			strings.Join(ignoreRefs, " "), strconv.Itoa(maxIgnoreBytes + 1), name},
+			strings.Join(ignoreRefs, " "), strconv.Itoa(maxIgnoreBytes + 1), name, soft},
 		Env: env, User: fmt.Sprintf("%d:%d", uid, gid), Network: s.GitNetwork, Mounts: mounts}, func(r io.Reader) error {
 		var err error
 		// the head's lines, then per branch: its section's lines, ≤ maxShareFiles quoted paths, ≤ maxIgnoreBytes+1 bytes,
@@ -544,45 +557,76 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 		return dir, "", false, nil, &classErr{"clone_failed", fmt.Errorf("git exited %d: %s", exit, msg)}
 	}
 	head, sections, found := strings.Cut(string(out), "\n"+baseMarker+"\n")
-	if (len(ignoreRefs) > 0) != found { // set -e: a failed base fetch has failed the clone already
-		return dir, "", false, nil, &classErr{"clone_failed", errors.New("git printed no base .beriteignore section")}
-	}
-	if found {
-		bases, err := parseBases(baseMarker + "\n" + sections)
-		if err != nil || len(bases) != len(ignoreRefs) {
-			return dir, "", false, nil, &classErr{"clone_failed", fmt.Errorf("%d of %d base .beriteignore sections: %v", len(bases), len(ignoreRefs), err)}
-		}
-		for i, b := range bases {
-			if i > 0 && b.commit == bases[i-1].commit { // the target is the default branch: one file
-				continue
-			}
-			src := ignoreSrc{files: b.files, vex: b.vex}
-			switch b.mode {
-			case "": // none on that branch: 0 patterns
-				src.data = new("")
-			case "100644", "100755":
-				src.data = &b.data
-			default: // 120000 a symlink, 040000 a folder, 160000 a submodule
-				src.err = fmt.Errorf("not a regular file on %s (git mode %s)", ignoreRefs[i], b.mode)
-			}
-			if i > 0 {
-				src.label = ignoreName + " (default branch)"
-			}
-			ignore = append(ignore, src)
-		}
-	}
 	lines := strings.Split(strings.TrimSpace(head), "\n")
 	if commit = lines[0]; !shaRe.MatchString(commit) {
 		return dir, "", false, nil, &classErr{"clone_failed", fmt.Errorf("git printed %q, not a commit sha", hide(commit, h.Token))}
 	}
-	base = ref == "HEAD"
-	for _, l := range lines[1:] { // "ref: refs/heads/<default>\tHEAD", "<sha>\tHEAD"
+	headSHA, base := remoteHead(lines[1:], ref, commit)
+	switch {
+	case !found && soft != "":
+		ignore = []ignoreSrc{{err: errors.New("the default branch's .beriteignore could not be fetched")}}
+	case !found: // set -e: a failed base fetch has failed the clone already
+		return dir, "", false, nil, &classErr{"clone_failed", errors.New("git printed no base .beriteignore section")}
+	default:
+		bases, err := parseBases(baseMarker + "\n" + sections)
+		if err != nil || len(bases) != len(ignoreRefs) {
+			return dir, "", false, nil, &classErr{"clone_failed", fmt.Errorf("%d of %d base .beriteignore sections: %v", len(bases), len(ignoreRefs), err)}
+		}
+		ignore = baseIgnores(bases, ignoreRefs, headSHA)
+	}
+	return dir, commit, base, ignore, nil
+}
+
+// remoteHead reads cloneScript's `ls-remote --symref HEAD` lines: the default branch's sha, and whether ref at commit
+// is the default branch. An unborn HEAD prints no lines, and then `git fetch <url> HEAD` may resolve a branch or tag
+// named HEAD that anyone who can push may create, so nothing is the default branch.
+func remoteHead(lines []string, ref, commit string) (sha string, base bool) {
+	for _, l := range lines { // "ref: refs/heads/<default>\tHEAD", "<sha>\tHEAD"
 		v, name, _ := strings.Cut(l, "\t")
 		if b, ok := strings.CutPrefix(v, "ref: refs/heads/"); ok && name == "HEAD" {
 			base = base || ref == b || ref == "refs/heads/"+b
-		} else if name == "HEAD" {
-			base = base || v == commit
+		} else if name == "HEAD" && shaRe.MatchString(v) {
+			sha, base = v, base || v == commit
 		}
 	}
-	return dir, commit, base, ignore, nil
+	return sha, base
+}
+
+// baseIgnores turns cloneScript's sections for refs into .beriteignore sources: none on a branch = no data, not a
+// regular file = an error; a branch at the same commit as the one before it is left out. When refs ends with HEAD,
+// a file byte-identical to HEAD's (the default branch's, so HEAD's own too) is the owner's: no 50 % check. That
+// section counts as the default branch's only when its commit is headSHA, the sha ls-remote printed for HEAD; else it
+// is an error source, so nothing is trusted and a branch scan's own file gets the 50 % check.
+func baseIgnores(bases []baseTree, refs []string, headSHA string) (ignore []ignoreSrc) {
+	for i, b := range bases {
+		if i > 0 && b.commit == bases[i-1].commit { // the target is the default branch: one file
+			continue
+		}
+		src := ignoreSrc{files: b.files, vex: b.vex}
+		switch b.mode {
+		case "": // none on that branch: 0 patterns
+			src.data = new("")
+		case "100644", "100755":
+			src.data = &b.data
+		default: // 120000 a symlink, 040000 a folder, 160000 a submodule
+			src.err = fmt.Errorf("not a regular file on %s (git mode %s)", refs[i], b.mode)
+		}
+		if i > 0 {
+			src.label = ignoreName + " (default branch)"
+		}
+		ignore = append(ignore, src)
+	}
+	if n := len(ignore); n > 0 && refs[len(refs)-1] == "HEAD" {
+		if bases[len(bases)-1].commit != headSHA { // unborn HEAD: the section is a pushed branch or tag named HEAD
+			ignore[n-1] = ignoreSrc{err: errors.New("the default branch could not be read"), label: ignore[n-1].label}
+			return ignore
+		}
+		def := ignore[n-1]
+		for i := range ignore {
+			if ignore[i].owners(def) {
+				ignore[i].files = nil
+			}
+		}
+	}
+	return ignore
 }

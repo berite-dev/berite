@@ -355,9 +355,31 @@ func treeFiles(root *os.Root) (files []string) {
 type ignoreSrc struct {
 	data  *string   // nil: there is none
 	err   error     // it could not be read: a gap, nothing applied
-	files []string  // its tree's files (treeFiles, or the branch's from cloneScript)
+	files []string  // its tree's files (treeFiles, or the branch's from cloneScript); nil: the owner's, no 50 % check
 	label string    // the gaps' file: "" = .beriteignore
 	vex   []vexFile // the same branch's VEX files, which a PR/MR scan reads from there too
+}
+
+// owners reports whether src is byte-identical to def, the default branch's .beriteignore, and so the owner's file:
+// it then gets no 50 % check. Never when either could not be read (no data); a file
+// cut at the size limit is over it, so parseIgnore refuses all of it anyway.
+func (src ignoreSrc) owners(def ignoreSrc) bool {
+	return src.data != nil && def.data != nil && *src.data == *def.data
+}
+
+// ownIgnore reads the .beriteignore of the tree the scanners saw (droot: root itself, or a tracked-only scan's copy,
+// which skips symlinks: one in root is still refused). def nil (a path scan, the default branch): the owner's own
+// input, no 50 % check. Else (another ref of a repo) only when it is def's bytes; otherwise its share is measured.
+func ownIgnore(root, droot *os.Root, def *ignoreSrc) (own ignoreSrc) {
+	if fi, err := root.Lstat(ignoreName); droot != root && err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		own.err = errors.New("a symlink, not a regular file")
+	} else {
+		own.data, own.err = readTreeFile(droot, ignoreName, maxIgnoreBytes)
+	}
+	if def != nil && !own.owners(*def) {
+		own.files = treeFiles(droot)
+	}
+	return own
 }
 
 // applyIgnoreFile applies srcs (one; a PR/MR into another branch: the target's, then the default branch's)
