@@ -41,9 +41,17 @@ func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 
 // GiteaHook handles POST /v1/hooks/gitea like GitHubHook (Gitea's payloads are GitHub's shape): X-Gitea-Signature is
 // the bare hex HMAC-SHA256 of the body with BERITE_GITEA_WEBHOOK_SECRET, the event is in X-Gitea-Event. A new commit
-// on a PR is action synchronized, a retarget edited with changes.ref.
+// on a PR is action synchronized, a retarget edited with changes.ref. Forgejo (a Gitea fork) uses this route too: it
+// sends the same payloads and X-Gitea-* copies of its own X-Forgejo-* headers, which are read when those are missing.
 func (s *Service) GiteaHook(w http.ResponseWriter, r *http.Request) {
-	s.signedHook(w, r, "gitea", s.GiteaSecret, "X-Gitea-Signature", "", "X-Gitea-Event")
+	sig, event := "X-Gitea-Signature", "X-Gitea-Event"
+	if r.Header.Get(sig) == "" {
+		sig = "X-Forgejo-Signature"
+	}
+	if r.Header.Get(event) == "" {
+		event = "X-Forgejo-Event"
+	}
+	s.signedHook(w, r, "gitea", s.GiteaSecret, sig, "", event)
 }
 
 // signedHook is a webhook whose body is signed with HMAC-SHA256: sigHeader = sigPrefix + its hex digest.

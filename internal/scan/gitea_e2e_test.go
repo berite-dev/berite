@@ -31,6 +31,10 @@ import (
 // test never pulls it; without it the test skips.
 const giteaImage = "gitea/gitea@sha256:15ab7fadb44981a2b781f40c712cad07066197f395100ea1c6326e14e5bb073a"
 
+// forgejoImage is the Forgejo the e2e test runs: data.forgejo.org/forgejo/forgejo:17.0.2-rootless (SQLite, non-root),
+// pinned by digest. Never pulled here either.
+const forgejoImage = "data.forgejo.org/forgejo/forgejo@sha256:39362ab93a94c0c9b8b330d2a877ddbb3f02fa8c0cba1b8d686d437b39f36a04"
+
 // TestGiteaE2E: a real Gitea in a container on a fresh internal docker network, serving https as gitea.berite.test
 // with a certificate from a throwaway CA the test makes, seeded through its own CLI and API (an admin, a repo owner,
 // a bot user with Write access and a token scoped write:repository + write:issue + read:user, a private repo, a
@@ -44,13 +48,23 @@ const giteaImage = "gitea/gitea@sha256:15ab7fadb44981a2b781f40c712cad07066197f39
 // that comment in place; closing the PR fixes its findings. Gitea answers what Berite posted. The token reaches Gitea
 // and appears nowhere else: not in the Docker API requests, the log, the DB, the clone dir or the blob dir. Needs
 // DATABASE_URL, BERITE_VULNDB_DIR, the Docker socket, the git image (BERITE_GIT_IMAGE or berite-git:2.54.0), the
-// pinned Gitea image, the git-proxy image compose.yaml names (`docker compose build git-proxy`) and git on the host.
-// Sends nothing off this host.
+// pinned Gitea and Forgejo images, the git-proxy image compose.yaml names (`docker compose build git-proxy`) and git on
+// the host. Sends nothing off this host. Forgejo (a Gitea fork) runs the same steps with the Gitea settings and route,
+// its webhook of Forgejo's own type.
 func TestGiteaE2E(t *testing.T) {
+	for _, c := range []struct{ kind, image string }{{"gitea", giteaImage}, {"forgejo", forgejoImage}} {
+		t.Run(c.kind, func(t *testing.T) { forgeE2E(t, c.kind, c.image) })
+	}
+}
+
+// forgeE2E is one TestGiteaE2E row: kind (gitea or forgejo) names the image, its host name and the webhook type;
+// both share the CLI, the GITEA__ settings, the API and the payloads.
+func forgeE2E(t *testing.T, kind, image string) {
 	s, ctx, owner := gitDBService(t)
+	title := strings.ToUpper(kind[:1]) + kind[1:]
 	var img struct{ ID string }
-	if code := dockerGet(ctx, "/images/"+giteaImage+"/json", &img); code != http.StatusOK {
-		t.Skipf("Gitea image %s not present (Docker answered %d): docker pull it to run this test; it is never pulled here", giteaImage, code)
+	if code := dockerGet(ctx, "/images/"+image+"/json", &img); code != http.StatusOK {
+		t.Skipf("%s image %s not present (Docker answered %d): docker pull it to run this test; it is never pulled here", title, image, code)
 	}
 	proxyImage := gitProxyImage(t)
 	if code := dockerGet(ctx, "/images/"+proxyImage+"/json", &img); code != http.StatusOK {
@@ -58,15 +72,15 @@ func TestGiteaE2E(t *testing.T) {
 	}
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
-		t.Fatal("git on the host is needed to push to Gitea:", err)
+		t.Fatal("git on the host is needed to push to "+title+":", err)
 	}
 	network, gateway := dastNetwork(t, ctx)
 	logs := captureLogs(t)
 	tmp := t.TempDir()
 	adminPW, ownerPW, botPW, secret := randHex(16), randHex(16), randHex(16), randHex(32)
-	const giteaHost = "gitea.berite.test"
-	giteaURL := "https://" + giteaHost + ":3000"
-	caPEM, leaf := testCA(t, giteaHost)
+	webHost := kind + ".berite.test"
+	webURL := "https://" + webHost + ":3000"
+	caPEM, leaf := testCA(t, webHost)
 	caFile := filepath.Join(tmp, "git-ca.pem")
 	if err := os.WriteFile(caFile, caPEM, 0o644); err != nil {
 		t.Fatal(err)
@@ -75,21 +89,22 @@ func TestGiteaE2E(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(caPEM)
 
-	// Gitea: SQLite, https on :3000 with the leaf (passed in env, written by the container itself), as gitea.berite.test.
-	name := "berite-gitea-e2e-" + strconv.Itoa(os.Getpid())
-	env := []string{"GITEA__database__DB_TYPE=sqlite3", "GITEA__security__INSTALL_LOCK=true", "GITEA__server__ROOT_URL=" + giteaURL + "/",
+	// Gitea or Forgejo (both read GITEA__ settings): SQLite, https on :3000 with the leaf (passed in env, written by the
+	// container itself), as <kind>.berite.test.
+	name := "berite-" + kind + "-e2e-" + strconv.Itoa(os.Getpid())
+	env := []string{"GITEA__database__DB_TYPE=sqlite3", "GITEA__security__INSTALL_LOCK=true", "GITEA__server__ROOT_URL=" + webURL + "/",
 		"GITEA__server__PROTOCOL=https", "GITEA__server__CERT_FILE=/var/lib/gitea/tls/cert.pem", "GITEA__server__KEY_FILE=/var/lib/gitea/tls/key.pem",
 		"GITEA__server__HTTP_PORT=3000", "GITEA__server__DISABLE_SSH=true", "GITEA__server__START_SSH_SERVER=false", "GITEA__server__OFFLINE_MODE=true",
 		"GITEA__service__DISABLE_REGISTRATION=true", "GITEA__mailer__ENABLED=false", "GITEA__cron.update_checker__ENABLED=false",
 		"GITEA__picture__DISABLE_GRAVATAR=true", "GITEA__webhook__ALLOWED_HOST_LIST=private", "GITEA__repository__DEFAULT_BRANCH=main", "ADMIN_PW=" + adminPW,
 		"TLS_CERT=" + string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Certificate[0]})),
 		"TLS_KEY=" + string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))}
-	dockerAPI(t, ctx, "POST", "/containers/create?name="+name, map[string]any{"Image": giteaImage, "Env": env, "Labels": map[string]string{"io.berite.test": "1"},
+	dockerAPI(t, ctx, "POST", "/containers/create?name="+name, map[string]any{"Image": image, "Env": env, "Labels": map[string]string{"io.berite.test": "1"},
 		"Cmd": []string{"sh", "-c", `mkdir -p /var/lib/gitea/tls && printf %s "$TLS_CERT" >/var/lib/gitea/tls/cert.pem && printf %s "$TLS_KEY" >/var/lib/gitea/tls/key.pem && ` +
-			`gitea -c /etc/gitea/app.ini migrate >/dev/null && gitea -c /etc/gitea/app.ini admin user create --admin --username beriteadmin ` +
-			`--password "$ADMIN_PW" --email admin@gitea.test --must-change-password=false >/dev/null && exec gitea -c /etc/gitea/app.ini web`},
+			`gitea -c "$GITEA_APP_INI" migrate >/dev/null && gitea -c "$GITEA_APP_INI" admin user create --admin --username beriteadmin ` +
+			`--password "$ADMIN_PW" --email admin@gitea.test --must-change-password=false >/dev/null && exec gitea -c "$GITEA_APP_INI" web`},
 		"HostConfig":       map[string]any{"NetworkMode": network},
-		"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{network: map[string]any{"Aliases": []string{giteaHost}}}}}, nil)
+		"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{network: map[string]any{"Aliases": []string{webHost}}}}}, nil)
 	t.Cleanup(func() {
 		dockerAPI(t, context.Background(), "DELETE", "/containers/"+name+"?force=true&v=true", nil, nil)
 	})
@@ -103,16 +118,16 @@ func TestGiteaE2E(t *testing.T) {
 		dockerAPI(t, ctx, "GET", "/containers/"+container+"/json", nil, &ct)
 		return ct.NetworkSettings.Networks[network].IPAddress
 	}
-	giteaIP := ip(name)
+	webIP := ip(name)
 	// The test's own calls go to the IP (so a PR opened here gets an html_url on the IP), verified against the CA.
-	base := "https://" + giteaIP + ":3000"
-	seed := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: giteaHost}}}
+	base := "https://" + webIP + ":3000"
+	seed := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: webHost}}}
 
 	// git-proxy (clone) and git-api-proxy (feedback): the real image and entrypoint, hardened as in compose.yaml.
 	proxy := func(role string) (addr, container string) {
 		container = name + "-" + role
 		dockerAPI(t, ctx, "POST", "/containers/create?name="+container, map[string]any{"Image": proxyImage, "Labels": map[string]string{"io.berite.test": "1"},
-			"Env": []string{"BERITE_PROXY_ROLE=" + role, "BERITE_GITEA_URL=" + giteaURL},
+			"Env": []string{"BERITE_PROXY_ROLE=" + role, "BERITE_GITEA_URL=" + webURL},
 			"HostConfig": map[string]any{"NetworkMode": network, "ReadonlyRootfs": true, "CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges:true"},
 				"Tmpfs": map[string]string{"/tmp": ""}}}, nil)
 		t.Cleanup(func() {
@@ -155,7 +170,9 @@ func TestGiteaE2E(t *testing.T) {
 		}
 		r, _ := http.NewRequestWithContext(ctx, method, base+"/api/v1"+path, body)
 		r.Header.Set("Content-Type", "application/json")
-		r.SetBasicAuth(user, pw)
+		if user != "" { // Forgejo refuses an empty basic auth (401), even on /version
+			r.SetBasicAuth(user, pw)
+		}
 		resp, err := seed.Do(r)
 		if err != nil {
 			return 0
@@ -170,11 +187,11 @@ func TestGiteaE2E(t *testing.T) {
 		if time.Now().After(deadline) {
 			var raw []byte
 			dockerAPI(t, ctx, "GET", "/containers/"+name+"/logs?stdout=1&stderr=1&tail=30", nil, &raw)
-			t.Fatalf("Gitea not up after 90 s: %s", raw)
+			t.Fatalf("%s not up after 90 s: %s", title, raw)
 		}
 	}
 
-	// Berite's side: the hook on the gateway (the only host address Gitea can reach), the clone sandbox on the network.
+	// Berite's side: the hook on the gateway (the only host address the forge can reach), the clone sandbox on the network.
 	ln, err := net.Listen("tcp", net.JoinHostPort(gateway, "0"))
 	if err != nil {
 		t.Fatal(err)
@@ -187,10 +204,10 @@ func TestGiteaE2E(t *testing.T) {
 		json.Unmarshal(b, &ev)
 		rec := httptest.NewRecorder()
 		s.GiteaHook(rec, r)
-		w.WriteHeader(rec.Code) // Gitea records Berite's answer in its delivery history
+		w.WriteHeader(rec.Code) // the forge records Berite's answer in its delivery history
 		w.Write(rec.Body.Bytes())
 		mu.Lock()
-		all = append(all, answer{r.Header.Get("X-Gitea-Event"), ev.Action, rec.Code, rec.Body.String()})
+		all = append(all, answer{r.Header.Get("X-" + title + "-Event"), ev.Action, rec.Code, rec.Body.String()})
 		mu.Unlock()
 	})}
 	go hs.Serve(ln)
@@ -217,7 +234,7 @@ func TestGiteaE2E(t *testing.T) {
 		return answer{}
 	}
 
-	// Seeding through Gitea's API: users, a private repo, the bot as a Write collaborator, its token, the webhook.
+	// Seeding through the forge's API: users, a private repo, the bot as a Write collaborator, its token, the webhook.
 	for _, u := range [][2]string{{owner, ownerPW}, {"berite-bot", botPW}} {
 		if c := api("POST", "/admin/users", "beriteadmin", adminPW, map[string]any{"username": u[0], "password": u[1], "email": u[0] + "@gitea.test",
 			"must_change_password": false}, nil); c != 201 {
@@ -236,24 +253,25 @@ func TestGiteaE2E(t *testing.T) {
 		t.Fatalf("create token: %d", c)
 	}
 	token := tok.SHA1
-	if c := api("POST", "/repos/"+owner+"/app/hooks", owner, ownerPW, map[string]any{"type": "gitea", "active": true, "events": []string{"push", "pull_request"},
+	if c := api("POST", "/repos/"+owner+"/app/hooks", owner, ownerPW, map[string]any{"type": kind, "active": true, "events": []string{"push", "pull_request"},
 		"config": map[string]string{"url": "http://" + ln.Addr().String() + "/v1/hooks/gitea", "content_type": "json", "secret": secret}}, nil); c != 201 {
 		t.Fatalf("create webhook: %d", c)
 	}
-	repoURL := giteaURL + "/" + owner + "/app"
+	repoURL := webURL + "/" + owner + "/app"
 	// The worker's settings: the hosts and BERITE_GIT_CA_FILE as main reads them, the token, and the proxies
 	// (BERITE_GIT_PROXY; the feedback client's HTTPS_PROXY, set on its transport here: Go reads the env only once).
-	workerEnv := envOf("BERITE_GITLAB_URL", "https://gitlab.test", "BERITE_GITEA_URL", giteaURL, "BERITE_GIT_CA_FILE", caFile)
+	workerEnv := envOf("BERITE_GITLAB_URL", "https://gitlab.test", "BERITE_GITEA_URL", webURL, "BERITE_GIT_CA_FILE", caFile)
 	gh, gl, gt, err := NewGitHosts(workerEnv)
 	if err == nil {
 		err = GitCA(workerEnv, &gl, &gt)
 	}
-	if err != nil || gt.client == nil {
-		t.Fatalf("worker settings: %v, a client trusting the CA: %v", err, gt.client != nil)
-	}
-	gt.Token = token
-	gt.client.Transport.(*http.Transport).Proxy = http.ProxyURL(apiProxyURL)
 	s.GitHub, s.GitLab, s.Gitea, s.GitProxy = gh, gl, gt, cloneProxy
+	h := &s.Gitea
+	if err != nil || h.client == nil {
+		t.Fatalf("worker settings: %v, a client trusting the CA: %v", err, h.client != nil)
+	}
+	h.Token = token
+	h.client.Transport.(*http.Transport).Proxy = http.ProxyURL(apiProxyURL)
 	s.GitNetwork, s.CloneDir = network, filepath.Join(tmp, "clones")
 	s.Images["git"] = os.Getenv("BERITE_GIT_IMAGE")
 	sock, requests := recordDocker(t)
@@ -264,14 +282,14 @@ func TestGiteaE2E(t *testing.T) {
 		t.Fatalf("register: %d %s", code, b)
 	}
 
-	// The fixture, pushed by the owner over https (the CA, the name resolved to Gitea's IP): main = lodash 4.17.15;
+	// The fixture, pushed by the owner over https (the CA, the name resolved to the forge's IP): main = lodash 4.17.15;
 	// feature = main + a secret.
 	work := filepath.Join(tmp, "work")
 	os.MkdirAll(work, 0o755)
 	genv := []string{"HOME=" + tmp, "PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.org", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.org",
 		"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=http.sslCAInfo", "GIT_CONFIG_VALUE_0=" + caFile,
-		"GIT_CONFIG_KEY_1=http.curloptResolve", "GIT_CONFIG_VALUE_1=" + giteaHost + ":3000:" + giteaIP}
+		"GIT_CONFIG_KEY_1=http.curloptResolve", "GIT_CONFIG_VALUE_1=" + webHost + ":3000:" + webIP}
 	git := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command(gitBin, args...)
@@ -282,7 +300,7 @@ func TestGiteaE2E(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	remote := "https://" + owner + ":" + ownerPW + "@" + giteaHost + ":3000/" + owner + "/app.git"
+	remote := "https://" + owner + ":" + ownerPW + "@" + webHost + ":3000/" + owner + "/app.git"
 	git("init", "-q", "-b", "main")
 	os.WriteFile(filepath.Join(work, "package.json"), []byte(`{"name":"fx","version":"1.0.0","license":"MIT","dependencies":{"lodash":"4.17.15"}}`), 0o644)
 	os.WriteFile(filepath.Join(work, "package-lock.json"), []byte(`{"name":"fx","version":"1.0.0","lockfileVersion":3,"requires":true,
@@ -321,9 +339,9 @@ func TestGiteaE2E(t *testing.T) {
 
 	// Without BERITE_GIT_CA_FILE: the same clone through the same git-proxy fails git_cert, naming the fix, and so
 	// does an API call through git-api-proxy with the default store.
-	withCA, noCA := s.Gitea, s.Gitea
+	withCA, noCA := *h, *h
 	noCA.CA, noCA.client = "", &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(apiProxyURL)}}
-	s.Gitea = noCA
+	*h = noCA
 	code, b = req(s.Create, "POST", "/v1/scans", `{"repo_id":`+strconv.FormatInt(repo.ID, 10)+`,"ref":"main"}`, nil)
 	var neg struct{ ID int64 }
 	if json.Unmarshal(b, &neg); code != 202 || neg.ID == 0 {
@@ -348,14 +366,14 @@ func TestGiteaE2E(t *testing.T) {
 	// The default gitlab.com (BERITE_GITLAB_URL unset) never trusts the CA: the same cert error there is clone_failed
 	// with git's plain error, no git_cert and no hint (it would mean TLS interception, not a missing setting).
 	_, defGL, _, _ := NewGitHosts(envOf())
-	defGL.Web = noCA.Web // tests point Web at a local server: the same Gitea, cloned as gitlab.com
+	defGL.Web = noCA.Web // tests point Web at a local server: the same forge, cloned as gitlab.com
 	dir, _, _, _, err := s.clone(ctx, neg.ID+1_000_000, &defGL, "https://gitlab.com/"+owner+"/app", "main")
 	os.RemoveAll(dir)
 	if errClass(ctx, err) != "clone_failed" || strings.Contains(fmt.Sprint(err), untrustedCert) || !certBad.MatchString(fmt.Sprint(err)) {
 		t.Errorf("default gitlab.com clone with an untrusted cert: %s %v, want clone_failed with git's cert error and no hint", errClass(ctx, err), err)
 	}
 	t.Logf("default gitlab.com clone: %s: %v", errClass(ctx, err), err)
-	s.Gitea = withCA
+	*h = withCA
 
 	key := make([]byte, 16)
 	rand.Read(key)
@@ -375,12 +393,12 @@ func TestGiteaE2E(t *testing.T) {
 	if c := api("POST", "/repos/"+owner+"/app/pulls", owner, ownerPW, map[string]any{"head": "feature", "base": "main", "title": "Add config"}, &pr); c != 201 {
 		t.Fatalf("open PR: %d", c)
 	}
-	// Opened through the API on Gitea's IP, so this delivery's html_url is http://<ip>/…: Berite goes by full_name.
+	// Opened through the API on the forge's IP, so this delivery's html_url is http://<ip>/…: Berite goes by full_name.
 	sc2 := runHook(next("pull_request", "opened"), "PR opened")
 	if sc2.Status != "done" || *sc2.Commit != prSHA || sc2.PR == nil || *sc2.PR != pr.Number || byKind(sc2)["secret"] != 1 {
 		t.Errorf("PR scan: %+v %s", sc2, sc2.ByKind)
 	}
-	// What Gitea shows on the PR: the bot's status on the head and exactly one comment by the bot.
+	// What the forge shows on the PR: the bot's status on the head and exactly one comment by the bot.
 	feedback := func(sha string) (states []string, comments []string) {
 		t.Helper()
 		var st []struct{ Status, Context, Description string }
@@ -402,10 +420,10 @@ func TestGiteaE2E(t *testing.T) {
 	if len(states) != 1 || !strings.HasPrefix(states[0], "berite:failure:1 new (1 critical/high), ") || len(comments) != 1 ||
 		!strings.HasPrefix(comments[0], "berite-bot: "+summaryMarker) || !strings.Contains(comments[0], "scanned `"+prSHA[:12]+"`") ||
 		!strings.Contains(comments[0], "| high | secret | `aws-access-token` | `config.py:1` |") {
-		t.Errorf("feedback on Gitea: statuses %q, comments %q", states, comments)
+		t.Errorf("feedback on %s: statuses %q, comments %q", title, states, comments)
 	}
 
-	// A new commit on the PR (Gitea: synchronized): a new scan, a status on the new head, the same comment edited.
+	// A new commit on the PR (action synchronized): a new scan, a status on the new head, the same comment edited.
 	os.Remove(filepath.Join(work, "config.py"))
 	git("add", "-A")
 	git("commit", "-q", "-m", "drop the key")
@@ -434,10 +452,10 @@ func TestGiteaE2E(t *testing.T) {
 		t.Errorf("%d findings of the closed PR still open", open)
 	}
 
-	// The real path: both proxies saw a CONNECT to Gitea's name, and git trusted the CA for that origin only.
+	// The real path: both proxies saw a CONNECT to the forge's name, and git trusted the CA for that origin only.
 	for _, p := range []string{cloneProxyName, apiProxyName} {
-		if l := proxyLog(p); !strings.Contains(l, "CONNECT "+giteaHost+":3000") {
-			t.Errorf("%s: no CONNECT %s:3000 in its log:\n%s", p, giteaHost, l)
+		if l := proxyLog(p); !strings.Contains(l, "CONNECT "+webHost+":3000") {
+			t.Errorf("%s: no CONNECT %s:3000 in its log:\n%s", p, webHost, l)
 		}
 	}
 	caKeys := map[string]int{}
@@ -446,11 +464,11 @@ func TestGiteaE2E(t *testing.T) {
 			caKeys[k]++
 		}
 	}
-	if len(caKeys) != 1 || caKeys["http."+giteaURL+".sslCAInfo"] == 0 {
-		t.Errorf("sslCAInfo keys in the clone sandboxes: %v, want only http.%s.sslCAInfo", caKeys, giteaURL)
+	if len(caKeys) != 1 || caKeys["http."+webURL+".sslCAInfo"] == 0 {
+		t.Errorf("sslCAInfo keys in the clone sandboxes: %v, want only http.%s.sslCAInfo", caKeys, webURL)
 	}
 
-	// The token: nowhere but on its way to Gitea.
+	// The token: nowhere but on its way to the forge.
 	for _, r := range requests() {
 		if strings.Contains(r, token) {
 			t.Errorf("token in a Docker API request: %.300s", r)

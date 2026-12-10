@@ -453,6 +453,14 @@ func TestHookAuth(t *testing.T) {
 		"gitea github header":   {map[string]string{"X-Hub-Signature-256": sig("gt-hook-secret", body), "X-Gitea-Event": "push"}, body, 401},
 		"gitea empty signature": {map[string]string{"X-Gitea-Signature": "", "X-Gitea-Event": "push"}, "", 401},
 		"gitea too big":         {map[string]string{"X-Gitea-Signature": gitea("gt-hook-secret", body)}, strings.Repeat(" ", maxHook+1), 413},
+		// Forgejo on the same route: its own header names are read when the X-Gitea-* ones are missing, same checks
+		"gitea forgejo headers":           {map[string]string{"X-Forgejo-Signature": gitea("gt-hook-secret", body), "X-Forgejo-Event": "issue_comment"}, body, 204},
+		"gitea forgejo wrong secret":      {map[string]string{"X-Forgejo-Signature": gitea("gh-hook-secret", body), "X-Forgejo-Event": "push"}, body, 401},
+		"gitea forgejo other body":        {map[string]string{"X-Forgejo-Signature": gitea("gt-hook-secret", body), "X-Forgejo-Event": "push"}, `{"zen":"y"}`, 401},
+		"gitea forgejo sha256= prefix":    {map[string]string{"X-Forgejo-Signature": sig("gt-hook-secret", body), "X-Forgejo-Event": "push"}, body, 401},
+		"gitea forgejo upper-case hex":    {map[string]string{"X-Forgejo-Signature": strings.ToUpper(gitea("gt-hook-secret", body)), "X-Forgejo-Event": "push"}, body, 401},
+		"gitea forgejo empty signature":   {map[string]string{"X-Forgejo-Signature": "", "X-Forgejo-Event": "push"}, "", 401},
+		"gitea forgejo, bad gitea header": {map[string]string{"X-Gitea-Signature": "00", "X-Forgejo-Signature": gitea("gt-hook-secret", body), "X-Forgejo-Event": "push"}, body, 401},
 	} {
 		h := s.GitHubHook
 		switch {

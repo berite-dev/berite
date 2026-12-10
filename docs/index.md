@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-09
+revision_date: 2026-12-10
 ---
 
 # What is Berite?
@@ -52,7 +52,7 @@ Your code, your findings and your cloud credentials stay on your servers. By def
 
 ## How it works
 
-1. You start a scan. In the web app or through the API, you pick what to scan: a folder under the scan root, a registered GitHub, GitLab or Gitea repository, an image on the host's Docker, an allow-listed web app or a cloud account.
+1. You start a scan. In the web app or through the API, you pick what to scan: a folder under the scan root, a registered GitHub, GitLab, Gitea or Forgejo repository, an image on the host's Docker, an allow-listed web app or a cloud account.
 2. Scanners run in sandboxes. The worker starts each scanner in a container with a read-only file system, no Linux capabilities, a memory cap and, for code scans, no network at all. The scanners read a read-only copy of what you scan and the vulnerability data you downloaded earlier.
 3. Berite merges the reports. It turns every report into findings, matches the same vulnerability across scanners (a CVE and its GitHub advisory are one finding), and tracks each finding over time: open, fixed, reopened or ignored.
 4. You read one list and export it. The app and the API show one list of findings. You can export the software bill of materials (CycloneDX or SPDX) and the findings (SARIF), for example into DefectDojo or GitHub code scanning.

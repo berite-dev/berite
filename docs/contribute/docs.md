@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-09
+revision_date: 2026-12-10
 ---
 
 # These docs
@@ -56,6 +56,8 @@ GITEA_URL=https://gitea.berite.test:3000 GITEA_HOST_RULES='MAP gitea.berite.test
   GITEA_ADMIN=beriteadmin GITEA_BOT=berite-bot GITEA_PASSWORD_FILE=/path/to/password \
   node docs/scripts/gitea-screenshots.mjs
 ```
+
+For the same shots from a throwaway Forgejo, add `GITEA_KIND=forgejo` and point `GITEA_URL` at it; they are written as `forgejo-*.webp`.
 
 The deliveries shot opens the newest delivery on its **Response** tab, so make the last event one that queues a scan.
 
