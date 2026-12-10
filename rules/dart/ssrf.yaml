@@ -1,0 +1,66 @@
+# Berite rule pack, Dart. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.dart.ssrf
+    message: >-
+      Request data is used as the URL of an outgoing HTTP request. An attacker can make the server call internal
+      services or cloud metadata endpoints and read the answer.
+    severity: HIGH
+    languages: [dart]
+    metadata:
+      cwe: ["CWE-918"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Build the URL from a fixed scheme and host and put only checked values into its path or query; if the host must
+        vary, check it against an allow-list.
+    mode: taint
+    # >>> shared Dart request sources (rules/dart/README.md); edit in gen.py, not here
+    pattern-sources:
+      # a request by name: Shelf (Request request), dart:io (HttpRequest request), dart_frog (context.request)
+      - patterns:
+          - pattern-either:
+              - pattern: $R.url
+              - pattern: $R.uri
+              - pattern: $R.requestedUri
+              - pattern: $R.readAsString()
+              - pattern: $R.read()
+              - pattern: $R.body()
+              - pattern: $R.json()
+              - pattern: $R.formData()
+              - pattern: $R.headers
+              - pattern: $R.params
+              - pattern: $R.cookies
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|\w+\.request)$
+      # a path segment: the String parameters after the request in a shelf_router handler or a dart_frog onRequest
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  ($T $R, String $P, ...) async { ... }
+              - pattern-inside: |
+                  ($T $R, String $P, ...) { ... }
+              - pattern-inside: |
+                  $RT $F($T $R, String $P, ...) async { ... }
+              - pattern-inside: |
+                  $RT $F($T $R, String $P, ...) { ... }
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(Request|RequestContext)$
+          - pattern: $P
+    # <<< shared Dart request sources
+    pattern-sinks:
+      - patterns:
+          - pattern: $C.$M($X, ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(get|post|put|patch|delete|head|read|readBytes|getUrl|postUrl|putUrl|deleteUrl|headUrl)$
+          # an HTTP client (http, HttpClient, Dio) by name, not a map or a cache
+          - metavariable-regex:
+              metavariable: $C
+              regex: (?i)^(http|.*client|.*dio)$
+          - focus-metavariable: $X
+      - patterns:
+          - pattern: $C.openUrl($METHOD, $X)
+          - focus-metavariable: $X

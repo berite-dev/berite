@@ -1,0 +1,72 @@
+# Berite rule pack, Swift. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.swift.path-traversal
+    message: >-
+      Request data is used in a file path that is read, written, streamed or deleted. With ../ in it an attacker
+      reaches files outside the intended folder.
+    severity: HIGH
+    languages: [swift]
+    metadata:
+      cwe: ["CWE-22"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep only the last path component (URL(fileURLWithPath: name).lastPathComponent) or map the input to a known
+        file, then check that the standardized path still starts with the base folder.
+    mode: taint
+    # >>> shared Swift request sources (rules/swift/README.md); edit in gen.py, not here
+    pattern-sources:
+      # a Vapor request (named req or request): query, route parameters, body, headers, cookies and the URL
+      - patterns:
+          - pattern-either:
+              - pattern: $R.query
+              - pattern: $R.parameters
+              - pattern: $R.content
+              - pattern: $R.body
+              - pattern: $R.headers
+              - pattern: $R.cookies
+              - pattern: $R.url
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request)$
+          # a value read with a number, bool or UUID type can't carry text
+          - pattern-not-inside: '$R.$PART.get($K, as: Int.self)'
+          - pattern-not-inside: '$R.$PART.get(Int.self, ...)'
+          - pattern-not-inside: '$R.$PART[Int.self, ...]'
+          - pattern-not-inside: '$R.$PART.get($K, as: Double.self)'
+          - pattern-not-inside: '$R.$PART.get(Double.self, ...)'
+          - pattern-not-inside: '$R.$PART[Double.self, ...]'
+          - pattern-not-inside: '$R.$PART.get($K, as: Bool.self)'
+          - pattern-not-inside: '$R.$PART.get(Bool.self, ...)'
+          - pattern-not-inside: '$R.$PART[Bool.self, ...]'
+          - pattern-not-inside: '$R.$PART.get($K, as: UUID.self)'
+          - pattern-not-inside: '$R.$PART.get(UUID.self, ...)'
+          - pattern-not-inside: '$R.$PART[UUID.self, ...]'
+    # <<< shared Swift request sources
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: $X.lastPathComponent
+          - pattern: Int($X)
+          - pattern: 'UUID(uuidString: $X)'
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: '$R.fileio.streamFile(at: $X, ...)'
+              - pattern: '$R.fileio.asyncStreamFile(at: $X, ...)'
+              - pattern: '$R.fileio.readFile(at: $X, ...)'
+              - pattern: '$R.fileio.writeFile($D, at: $X, ...)'
+              - pattern: '$R.fileio.collectFile(at: $X, ...)'
+              - pattern: '$FM.contents(atPath: $X)'
+              - pattern: '$FM.removeItem(atPath: $X)'
+              - pattern: '$FM.createFile(atPath: $X, ...)'
+              - pattern: '$FM.copyItem(atPath: $X, ...)'
+              - pattern: '$FM.moveItem(atPath: $X, ...)'
+              - pattern: 'FileHandle(forReadingAtPath: $X)'
+              - pattern: 'FileHandle(forWritingAtPath: $X)'
+              - pattern: 'URL(fileURLWithPath: $X, ...)'
+              - pattern: '$U.appendingPathComponent($X, ...)'
+              - pattern: '$U.appending(path: $X, ...)'
+              - pattern: '$U.appending(component: $X, ...)'
+              - pattern: 'String(contentsOfFile: $X, ...)'
+          - focus-metavariable: $X

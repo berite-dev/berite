@@ -1,0 +1,62 @@
+# Berite rule pack, Swift. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.swift.command-injection
+    message: >-
+      Request data reaches a command run with Process: as the program, or as the script of sh -c / bash -c. An
+      attacker can run any command on the server.
+    severity: HIGH
+    languages: [swift]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Run a fixed program (executableURL to a constant path) and pass each value as its own element of arguments,
+        never through a shell; check the value against a fixed list where you can.
+    mode: taint
+    # >>> shared Swift request sources (rules/swift/README.md); edit in gen.py, not here
+    pattern-sources:
+      # a Vapor request (named req or request): query, route parameters, body, headers, cookies and the URL
+      - patterns:
+          - pattern-either:
+              - pattern: $R.query
+              - pattern: $R.parameters
+              - pattern: $R.content
+              - pattern: $R.body
+              - pattern: $R.headers
+              - pattern: $R.cookies
+              - pattern: $R.url
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request)$
+          # a value read with a number, bool or UUID type can't carry text
+          - pattern-not-inside: '$R.$PART.get($K, as: Int.self)'
+          - pattern-not-inside: '$R.$PART.get(Int.self, ...)'
+          - pattern-not-inside: '$R.$PART[Int.self, ...]'
+          - pattern-not-inside: '$R.$PART.get($K, as: Double.self)'
+          - pattern-not-inside: '$R.$PART.get(Double.self, ...)'
+          - pattern-not-inside: '$R.$PART[Double.self, ...]'
+          - pattern-not-inside: '$R.$PART.get($K, as: Bool.self)'
+          - pattern-not-inside: '$R.$PART.get(Bool.self, ...)'
+          - pattern-not-inside: '$R.$PART[Bool.self, ...]'
+          - pattern-not-inside: '$R.$PART.get($K, as: UUID.self)'
+          - pattern-not-inside: '$R.$PART.get(UUID.self, ...)'
+          - pattern-not-inside: '$R.$PART[UUID.self, ...]'
+    # <<< shared Swift request sources
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Int($X)
+          - pattern: Double($X)
+          - pattern: 'UUID(uuidString: $X)'
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $P.executableURL = $X
+              - pattern: $P.launchPath = $X
+              - pattern: 'Process.launchedProcess(launchPath: $X, ...)'
+              - pattern: '$P.arguments = [..., "-c", $X, ...]'
+              - pattern: '$P.arguments = [..., "/c", $X, ...]'
+              - pattern: system($X)
+              - pattern: popen($X, ...)
+          - focus-metavariable: $X

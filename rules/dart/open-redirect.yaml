@@ -1,0 +1,61 @@
+# Berite rule pack, Dart. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.dart.open-redirect
+    message: >-
+      Request data is used as a redirect location. An attacker can make a link to this site that sends users on to a
+      site of their choice, for phishing or to steal a login token.
+    severity: MEDIUM
+    languages: [dart]
+    metadata:
+      cwe: ["CWE-601"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Redirect only to paths on this site (starts with a single / and not // or /\), or map the input to a fixed list
+        of destinations.
+    mode: taint
+    # >>> shared Dart request sources (rules/dart/README.md); edit in gen.py, not here
+    pattern-sources:
+      # a request by name: Shelf (Request request), dart:io (HttpRequest request), dart_frog (context.request)
+      - patterns:
+          - pattern-either:
+              - pattern: $R.url
+              - pattern: $R.uri
+              - pattern: $R.requestedUri
+              - pattern: $R.readAsString()
+              - pattern: $R.read()
+              - pattern: $R.body()
+              - pattern: $R.json()
+              - pattern: $R.formData()
+              - pattern: $R.headers
+              - pattern: $R.params
+              - pattern: $R.cookies
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|\w+\.request)$
+      # a path segment: the String parameters after the request in a shelf_router handler or a dart_frog onRequest
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  ($T $R, String $P, ...) async { ... }
+              - pattern-inside: |
+                  ($T $R, String $P, ...) { ... }
+              - pattern-inside: |
+                  $RT $F($T $R, String $P, ...) async { ... }
+              - pattern-inside: |
+                  $RT $F($T $R, String $P, ...) { ... }
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(Request|RequestContext)$
+          - pattern: $P
+    # <<< shared Dart request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Response.found($X, ...)
+              - pattern: Response.movedPermanently($X, ...)
+              - pattern: Response.seeOther($X, ...)
+              - pattern: $R.response.redirect($X, ...)
+              - pattern: $RESP.redirect($X, ...)
+          - focus-metavariable: $X

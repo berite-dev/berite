@@ -1,0 +1,22 @@
+# Berite rule pack, Swift. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.swift.unsafe-deserialization
+    message: >-
+      Data is unarchived with NSKeyedUnarchiver without secure coding. The archive picks the classes to create, so a
+      crafted file or message can instantiate unexpected objects and run their code.
+    severity: HIGH
+    languages: [swift]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use NSKeyedUnarchiver.unarchivedObject(ofClass:from:) or unarchivedObject(ofClasses:from:) with the exact
+        classes you expect, and keep requiresSecureCoding = true; for plain data prefer Codable with JSONDecoder.
+    pattern-either:
+      - pattern: 'NSKeyedUnarchiver.unarchiveObject(with: $D)'
+      - pattern: 'NSKeyedUnarchiver.unarchiveObject(withFile: $D)'
+      - pattern: NSKeyedUnarchiver.unarchiveTopLevelObjectWithData($D)
+      - pattern: 'NSKeyedUnarchiver(forReadingWith: $D)'
+      - pattern: $U.requiresSecureCoding = false

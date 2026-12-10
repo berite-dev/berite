@@ -1,0 +1,51 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.insecure-random
+    message: >-
+      rand(), random() or drand48() makes a token, password, key, salt or nonce. These generators are predictable: a
+      few outputs reveal the rest, so an attacker can guess the value.
+    severity: MEDIUM
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Read the bytes from the system's secure generator: getrandom() or getentropy() on Linux and the BSDs,
+        arc4random_buf(), RAND_bytes() in OpenSSL, BCryptGenRandom() on Windows.
+    patterns:
+      - pattern-either:
+          - pattern: rand()
+          - pattern: std::rand()
+          - pattern: random()
+          - pattern: rand_r(...)
+          - pattern: drand48()
+          - pattern: erand48(...)
+          - pattern: lrand48()
+          - pattern: nrand48(...)
+          - pattern: mrand48()
+      - pattern-either:
+          # stored in something named like a secret
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: $V = $E;
+                  - pattern-inside: $T $V = $E;
+                  - pattern-inside: $V[$I] = $E;
+                  - pattern-inside: $O.$V = $E;
+                  - pattern-inside: $O->$V = $E;
+                  - pattern-inside: $O.$V[$I] = $E;
+                  - pattern-inside: $O->$V[$I] = $E;
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i)(.*(token|passw|pwd|secret|nonce|salt|sess(ion)?_?id|api_?key|otp|csrf|private_?key|challenge)|iv$)
+          # or made in a function named like one
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      $RT $FN(...) { ... }
+                  - pattern-inside: |
+                      $RT *$FN(...) { ... }
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: (?i).*(token|passw|pwd|secret|nonce|salt|sess(ion)?_?id|api_?key|otp|csrf|private_?key|challenge)

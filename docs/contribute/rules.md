@@ -6,7 +6,7 @@ revision_date: 2026-12-09
 
 Opengrep runs only Berite's own rules, in `rules/`. They are written from scratch: rules from other rule sets can't be copied in, because their licenses don't allow it.
 
-Each rule is one YAML file, `rules/<language>/<name>.yaml`, with the id `berite.<language>.<name>`. Next to it is a test file with the same name: `<name>.js`, `.ts`, `.rb`, `.erb`, `.rs`, `.java`, `.kt`, `.scala`, `.php`, `.blade.php`, `.twig`, `.cs`, `.cshtml`, `.config`, `.vb`, `.vbhtml`, `.cls`, `.page`, `.py`, `.html` or `.go`. A Go test file starts with `//go:build ignore`, so that `go build ./...` and `go vet ./...` skip it.
+Each rule is one YAML file, `rules/<language>/<name>.yaml`, with the id `berite.<language>.<name>`. Next to it is a test file with the same name: `<name>.js`, `.ts`, `.rb`, `.erb`, `.rs`, `.java`, `.kt`, `.scala`, `.php`, `.blade.php`, `.twig`, `.cs`, `.cshtml`, `.config`, `.vb`, `.vbhtml`, `.cls`, `.page`, `.py`, `.html`, `.go`, `.c`, `.cpp`, `.swift` or `.dart`. A Go test file starts with `//go:build ignore`, so that `go build ./...` and `go vet ./...` skip it.
 
 ## Add a rule
 
@@ -31,7 +31,7 @@ Each rule is one YAML file, `rules/<language>/<name>.yaml`, with the id `berite.
 5. Scan a real app and read every hit before you open a pull request.
 6. To ship it, rebuild the image: `docker compose build opengrep`. The rules are its last layer, so this takes seconds.
 
-Rule tests and scans run with `--taint-intrafile`: taint follows calls inside one file, not across files.
+Scans run with `--taint-intrafile`: taint follows calls inside one file, not across files. Rule tests (`opengrep scan --test`) run without it, so a test can only check a flow inside one function.
 
 ## Trivy checks
 

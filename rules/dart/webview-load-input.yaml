@@ -1,0 +1,74 @@
+# Berite rule pack, Dart. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.dart.webview-load-input
+    message: >-
+      A URL or HTML that comes from outside the app (a deep link, an app link, the page URL on the web, a route's query
+      parameters) is loaded into a WebView, or run in it as JavaScript. A crafted link opens an attacker's page inside
+      the app; with JavaScript on it can call the app's JavaScript channels.
+    severity: HIGH
+    languages: [dart]
+    metadata:
+      cwe: ["CWE-939"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Load only URLs whose scheme and host are on a fixed allow-list (check uri.host against it), open anything else
+        in the browser with url_launcher, and never pass link data to runJavaScript.
+    mode: taint
+    pattern-sources:
+      # app_links / uni_links: the link that opened the app, or each one after that
+      - pattern: $L.getInitialLink()
+      - pattern: $L.getInitialUri()
+      - pattern: $L.getInitialAppLink()
+      - pattern: getInitialLink()
+      - pattern: getInitialUri()
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $L.uriLinkStream.listen(($U) { ... })
+              - pattern-inside: |
+                  $L.stringLinkStream.listen(($U) { ... })
+              - pattern-inside: |
+                  uriLinkStream.listen(($U) { ... })
+              - pattern-inside: |
+                  linkStream.listen(($U) { ... })
+          - pattern: $U
+      # Flutter web: the page URL
+      - pattern: Uri.base
+      # go_router: the route's query and path parameters
+      - patterns:
+          - pattern-either:
+              - pattern: $S.uri.queryParameters
+              - pattern: $S.pathParameters
+              - pattern: $S.queryParameters
+          - metavariable-regex:
+              metavariable: $S
+              regex: ^(state|routerState|goRouterState)$
+    pattern-sanitizers:
+      # an allow-list check on the host: inside the if that checks it, and after a check that returns early
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (<... $LIST.contains($X.host) ...>) { ... }
+              - pattern-inside: |
+                  if (<... $X.host == $H ...>) { ... }
+          - pattern: $X
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $LIST.contains($X.host)
+              - pattern: $X.host == $H
+          - focus-metavariable: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $C.loadRequest($X, ...)
+              - pattern: $C.loadHtmlString($X, ...)
+              - pattern: $C.runJavaScript($X)
+              - pattern: $C.runJavaScriptReturningResult($X)
+              - pattern: '$C.evaluateJavascript(source: $X)'
+              - pattern: '$C.loadUrl(urlRequest: $X)'
+              - pattern: 'WebView(..., initialUrl: $X, ...)'
+              - pattern: 'InAppWebView(..., initialUrlRequest: $X, ...)'
+          - focus-metavariable: $X

@@ -1,0 +1,123 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.array-index-input
+    message: >-
+      A number taken from input indexes an array without a bounds check. A value outside the array reads or writes
+      other memory.
+    severity: MEDIUM
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-129"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Check the index against the array's length (and against 0 for a signed type) before the access, and reject the
+        input when it is outside.
+    mode: taint
+    # >>> shared C input sources (rules/c/README.md); edit in gen.py, not here
+    pattern-sources:
+      # the command line: main's argv
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $T main(int $C, char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, char *$V[], ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char *$V[], ...) { ... }
+          - pattern: $V
+      # the environment; a CGI program gets the query string, the form fields' length and the headers there
+      - pattern-either:
+          - pattern: getenv(...)
+          - pattern: secure_getenv(...)
+          - pattern: std::getenv(...)
+      # bytes read from a socket, a file, a pipe or stdin into the buffer passed in
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, $B, ...)
+              - pattern: recvfrom($FD, $B, ...)
+              - pattern: read($FD, $B, ...)
+              - pattern: fread($B, ...)
+              - pattern: fgets($B, ...)
+              - pattern: gets($B)
+              - pattern: scanf($F, ..., $B, ...)
+              - pattern: fscanf($S, $F, ..., $B, ...)
+          - focus-metavariable: $B
+      # the same into a variable or struct passed by address: read(fd, &len, sizeof len)
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, &$B, ...)
+              - pattern: recvfrom($FD, &$B, ...)
+              - pattern: read($FD, &$B, ...)
+              - pattern: fread(&$B, ...)
+              - pattern: scanf($F, ..., &$B, ...)
+              - pattern: fscanf($S, $F, ..., &$B, ...)
+          - focus-metavariable: $B
+    # copies carry the input into their destination buffer
+    pattern-propagators:
+      - {pattern: "strcpy($D, $S)", from: $S, to: $D}
+      - {pattern: "strncpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strcat($D, $S)", from: $S, to: $D}
+      - {pattern: "strncat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memmove($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "sprintf($D, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "snprintf($D, $N, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "sscanf($S, $F, ..., $D, ...)", from: $S, to: $D}
+    # <<< shared C input sources
+    pattern-sanitizers:
+      # a value compared with a bound (if (i >= n) ...) counts as checked from then on
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $X < $Y
+              - pattern: $X > $Y
+              - pattern: $X <= $Y
+              - pattern: $X >= $Y
+              - pattern: $Y < $X
+              - pattern: $Y > $X
+              - pattern: $Y <= $X
+              - pattern: $Y >= $X
+          - focus-metavariable: $X
+      # a byte as unsigned char (0 to 255, a lookup table's size), a remainder or a mask has a fixed range
+      - pattern-either:
+          - pattern: (unsigned char)$X
+          - pattern: (uint8_t)$X
+          - pattern: $X % $N
+          - pattern: $X & $N
+          - pattern: MIN(...)
+          - pattern: min(...)
+          - pattern: std::min(...)
+          - pattern: std::clamp(...)
+          - pattern: strlen(...)
+          - pattern: sizeof(...)
+    pattern-sinks:
+      - patterns:
+          # an array declared here with a fixed size: its bound is known, and a lookup table in a struct or a global
+          # sized for every byte value is not flagged
+          - pattern-either:
+              - pattern-inside: |
+                  $RT $FN(...) {
+                    ...
+                    $T $A[$N];
+                    ...
+                  }
+              - pattern-inside: |
+                  $RT $FN(...) {
+                    ...
+                    $T $A[$N] = $I;
+                    ...
+                  }
+          - pattern: $A[$X]
+          # a constant index (argv[1]) is the source's own element; a byte cast to unsigned char fits a 256-entry table
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?!\d+$|\((unsigned char|uint8_t|u_char)\))
+          - focus-metavariable: $X

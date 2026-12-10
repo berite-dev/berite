@@ -1,0 +1,107 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.malloc-size-overflow
+    message: >-
+      An allocation size multiplies a count taken from input with no overflow check. A large count wraps the size to
+      a small number, and the writes that follow overflow the buffer.
+    severity: HIGH
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-680"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use calloc(count, size), which checks the product, or reject count > SIZE_MAX / size before the multiplication
+        (reallocarray for realloc).
+    mode: taint
+    # >>> shared C input sources (rules/c/README.md); edit in gen.py, not here
+    pattern-sources:
+      # the command line: main's argv
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $T main(int $C, char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, char *$V[], ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char *$V[], ...) { ... }
+          - pattern: $V
+      # the environment; a CGI program gets the query string, the form fields' length and the headers there
+      - pattern-either:
+          - pattern: getenv(...)
+          - pattern: secure_getenv(...)
+          - pattern: std::getenv(...)
+      # bytes read from a socket, a file, a pipe or stdin into the buffer passed in
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, $B, ...)
+              - pattern: recvfrom($FD, $B, ...)
+              - pattern: read($FD, $B, ...)
+              - pattern: fread($B, ...)
+              - pattern: fgets($B, ...)
+              - pattern: gets($B)
+              - pattern: scanf($F, ..., $B, ...)
+              - pattern: fscanf($S, $F, ..., $B, ...)
+          - focus-metavariable: $B
+      # the same into a variable or struct passed by address: read(fd, &len, sizeof len)
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, &$B, ...)
+              - pattern: recvfrom($FD, &$B, ...)
+              - pattern: read($FD, &$B, ...)
+              - pattern: fread(&$B, ...)
+              - pattern: scanf($F, ..., &$B, ...)
+              - pattern: fscanf($S, $F, ..., &$B, ...)
+          - focus-metavariable: $B
+    # copies carry the input into their destination buffer
+    pattern-propagators:
+      - {pattern: "strcpy($D, $S)", from: $S, to: $D}
+      - {pattern: "strncpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strcat($D, $S)", from: $S, to: $D}
+      - {pattern: "strncat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memmove($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "sprintf($D, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "snprintf($D, $N, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "sscanf($S, $F, ..., $D, ...)", from: $S, to: $D}
+    # <<< shared C input sources
+    pattern-sanitizers:
+      # a value compared with a bound (if (n > SIZE_MAX / sizeof *p) ...) counts as checked from then on
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $X < $Y
+              - pattern: $X > $Y
+              - pattern: $X <= $Y
+              - pattern: $X >= $Y
+              - pattern: $Y < $X
+              - pattern: $Y > $X
+              - pattern: $Y <= $X
+              - pattern: $Y >= $X
+          - focus-metavariable: $X
+      - pattern-either:
+          - pattern: MIN(...)
+          - pattern: min(...)
+          - pattern: std::min(...)
+          - pattern: std::clamp(...)
+          - pattern: strlen(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: malloc($A * $B)
+              - pattern: realloc($P, $A * $B)
+              - pattern: alloca($A * $B)
+          - focus-metavariable: $A
+      - patterns:
+          - pattern-either:
+              - pattern: malloc($A * $B)
+              - pattern: realloc($P, $A * $B)
+              - pattern: alloca($A * $B)
+          - focus-metavariable: $B
