@@ -66,22 +66,22 @@ golang.org/x/text 0.41.0, golang.org/x/sync 0.22.0
   URL:       https://pkg.go.dev/golang.org/x/text
   Used for:  text encoding and concurrency helpers that pgx uses
 
-Vue 3.5.44
+Vue 3.5.47
   Copyright: Copyright (c) 2018-present, Yuxi (Evan) You and Vue
              contributors
   Licence:   MIT
-             https://github.com/vuejs/core/blob/v3.5.44/LICENSE
+             https://github.com/vuejs/core/blob/v3.5.47/LICENSE
   URL:       https://vuejs.org/
   Used for:  the app UI (bundled into /app)
 
-Vue Router 5.4.0
+Vue Router 5.7.0
   Copyright: Copyright (c) 2019-present Eduardo San Martin Morote
   Licence:   MIT
-             https://github.com/vuejs/router/blob/v5.4.0/LICENSE
+             https://github.com/vuejs/router/blob/v5.7.0/LICENSE
   URL:       https://router.vuejs.org/
   Used for:  page routing in the app UI (bundled into /app)
 
-Zensical 0.0.74 and zensical-ui 0.0.41
+Zensical 0.1.6 and zensical-ui 0.0.45
   Copyright: Copyright (c) 2025-2026 Zensical and contributors
   Licence:   MIT
              https://github.com/zensical/zensical/blob/master/LICENSE.md

@@ -168,7 +168,8 @@ test('DF-04 sign out → the next call is 401 → the prompt comes back; a revok
   await signIn(page, '#/scans');
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByLabel('API token')).toBeVisible();
-  expect(await page.evaluate(() => sessionStorage.length + localStorage.length)).toBe(0);
+  // the router keeps its scroll map in sessionStorage; with no scrollBehavior it stays empty, so it holds nothing
+  expect(await page.evaluate(() => Object.entries({ ...sessionStorage, ...localStorage }))).toEqual([['vue-router:scroll', '{}']]);
   const res = await page.request.get('/v1/scans?limit=1'); // no header: what the app would get now
   expect(res.status()).toBe(401);
   const n = urls.length;
