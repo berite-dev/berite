@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test cases for berite.xml.android-exported-component (opengrep --test). AGPL-3.0, see LICENSE. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.notes">
+  <application android:label="@string/app_name">
+    <!-- ruleid: berite.xml.android-exported-component -->
+    <provider android:name=".NotesProvider" android:authorities="com.example.notes.provider"
+        android:exported="true"/>
+    <!-- ruleid: berite.xml.android-exported-component -->
+    <service
+        android:name=".SyncService"
+        android:exported="true">
+      <intent-filter><action android:name="com.example.notes.SYNC"/></intent-filter>
+    </service>
+    <!-- ruleid: berite.xml.android-exported-component -->
+    <receiver android:name=".CommandReceiver" android:exported="true"/>
+
+    <!-- ok: berite.xml.android-exported-component -->
+    <provider android:name="androidx.core.content.FileProvider" android:authorities="com.example.notes.files"
+        android:exported="false" android:grantUriPermissions="true"/>
+    <!-- ok: berite.xml.android-exported-component -->
+    <service android:name=".Listener" android:exported="true"
+        android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"/>
+    <!-- ok: berite.xml.android-exported-component -->
+    <provider android:name=".SharedProvider" android:exported="true"
+        android:readPermission="com.example.notes.READ" android:writePermission="com.example.notes.WRITE"/>
+    <!-- ok: berite.xml.android-exported-component -->
+    <activity android:name=".MainActivity" android:exported="true"/>
+    <!-- ok: berite.xml.android-exported-component -->
+    <receiver android:name=".InternalReceiver" android:exported="false"/>
+    <!-- ok: berite.xml.android-exported-component -->
+    <receiver android:name=".MediaButtons" android:exported="true">
+      <intent-filter><action android:name="android.intent.action.MEDIA_BUTTON"/></intent-filter>
+    </receiver>
+    <!-- ok: berite.xml.android-exported-component -->
+    <service android:name=".Player" android:exported="true">
+      <intent-filter><action android:name="android.media.browse.MediaBrowserService"/></intent-filter>
+    </service>
+    <!-- ruleid: berite.xml.android-exported-component -->
+    <receiver android:name=".Mixed" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED"/>
+        <action android:name="com.example.notes.WIPE"/>
+      </intent-filter>
+    </receiver>
+  </application>
+</manifest>

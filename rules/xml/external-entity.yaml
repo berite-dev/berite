@@ -1,0 +1,24 @@
+# Berite rule pack, XML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep reads XML here as text: an external entity declared in the document's own DTD. Test fixtures and
+# documentation sources (DocBook files pull in shared entity files this way) are left out.
+rules:
+  - id: berite.xml.external-entity
+    message: >-
+      An XML file declares an external entity (<!ENTITY ... SYSTEM or PUBLIC>). The parser that loads it must resolve
+      external entities, so it reads local files or fetches URLs named in XML; if any XML it parses comes from users,
+      they can read server files or reach internal hosts (XXE).
+    severity: MEDIUM
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-611"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Put the shared content in the file itself, or include it with the application's own mechanism, and parse XML
+        with DTDs and external entities turned off.
+    paths:
+      include: ["*.xml", "*.xsl", "*.xslt"]
+      exclude: ["test/", "tests/", "testdata/", "fixtures/", "doc/", "docs/"]
+    pattern-regex: >-
+      <!ENTITY\s+(?:%\s+)?[\w.:-]+\s+(?:SYSTEM|PUBLIC)\b

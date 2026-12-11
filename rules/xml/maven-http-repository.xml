@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Test cases for berite.xml.maven-http-repository (opengrep --test). AGPL-3.0, see LICENSE. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <!-- ok: berite.xml.maven-http-repository -->
+  <url>http://www.example.org/project-site</url>
+  <repositories>
+    <repository>
+      <id>internal</id>
+      <!-- ruleid: berite.xml.maven-http-repository -->
+      <url>http://repo.example.org/maven2</url>
+    </repository>
+    <repository>
+      <id>secure</id>
+      <!-- ok: berite.xml.maven-http-repository -->
+      <url>https://repo.example.org/maven2</url>
+    </repository>
+    <repository>
+      <id>local-dev</id>
+      <!-- ok: berite.xml.maven-http-repository -->
+      <url>http://localhost:8081/repository/maven-public/</url>
+    </repository>
+  </repositories>
+  <pluginRepositories>
+    <pluginRepository>
+      <id>plugins</id>
+      <!-- ruleid: berite.xml.maven-http-repository -->
+      <url>HTTP://plugins.example.org/maven</url>
+    </pluginRepository>
+  </pluginRepositories>
+  <mirrors>
+    <mirror>
+      <id>corp</id>
+      <mirrorOf>*</mirrorOf>
+      <!-- ruleid: berite.xml.maven-http-repository -->
+      <url>http://mirror.example.org/maven2</url>
+    </mirror>
+  </mirrors>
+  <licenses>
+    <license>
+      <!-- ok: berite.xml.maven-http-repository -->
+      <url>http://www.apache.org/licenses/LICENSE-2.0.txt</url>
+    </license>
+  </licenses>
+</project>

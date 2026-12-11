@@ -1131,6 +1131,57 @@ func TestSASTTargetsRare(t *testing.T) {
 	}
 }
 
+// TestSASTTargetsTemplates: HTML, XML and template files run Opengrep (ecosystems HTML, XML and Templates), for the
+// text rules only: no extension a language parser takes is among them, and .vue, .tpl and web.config stay unmapped.
+// Template files (not .html, which may be plain HTML) are read only in part: one non-blind Templates gap per directory.
+func TestSASTTargetsTemplates(t *testing.T) {
+	for p, want := range map[string]string{"index.html": "HTML", "a/b.htm": "HTML", "x.xhtml": "HTML",
+		"app/src/main/AndroidManifest.xml": "XML", "pom.xml": "XML", "t.xsl": "XML", "t.xslt": "XML",
+		"templates/a.jinja": "Templates", "a.jinja2": "Templates", "a.j2": "Templates", "a.njk": "Templates",
+		"templates/base.html.twig": "Templates", "a.liquid": "Templates", "a.hbs": "Templates", "a.handlebars": "Templates",
+		"a.mustache": "Templates", "views/a.ejs": "Templates", "a.tmpl": "Templates", "a.gohtml": "Templates",
+		"a.gotmpl": "Templates", "show.html.erb": "Ruby", "app.js": "JavaScript", "App.vue": "", "a.tpl": "", "web.config": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte("<p>{{ x }}</p>\n"), 0o600)
+	}
+	run := func() (bool, []string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, _ := sastTargets(r)
+		return og, unparsed
+	}
+	for _, p := range []string{"site/index.html", "app/src/main/AndroidManifest.xml"} {
+		os.RemoveAll(dir)
+		put(p)
+		if og, unparsed := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	os.RemoveAll(dir)
+	for _, p := range []string{"templates/base.html", "templates/page.jinja", "templates/home.html.twig", "views/a.ejs",
+		"views/b.hbs", "layouts/c.gohtml", "README.md"} {
+		put(p)
+	}
+	og, unparsed := run()
+	got := []string{}
+	for _, g := range unparsedGaps(unparsed) {
+		got = append(got, fmt.Sprintf("%s %s %d %v %v %v", g.File, g.Ecosystem, g.Count, g.Examples, g.blind, g.Reason == textTemplateGapReason))
+	}
+	if want := "[layouts Templates 1 [c.gohtml] false true templates Templates 2 [home.html.twig page.jinja] false true " +
+		"views Templates 2 [a.ejs b.hbs] false true]"; !og || fmt.Sprint(got) != want {
+		t.Errorf("og %v gaps %v", og, got)
+	}
+}
+
 // TestSASTBelow: the severity threshold. At low everything is reported (info too); medium drops low and info; high keeps
 // only high and critical.
 func TestSASTBelow(t *testing.T) {

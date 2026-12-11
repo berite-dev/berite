@@ -1,0 +1,24 @@
+<!-- Test cases for berite.templates.go-template-unescaped (opengrep --test). AGPL-3.0, see LICENSE. -->
+{{ define "comment" }}
+<article>
+  <!-- ruleid: berite.templates.go-template-unescaped -->
+  <div class="bio">{{ .User.Bio | safeHTML }}</div>
+  <!-- ruleid: berite.templates.go-template-unescaped -->
+  <div>{{ safeHTML .Comment.Body }}</div>
+  <!-- ruleid: berite.templates.go-template-unescaped -->
+  <a href="{{ .Link | safeURL }}">site</a>
+  <!-- ruleid: berite.templates.go-template-unescaped -->
+  <script>var x = {{ .Data | safeJS }};</script>
+
+  <!-- ok: berite.templates.go-template-unescaped -->
+  <div class="bio">{{ .User.Bio }}</div>
+  <!-- ok: berite.templates.go-template-unescaped -->
+  <div>{{ .Content | safeHTML }}</div>
+  <!-- ok: berite.templates.go-template-unescaped -->
+  <div>{{ "<br>" | safeHTML }}</div>
+  <!-- ok: berite.templates.go-template-unescaped -->
+  <div>{{ partial "icon.html" . | safeHTML }}</div>
+  <!-- ok: berite.templates.go-template-unescaped -->
+  <div>{{ .Inner | markdownify | safeHTML }}</div>
+</article>
+{{ end }}

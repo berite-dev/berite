@@ -1,0 +1,24 @@
+# Berite rule pack, HTML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep reads HTML here as text (one tag at a time); template files that produce HTML are read too.
+rules:
+  - id: berite.html.sensitive-autocomplete
+    message: >-
+      A secret (a password, PIN, one-time code or card security code) is typed into a plain text field that the
+      browser may keep in its form history. The next person on a shared computer can get it back from the field's
+      suggestions.
+    severity: LOW
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-525"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use type="password" for passwords and PINs (a password manager then handles them), and set
+        autocomplete="one-time-code" for one-time codes, "cc-csc" for card security codes, or "off".
+    paths:
+      include: ["*.html", "*.htm", "*.xhtml", "*.jinja", "*.jinja2", "*.j2", "*.njk", "*.twig", "*.liquid", "*.hbs",
+        "*.handlebars", "*.mustache", "*.ejs", "*.tmpl", "*.gohtml", "*.gotmpl"]
+    # A type="password" field is left out: browsers keep it out of form history and give it to the password manager.
+    pattern-regex: >-
+      <input\b(?=[^>]*\s(?:name|id)\s*=\s*["']?(?:[\w\[\]-]*?[_\[-])?(?i:pass(?:word|wd|code)?|pwd|pin|otp|totp|mfa_?code|cvv2?|cvc2?|csc|card_?code|security_?code|card_?verification)(?:\b|_))(?![^>]*\stype\s*=\s*["']?(?:password|hidden|checkbox|radio|submit|button|image|file)\b)(?![^>]*\sautocomplete\s*=\s*["']?(?:off|cc-csc|one-time-code|new-password|current-password)\b)[^>]*>

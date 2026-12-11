@@ -1,0 +1,22 @@
+# Berite rule pack, HTML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep reads HTML here as text (one tag at a time); template files that produce HTML are read too.
+rules:
+  - id: berite.html.target-blank-noopener
+    message: >-
+      A link to another site opens in a new tab (target="_blank") without rel="noopener". In older browsers the opened
+      page can reach back through window.opener and send this tab to a look-alike page (reverse tabnabbing).
+    severity: LOW
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-1022"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Add rel="noopener noreferrer" (or at least rel="noopener") to every link with target="_blank" that points to
+        another site.
+    paths:
+      include: ["*.html", "*.htm", "*.xhtml", "*.jinja", "*.jinja2", "*.j2", "*.njk", "*.twig", "*.liquid", "*.hbs",
+        "*.handlebars", "*.mustache", "*.ejs", "*.tmpl", "*.gohtml", "*.gotmpl"]
+    pattern-regex: >-
+      <(?:a|area)\b(?=[^>]*\starget\s*=\s*["']?_blank\b)(?=[^>]*\shref\s*=\s*["']?\s*(?:https?:)?//)(?![^>]*\srel\s*=\s*(?:"[^"]*\bno(?:opener|referrer)\b|'[^']*\bno(?:opener|referrer)\b|no(?:opener|referrer)\b))[^>]*>
