@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/berite-dev/berite/compare/v0.5.1...v0.5.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **docs:** show one logo in the mobile menu ([#108](https://github.com/berite-dev/berite/issues/108)) ([176e595](https://github.com/berite-dev/berite/commit/176e5954ffdc13fb42021b9aea61e51e59c634a6))
+
 ## [0.5.1](https://github.com/berite-dev/berite/compare/v0.5.0...v0.5.1) (2026-12-11)
 
 
