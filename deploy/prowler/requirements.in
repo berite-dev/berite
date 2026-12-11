@@ -1,4 +1,4 @@
-# Prowler 5.50.0's runtime dependencies (its pyproject.toml), minus the SDKs only other providers or the dashboard
+# Prowler 5.54.0's runtime dependencies (its pyproject.toml), minus the SDKs only other providers or the dashboard
 # use: cloudflare, dash, dash-bootstrap-components, dulwich, huaweicloudsdk*, linode-api4, numpy, okta,
 # openstacksdk, pandas, pygithub, scaleway, stackit-*. Kept for AWS/Azure/GCP/OCI and for prowler's own imports:
 # alibabacloud_* and kubernetes (prowler/__main__.py imports every provider's models.py; those two import their SDK).
@@ -6,13 +6,9 @@
 # Regenerate (versions held to upstream's uv.lock, exported as constraints.txt from the upstream image's venv):
 #   uv pip compile requirements.in -c constraints.txt --generate-hashes --no-emit-package lz4 --no-emit-package zstd \
 #     --python-version 3.12 --python-platform x86_64-unknown-linux-musl -o requirements.txt
-# Off upstream's lock in constraints.txt (keep on a re-export): pyasn1 0.6.4 -> 0.6.5 (4 High BER/DER DoS;
-#   pyasn1-modules 0.4.2 wants >=0.6.1,<0.7.0); oauthlib 4.0.0 -> 4.0.1 (GHSA-3jp2-3mrg-2vxc High, device-flow server
-#   code Prowler never runs; the compile above resolves with every other pin unchanged); 2026-11-15 advisories:
-#   PyJWT 2.14.0 -> 2.15.0, dnspython 2.9.0 -> 2.9.2 (High), filelock 3.20.3 -> 4.2.1, hpack 4.1.0 -> 4.2.0,
-#   h2 4.3.0 -> 4.4.1 (Prowler 5.50.0 pins the same),
-#   multidict 6.7.1 -> 6.9.1, opentelemetry-api 1.41.1 -> 1.45.2 (Medium; sdk 1.45.2 + semantic-conventions 0.66b2
-#   follow, they pin api exactly; api 1.45 no longer needs importlib-metadata/zipp, so those two drop out).
+# Every runtime version in constraints.txt is in upstream's 5.54.0 uv.lock (the earlier security pins, pyasn1, oauthlib,
+#   PyJWT, dnspython, filelock, hpack, h2, multidict and opentelemetry, are upstream's now). Only the build tool
+#   setuptools (82.0.1, build.in) and Werkzeug (not installed here) differ from the lock.
 alive-progress==3.3.0
 oci==2.184.1
 azure-identity==1.21.0
@@ -56,6 +52,7 @@ kubernetes==32.0.1
 markdown==3.10.2
 microsoft-kiota-abstractions==1.9.10
 msgraph-sdk==1.55.0
+opentelemetry-api==1.45.2
 py-ocsf-models==0.10.0
 pydantic==2.12.5
 python-dateutil==2.9.0.post0

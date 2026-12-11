@@ -2,24 +2,22 @@
 # Berite's Artemis image: CERT Polska's Artemis 4.0.0 (BSD-3-Clause), which upstream runs as 54 root containers, cut
 # down to one non-root sandbox per scan run: the six modules Berite runs, Valkey and PostgreSQL for run.py to start on
 # loopback, and katana for the injection checks' crawl.
-# Build: COMPOSE_PROFILES=artemis docker compose build artemis (or: docker build -t berite-artemis:4.0.0-b2 deploy/artemis)
-# Gate:  grype -c deploy/artemis/grype.yaml docker:berite-artemis:4.0.0-b2 --fail-on high
+# Build: COMPOSE_PROFILES=artemis docker compose build artemis (or: docker build -t berite-artemis:4.0.0-b3 deploy/artemis)
+# Gate:  grype -c deploy/artemis/grype.yaml docker:berite-artemis:4.0.0-b3 --fail-on high
 # Pins: base images by digest; apk packages by version; Artemis by sha256; its Python packages (requirements.txt) and
 #   the build tools for its two sdist-only ones (build.txt) by version and sha256, regenerated as requirements.in and
 #   build.in say; katana by version, verified by the go command against go.sum / sum.golang.org.
 
 FROM golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001 AS katana
-# Artemis 4.0.0 pins katana v1.7.0 (MIT) in its docker/go.mod.
-ARG KATANA_VERSION=v1.7.0
+# Artemis 4.0.0 pins katana v1.7.0 (MIT) in its docker/go.mod; 1.9.0 keeps every flag crawling.py passes and already
+# requires the fixed brotli, compress, x/net and pgx that 1.7.0 needed a `go get` for.
+ARG KATANA_VERSION=v1.9.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
 # No cache mounts: every build on the builder shares an id-less cache, so another project could plant code in it.
 RUN \
     dir=$(go mod download -json github.com/projectdiscovery/katana@${KATANA_VERSION} | sed -n 's/^\t"Dir": "\(.*\)",$/\1/p') && \
     cp -r "$dir" /src && chmod -R u+w /src && cd /src && \
-    # the lowest fixed versions grype names, as deploy/nuclei; x/net 0.62 also pulls a fixed x/text
-    go get github.com/andybalholm/brotli@v1.2.7 github.com/klauspost/compress@v1.20.2 golang.org/x/net@v0.62.0 \
-      github.com/jackc/pgx/v5@v5.9.0 && \
     go build -trimpath -o /out/katana -ldflags="-s -w" ./cmd/katana
 
 FROM python:3.13.18-alpine3.25@sha256:87f4d9a392eadb3a39dc97fbed5a9cc78656c84b3d9b90661ec819ac16aa44c5

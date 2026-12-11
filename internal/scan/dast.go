@@ -174,7 +174,7 @@ func originOf(raw string) (origin, path string) {
 		cmp.Or(u.EscapedPath(), "/")
 }
 
-// ZAP 2.17.0 (Apache-2.0): zap-baseline.py = spider for -m minutes + passive rules only, no attacks. Its plan
+// ZAP 2.17.1 (Apache-2.0): zap-baseline.py = spider for -m minutes + passive rules only, no attacks. Its plan
 // (--plan-only) gets processForm/postForm off on the spider job, so ZAP never submits a form (-config spider.* is
 // overridden by the plan), and runs via zap.sh -autorun, whose exit 2 = plan warnings is not an error. -silent stops
 // every call home and add-on update; the passive beta rules the stable image lacks come from dbupdate (/addons).
@@ -188,7 +188,7 @@ func originOf(raw string) (origin, path string) {
 var zap = scanner{
 	name:  "zap",
 	title: "ZAP",
-	image: "berite-zap:2.17.0-b1",
+	image: "berite-zap:2.17.1-b1",
 	// bash, not BusyBox ash: the API-supplied target passes through this script (deploy/zap/grype.yaml).
 	cmd: []string{"bash", "-c", `set -e
 mkdir -p /home/zap/.ZAP/plugin
@@ -262,7 +262,7 @@ zap.sh -cmd -autorun /zap/wrk/zap.yaml -silent -host 127.0.0.1 -dir /home/zap/.Z
 cat /zap/wrk/report.json`, "sh"},
 	env:     []string{"HOME=/home/zap"},
 	kind:    "dast",
-	version: "2.17.0",
+	version: "2.17.1",
 }
 
 // Detection-only Nuclei: a template runs only if one of its tags is a detection tag, none is an attack tag
@@ -318,7 +318,7 @@ func nucleiDone(stderr string) error {
 var artemis = scanner{
 	name:    "artemis",
 	title:   "Artemis",
-	image:   "berite-artemis:4.0.0-b2",
+	image:   "berite-artemis:4.0.0-b3",
 	cmd:     []string{"bruter,vcs,directory_index"},
 	kind:    "dast",
 	version: "4.0.0",
@@ -332,7 +332,7 @@ var artemis = scanner{
 var artemisInject = scanner{
 	name:    "artemis-inject",
 	title:   "Artemis injection checks",
-	image:   "berite-artemis:4.0.0-b2",
+	image:   "berite-artemis:4.0.0-b3",
 	cmd:     []string{"sql_injection_detector,lfi_detector,command_injection_detector"},
 	kind:    "dast",
 	version: "4.0.0",

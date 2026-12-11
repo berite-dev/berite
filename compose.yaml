@@ -28,19 +28,19 @@ x-scanner: &scanner
 x-images: &images
   BERITE_GITLEAKS_IMAGE: ${BERITE_GITLEAKS_IMAGE:-berite-gitleaks:8.30.1-b1}
   BERITE_SYFT_IMAGE: ${BERITE_SYFT_IMAGE:-berite-syft:1.57.2-b1}
-  BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-berite-grype:0.122.0-b1}
+  BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-berite-grype:0.122.1}
   BERITE_OSV_IMAGE: ${BERITE_OSV_IMAGE:-berite-osv-scanner:2.7.1-b1}
-  BERITE_TRIVY_IMAGE: ${BERITE_TRIVY_IMAGE:-berite-trivy:0.76.2-b1}
+  BERITE_TRIVY_IMAGE: ${BERITE_TRIVY_IMAGE:-berite-trivy:0.77.0}
   BERITE_GRANT_IMAGE: ${BERITE_GRANT_IMAGE:-berite-grant:0.8.0-b1}
-  BERITE_ZAP_IMAGE: ${BERITE_ZAP_IMAGE:-berite-zap:2.17.0-b1}
+  BERITE_ZAP_IMAGE: ${BERITE_ZAP_IMAGE:-berite-zap:2.17.1-b1}
   BERITE_NUCLEI_IMAGE: ${BERITE_NUCLEI_IMAGE:-berite-nuclei:3.11.1-b1}
-  BERITE_ARTEMIS_IMAGE: ${BERITE_ARTEMIS_IMAGE:-berite-artemis:4.0.0-b2}
+  BERITE_ARTEMIS_IMAGE: ${BERITE_ARTEMIS_IMAGE:-berite-artemis:4.0.0-b3}
   BERITE_BANDIT_IMAGE: ${BERITE_BANDIT_IMAGE:-berite-bandit:1.9.4-b1}
   BERITE_GOSEC_IMAGE: ${BERITE_GOSEC_IMAGE:-berite-gosec:2.30.0-b1}
   BERITE_OPENGREP_IMAGE: ${BERITE_OPENGREP_IMAGE:-berite-opengrep:2.1.0-b1}
-  BERITE_GOVULNCHECK_IMAGE: ${BERITE_GOVULNCHECK_IMAGE:-berite-govulncheck:1.10.0-b1}
+  BERITE_GOVULNCHECK_IMAGE: ${BERITE_GOVULNCHECK_IMAGE:-berite-govulncheck:1.11.0}
   BERITE_GIT_IMAGE: ${BERITE_GIT_IMAGE:-berite-git:2.54.1}
-  BERITE_PROWLER_IMAGE: ${BERITE_PROWLER_IMAGE:-berite-prowler:5.50.0-b2}
+  BERITE_PROWLER_IMAGE: ${BERITE_PROWLER_IMAGE:-berite-prowler:5.54.0-b1}
 
 x-app: &app
   <<: *hardening
@@ -141,7 +141,7 @@ services:
   grype:
     <<: *scanner
     build: deploy/grype
-    image: berite-grype:0.122.0-b1
+    image: berite-grype:0.122.1
   osv-scanner:
     <<: *scanner
     build: deploy/osv-scanner
@@ -152,7 +152,7 @@ services:
   trivy:
     <<: *scanner
     build: deploy/trivy
-    image: berite-trivy:0.76.2-b1
+    image: berite-trivy:0.77.0
     command: [--version]
   grant:
     <<: *scanner
@@ -163,7 +163,7 @@ services:
   zap:
     <<: *scanner
     build: deploy/zap
-    image: berite-zap:2.17.0-b1 # 856 MB: JRE 17 + /zap + Python
+    image: berite-zap:2.17.1-b1 # 856 MB: JRE 17 + /zap + Python
     command: [sh, -c, "java -version && python3 -c 'import zapv2, yaml' && test -x /zap/zap-baseline.py"]
     mem_limit: 128m # this check only starts `java -version`
   # Opt-in third DAST scanner (BERITE_DAST_ARTEMIS), built only with COMPOSE_PROFILES=artemis. The worker does not
@@ -172,7 +172,7 @@ services:
     <<: *scanner
     profiles: [artemis]
     build: deploy/artemis
-    image: berite-artemis:4.0.0-b2
+    image: berite-artemis:4.0.0-b3
     command: [--check]
     mem_limit: 256m
     tmpfs: [/tmp]
@@ -203,7 +203,7 @@ services:
   govulncheck:
     <<: *scanner
     build: deploy/govulncheck
-    image: berite-govulncheck:1.10.0-b1
+    image: berite-govulncheck:1.11.0
     command: [-version]
   # Opengrep (LGPL-2.1, sigstore-verified release) on distroless + Berite's rule pack baked in at /rules (last
   # layer): rebuild after every rules/ change. The check runs the pack's own tests in the image, offline.
@@ -226,13 +226,13 @@ services:
     image: berite-git:2.54.1
     command: [git, --version]
     networks: [git] # joins only so `up` creates the network; exits at once
-  # Cloud posture: Prowler 5.50.0 (Apache-2.0) on Alpine with only the AWS/Azure/GCP/OCI SDKs (upstream: 4.5 GB, 7
+  # Cloud posture: Prowler 5.54.0 (Apache-2.0) on Alpine with only the AWS/Azure/GCP/OCI SDKs (upstream: 4.5 GB, 7
   # critical + 76 high in grype; this: 1.5 GB, 0 with deploy/prowler/grype.yaml). The worker starts it on `cloud` with
   # 4 GiB / 1024 pids. Bump the -b<n> on every rebuild (and BERITE_PROWLER_IMAGE below with it).
   prowler:
     <<: *oneshot
     build: deploy/prowler
-    image: berite-prowler:5.50.0-b2
+    image: berite-prowler:5.54.0-b1
     # --help, not --version (that one asks api.github.com for the latest tag): loads every module, no socket.
     command: [--help]
     tmpfs: [/tmp]
@@ -373,7 +373,7 @@ services:
     pids_limit: 64
     environment:
       BERITE_VULNDB_DIR: ${BERITE_VULNDB_DIR}
-      BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-berite-grype:0.122.0-b1}
+      BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-berite-grype:0.122.1}
       BERITE_DOCKER_SOCKET: /run/docker-guard/docker.sock # Docker only through docker-guard
     volumes:
       - vulndb:${BERITE_VULNDB_DIR}

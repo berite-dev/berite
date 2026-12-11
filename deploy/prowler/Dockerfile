@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 # Berite's Prowler image: Python + Prowler and the SDKs its AWS, Azure, GCP and OCI providers need (requirements.in
-# lists what is left out). Upstream prowlercloud/prowler:5.50.0 (Debian + PowerShell + Trivy + zizmor + the dev deps
+# lists what is left out). Upstream prowlercloud/prowler:5.54.0 (Debian + PowerShell + Trivy + zizmor + the dev deps
 # in its venv) is 4.5 GB; this one is Alpine, no compiler.
-# Build: docker compose build prowler (or: docker build -t berite-prowler:5.50.0-b2 deploy/prowler)
-# Gate:  grype -c deploy/prowler/grype.yaml docker:berite-prowler:5.50.0-b2 --fail-on high (ignores: sqlite CLI, busybox 1.38.0; no Alpine fix)
+# Build: docker compose build prowler (or: docker build -t berite-prowler:5.54.0-b1 deploy/prowler)
+# Gate:  grype -c deploy/prowler/grype.yaml docker:berite-prowler:5.54.0-b1 --fail-on high (ignores: sqlite CLI, busybox 1.38.0; no Alpine fix)
 # Pins: base image by digest; apk packages by version; Prowler (prowler.txt), its deps (requirements.txt), the two C
 #   sdists (native.txt) and the build tools (build.txt) by version and sha256. Regenerate: the command in
 #   requirements.in; `uv pip compile prowler.in --no-deps --generate-hashes` and

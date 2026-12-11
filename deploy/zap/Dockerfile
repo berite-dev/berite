@@ -1,14 +1,14 @@
 # syntax=docker/dockerfile:1
-# Berite's ZAP image: upstream zaproxy:2.17.0 is Debian 12 + Firefox, Xvfb, webswing, awscli and two copies of
+# Berite's ZAP image: upstream zaproxy:2.17.1 is Debian 12 + Firefox, Xvfb, webswing, awscli and two copies of
 # most add-ons (3.75 GB; grype: 45 critical + 383 high, 372 of them Debian packages). Berite only runs
 # zap-baseline.py (spider + passive rules, no browser), so this keeps upstream's /zap (same Apache-2.0 release and
 # add-on set) minus webswing, superseded add-on copies and OAST, plus its Python API client, on Alpine
 # with a headless JRE 17 and Python. Run time: as upstream (`sh -c '<wrapper in dast.go>'`), Java heap capped by the
 # wrapper's -Xmx640m inside the sandbox's 1 GiB.
-# Build: docker compose build zap (or: docker build -t berite-zap:2.17.0-b1 deploy/zap)
-# Gate:  grype docker:berite-zap:2.17.0-b1 --fail-on high -c deploy/zap/grype.yaml (accepted add-on jars, sqlite CLI, busybox 1.38.0; with reasons)
+# Build: docker compose build zap (or: docker build -t berite-zap:2.17.1-b1 deploy/zap)
+# Gate:  grype docker:berite-zap:2.17.1-b1 --fail-on high -c deploy/zap/grype.yaml (accepted add-on jars, sqlite CLI, busybox 1.38.0; with reasons)
 
-FROM ghcr.io/zaproxy/zaproxy:2.17.0@sha256:030d3df57735dacbb83464854758e674dd9ad01d79d12a129a8e58b1fd384238 AS upstream
+FROM ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c AS upstream
 USER root
 # ZAP loads the newest copy of each add-on; the older copies are dead weight with their own CVEs.
 # zap_common.py starts ZAP with `-host 0.0.0.0` and the API key off, and ZAP's callback server listens on 0.0.0.0 too:

@@ -6,7 +6,7 @@ revision_date: 2026-11-23
 
 A web app scan (DAST) looks at a running app from the outside, the way a visitor would. It is **off by default**, because it sends real requests to the app.
 
-It only looks. ZAP 2.17.0 follows links for a minute with GET requests, never submits a form, and applies passive rules. Nuclei 3.11.1 runs detection templates only; templates that send attacks, log in, upload files or change state are removed when the vulnerability data is downloaded. On a small app that is about 6,500 GET requests, roughly 2 minutes. It still asks for paths like `/.env` or admin pages, so **scan only apps you own or have written permission to test**. A third scanner, Artemis, is optional; its injection checks are the one part that sends attacks, see [Artemis](#artemis).
+It only looks. ZAP 2.17.1 follows links for a minute with GET requests, never submits a form, and applies passive rules. Nuclei 3.11.1 runs detection templates only; templates that send attacks, log in, upload files or change state are removed when the vulnerability data is downloaded. On a small app that is about 6,500 GET requests, roughly 2 minutes. It still asks for paths like `/.env` or admin pages, so **scan only apps you own or have written permission to test**. A third scanner, Artemis, is optional; its injection checks are the one part that sends attacks, see [Artemis](#artemis).
 
 ## Turn it on
 

@@ -9,19 +9,19 @@ Berite doesn't write its own scanners. It runs well-known open-source ones, each
 | Kind | In the app | Scanners | What it finds |
 |---|---|---|---|
 | `secret` | Secrets | Gitleaks 8.30.1 | Passwords, API keys and tokens in your files, and in each layer and the config of a [container image](container-images.md#secrets-and-settings) |
-| `dependency` | Dependencies | Syft 1.57.2, then Grype 0.122.0 and OSV-Scanner 2.7.1 | Known vulnerabilities in the packages you use. Syft lists the packages, the other two match them against vulnerability data. |
+| `dependency` | Dependencies | Syft 1.57.2, then Grype 0.122.1 and OSV-Scanner 2.7.1 | Known vulnerabilities in the packages you use. Syft lists the packages, the other two match them against vulnerability data. |
 | `license` | Licenses | Grant 0.8.0 | Packages under a license you don't allow |
-| `iac` | IaC | Trivy 0.76.2, Opengrep 2.1.0 (Berite's rules for Dockerfiles, Terraform and YAML) | Risky settings in Terraform, Kubernetes, Dockerfiles and similar files, and in a container image's config (a root user, no health check) |
+| `iac` | IaC | Trivy 0.77.0, Opengrep 2.1.0 (Berite's rules for Dockerfiles, Terraform and YAML) | Risky settings in Terraform, Kubernetes, Dockerfiles and similar files, and in a container image's config (a root user, no health check) |
 | `sast` | Code | Bandit 1.9.4 (Python), gosec 2.30.0 (Go), Opengrep 2.1.0 (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin, Scala, PHP, C#, Visual Basic, Apex, Python, Go, C, C++, Swift, Dart, Elixir, Solidity, Lua, Clojure, Crystal, Julia, OCaml, R, Hack, Move, Circom, shell scripts, package.json, HTML templates, HTML, XML, Vue) | Risky code: injection, weak crypto, unsafe deserialization; unsafe template output, HTML and Android or Maven settings |
-| `dast` | DAST | ZAP 2.17.0, Nuclei 3.11.1, optionally Artemis 4.0.0 | Problems a running web app shows from the outside; with Artemis, also exposed files and, if you turn them on, injection flaws. Off by default, see [Web apps](web-apps.md). |
-| `cloud` | Cloud | Prowler 5.50.0 | Risky settings in a cloud account, see [Cloud accounts](cloud-accounts.md) |
-| `crypto` | Crypto | Trivy 0.76.2 | Private keys, weak keys and expired or expiring certificates in a container image, see [Crypto findings](crypto.md) |
+| `dast` | DAST | ZAP 2.17.1, Nuclei 3.11.1, optionally Artemis 4.0.0 | Problems a running web app shows from the outside; with Artemis, also exposed files and, if you turn them on, injection flaws. Off by default, see [Web apps](web-apps.md). |
+| `cloud` | Cloud | Prowler 5.54.0 | Risky settings in a cloud account, see [Cloud accounts](cloud-accounts.md) |
+| `crypto` | Crypto | Trivy 0.77.0 | Private keys, weak keys and expired or expiring certificates in a container image, see [Crypto findings](crypto.md) |
 
 An [imported SBOM](sbom-import.md) gets only the `dependency` and `license` checks: Grype and OSV-Scanner match its components, Grant reads its licenses. The SBOM already lists the packages, so Syft only converts it for the SPDX export, and there are no files for the other checks.
 
 ## Reachability for Go
 
-For Go modules, govulncheck 1.10.0 checks whether your code calls the vulnerable function of a dependency. The finding then says **Reachable** or **Not reachable**. Other findings have no verdict. In **Findings**, the **Reachability** filter shows only one verdict; the finding's details say what govulncheck found.
+For Go modules, govulncheck 1.11.0 checks whether your code calls the vulnerable function of a dependency. The finding then says **Reachable** or **Not reachable**. Other findings have no verdict. In **Findings**, the **Reachability** filter shows only one verdict; the finding's details say what govulncheck found.
 
 <a href="../assets/screens/reachability-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/reachability-mobile-light.webp 1.5x"><img src="../assets/screens/reachability-light.webp#only-light" alt="The Findings page filtered to reachable dependency findings: a golang.org/x/text finding in go-demo tagged Reachable, with its details saying govulncheck found a call path"></picture></a>
 <a href="../assets/screens/reachability-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/reachability-mobile-dark.webp 1.5x"><img src="../assets/screens/reachability-dark.webp#only-dark" alt="The Findings page filtered to reachable dependency findings: a golang.org/x/text finding in go-demo tagged Reachable, with its details saying govulncheck found a call path"></picture></a>

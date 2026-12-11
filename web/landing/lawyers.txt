@@ -158,10 +158,10 @@ Syft 1.57.2
   URL:       https://github.com/anchore/syft
   Used for:  one SBOM per scanned repository; we build it from source
 
-Grype 0.122.0
+Grype 0.122.1
   Copyright: Anchore, Inc.
   Licence:   Apache-2.0
-             https://github.com/anchore/grype/blob/v0.122.0/LICENSE
+             https://github.com/anchore/grype/blob/v0.122.1/LICENSE
   URL:       https://github.com/anchore/grype
   Used for:  matching that SBOM against known vulnerabilities; we build it
              from source. We also use it to check our own images.
@@ -174,10 +174,10 @@ OSV-Scanner 2.7.1
   Used for:  matching the same SBOM against OSV.dev data; we build it from
              source
 
-Trivy 0.76.2
+Trivy 0.77.0
   Copyright: Copyright 2019-2020 Aqua Security Software Ltd.
   Licence:   Apache-2.0
-             https://github.com/aquasecurity/trivy/blob/v0.76.2/LICENSE
+             https://github.com/aquasecurity/trivy/blob/v0.77.0/LICENSE
   URL:       https://github.com/aquasecurity/trivy
   Used for:  finding misconfigurations in infrastructure code; we copy the
              upstream release binary into our own image
@@ -219,18 +219,18 @@ gosec 2.30.0
              rules; we build it from source into our own image, with the
              Go toolchain it needs to read Go code
 
-govulncheck 1.10.0 (golang.org/x/vuln)
+govulncheck 1.11.0 (golang.org/x/vuln)
   Copyright: Copyright 2009 The Go Authors
   Licence:   BSD-3-Clause
-             https://github.com/golang/vuln/blob/v1.10.0/LICENSE
+             https://github.com/golang/vuln/blob/v1.11.0/LICENSE
   URL:       https://go.dev/security/vuln/
   Used for:  telling whether your Go code calls the vulnerable function
              of a dependency (reachability), offline; we build it from
              source into our own image, with the Go toolchain it needs.
-             Built in: golang.org/x/tools 0.53.0, x/mod 0.43.0, x/sync
-             0.25.0 and x/telemetry (2026-11-16), all BSD-3-Clause by The
+             Built in: golang.org/x/tools 0.54.0, x/mod 0.44.0, x/sync
+             0.25.0 and x/telemetry (2026-12-09), all BSD-3-Clause by The
              Go Authors (the LICENSE file in each repository, e.g.
-             https://github.com/golang/tools/blob/v0.53.0/LICENSE)
+             https://github.com/golang/tools/blob/v0.54.0/LICENSE)
 
 Opengrep 2.1.0
   Copyright: Semgrep, Inc. and the Opengrep contributors (Opengrep is a
@@ -256,10 +256,10 @@ Opengrep 2.1.0
              own licence; their sources are linked from upstream's source
              tree above.
 
-ZAP 2.17.0
+ZAP 2.17.1
   Copyright: Copyright 2010 The ZAP Development Team
   Licence:   Apache-2.0
-             https://github.com/zaproxy/zaproxy/blob/v2.17.0/LICENSE
+             https://github.com/zaproxy/zaproxy/blob/v2.17.1/LICENSE
   URL:       https://www.zaproxy.org/
   Used for:  passive checks of web apps you own (spider and passive
              rules, no browser). Our image keeps upstream's /zap folder
@@ -330,10 +330,10 @@ Karton 5.9.1 (karton-core)
   URL:       https://github.com/CERT-Polska/karton
   Used for:  Artemis' task queue, inside the Artemis image
 
-katana 1.7.0
+katana 1.9.0
   Copyright: Copyright (c) 2022 ProjectDiscovery
-  Licence:   MIT (checked 2026-11-23)
-             https://github.com/projectdiscovery/katana/blob/v1.7.0/LICENSE.md
+  Licence:   MIT (checked 2026-12-11)
+             https://github.com/projectdiscovery/katana/blob/v1.9.0/LICENSE.md
   URL:       https://github.com/projectdiscovery/katana
   Used for:  finding the pages Artemis' injection checks probe; we build it
              from source
@@ -359,10 +359,10 @@ Python packages in the Artemis image
   /usr/local/lib/python3.13/site-packages
   Used for:  running Artemis, its task queue and its database migrations
 
-Prowler 5.50.0
+Prowler 5.54.0
   Copyright: Prowler (prowler-cloud) and contributors
-  Licence:   Apache-2.0 (checked 2026-11-18)
-             https://github.com/prowler-cloud/prowler/blob/5.50.0/LICENSE
+  Licence:   Apache-2.0 (checked 2026-12-11)
+             https://github.com/prowler-cloud/prowler/blob/5.54.0/LICENSE
   URL:       https://github.com/prowler-cloud/prowler
   Used for:  read-only checks of the AWS, Azure, GCP and OCI accounts
              you connect. Our image installs the published release
@@ -398,7 +398,7 @@ Python packages in the Prowler image
   https://pypi.org/project/certifi/).
   Each package's own licence file ships with it in the image
   (site-packages/<name>.dist-info). Licences as recorded there and on
-  https://pypi.org (counted from the built image on 2026-12-09).
+  https://pypi.org (counted from the built image on 2026-12-11).
   Used for:  Prowler's cloud API clients and its output
 
 Python 3.14.11 and 3.12.16
@@ -528,7 +528,7 @@ Docker Official Image "postgres"
              upgrade from 16)
 
 Upstream release images we take files from
-  aquasec/trivy 0.76.2 (the Trivy binary) and zaproxy/zaproxy 2.17.0
+  aquasec/trivy 0.77.0 (the Trivy binary) and zaproxy/zaproxy 2.17.1
   (the /zap folder and the Python API client). Their licences are listed
   in section 2 under Trivy and ZAP.
 
