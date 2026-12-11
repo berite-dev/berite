@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/berite-dev/berite/compare/v0.4.0...v0.5.0) (2026-12-11)
+
+
+### Features
+
+* **scan:** add Opengrep rules for 30+ languages ([#104](https://github.com/berite-dev/berite/issues/104)) ([a9dcfbd](https://github.com/berite-dev/berite/commit/a9dcfbdd083d5aa0003e30014c259e5ef0a6c88c))
+
 ## [0.4.0](https://github.com/berite-dev/berite/compare/v0.3.0...v0.4.0) (2026-12-10)
 
 
