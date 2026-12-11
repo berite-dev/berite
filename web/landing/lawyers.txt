@@ -120,13 +120,13 @@ Material Design Icons (one icon in /docs)
   Used for:  the "last update" clock icon on each documentation page,
              shipped with zensical-ui
 
-PostgreSQL 18.7
+PostgreSQL 19.0
   Copyright: Portions Copyright (c) 1996-2026, PostgreSQL Global
              Development Group;
              Portions Copyright (c) 1994, The Regents of the University
              of California
   Licence:   PostgreSQL
-             https://github.com/postgres/postgres/blob/REL_18_6/COPYRIGHT
+             https://github.com/postgres/postgres/blob/REL_19_0/COPYRIGHT
   URL:       https://www.postgresql.org/
   Used for:  storing scans and findings; queueing scan jobs.
 
@@ -486,9 +486,9 @@ Alpine Linux 3.25 (3.24 in the PostgreSQL and Git images)
              ncurses (X11), libtirpc and libuuid (BSD-3-Clause), libnsl and
              libintl (LGPL-2.0-or-later / LGPL-2.1-or-later), keyutils and
              libcom_err (GPL-2.0-or-later AND LGPL-2.0-or-later). PostgreSQL
-             18 and Git also carry libcurl (curl),
+             19 and Git also carry libcurl (curl),
              libidn2 and libunistring (GPL-2.0-or-later OR
-             LGPL-3.0-or-later); PostgreSQL 18 also carries brotli, c-ares,
+             LGPL-3.0-or-later); PostgreSQL 19 also carries brotli, c-ares,
              libpsl and nghttp2 (MIT) and liburing (LGPL-2.1-or-later OR
              MIT), Git also PCRE2 (BSD-3-Clause). HAProxy also
              carries PCRE2 and Lua 5.4 (MIT). Artemis also carries the
@@ -497,9 +497,10 @@ Alpine Linux 3.25 (3.24 in the PostgreSQL and Git images)
              libuuid, BSD-3-Clause), GNU readline 8.3 and gdbm 1.26
              (GPL-3.0-or-later), libgcc and libstdc++ 15.2 (as above),
              Valkey 9.2.1 (BSD-3-Clause AND BSD-2-Clause AND MIT),
-             PostgreSQL 18.7 (PostgreSQL) with ICU 78 (ICU), libxml2 (MIT),
+             PostgreSQL 19.0 (PostgreSQL) with ICU 78 (ICU), libxml2 (MIT),
              lz4 (BSD-2-Clause AND GPL-2.0-or-later), zstd (BSD-3-Clause OR
-             GPL-2.0-or-later) and liburing (LGPL-2.1-or-later OR MIT), and
+             GPL-2.0-or-later), liburing (LGPL-2.1-or-later OR MIT) and
+             libnuma (LGPL-2.1-only), and
              GNU coreutils 9.11 (GPL-3.0-or-later) with acl and attr
              (LGPL-2.1-or-later), skalibs and utmps (ISC).
 
@@ -523,9 +524,7 @@ Docker Official Image "postgres"
   Licence:   MIT
              https://github.com/docker-library/postgres/blob/master/LICENSE
   URL:       https://github.com/docker-library/postgres
-  Used for:  the PostgreSQL image Berite runs (18.7 on Alpine, with
-             Alpine's newer libcurl and brotli; 16.15 on Alpine for the
-             upgrade from 16)
+  Used for:  the PostgreSQL image Berite runs (19.0 on Alpine)
 
 Upstream release images we take files from
   aquasec/trivy 0.77.0 (the Trivy binary) and zaproxy/zaproxy 2.17.1
