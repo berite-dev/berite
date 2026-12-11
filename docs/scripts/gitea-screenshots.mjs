@@ -6,7 +6,9 @@
 // users log in with the one password in the file. It fills in
 // forms but never submits them, so it changes nothing. GITEA_HOST_RULES (Chromium's --host-resolver-rules) maps a
 // test host name to 127.0.0.1. Certificate errors are ignored: a demo Gitea has a throwaway certificate.
-// GITEA_KIND=forgejo takes the same shots from a demo Forgejo, as forgejo-*.webp.
+// GITEA_KIND=forgejo takes the same shots from a demo Forgejo, as forgejo-*.webp. GITEA_KIND=gitlab takes GitLab's
+// (project token form, project webhook form, its Recent events, merge request !1) from a demo GitLab, as gitlab-*.webp;
+// GITEA_ADMIN is then a maintainer of demo/NodeGoat, and GITEA_BOT isn't used.
 import { createRequire } from 'node:module'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 
@@ -23,20 +25,43 @@ const deliveries = 'h4:has-text("Recent Deliveries")' // :has-text ignores case:
 const kind = process.env.GITEA_KIND ?? 'gitea'
 const UI = {
   gitea: {
+    login: ['/user/login', '#user_name', '#password'],
     admin: '/-/admin', newToken: 'Generate New Token', tokenName: 'Token Name', rw: 'Read and Write', custom: 'Custom Events…', merge: '.pull-merge-box',
     scope: (p, scope, level) => p.locator('tr', { has: p.locator('td', { hasText: new RegExp(`^${scope}$`) }) }).getByText(level, { exact: true }).click(),
     events: (p) => ['Push', 'Pull Request', 'Pull Request Synchronized'].map((e) => p.getByRole('checkbox', { name: e, exact: true })),
   },
   forgejo: {
+    login: ['/user/login', '#user_name', '#password'],
     admin: '/admin', newToken: 'New access token', tokenName: 'Token name', rw: 'Read and write', custom: 'Custom events…', merge: '.timeline-item.merge.box',
     scope: (p, scope, level) => p.locator(`#access-token-scope-${scope}`).selectOption({ label: level }),
     // Push, then Modification and Synchronized under the pull request events (issues have a Modification box too)
     events: (p) => ['push', 'pull_request', 'pull_request_sync'].map((e) => p.locator(`input[name=${e}]`)),
   },
-}[kind] ?? fail('GITEA_KIND must be gitea or forgejo')
+  gitlab: { login: ['/users/sign_in', '#user_login', '#user_password'] },
+}[kind] ?? fail('GITEA_KIND must be gitea, forgejo or gitlab')
 
 // name: [user, path, crop (the union of the first match of each selector), prepare]
-const SHOTS = {
+const SHOTS = kind === 'gitlab' ? {
+  'gitlab-token': [process.env.GITEA_ADMIN, '/demo/NodeGoat/-/settings/access_tokens', ['form:has(#resource_access_token_name)'], async (p) => {
+    await p.getByRole('button', { name: 'Add new token' }).click()
+    await p.getByLabel('Token name').fill('berite')
+    await p.getByLabel('Select a role').selectOption({ label: 'Developer' })
+    await p.locator('label[for=resource_access_token_scopes_api]').click() // the label covers GitLab's checkbox
+  }],
+  // the URL down to the Merge request events box: the tokens and the two triggers Berite needs
+  'gitlab-webhook': [process.env.GITEA_ADMIN, '/demo/NodeGoat/-/hooks', ['.form-group:has(#webhook-url)', '.gl-form-checkbox:has(#webhooks-mergeRequestsEvents)'], async (p) => {
+    await p.getByRole('button', { name: 'Add new webhook' }).click()
+    await p.getByLabel('URL', { exact: true }).fill('https://berite.example.org/v1/hooks/gitlab') // the docs' example
+    for (const e of [/^Push events/, /^Merge request events/]) await p.getByRole('checkbox', { name: e }).check({ force: true })
+  }],
+  'gitlab-deliveries': [process.env.GITEA_ADMIN, '/demo/NodeGoat/-/hooks', ['h4:has-text("Recent events")', 'table'], async (p) => {
+    await p.locator('a[href*="/-/hooks/"][href$="/edit"]').first().click() // the first webhook
+  }],
+  // the title down to Berite's note, with the pipeline's stage list open on the berite job
+  'gitlab-mr': [process.env.GITEA_ADMIN, '/demo/NodeGoat/-/merge_requests/1', ['h1', '.note:has-text("Berite scanned")'], async (p) => {
+    await p.locator('[data-testid="pipeline-mini-graph"] button').first().click()
+  }],
+} : {
   [`${kind}-token`]: [process.env.GITEA_BOT, '/user/settings/applications', ['form:has(#name)'], async (p) => {
     if (!(await p.getByLabel(UI.tokenName).isVisible())) await p.getByText(UI.newToken).click()
     await p.getByLabel(UI.tokenName).fill('berite')
@@ -66,16 +91,18 @@ for (const scheme of ['dark', 'light']) for (const name of Object.keys(SHOTS)) {
   if (only.length && !only.includes(name)) continue
   const [user, path, crop, prepare] = SHOTS[name]
   if (!user) fail(`${name}: set GITEA_ADMIN and GITEA_BOT`)
-  // Gitea's and Forgejo's default themes follow the browser's colour scheme
+  // Gitea's, Forgejo's and GitLab's default themes follow the browser's colour scheme
   // tall, so nothing scrolls and the boxes are page coordinates
   const ctx = await browser.newContext({ viewport: { width: 1104, height: 3000 }, colorScheme: scheme, reducedMotion: 'reduce', ignoreHTTPSErrors: true })
   const page = await ctx.newPage()
-  await page.goto(`${base}/user/login`)
-  await page.locator('#user_name').fill(user)
-  await page.locator('#password').fill(password)
-  await page.getByRole('button', { name: /^sign in$/i }).click() // Forgejo: "Sign in"
-  await page.waitForURL((u) => !u.pathname.startsWith('/user/login'))
+  const [loginPath, userField, passwordField] = UI.login
+  await page.goto(base + loginPath)
+  await page.locator(userField).fill(user)
+  await page.locator(passwordField).fill(password)
+  await page.getByRole('button', { name: /^sign in$/i }).click() // Forgejo and GitLab: "Sign in"
+  await page.waitForURL((u) => !u.pathname.startsWith(loginPath))
   await page.goto(base + path)
+  await page.waitForLoadState('networkidle') // GitLab draws its forms and notes after the load event
   if (prepare) await prepare(page)
   await page.mouse.move(0, 0)
   await page.evaluate(() => window.scrollTo(0, 0))
