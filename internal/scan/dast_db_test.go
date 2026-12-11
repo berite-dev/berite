@@ -284,14 +284,14 @@ assert d.execute("select root from REPOSITORY").fetchone() == (sys.argv[1],)`
 
 // TestDASTNetworkMembers: a container on the DAST network that is not an allow-listed host fails the scan
 // (dast_network, not retried) before any scanner runs; the target container itself, by alias, and Berite's own
-// sandboxes are fine. Needs DATABASE_URL, BERITE_VULNDB_DIR and the Docker socket (image berite-git:2.54.0).
+// sandboxes are fine. Needs DATABASE_URL, BERITE_VULNDB_DIR and the Docker socket (image berite-git:2.54.1).
 func TestDASTNetworkMembers(t *testing.T) {
 	s, ctx := e2eService(t, t.TempDir())
 	network, _ := dastNetwork(t, ctx)
 	app := fmt.Sprintf("app-%d", os.Getpid())
 	start := func(name string, labels map[string]string) {
 		var c struct{ Id string }
-		dockerAPI(t, ctx, "POST", "/containers/create?name="+name, map[string]any{"Image": "berite-git:2.54.0", "Cmd": []string{"sleep", "300"},
+		dockerAPI(t, ctx, "POST", "/containers/create?name="+name, map[string]any{"Image": "berite-git:2.54.1", "Cmd": []string{"sleep", "300"},
 			"Labels": labels, "HostConfig": map[string]any{"NetworkMode": network},
 			"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{network: map[string]any{"Aliases": []string{app}}}}}, &c)
 		t.Cleanup(func() { dockerAPI(t, context.Background(), "DELETE", "/containers/"+c.Id+"?force=true", nil, nil) })
@@ -308,7 +308,7 @@ func TestDASTNetworkMembers(t *testing.T) {
 	// A container that only carries the sandbox label (another worker's, or anyone's) is not exempt
 	fake := fmt.Sprintf("berite-dast-fake-%d", os.Getpid())
 	var fc struct{ Id string }
-	dockerAPI(t, ctx, "POST", "/containers/create?name="+fake, map[string]any{"Image": "berite-git:2.54.0", "Cmd": []string{"sleep", "300"},
+	dockerAPI(t, ctx, "POST", "/containers/create?name="+fake, map[string]any{"Image": "berite-git:2.54.1", "Cmd": []string{"sleep", "300"},
 		"Labels": map[string]string{"io.berite.sandbox": "1", "io.berite.worker": "other"}, "HostConfig": map[string]any{"NetworkMode": network}}, &fc)
 	dockerAPI(t, ctx, "POST", "/containers/"+fc.Id+"/start", nil, nil)
 	members, err = s.Docker.Members(ctx, network)
@@ -319,7 +319,7 @@ func TestDASTNetworkMembers(t *testing.T) {
 	// A third container with no allow-listed name: refused before ZAP starts.
 	stray := fmt.Sprintf("berite-dast-stray-%d", os.Getpid())
 	var c struct{ Id string }
-	dockerAPI(t, ctx, "POST", "/containers/create?name="+stray, map[string]any{"Image": "berite-git:2.54.0", "Cmd": []string{"sleep", "300"},
+	dockerAPI(t, ctx, "POST", "/containers/create?name="+stray, map[string]any{"Image": "berite-git:2.54.1", "Cmd": []string{"sleep", "300"},
 		"HostConfig": map[string]any{"NetworkMode": network}}, &c)
 	t.Cleanup(func() { dockerAPI(t, context.Background(), "DELETE", "/containers/"+c.Id+"?force=true", nil, nil) })
 	dockerAPI(t, ctx, "POST", "/containers/"+c.Id+"/start", nil, nil)

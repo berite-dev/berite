@@ -87,11 +87,11 @@ func TestRunMissingImageNoPull(t *testing.T) {
 // Needs the Docker socket and the berite-zap image (for python3), like the DAST e2e test.
 func TestRunOOM(t *testing.T) {
 	c, drain := New("/var/run/docker.sock"), func(r io.Reader) error { _, err := io.Copy(io.Discard, r); return err }
-	if _, err := c.ImageID(context.Background(), "berite-zap:2.17.0"); err != nil {
-		t.Skip("berite-zap:2.17.0 is not on this host (docker compose build makes it):", err)
+	if _, err := c.ImageID(context.Background(), "berite-zap:2.17.0-b1"); err != nil {
+		t.Skip("berite-zap:2.17.0-b1 is not on this host (docker compose build makes it):", err)
 	}
 	run := func(cmd ...string) (int, error) {
-		exit, _, err := c.Run(context.Background(), Spec{Image: "berite-zap:2.17.0", User: "1000:1000", Cmd: cmd}, drain)
+		exit, _, err := c.Run(context.Background(), Spec{Image: "berite-zap:2.17.0-b1", User: "1000:1000", Cmd: cmd}, drain)
 		return exit, err
 	}
 	if exit, err := run("python3", "-c", "x = bytearray(3 << 30)"); !errors.Is(err, ErrOOMKilled) {

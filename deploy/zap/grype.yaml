@@ -1,4 +1,4 @@
-# grype ignore list for berite-zap:2.17.0 (grype ... -c deploy/zap/grype.yaml). Only named CVEs in jars inside ZAP
+# grype ignore list for berite-zap:2.17.0-b1 (grype ... -c deploy/zap/grype.yaml). Only named CVEs in jars inside ZAP
 # add-ons that have
 # no fixed release: ZapVersions-2.17.xml (2026-10-27) lists network 0.32.0, commonlib 1.44.0 and database 0.9.0 as the
 # newest, and the spider needs database. The findings are netty server/codec DoS and SNI routing (ZAP's local proxy +
@@ -6,7 +6,7 @@
 # jackson parser DoS / polymorphic-typing bypasses (ZAP parses its own config and the target's JSON; a hostile target
 # could at worst hang the sandbox, which the scan timeout and 1 GiB cap bound). Recheck on every ZAP bump; drop an
 # entry as soon as its add-on has a fix. Everything else (OS packages, Python) must stay at 0 high/critical, except the
-# sqlite-libs, python3 FIPS and OpenSSL rows at the end (no fix yet).
+# sqlite-libs CLI and busybox rows at the end (no Alpine fix yet).
 # One entry per vulnerability + package name/version + jar: a new CVE in these jars fails the gate again.
 ignore:
   # commonlib-release-1.44.0.zap
@@ -39,26 +39,18 @@ ignore:
   - { vulnerability: GHSA-xxph-c9ww-hj94, package: { name: guava, version: "31.0.1-jre", location: "/zap/plugin/spiderAjax-release-23.33.0.zap" } } # High CVE-2026-102554, fixed in 33.7.2
   - { vulnerability: GHSA-xxph-c9ww-hj94, package: { name: guava, version: "32.1.2-jre", location: "/zap/plugin/graphql-alpha-0.35.0.zap" } } # High CVE-2026-102554, fixed in 33.7.2
   - { vulnerability: GHSA-xxph-c9ww-hj94, package: { name: guava, version: "32.1.3-jre", location: "/zap/plugin/openapi-beta-58.zap" } } # High CVE-2026-102554, fixed in 33.7.2
-  # sqlite-libs (python3 dependency): no Alpine fix yet. ZAP and its Python client never open SQLite (ZAP uses HSQLDB) and the
-  # image ships no sqlite3 CLI. Drop when Alpine 3.24 has sqlite >= 3.54 and this image is rebuilt.
-  - { vulnerability: CVE-2026-119373, package: { name: sqlite-libs, version: 3.53.4-r0, type: apk } }
-  - { vulnerability: CVE-2026-119374, package: { name: sqlite-libs, version: 3.53.4-r0, type: apk } }
-  - { vulnerability: CVE-2026-119379, package: { name: sqlite-libs, version: 3.53.4-r0, type: apk } }
-  - { vulnerability: CVE-2026-119586, package: { name: sqlite-libs, version: 3.53.4-r0, type: apk } }
-  # python3 3.14.10-r1: hashlib FIPS-enforcement regression, only with OpenSSL in FIPS mode (never here); no Alpine
-  # fix yet. Drop when Alpine ships a fixed python3 and this image is rebuilt.
-  - { vulnerability: CVE-2026-119170, package: { name: python3, version: 3.14.10-r2, type: apk } }
-  # OpenSSL 3.5.9-r1: 5 CVEs x libssl3/libcrypto3, no Alpine fix yet. ZAP talks to the target with Java's own TLS
-  # (no OpenSSL); Python only writes the plan and serves plain HTTP on 127.0.0.1. No file in the image imports a QUIC
-  # method, SSL_dane_enable, CMS_verify/PKCS7_verify or PEM_X509_INFO_read_bio_ex (c_rehash, install time only, passes
-  # no stack). Drop when Alpine ships openssl > 3.5.9-r1 and this image is rebuilt.
-  - { vulnerability: CVE-2026-124709, package: { name: libssl3, version: 3.5.9-r1, type: apk } } # QUIC server stream leak
-  - { vulnerability: CVE-2026-124709, package: { name: libcrypto3, version: 3.5.9-r1, type: apk } }
-  - { vulnerability: CVE-2026-107494, package: { name: libssl3, version: 3.5.9-r1, type: apk } } # QUIC RETIRE_CONNECTION_ID OOM
-  - { vulnerability: CVE-2026-107494, package: { name: libcrypto3, version: 3.5.9-r1, type: apk } }
-  - { vulnerability: CVE-2026-121482, package: { name: libssl3, version: 3.5.9-r1, type: apk } } # CMS/PKCS#7 verify with CRLs
-  - { vulnerability: CVE-2026-121482, package: { name: libcrypto3, version: 3.5.9-r1, type: apk } }
-  - { vulnerability: CVE-2026-84786, package: { name: libssl3, version: 3.5.9-r1, type: apk } } # DANE client NULL deref
-  - { vulnerability: CVE-2026-84786, package: { name: libcrypto3, version: 3.5.9-r1, type: apk } }
-  - { vulnerability: CVE-2026-107493, package: { name: libssl3, version: 3.5.9-r1, type: apk } } # PEM_X509_INFO caller stack UAF
-  - { vulnerability: CVE-2026-107493, package: { name: libcrypto3, version: 3.5.9-r1, type: apk } }
+  # sqlite-libs 3.54.1-r0 (python3 dependency): the sqlite3 CLI's .recover, NVD match, no Alpine fix yet. The image
+  # ships no sqlite3 CLI, and ZAP and its Python client never open SQLite (ZAP uses HSQLDB).
+  - { vulnerability: CVE-2026-119586, package: { name: sqlite-libs, version: 3.54.1-r0, type: apk } }
+  # BusyBox 1.38.0-r9: ash field splitting / evalcommand heap overflows and an awk sub() use-after-free, NVD matches, no
+  # Alpine fix yet. No ash runs: dast.go's wrapper runs under bash (TestZAPWrapperShell). awk runs only in zap.sh, on
+  # the local `java -version` banner, without sub()/gsub(); the target's answers reach ZAP (Java) and Python only.
+  - { vulnerability: CVE-2026-38753, package: { name: busybox, version: 1.38.0-r9, type: apk }, reason: &bb "no ash runs (the wrapper is bash) and awk reads only the local java -version banner" }
+  - { vulnerability: CVE-2026-38753, package: { name: busybox-binsh, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38753, package: { name: ssl_client, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38754, package: { name: busybox, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38754, package: { name: busybox-binsh, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38754, package: { name: ssl_client, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38755, package: { name: busybox, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38755, package: { name: busybox-binsh, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38755, package: { name: ssl_client, version: 1.38.0-r9, type: apk }, reason: *bb }

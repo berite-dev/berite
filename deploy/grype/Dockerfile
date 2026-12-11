@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
 # Berite's Grype image: upstream anchore/grype:v0.121.0 was built with Go 1.26.8 (grype: 2 critical + 9 high,
 # stdlib + docker/docker). This is the same Apache-2.0 release built with our Go toolchain into distroless static.
-# Build: docker compose build grype (or: docker build -t berite-grype:0.122.0 deploy/grype)
-# Gate:  grype docker:berite-grype:0.122.0 --fail-on high
+# Build: docker compose build grype (or: docker build -t berite-grype:0.122.0-b1 deploy/grype)
+# Gate:  grype docker:berite-grype:0.122.0-b1 --fail-on high
 # Pins: base images by digest; Grype + its deps by version, verified by `go get` against go.sum / sum.golang.org.
 
-FROM golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d AS build
+FROM golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001 AS build
 ARG GRYPE_VERSION=v0.122.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
@@ -18,7 +18,7 @@ RUN \
       github.com/anchore/grype/cmd/grype
 
 # Berite only runs `grype sbom:…` and `grype db import` offline: no shell, CA certs or Docker daemon needed.
-FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/grype /grype
 ENV GRYPE_CHECK_FOR_APP_UPDATE=false GRYPE_DB_AUTO_UPDATE=false
 USER 65532:65532

@@ -2,13 +2,13 @@
 # Berite's Artemis image: CERT Polska's Artemis 4.0.0 (BSD-3-Clause), which upstream runs as 54 root containers, cut
 # down to one non-root sandbox per scan run: the six modules Berite runs, Valkey and PostgreSQL for run.py to start on
 # loopback, and katana for the injection checks' crawl.
-# Build: COMPOSE_PROFILES=artemis docker compose build artemis (or: docker build -t berite-artemis:4.0.0-b1 deploy/artemis)
-# Gate:  grype -c deploy/artemis/grype.yaml docker:berite-artemis:4.0.0-b1 --fail-on high
+# Build: COMPOSE_PROFILES=artemis docker compose build artemis (or: docker build -t berite-artemis:4.0.0-b2 deploy/artemis)
+# Gate:  grype -c deploy/artemis/grype.yaml docker:berite-artemis:4.0.0-b2 --fail-on high
 # Pins: base images by digest; apk packages by version; Artemis by sha256; its Python packages (requirements.txt) and
 #   the build tools for its two sdist-only ones (build.txt) by version and sha256, regenerated as requirements.in and
 #   build.in say; katana by version, verified by the go command against go.sum / sum.golang.org.
 
-FROM golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d AS katana
+FROM golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001 AS katana
 # Artemis 4.0.0 pins katana v1.7.0 (MIT) in its docker/go.mod.
 ARG KATANA_VERSION=v1.7.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
@@ -22,13 +22,13 @@ RUN \
       github.com/jackc/pgx/v5@v5.9.0 && \
     go build -trimpath -o /out/katana -ldflags="-s -w" ./cmd/katana
 
-FROM python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
-# coreutils: Artemis captures each task's output with `stdbuf -o0 tee` (busybox has no stdbuf). Alpine fixes the base
-# digest lacks: zlib CVE-2026-4738 (critical), OpenSSL 3.5.9-r1 (4 high). Drop them with the next base bump.
+FROM python:3.13.18-alpine3.25@sha256:87f4d9a392eadb3a39dc97fbed5a9cc78656c84b3d9b90661ec819ac16aa44c5
+# coreutils: Artemis captures each task's output with `stdbuf -o0 tee` (busybox has no stdbuf). zlib and OpenSSL:
+# minimums at the gated versions.
 # Alpine: upgrade to the branch's newest fixes, then add packages at a minimum version (Alpine drops old versions,
 # so an exact pin breaks a fresh build).
-RUN apk upgrade --no-cache && apk add --no-cache 'valkey>=9.0.8-r0' 'postgresql18>=18.7-r0' 'postgresql18-client>=18.7-r0' 'coreutils>=9.11-r0' \
-      'zlib>=1.4-r0' 'libssl3>=3.5.9-r1' 'libcrypto3>=3.5.9-r1'
+RUN apk upgrade --no-cache && apk add --no-cache 'valkey>=9.2.1-r0' 'postgresql18>=18.7-r1' 'postgresql18-client>=18.7-r1' 'coreutils>=9.11-r3' \
+      'zlib>=1.4-r0' 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0'
 COPY build.txt requirements.txt /tmp/
 # timeout-decorator and uro exist only as sdists: they build with build.txt's tools and no isolation, so nothing
 # unpinned is downloaded.

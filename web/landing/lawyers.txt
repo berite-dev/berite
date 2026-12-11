@@ -30,10 +30,10 @@ packages inside them.
 
 Berite server and app
 
-Go 1.27.4
+Go 1.27.5
   Copyright: Copyright 2009 The Go Authors
   Licence:   BSD-3-Clause
-             https://github.com/golang/go/blob/go1.27.4/LICENSE
+             https://github.com/golang/go/blob/go1.27.5/LICENSE
   URL:       https://go.dev/
   Used for:  the language, compiler and standard library of Berite and of
              our Gitleaks, Syft, Grype, OSV-Scanner, Grant, Nuclei, katana,
@@ -401,21 +401,21 @@ Python packages in the Prowler image
   https://pypi.org (counted from the built image on 2026-12-09).
   Used for:  Prowler's cloud API clients and its output
 
-Python 3.14.10 and 3.12.16
+Python 3.14.11 and 3.12.16
   Copyright: Copyright (c) 2001 Python Software Foundation; All Rights
              Reserved
   Licence:   PSF-2.0
-             https://github.com/python/cpython/blob/v3.14.10/LICENSE
+             https://github.com/python/cpython/blob/v3.14.11/LICENSE
   URL:       https://www.python.org/
-  Used for:  running Bandit and ZAP's baseline script (3.14.10), Prowler
+  Used for:  running Bandit and ZAP's baseline script (3.14.11), Prowler
              (3.12.16)
 
 Git integration
 
-Git 2.54.0
+Git 2.54.1
   Copyright: Linus Torvalds and the Git contributors
   Licence:   GPL-2.0-only
-             https://github.com/git/git/blob/v2.54.0/COPYING
+             https://github.com/git/git/blob/v2.54.1/COPYING
   URL:       https://git-scm.com/
   Used for:  cloning the repositories you connect, in its own container;
              the Alpine Linux build, unmodified
@@ -431,11 +431,11 @@ Tinyproxy 1.11.3
              host and, for cloud scans, to your cloud provider's API; the
              Alpine Linux build, unmodified
 
-HAProxy 3.4.7
+HAProxy 3.4.9
   Copyright: Willy Tarreau and the HAProxy contributors
   Licence:   GPL-2.0-or-later WITH OpenSSL-Exception (as Alpine records
              it; upstream: GPL-2.0, its include files LGPL-2.1)
-             https://www.haproxy.org/download/3.4/src/haproxy-3.4.7.tar.gz
+             https://www.haproxy.org/download/3.4/src/haproxy-3.4.9.tar.gz
              (LICENSE in the source archive)
   URL:       https://www.haproxy.org/
   Used for:  the filter in front of the Docker socket that lets the api
@@ -446,7 +446,7 @@ HAProxy 3.4.7
 3. Base images and system packages
 ----------------------------------
 
-distroless (static, Debian 12)
+distroless (static, Debian 13)
   Copyright: Google LLC
   Licence:   Apache-2.0
              https://github.com/GoogleContainerTools/distroless/blob/main/LICENSE
@@ -454,33 +454,33 @@ distroless (static, Debian 12)
   Used for:  the base of the Berite, Gitleaks, Syft, Grype, OSV-Scanner,
              Trivy, Grant, Nuclei, gosec, govulncheck and Opengrep images
 
-Debian 12
+Debian 13
   Copyright: The Debian Project and the authors of each package
   Licence:   per package; the copyright files ship in the image under
              /usr/share/doc/<package>/copyright
   URL:       https://www.debian.org/
   Used for:  the data packages inside distroless: base-files,
              ca-certificates (MPL-2.0, GPL-2.0+), media-types, netbase
-             (GPL-2.0), tzdata (public domain)
+             (GPL-2.0), tzdata and tzdata-legacy (public domain)
 
-Alpine Linux 3.24
+Alpine Linux 3.25 (3.24 in the PostgreSQL and Git images)
   Copyright: The Alpine Linux developers and the authors of each package
   Licence:   per package; each package's licence is recorded in the image
              (/lib/apk/db/installed) and on
-             https://pkgs.alpinelinux.org/packages?branch=v3.24
+             https://pkgs.alpinelinux.org/packages?branch=v3.25
   URL:       https://alpinelinux.org/
   Used for:  the base system of the PostgreSQL, Bandit, ZAP, Prowler,
              Artemis, Git, Tinyproxy and HAProxy images. In all eight: musl
              1.2.6 (MIT; Copyright (c) 2005-2020 Rich Felker, et al.),
-             BusyBox 1.37.0, apk-tools 3.0.8 (3.0.9 in Artemis) and
+             BusyBox 1.38.0 (1.37.0 on 3.24), apk-tools 3.0.11 and
              alpine-baselayout (GPL-2.0-only),
-             OpenSSL 3.5.9 (Apache-2.0), zlib (Zlib), ca-certificates
+             OpenSSL 3.5.10 (Apache-2.0), zlib (Zlib), ca-certificates
              (MPL-2.0 AND MIT). PostgreSQL, Bandit, ZAP and Prowler also
              carry GNU readline 8.3 and gdbm 1.26 (GPL-3.0-or-later);
              PostgreSQL and ZAP also carry bash 5.3.9 (GPL-3.0-or-later) and
              libgcc and libstdc++ 15.2 (GPL-2.0-or-later AND
              LGPL-2.1-or-later as Alpine records them). Prowler also carries
-             the libraries of Python's Alpine image: SQLite 3.53 (public
+             the libraries of Python's Alpine image: SQLite 3.54 (public
              domain), xz 5.8 (0BSD), bzip2 (bzip2-1.0.6), libffi and MIT
              Kerberos 5 (MIT),
              ncurses (X11), libtirpc and libuuid (BSD-3-Clause), libnsl and
@@ -492,11 +492,11 @@ Alpine Linux 3.24
              libpsl and nghttp2 (MIT) and liburing (LGPL-2.1-or-later OR
              MIT), Git also PCRE2 (BSD-3-Clause). HAProxy also
              carries PCRE2 and Lua 5.4 (MIT). Artemis also carries the
-             libraries of Python's Alpine image (SQLite 3.53, public domain;
+             libraries of Python's Alpine image (SQLite 3.54, public domain;
              xz 5.8, 0BSD; bzip2, bzip2-1.0.6; libffi, MIT; ncurses, X11;
              libuuid, BSD-3-Clause), GNU readline 8.3 and gdbm 1.26
              (GPL-3.0-or-later), libgcc and libstdc++ 15.2 (as above),
-             Valkey 9.0.8 (BSD-3-Clause AND BSD-2-Clause AND MIT),
+             Valkey 9.2.1 (BSD-3-Clause AND BSD-2-Clause AND MIT),
              PostgreSQL 18.7 (PostgreSQL) with ICU 78 (ICU), libxml2 (MIT),
              lz4 (BSD-2-Clause AND GPL-2.0-or-later), zstd (BSD-3-Clause OR
              GPL-2.0-or-later) and liburing (LGPL-2.1-or-later OR MIT), and
@@ -721,11 +721,12 @@ unmodified.
 Their complete source code for the exact versions is published here:
 
   Alpine Linux packages (build recipes and source links, branch
-  3.24-stable): https://gitlab.alpinelinux.org/alpine/aports
+  3.25-stable; 3.24-stable for the PostgreSQL and Git images):
+  https://gitlab.alpinelinux.org/alpine/aports
   Debian packages: https://sources.debian.org/
-  Git: https://github.com/git/git/tree/v2.54.0
+  Git: https://github.com/git/git/tree/v2.54.1
   Tinyproxy: https://github.com/tinyproxy/tinyproxy/tree/1.11.3
-  HAProxy: https://www.haproxy.org/download/3.4/src/haproxy-3.4.7.tar.gz
+  HAProxy: https://www.haproxy.org/download/3.4/src/haproxy-3.4.9.tar.gz
   OpenJDK 17: https://github.com/openjdk/jdk17u/tree/jdk-17.0.21.0.3-ga
   psycopg2 (the source of psycopg2-binary, in the Artemis image; the
   libraries its wheel bundles are built by its scripts/build):

@@ -82,7 +82,7 @@ func setup(t *testing.T) (*Guard, *fakeDocker, string, string, string) {
 		f.serve(w, r)
 		return w.Result(), nil
 	})
-	g := New(up, []string{"berite-gitleaks:8.30.1"}, []string{"berite_dast", "berite_open"}, []string{root, gomod, "/dev/null"},
+	g := New(up, []string{"berite-gitleaks:8.30.1-b1"}, []string{"berite_dast", "berite_open"}, []string{root, gomod, "/dev/null"},
 		Vol{blob, "p_blobs"}, Vol{vdb, "p_vulndb"}, []string{vdb + "/grype.new", vdb + "/evil.new"})
 	g.deny = []int{975} // the guard's docker group in compose
 	return g, f, root, blob, out
@@ -104,7 +104,7 @@ func do(g *Guard, method, target, body string, hdr ...string) *httptest.Response
 // valid is the create body internal/docker sends for a static scanner (docker.go create()), as a mutable map.
 func valid(root string) map[string]any {
 	return map[string]any{
-		"Image": "berite-gitleaks:8.30.1", "Cmd": []string{"detect"}, "Env": []string{"A=b"}, "User": "1000:1000", "NetworkDisabled": true,
+		"Image": "berite-gitleaks:8.30.1-b1", "Cmd": []string{"detect"}, "Env": []string{"A=b"}, "User": "1000:1000", "NetworkDisabled": true,
 		"HostConfig": map[string]any{"NetworkMode": "none", "ReadonlyRootfs": true, "CapDrop": []string{"ALL"},
 			"SecurityOpt": []string{"no-new-privileges"}, "Memory": 1 << 30, "MemorySwap": 1 << 30, "NanoCpus": 2_000_000_000, "PidsLimit": 256,
 			"LogConfig": map[string]any{"Type": "json-file"},
@@ -314,7 +314,7 @@ func TestEndpoints(t *testing.T) {
 	}{
 		// every call internal/docker makes
 		{method: "GET", target: "/v1.45/networks/berite_dast", code: 200, fwd: "/v1.45/networks/berite_dast"},
-		{method: "GET", target: "/v1.45/images/berite-gitleaks:8.30.1/json", code: 200, fwd: "/v1.45/images/berite-gitleaks:8.30.1/json"},
+		{method: "GET", target: "/v1.45/images/berite-gitleaks:8.30.1-b1/json", code: 200, fwd: "/v1.45/images/berite-gitleaks:8.30.1-b1/json"},
 		{method: "GET", target: "/v1.45/images/ghcr.io/google/osv-scanner:v2.7.0@sha256:" + sha + "/json", code: 200},
 		{method: "GET", target: "/v1.45/images/sha256:" + sha + "/get", code: 200},
 		{method: "POST", target: "/v1.45/containers/own/start", code: 200, fwd: "/v1.45/containers/" + ownID + "/start"},

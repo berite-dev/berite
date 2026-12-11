@@ -1,6 +1,6 @@
 # Regenerate/check cloud-proxy's AWS list on a Prowler bump. Offline: boto3 resolves endpoints locally.
 # docker run --network none -e BERITE_PROXY_ROLE=cloud -e BERITE_CLOUD_PROVIDERS=aws -v $PWD/deploy/git-proxy/entrypoint.sh:/e.sh:ro \
-#   --entrypoint sh berite-git-proxy:1.11.3-b3 -c "sed 's|^exec tinyproxy.*|cat /tmp/filter|' /e.sh | sh" > /tmp/filter.txt
+#   --entrypoint sh berite-git-proxy:1.11.3-b6 -c "sed 's|^exec tinyproxy.*|cat /tmp/filter|' /e.sh | sh" > /tmp/filter.txt
 # docker run -i --network none --read-only --cap-drop ALL --tmpfs /tmp -e HOME=/tmp -v $PWD/deploy/git-proxy/awshosts.py:/a.py:ro \
 #   --entrypoint python berite-prowler:5.50.0 /a.py < /tmp/filter.txt
 # Must print "amazonaws hosts not passed: 0" and "refused" for every tenant-owned line; add a NOT PASSED name to aws_svc.

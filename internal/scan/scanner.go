@@ -128,7 +128,7 @@ func SandboxImages(images map[string]string) []string {
 var gitleaks = scanner{
 	name:  "gitleaks",
 	title: "Gitleaks",
-	image: "berite-gitleaks:8.30.1",
+	image: "berite-gitleaks:8.30.1-b1",
 	cmd: []string{"dir", "/src", "--no-banner", "--redact", "--exit-code", "0", "--log-level", "warn",
 		"--report-format", "template", "--report-template", "/in/sarif.tmpl", "--report-path", "/dev/stdout",
 		"--ignore-gitleaks-allow", "--gitleaks-ignore-path", "/dev/null"},

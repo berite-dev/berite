@@ -30,7 +30,7 @@ import (
 var govulncheck = scanner{
 	name:  "govulncheck",
 	title: "govulncheck",
-	image: "berite-govulncheck:1.10.0",
+	image: "berite-govulncheck:1.10.0-b1",
 	cmd:   []string{"-db", "file:///db", "-format", "json"}, // + -C /src/<module dir> ./...
 	env: []string{"HOME=/tmp", "TMPDIR=/tmp", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOTELEMETRY=off",
 		"GOFLAGS=-buildvcs=false", "GOCACHE=/tmp/gocache", "GOPATH=/tmp/gopath", "GOENV=off", "GOWORK=off"},

@@ -40,7 +40,7 @@ var cloudNames = []string{"aws", "azure", "gcp", "oci"}
 var prowler = scanner{
 	name:  "prowler",
 	title: "Prowler",
-	image: "berite-prowler:5.50.0-b1",
+	image: "berite-prowler:5.50.0-b2",
 	cmd: []string{"-M", "json-ocsf", "-o", "/out", "-F", "prowler", "--no-banner", "--no-color", "-z",
 		"--log-level", "ERROR", "--log-file", "/out/prowler.log"},
 	// AWS_DEFAULT_REGION: a few Prowler clients are built without a region (else NoRegionError);

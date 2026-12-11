@@ -76,10 +76,10 @@ func TestCloudFailedClass(t *testing.T) {
 			t.Errorf("%q: %q", stderr, c)
 		}
 	}
-	needImage(t, "berite-zap:2.17.0")
+	needImage(t, "berite-zap:2.17.0-b1")
 	s := &Service{Docker: docker.New("/var/run/docker.sock")}
 	sc := prowler
-	sc.image, sc.cmd, sc.env, sc.memory = "berite-zap:2.17.0", []string{"sh", "-c", `printf %s "$E" >&2; exit 1`}, []string{"E=" + string(b)}, 0
+	sc.image, sc.cmd, sc.env, sc.memory = "berite-zap:2.17.0-b1", []string{"sh", "-c", `printf %s "$E" >&2; exit 1`}, []string{"E=" + string(b)}, 0
 	err = s.sandboxed(context.Background(), &sc, docker.Spec{User: "1000:1000"}, func(io.Reader) error { return nil })
 	if ce := (*classErr)(nil); !errors.As(err, &ce) || ce.class != "cloud_unreachable" {
 		t.Errorf("sandboxed: %v", err)

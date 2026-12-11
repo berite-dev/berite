@@ -43,7 +43,7 @@ var (
 	bandit = scanner{
 		name:    "bandit",
 		title:   "Bandit",
-		image:   "berite-bandit:1.9.4",
+		image:   "berite-bandit:1.9.4-b1",
 		cmd:     []string{"--recursive", "/src", "--format", "json", "--quiet", "--exit-zero", "--ini", "/dev/null", "--ignore-nosec"},
 		env:     []string{"HOME=/tmp", "TMPDIR=/tmp", "PYTHONDONTWRITEBYTECODE=1"},
 		kind:    "sast",
@@ -56,7 +56,7 @@ var (
 	gosec = scanner{
 		name:  "gosec",
 		title: "gosec",
-		image: "berite-gosec:2.30.0",
+		image: "berite-gosec:2.30.0-b1",
 		cmd:   []string{"-fmt", "json", "-no-fail", "-nosec", "/src/..."},
 		env: []string{"HOME=/tmp", "TMPDIR=/tmp", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOTELEMETRY=off",
 			"GOFLAGS=-buildvcs=false", "GOCACHE=/tmp/gocache", "GOPATH=/tmp/gopath", "GOENV=off"},
@@ -72,7 +72,7 @@ var (
 	opengrep = scanner{
 		name:  "opengrep",
 		title: "Opengrep",
-		image: "berite-opengrep:2.1.0",
+		image: "berite-opengrep:2.1.0-b1",
 		cmd: []string{"scan", "--config", "/rules", "--json", "--verbose", "--no-rewrite-rule-ids",
 			"--disable-nosem", "--x-ignore-semgrepignore-files", "--no-git-ignore", "--taint-intrafile",
 			"--exclude", "node_modules", "--exclude", ".git", "--exclude-minified-files",
