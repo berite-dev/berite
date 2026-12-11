@@ -371,6 +371,7 @@ func TestSASTScanE2E(t *testing.T) {
 	root := t.TempDir()
 	s, _ := e2eService(t, root) // each scan gets its own deadline (jobCtx): ten scans under one 8-min one ran out under load
 	s.Images["bandit"], s.Images["gosec"] = os.Getenv("BERITE_BANDIT_IMAGE"), os.Getenv("BERITE_GOSEC_IMAGE")
+	s.OpengrepRules, _ = filepath.Abs("../../rules") // this tree's rules, not whichever the local image was built with
 	app := filepath.Join(root, "app")
 	if err := os.CopyFS(app, os.DirFS("testdata/sast")); err != nil {
 		t.Fatal(err)
@@ -460,6 +461,7 @@ func TestSASTScanE2E(t *testing.T) {
 	}
 
 	// Severity threshold. Open now: Bandit B404 B105 B101 (low), B324 ×2 (high); gosec G401 G204 G306 G501 (medium), G104 ×2 (low).
+	// Opengrep's berite.go.weak-hash (medium) is merged into G401: one finding, but below the threshold each report counts.
 	notReported := func(sc scanRow) (n nrCounts) {
 		if err := json.Unmarshal(sc.NotReported, &n); err != nil {
 			t.Fatalf("sast_not_reported %s: %v", sc.NotReported, err)
@@ -487,10 +489,10 @@ func TestSASTScanE2E(t *testing.T) {
 		open() != 11 || sast()["bandit B101 app.py"].Status != "open" || sast()["gosec G104 gofx/main.go"].Status != "open" {
 		t.Errorf("medium: %+v %s %+v, %d open", sc6, sc6.ByKind, n, open())
 	}
-	// high: the medium gosec findings join them, still nothing fixed
+	// high: the medium gosec and Opengrep reports join them, still nothing fixed
 	s.SASTMinSeverity = "high"
 	sc7 := runScan(t, jobCtx(t), s, app, false)
-	if n := notReported(sc7); n.Count != 8 || n.ByTool["bandit"] != 2 || n.ByTool["gosec"] != 6 || n.Min != "high" ||
+	if n := notReported(sc7); n.Count != 9 || n.ByTool["bandit"] != 2 || n.ByTool["gosec"] != 6 || n.ByTool["opengrep"] != 1 || n.Min != "high" ||
 		*sc7.FixedFindings != 0 || !strings.Contains(string(sc7.ByKind), `"sast":2`) || open() != 11 {
 		t.Errorf("high: %+v %s %+v, %d open", sc7, sc7.ByKind, n, open())
 	}

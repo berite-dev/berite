@@ -29,6 +29,7 @@ import (
 func TestTrivyIgnoreE2E(t *testing.T) {
 	root := t.TempDir()
 	s, ctx := e2eService(t, root)
+	s.OpengrepRules, _ = filepath.Abs("../../rules") // this tree's rules, not whichever the local image was built with
 	tf := `resource "aws_security_group_rule" "r" {
   type              = "ingress"
   cidr_blocks       = ["0.0.0.0/0"]
@@ -61,13 +62,13 @@ func TestTrivyIgnoreE2E(t *testing.T) {
 				return n
 			}
 			write(c.before)
-			sc := runScan(t, ctx, s, repo, false)
+			sc := runScan(t, jobCtx(t), s, repo, false)
 			before := open()
 			if sc.Status != "done" || before == 0 {
 				t.Fatalf("scan 1: %+v, %d open iac findings in main.tf", sc, before)
 			}
 			write(c.after)
-			sc2 := runScan(t, ctx, s, repo, false)
+			sc2 := runScan(t, jobCtx(t), s, repo, false)
 			var gaps []coverageGap
 			json.Unmarshal(sc2.CoverageGaps, &gaps)
 			var gap *coverageGap
@@ -77,7 +78,13 @@ func TestTrivyIgnoreE2E(t *testing.T) {
 				}
 			}
 			t.Logf("scan 2: by kind %s, fixed %d, %d open in main.tf (was %d), gaps %s", sc2.ByKind, *sc2.FixedFindings, open(), before, sc2.CoverageGaps)
-			if sc2.Status != "done" || *sc2.FixedFindings != 0 || open() != before {
+			// str edits the flagged line itself: Opengrep reports that line anew (a new key) and Trivy, hidden by the
+			// token, has no finding for it to join, so it opens next to the kept one
+			wantOpen := before
+			if c.name == "str" {
+				wantOpen++
+			}
+			if sc2.Status != "done" || *sc2.FixedFindings != 0 || open() != wantOpen {
 				t.Errorf("the ignore token fixed findings: %+v", sc2)
 			}
 			want := []string{c.example}
