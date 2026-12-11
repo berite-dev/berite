@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.5](https://github.com/berite-dev/berite/compare/v0.5.4...v0.5.5) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** bump PostgreSQL to 19 ([#115](https://github.com/berite-dev/berite/issues/115)) ([c964580](https://github.com/berite-dev/berite/commit/c964580f9d8827a63ae8289d2fc5e9adf0fde4fc))
+
 ## [0.5.4](https://github.com/berite-dev/berite/compare/v0.5.3...v0.5.4) (2026-12-11)
 
 
