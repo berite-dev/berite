@@ -1,0 +1,25 @@
+# Berite rule pack, YAML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.yaml.host-path-volume
+    message: >-
+      A pod mounts directories or files of the node (hostPath volumes). Whoever controls a container can read, and
+      unless the mount is read-only change, the node's files, a common way to take over the node.
+    severity: MEDIUM
+    languages: [yaml]
+    metadata:
+      cwe: ["CWE-668: Exposure of Resource to Wrong Sphere"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use an emptyDir, a ConfigMap/Secret or a PersistentVolumeClaim. If a node agent really needs the host path,
+        mount the narrowest path read-only and keep the pod in its own namespace.
+      trivy: [KSV-0023]
+    # one report per pod's volumes list, as Trivy reports one per workload
+    patterns:
+      - pattern: |
+          volumes: $LIST
+      - metavariable-pattern:
+          metavariable: $LIST
+          pattern: |
+            hostPath: $X

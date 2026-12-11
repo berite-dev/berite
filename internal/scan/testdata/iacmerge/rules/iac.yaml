@@ -1,0 +1,44 @@
+# Test rules for merging Opengrep's IaC findings with Trivy's. Written for Berite's tests.
+rules:
+  - id: berite.dockerfile.test-root-user
+    languages: [dockerfile]
+    severity: HIGH
+    message: >-
+      The image runs as root. Test rule.
+    metadata:
+      cwe: ["CWE-250: Execution with Unnecessary Privileges"]
+      confidence: HIGH
+      fix_hint: Switch to a non-root user.
+      trivy: [DS-0002]
+    pattern: USER root
+  - id: berite.terraform.test-public-acl
+    languages: [hcl]
+    severity: HIGH
+    message: >-
+      The bucket is public. Test rule.
+    metadata:
+      cwe: ["CWE-732: Incorrect Permission Assignment for Critical Resource"]
+      confidence: HIGH
+      fix_hint: Use a private ACL.
+      trivy: [AWS-0086]
+    pattern: acl = "public-read"
+  - id: berite.yaml.test-privileged
+    languages: [yaml]
+    severity: LOW
+    message: >-
+      A privileged container. Test rule.
+    metadata:
+      cwe: ["CWE-250: Execution with Unnecessary Privileges"]
+      confidence: MEDIUM
+      fix_hint: Drop privileged mode.
+    pattern: "privileged: true"
+  - id: berite.dockerfile.test-apk
+    languages: [dockerfile]
+    severity: MEDIUM
+    message: >-
+      A package installed without a pinned version. Test rule.
+    metadata:
+      cwe: ["CWE-1357: Reliance on Insufficiently Trustworthy Component"]
+      confidence: LOW
+      fix_hint: Pin the package version.
+    pattern: RUN apk add $X

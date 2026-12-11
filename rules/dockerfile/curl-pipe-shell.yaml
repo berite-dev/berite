@@ -1,0 +1,18 @@
+# Berite rule pack, Dockerfile. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.dockerfile.curl-pipe-shell
+    message: >-
+      A script is downloaded and piped straight into a shell during the build, so nothing checks what runs. Whoever
+      controls the server, the DNS answer or the network path decides what code runs in the image.
+    severity: HIGH
+    languages: [dockerfile]
+    metadata:
+      cwe: ["CWE-494: Download of Code Without Integrity Check"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Download the script to a file, check it against a pinned SHA-256 (sha256sum -c) or a signature, then run it.
+        Better, use ADD --checksum=sha256:<digest> <url> or a package from the distribution.
+    # a RUN whose curl/wget output is piped into sh, bash, zsh, dash or ksh (also through sudo or env), across \ lines
+    pattern-regex: (?im)^[ \t]*RUN\b(?:[^\n]|\\\n)*?\b(?:curl|wget)\b(?:[^|;&\n]|\\\n)*\|[ \t]*(?:sudo[ \t]+(?:-\S+[ \t]+)*)?(?:env[ \t]+)?(?:/usr)?(?:/bin/)?(?:ba|z|da|k)?sh\b

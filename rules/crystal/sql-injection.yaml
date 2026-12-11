@@ -1,0 +1,58 @@
+# Berite rule pack, Crystal. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.crystal.sql-injection
+    message: >-
+      Request data is part of an SQL query's text (crystal-db query, query_one, query_all, exec, scalar). An attacker
+      can read or change any data the database user can.
+    severity: HIGH
+    languages: [crystal]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep the SQL text constant and pass values as arguments: db.query_one("SELECT name FROM users WHERE id = $1",
+        id, as: String) (? placeholders for MySQL and SQLite).
+    mode: taint
+    # >>> shared Crystal request sources (rules/crystal/README.md); edit in gen.py, not here
+    # specs call handlers with made-up requests
+    paths:
+      exclude: ["spec/", "*_spec.cr"]
+    pattern-sources:
+      # Kemal: env.params.query / body / url / json / files
+      - patterns:
+          - pattern-either:
+              - pattern: $ENV.params.$K
+              - pattern: $ENV.params.$K[$X]
+              - pattern: $ENV.params.$K[$X]?
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^(query|body|url|json|files)$
+      # the HTTP::Request a client sends (Kemal's env.request, Lucky's request, a plain HTTP::Server handler)
+      - patterns:
+          - pattern: $CTX.request.$F
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(headers|cookies|body|query|query_params|form_params|resource|path)$
+      # Lucky and Amber controller params
+      - pattern: params.get($X)
+      - pattern: params.get?($X)
+      - pattern: params.nested($X)
+      - pattern: params[$X]
+      - pattern: params[$X]?
+    # a number parsed from the value is no longer request text
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $X.$F
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^to_(i|u|f)(8|16|32|64|128)?\??$
+    # <<< shared Crystal request sources
+    pattern-sinks:
+      - patterns:
+          - pattern: $DB.$Q($SQL, ...)
+          - metavariable-regex:
+              metavariable: $Q
+              regex: ^(query|query_one\??|query_all|query_each|exec|scalar)$
+          - focus-metavariable: $SQL

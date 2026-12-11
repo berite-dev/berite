@@ -3,9 +3,9 @@
 rules:
   - id: berite.js.dom-xss-sink
     message: >-
-      Data the page's visitor or another site controls (the URL, the referrer, window.name, a postMessage) is
-      written as HTML (innerHTML, outerHTML, insertAdjacentHTML, document.write). A <script> or onerror= in it runs
-      in the page (DOM XSS).
+      Data the page's visitor or another site controls (the URL or its route, the referrer, window.name, a
+      postMessage) is written as HTML (innerHTML, outerHTML, insertAdjacentHTML, document.write, an innerHTML
+      property). A <script> or onerror= in it runs in the page (DOM XSS).
     severity: MEDIUM
     languages: [javascript, typescript]
     metadata:
@@ -28,6 +28,17 @@ rules:
           - pattern: document.baseURI
           - pattern: document.referrer
           - pattern: window.name
+          - pattern: useUrlSearchParams(...)
+      # Vue Router: the query, path parameters and hash of the current route (this.$route, useRoute(),
+      # router.currentRoute); its name and meta are the app's own
+      - patterns:
+          - pattern: $R.$P
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(route|([\w$]+\.)*\$route|useRoute\(\)|([\w$]+\.)*currentRoute(\.value)?)$
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(query|params|hash|fullPath)$
       # the data of a message event: addEventListener('message', (e) => ... e.data ...)
       - patterns:
           - pattern-either:
@@ -58,4 +69,6 @@ rules:
               - pattern: document.write($H, ...)
               - pattern: document.writeln($H, ...)
               - pattern: $R.createContextualFragment($H)
+              # a render function's or Object.assign's props: h('div', { innerHTML: html })
+              - pattern: "{..., innerHTML: $H, ...}"
           - focus-metavariable: $H

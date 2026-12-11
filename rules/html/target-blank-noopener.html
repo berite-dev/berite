@@ -1,0 +1,22 @@
+<!-- Test cases for berite.html.target-blank-noopener (opengrep --test). AGPL-3.0, see LICENSE. -->
+<!-- ruleid: berite.html.target-blank-noopener -->
+<a href="https://partner.example/docs" target="_blank">Docs</a>
+<!-- ruleid: berite.html.target-blank-noopener -->
+<a target="_blank" class="ext" href="//cdn.example/file.pdf">PDF</a>
+<!-- ruleid: berite.html.target-blank-noopener -->
+<a href="http://old.example" target=_blank rel="nofollow">Old</a>
+<!-- ruleid: berite.html.target-blank-noopener -->
+<a
+  href="https://partner.example"
+  target="_blank">Partner</a>
+
+<!-- ok: berite.html.target-blank-noopener -->
+<a href="https://partner.example/docs" target="_blank" rel="noopener">Docs</a>
+<!-- ok: berite.html.target-blank-noopener -->
+<a href="https://partner.example/docs" rel="nofollow noreferrer" target="_blank">Docs</a>
+<!-- ok: berite.html.target-blank-noopener -->
+<a href="/help" target="_blank">Help</a>
+<!-- ok: berite.html.target-blank-noopener -->
+<a href="https://partner.example/docs">Docs</a>
+<!-- ok: berite.html.target-blank-noopener -->
+<a href="{{ url }}" target="_blank">Link</a>

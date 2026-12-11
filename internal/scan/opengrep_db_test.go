@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -17,15 +18,26 @@ import (
 )
 
 // TestOpengrepRules: every rule in rules/ passes its own ruleid:/ok: tests (`opengrep scan --test --strict`)
-// in the Opengrep image (BERITE_OPENGREP_IMAGE or the default), sandboxed like a scan; 20 to 30 rules per language
-// pack (js, ruby), one test file each. Needs the Docker socket.
+// in the Opengrep image (BERITE_OPENGREP_IMAGE or the default), sandboxed like a scan; up to 30 rules per language
+// pack, at least 20 for a main one (fewer for Kotlin, Scala, Visual Basic, Apex, Swift, Dart, Elixir, Solidity, Lua, Clojure, Crystal,
+// Julia, OCaml, R, Dockerfile, Terraform, YAML, Bash, JSON, Vue, Hack, Move, Circom and the
+// template, HTML and XML packs), one test file each. Needs the Docker socket.
 func TestOpengrepRules(t *testing.T) {
 	rules, _ := filepath.Abs("../../rules")
-	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*", "rust": ".rs"} // test file glob after the rule name (.rb, .erb, .rs)
+	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*", "rust": ".rs", "java": ".java", "kotlin": ".kt", "scala": ".scala", "php": ".[bpt]*[pg]",
+		"csharp": ".c*", "vb": ".vb*", "apex": ".[cp]*", "python": ".[ph]*[ly]", "go": ".go", "c": ".c*", "swift": ".swift", "dart": ".dart",
+		"elixir": ".*ex*", "solidity": ".sol", "lua": ".lua",
+		"clojure": ".clj", "crystal": ".cr", "julia": ".jl", "ocaml": ".ml", "r": ".R",
+		"dockerfile": ".dockerfile", "terraform": ".tf", "yaml": ".test.yaml", "bash": ".sh", "json": ".json",
+		"templates": ".[^y]*", "html": ".html", "xml": ".xml", "vue": ".vue",
+		"hack": ".[hp]*", "move": ".move", "circom": ".circom"} // test file glob after the rule name (.php, .blade.php, .twig; .cs, .cshtml, .config; .vb, .vbhtml; .cls, .page; .py, .html; .c, .cpp; .ex, .heex; templates: any but .yaml; .hack, .php)
+	least := map[string]int{"kotlin": 15, "scala": 5, "vb": 15, "apex": 5, "swift": 10, "dart": 10, "elixir": 10, "solidity": 5, "lua": 5, "clojure": 5, "crystal": 5, "julia": 5, "ocaml": 5, "r": 5, "dockerfile": 5, "terraform": 5, "yaml": 10, "bash": 5, "json": 1, "templates": 5, "html": 5, "xml": 5, "vue": 10, "hack": 5, "move": 5, "circom": 5}
 	var yamls []string
 	for p := range packs {
 		y, _ := filepath.Glob(filepath.Join(rules, p, "*.yaml"))
-		if len(y) < 20 || len(y) > 30 {
+		// a YAML rule's test file is <name>.test.yaml, which Opengrep doesn't load as a rule
+		y = slices.DeleteFunc(y, func(f string) bool { return strings.HasSuffix(f, ".test.yaml") })
+		if len(y) < cmp.Or(least[p], 20) || len(y) > 30 {
 			t.Errorf("%s: %d rules", p, len(y))
 		}
 		yamls = append(yamls, y...)
@@ -91,7 +103,7 @@ func TestOpengrepRubyScanE2E(t *testing.T) {
 	os.MkdirAll(filepath.Join(app, "views"), 0o700)
 	os.WriteFile(filepath.Join(app, "tools.rb"), []byte("class Tools < ApplicationController\n  def ping\n    system(\"ping -c 1 #{params[:host]}\")\n  end\nend\n"), 0o600)
 	os.WriteFile(filepath.Join(app, "views", "show.html.erb"), []byte("<% x = params[:x] %>\n<p><%== params[:q] %></p>\n"), 0o600)
-	// An executable ruby script whose #! line neither Opengrep 1.33.1 nor 2.0.0 recognises: a blind gap
+	// An executable ruby script whose #! line neither Opengrep 1.33.1 nor 2.x recognises: a blind gap
 	os.MkdirAll(filepath.Join(app, "bin"), 0o700)
 	os.WriteFile(filepath.Join(app, "bin", "setup"), []byte("#!/usr/bin/env ruby -w\nsystem(\"ls #{ARGV[0]}\")\n"), 0o700)
 	sc := runScan(t, ctx, s, app, true)
@@ -282,7 +294,7 @@ func TestOpengrepScanE2E(t *testing.T) {
 }
 
 // TestOpengrepJSScriptE2E: an executable node script read by the pinned Opengrep gets its findings; once
-// its #! line is one Opengrep does not read (`#!/bin/env node`: 2.0.0, bun: no version), it is one blind JavaScript
+// its #! line is one Opengrep does not read (`#!/bin/env node`: 2.x, bun: no version), it is one blind JavaScript
 // gap for its directory and its findings stay open (fixed 0). Back on a read #! line: no gap, nothing new or fixed.
 // The same for a #! line no version reads (tsx, zx) and for a non-executable script, with or without other
 // code next to it; a removed script still fixes its findings.

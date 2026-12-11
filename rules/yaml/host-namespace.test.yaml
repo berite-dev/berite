@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-agent
+spec:
+  template:
+    spec:
+      # ruleid: berite.yaml.host-namespace
+      hostNetwork: true
+      # ruleid: berite.yaml.host-namespace
+      hostPID: true
+      # ok: berite.yaml.host-namespace
+      hostIPC: false
+      containers:
+        - name: agent
+          image: registry.example.test/agent:1.4
+---
+services:
+  monitor:
+    image: registry.example.test/monitor:2
+    # ruleid: berite.yaml.host-namespace
+    network_mode: host
+    # ruleid: berite.yaml.host-namespace
+    pid: host
+  web:
+    image: registry.example.test/web:2
+    # ok: berite.yaml.host-namespace
+    network_mode: bridge

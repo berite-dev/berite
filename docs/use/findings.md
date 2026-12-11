@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-03
+revision_date: 2026-12-09
 ---
 
 # Findings
@@ -66,6 +66,33 @@ A dependency finding also has `aliases`, the ids its sources gave the vulnerabil
 
 Some Rust advisories are notices, not known vulnerabilities: a crate nobody maintains, or unsound code. They are low findings, titled for example "Unmaintained crate (RustSec notice): `atty` is unmaintained". If another source rates the same problem higher, its severity counts.
 
+Code findings from different scanners merge when they are in the same file, on the same line and name the same weakness (CWE). For example, Bandit's `B602` and an Opengrep rule tagged CWE-78 on one `subprocess.call(cmd, shell=True)` line are one finding with both under `sources`, at the higher of their two severities and with both scanners' CWE ids. A few CWE ids count as one weakness, because scanners tag the same bug differently:
+
+| Weakness | CWE ids that merge |
+|---|---|
+| OS command injection | 77, 78 |
+| Cross-site scripting | 79, 80 |
+| Code injection | 94, 95 |
+| Weak hash | 327, 328 |
+| Weak random numbers | 330, 338 |
+| Hard-coded credentials | 259, 321, 798 |
+
+Other CWE ids merge only with the same id, so two scanners that tag one bug with unrelated ids still show two findings. Two reports of one scanner on a line stay two findings. A finding keeps its id, fingerprint and triage when a second scanner joins it, also when its lines move later. Imported SARIF results never merge with a scan's findings.
+
+### IaC findings from two scanners
+
+Opengrep's findings on Dockerfiles and Containerfiles, Terraform and OpenTofu files (`.tf`, `.tofu`, `.tfvars`, `.hcl`) and YAML files (`.yaml`, `.yml`: Kubernetes manifests, CI workflows, compose files) are IaC findings, like Trivy's. Lockfiles such as `pnpm-lock.yaml` and Helm's `.tpl` templates are not IaC here.
+
+A Berite rule that finds a problem Trivy also checks names Trivy's check ids in the rule (`metadata.trivy`, see [Rules](../contribute/rules.md#trivy-checks)). An Opengrep finding joins Trivy's finding when all of these hold:
+
+- the rule names Trivy's check,
+- it is in the same file,
+- its line is inside the lines of the resource Trivy flagged.
+
+The result is one finding with both scanners under `sources`. It keeps Trivy's fingerprint (check + file + resource) and resource, so existing IaC findings and their triage don't change. In a scan where both report it, it has Trivy's title and line, Opengrep's flagged code and the higher of the two severities; when only one of them reports it, that scanner's. For example, Trivy's `DS-0002` and a rule naming `DS-0002` on the last `USER root` line of a Dockerfile are one finding. Every other Opengrep IaC finding is a finding of its own, keyed like a code finding (rule + file + flagged code).
+
+IaC findings have no severity threshold: Opengrep's are stored at every severity, like Trivy's, and `BERITE_SAST_MIN_SEVERITY` and `sast_not_reported` count only code findings.
+
 ## Status
 
 | Status | Meaning |
@@ -84,6 +111,8 @@ A scan marks a finding fixed only if it could have seen it. Some examples:
 - A scan of the `feature` branch never fixes a finding on `main`. Each branch, tag or pull request keeps its own findings.
 - A web app scan fixes findings only after Nuclei and Artemis ran all their checks, and only findings that every scanner which reported them checked again: turning Artemis or its injection checks off leaves their findings open.
 - A cloud service the scanner couldn't read keeps its open findings open.
+- A code finding two scanners reported stays open while either still reports it. It is fixed only when both ran on its file and neither reports it.
+- The same holds for an IaC finding Trivy and Opengrep both reported. A file Opengrep couldn't check (an `iac` [coverage gap](coverage-gaps.md)) keeps its open Opengrep findings open, and never fixes a Trivy finding.
 - An image scan whose crypto check couldn't run keeps the image's open crypto findings open, see [Crypto findings](crypto.md#when-the-check-cant-run).
 - An [imported SBOM](sbom-import.md) fixes only findings of its own product, and only those it no longer lists. Their location is the whole SBOM (`file` is `.`).
 

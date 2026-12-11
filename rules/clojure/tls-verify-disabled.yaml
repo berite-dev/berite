@@ -1,0 +1,21 @@
+# Berite rule pack, Clojure. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.clojure.tls-verify-disabled
+    message: >-
+      TLS certificate checks are turned off (:insecure? true, NoopHostnameVerifier). Anyone on the network path can
+      read and change the traffic.
+    severity: MEDIUM
+    languages: [clojure]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Remove :insecure? true and the no-op verifier. For a private CA, give the client a trust store that holds it
+        (clj-http :trust-store, an SSLContext built from it).
+    pattern-either:
+      - pattern: "{..., :insecure? true, ...}"
+      - pattern: (NoopHostnameVerifier.)
+      - pattern: (org.apache.http.conn.ssl.NoopHostnameVerifier.)
+      - pattern: NoopHostnameVerifier/INSTANCE

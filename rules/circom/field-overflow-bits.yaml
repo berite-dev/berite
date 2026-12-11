@@ -1,0 +1,39 @@
+# Berite rule pack, Circom. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.circom.field-overflow-bits
+    message: >-
+      A bit decomposition or comparison works on 253 bits or more. The field has about 254 bits, so a value and the
+      same value plus the field modulus share a decomposition, and a comparison over that many bits can wrap; a prover
+      can pass a value that should fail.
+    severity: MEDIUM
+    languages: [circom]
+    metadata:
+      cwe: ["CWE-190", "CWE-682"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use Num2Bits_strict (and Bits2Num_strict) for full field elements, and keep comparators (LessThan,
+        LessEqThan, GreaterThan, GreaterEqThan) at 252 bits or fewer, with inputs range checked to that width.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: Num2Bits($N)
+                  - pattern: Bits2Num($N)
+              # 2^253 is below the field modulus: up to 253 bits a decomposition is unique
+              - metavariable-comparison:
+                  metavariable: $N
+                  comparison: $N > 253
+              # the strict templates pair the wide decomposition with an alias check
+              - pattern-not-inside: |
+                  template $T(...) { ... component $A = AliasCheck(); ... }
+          - patterns:
+              - pattern-either:
+                  - pattern: LessThan($N)
+                  - pattern: LessEqThan($N)
+                  - pattern: GreaterThan($N)
+                  - pattern: GreaterEqThan($N)
+              - metavariable-comparison:
+                  metavariable: $N
+                  comparison: $N > 252

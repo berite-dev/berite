@@ -1,0 +1,46 @@
+# Berite rule pack, Elixir. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.elixir.sql-string-built
+    message: >-
+      SQL text is built with string interpolation or concatenation of a variable and run as a raw query
+      (Ecto.Adapters.SQL, Repo.query, Postgrex). If any part of the value comes from a user, they can change the
+      query.
+    severity: MEDIUM
+    languages: [elixir]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep the SQL text fixed and pass values as parameters: Repo.query("SELECT * FROM users WHERE name LIKE $1",
+        ["%" <> name <> "%"]), or write the query with Ecto.Query and ^pinned values.
+    paths:
+      exclude: ["test/", "*_test.exs", "priv/repo/migrations/"]
+    patterns:
+      # the SQL text is the first argument of Repo.query and the second of Ecto.Adapters.SQL.query, Postgrex.query
+      # and MyXQL.query; the text checks below drop the other position (a module or a parameter list)
+      - pattern-either:
+          - pattern: $M.$F($Q, ...)
+          - pattern: $M.$F($R, $Q, ...)
+      - metavariable-regex:
+          metavariable: $M
+          regex: ^(Ecto\.Adapters\.SQL|Postgrex|MyXQL|(.*\.)?Repo)$
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(query|query!|query_many|query_many!|stream)$
+      # built in place ("... #{name} ..." or "..." <> name), or a variable assigned such text earlier; SET and SHOW
+      # take no parameters in PostgreSQL, so their values are always written into the text
+      - pattern-either:
+          - patterns:
+              - pattern-inside: |
+                  $Q = $S
+                  ...
+              - metavariable-regex:
+                  metavariable: $S
+                  regex: (?s)^("""|")(?!\s*(?i:set|show)\s).*(#\{\s*[a-z_]|"\s*<>\s*[a-z_])
+          - patterns:
+              - pattern-inside: $M.$F(..., $Q, ...)
+              - metavariable-regex:
+                  metavariable: $Q
+                  regex: (?s)^("""|")(?!\s*(?i:set|show)\s).*(#\{\s*[a-z_]|"\s*<>\s*[a-z_])

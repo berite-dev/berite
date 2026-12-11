@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -160,8 +161,9 @@ func TestIgnoreOverBroad(t *testing.T) {
 	}
 }
 
-// TestBeriteIgnoreOwn: Berite's own .beriteignore (2 rules: the rule-pack folders and the scanner test data) applies with no gap,
-// while "*.*" on the same tree is over-broad. Common narrow patterns pass on it too.
+// TestBeriteIgnoreOwn: Berite's own .beriteignore (2 rules: the rule-pack folders and the scanner test data) applies
+// in full with no gap as the default branch's file, whatever share of the tree the fixtures are; "*.*" on the same tree
+// is over-broad. Common narrow patterns pass on it too.
 func TestBeriteIgnoreOwn(t *testing.T) {
 	root, err := os.OpenRoot("../..")
 	if err != nil {
@@ -173,16 +175,130 @@ func TestBeriteIgnoreOwn(t *testing.T) {
 	if err != nil || data == nil || len(files) < 500 || len(files) > maxShareFiles {
 		t.Fatalf("%d files, .beriteignore %v %v", len(files), data, err)
 	}
-	if rules, gaps := parseIgnore(*data, files); len(rules) != 2 || gaps != nil {
+	if own := ownIgnore(root, root, &ignoreSrc{data: data}); own.files != nil {
+		t.Errorf("Berite's own file, byte-identical to the default branch's, is share-checked: %d files", len(own.files))
+	} else if rules, gaps := parseIgnore(*own.data, own.files); len(rules) != 2 || gaps != nil {
 		t.Errorf("Berite's own file: %d rules, gaps %+v", len(rules), gaps)
 	}
-	for _, p := range []string{"rules/", "**/*.ts", "docs/**", "a*", "*.go", "internal/scan/testdata/", "vendor/"} {
+	for _, p := range []string{"rules/go/", "**/*.ts", "docs/**", "a*", "*.go", "internal/scan/testdata/", "vendor/"} {
 		if rules, gaps := parseIgnore(p, files); len(rules) != 1 || gaps != nil {
 			t.Errorf("%q is not over-broad on Berite: %+v", p, gaps)
 		}
 	}
 	if _, gaps := parseIgnore("*.*", files); len(gaps) != 1 {
 		t.Errorf("*.* on Berite: %+v", gaps)
+	}
+}
+
+// TestIgnoreDefaultBranch: Berite's own file on a tree that is over half rule fixtures applies in full when it is the
+// owner's (a path scan or the default branch's own scan: no def; or byte-identical to the default branch's) and gets
+// the 50 % check otherwise: another file, none, or one that could not be read on the default branch. The same for a
+// PR/MR scan's target branch file (baseIgnores), whose default branch section is HEAD's.
+func TestIgnoreDefaultBranch(t *testing.T) {
+	b, err := os.ReadFile("../../" + ignoreName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := string(b)
+	dir := t.TempDir()
+	tree := map[string]string{ignoreName: own, "main.go": "package main\n", "README.md": "x\n"}
+	for i := range 4 { // 4 of 7 files: the guard refuses rules/*/ and keeps internal/scan/testdata/ (1 rule)
+		tree[fmt.Sprintf("rules/c/f%d.c", i)] = "x\n"
+	}
+	for p, body := range tree {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte(body), 0o600)
+	}
+	root, _ := os.OpenRoot(dir)
+	defer root.Close()
+	files := treeFiles(root)
+	applied := func(src ignoreSrc) int {
+		if src.data == nil || src.err != nil {
+			return -1
+		}
+		rules, _ := parseIgnore(*src.data, src.files)
+		return len(rules)
+	}
+	big := own + strings.Repeat("#", maxIgnoreBytes) // cut at the limit + 1 byte, as cloneScript sends it
+	for _, c := range []struct {
+		what string
+		def  *ignoreSrc
+		want int
+	}{
+		{"a path scan or the default branch", nil, 2},
+		{"identical to the default branch's", &ignoreSrc{data: &own}, 2},
+		{"changed: one more byte", &ignoreSrc{data: new(own + "\n")}, 1},
+		{"none on the default branch", &ignoreSrc{data: new("")}, 1},
+		{"the default branch could not be fetched", &ignoreSrc{err: errors.New("x")}, 1},
+		{"the default branch's is cut at the limit", &ignoreSrc{data: new(big[:maxIgnoreBytes+1])}, 1},
+	} {
+		if got := applied(ownIgnore(root, root, c.def)); got != c.want {
+			t.Errorf("branch scan, %s: %d rules applied, want %d", c.what, got, c.want)
+		}
+	}
+
+	// PR/MR scans: sections for the target, then HEAD.
+	tgt, def := baseTree{commit: strings.Repeat("b", 40), mode: "100644", data: own, files: files}, baseTree{commit: strings.Repeat("a", 40), mode: "100644", data: own, files: files}
+	with := func(b baseTree, mode, data string) baseTree { b.mode, b.data = mode, data; return b }
+	for _, c := range []struct {
+		what  string
+		bases []baseTree
+		refs  []string
+		want  []int
+	}{
+		{"into the default branch", []baseTree{def, def}, []string{"HEAD", "HEAD"}, []int{2}},
+		{"into a branch with the same file", []baseTree{tgt, def}, []string{"release", "HEAD"}, []int{2, 2}},
+		{"into a branch that changed it", []baseTree{with(tgt, "100644", own+"\n"), def}, []string{"release", "HEAD"}, []int{1, 2}},
+		{"none on the default branch", []baseTree{tgt, with(def, "", "")}, []string{"release", "HEAD"}, []int{1, 0}},
+		{"a symlink on the default branch", []baseTree{tgt, with(def, "120000", "")}, []string{"release", "HEAD"}, []int{1, -1}},
+		{"cut at the limit on the default branch", []baseTree{tgt, with(def, "100644", big[:maxIgnoreBytes+1])}, []string{"release", "HEAD"}, []int{1, 0}},
+		{"no default branch section", []baseTree{tgt}, []string{"release"}, []int{1}},
+	} {
+		var got []int
+		for _, src := range baseIgnores(c.bases, c.refs, def.commit) {
+			got = append(got, applied(src))
+		}
+		if fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("PR scan %s: %v rules applied, want %v", c.what, got, c.want)
+		}
+	}
+	// An unborn remote HEAD prints no sha, so a HEAD section (a pushed branch or tag named HEAD) is never the owner's.
+	var got []int
+	for _, src := range baseIgnores([]baseTree{tgt, def}, []string{"release", "HEAD"}, "") {
+		got = append(got, applied(src))
+	}
+	if fmt.Sprint(got) != "[1 -1]" {
+		t.Errorf("PR scan, unborn remote HEAD: %v rules applied, want [1 -1]", got)
+	}
+	// A branch scan's own file equal to that section's bytes still gets the 50 % check.
+	if d := baseIgnores([]baseTree{def}, []string{"HEAD"}, ""); len(d) != 1 || applied(ownIgnore(root, root, &d[0])) != 1 {
+		t.Errorf("branch scan, unborn remote HEAD: %+v", d)
+	}
+}
+
+// TestRemoteHead: ref at commit is the default branch only by the remote's HEAD symref name or sha; with an unborn
+// HEAD (no lines) nothing is, not even ref HEAD.
+func TestRemoteHead(t *testing.T) {
+	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	lines := []string{"ref: refs/heads/main\tHEAD", a + "\tHEAD"}
+	for _, c := range []struct {
+		lines       []string
+		ref, commit string
+		sha         string
+		base        bool
+	}{
+		{lines, "HEAD", a, a, true},
+		{lines, "main", a, a, true},
+		{lines, "refs/heads/main", a, a, true},
+		{lines, "release", a, a, true}, // the same commit as the default branch: the same tree
+		{lines, "release", b, a, false},
+		{lines, "HEAD", b, a, false}, // HEAD moved between ls-remote and the fetch
+		{nil, "HEAD", a, "", false},  // unborn HEAD
+		{[]string{"x\tHEAD"}, "HEAD", a, "", false},
+	} {
+		if sha, base := remoteHead(c.lines, c.ref, c.commit); sha != c.sha || base != c.base {
+			t.Errorf("remoteHead(%q, %s, %.7s) = %.7s %v, want %.7s %v", c.lines, c.ref, c.commit, sha, base, c.sha, c.base)
+		}
 	}
 }
 

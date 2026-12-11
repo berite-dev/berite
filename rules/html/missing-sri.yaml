@@ -1,0 +1,26 @@
+# Berite rule pack, HTML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep reads HTML here as text (one tag at a time); template files that produce HTML are read too.
+rules:
+  - id: berite.html.missing-sri
+    message: >-
+      A page loads a script or stylesheet from another site without an integrity hash (Subresource Integrity). If
+      that site or its CDN is compromised, the changed file runs in your page.
+    severity: LOW
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-353", "CWE-829"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Add integrity="sha384-..." with the file's hash and crossorigin="anonymous", pin the exact file version in the
+        URL, or serve the file from your own site.
+    paths:
+      include: ["*.html", "*.htm", "*.xhtml", "*.jinja", "*.jinja2", "*.j2", "*.njk", "*.twig", "*.liquid", "*.hbs",
+        "*.handlebars", "*.mustache", "*.ejs", "*.tmpl", "*.gohtml", "*.gotmpl"]
+    pattern-either:
+      # https:// or protocol-relative only: a plain http:// file is the mixed-content rule's
+      - pattern-regex: >-
+          <script\b(?![^>]*\sintegrity\s*=)[^>]*?\ssrc\s*=\s*["']?\s*(?:(?i:https):)?//(?!(?:localhost|127\.\d+\.\d+\.\d+)(?:[:/"'\s>]|$))[^"'\s>]
+      - pattern-regex: >-
+          <link\b(?=[^>]*\srel\s*=\s*["']?[^"'>]*\bstylesheet\b)(?![^>]*\sintegrity\s*=)[^>]*?\shref\s*=\s*["']?\s*(?:(?i:https):)?//(?!(?:localhost|127\.\d+\.\d+\.\d+)(?:[:/"'\s>]|$))[^"'\s>]

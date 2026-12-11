@@ -1,0 +1,25 @@
+on:
+  pull_request_target:
+    types: [opened, synchronize]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # ruleid: berite.yaml.gha-pull-request-target-checkout
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/checkout@v5
+        with:
+          # ok: berite.yaml.gha-pull-request-target-checkout
+          ref: main
+      - run: npm ci && npm test
+  label:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/labeler@v6
+        with:
+          # ok: berite.yaml.gha-pull-request-target-checkout
+          ref: ${{ github.head_ref }}

@@ -532,7 +532,8 @@ func TestUnparsedGaps(t *testing.T) {
 	}
 }
 
-// TestSASTTargets: Opengrep runs only with a JavaScript/TypeScript or Ruby file (or a template) outside node_modules.
+// TestSASTTargets: Opengrep runs only with a code file it reads (JavaScript/TypeScript, Ruby, Python, ...) or a template
+// outside node_modules.
 func TestSASTTargets(t *testing.T) {
 	dir := t.TempDir()
 	open := func() *os.Root {
@@ -545,9 +546,13 @@ func TestSASTTargets(t *testing.T) {
 	}
 	os.MkdirAll(filepath.Join(dir, "node_modules", "x"), 0o700)
 	os.WriteFile(filepath.Join(dir, "node_modules", "x", "index.js"), nil, 0o600)
+	os.WriteFile(filepath.Join(dir, "README.md"), nil, 0o600)
+	if py, gomod, og, _, _, _, _ := sastTargets(open()); py || gomod || og {
+		t.Errorf("node_modules only: %v %v %v", py, gomod, og)
+	}
 	os.WriteFile(filepath.Join(dir, "main.py"), nil, 0o600)
-	if py, gomod, og, _, _, _, _ := sastTargets(open()); !py || gomod || og {
-		t.Errorf("py + node_modules only: %v %v %v", py, gomod, og)
+	if py, gomod, og, _, _, _, _ := sastTargets(open()); !py || gomod || !og {
+		t.Errorf("py + node_modules: %v %v %v", py, gomod, og)
 	}
 	os.WriteFile(filepath.Join(dir, "app.tsx"), nil, 0o600)
 	if _, _, og, _, _, _, _ := sastTargets(open()); !og {
@@ -577,7 +582,7 @@ func TestSASTTargets(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "ok.js"), []byte("// café\n"), 0o600)
 	os.WriteFile(filepath.Join(dir, "x.py"), []byte("# caf\xe9\n"), 0o600)
 	if _, _, og, unparsed, invalid, _, scripts := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Gemfile Rakefile a.html.haml plain show.html.erb]" ||
-		fmt.Sprint(invalid) != "[l1.rb show.html.erb]" || fmt.Sprint(scripts) != "map[tool:Ruby]" {
+		fmt.Sprint(invalid) != "[l1.rb show.html.erb x.py]" || fmt.Sprint(scripts) != "map[tool:Ruby]" {
 		t.Errorf("Ruby targets and unparsed files: %v %v %v %v", og, unparsed, invalid, scripts)
 	}
 }
@@ -603,9 +608,9 @@ func gapLines(gaps []coverageGap) string {
 }
 
 // TestUnreadJSScripts: executable extension-less scripts whose #! line names node (`#!/bin/env node`,
-// which Opengrep 2.0.0 does not read) or bun (read by no version) are scripts of ecosystem JavaScript; unread, they
-// make one blind JavaScript gap per directory, next to a Ruby one in the same directory. A non-executable node script
-// and a sh script running node are no scripts.
+// which Opengrep 2.x does not read) or bun (read by no version) are scripts of ecosystem JavaScript; unread, they
+// make one blind JavaScript gap per directory, next to a Ruby one in the same directory. A non-executable node
+// script is no script, and a sh script running node is a Bash script.
 func TestUnreadJSScripts(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "bin"), 0o700)
@@ -622,13 +627,50 @@ func TestUnreadJSScripts(t *testing.T) {
 	}
 	defer r.Close()
 	_, _, og, unparsed, _, _, scripts := sastTargets(r)
-	if !og || unparsed != nil || fmt.Sprint(scripts) != "map[bin/b:JavaScript bin/node2:JavaScript bin/r:Ruby d:JavaScript]" {
+	if !og || unparsed != nil || fmt.Sprint(scripts) != "map[bin/b:JavaScript bin/node2:JavaScript bin/r:Ruby bin/sh:Bash d:JavaScript]" {
 		t.Fatalf("og %v unparsed %v scripts %v", og, unparsed, scripts)
 	}
-	delete(scripts, "d") // read by Opengrep
+	delete(scripts, "d") // read by Opengrep, like bin/sh
+	delete(scripts, "bin/sh")
 	gaps, files := unreadScripts(scripts)
 	if got := gapLines(gaps); got != "[bin code JavaScript 2 [b node2] true bin code Ruby 1 [r] true]" || fmt.Sprint(files) != "[bin/b bin/node2 bin/r]" {
 		t.Errorf("gaps %v files %v", got, files)
+	}
+}
+
+// TestSASTTargetsBashJSON: .sh and .bash files are Bash, package.json (the one JSON file the rules read) is JSON, and
+// either alone runs Opengrep; other JSON, zsh and ksh files don't. Executable extension-less scripts whose #! line
+// names sh or bash are Bash scripts (Opengrep reads them); dash and non-executable ones are no scripts.
+func TestSASTTargetsBashJSON(t *testing.T) {
+	for p, want := range map[string]string{"a.sh": "Bash", "lib/b.bash": "Bash", "package.json": "JSON", "web/package.json": "JSON",
+		"tsconfig.json": "", "package.json5": "", "c.zsh": "", "d.ksh": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	for file, want := range map[string]bool{"install.sh": true, "package.json": true, "tsconfig.json": false, "c.zsh": false} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, file), []byte("x\n"), 0o600)
+		r, _ := os.OpenRoot(dir)
+		_, _, og, _, _, _, _ := sastTargets(r)
+		r.Close()
+		if og != want {
+			t.Errorf("%s alone: og %v", file, og)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p, s string, mode os.FileMode) { os.WriteFile(filepath.Join(dir, p), []byte(s), mode) }
+	put("run", "#!/bin/sh\neval \"$1\"\n", 0o700)
+	put("deploy", "#!/usr/bin/env bash\n", 0o700)
+	put("d", "#!/bin/dash\n", 0o700)
+	put("plain", "#!/bin/bash\n", 0o600)
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, _, og, _, _, _, scripts := sastTargets(r); !og || fmt.Sprint(scripts) != "map[deploy:Bash run:Bash]" {
+		t.Errorf("og %v scripts %v", og, scripts)
 	}
 }
 
@@ -675,6 +717,574 @@ func TestSASTTargetsRust(t *testing.T) {
 	put("-x/target/out.rs", "fn o() {}\n")
 	if _, _, skip := run(); fmt.Sprint(skip) != "[-x/target .cargo crates/a/vendor target vendor]" {
 		t.Errorf("-x crate: skip %v", skip)
+	}
+}
+
+// TestSASTTargetsPHP: .php and .phtml run Opengrep (ecosystem PHP). Blade templates are read only in part, and PHP
+// in extensions Opengrep skips (.php5, a .inc starting with <?php) is not read: one non-blind PHP gap per directory
+// and kind. A .inc or .theme without a PHP tag is no PHP; an executable php script is a script.
+func TestSASTTargetsPHP(t *testing.T) {
+	dir := t.TempDir()
+	put := func(p, s string, mode os.FileMode) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte(s), mode)
+	}
+	run := func() (bool, []string, map[string]string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, scripts := sastTargets(r)
+		return og, unparsed, scripts
+	}
+	put("app/Http/UserController.php", "<?php\n", 0o600)
+	if og, unparsed, _ := run(); !og || unparsed != nil || codeEcosystem("a/b.php") != "PHP" || codeEcosystem("v.phtml") != "PHP" {
+		t.Errorf("php: %v %v", og, unparsed)
+	}
+	put("resources/views/home.blade.php", "<p>{!! $x !!}</p>\n", 0o600)
+	put("legacy/db.inc", "<?php\n$db = 1;\n", 0o600)
+	put("legacy/old.php5", "<?php\n", 0o600)
+	put("asm/macros.inc", "%macro x 0\n", 0o600)
+	put("themes/dark.theme", "[Theme]\nName=dark\n", 0o600)
+	put("artisan", "#!/usr/bin/env php\n<?php\n", 0o700)
+	og, unparsed, scripts := run()
+	if !og || fmt.Sprint(unparsed) != "[legacy/db.inc legacy/old.php5 resources/views/home.blade.php]" || fmt.Sprint(scripts) != "map[artisan:PHP]" {
+		t.Fatalf("og %v unparsed %v scripts %v", og, unparsed, scripts)
+	}
+	got := []string{}
+	for _, g := range unparsedGaps(unparsed) {
+		got = append(got, fmt.Sprintf("%s %s %d %v %v %v", g.File, g.Ecosystem, g.Count, g.Examples, g.blind,
+			map[string]string{bladeGapReason: "blade", phpExtGapReason: "php"}[g.Reason]))
+	}
+	if want := "[legacy PHP 2 [db.inc old.php5] false php resources/views PHP 1 [home.blade.php] false blade]"; fmt.Sprint(got) != want {
+		t.Errorf("gaps %v", got)
+	}
+}
+
+// TestSASTTargetsJVM: .java, .kt/.kts/.ktm and .scala files run Opengrep with ecosystems Java, Kotlin and Scala (the
+// extensions its parsers take). Scala scripts and sbt builds are never read: a non-blind Scala gap. A file Opengrep
+// parses only in part (errors recorded from real Java 21 and Kotlin 2 code) is a blind gap of its ecosystem.
+func TestSASTTargetsJVM(t *testing.T) {
+	for p, want := range map[string]string{"A.java": "Java", "a/b.kt": "Kotlin", "build.gradle.kts": "Kotlin", "x.ktm": "Kotlin",
+		"Main.scala": "Scala", "build.sbt": "", "s.sc": "", "b.groovy": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte("object A\n"), 0o600)
+	}
+	run := func() (bool, []string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, _ := sastTargets(r)
+		return og, unparsed
+	}
+	put("build.sbt")
+	put("project/plugins.sbt")
+	put("scripts/run.sc")
+	og, unparsed := run()
+	gaps := unparsedGaps(unparsed)
+	if !og || gapLines(gaps) != "[. code Scala 1 [build.sbt] false project code Scala 1 [plugins.sbt] false scripts code Scala 1 [run.sc] false]" ||
+		gaps[0].Reason != scalaExtGapReason {
+		t.Errorf("sbt and .sc only: og %v gaps %v", og, gapLines(gaps))
+	}
+	for _, p := range []string{"src/main/java/A.java", "app/src/main/kotlin/B.kt", "app/Main.scala"} {
+		os.RemoveAll(dir)
+		put(p)
+		if og, unparsed := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/api/Role.java", "start": {"line": 103, "col": 32, "offset": 0}, "end": {"line": 103, "col": 58, "offset": 26}}]],
+	 "message": "Syntax error at line /src/api/Role.java:103:\n ` + "`String @Nullable ... items`" + ` was unexpected", "path": "/src/api/Role.java"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/app/TimeProvider.kt", "start": {"line": 34, "col": 69, "offset": 0}, "end": {"line": 42, "col": 16, "offset": 259}}]],
+	 "message": "Syntax error at line /src/app/TimeProvider.kt:34:\n ` + "`field =`" + ` was unexpected", "path": "/src/app/TimeProvider.kt"}]}`
+	gaps = nil
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(gaps, func(a, b coverageGap) int { return strings.Compare(a.File, b.File) })
+	if len(gaps) != 2 || gaps[0].File != "api/Role.java" || gaps[0].Ecosystem != "Java" || gaps[1].Ecosystem != "Kotlin" ||
+		!gaps[0].blind || !strings.HasPrefix(gaps[1].Reason, "Opengrep checked this file only in part") {
+		t.Errorf("partial parse gaps %+v", gaps)
+	}
+}
+
+// TestSASTTargetsDotnet: .cs, .vb and .cls/.trigger run Opengrep with ecosystems C#, Visual Basic and Apex (the
+// extensions its parsers take). Razor and Web Forms pages are read only by the template rules, and so are Visualforce
+// pages and components next to their -meta.xml (without one, a .page is no Salesforce file): a non-blind gap each. C#
+// scripts and .ashx/.asmx handlers are never read. A file Opengrep parses only in part (errors recorded from real C# 12
+// and Apex user-mode DML) is a blind gap of its ecosystem.
+func TestSASTTargetsDotnet(t *testing.T) {
+	for p, want := range map[string]string{"A.cs": "C#", "Views/Home/Index.cshtml": "C#", "Pages/Counter.razor": "C#",
+		"M.vb": "Visual Basic", "Views/x.vbhtml": "Visual Basic", "classes/Svc.cls": "Apex", "triggers/T.trigger": "Apex",
+		"Default.aspx": ".NET", "build.cake": "", "s.csx": "", "H.ashx": "", "a.page": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte("x\n"), 0o600)
+	}
+	run := func() (bool, []string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, _ := sastTargets(r)
+		return og, unparsed
+	}
+	for _, p := range []string{"src/Api/UserController.cs", "src/App/Module1.vb", "force-app/classes/Svc.cls", "force-app/triggers/T.trigger"} {
+		os.RemoveAll(dir)
+		put(p)
+		if og, unparsed := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	os.RemoveAll(dir)
+	for _, p := range []string{"Views/Home/Index.cshtml", "Views/Home/Old.vbhtml", "Web/Default.aspx", "Web/Site.master",
+		"Web/Upload.ashx", "tools/build.cake", "vf/pages/Edit.page", "vf/pages/Edit.page-meta.xml", "vf/components/Out.component",
+		"vf/components/Out.component-meta.xml", "site/home.page"} {
+		put(p)
+	}
+	og, unparsed := run()
+	got := []string{}
+	for _, g := range unparsedGaps(unparsed) {
+		got = append(got, fmt.Sprintf("%s %s %d %v %v %v", g.File, g.Ecosystem, g.Count, g.Examples, g.blind,
+			map[string]string{razorGapReason: "razor", webFormsGapReason: "webforms", csxGapReason: "csx", visualforceGapReason: "vf"}[g.Reason]))
+	}
+	if want := "[Views/Home C# 1 [Index.cshtml] false razor Views/Home Visual Basic 1 [Old.vbhtml] false razor " +
+		"Web .NET 3 [Default.aspx Site.master Upload.ashx] false webforms tools C# 1 [build.cake] false csx " +
+		"vf/components Apex 1 [Out.component] false vf vf/pages Apex 1 [Edit.page] false vf]"; !og || fmt.Sprint(got) != want {
+		t.Errorf("og %v gaps %v", og, got)
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/Core/Models/Data.cs", "start": {"line": 67, "col": 20, "offset": 0}, "end": {"line": 67, "col": 21, "offset": 1}}]],
+	 "message": "Syntax error at line /src/Core/Models/Data.cs:67:\n ` + "`.`" + ` was unexpected", "path": "/src/Core/Models/Data.cs"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/classes/AccountService.cls", "start": {"line": 128, "col": 13, "offset": 0}, "end": {"line": 128, "col": 27, "offset": 14}}]],
+	 "message": "Syntax error at line /src/classes/AccountService.cls:128:\n ` + "`update as user`" + ` was unexpected", "path": "/src/classes/AccountService.cls"}]}`
+	var gaps []coverageGap
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(gaps, func(a, b coverageGap) int { return strings.Compare(a.File, b.File) })
+	if len(gaps) != 2 || gaps[0].File != "Core/Models/Data.cs" || gaps[0].Ecosystem != "C#" || gaps[1].Ecosystem != "Apex" ||
+		!gaps[1].blind || !strings.HasPrefix(gaps[1].Reason, "Opengrep checked this file only in part") {
+		t.Errorf("partial parse gaps %+v", gaps)
+	}
+}
+
+// TestSASTTargetsPythonGo: .py/.pyi and .go files run Opengrep with ecosystems Python and Go (.pyw is not read by its
+// parser), an executable #! python script is a Python script, and vendor/ next to a go.mod is left out (one non-blind
+// Go gap) unless another dir named vendor would be hidden too. A Go file Opengrep parses only in part (error recorded
+// from Opengrep 2.1.0) is a blind Go gap.
+func TestSASTTargetsPythonGo(t *testing.T) {
+	for p, want := range map[string]string{"app.py": "Python", "stubs/x.pyi": "Python", "gui.pyw": "", "main.go": "Go",
+		"go.mod": "", "a/b.go": "Go"} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p, s string, mode os.FileMode) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte(s), mode)
+	}
+	put("web/app.py", "import os\n", 0o600)
+	put("bin/tool", "#!/usr/bin/env python3\nimport os\n", 0o700)
+	put("bin/notes", "#!/usr/bin/env python3\n", 0o600)
+	put("go.mod", "module example.com/m\n", 0o600)
+	put("main.go", "package main\n", 0o600)
+	put("vendor/github.com/x/y/y.go", "package y\n", 0o600)
+	run := func() (py, gomod, og bool, unparsed, skip []string, scripts map[string]string, gaps []coverageGap) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		py, gomod, og, unparsed, _, skip, scripts = sastTargets(r)
+		return py, gomod, og, unparsed, skip, scripts, skipGaps(r, append(skip, "crate/target"))
+	}
+	py, gomod, og, unparsed, skip, scripts, gaps := run()
+	if !py || !gomod || !og || unparsed != nil || fmt.Sprint(skip) != "[vendor]" || fmt.Sprint(scripts) != "map[bin/tool:Python]" {
+		t.Fatalf("py %v gomod %v og %v unparsed %v skip %v scripts %v", py, gomod, og, unparsed, skip, scripts)
+	}
+	if got := gapLines(gaps); got != "[. code Rust 1 [crate/target] false . code Go 1 [vendor] false]" {
+		t.Errorf("skip gaps %v", got)
+	}
+	// --exclude=vendor would also hide this one, so both are scanned
+	put("web/static/vendor/lib.py", "x = 1\n", 0o600)
+	if _, _, _, _, skip, _, _ := run(); len(skip) != 0 {
+		t.Errorf("skip with a second vendor dir: %v", skip)
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/pkg/broken.go", "start": {"line": 3, "col": 1, "offset": 0}, "end": {"line": 3, "col": 10, "offset": 9}}]],
+	 "message": "Syntax error at line /src/pkg/broken.go:3", "path": "/src/pkg/broken.go"}]}`
+	gaps = nil
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(gaps) != 1 || gaps[0].File != "pkg/broken.go" || gaps[0].Ecosystem != "Go" || !gaps[0].blind {
+		t.Errorf("partial parse gaps %+v", gaps)
+	}
+}
+
+// TestSASTTargetsNative: C and C++ (.c/.h and the C++ extensions Opengrep 2.1.0 reads), Swift and Dart files run
+// Opengrep with their ecosystems. .H, .h++ and Arduino .ino are C++ it never reads: a non-blind gap. A file Opengrep
+// parses only in part (errors recorded from real C, Swift and Dart code) is a blind gap of its ecosystem.
+func TestSASTTargetsNative(t *testing.T) {
+	for p, want := range map[string]string{"a.c": "C", "inc/a.h": "C", "a.cc": "C++", "a.cpp": "C++", "a.cxx": "C++",
+		"a.c++": "C++", "a.C": "C++", "a.hh": "C++", "a.hpp": "C++", "a.hxx": "C++", "a.inl": "C++", "a.ipp": "C++",
+		"a.tpp": "C++", "App.swift": "Swift", "lib/main.dart": "Dart", "a.H": "", "a.h++": "", "s.ino": "", "a.m": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte("x\n"), 0o600)
+	}
+	run := func() (bool, []string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, _ := sastTargets(r)
+		return og, unparsed
+	}
+	for _, p := range []string{"src/main.c", "include/util.h", "src/engine.cpp", "Sources/App/routes.swift", "lib/main.dart"} {
+		os.RemoveAll(dir)
+		put(p)
+		if og, unparsed := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	os.RemoveAll(dir)
+	for _, p := range []string{"src/Point.H", "src/vec.h++", "sketch/blink.ino", "ios/AppDelegate.m"} {
+		put(p)
+	}
+	og, unparsed := run()
+	got := []string{}
+	for _, g := range unparsedGaps(unparsed) {
+		got = append(got, fmt.Sprintf("%s %s %d %v %v %v", g.File, g.Ecosystem, g.Count, g.Examples, g.blind, g.Reason == cppExtGapReason))
+	}
+	if want := "[sketch C++ 1 [blink.ino] false true src C++ 2 [Point.H vec.h++] false true]"; !og || fmt.Sprint(got) != want {
+		t.Errorf("og %v gaps %v", og, got)
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/net/transfer.c", "start": {"line": 1772, "col": 35, "offset": 0}, "end": {"line": 1772, "col": 44, "offset": 9}}]],
+	 "message": "Syntax error at line /src/net/transfer.c:1772:\n ` + "`FMT_LEN`" + ` was unexpected", "path": "/src/net/transfer.c"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/Sources/App/Report.swift", "start": {"line": 210, "col": 27, "offset": 0}, "end": {"line": 210, "col": 31, "offset": 4}}]],
+	 "message": "Syntax error at line /src/Sources/App/Report.swift:210:\n ` + "`else`" + ` was unexpected", "path": "/src/Sources/App/Report.swift"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/lib/pages/options.dart", "start": {"line": 466, "col": 34, "offset": 0}, "end": {"line": 466, "col": 119, "offset": 85}}]],
+	 "message": "Syntax error at line /src/lib/pages/options.dart:466:\n ` + "`switch (a != null || b != null)`" + ` was unexpected", "path": "/src/lib/pages/options.dart"}]}`
+	var gaps []coverageGap
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(gaps, func(a, b coverageGap) int { return strings.Compare(a.File, b.File) })
+	if len(gaps) != 3 || gaps[0].Ecosystem != "Swift" || gaps[1].Ecosystem != "Dart" || gaps[2].File != "net/transfer.c" ||
+		gaps[2].Ecosystem != "C" || !gaps[2].blind || !strings.HasPrefix(gaps[2].Reason, "Opengrep checked this file only in part") {
+		t.Errorf("partial parse gaps %+v", gaps)
+	}
+}
+
+// TestSASTTargetsBeamSol: .ex/.exs, .sol and .lua run Opengrep with ecosystems Elixir, Solidity and Lua (the
+// extensions its parsers take). EEx/HEEx templates are read only by the template rule, and the Lua inside an nginx
+// config (*_by_lua_block, *_by_lua) is never read: a non-blind gap each. A config with only *_by_lua_file is no Lua.
+// Executable elixir and lua scripts are scripts. A .lua file with a #! line (error recorded from Opengrep 2.1.0) is a
+// blind Lua gap.
+func TestSASTTargetsBeamSol(t *testing.T) {
+	for p, want := range map[string]string{"lib/app.ex": "Elixir", "mix.exs": "Elixir", "lib/app_web/page.html.heex": "Elixir",
+		"t/x.eex": "Elixir", "contracts/Vault.sol": "Solidity", "src/init.lua": "Lua", "nginx.conf": "", "a.erl": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p, s string, mode os.FileMode) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte(s), mode)
+	}
+	run := func() (bool, []string, map[string]string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, scripts := sastTargets(r)
+		return og, unparsed, scripts
+	}
+	for _, p := range []string{"lib/app.ex", "contracts/Vault.sol", "src/init.lua"} {
+		os.RemoveAll(dir)
+		put(p, "x\n", 0o600)
+		if og, unparsed, _ := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	os.RemoveAll(dir)
+	put("conf/nginx.conf", "location / {\n  content_by_lua_block {\n    ngx.say(ngx.var.arg_x)\n  }\n}\n", 0o600)
+	put("conf/inline.conf", "set_by_lua $x 'return ngx.var.arg_x';\n", 0o600)
+	put("conf/file.conf", "location / {\n  content_by_lua_file lua/app.lua;\n}\n", 0o600)
+	put("lib/app_web/page.html.heex", "<p><%= raw @x %></p>\n", 0o600)
+	put("bin/migrate", "#!/usr/bin/env elixir\nIO.puts 1\n", 0o700)
+	put("bin/tool", "#!/usr/bin/env luajit\nprint(1)\n", 0o700)
+	put("bin/resty-tool", "#!/usr/local/openresty/bin/resty\nngx.say(1)\n", 0o700)
+	og, unparsed, scripts := run()
+	got := []string{}
+	for _, g := range unparsedGaps(unparsed) {
+		got = append(got, fmt.Sprintf("%s %s %d %v %v %v", g.File, g.Ecosystem, g.Count, g.Examples, g.blind,
+			map[string]string{eexGapReason: "eex", nginxLuaGapReason: "nginx"}[g.Reason]))
+	}
+	if want := "[conf Lua 2 [inline.conf nginx.conf] false nginx lib/app_web Elixir 1 [page.html.heex] false eex]"; !og || fmt.Sprint(got) != want ||
+		fmt.Sprint(scripts) != "map[bin/migrate:Elixir bin/resty-tool:Lua bin/tool:Lua]" {
+		t.Errorf("og %v gaps %v scripts %v", og, got, scripts)
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/s.lua", "start": {"line": 1, "col": 2, "offset": 0}, "end": {"line": 2, "col": 11, "offset": 28}}]],
+	 "message": "Syntax error at line /src/s.lua:1:\n ` + "`!/usr/bin/env lua\\nos.execute`" + ` was unexpected", "path": "/src/s.lua"}]}`
+	var gaps []coverageGap
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(gaps) != 1 || gaps[0].File != "s.lua" || gaps[0].Ecosystem != "Lua" || !gaps[0].blind ||
+		!strings.HasPrefix(gaps[0].Reason, "Opengrep checked this file only in part") {
+		t.Errorf("#! lua gap %+v", gaps)
+	}
+}
+
+// TestSASTTargetsRare: .clj/.cljs/.cljc/.edn, .cr, .jl, .ml/.mli and .r/.R run Opengrep with ecosystems Clojure,
+// Crystal, Julia, OCaml and R (the extensions its parsers take). Lisp and Scheme files have no rules, so they alone
+// don't run it. Executable scripts whose #! line names one of these languages are tracked, so one Opengrep doesn't
+// read becomes a gap. A file it parses only in part (errors recorded from real Crystal and a Dream OCaml template) is a
+// blind gap of its ecosystem.
+func TestSASTTargetsRare(t *testing.T) {
+	for p, want := range map[string]string{"src/app/core.clj": "Clojure", "web/ui.cljs": "Clojure", "a.cljc": "Clojure",
+		"resources/config.edn": "Clojure", "src/app.cr": "Crystal", "src/App.jl": "Julia", "bin/main.ml": "OCaml",
+		"lib/x.mli": "OCaml", "R/api.R": "R", "analysis.r": "R", "a.lisp": "", "b.el": "", "c.scm": "", "d.ss": "",
+		"e.Rmd": "", "f.bb": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p, body string, mode os.FileMode) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte(body), mode)
+	}
+	run := func() (bool, []string, map[string]string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, scripts := sastTargets(r)
+		return og, unparsed, scripts
+	}
+	for _, p := range []string{"src/app/core.clj", "src/server.cr", "src/App.jl", "bin/main.ml", "R/plumber.R"} {
+		os.RemoveAll(dir)
+		put(p, "x\n", 0o600)
+		if og, unparsed, _ := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	os.RemoveAll(dir)
+	put("src/a.lisp", "(defun f (x) x)\n", 0o600)
+	put("lib/b.scm", "(define (f x) x)\n", 0o600)
+	if og, _, _ := run(); og {
+		t.Error("Lisp and Scheme only: Opengrep runs")
+	}
+	for body, want := range map[string]string{"#!/usr/bin/env Rscript\n": "R", "#!/usr/bin/env -S julia --startup-file=no\n": "Julia",
+		"#!/usr/bin/env bb\n": "Clojure", "#!/usr/bin/env crystal\n": "Crystal", "#!/usr/bin/ocaml\n": "OCaml", "#!/bin/zsh\n": ""} {
+		os.RemoveAll(dir)
+		put("bin/tool", body+"x\n", 0o700)
+		if og, _, scripts := run(); scripts["bin/tool"] != want || og != (want != "") {
+			t.Errorf("%q: og %v scripts %v", body, og, scripts)
+		}
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/src/db/users.cr", "start": {"line": 103, "col": 72, "offset": 0}, "end": {"line": 103, "col": 73, "offset": 1}}]],
+	 "message": "Syntax error at line /src/src/db/users.cr:103:\n ` + "`:`" + ` was unexpected", "path": "/src/src/db/users.cr"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/web/page.eml.ml", "start": {"line": 20, "col": 3, "offset": 0}, "end": {"line": 20, "col": 5, "offset": 2}}]],
+	 "message": "Syntax error at line /src/web/page.eml.ml:20:\n ` + "`<!`" + ` was unexpected", "path": "/src/web/page.eml.ml"}]}`
+	var gaps []coverageGap
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(gaps, func(a, b coverageGap) int { return strings.Compare(a.File, b.File) })
+	if len(gaps) != 2 || gaps[0].File != "src/db/users.cr" || gaps[0].Ecosystem != "Crystal" || gaps[1].Ecosystem != "OCaml" ||
+		!gaps[0].blind || !strings.HasPrefix(gaps[1].Reason, "Opengrep checked this file only in part") {
+		t.Errorf("partial parse gaps %+v", gaps)
+	}
+}
+
+// TestSASTTargetsTemplates: HTML, XML and template files run Opengrep (ecosystems HTML, XML and Templates), for the
+// text rules only: no extension a language parser takes is among them, and .tpl and web.config stay unmapped (.vue is
+// Vue's, see TestSASTTargetsVue).
+// Template files (not .html, which may be plain HTML) are read only in part: one non-blind Templates gap per directory.
+func TestSASTTargetsTemplates(t *testing.T) {
+	for p, want := range map[string]string{"index.html": "HTML", "a/b.htm": "HTML", "x.xhtml": "HTML",
+		"app/src/main/AndroidManifest.xml": "XML", "pom.xml": "XML", "t.xsl": "XML", "t.xslt": "XML",
+		"templates/a.jinja": "Templates", "a.jinja2": "Templates", "a.j2": "Templates", "a.njk": "Templates",
+		"templates/base.html.twig": "Templates", "a.liquid": "Templates", "a.hbs": "Templates", "a.handlebars": "Templates",
+		"a.mustache": "Templates", "views/a.ejs": "Templates", "a.tmpl": "Templates", "a.gohtml": "Templates",
+		"a.gotmpl": "Templates", "show.html.erb": "Ruby", "app.js": "JavaScript", "App.vue": "Vue", "a.tpl": "", "web.config": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte("<p>{{ x }}</p>\n"), 0o600)
+	}
+	run := func() (bool, []string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, _ := sastTargets(r)
+		return og, unparsed
+	}
+	for _, p := range []string{"site/index.html", "app/src/main/AndroidManifest.xml"} {
+		os.RemoveAll(dir)
+		put(p)
+		if og, unparsed := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	os.RemoveAll(dir)
+	for _, p := range []string{"templates/base.html", "templates/page.jinja", "templates/home.html.twig", "views/a.ejs",
+		"views/b.hbs", "layouts/c.gohtml", "README.md"} {
+		put(p)
+	}
+	og, unparsed := run()
+	got := []string{}
+	for _, g := range unparsedGaps(unparsed) {
+		got = append(got, fmt.Sprintf("%s %s %d %v %v %v", g.File, g.Ecosystem, g.Count, g.Examples, g.blind, g.Reason == textTemplateGapReason))
+	}
+	if want := "[layouts Templates 1 [c.gohtml] false true templates Templates 2 [home.html.twig page.jinja] false true " +
+		"views Templates 2 [a.ejs b.hbs] false true]"; !og || fmt.Sprint(got) != want {
+		t.Errorf("og %v gaps %v", og, got)
+	}
+}
+
+// TestSASTTargetsVue: .vue files run Opengrep (ecosystem Vue) and are listed for runSAST, which copies their script
+// blocks out (vueScripts) instead of a Vue gap per directory. Every path of the copies (/vue/<path>.<ext>) maps back
+// to the component on the same line, in findings, gaps and the scanned list: a component Opengrep parses only in part
+// or skips is a blind Vue gap of its own, one with the Vue rules' timeout on the same file.
+func TestSASTTargetsVue(t *testing.T) {
+	if got := codeEcosystem("src/App.vue"); got != "Vue" {
+		t.Errorf("codeEcosystem(App.vue) = %q", got)
+	}
+	dir := t.TempDir()
+	for _, p := range []string{"src/App.vue", "src/components/Nav.vue", "src/components/Card.vue"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte("<template><p v-html=\"x\"></p></template>\n"), 0o600)
+	}
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	_, _, og, unparsed, _, _, _ := sastTargets(r)
+	if !og || fmt.Sprint(unparsed) != "[src/App.vue src/components/Card.vue src/components/Nav.vue]" {
+		t.Errorf("og %v unparsed %v", og, unparsed)
+	}
+	rep := `{"results": [{"check_id": "berite.js.dom-xss-sink", "path": "/vue/src/A.vue.ts", "start": {"line": 15},
+	"extra": {"message": "Browser data in HTML.", "severity": "MEDIUM", "lines": "  el.innerHTML = location.hash", "metadata": {"cwe": ["CWE-79"]}}}],
+	"errors": [
+	{"code": 3, "level": "warn", "type": "Timeout", "message": "Timeout when running berite.vue.v-html-dynamic on /src/src/Big.vue", "path": "/src/src/Big.vue"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/vue/src/Big.vue.js", "start": {"line": 3, "col": 1, "offset": 0}, "end": {"line": 3, "col": 4, "offset": 3}}]],
+	 "message": "Syntax error at line /vue/src/Big.vue.js:3", "path": "/vue/src/Big.vue.js"}],
+	"paths": {"scanned": ["/src/src/App.vue", "/vue/src/App.vue.tsx"], "skipped": [{"path": "/src/dist/huge.vue", "reason": "exceeded_size_limit"},
+	{"path": "/vue/dist/min.vue.js", "reason": "minified"}, {"path": "/src/logo.png", "reason": "exceeded_size_limit"}]}}`
+	var gaps []coverageGap
+	var reps []sastReport
+	var scanned []string
+	if err := parseOpengrep(strings.NewReader(rep), func(r sastReport) { reps = append(reps, r) }, func(g coverageGap) { gaps = append(gaps, g) },
+		func(p string) { scanned = append(scanned, p) }); err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, g := range gaps {
+		got = append(got, fmt.Sprintf("%s %s %d %v %v", g.File, g.Ecosystem, g.Count, g.blind, strings.Contains(fmt.Sprint(g.Examples, g.Reason), "/vue")))
+	}
+	if fmt.Sprint(got) != "[dist/huge.vue Vue 1 true false dist/min.vue Vue 1 true false src/Big.vue Vue 2 true false]" ||
+		len(reps) != 1 || reps[0].file != "src/A.vue" || reps[0].line != 15 || fmt.Sprint(scanned) != "[src/App.vue src/App.vue]" {
+		t.Errorf("gaps %v reports %+v scanned %v", got, reps, scanned)
+	}
+}
+
+// TestSASTTargetsRare2: .hack/.hck, .move and .circom run Opengrep with ecosystems Hack, Move and Circom (the
+// extensions its parsers take). .hh is C++ (a C++ header far more often than Hack; the Hack rules skip it), and .cairo
+// (no rules) alone doesn't run it.
+// An executable #!/usr/bin/env hhvm script is a Hack script. A Move or Circom file Opengrep parses only in part (errors
+// recorded from Opengrep 2.1.0 on real Sui Move and Circom code) is a blind gap of its ecosystem.
+func TestSASTTargetsRare2(t *testing.T) {
+	for p, want := range map[string]string{"src/Router.hack": "Hack", "a.hck": "Hack", "web/index.php": "PHP",
+		"sources/pool.move": "Move", "circuits/eddsa.circom": "Circom", "include/a.hh": "C++", "src/lib.cairo": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p, body string, mode os.FileMode) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte(body), mode)
+	}
+	run := func() (bool, []string, map[string]string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, scripts := sastTargets(r)
+		return og, unparsed, scripts
+	}
+	for _, p := range []string{"src/Router.hack", "sources/pool.move", "circuits/eddsa.circom"} {
+		os.RemoveAll(dir)
+		put(p, "x\n", 0o600)
+		if og, unparsed, _ := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	os.RemoveAll(dir)
+	put("src/lib.cairo", "fn main() {}\n", 0o600)
+	if og, _, _ := run(); og {
+		t.Error(".cairo only: Opengrep runs")
+	}
+	put("bin/serve", "#!/usr/bin/env hhvm\n<?hh\n", 0o700)
+	if og, _, scripts := run(); !og || scripts["bin/serve"] != "Hack" {
+		t.Errorf("hhvm script: og %v scripts %v", og, scripts)
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/sources/vault.move", "start": {"line": 374, "col": 5, "offset": 0}, "end": {"line": 374, "col": 10, "offset": 5}}]],
+	 "message": "Syntax error at line /src/sources/vault.move:374:\n ` + "`abort`" + ` was unexpected", "path": "/src/sources/vault.move"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/circuits/hash/consts.circom", "start": {"line": 23, "col": 15, "offset": 0}, "end": {"line": 23, "col": 22, "offset": 7}}]],
+	 "message": "Syntax error at line /src/circuits/hash/consts.circom:23:\n ` + "`0x6a09e`" + ` was unexpected", "path": "/src/circuits/hash/consts.circom"}]}`
+	var gaps []coverageGap
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(gaps, func(a, b coverageGap) int { return strings.Compare(a.File, b.File) })
+	if len(gaps) != 2 || gaps[0].Ecosystem != "Circom" || gaps[1].File != "sources/vault.move" ||
+		gaps[1].Ecosystem != "Move" || !gaps[1].blind || !strings.HasPrefix(gaps[1].Reason, "Opengrep checked this file only in part") {
+		t.Errorf("partial parse gaps %+v", gaps)
 	}
 }
 

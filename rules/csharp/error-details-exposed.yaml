@@ -1,0 +1,49 @@
+# Berite rule pack, C#. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.csharp.error-details-exposed
+    message: >-
+      Error details reach users: the developer exception page outside a development check, WCF exception details in
+      faults, or an exception's text or stack trace written into the response. They show code paths, queries and
+      versions that help an attack.
+    severity: MEDIUM
+    languages: [csharp]
+    metadata:
+      cwe: ["CWE-209", "CWE-489"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Call UseDeveloperExceptionPage only inside if (env.IsDevelopment()), use UseExceptionHandler("/Error") in
+        production, keep IncludeExceptionDetailInFaults false, and log the exception instead of printing it.
+    paths:
+      exclude: ["*Tests.cs", "*Test.cs", "test/", "tests/"]
+    pattern-either:
+      - patterns:
+          - pattern: $APP.UseDeveloperExceptionPage(...)
+          - pattern-not-inside: |
+              if (<... $E.IsDevelopment() ...>) { ... }
+          - pattern-not-inside: |
+              if (<... $E.IsDevelopment() ...>) $S;
+          - pattern-not-inside: |
+              if (<... $E.IsDevelopment() ...>) { ... } else { ... }
+          - pattern-not-inside: |
+              if (<... $E.IsEnvironment(...) ...>) { ... }
+          # a flag computed from the environment check first
+          - pattern-not-inside: |
+              var $V = <... $E.IsDevelopment() ...>;
+              ...
+              if (<... $V ...>) { ... }
+      - pattern: $B.IncludeExceptionDetailInFaults = true
+      - pattern: 'new ServiceDebugBehavior { ..., IncludeExceptionDetailInFaults = true, ... }'
+      - patterns:
+          - pattern-inside: |
+              try { ... } catch ($T $EX) { ... }
+          - pattern-either:
+              - pattern: $R.Write(<... $EX.$P ...>)
+              - pattern: $R.WriteAsync(<... $EX.$P ...>, ...)
+              - pattern: $L.Text = <... $EX.$P ...>
+              - pattern: $R.Write(<... $EX.ToString() ...>)
+              - pattern: $L.Text = <... $EX.ToString() ...>
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(StackTrace|ToString)$

@@ -1,0 +1,32 @@
+# Berite rule pack, Java. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.java.cookie-insecure
+    message: >-
+      A cookie's Secure or HttpOnly flag is switched off. The cookie can then travel over plain HTTP, or be read by
+      script in the page after an XSS.
+    severity: MEDIUM
+    languages: [java]
+    metadata:
+      cwe: ["CWE-614", "CWE-1004"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Set both flags to true (cookie.setSecure(true), setHttpOnly(true), or ResponseCookie.from(...).secure(true)
+        .httpOnly(true)), and in Spring Boot server.servlet.session.cookie.secure=true.
+    paths:
+      exclude: ["src/test/", "test/", "*Test.java", "*Tests.java"]
+    pattern-either:
+      - pattern: (Cookie $C).setSecure(false)
+      - pattern: (Cookie $C).setHttpOnly(false)
+      - patterns:
+          - pattern-either:
+              - pattern: $C.setSecure(false)
+              - pattern: $C.setHttpOnly(false)
+          - metavariable-regex:
+              metavariable: $C
+              regex: (?i)^\w*cookie\w*$
+      - pattern: ResponseCookie.from(...). ... .secure(false)
+      - pattern: ResponseCookie.from(...). ... .httpOnly(false)
+      - pattern: $S.setUseSecureCookie(false)
+      - pattern: $S.setUseHttpOnlyCookie(false)

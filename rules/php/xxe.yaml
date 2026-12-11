@@ -1,0 +1,47 @@
+# Berite rule pack, PHP. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.php.xxe
+    message: >-
+      XML is parsed with external entities or DTD loading switched on (LIBXML_NOENT, LIBXML_DTDLOAD or
+      LIBXML_DTDATTR on SimpleXML, DOMDocument or XMLReader, XMLReader's SUBST_ENTITIES, or
+      libxml_disable_entity_loader(false)). A document from a user can read local files or make the server send
+      requests (XXE).
+    severity: HIGH
+    languages: [php]
+    metadata:
+      cwe: ["CWE-611"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Drop LIBXML_NOENT, LIBXML_DTDLOAD and LIBXML_DTDATTR: libxml 2.9+ (PHP 8) then loads no external entities.
+        To read untrusted XML, also reject documents with a DOCTYPE.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: simplexml_load_string($X, $C, $F, ...)
+              - pattern: simplexml_load_file($X, $C, $F, ...)
+              - pattern: new SimpleXMLElement($X, $F, ...)
+              - pattern: $D->loadXML($X, $F)
+              - pattern: $D->load($X, $F)
+              - pattern: $D->loadHTML($X, $F)
+              - pattern: XMLReader::open($X, $E, $F)
+              - pattern: XMLReader::XML($X, $E, $F)
+              - pattern: $R->open($X, $E, $F)
+              - pattern: $R->XML($X, $E, $F)
+          - metavariable-pattern:
+              metavariable: $F
+              pattern-either:
+                - pattern: LIBXML_NOENT
+                - pattern: LIBXML_DTDLOAD
+                - pattern: LIBXML_DTDATTR
+                - pattern: $A | LIBXML_NOENT
+                - pattern: $A | LIBXML_DTDLOAD
+                - pattern: $A | LIBXML_DTDATTR
+                - pattern: LIBXML_NOENT | $A
+                - pattern: LIBXML_DTDLOAD | $A
+                - pattern: LIBXML_DTDATTR | $A
+      - pattern: libxml_disable_entity_loader(false)
+      - pattern: $R->setParserProperty(XMLReader::SUBST_ENTITIES, true)
+      - pattern: $R->setParserProperty(XMLReader::LOADDTD, true)
+      - pattern: $D->substituteEntities = true

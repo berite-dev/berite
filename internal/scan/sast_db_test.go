@@ -369,7 +369,7 @@ func TestImportLimits(t *testing.T) {
 // Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the images (BERITE_BANDIT_IMAGE / BERITE_GOSEC_IMAGE or the defaults).
 func TestSASTScanE2E(t *testing.T) {
 	root := t.TempDir()
-	s, ctx := e2eService(t, root)
+	s, _ := e2eService(t, root) // each scan gets its own deadline (jobCtx): ten scans under one 8-min one ran out under load
 	s.Images["bandit"], s.Images["gosec"] = os.Getenv("BERITE_BANDIT_IMAGE"), os.Getenv("BERITE_GOSEC_IMAGE")
 	app := filepath.Join(root, "app")
 	if err := os.CopyFS(app, os.DirFS("testdata/sast")); err != nil {
@@ -410,7 +410,7 @@ func TestSASTScanE2E(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	sc := runScan(t, ctx, s, app, false)
+	sc := runScan(t, jobCtx(t), s, app, false)
 	first := sast()
 	byScanner := map[string]int{}
 	for _, f := range first {
@@ -426,7 +426,7 @@ func TestSASTScanE2E(t *testing.T) {
 		t.Errorf("findings: %v", first)
 	}
 	// unchanged rescan
-	if sc2 := runScan(t, ctx, s, app, false); *sc2.NewFindings != 0 || *sc2.FixedFindings != 0 || !strings.Contains(string(sc2.ByKind), `"sast":12`) {
+	if sc2 := runScan(t, jobCtx(t), s, app, false); *sc2.NewFindings != 0 || *sc2.FixedFindings != 0 || !strings.Contains(string(sc2.ByKind), `"sast":12`) {
 		t.Errorf("rescan: %+v %s", sc2, sc2.ByKind)
 	}
 	// every finding 10 lines further down: same findings, new lines
@@ -435,7 +435,7 @@ func TestSASTScanE2E(t *testing.T) {
 		pad := map[bool]string{true: "#\n", false: "//\n"}[strings.HasSuffix(f, ".py")]
 		os.WriteFile(filepath.Join(app, f), append([]byte(strings.Repeat(pad, 10)), b...), 0o600)
 	}
-	sc3 := runScan(t, ctx, s, app, false)
+	sc3 := runScan(t, jobCtx(t), s, app, false)
 	moved := sast()
 	if *sc3.NewFindings != 0 || *sc3.FixedFindings != 0 || len(moved) != 12 {
 		t.Errorf("moved: %+v, %d findings", sc3, len(moved))
@@ -448,13 +448,13 @@ func TestSASTScanE2E(t *testing.T) {
 	// app.py no longer parses: Bandit could not check it, so its findings stay open (a blind gap, not a fix)
 	good, _ := os.ReadFile(filepath.Join(app, "app.py"))
 	os.WriteFile(filepath.Join(app, "app.py"), append(slices.Clone(good), "def (:\n"...), 0o600)
-	sc4 := runScan(t, ctx, s, app, false)
+	sc4 := runScan(t, jobCtx(t), s, app, false)
 	if *sc4.FixedFindings != 0 || !slices.Contains(codeGaps(sc4), "Python:app.py") || sast()["bandit B602 app.py"].Status != "open" {
 		t.Errorf("unparsable app.py: %+v gaps %v", sc4, codeGaps(sc4))
 	}
 	// the shell=True line removed: exactly that finding is fixed
 	os.WriteFile(filepath.Join(app, "app.py"), []byte(strings.Replace(string(good), "    subprocess.call(cmd, shell=True)\n", "    pass\n", 1)), 0o600)
-	sc5 := runScan(t, ctx, s, app, false)
+	sc5 := runScan(t, jobCtx(t), s, app, false)
 	if *sc5.FixedFindings != 1 || sast()["bandit B602 app.py"].Status != "fixed" || sast()["bandit B404 app.py"].Status != "open" {
 		t.Errorf("B602 removed: %+v", sc5)
 	}
@@ -481,7 +481,7 @@ func TestSASTScanE2E(t *testing.T) {
 	s.SASTMinSeverity = "medium"
 	cur, _ := os.ReadFile(filepath.Join(app, "app.py"))
 	os.WriteFile(filepath.Join(app, "app.py"), []byte(strings.Replace(string(cur), "    assert x  # nosec\n", "    pass\n", 1)), 0o600)
-	sc6 := runScan(t, ctx, s, app, false)
+	sc6 := runScan(t, jobCtx(t), s, app, false)
 	if n := notReported(sc6); n.Count != 4 || n.Min != "medium" || n.ByTool["bandit"] != 2 || n.ByTool["gosec"] != 2 ||
 		*sc6.FixedFindings != 0 || *sc6.NewFindings != 0 || !strings.Contains(string(sc6.ByKind), `"sast":6`) ||
 		open() != 11 || sast()["bandit B101 app.py"].Status != "open" || sast()["gosec G104 gofx/main.go"].Status != "open" {
@@ -489,14 +489,14 @@ func TestSASTScanE2E(t *testing.T) {
 	}
 	// high: the medium gosec findings join them, still nothing fixed
 	s.SASTMinSeverity = "high"
-	sc7 := runScan(t, ctx, s, app, false)
+	sc7 := runScan(t, jobCtx(t), s, app, false)
 	if n := notReported(sc7); n.Count != 8 || n.ByTool["bandit"] != 2 || n.ByTool["gosec"] != 6 || n.Min != "high" ||
 		*sc7.FixedFindings != 0 || !strings.Contains(string(sc7.ByKind), `"sast":2`) || open() != 11 {
 		t.Errorf("high: %+v %s %+v, %d open", sc7, sc7.ByKind, n, open())
 	}
 	// back to low: everything reported as before (same findings, none new); B101, gone meanwhile, is fixed now
 	s.SASTMinSeverity = "low"
-	sc8 := runScan(t, ctx, s, app, false)
+	sc8 := runScan(t, jobCtx(t), s, app, false)
 	if n := notReported(sc8); n.Count != 0 || *sc8.NewFindings != 0 || *sc8.FixedFindings != 1 || *sc8.Reopened != 0 ||
 		sast()["bandit B101 app.py"].Status != "fixed" || open() != 10 || !strings.Contains(string(sc8.ByKind), `"sast":10`) {
 		t.Errorf("low again: %+v %s %+v, %d open", sc8, sc8.ByKind, n, open())
@@ -505,7 +505,7 @@ func TestSASTScanE2E(t *testing.T) {
 	gm := filepath.Join(root, "gomodonly")
 	os.Mkdir(gm, 0o700)
 	os.WriteFile(filepath.Join(gm, "go.mod"), []byte("module example.test/x\n\ngo 1.22\n"), 0o600)
-	if sc9 := runScan(t, ctx, s, gm, false); sc9.Status != "done" || !slices.Equal(codeGaps(sc9), []string{"Go:."}) {
+	if sc9 := runScan(t, jobCtx(t), s, gm, false); sc9.Status != "done" || !slices.Equal(codeGaps(sc9), []string{"Go:."}) {
 		t.Errorf("go.mod only: %+v gaps %v", sc9, codeGaps(sc9))
 	}
 }
@@ -525,7 +525,8 @@ func TestSASTCapE2E(t *testing.T) {
 	root := t.TempDir()
 	s, ctx := e2eService(t, root)
 	s.Images["bandit"], s.Images["gosec"], s.Images["opengrep"] = os.Getenv("BERITE_BANDIT_IMAGE"), os.Getenv("BERITE_GOSEC_IMAGE"), os.Getenv("BERITE_OPENGREP_IMAGE")
-	s.OpengrepRules, _ = filepath.Abs("../../rules")
+	// JavaScript rules only: Opengrep reports web.js alone, so only Bandit goes over the report cap at scan 2
+	s.OpengrepRules, _ = filepath.Abs("testdata/merge/rules-js")
 	s.SASTMinSeverity = "low"
 	app := filepath.Join(root, "app")
 	os.MkdirAll(filepath.Join(app, "gox"), 0o700)

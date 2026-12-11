@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: agent
+spec:
+  containers:
+    - name: agent
+      image: registry.example.test/agent:1.4
+      securityContext:
+        # ruleid: berite.yaml.privileged-container
+        privileged: true
+    - name: web
+      image: registry.example.test/web:2.0
+      securityContext:
+        # ok: berite.yaml.privileged-container
+        privileged: false
+---
+services:
+  builder:
+    image: registry.example.test/builder:3
+    # ruleid: berite.yaml.privileged-container
+    privileged: true
+  app:
+    image: registry.example.test/app:3
+    # ok: berite.yaml.privileged-container
+    read_only: true

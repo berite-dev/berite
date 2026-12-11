@@ -1,0 +1,24 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.python.jwt-verify-disabled
+    message: >-
+      A JWT is decoded without checking its signature (PyJWT options verify_signature False, verify=False, or the
+      none algorithm allowed). Anyone can then forge a token with any claims, such as another user's id.
+    severity: HIGH
+    languages: [python]
+    metadata:
+      cwe: ["CWE-347"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Decode with the key and a fixed list of algorithms: jwt.decode(token, key, algorithms=["HS256"]). Read
+        unverified headers only with jwt.get_unverified_header, never trust claims from them.
+    paths:
+      exclude: ["tests/", "test/", "*_test.py", "test_*.py"]
+    pattern-either:
+      - pattern: 'jwt.decode(..., options={..., "verify_signature": False, ...}, ...)'
+      - pattern: jwt.decode(..., verify=False, ...)
+      - pattern: jwt.decode(..., algorithms=[..., "none", ...], ...)
+      - pattern: 'jose.jwt.decode(..., options={..., "verify_signature": False, ...}, ...)'
+      - pattern: jwt.JWT().decode(..., do_verify=False, ...)

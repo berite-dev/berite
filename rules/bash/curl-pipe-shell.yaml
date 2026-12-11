@@ -1,0 +1,21 @@
+# Berite rule pack, Bash. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.bash.curl-pipe-shell
+    message: >-
+      A script is downloaded and run straight away (curl or wget piped into a shell, or run through sh -c "$(curl
+      ...)" or bash <(curl ...)), so nothing checks what runs. Whoever controls the server, the DNS answer or the
+      network path decides what code runs.
+    severity: HIGH
+    languages: [bash]
+    metadata:
+      cwe: ["CWE-494: Download of Code Without Integrity Check"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Download to a file, check it against a pinned SHA-256 (sha256sum -c) or a signature, then run it; or install
+        a package from the distribution.
+    pattern-either:
+      - pattern-regex: (?m)^[^#\n]*?\b(?:curl|wget)\b(?:[^|;&\n#]|\\\n)*\|[ \t]*(?:sudo[ \t]+(?:-\S+[ \t]+)*)?(?:env[ \t]+)?(?:/usr)?(?:/bin/)?(?:ba|z|da|k)?sh\b
+      - pattern-regex: (?m)^[^#\n]*?\b(?:ba|z|da|k)?sh[ \t]+(?:-\S+[ \t]+)*(?:-c[ \t]+)?["']?\$\([ \t]*(?:curl|wget)\b
+      - pattern-regex: (?m)^[^#\n]*?\b(?:ba|z|da|k)?sh[ \t]+(?:-\S+[ \t]+)*<\([ \t]*(?:curl|wget)\b

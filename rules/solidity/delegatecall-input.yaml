@@ -1,0 +1,65 @@
+# Berite rule pack, Solidity. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.solidity.delegatecall-input
+    message: >-
+      A public or external function delegatecalls an address its caller passes in, with no access check. The caller
+      can run any code with this contract's storage and balance: take ownership, or drain or destroy it.
+    severity: HIGH
+    languages: [solidity]
+    metadata:
+      cwe: ["CWE-829", "CWE-284"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Delegatecall only fixed or allow-listed implementation addresses, and put an access check (onlyOwner, a role)
+        on any function that may change the target.
+    # >>> shared Solidity test skip (rules/solidity/README.md); edit in gen.py, not here
+    # Foundry tests and scripts; each rule also skips contracts that inherit forge-std's Test
+    paths:
+      exclude: ["*.t.sol", "*.s.sol"]
+    # <<< shared Solidity test skip
+    match:
+      all:
+        - any:
+            - inside: 'function $F(..., $T $P, ...) external { ... }'
+            - inside: 'function $F(..., $T $P, ...) public { ... }'
+        - any:
+            - $P.delegatecall(...)
+            - address($P).delegatecall(...)
+            - Address.functionDelegateCall($P, ...)
+            - $P.functionDelegateCall(...)
+        # >>> shared Solidity access checks (rules/solidity/README.md); edit in gen.py, not here
+        # not in a function guarded by an access modifier (onlyOwner, onlyRole(...), auth, ...)
+        - not:
+            all:
+              - inside: 'function $FN(...) $MOD(...) { ... }'
+            where:
+              - metavariable: $MOD
+                regex: ^(?i)(only(?!(proxy|initializing|delegatecall|delegated|notdelegated|eoa|initialized|once)$)|.*(auth|owner|admin|role|govern|guardian|operator|restricted|whitelist|allowlist|permission|keeper|manager|controller|minter|dao|timelock))
+        # nor after a check of msg.sender in the body
+        - not:
+            inside: |
+              require(<... msg.sender ...>, ...);
+              ...
+        - not:
+            inside: |
+              if (<... msg.sender ...>) $THEN;
+              ...
+        - not:
+            all:
+              - inside: |
+                  $CHK(...);
+                  ...
+            where:
+              - metavariable: $CHK
+                regex: ^_?(check|only|require|authorize|auth|assert)
+        # nor in a function only this contract can reach
+        - not:
+            inside: 'function $FN(...) internal { ... }'
+        - not:
+            inside: 'function $FN(...) private { ... }'
+        # nor in a test contract
+        - not:
+            inside: 'contract $TC is ..., Test, ... { ... }'
+        # <<< shared Solidity access checks

@@ -1,0 +1,42 @@
+# Berite rule pack, C#. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.csharp.unsafe-deserialization
+    message: >-
+      The app reads data with a .NET serializer that rebuilds any type named in the data (BinaryFormatter,
+      SoapFormatter, NetDataContractSerializer, LosFormatter, ObjectStateFormatter, JavaScriptSerializer with a type
+      resolver). Bytes from an attacker can run code on the server while they are read.
+    severity: HIGH
+    languages: [csharp]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use a serializer that only builds the types you name (System.Text.Json, DataContractSerializer with known
+        types, XmlSerializer with a fixed type). For view state, keep MAC validation on and the machine key secret.
+    pattern-either:
+      # a reading call on one of these serializers (writing alone is harmless)
+      - patterns:
+          - pattern-either:
+              - pattern: new $FMT(...).$READ(...)
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          $F = new $FMT(...);
+                          ...
+                      - pattern-inside: |
+                          var $F = new $FMT(...);
+                          ...
+                      - pattern-inside: |
+                          $T $F = new $FMT(...);
+                          ...
+                  - pattern: $F.$READ(...)
+          - metavariable-regex:
+              metavariable: $FMT
+              regex: ^(\w+\.)*(BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter|ObjectStateFormatter)$
+          - metavariable-regex:
+              metavariable: $READ
+              regex: ^(Deserialize|UnsafeDeserialize|UnsafeDeserializeMethodResponse|ReadObject)$
+      - pattern: new JavaScriptSerializer(new SimpleTypeResolver())
+      - pattern: new XmlSerializer(Type.GetType(...), ...)

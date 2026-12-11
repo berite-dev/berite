@@ -1,0 +1,56 @@
+# Berite rule pack, C#. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.csharp.insecure-random
+    message: >-
+      System.Random makes a token, password, key or code. Its output can be predicted from a few values, so an
+      attacker can guess the secret.
+    severity: MEDIUM
+    languages: [csharp]
+    metadata:
+      cwe: ["CWE-330", "CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use RandomNumberGenerator (GetBytes, GetInt32, GetString) to make tokens, passwords, keys,
+        reset codes and salts.
+    patterns:
+      # a System.Random draw
+      - pattern-either:
+          - pattern: new Random(...).$F(...)
+          - pattern: Random.Shared.$F(...)
+          - patterns:
+              - pattern: (Random $R).$F(...)
+              # a fake-data library's Random property (test data), not System.Random
+              - pattern-not: $X.Random.$F(...)
+          - patterns:
+              - pattern: $R.$F(...)
+              - metavariable-regex:
+                  metavariable: $R
+                  regex: (?i)^_?(rand|rnd|random|rng|generator)\w*$
+              - metavariable-regex:
+                  metavariable: $F
+                  regex: ^Next
+              # a local made from another generator type (a secure wrapper): only System.Random counts
+              - pattern-not-inside: |
+                  using var $R = new $T(...);
+                  ...
+              - pattern-not-inside: |
+                  var $R = new $T(...);
+                  ...
+      # ... that becomes a secret-named variable, field or property, or is made in a method that makes one
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: $T $V = $E;
+                  - pattern-inside: $V = $E
+                  - pattern-inside: $O.$V = $E
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i)^_?\w*(token|secret|password|passwd|pwd|nonce|otp|salt|sessionid|apikey|api_key|csrf|resetcode|verificationcode|activationcode|captcha|authcode|smscode)$
+          - patterns:
+              - pattern-inside: |
+                  $RET $M(...) { ... }
+              - metavariable-regex:
+                  metavariable: $M
+                  regex: (?i)^(generate|create|new|make|random|gen|issue)\w*(token|secret|password|passwd|pwd|nonce|otp|salt|sessionid|apikey|key|code|captcha|pin)$

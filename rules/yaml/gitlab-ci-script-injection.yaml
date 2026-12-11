@@ -1,0 +1,20 @@
+# Berite rule pack, YAML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.yaml.gitlab-ci-script-injection
+    message: >-
+      A GitLab CI script runs a commit message, merge request title or description, or branch name as code (eval,
+      sh -c, bash -c). Whoever can push a branch or open a merge request then runs commands with the job's
+      variables and token.
+    severity: HIGH
+    languages: [yaml]
+    metadata:
+      cwe: ["CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use the variable as data only: quoted ("$CI_COMMIT_TITLE") as an argument, never inside eval or a -c string.
+    paths:
+      include: [".gitlab-ci.yml", ".gitlab-ci.yaml", "*.gitlab-ci.yml", "/.gitlab/ci/"]
+    # eval / sh -c / bash -c with a predefined variable that holds text from a push or merge request
+    pattern-regex: (?m)^[ \t]*(?:-[ \t]+)?[^\n#]*\b(?:eval|(?:ba|z|da|k)?sh[ \t]+-c)\b[^\n]*\$\{?CI_(?:COMMIT_(?:MESSAGE|TITLE|DESCRIPTION|TAG_MESSAGE|REF_NAME|BRANCH|AUTHOR)|MERGE_REQUEST_(?:TITLE|DESCRIPTION|SOURCE_BRANCH_NAME))\b

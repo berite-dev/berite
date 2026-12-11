@@ -1,0 +1,32 @@
+# Berite rule pack, Swift. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.swift.tls-trust-all
+    message: >-
+      TLS certificate checking is turned off: a URLSession challenge handler trusts the server without evaluating its
+      certificate, or Alamofire / SwiftNIO is set to skip verification. Anyone on the network path can pose as the
+      server and read or change the traffic.
+    severity: HIGH
+    languages: [swift]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Let the system evaluate the trust (performDefaultHandling, or SecTrustEvaluateWithError before useCredential);
+        to pin a certificate compare it after that evaluation passes. Keep certificateVerification at .fullVerification.
+    pattern-either:
+      # a challenge handler that answers with the server's own trust and never evaluates it
+      - patterns:
+          - pattern-inside: |
+              func urlSession(..., didReceive $CH: URLAuthenticationChallenge, ...) { $...BODY }
+          - pattern: 'URLCredential(trust: $T)'
+          - metavariable-pattern:
+              metavariable: $...BODY
+              patterns:
+                - pattern-regex: \A(?![\s\S]*(SecTrustEvaluate|\.evaluate\(|evaluateTrust|validate))[\s\S]
+      - pattern: DisabledTrustEvaluator()
+      - pattern: DisabledEvaluator()
+      - pattern: '$C.certificateVerification = .none'
+      - pattern: '$F(..., certificateVerification: .none, ...)'
+      - pattern: '$O.$F(..., certificateVerification: .none, ...)'

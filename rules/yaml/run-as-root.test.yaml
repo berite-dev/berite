@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          # ruleid: berite.yaml.run-as-root
+          image: registry.example.test/web:2.0
+        - name: worker
+          # ok: berite.yaml.run-as-root
+          image: registry.example.test/worker:2.0
+          securityContext:
+            runAsNonRoot: true
+        - name: legacy
+          # ok: berite.yaml.run-as-root
+          image: registry.example.test/legacy:1.0
+          securityContext:
+            # ruleid: berite.yaml.run-as-root
+            runAsUser: 0
+        - name: uid
+          # ok: berite.yaml.run-as-root
+          image: registry.example.test/uid:1.0
+          securityContext:
+            # ok: berite.yaml.run-as-root
+            runAsUser: 10001
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+spec:
+  template:
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      initContainers:
+        - name: wait
+          # ok: berite.yaml.run-as-root
+          image: registry.example.test/wait:1.0
+      containers:
+        - name: migrate
+          # ok: berite.yaml.run-as-root
+          image: registry.example.test/migrate:1.0
+---
+services:
+  app:
+    # ok: berite.yaml.run-as-root
+    image: registry.example.test/app:3

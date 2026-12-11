@@ -1,0 +1,23 @@
+# Berite rule pack, Go. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.go.tls-verify-disabled
+    message: >-
+      TLS certificate checks are turned off (InsecureSkipVerify set to true in a tls.Config). Anyone on the
+      network path can read and change the traffic (man in the middle).
+    severity: MEDIUM
+    languages: [go]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep verification on. For a private CA, add it to a cert pool and set tls.Config{RootCAs: pool}; for a
+        pinned certificate, use VerifyPeerCertificate or VerifyConnection, never InsecureSkipVerify.
+    paths:
+      exclude: ["*_test.go", "testdata/", "vendor/"]
+    pattern-either:
+      - patterns:
+          - pattern-inside: tls.Config{...}
+          - pattern: "InsecureSkipVerify: true"
+      - pattern: $C.InsecureSkipVerify = true

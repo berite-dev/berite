@@ -89,6 +89,17 @@ func TestRepoScanE2E(t *testing.T) {
 	os.Symlink("package.json", filepath.Join(work, ignoreName))
 	git(work, "add", ".")
 	git(work, "commit", "-q", "-m", "linked")
+	// "fixtures" is over half vendor/ (4 of 7 files) with main's .beriteignore; "fixtures2" changes it by one byte.
+	git(work, "checkout", "-q", "-b", "fixtures", "main")
+	for i := range 4 {
+		os.MkdirAll(filepath.Join(work, "vendor"), 0o755)
+		os.WriteFile(filepath.Join(work, "vendor", strconv.Itoa(i)+".txt"), []byte("x\n"), 0o644)
+	}
+	git(work, "add", ".")
+	git(work, "commit", "-q", "-m", "fixtures")
+	git(work, "checkout", "-q", "-b", "fixtures2")
+	os.WriteFile(filepath.Join(work, ignoreName), []byte("vendor/\n\n"), 0o644)
+	git(work, "commit", "-q", "-am", "fixtures2")
 	git(work, "checkout", "-q", "-b", "feature", "main")
 	key := make([]byte, 16)
 	rand.Read(key)
@@ -108,7 +119,7 @@ func TestRepoScanE2E(t *testing.T) {
 	git(work, "add", ".")
 	git(work, "commit", "-q", "-m", "feature")
 	prSHA := git(work, "rev-parse", "HEAD")
-	git(work, "push", "-q", bare, "main", "feature", "release", "linked")
+	git(work, "push", "-q", bare, "main", "feature", "release", "linked", "fixtures", "fixtures2")
 
 	// The git server: basic auth with the token, then git http-backend (CGI).
 	var authed, denied atomic.Int32
@@ -216,12 +227,42 @@ func TestRepoScanE2E(t *testing.T) {
 		t.Errorf("main rescan: %+v %s", sc3, sc3.ByKind)
 	}
 
+	// 4. A branch scan: main's .beriteignore applies in full on fixtures, whose own file is byte-identical to it, though
+	// vendor/ is over half its files; fixtures2's file differs by one byte, and with main's HEAD gone fixtures' own
+	// can't be compared: the 50 % check applies to both.
+	ignoreFile := func(ref string) string {
+		return string(runRepoScan(s.Create, fmt.Sprintf(`{"repo_id":%d,"ref":%q}`, repo.ID, ref), nil).IgnoreFile)
+	}
+	if got := ignoreFile("fixtures"); got != `{"gaps":0,"ignored":0,"patterns":1}` {
+		t.Errorf("fixtures, main's file: %s", got)
+	}
+	if got := ignoreFile("fixtures2"); got != `{"gaps":1,"ignored":0,"patterns":0}` {
+		t.Errorf("fixtures2, a changed file: %s", got)
+	}
+	git(bare, "symbolic-ref", "HEAD", "refs/heads/gone")
+	got := ignoreFile("fixtures")
+	git(bare, "symbolic-ref", "HEAD", "refs/heads/main")
+	if got != `{"gaps":1,"ignored":0,"patterns":0}` {
+		t.Errorf("fixtures, the default branch can't be fetched: %s", got)
+	}
+	// A PR/MR into fixtures: its target's file is main's, so it applies in full too; into fixtures2 it does not.
+	for _, c := range []struct {
+		target string
+		owners bool
+	}{{"fixtures", true}, {"fixtures2", false}} {
+		dir, _, _, ignore, err := s.clone(ctx, 1<<40+8, &s.GitHub, repoURL, "feature", c.target, "HEAD")
+		if err != nil || len(ignore) != 2 || (ignore[0].files == nil) != c.owners || ignore[1].files != nil {
+			t.Errorf("PR into %s: %+v %v", c.target, ignore, err)
+		}
+		os.RemoveAll(dir)
+	}
+
 	// The clone itself, kept for a look: the commit's files only (no .git, so no remote or config), no token, token file gone.
 	// As a PR scan without a known target: the default branch's .beriteignore comes back once (the target is the
-	// default branch: same commit), with main's tree; the head's own stays in the tree, unread.
+	// default branch: same commit), applied in full as the default branch's; the head's own stays in the tree, unread.
 	dir, commit, base, ignore, err := s.clone(ctx, 1<<40, &s.GitHub, repoURL, "feature", "HEAD", "HEAD")
 	if err != nil || commit != prSHA || base || len(ignore) != 1 || ignore[0].data == nil || *ignore[0].data != "vendor/\n" ||
-		strings.Join(ignore[0].files, " ") != ".beriteignore package-lock.json package.json" || len(ignore[0].vex) != 0 {
+		ignore[0].files != nil || len(ignore[0].vex) != 0 {
 		t.Fatalf("clone: %q base=%v ignore=%+v %v", commit, base, ignore, err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".vex/hide.json")); err != nil {
@@ -321,8 +362,8 @@ func TestRepoScanE2E(t *testing.T) {
 			}
 		}
 	}
-	if gitCreates != 11 { // 4 scans, the kept clone, the linked clone, the tag clone, too large (bytes, files), missing ref, the wrong token (a non-internal network is refused before Docker)
-		t.Errorf("%d git containers created, want 11", gitCreates)
+	if gitCreates != 16 { // 7 scans, 2 PR clones, the kept clone, the linked clone, the tag clone, too large (bytes, files), missing ref, the wrong token (a non-internal network is refused before Docker)
+		t.Errorf("%d git containers created, want 16", gitCreates)
 	}
 	if strings.Contains(logs.String(), token) {
 		t.Error("token in the log")

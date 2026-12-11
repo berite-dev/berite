@@ -1,0 +1,69 @@
+# Berite rule pack, C#. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.csharp.sql-string-built
+    message: >-
+      SQL text is joined with a value that is not a constant (+, string.Format, $"...{x}", StringBuilder) and run as
+      a query. If the value can come from a user, they can change the query (SQL injection).
+    severity: MEDIUM
+    languages: [csharp]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Keep the query text fixed and pass values as parameters (cmd.Parameters.AddWithValue, Dapper's parameter
+        object, FromSqlInterpolated). For a table, column or sort order, map the value to a fixed list of names.
+    mode: taint
+    paths:
+      exclude: ["*Tests.cs", "*Test.cs", "test/", "tests/", "Migrations/"]
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: '"$SQL" + $X'
+                  # constants (PascalCase or UPPER_CASE fields of a class), literals and numbers are fixed text
+                  - pattern-not: '"$SQL" + "$Y"'
+                  - pattern-not: '"$SQL" + $Y.$CONST'
+                  - pattern-not: '"$SQL" + (int $Y)'
+                  - pattern-not: '"$SQL" + (long $Y)'
+                  # a name of the database, schema, table or collation comes from settings, not from a user
+                  - metavariable-regex:
+                      metavariable: $X
+                      regex: ^(?![A-Z][A-Z0-9_]*$)(?![\w.]*(?i:schema|table|database|db_?name|collation|charset|settings|config)\w*$)
+                  - metavariable-regex:
+                      metavariable: $SQL
+                      regex: (?is)^"?\s*(select\s.*\bfrom\b|insert\s+into\b|update\s+\w+\s+set\b|delete\s+from\b|.*\s(where|and|or|having)\s+[\w.\[\]]+\s*(=|<>|!=|<=|>=|<|>|like|in)\s*\(?'?%?"?$|.*\border\s+by\s*"?$)
+              - patterns:
+                  - pattern-either:
+                      - pattern: string.Format("$SQL", ...)
+                      - pattern: String.Format("$SQL", ...)
+                  - metavariable-regex:
+                      metavariable: $SQL
+                      regex: (?is)^"?\s*(select\s.*\bfrom\b|insert\s+into\b|update\s+\w+\s+set\b|delete\s+from\b|.*\s(where|and|or|having)\s+[\w.\[\]]+\s*(=|<>|!=|<=|>=|<|>|like|in)\s*\(?'?%?"?$|.*\border\s+by\s*"?$)
+              - patterns:
+                  - pattern: $"...{$X}..."
+                  # the SQL words must be in this literal: [^"\\]|\\. never runs past its closing quote
+                  - pattern-regex: (?is)\$@?"\s*(select\s(?:[^"\\]|\\.)*\bfrom\b|insert\s+into\b|update\s+\w+\s+set\b|delete\s+from\b|(?:[^"\\]|\\.)*\s(where|and|or|having)\s+[\w.\[\]]+\s*(=|<>|!=|<=|>=|<|>|like|in)\s*\(?'?%?\{|(?:[^"\\]|\\.)*\border\s+by\s*\{)
+                  # every hole names the database, schema, table or collation: settings, not user input
+                  - pattern-not-regex: (?i)\$@?"(?:[^"\\{]|\\.|\{\{|\{[\w.]*(?:schema|table|database|db_?name|collation|charset|settings|config)\w*\})*"
+    pattern-sanitizers:
+      - pattern: int.Parse(...)
+      - pattern: long.Parse(...)
+      - pattern: Convert.ToInt32(...)
+      - pattern: Convert.ToInt64(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: new $CMD($Q, ...)
+                  - metavariable-regex:
+                      metavariable: $CMD
+                      regex: ^(\w+\.)*(Sql|SqlCe|Sqlite|OleDb|Odbc|Oracle|Npgsql|MySql|DB2|Db2|Fb)(Command|DataAdapter)$
+              - pattern: $C.CommandText = $Q
+              - patterns:
+                  - pattern: $O.$F($Q, ...)
+                  - metavariable-regex:
+                      metavariable: $F
+                      regex: ^(FromSqlRaw|ExecuteSqlRaw|ExecuteSqlRawAsync|SqlQueryRaw|SqlQuery|ExecuteSqlCommand|ExecuteSqlCommandAsync)$
+          - focus-metavariable: $Q

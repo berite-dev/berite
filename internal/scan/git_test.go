@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -222,20 +223,35 @@ func TestCloneScript(t *testing.T) {
 	git("tag", "main") // the tag shadows the branch for `git fetch <url> main`
 	git("checkout", "-q", "main")
 
-	// /tmp/ first: when TMPDIR is /tmp (as in CI), out itself starts with /tmp/ and must not be rewritten.
-	script := strings.Replace(strings.ReplaceAll(cloneScript, "/tmp/", scratch+"/"), "cd /out", "cd "+out, 1)
-	cmd := exec.Command("sh", "-c", script, "sh", "file://"+src, "main", "1000000", "1000", "main HEAD", strconv.Itoa(maxIgnoreBytes+1), "main")
-	cfg := append([]string{"protocol.file.allow=always"}, cloneConfig...)
-	cmd.Env = append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(len(cfg)))
-	for i, c := range cfg {
-		k, v, _ := strings.Cut(c, "=")
-		cmd.Env = append(cmd.Env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, k), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, v))
+	run := func(out, refs, soft string) ([]byte, error) {
+		os.MkdirAll(out, 0o700)
+		// /tmp/ first: when TMPDIR is /tmp (as in CI), out itself starts with /tmp/ and must not be rewritten.
+		script := strings.Replace(strings.ReplaceAll(cloneScript, "/tmp/", scratch+"/"), "cd /out", "cd "+out, 1)
+		cmd := exec.Command("sh", "-c", script, "sh", "file://"+src, "main", "1000000", "1000", refs, strconv.Itoa(maxIgnoreBytes+1), "main", soft)
+		cfg := append([]string{"protocol.file.allow=always"}, cloneConfig...)
+		cmd.Env = append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(len(cfg)))
+		for i, c := range cfg {
+			k, v, _ := strings.Cut(c, "=")
+			cmd.Env = append(cmd.Env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, k), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, v))
+		}
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		b, err := cmd.Output()
+		if err != nil {
+			err = fmt.Errorf("%w\n%s", err, stderr.String())
+		}
+		return b, err
 	}
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	b, err := cmd.Output()
+	// A branch scan's default branch section is soft: a branch that can't be fetched ends the sections; else it fails.
+	if b, err := run(filepath.Join(tmp, "soft"), "gone", "1"); err != nil || bytes.Contains(b, []byte(baseMarker)) {
+		t.Errorf("soft, a missing branch: %v\n%s", err, b)
+	}
+	if _, err := run(filepath.Join(tmp, "hard"), "gone", ""); err == nil {
+		t.Error("a PR scan's missing target branch did not fail the clone")
+	}
+	b, err := run(out, "main HEAD", "")
 	if err != nil {
-		t.Fatalf("cloneScript: %v\n%s", err, stderr.String())
+		t.Fatalf("cloneScript: %v", err)
 	}
 	head, sections, ok := strings.Cut(string(b), "\n"+baseMarker+"\n")
 	if commit, _, _ := strings.Cut(head, "\n"); !ok || commit != mainSHA {
@@ -256,6 +272,24 @@ func TestCloneScript(t *testing.T) {
 	// A cut-off section is an error, not a shorter list.
 	if _, err := parseBases(baseMarker + "\n" + sections[:len(sections)-3]); err == nil {
 		t.Error("parseBases accepted a truncated section")
+	}
+	// An unborn remote HEAD with a branch named HEAD on release's commit: `git fetch <url> HEAD` takes that branch,
+	// ls-remote prints no HEAD line, so the section is not the default branch's and a ref=HEAD scan isn't one either.
+	git("update-ref", "refs/heads/HEAD", git("rev-parse", "release"))
+	git("symbolic-ref", "HEAD", "refs/heads/gone")
+	b, err = run(filepath.Join(tmp, "unborn"), "HEAD", "1")
+	if err != nil {
+		t.Fatalf("cloneScript, unborn HEAD: %v", err)
+	}
+	head, sections, _ = strings.Cut(string(b), "\n"+baseMarker+"\n")
+	lines := strings.Split(strings.TrimSpace(head), "\n")
+	sha, base := remoteHead(lines[1:], "HEAD", lines[0])
+	bases, err = parseBases(baseMarker + "\n" + sections)
+	if err != nil || len(bases) != 1 || bases[0].data != "vendor/\nsrc/\n" {
+		t.Fatalf("unborn HEAD sections: %v %+v\n%s", err, bases, b)
+	}
+	if src := baseIgnores(bases, []string{"HEAD"}, sha); sha != "" || base || len(src) != 1 || src[0].err == nil {
+		t.Errorf("unborn HEAD: sha %q base %v sources %+v, want no default branch", sha, base, src)
 	}
 }
 

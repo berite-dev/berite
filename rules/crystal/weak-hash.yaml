@@ -1,0 +1,47 @@
+# Berite rule pack, Crystal. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.crystal.weak-hash
+    message: >-
+      A password is hashed with MD5 or SHA-1. These hashes are fast, so a leaked hash is cracked quickly.
+    severity: MEDIUM
+    languages: [crystal]
+    metadata:
+      cwe: ["CWE-328", "CWE-916"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Hash passwords with Crypto::Bcrypt::Password.create(password) and check them with
+        Crypto::Bcrypt::Password.new(hash).verify(password).
+    # tests, and breach checks: the Have I Been Pwned range API takes the SHA-1 of the password by design
+    paths:
+      exclude: ["spec/", "*_spec.cr", "*hibp*", "*pwned*"]
+    patterns:
+      - pattern-either:
+          - pattern: Digest::MD5.$F(...)
+          - pattern: Digest::SHA1.$F(...)
+          - pattern: OpenSSL::Digest.new("md5")
+          - pattern: OpenSSL::Digest.new("MD5")
+          - pattern: OpenSSL::Digest.new("sha1")
+          - pattern: OpenSSL::Digest.new("SHA1")
+      - pattern-either:
+          # hashing a password-named value
+          - patterns:
+              - pattern: $H.$F($X, ...)
+              - metavariable-regex:
+                  metavariable: $X
+                  regex: (?i).*(passw|pwd|passphrase)
+          - patterns:
+              - pattern: $H.$F(...) { |$C| $C.update($X) }
+              - metavariable-regex:
+                  metavariable: $X
+                  regex: (?i).*(passw|pwd|passphrase)
+          # or any weak hash inside a method named for passwords
+          - patterns:
+              - pattern-inside: |
+                  def $M(...)
+                    ...
+                  end
+              - metavariable-regex:
+                  metavariable: $M
+                  regex: (?i).*(passw|pwd|passphrase)

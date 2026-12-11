@@ -1,0 +1,79 @@
+# Berite rule pack, Go. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.go.sql-string-built
+    message: >-
+      SQL text is built with fmt.Sprintf or + from a value and then run (database/sql, sqlx, pgx, GORM Raw and
+      Exec). If the value can ever come from a user, the query can be changed (SQL injection).
+    severity: MEDIUM
+    languages: [go]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Pass values as query arguments (db.Query("... WHERE id = $1", id)) and map table, column and sort names
+        to a fixed list.
+    paths:
+      exclude: ["*_test.go", "testdata/", "vendor/", "migrations/"]
+    patterns:
+      - pattern-either:
+          # built inline in the call (the query first, or after a context)
+          - patterns:
+              - pattern-either:
+                  - pattern: $DB.$M($Q, ...)
+                  - pattern: $DB.$M($CTX, $Q, ...)
+              - metavariable-regex:
+                  metavariable: $M
+                  regex: ^(Query|QueryRow|Exec|Prepare|QueryContext|QueryRowContext|ExecContext|PrepareContext|Queryx|QueryRowx|QueryxContext|QueryRowxContext|MustExec|NamedExec|NamedQuery|Raw|Select|Get|SelectContext|GetContext)$
+          # built in a variable first: the finding is where the text is built
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      $V := $Q
+                      ...
+                      $DB.$M($V, ...)
+                  - pattern-inside: |
+                      $V := $Q
+                      ...
+                      $DB.$M($CTX, $V, ...)
+                  - pattern-inside: |
+                      $V = $Q
+                      ...
+                      $DB.$M($V, ...)
+                  - pattern-inside: |
+                      $V = $Q
+                      ...
+                      $DB.$M($CTX, $V, ...)
+              - metavariable-regex:
+                  metavariable: $M
+                  regex: ^(Query|QueryRow|Exec|Prepare|QueryContext|QueryRowContext|ExecContext|PrepareContext|Queryx|QueryRowx|QueryxContext|QueryRowxContext|MustExec|NamedExec|NamedQuery|Raw)$
+              - pattern-either:
+                  - pattern: $V := $Q
+                  - pattern: $V = $Q
+      - metavariable-pattern:
+          metavariable: $Q
+          patterns:
+            - pattern-either:
+                - pattern: fmt.Sprintf("$S", ...)
+                - pattern: '"$S" + $X'
+            # only numbers or placeholders formatted in
+            - pattern-not: fmt.Sprintf("$S", strings.Join(...))
+            - pattern-not: fmt.Sprintf("$S", strings.Repeat(...))
+            - pattern-not: fmt.Sprintf("$S", strings.Repeat(...) + $Y)
+            - pattern-not: '"$S" + strings.Repeat(...)'
+            - pattern-not: '"$S" + strings.Join(...)'
+            - pattern-not: '"$S" + strconv.Itoa(...)'
+            # a part built by a call (a condition builder, an identifier quoter) is not a plain value
+            - pattern-not: '"$S" + $F(...)'
+            - pattern-not: '"$S" + $F(...) + "$T"'
+      # the text starts like a query
+      - metavariable-regex:
+          metavariable: $Q
+          regex: (?is)^(fmt\.Sprintf\()?\s*["`]\s*(select|insert|update|delete|replace|merge|with)\s
+      # a value named like a column, table or sort order is usually the app's own identifier (the taint rule still
+      # reports one that comes from a request)
+      - metavariable-regex:
+          metavariable: $Q
+          regex: (?is)^(?!.*([+,]\s*[\w.]*(column|table|order|sort|field|cols|limit|offset)\w*\s*([+,)]|$)))
+      - focus-metavariable: $Q

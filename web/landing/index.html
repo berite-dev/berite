@@ -116,8 +116,8 @@
           <li><span class="what">Container images</span><span class="line">Images already on your Docker host: their packages, secrets in every layer, risky settings, and the certificates and keys inside.</span></li>
           <li><span class="what">Imported SBOMs</span><span class="line">Software bills of materials from other tools or vendors, checked against the same vulnerability and licence data.</span></li>
           <li><span class="what">Licences</span><span class="line">Packages whose licence is on your deny list.</span></li>
-          <li><span class="what">Infrastructure code</span><span class="line">Misconfigured Terraform, Dockerfiles, Kubernetes manifests and Helm charts.</span></li>
-          <li><span class="what">Code</span><span class="line">Python, Go, JavaScript, TypeScript, Ruby and Rust, plus SARIF from the tools you already run.</span></li>
+          <li><span class="what">Infrastructure code</span><span class="line">Misconfigured Terraform, Dockerfiles, Kubernetes manifests, Helm charts and CI workflows.</span></li>
+          <li><span class="what">Code</span><span class="line">30+ languages, plus SARIF from the tools you already run.</span></li>
           <li><span class="what">Web apps</span><span class="line">Detection-only checks on web apps you allow-list. Nothing that attacks or changes them.</span><span class="when">Off by default</span></li>
           <li id="feature-cloud"><span class="what">Cloud accounts</span><span class="line">Read-only checks of your AWS, Azure, Google Cloud and Oracle Cloud (OCI) accounts.</span></li>
         </ul>
@@ -145,7 +145,7 @@
         <dt>Imported SBOMs</dt><dd>Grype 0.122.0, OSV-Scanner 2.7.1, Grant 0.8.0</dd>
         <dt>Licences</dt><dd>Grant 0.8.0</dd>
         <dt>Infrastructure code</dt><dd>Trivy 0.76.2</dd>
-        <dt>Code</dt><dd>Bandit 1.9.4, gosec 2.30.0, Opengrep 2.0.0 with Berite’s own rules</dd>
+        <dt>Code</dt><dd>Bandit 1.9.4, gosec 2.30.0, Opengrep 2.1.0 with Berite’s own rules</dd>
         <dt>Web apps</dt><dd>ZAP 2.17.0, Nuclei 3.11.1, Artemis 4.0.0 (opt-in)</dd>
         <dt>Cloud accounts</dt><dd>Prowler 5.50.0</dd>
       </dl>

@@ -1,0 +1,37 @@
+<!-- Test cases for berite.templates.ejs-unescaped-output (opengrep --test). AGPL-3.0, see LICENSE. -->
+<%- include('partials/header', { title: title }) %>
+<article>
+  <!-- ruleid: berite.templates.ejs-unescaped-output -->
+  <div class="bio"><%- user.bio %></div>
+  <!-- ruleid: berite.templates.ejs-unescaped-output -->
+  <p><%- comments[i].text -%></p>
+  <!-- ruleid: berite.templates.ejs-unescaped-output -->
+  <script>var state = <%- JSON.stringify(state) %>;</script>
+  <!-- ruleid: berite.templates.ejs-unescaped-output -->
+  <div><%- marked(post.body) %></div>
+  <!-- ruleid: berite.templates.ejs-unescaped-output -->
+  <p><%- user.signature || '' %></p>
+
+  <!-- ok: berite.templates.ejs-unescaped-output -->
+  <article><%- post.content %></article>
+  <!-- ok: berite.templates.ejs-unescaped-output -->
+  <a href="<%- url_for(post.path) %>">Post</a>
+  <!-- ok: berite.templates.ejs-unescaped-output -->
+  <%- list_categories({show_count: true}) %>
+  <!-- ok: berite.templates.ejs-unescaped-output -->
+  <div class="bio"><%= user.bio %></div>
+  <!-- ok: berite.templates.ejs-unescaped-output -->
+  <%- include('partials/footer') %>
+  <!-- ok: berite.templates.ejs-unescaped-output -->
+  <main><%- body %></main>
+  <!-- ok: berite.templates.ejs-unescaped-output -->
+  <%- partial('_partial/article', { post: post }) %>
+  <!-- ok: berite.templates.ejs-unescaped-output -->
+  <p><%- __('footer.copyright') %></p>
+  <!-- ok: berite.templates.ejs-unescaped-output -->
+  <p><%- '<br>' %></p>
+  <!-- ok: berite.templates.ejs-unescaped-output -->
+  <div><%- summaryHtml %></div>
+  <!-- ok: berite.templates.ejs-unescaped-output -->
+  <p><%- t('greeting') %></p>
+</article>

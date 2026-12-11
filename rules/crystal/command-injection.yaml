@@ -1,0 +1,63 @@
+# Berite rule pack, Crystal. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.crystal.command-injection
+    message: >-
+      Request data reaches a shell command (system, Process.run or Process.new with shell: true) or picks the program
+      Process runs. An attacker can run any command on the server.
+    severity: HIGH
+    languages: [crystal]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Run a fixed program without a shell and pass request values as arguments: Process.run("convert", args: [file,
+        out]). Check each value against an allow list.
+    mode: taint
+    # >>> shared Crystal request sources (rules/crystal/README.md); edit in gen.py, not here
+    # specs call handlers with made-up requests
+    paths:
+      exclude: ["spec/", "*_spec.cr"]
+    pattern-sources:
+      # Kemal: env.params.query / body / url / json / files
+      - patterns:
+          - pattern-either:
+              - pattern: $ENV.params.$K
+              - pattern: $ENV.params.$K[$X]
+              - pattern: $ENV.params.$K[$X]?
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^(query|body|url|json|files)$
+      # the HTTP::Request a client sends (Kemal's env.request, Lucky's request, a plain HTTP::Server handler)
+      - patterns:
+          - pattern: $CTX.request.$F
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(headers|cookies|body|query|query_params|form_params|resource|path)$
+      # Lucky and Amber controller params
+      - pattern: params.get($X)
+      - pattern: params.get?($X)
+      - pattern: params.nested($X)
+      - pattern: params[$X]
+      - pattern: params[$X]?
+    # a number parsed from the value is no longer request text
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $X.$F
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^to_(i|u|f)(8|16|32|64|128)?\??$
+    # <<< shared Crystal request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              # system always runs its command through /bin/sh
+              - pattern: system($X, ...)
+              # with shell: true the command is a shell line; without it, the first argument is still the program
+              - pattern: Process.run($X, ...)
+              - pattern: Process.new($X, ...)
+              - pattern: Process.exec($X, ...)
+              - pattern: "Process.run(..., command: $X, ...)"
+              - pattern: "Process.new(..., command: $X, ...)"
+          - focus-metavariable: $X

@@ -1,0 +1,19 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.gets
+    message: >-
+      gets() reads a line with no length limit. Any line longer than the buffer overwrites the memory after it, so the
+      function was removed from C11.
+    severity: HIGH
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-242"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use fgets(buf, sizeof buf, stdin) and strip the newline, or getline() for lines of any length.
+    pattern-either:
+      - pattern: gets($B)
+      - pattern: std::gets($B)
+      - pattern: _getws($B)

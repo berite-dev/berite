@@ -1,0 +1,22 @@
+# Berite rule pack, XML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep reads XML here as text. The attribute exists only on an Android manifest's <application> element.
+rules:
+  - id: berite.xml.android-debuggable
+    message: >-
+      An Android app is built debuggable (android:debuggable="true" in its manifest). On any device, a debugger can
+      attach to the released app and read or change its data and code at run time.
+    severity: MEDIUM
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-489"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Remove android:debuggable from the manifest: the Android build sets it for debug builds only.
+    paths:
+      include: ["*.xml"]
+      # debug source sets and build output are debug builds on purpose
+      exclude: ["debug/", "build/"]
+    pattern-regex: >-
+      <application\b[^>]*?\sandroid:debuggable\s*=\s*["']true["']

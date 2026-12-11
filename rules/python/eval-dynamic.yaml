@@ -1,0 +1,30 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.python.eval-dynamic
+    message: >-
+      eval or exec runs a string that is not fixed in the code. If any part of it can come from a user or a file
+      they control, they can run any Python code on the server.
+    severity: MEDIUM
+    languages: [python]
+    metadata:
+      # 78 too: other scanners file eval and exec under it, so their finding on the same line merges with this one
+      cwe: ["CWE-95", "CWE-78"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Parse instead of evaluating: ast.literal_eval for Python literals, json.loads for data, getattr on an
+        allow list or a dict of functions for dynamic dispatch.
+    paths:
+      exclude: ["tests/", "test/", "*_test.py", "test_*.py", "setup.py", "conftest.py"]
+    patterns:
+      - pattern-either:
+          - pattern: eval($X, ...)
+          - pattern: exec($X, ...)
+      - metavariable-pattern:
+          metavariable: $X
+          patterns:
+            - pattern-not: '"..."'
+            # a code object compiled from a constant
+            - pattern-not: compile("...", ...)
+      - focus-metavariable: $X

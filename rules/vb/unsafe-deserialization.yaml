@@ -1,0 +1,41 @@
+# Berite rule pack, Visual Basic. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.vb.unsafe-deserialization
+    message: >-
+      The app reads data with a .NET serializer that rebuilds any type named in the data (BinaryFormatter,
+      SoapFormatter, NetDataContractSerializer, LosFormatter, ObjectStateFormatter). Bytes from an attacker can run code on
+      the server while they are read.
+    severity: HIGH
+    languages: [vb]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use a serializer that only builds the types you name (System.Text.Json, DataContractSerializer with known types,
+        XmlSerializer with a fixed type).
+    patterns:
+      - pattern-either:
+          - pattern: New $FMT(...).$READ(...)
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      Dim $F As New $FMT(...)
+                      ...
+                  - pattern-inside: |
+                      Dim $F = New $FMT(...)
+                      ...
+                  - pattern-inside: |
+                      Dim $F As $T = New $FMT(...)
+                      ...
+                  - pattern-inside: |
+                      $F = New $FMT(...)
+                      ...
+              - pattern: $F.$READ(...)
+      - metavariable-regex:
+          metavariable: $FMT
+          regex: ^(\w+\.)*(BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter|ObjectStateFormatter)$
+      - metavariable-regex:
+          metavariable: $READ
+          regex: ^(Deserialize|UnsafeDeserialize|ReadObject)$

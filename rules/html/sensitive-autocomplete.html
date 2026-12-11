@@ -1,0 +1,30 @@
+<!-- Test cases for berite.html.sensitive-autocomplete (opengrep --test). AGPL-3.0, see LICENSE. -->
+<form method="post" action="/pay">
+  <!-- ruleid: berite.html.sensitive-autocomplete -->
+  <input type="text" name="password">
+  <!-- ruleid: berite.html.sensitive-autocomplete -->
+  <input type="text" name="card_cvv" maxlength="4">
+  <!-- ruleid: berite.html.sensitive-autocomplete -->
+  <input id="cvc" inputmode="numeric" autocomplete="on">
+  <!-- ruleid: berite.html.sensitive-autocomplete -->
+  <input name="user[pin]" inputmode="numeric">
+  <!-- ruleid: berite.html.sensitive-autocomplete -->
+  <input type="tel" name="otp_code">
+
+  <!-- ok: berite.html.sensitive-autocomplete -->
+  <input type="password" name="password" autocomplete="on">
+  <!-- ok: berite.html.sensitive-autocomplete -->
+  <input type="password" name="pin">
+  <!-- ok: berite.html.sensitive-autocomplete -->
+  <input type="text" name="card_cvv" autocomplete="cc-csc">
+  <!-- ok: berite.html.sensitive-autocomplete -->
+  <input type="text" name="otp" autocomplete="one-time-code">
+  <!-- ok: berite.html.sensitive-autocomplete -->
+  <input type="hidden" name="security_code_required" value="1">
+  <!-- ok: berite.html.sensitive-autocomplete -->
+  <input type="checkbox" name="show_password">
+  <!-- ok: berite.html.sensitive-autocomplete -->
+  <input type="text" name="shipping_address">
+  <!-- ok: berite.html.sensitive-autocomplete -->
+  <input type="text" name="spinner">
+</form>

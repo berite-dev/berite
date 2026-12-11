@@ -1,0 +1,40 @@
+# Berite rule pack, C#. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.csharp.cookie-insecure
+    message: >-
+      A cookie is set without the Secure or HttpOnly flag (Secure = false, HttpOnly = false, CookieSecurePolicy.None,
+      or a Web Forms HttpCookie that never gets HttpOnly). It can leak over plain HTTP or be read by script after an
+      XSS.
+    severity: MEDIUM
+    languages: [csharp]
+    metadata:
+      cwe: ["CWE-614", "CWE-1004"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Set Secure = true and HttpOnly = true (CookieOptions, HttpCookie), SecurePolicy = CookieSecurePolicy.Always for
+        auth and session cookies, and requireSSL / httpOnlyCookies in web.config for Web Forms apps.
+    paths:
+      exclude: ["*Tests.cs", "*Test.cs", "test/", "tests/"]
+    pattern-either:
+      - pattern: $C.Secure = false
+      - pattern: $C.HttpOnly = false
+      - pattern: 'new $T { ..., Secure = false, ... }'
+      - pattern: 'new $T { ..., HttpOnly = false, ... }'
+      - pattern: $C.SecurePolicy = CookieSecurePolicy.None
+      - pattern: 'new $T { ..., SecurePolicy = CookieSecurePolicy.None, ... }'
+      - pattern: $C.Secure = CookieSecurePolicy.None
+      - pattern: $C.HttpOnly = HttpOnlyPolicy.None
+      # a System.Web cookie is not HttpOnly unless the code (or web.config) says so
+      - patterns:
+          - pattern: new HttpCookie(...)
+          - pattern-not: 'new HttpCookie(...) { ..., HttpOnly = true, ... }'
+          - pattern-not-inside: |
+              $C = new HttpCookie(...);
+              ...
+              $C.HttpOnly = true;
+          - pattern-not-inside: |
+              var $C = new HttpCookie(...);
+              ...
+              $C.HttpOnly = true;

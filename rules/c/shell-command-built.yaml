@@ -1,0 +1,63 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.shell-command-built
+    message: >-
+      A shell command is built from a variable (sprintf with %s, or string concatenation) and run with system or
+      popen. If the value can hold shell syntax (; | $() or a quote), it runs other commands.
+    severity: MEDIUM
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Run the program with fork and execv or posix_spawn and pass each value as its own argument instead of building
+        shell text.
+    patterns:
+      - pattern-either:
+          # C: the command text formatted into a buffer with a %s of a variable
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      snprintf($C, $N, $F, ..., $V, ...);
+                      ...
+                  - pattern-inside: |
+                      sprintf($C, $F, ..., $V, ...);
+                      ...
+              - metavariable-regex:
+                  metavariable: $F
+                  regex: ^"(.*[^%])?(%%)*%-?[0-9]*(\.[0-9]+)?s
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: ^(?!(L|u8|u|U)?")
+              - pattern-either:
+                  - pattern: system($C)
+                  - pattern: popen($C, ...)
+          # C++: a std::string joined from a variable
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      std::string $C = <... $A + $V ...>;
+                      ...
+                  - pattern-inside: |
+                      $C = <... $A + $V ...>;
+                      ...
+                  - pattern-inside: |
+                      $C += $V;
+                      ...
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: ^(?!(L|u8|u|U)?")
+              - pattern-either:
+                  - pattern: system($C.c_str())
+                  - pattern: std::system($C.c_str())
+                  - pattern: popen($C.c_str(), ...)
+          - patterns:
+              - pattern-either:
+                  - pattern: system(<... $A + $V ...>.c_str())
+                  - pattern: std::system(<... $A + $V ...>.c_str())
+                  - pattern: popen(<... $A + $V ...>.c_str(), ...)
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: ^(?!(L|u8|u|U)?")

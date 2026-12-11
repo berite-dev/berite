@@ -1,0 +1,53 @@
+# Berite rule pack, Move. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.move.aptos-predictable-randomness
+    message: >-
+      A timestamp, block height or transaction hash is used as a random value (in a function or variable named for
+      randomness, a lottery, a winner or a draw). Validators and callers can predict or pick these values and win.
+    severity: MEDIUM
+    languages: [move_on_aptos]
+    metadata:
+      cwe: ["CWE-330"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use the on-chain randomness API (aptos_framework::randomness, for example randomness::u64_range) from a
+        private entry function marked #[randomness].
+    # >>> shared Move test skip (rules/move/README.md); edit in gen.py, not here
+    # Move unit tests run with made-up signers and objects
+    paths:
+      exclude: ["tests/", "*_tests.move", "*_test.move"]
+    # <<< shared Move test skip
+    patterns:
+      # >>> shared Aptos guard (rules/move/README.md); edit in gen.py, not here
+      # an Aptos module names the Aptos framework or takes a &signer
+      - pattern-regex: (?s)\A(?=.*(\baptos_\w+::|&signer\b)).*
+      # <<< shared Aptos guard
+      - pattern-either:
+          # in a function named for randomness, a value taken modulo or hashed
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: fun $F(...) { ... }
+                  - pattern-inside: "fun $F(...): $_ { ... }"
+              - metavariable-regex:
+                  metavariable: $F
+                  regex: (?i).*(random|rand_|rng|lottery|raffle|winner|dice|roll|shuffle|seed|draw|pick|gacha|lucky)
+              - pattern-either:
+                  - pattern-inside: $A % $B
+                  - pattern-inside: hash::$H(...)
+                  - pattern-inside: aptos_hash::$H(...)
+                  - pattern-inside: bcs::to_bytes(...)
+          - patterns:
+              - pattern-inside: let $V = $E;
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i).*(random|rand|rng|lottery|raffle|winner|dice|roll|shuffle|seed|draw|pick|lucky)
+      - pattern-either:
+          - pattern: timestamp::now_seconds()
+          - pattern: timestamp::now_microseconds()
+          - pattern: block::get_current_block_height()
+          - pattern: transaction_context::get_transaction_hash()
+          - pattern: transaction_context::generate_auid_address()
+          - pattern: transaction_context::generate_unique_address()
+          - pattern: transaction_context::get_script_hash()

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test cases for berite.xml.android-cleartext-traffic (opengrep --test). AGPL-3.0, see LICENSE. -->
+<root xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- ruleid: berite.xml.android-cleartext-traffic -->
+  <application android:label="@string/app_name" android:usesCleartextTraffic="true"/>
+  <network-security-config>
+    <!-- ruleid: berite.xml.android-cleartext-traffic -->
+    <base-config cleartextTrafficPermitted="true">
+      <trust-anchors><certificates src="system"/></trust-anchors>
+    </base-config>
+
+    <!-- ok: berite.xml.android-cleartext-traffic -->
+    <base-config cleartextTrafficPermitted="false"/>
+    <!-- ok: berite.xml.android-cleartext-traffic -->
+    <domain-config cleartextTrafficPermitted="true">
+      <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+  </network-security-config>
+  <!-- ok: berite.xml.android-cleartext-traffic -->
+  <application android:label="@string/app_name" android:usesCleartextTraffic="false"/>
+</root>

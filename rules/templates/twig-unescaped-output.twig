@@ -1,0 +1,36 @@
+<!-- Test cases for berite.templates.twig-unescaped-output (opengrep --test). AGPL-3.0, see LICENSE. -->
+{% extends 'base.html.twig' %}
+
+{% block body %}
+<!-- ruleid: berite.templates.twig-unescaped-output -->
+<div class="bio">{{ user.bio|raw }}</div>
+<!-- ruleid: berite.templates.twig-unescaped-output -->
+<p>{{ comment.body | markdown_to_html | raw }}</p>
+<!-- ruleid: berite.templates.twig-unescaped-output -->
+<p>{{- message|trans|raw -}}</p>
+<!-- ruleid: berite.templates.twig-unescaped-output -->
+{% autoescape false %}
+  <p>{{ note }}</p>
+{% endautoescape %}
+
+<!-- ok: berite.templates.twig-unescaped-output -->
+<div class="bio">{{ user.bio }}</div>
+<!-- ok: berite.templates.twig-unescaped-output -->
+<p>{{ '<br>'|raw }}</p>
+<!-- ok: berite.templates.twig-unescaped-output -->
+<p>{{ comment.body|sanitize_html|raw }}</p>
+<!-- ok: berite.templates.twig-unescaped-output -->
+<script>var data = {{ data|json_encode|raw }};</script>
+<!-- ok: berite.templates.twig-unescaped-output -->
+<div>{{ form_widget(form.name)|raw }}</div>
+<!-- ok: berite.templates.twig-unescaped-output -->
+<div>{{ include('partials/nav.html.twig')|raw }}</div>
+<!-- ok: berite.templates.twig-unescaped-output -->
+<div>{{ body_html|raw }}</div>
+<!-- ok: berite.templates.twig-unescaped-output -->
+<p>{{ app.request.query.get('q')|raw }}</p>
+<!-- ok: berite.templates.twig-unescaped-output -->
+<p>{{ rawness }}</p>
+<!-- ok: berite.templates.twig-unescaped-output -->
+{% autoescape 'html' %}<p>{{ note }}</p>{% endautoescape %}
+{% endblock %}

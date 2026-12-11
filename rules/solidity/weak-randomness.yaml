@@ -1,0 +1,56 @@
+# Berite rule pack, Solidity. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.solidity.weak-randomness
+    message: >-
+      A random number is made from block data (block.timestamp, block.number, blockhash, block.prevrandao or
+      block.difficulty). Validators can steer these values, and any contract can compute the same number in the same
+      block, so the outcome is predictable.
+    severity: HIGH
+    languages: [solidity]
+    metadata:
+      cwe: ["CWE-330", "CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use a verifiable randomness source (a VRF oracle) or a commit-reveal scheme in which players commit to secrets
+        before the outcome is drawn.
+    # >>> shared Solidity test skip (rules/solidity/README.md); edit in gen.py, not here
+    # Foundry tests and scripts; each rule also skips contracts that inherit forge-std's Test
+    paths:
+      exclude: ["*.t.sol", "*.s.sol"]
+    # <<< shared Solidity test skip
+    patterns:
+      - pattern-not-inside: 'contract $TC is ..., Test, ... { ... }'
+      - pattern-either:
+          # a hash of block data taken modulo n: a draw
+          - patterns:
+              - pattern: $E % $N
+              - metavariable-pattern:
+                  metavariable: $E
+                  pattern-either:
+                    - pattern: keccak256(<... block.timestamp ...>)
+                    - pattern: keccak256(<... block.number ...>)
+                    - pattern: keccak256(<... block.difficulty ...>)
+                    - pattern: keccak256(<... block.prevrandao ...>)
+                    - pattern: keccak256(<... blockhash(...) ...>)
+                    - pattern: keccak256(<... now ...>)
+                    - pattern: blockhash(...)
+                    - pattern: block.prevrandao
+                    - pattern: block.difficulty
+          # a value named like a random number, seed or winner made from block data
+          - patterns:
+              - pattern-either:
+                  - pattern: $T $V = $E;
+                  - pattern: $V = $E;
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i)^.*(rand|seed|lottery|winner|lucky|dice)
+              - metavariable-pattern:
+                  metavariable: $E
+                  pattern-either:
+                    - pattern: block.timestamp
+                    - pattern: block.number
+                    - pattern: block.difficulty
+                    - pattern: block.prevrandao
+                    - pattern: blockhash(...)

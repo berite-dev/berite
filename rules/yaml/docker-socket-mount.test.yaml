@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ci-runner
+spec:
+  containers:
+    - name: runner
+      image: registry.example.test/runner:1.0
+      volumeMounts:
+        - name: docker
+          mountPath: /var/run/docker.sock
+  # ruleid: berite.yaml.docker-socket-mount
+  volumes:
+    - name: docker
+      hostPath:
+        path: /var/run/docker.sock
+    - name: containerd
+      hostPath:
+        path: /run/containerd/containerd.sock
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: data
+spec:
+  containers:
+    - name: app
+      image: registry.example.test/app:1.0
+  # ok: berite.yaml.docker-socket-mount
+  volumes:
+    - name: data
+      hostPath:
+        path: /srv/data
+---
+services:
+  watcher:
+    image: registry.example.test/watcher:2
+    # ruleid: berite.yaml.docker-socket-mount
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./data:/data
+  proxy:
+    image: registry.example.test/proxy:2
+    # ruleid: berite.yaml.docker-socket-mount
+    volumes:
+      - type: bind
+        source: /run/docker.sock
+        target: /var/run/docker.sock
+    command: ["--socket", "/var/run/docker.sock"]
+  app:
+    image: registry.example.test/app:2
+    # ok: berite.yaml.docker-socket-mount
+    volumes:
+      - ./data:/data
+    # ok: berite.yaml.docker-socket-mount
+    environment:
+      DOCKER_HOST: unix:///var/run/docker.sock

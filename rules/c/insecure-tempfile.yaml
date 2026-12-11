@@ -1,0 +1,23 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.insecure-tempfile
+    message: >-
+      A temporary file name is made with tmpnam, tempnam or mktemp, then opened in a separate step. Another user can
+      create the file (or a symlink with that name) in between, and the program then writes where they choose.
+    severity: MEDIUM
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-377"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Create and open the file in one step: mkstemp() (or mkostemp), tmpfile(), or mkdtemp() for a directory.
+    pattern-either:
+      - pattern: tmpnam(...)
+      - pattern: std::tmpnam(...)
+      - pattern: tmpnam_r(...)
+      - pattern: tempnam(...)
+      - pattern: mktemp(...)
+      - pattern: _mktemp(...)
+      - pattern: _tempnam(...)

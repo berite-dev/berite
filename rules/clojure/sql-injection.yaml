@@ -1,0 +1,56 @@
+# Berite rule pack, Clojure. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.clojure.sql-injection
+    message: >-
+      Request data is part of an SQL query's text (clojure.java.jdbc, next.jdbc). An attacker can read or change
+      any data the database user can.
+    severity: HIGH
+    languages: [clojure]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep the SQL text constant and pass values as parameters: (jdbc/execute! ds ["SELECT * FROM users WHERE id =
+        ?" id]), or build the query with HoneySQL.
+    mode: taint
+    # >>> shared Clojure request sources (rules/clojure/README.md); edit in gen.py, not here
+    # test namespaces call handlers with made-up requests
+    paths:
+      exclude: ["test/", "*_test.clj", "*_test.cljc", "*_test.cljs"]
+    pattern-sources:
+      # the Ring request map's client-set parts (Compojure, reitit, Pedestal and Liberator pass the same map)
+      - patterns:
+          - pattern-either:
+              - pattern: ($K $R)
+              - pattern: ($K $R $D)
+              - pattern: (get $R $K)
+              - pattern: (get $R $K $D)
+              - pattern: (get-in $R [$K ...])
+              - pattern: (-> $R $K ...)
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^:(params|query-params|form-params|body-params|path-params|multipart-params|parameters|body|headers|cookies|query-string)$
+      # Compojure route bindings: (GET "/x/:id" [id] ...)
+      - patterns:
+          - pattern-inside: ($M $P [..., $X, ...] ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(GET|POST|PUT|PATCH|DELETE|ANY|compojure\.core/(GET|POST|PUT|PATCH|DELETE|ANY))$
+          - pattern: $X
+    # <<< shared Clojure request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              # the SQL text is the first item of the query vector; the rest are parameters
+              - pattern: ($F $DB [$SQL ...] ...)
+              - patterns:
+                  - pattern: ($F $DB $SQL ...)
+                  - metavariable-regex:
+                      metavariable: $SQL
+                      regex: ^[^\[]
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(([\w.-]*(jdbc|sql|db)[\w.-]*/)?(query|execute!|execute-one!|plan|db-do-commands|db-do-prepared|db-query-with-resultset))$
+          - focus-metavariable: $SQL

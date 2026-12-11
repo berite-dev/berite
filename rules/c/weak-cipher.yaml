@@ -1,0 +1,32 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.weak-cipher
+    message: >-
+      A weak cipher or mode is used (DES, 3DES, RC4, RC2, Blowfish, CAST5, IDEA, or ECB mode). Data it protects can be
+      decrypted or its patterns read.
+    severity: MEDIUM
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-327"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use AES-GCM or ChaCha20-Poly1305 (EVP_aes_256_gcm, EVP_chacha20_poly1305) with a fresh random nonce per
+        message.
+    # test code sets these on purpose (a local test server, fixtures, known-answer vectors)
+    paths:
+      exclude: ["test/", "tests/", "testing/", "*_test.c", "*_test.cc", "*_test.cpp", "*_unittest.cc", "test_*.c"]
+    pattern-either:
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(EVP_(des|desx|rc4|rc2|bf|cast5|idea|seed)(_\w+)?|EVP_\w+_ecb|DES_\w+|RC4|RC4_set_key|RC2_\w+|BF_\w+|mbedtls_(des|des3|arc4|blowfish)_\w+)$
+      - patterns:
+          - pattern-either:
+              - pattern: EVP_get_cipherbyname($N)
+              - pattern: EVP_CIPHER_fetch($L, $N, ...)
+          - metavariable-regex:
+              metavariable: $N
+              regex: (?i)^"(des|rc4|rc2|bf|blowfish|cast|idea|seed|.*-ecb")

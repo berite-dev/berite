@@ -1,0 +1,20 @@
+# Berite rule pack, PHP. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.php.preg-replace-eval
+    message: >-
+      preg_replace is called with the /e modifier, which runs the replacement as PHP code for every match. Text
+      that matches can inject code (the modifier was removed in PHP 7, so this code also fails on current PHP).
+    severity: HIGH
+    languages: [php]
+    metadata:
+      cwe: ["CWE-94"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use preg_replace_callback with a closure that builds the replacement, and drop the e modifier.
+    pattern-either:
+      - pattern: preg_replace("=~/(?s)^\s*([^\w\s\\])(.*)\1[a-zA-Z]*e[a-zA-Z]*\s*$/", ...)
+      - pattern: preg_replace("=~/(?s)^\s*\((.*)\)[a-zA-Z]*e[a-zA-Z]*\s*$/", ...)
+      - pattern: preg_replace("=~/(?s)^\s*\{(.*)\}[a-zA-Z]*e[a-zA-Z]*\s*$/", ...)
+      - pattern: preg_replace("=~/(?s)^\s*\[(.*)\][a-zA-Z]*e[a-zA-Z]*\s*$/", ...)

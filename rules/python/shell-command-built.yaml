@@ -1,0 +1,38 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.python.shell-command-built
+    message: >-
+      A shell command is built from a value that is not a fixed string (os.system, os.popen, subprocess with
+      shell=True, subprocess.getoutput). If the value can ever come from a user, shell syntax in it runs commands
+      on the server.
+    severity: MEDIUM
+    languages: [python]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Run the program with a list of arguments and no shell: subprocess.run(["tar", "-xf", path]). If a shell is
+        needed, quote every value with shlex.quote().
+    paths:
+      exclude: ["tests/", "test/", "*_test.py", "test_*.py", "setup.py"]
+    patterns:
+      - pattern-either:
+          - pattern: os.system($CMD)
+          - pattern: os.popen($CMD, ...)
+          - pattern: subprocess.getoutput($CMD)
+          - pattern: subprocess.getstatusoutput($CMD)
+          - pattern: "subprocess.$F($CMD, ..., shell=True, ...)"
+          - pattern: asyncio.create_subprocess_shell($CMD, ...)
+      # a fixed string, or values that are all quoted, can't add shell syntax
+      - metavariable-pattern:
+          metavariable: $CMD
+          patterns:
+            - pattern-not: '"..."'
+            - pattern-not: shlex.quote(...)
+            - pattern-not: shlex.join(...)
+            - pattern-not: '"$S" % shlex.quote(...)'
+            - pattern-not: '"$S" + shlex.quote(...)'
+            - pattern-not: '"$S" % (shlex.quote(...), ...)'
+      - focus-metavariable: $CMD

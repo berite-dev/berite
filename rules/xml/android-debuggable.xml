@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test cases for berite.xml.android-debuggable (opengrep --test). AGPL-3.0, see LICENSE. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.notes">
+  <!-- ruleid: berite.xml.android-debuggable -->
+  <application
+      android:label="@string/app_name"
+      android:debuggable="true">
+  </application>
+  <!-- ruleid: berite.xml.android-debuggable -->
+  <application android:debuggable='true' android:icon="@mipmap/ic_launcher"/>
+
+  <!-- ok: berite.xml.android-debuggable -->
+  <application android:debuggable="false" android:label="@string/app_name"/>
+  <!-- ok: berite.xml.android-debuggable -->
+  <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher"/>
+  <!-- ok: berite.xml.android-debuggable -->
+  <bool name="debuggable">true</bool>
+</manifest>

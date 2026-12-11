@@ -1,0 +1,18 @@
+# Berite rule pack, YAML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.yaml.privileged-container
+    message: >-
+      A container runs privileged (privileged: true). It gets every capability and the host's devices, so a flaw in
+      it is a way out to the host and every other container on it.
+    severity: HIGH
+    languages: [yaml]
+    metadata:
+      cwe: ["CWE-250: Execution with Unnecessary Privileges"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Remove privileged: true and add only the capabilities the container needs (securityContext.capabilities.add
+        in Kubernetes, cap_add in Compose), or the one device it needs.
+      trivy: [KSV-0017]
+    pattern: "privileged: true"

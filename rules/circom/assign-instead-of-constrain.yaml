@@ -1,0 +1,27 @@
+# Berite rule pack, Circom. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.circom.assign-instead-of-constrain
+    message: >-
+      A signal gets a quadratic expression with <-- where <== would also constrain it. The value is only computed, so
+      unless a separate constraint repeats the same expression, a prover can put anything there.
+    severity: LOW
+    languages: [circom]
+    metadata:
+      cwe: ["CWE-345"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Write out <== a * b + c: it assigns and adds the constraint in one step. Keep <-- for expressions a constraint
+        can't hold (division, bit operations, comparisons) and constrain the result separately.
+    patterns:
+      - pattern-inside: template $T(...) { ... }
+      - pattern: $S <-- $E
+      # only sums and products of names, array items and numbers: an expression <== accepts as it is
+      - metavariable-regex:
+          metavariable: $E
+          regex: ^[\w\s.\[\]+*()-]+$
+      # a constant or a copy needs no constraint of its own
+      - metavariable-regex:
+          metavariable: $E
+          regex: ^(?!\s*[\w.\[\]]+\s*$)

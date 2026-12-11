@@ -1,0 +1,38 @@
+# Berite rule pack, Go. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.go.cookie-insecure
+    message: >-
+      A session or auth cookie is set without its protection flags (an http.Cookie with Secure or HttpOnly
+      false, a session or token cookie without HttpOnly, gin SetCookie with secure or httpOnly false). Scripts in
+      the page can read it, or it travels over plain HTTP.
+    severity: MEDIUM
+    languages: [go]
+    metadata:
+      cwe: ["CWE-614", "CWE-1004"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Set session and token cookies with Secure: true, HttpOnly: true and SameSite: http.SameSiteLaxMode (or
+        Strict).
+    paths:
+      exclude: ["*_test.go", "testdata/", "vendor/"]
+    pattern-either:
+      - patterns:
+          - pattern-inside: http.Cookie{...}
+          # a cookie the app sends in its own outgoing request, not one it sets in a browser
+          - pattern-not-inside: $REQ.AddCookie(...)
+          - pattern-either:
+              - pattern: "Secure: false"
+              - pattern: "HttpOnly: false"
+      # a session or auth cookie with no HttpOnly at all
+      - patterns:
+          - pattern: "http.Cookie{..., Name: $N, ...}"
+          - pattern-not: "http.Cookie{..., HttpOnly: $H, ...}"
+          - pattern-not-inside: $REQ.AddCookie(...)
+          - metavariable-regex:
+              metavariable: $N
+              regex: (?i)^"[\w.-]*(session|sessid|auth|token|jwt|remember)[\w.-]*"$
+      # gin: SetCookie(name, value, maxAge, path, domain, secure, httpOnly)
+      - pattern: "($C : *gin.Context).SetCookie($N, $V, $AGE, $P, $D, false, $HO)"
+      - pattern: "($C : *gin.Context).SetCookie($N, $V, $AGE, $P, $D, $SEC, false)"

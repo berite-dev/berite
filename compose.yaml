@@ -37,7 +37,7 @@ x-images: &images
   BERITE_ARTEMIS_IMAGE: ${BERITE_ARTEMIS_IMAGE:-berite-artemis:4.0.0-b1}
   BERITE_BANDIT_IMAGE: ${BERITE_BANDIT_IMAGE:-berite-bandit:1.9.4}
   BERITE_GOSEC_IMAGE: ${BERITE_GOSEC_IMAGE:-berite-gosec:2.30.0}
-  BERITE_OPENGREP_IMAGE: ${BERITE_OPENGREP_IMAGE:-berite-opengrep:2.0.0}
+  BERITE_OPENGREP_IMAGE: ${BERITE_OPENGREP_IMAGE:-berite-opengrep:2.1.0}
   BERITE_GOVULNCHECK_IMAGE: ${BERITE_GOVULNCHECK_IMAGE:-berite-govulncheck:1.10.0}
   BERITE_GIT_IMAGE: ${BERITE_GIT_IMAGE:-berite-git:2.54.0}
   BERITE_PROWLER_IMAGE: ${BERITE_PROWLER_IMAGE:-berite-prowler:5.50.0-b1}
@@ -212,11 +212,12 @@ services:
     build:
       context: deploy/opengrep
       additional_contexts: { rules: ./rules }
-    image: berite-opengrep:2.0.0
+    image: berite-opengrep:2.1.0
     command: [scan, --test, --strict, /rules]
     tmpfs: [/tmp]
     mem_limit: 512m
     cpus: 1
+    pids_limit: 128 # the rule tests start more threads than the one-shot 32 while other services start
   # Clone sandbox: git + busybox sh on Alpine (git needs libcurl/openssl, so no distroless). The worker starts it
   # on the `git` network for scans by repo_id; it reaches the repo host only through git-proxy.
   git:

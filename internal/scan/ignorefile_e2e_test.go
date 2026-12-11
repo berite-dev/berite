@@ -13,7 +13,8 @@ import (
 
 // TestIgnoreFileE2E: a path scan with the real scanners and a .beriteignore at its root. Bandit's findings under
 // fixtures/ are ignored with reason ignore_file and note "fixtures/ (line 2)", the same issue in src/ stays open, the
-// secret under fixtures/ stays open (never ignored by the file), "**" is a coverage gap and not applied. Without the
+// secret under fixtures/ stays open (never ignored by the file), "/" is a coverage gap and not applied (a path scan's
+// file has no 50 % check, but the root itself is never ignored). Without the
 // file the next scan reopens them. Needs what TestSASTScanE2E needs.
 func TestIgnoreFileE2E(t *testing.T) {
 	root := t.TempDir()
@@ -31,10 +32,10 @@ func TestIgnoreFileE2E(t *testing.T) {
 		"fixtures/vuln.py":   code,
 		"fixtures/config.py": []byte("aws_access_key_id = \"AKIA" + string(key) + "\"\n"), // fake, made at run time
 		"src/app.py":         code,
-		"src/util.py":        []byte("X = 1\n"), // fixtures/ must stay under half of the tree's files
+		"src/util.py":        []byte("X = 1\n"),
 		"src/lib.py":         []byte("Y = 2\n"),
 		"README.md":          []byte("# app\n"),
-		ignoreName:           []byte("# test fixtures\nfixtures/\n**\n"),
+		ignoreName:           []byte("# test fixtures\nfixtures/\n/\n"),
 	} {
 		os.MkdirAll(filepath.Dir(filepath.Join(app, name)), 0o700)
 		os.WriteFile(filepath.Join(app, name), body, 0o600)
@@ -80,7 +81,7 @@ func TestIgnoreFileE2E(t *testing.T) {
 	var sum struct{ Patterns, Ignored, Gaps int }
 	json.Unmarshal(sc.IgnoreFile, &sum)
 	if sc.Status != "done" || ignored == 0 || secretOpen != 1 || srcOpen != ignored || sum.Patterns != 1 || sum.Ignored != ignored || sum.Gaps != 1 ||
-		len(ig) != 1 || ig[0].Examples[0] != "line 3: ** (100 % of files)" || *sc.Findings != srcOpen+1 {
+		len(ig) != 1 || ig[0].Examples[0] != "line 3: /" || *sc.Findings != srcOpen+1 {
 		t.Fatalf("scan 1: %s, %d ignored, %d secret open, %d src open, ignore_file %s, gaps %s, %d open",
 			sc.Status, ignored, secretOpen, srcOpen, sc.IgnoreFile, sc.CoverageGaps, *sc.Findings)
 	}

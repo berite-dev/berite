@@ -1,0 +1,28 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.python.xxe
+    message: >-
+      An XML parser is set up to resolve entities, load a DTD or fetch from the network (lxml XMLParser with
+      resolve_entities=True, load_dtd=True or no_network=False, xml.sax or pulldom with external entities on).
+      An XML document from a user can then read local files, call internal URLs or exhaust memory (XXE).
+    severity: HIGH
+    languages: [python]
+    metadata:
+      cwe: ["CWE-611"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep entity resolution and network access off: lxml.etree.XMLParser(resolve_entities=False,
+        no_network=True, load_dtd=False), or parse untrusted XML with defusedxml. Leave the SAX features for
+        external entities at their default (off).
+    pattern-either:
+      - pattern: lxml.etree.XMLParser(..., resolve_entities=True, ...)
+      - pattern: lxml.etree.XMLParser(..., no_network=False, ...)
+      - pattern: lxml.etree.XMLParser(..., load_dtd=True, ...)
+      - pattern: lxml.etree.XMLParser(..., dtd_validation=True, ...)
+      - pattern: lxml.etree.XSLTAccessControl(..., read_network=True, ...)
+      - pattern: $P.setFeature(xml.sax.handler.feature_external_ges, True)
+      - pattern: $P.setFeature(xml.sax.handler.feature_external_pes, True)
+      - pattern: $P.setFeature(feature_external_ges, True)
+      - pattern: $P.setFeature(feature_external_pes, True)

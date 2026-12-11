@@ -1,0 +1,33 @@
+# Berite rule pack, Java. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.java.error-details-exposed
+    message: >-
+      A stack trace is written into the HTTP response, or Spring Security's debug mode is on. Both show internal
+      details (classes, paths, versions, the security filter chain and request data) to anyone who calls the app.
+    severity: MEDIUM
+    languages: [java]
+    metadata:
+      cwe: ["CWE-209", "CWE-215"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Log the exception on the server and send a short, generic error with an id the user can quote. Remove
+        debug = true from @EnableWebSecurity before you deploy.
+    paths:
+      exclude: ["src/test/", "test/", "*Test.java", "*Tests.java"]
+    pattern-either:
+      - pattern: $E.printStackTrace($RESP.getWriter())
+      - pattern: $E.printStackTrace(new PrintWriter($RESP.getWriter(), ...))
+      - pattern: $E.printStackTrace(new PrintStream($RESP.getOutputStream(), ...))
+      - pattern: $E.printStackTrace(new PrintWriter($RESP.getOutputStream(), ...))
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $T $OUT = $RESP.getWriter();
+                  ...
+              - pattern-inside: |
+                  $T $OUT = $RESP.getOutputStream();
+                  ...
+          - pattern: $E.printStackTrace($OUT)
+      - pattern: '@EnableWebSecurity(debug = true)'

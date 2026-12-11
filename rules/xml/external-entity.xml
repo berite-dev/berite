@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Test cases for berite.xml.external-entity (opengrep --test). AGPL-3.0, see LICENSE. -->
+<!DOCTYPE config [
+  <!-- ruleid: berite.xml.external-entity -->
+  <!ENTITY common SYSTEM "file:///etc/app/common.xml">
+  <!-- ruleid: berite.xml.external-entity -->
+  <!ENTITY % shared PUBLIC "-//Example//Shared//EN" "http://config.example/shared.dtd">
+  <!-- ok: berite.xml.external-entity -->
+  <!ENTITY product "Notes">
+  <!-- ok: berite.xml.external-entity -->
+  <!ENTITY % flag "INCLUDE">
+]>
+<config>
+  <name>&product;</name>
+  &common;
+</config>

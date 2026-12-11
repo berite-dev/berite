@@ -1,0 +1,39 @@
+# Berite rule pack, Dart. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.dart.insecure-random
+    message: >-
+      dart:math Random() (not Random.secure()) makes a token, password, key, salt, nonce or one-time code. Its output
+      is predictable, so an attacker can guess the value.
+    severity: MEDIUM
+    languages: [dart]
+    metadata:
+      cwe: ["CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use Random.secure(), which reads the operating system's secure generator, for anything an attacker must not
+        guess.
+    patterns:
+      - pattern-either:
+          - pattern: Random()
+          - pattern: Random($SEED)
+      - pattern-either:
+          # stored in something named like a secret
+          - patterns:
+              - pattern-inside: $V = $E
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i)^.*(token|passw|pwd|secret|nonce|salt|session_?id|api_?key|otp|csrf|private_?key|verifier)
+          # or made in a function named like one
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      $RT $FN(...) { ... }
+                  - pattern-inside: |
+                      $FN(...) { ... }
+                  - pattern-inside: |
+                      $RT $FN(...) => $BODY;
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: (?i)^.*(token|passw|pwd|secret|nonce|salt|session_?id|api_?key|otp|csrf|private_?key|verifier)
