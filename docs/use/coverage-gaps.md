@@ -50,6 +50,8 @@ For Java, Kotlin and Scala, a file that Opengrep can parse only in part gets a `
 
 The same holds for C#, Visual Basic and Apex, for example with some newer C# syntax or Apex DML that runs in user mode (`update as user`). Opengrep reads every `.cls` file as Apex, so a LaTeX class file can show up as an Apex gap.
 
+The same holds for Hack, Move and Circom, for example a Sui Move `abort` without an error code, an Aptos cast written after a closing bracket (`(x << 16) as u64`), or a Circom hex number in some positions. A Hack file with the `.php` extension shows up as a PHP gap. Opengrep reads `.hh` files as Hack, but Berite's Hack rules skip them, because most `.hh` files are C++ headers.
+
 For Python and Go, Opengrep reads `.py`, `.pyi` and `.go` files and executable scripts that start with a `#!` line naming python; a file it can parse only in part gets a `code` gap, and its earlier findings stay open. It leaves vendored Go modules (`vendor/` next to a `go.mod`) out on purpose: one Go `code` gap names the folder, and findings already in it stay open.
 
 C, C++, Swift and Dart files get such gaps more often: Opengrep reads C and C++ without running the preprocessor, so a file that uses its own macros in odd places (a format macro next to a string, a calling-convention macro) is parsed only in part. Swift macros such as `#expect` and some newer Swift and Dart syntax do the same.
