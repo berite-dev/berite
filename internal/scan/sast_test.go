@@ -1132,7 +1132,8 @@ func TestSASTTargetsRare(t *testing.T) {
 }
 
 // TestSASTTargetsTemplates: HTML, XML and template files run Opengrep (ecosystems HTML, XML and Templates), for the
-// text rules only: no extension a language parser takes is among them, and .vue, .tpl and web.config stay unmapped.
+// text rules only: no extension a language parser takes is among them, and .tpl and web.config stay unmapped (.vue is
+// Vue's, see TestSASTTargetsVue).
 // Template files (not .html, which may be plain HTML) are read only in part: one non-blind Templates gap per directory.
 func TestSASTTargetsTemplates(t *testing.T) {
 	for p, want := range map[string]string{"index.html": "HTML", "a/b.htm": "HTML", "x.xhtml": "HTML",
@@ -1140,7 +1141,7 @@ func TestSASTTargetsTemplates(t *testing.T) {
 		"templates/a.jinja": "Templates", "a.jinja2": "Templates", "a.j2": "Templates", "a.njk": "Templates",
 		"templates/base.html.twig": "Templates", "a.liquid": "Templates", "a.hbs": "Templates", "a.handlebars": "Templates",
 		"a.mustache": "Templates", "views/a.ejs": "Templates", "a.tmpl": "Templates", "a.gohtml": "Templates",
-		"a.gotmpl": "Templates", "show.html.erb": "Ruby", "app.js": "JavaScript", "App.vue": "", "a.tpl": "", "web.config": ""} {
+		"a.gotmpl": "Templates", "show.html.erb": "Ruby", "app.js": "JavaScript", "App.vue": "Vue", "a.tpl": "", "web.config": ""} {
 		if got := codeEcosystem(p); got != want {
 			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
 		}
@@ -1179,6 +1180,53 @@ func TestSASTTargetsTemplates(t *testing.T) {
 	if want := "[layouts Templates 1 [c.gohtml] false true templates Templates 2 [home.html.twig page.jinja] false true " +
 		"views Templates 2 [a.ejs b.hbs] false true]"; !og || fmt.Sprint(got) != want {
 		t.Errorf("og %v gaps %v", og, got)
+	}
+}
+
+// TestSASTTargetsVue: .vue files run Opengrep (ecosystem Vue) and are listed for runSAST, which copies their script
+// blocks out (vueScripts) instead of a Vue gap per directory. Every path of the copies (/vue/<path>.<ext>) maps back
+// to the component on the same line, in findings, gaps and the scanned list: a component Opengrep parses only in part
+// or skips is a blind Vue gap of its own, one with the Vue rules' timeout on the same file.
+func TestSASTTargetsVue(t *testing.T) {
+	if got := codeEcosystem("src/App.vue"); got != "Vue" {
+		t.Errorf("codeEcosystem(App.vue) = %q", got)
+	}
+	dir := t.TempDir()
+	for _, p := range []string{"src/App.vue", "src/components/Nav.vue", "src/components/Card.vue"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte("<template><p v-html=\"x\"></p></template>\n"), 0o600)
+	}
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	_, _, og, unparsed, _, _, _ := sastTargets(r)
+	if !og || fmt.Sprint(unparsed) != "[src/App.vue src/components/Card.vue src/components/Nav.vue]" {
+		t.Errorf("og %v unparsed %v", og, unparsed)
+	}
+	rep := `{"results": [{"check_id": "berite.js.dom-xss-sink", "path": "/vue/src/A.vue.ts", "start": {"line": 15},
+	"extra": {"message": "Browser data in HTML.", "severity": "MEDIUM", "lines": "  el.innerHTML = location.hash", "metadata": {"cwe": ["CWE-79"]}}}],
+	"errors": [
+	{"code": 3, "level": "warn", "type": "Timeout", "message": "Timeout when running berite.vue.v-html-dynamic on /src/src/Big.vue", "path": "/src/src/Big.vue"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/vue/src/Big.vue.js", "start": {"line": 3, "col": 1, "offset": 0}, "end": {"line": 3, "col": 4, "offset": 3}}]],
+	 "message": "Syntax error at line /vue/src/Big.vue.js:3", "path": "/vue/src/Big.vue.js"}],
+	"paths": {"scanned": ["/src/src/App.vue", "/vue/src/App.vue.tsx"], "skipped": [{"path": "/src/dist/huge.vue", "reason": "exceeded_size_limit"},
+	{"path": "/vue/dist/min.vue.js", "reason": "minified"}, {"path": "/src/logo.png", "reason": "exceeded_size_limit"}]}}`
+	var gaps []coverageGap
+	var reps []sastReport
+	var scanned []string
+	if err := parseOpengrep(strings.NewReader(rep), func(r sastReport) { reps = append(reps, r) }, func(g coverageGap) { gaps = append(gaps, g) },
+		func(p string) { scanned = append(scanned, p) }); err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, g := range gaps {
+		got = append(got, fmt.Sprintf("%s %s %d %v %v", g.File, g.Ecosystem, g.Count, g.blind, strings.Contains(fmt.Sprint(g.Examples, g.Reason), "/vue")))
+	}
+	if fmt.Sprint(got) != "[dist/huge.vue Vue 1 true false dist/min.vue Vue 1 true false src/Big.vue Vue 2 true false]" ||
+		len(reps) != 1 || reps[0].file != "src/A.vue" || reps[0].line != 15 || fmt.Sprint(scanned) != "[src/App.vue src/App.vue]" {
+		t.Errorf("gaps %v reports %+v scanned %v", got, reps, scanned)
 	}
 }
 
