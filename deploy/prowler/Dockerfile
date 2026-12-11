@@ -2,25 +2,24 @@
 # Berite's Prowler image: Python + Prowler and the SDKs its AWS, Azure, GCP and OCI providers need (requirements.in
 # lists what is left out). Upstream prowlercloud/prowler:5.50.0 (Debian + PowerShell + Trivy + zizmor + the dev deps
 # in its venv) is 4.5 GB; this one is Alpine, no compiler.
-# Build: docker compose build prowler (or: docker build -t berite-prowler:5.50.0-b1 deploy/prowler)
-# Gate:  grype -c deploy/prowler/grype.yaml docker:berite-prowler:5.50.0-b1 --fail-on high (ignores: 4 sqlite-libs + 5 openssl CVEs, no Alpine fix)
+# Build: docker compose build prowler (or: docker build -t berite-prowler:5.50.0-b2 deploy/prowler)
+# Gate:  grype -c deploy/prowler/grype.yaml docker:berite-prowler:5.50.0-b2 --fail-on high (ignores: sqlite CLI, busybox 1.38.0; no Alpine fix)
 # Pins: base image by digest; apk packages by version; Prowler (prowler.txt), its deps (requirements.txt), the two C
 #   sdists (native.txt) and the build tools (build.txt) by version and sha256. Regenerate: the command in
 #   requirements.in; `uv pip compile prowler.in --no-deps --generate-hashes` and
 #   `uv pip compile build.in -c constraints.txt --generate-hashes --only-binary :all:` (same --python-version/-platform).
 # The worker runs it as the vuln-DB uid on a read-only root with HOME=/tmp and the report dir bound at /out.
 
-FROM python:3.12.16-alpine3.24@sha256:e6dae589c1c05976188fd3bd019afd091445fc533ed2ea29001beddc7368a9c8 AS base
-# Alpine fixes the base digest lacks: zlib CVE-2026-4738 (critical), krb5-libs (9 high), openssl 3.5.9-r1 (4 CVEs).
-# Drop with the next base bump.
+FROM python:3.12.16-alpine3.25@sha256:5d6f524024bca435ef0e1202bdc601fa883718491fc0a53bd139d08aeef2d419 AS base
+# zlib, krb5-libs and OpenSSL: minimums at the gated versions.
 # Alpine: upgrade to the branch's newest fixes, then add packages at a minimum version (Alpine drops old versions,
 # so an exact pin breaks a fresh build).
-RUN apk upgrade --no-cache && apk add --no-cache 'zlib>=1.4-r0' 'krb5-libs>=1.22.3-r0' 'libssl3>=3.5.9-r1' 'libcrypto3>=3.5.9-r1'
+RUN apk upgrade --no-cache && apk add --no-cache 'zlib>=1.4-r0' 'krb5-libs>=1.22.3-r0' 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0'
 
 # lz4 + zstd: C, no musllinux cp312 wheel, imported by the Alibaba SLS SDK that prowler/__main__.py loads. Compiled
 # here from their hash-checked sdists with the hash-pinned build tools and no build isolation (nothing unpinned).
 FROM base AS native
-RUN apk add --no-cache 'gcc>=15.2.0-r5' 'musl-dev>=1.2.6-r3'
+RUN apk add --no-cache 'gcc>=15.2.0-r9' 'musl-dev>=1.2.6-r7'
 COPY build.txt native.txt /tmp/
 RUN pip install --no-cache-dir --root-user-action=ignore --disable-pip-version-check \
       --require-hashes --no-deps --only-binary :all: -r /tmp/build.txt && \

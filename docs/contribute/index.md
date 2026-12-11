@@ -12,10 +12,10 @@ The source code and the issue tracker are on GitHub: [berite-dev/berite](https:/
 
 You need:
 
-- Go 1.27.4
+- Go 1.27.5
 - PostgreSQL 18, for the database tests
 - Docker, for scans and the scanner images
-- Node.js 26.13 or newer 26.x (see `.nvmrc`) and npm, only for the web app, the end-to-end tests and the commit check
+- Node.js 26.15 or newer 26.x (see `.nvmrc`) and npm, only for the web app, the end-to-end tests and the commit check
 
 Build, check and test:
 

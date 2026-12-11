@@ -1,37 +1,15 @@
-# grype ignore list for berite-git-proxy. Gate: grype -c deploy/git-proxy/grype.yaml docker:berite-git-proxy:1.11.3-b5 --fail-on high
-# Each rule is one CVE in one package version, so it stops matching when the image gets a newer OpenSSL.
-# Drop this file when Alpine 3.24 ships openssl > 3.5.9-r1 and the base digest is bumped.
-# OpenSSL 3.5.9-r1: 5 CVEs x libssl3/libcrypto3, no Alpine fix yet. Tinyproxy links only musl and relays CONNECT
-# tunnels as opaque bytes: TLS ends in the clone sandbox or Prowler, never here. OpenSSL's only users are apk and
-# busybox ssl_client, which never run (pid 1 is tinyproxy, as uid 65534 on a read-only rootfs).
+# grype ignore list for berite-git-proxy. Gate: grype -c deploy/git-proxy/grype.yaml docker:berite-git-proxy:1.11.3-b6 --fail-on high
+# Each rule is one CVE in one package version, so it stops matching when the image gets a newer busybox.
+# BusyBox 1.38.0-r9 (Alpine 3.25): ash field splitting / evalcommand heap overflows and an awk sub() use-after-free,
+# matched by NVD CPE with no Alpine fix yet. Here busybox sh runs only entrypoint.sh once at start, on the role and
+# hosts from compose's environment (operator config), then execs Tinyproxy; nothing a client sends reaches ash or awk.
 ignore:
-  - vulnerability: CVE-2026-124709
-    package: { name: libssl3, version: 3.5.9-r1, type: apk }
-    reason: &quic "OpenSSL's QUIC stack; tinyproxy has no OpenSSL at all and no file in the image imports a QUIC method"
-  - vulnerability: CVE-2026-124709
-    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
-    reason: *quic
-  - vulnerability: CVE-2026-107494
-    package: { name: libssl3, version: 3.5.9-r1, type: apk }
-    reason: *quic
-  - vulnerability: CVE-2026-107494
-    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
-    reason: *quic
-  - vulnerability: CVE-2026-121482
-    package: { name: libssl3, version: 3.5.9-r1, type: apk }
-    reason: &cms "CMS/PKCS#7 SignedData verification with CRL checks; tinyproxy has no OpenSSL and nothing in the image imports CMS_verify or PKCS7_verify"
-  - vulnerability: CVE-2026-121482
-    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
-    reason: *cms
-  - vulnerability: CVE-2026-84786
-    package: { name: libssl3, version: 3.5.9-r1, type: apk }
-    reason: &dane "DANE-enabled TLS client; tinyproxy only relays CONNECT bytes and nothing in the image imports SSL_dane_enable"
-  - vulnerability: CVE-2026-84786
-    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
-    reason: *dane
-  - vulnerability: CVE-2026-107493
-    package: { name: libssl3, version: 3.5.9-r1, type: apk }
-    reason: &pemstack "needs a caller passing its own stack to PEM_X509_INFO_read_bio_ex; nothing in the image but libcrypto itself references it"
-  - vulnerability: CVE-2026-107493
-    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
-    reason: *pemstack
+  - { vulnerability: CVE-2026-38753, package: { name: busybox, version: 1.38.0-r9, type: apk }, reason: &bb "busybox ash/awk see only operator config at start, never client data; Tinyproxy (pid 1) relays CONNECT bytes" }
+  - { vulnerability: CVE-2026-38753, package: { name: busybox-binsh, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38753, package: { name: ssl_client, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38754, package: { name: busybox, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38754, package: { name: busybox-binsh, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38754, package: { name: ssl_client, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38755, package: { name: busybox, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38755, package: { name: busybox-binsh, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38755, package: { name: ssl_client, version: 1.38.0-r9, type: apk }, reason: *bb }

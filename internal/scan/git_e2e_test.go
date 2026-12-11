@@ -35,7 +35,7 @@ import (
 // a missing ref or a refused token fail clone_failed without retry. The token must reach the git server and appear
 // nowhere else: not in the Docker API requests (container Cmd/Env/mounts), the worker log, the DB, the clone (which has
 // no .git at all) or the blob dir. A non-internal network → git_network.
-// Needs DATABASE_URL, BERITE_VULNDB_DIR, the Docker socket, the git image (BERITE_GIT_IMAGE or berite-git:2.54.0)
+// Needs DATABASE_URL, BERITE_VULNDB_DIR, the Docker socket, the git image (BERITE_GIT_IMAGE or berite-git:2.54.1)
 // and git on the host. Sends nothing off this host.
 func TestRepoScanE2E(t *testing.T) {
 	if os.Getenv("BERITE_VULNDB_DIR") == "" { // gitDBService needs only the DB; this test runs the scanners

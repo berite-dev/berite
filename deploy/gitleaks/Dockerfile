@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 # Berite's Gitleaks scanner image: upstream's image ships Alpine + an old Go stdlib with known CVEs.
 # This one is the same MIT-licensed Gitleaks release built with our Go toolchain into distroless static.
-# Build: docker compose build scanner (or: docker build -t berite-gitleaks:8.30.1 deploy/gitleaks)
-# Gate:  grype docker:berite-gitleaks:8.30.1 --fail-on high
+# Build: docker compose build scanner (or: docker build -t berite-gitleaks:8.30.1-b1 deploy/gitleaks)
+# Gate:  grype docker:berite-gitleaks:8.30.1-b1 --fail-on high
 
-FROM golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d AS build
+FROM golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001 AS build
 ARG GITLEAKS_VERSION=v8.30.1
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
@@ -22,7 +22,7 @@ RUN \
       github.com/zricethezav/gitleaks/v8
 
 # `gitleaks dir` needs no git, shell or CA certs; the sandbox runs it with network none and a read-only rootfs.
-FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/gitleaks /gitleaks
 USER 65532:65532
 ENTRYPOINT ["/gitleaks"]

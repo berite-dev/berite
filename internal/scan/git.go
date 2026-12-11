@@ -351,7 +351,7 @@ func (s *Service) ReportProviders(ctx context.Context) error {
 }
 
 // gitImage is the clone sandbox: git + a POSIX sh, non-root (BERITE_GIT_IMAGE overrides it; built from deploy/git).
-const gitImage = "berite-git:2.54.0"
+const gitImage = "berite-git:2.54.1"
 
 // cloneScript fetches one ref at depth 1 into /out and prints the commit sha, then the remote's HEAD (`ls-remote
 // --symref`: the default branch name and sha; nothing if that fails). `git fetch <url> <ref>` stores no remote

@@ -1,51 +1,18 @@
-# grype ignore list for berite-bandit:1.9.4. Gate: grype -c deploy/bandit/grype.yaml docker:berite-bandit:1.9.4 --fail-on high
+# grype ignore list for berite-bandit:1.9.4-b1. Gate: grype -c deploy/bandit/grype.yaml docker:berite-bandit:1.9.4-b1 --fail-on high
 # Each rule is one CVE in one package version, so it stops matching when the image gets a newer package.
-# Drop this file when Alpine 3.24 has sqlite >= 3.54 and openssl > 3.5.9-r1 and the python:3.14-alpine base digest is bumped.
+# All are NVD CPE matches with no Alpine 3.25 fix yet.
 ignore:
-  - vulnerability: CVE-2026-119373
-    package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
-    reason: &fts5 "FTS5/session-extension heap overflow; no Alpine fix yet; Bandit never imports sqlite3, it only parses Python source offline"
-  - vulnerability: CVE-2026-119374
-    package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
-    reason: *fts5
-  - vulnerability: CVE-2026-119379
-    package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
-    reason: *fts5
   - vulnerability: CVE-2026-119586
-    package: { name: sqlite-libs, version: 3.53.4-r0, type: apk }
+    package: { name: sqlite-libs, version: 3.54.1-r0, type: apk }
     reason: "sqlite3 CLI .recover; no Alpine fix yet; the image ships no sqlite3 CLI"
-  - vulnerability: CVE-2026-119170
-    package: { name: python, version: 3.14.10, type: binary }
-    reason: "hashlib FIPS-enforcement regression, only with OpenSSL in FIPS mode (never here); the fix (3.14.11) needs a base bump"
-  # OpenSSL 3.5.9-r1: 5 CVEs x libssl3/libcrypto3, no Alpine fix yet. Its users here: Python's _ssl/_hashlib, apk,
-  # busybox ssl_client and Alpine's c_rehash. Bandit runs with no network, so it makes no TLS connection at all.
-  - vulnerability: CVE-2026-124709
-    package: { name: libssl3, version: 3.5.9-r1, type: apk }
-    reason: &quic "OpenSSL's QUIC stack; no file in the image imports a QUIC method (OSSL_QUIC_*, SSL_new_listener) and Bandit has no network"
-  - vulnerability: CVE-2026-124709
-    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
-    reason: *quic
-  - vulnerability: CVE-2026-107494
-    package: { name: libssl3, version: 3.5.9-r1, type: apk }
-    reason: *quic
-  - vulnerability: CVE-2026-107494
-    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
-    reason: *quic
-  - vulnerability: CVE-2026-121482
-    package: { name: libssl3, version: 3.5.9-r1, type: apk }
-    reason: &cms "CMS/PKCS#7 SignedData verification with CRL checks; no file in the image imports CMS_verify or PKCS7_verify"
-  - vulnerability: CVE-2026-121482
-    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
-    reason: *cms
-  - vulnerability: CVE-2026-84786
-    package: { name: libssl3, version: 3.5.9-r1, type: apk }
-    reason: &dane "DANE-enabled TLS client; no file in the image imports SSL_dane_enable and Bandit has no network"
-  - vulnerability: CVE-2026-84786
-    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
-    reason: *dane
-  - vulnerability: CVE-2026-107493
-    package: { name: libssl3, version: 3.5.9-r1, type: apk }
-    reason: &pemstack "needs a caller passing its own stack to PEM_X509_INFO_read_bio_ex; Python's _ssl never calls it, OpenSSL's CA loading and c_rehash (install time only) pass none"
-  - vulnerability: CVE-2026-107493
-    package: { name: libcrypto3, version: 3.5.9-r1, type: apk }
-    reason: *pemstack
+  # BusyBox 1.38.0-r9: ash field splitting / evalcommand heap overflows and an awk sub() use-after-free. The worker
+  # runs the bandit entrypoint directly (no shell), and Bandit only parses Python source with no network.
+  - { vulnerability: CVE-2026-38753, package: { name: busybox, version: 1.38.0-r9, type: apk }, reason: &bb "no shell or awk runs here: the entrypoint is bandit, which parses source files and spawns nothing" }
+  - { vulnerability: CVE-2026-38753, package: { name: busybox-binsh, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38753, package: { name: ssl_client, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38754, package: { name: busybox, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38754, package: { name: busybox-binsh, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38754, package: { name: ssl_client, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38755, package: { name: busybox, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38755, package: { name: busybox-binsh, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38755, package: { name: ssl_client, version: 1.38.0-r9, type: apk }, reason: *bb }

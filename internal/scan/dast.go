@@ -188,8 +188,9 @@ func originOf(raw string) (origin, path string) {
 var zap = scanner{
 	name:  "zap",
 	title: "ZAP",
-	image: "berite-zap:2.17.0",
-	cmd: []string{"sh", "-c", `set -e
+	image: "berite-zap:2.17.0-b1",
+	// bash, not BusyBox ash: the API-supplied target passes through this script (deploy/zap/grype.yaml).
+	cmd: []string{"bash", "-c", `set -e
 mkdir -p /home/zap/.ZAP/plugin
 cp /addons/*.zap /home/zap/.ZAP/plugin/
 python3 - "$3" <<'EOF' &
@@ -282,7 +283,7 @@ const (
 var nuclei = scanner{
 	name:  "nuclei",
 	title: "Nuclei",
-	image: "berite-nuclei:3.11.1",
+	image: "berite-nuclei:3.11.1-b1",
 	cmd: []string{"-t", "/templates", "-ud", "/templates", "-duc", "-ni", "-dr", "-nmhe", "-pt", "http,ssl", "-tags", nucleiTags, "-etags", nucleiETags,
 		"-jsonl", "-or", "-ot", "-rsr", "1048576", "-silent", "-nc", "-timeout", "10", "-retries", "0", "-stats", "-sj", "-si", "3600"},
 	env:     []string{"HOME=/tmp"},
@@ -317,7 +318,7 @@ func nucleiDone(stderr string) error {
 var artemis = scanner{
 	name:    "artemis",
 	title:   "Artemis",
-	image:   "berite-artemis:4.0.0-b1",
+	image:   "berite-artemis:4.0.0-b2",
 	cmd:     []string{"bruter,vcs,directory_index"},
 	kind:    "dast",
 	version: "4.0.0",
@@ -331,7 +332,7 @@ var artemis = scanner{
 var artemisInject = scanner{
 	name:    "artemis-inject",
 	title:   "Artemis injection checks",
-	image:   "berite-artemis:4.0.0-b1",
+	image:   "berite-artemis:4.0.0-b2",
 	cmd:     []string{"sql_injection_detector,lfi_detector,command_injection_detector"},
 	kind:    "dast",
 	version: "4.0.0",

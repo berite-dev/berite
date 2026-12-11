@@ -604,3 +604,10 @@ func TestNucleiSSLResults(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// The ZAP wrapper gets the API-supplied target, so it must not run under BusyBox ash (deploy/zap/grype.yaml).
+func TestZAPWrapperShell(t *testing.T) {
+	if zap.cmd[0] != "bash" {
+		t.Fatalf("zap.cmd[0] = %q, want bash", zap.cmd[0])
+	}
+}

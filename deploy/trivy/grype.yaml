@@ -1,4 +1,4 @@
-# grype ignore list for berite-trivy:0.76.2. Gate: grype -c deploy/trivy/grype.yaml docker:berite-trivy:0.76.2 --fail-on high
+# grype ignore list for berite-trivy:0.76.2-b1. Gate: grype -c deploy/trivy/grype.yaml docker:berite-trivy:0.76.2-b1 --fail-on high
 # One rule per vulnerability + package version, so a newer compress or any new CVE fails the gate again.
 # Drop this file when a Trivy release requires klauspost/compress >= v1.20.2 and we bump (0.76.2 brought go-jose 4.1.6).
 ignore:

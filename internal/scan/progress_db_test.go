@@ -133,7 +133,7 @@ func TestProgressE2E(t *testing.T) {
 
 	// A failing check: the progress stays where it was. Bandit's argparse refuses Trivy's arguments: scanner_failed.
 	id = newScan()
-	s.Images["trivy"] = "berite-bandit:1.9.4"
+	s.Images["trivy"] = "berite-bandit:1.9.4-b1"
 	polls, err = runWatched(t, ctx, s, worker, id, job(id))
 	delete(s.Images, "trivy")
 	if err == nil {

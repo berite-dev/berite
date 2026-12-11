@@ -1,0 +1,14 @@
+# grype ignore list for berite-docker-proxy. Gate: grype -c deploy/docker-proxy/grype.yaml docker:berite-docker-proxy:3.4.9 --fail-on high
+# Each rule is one CVE in one package version, so it stops matching when the image gets a newer busybox.
+# BusyBox 1.38.0-r9 (Alpine 3.25): ash field splitting / evalcommand heap overflows and an awk sub() use-after-free,
+# matched by NVD CPE with no Alpine fix yet. The entrypoint is HAProxy itself: no shell or awk runs in this container.
+ignore:
+  - { vulnerability: CVE-2026-38753, package: { name: busybox, version: 1.38.0-r9, type: apk }, reason: &bb "no shell or awk runs here: the entrypoint is haproxy, and requests from the api reach only HAProxy" }
+  - { vulnerability: CVE-2026-38753, package: { name: busybox-binsh, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38753, package: { name: ssl_client, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38754, package: { name: busybox, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38754, package: { name: busybox-binsh, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38754, package: { name: ssl_client, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38755, package: { name: busybox, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38755, package: { name: busybox-binsh, version: 1.38.0-r9, type: apk }, reason: *bb }
+  - { vulnerability: CVE-2026-38755, package: { name: ssl_client, version: 1.38.0-r9, type: apk }, reason: *bb }
