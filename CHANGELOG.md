@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.4](https://github.com/berite-dev/berite/compare/v0.5.3...v0.5.4) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** bump Prowler, Trivy, Grype, ZAP, katana and govulncheck ([#113](https://github.com/berite-dev/berite/issues/113)) ([74bacb9](https://github.com/berite-dev/berite/commit/74bacb9efc61cdce613042fc91fbfaadc2dc392f))
+
 ## [0.5.3](https://github.com/berite-dev/berite/compare/v0.5.2...v0.5.3) (2026-12-11)
 
 
