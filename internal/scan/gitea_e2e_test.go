@@ -60,28 +60,14 @@ func TestGiteaE2E(t *testing.T) {
 // forgeE2E is one TestGiteaE2E row: kind (gitea or forgejo) names the image, its host name and the webhook type;
 // both share the CLI, the GITEA__ settings, the API and the payloads.
 func forgeE2E(t *testing.T, kind, image string) {
-	s, ctx, owner := gitDBService(t)
 	title := strings.ToUpper(kind[:1]) + kind[1:]
-	var img struct{ ID string }
-	if code := dockerGet(ctx, "/images/"+image+"/json", &img); code != http.StatusOK {
-		t.Skipf("%s image %s not present (Docker answered %d): docker pull it to run this test; it is never pulled here", title, image, code)
-	}
-	proxyImage := gitProxyImage(t)
-	if code := dockerGet(ctx, "/images/"+proxyImage+"/json", &img); code != http.StatusOK {
-		t.Skipf("git-proxy image %s not present (Docker answered %d): docker compose build git-proxy to run this test; it is never pulled here", proxyImage, code)
-	}
-	gitBin, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal("git on the host is needed to push to "+title+":", err)
-	}
-	network, gateway := dastNetwork(t, ctx)
-	logs := captureLogs(t)
-	tmp := t.TempDir()
+	f := newForgeRun(t, kind, title, image)
+	s, ctx, owner := f.s, f.ctx, f.owner
 	adminPW, ownerPW, botPW, secret := randHex(16), randHex(16), randHex(16), randHex(32)
 	webHost := kind + ".berite.test"
 	webURL := "https://" + webHost + ":3000"
 	caPEM, leaf := testCA(t, webHost)
-	caFile := filepath.Join(tmp, "git-ca.pem")
+	caFile := filepath.Join(f.tmp, "git-ca.pem")
 	if err := os.WriteFile(caFile, caPEM, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +77,6 @@ func forgeE2E(t *testing.T, kind, image string) {
 
 	// Gitea or Forgejo (both read GITEA__ settings): SQLite, https on :3000 with the leaf (passed in env, written by the
 	// container itself), as <kind>.berite.test.
-	name := "berite-" + kind + "-e2e-" + strconv.Itoa(os.Getpid())
 	env := []string{"GITEA__database__DB_TYPE=sqlite3", "GITEA__security__INSTALL_LOCK=true", "GITEA__server__ROOT_URL=" + webURL + "/",
 		"GITEA__server__PROTOCOL=https", "GITEA__server__CERT_FILE=/var/lib/gitea/tls/cert.pem", "GITEA__server__KEY_FILE=/var/lib/gitea/tls/key.pem",
 		"GITEA__server__HTTP_PORT=3000", "GITEA__server__DISABLE_SSH=true", "GITEA__server__START_SSH_SERVER=false", "GITEA__server__OFFLINE_MODE=true",
@@ -99,68 +84,19 @@ func forgeE2E(t *testing.T, kind, image string) {
 		"GITEA__picture__DISABLE_GRAVATAR=true", "GITEA__webhook__ALLOWED_HOST_LIST=private", "GITEA__repository__DEFAULT_BRANCH=main", "ADMIN_PW=" + adminPW,
 		"TLS_CERT=" + string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Certificate[0]})),
 		"TLS_KEY=" + string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))}
-	dockerAPI(t, ctx, "POST", "/containers/create?name="+name, map[string]any{"Image": image, "Env": env, "Labels": map[string]string{"io.berite.test": "1"},
+	webIP := f.container(f.name, map[string]any{"Image": image, "Env": env,
 		"Cmd": []string{"sh", "-c", `mkdir -p /var/lib/gitea/tls && printf %s "$TLS_CERT" >/var/lib/gitea/tls/cert.pem && printf %s "$TLS_KEY" >/var/lib/gitea/tls/key.pem && ` +
 			`gitea -c "$GITEA_APP_INI" migrate >/dev/null && gitea -c "$GITEA_APP_INI" admin user create --admin --username beriteadmin ` +
 			`--password "$ADMIN_PW" --email admin@gitea.test --must-change-password=false >/dev/null && exec gitea -c "$GITEA_APP_INI" web`},
-		"HostConfig":       map[string]any{"NetworkMode": network},
-		"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{network: map[string]any{"Aliases": []string{webHost}}}}}, nil)
-	t.Cleanup(func() {
-		dockerAPI(t, context.Background(), "DELETE", "/containers/"+name+"?force=true&v=true", nil, nil)
-	})
-	dockerAPI(t, ctx, "POST", "/containers/"+name+"/start", nil, nil)
-	ip := func(container string) string {
-		var ct struct {
-			NetworkSettings struct {
-				Networks map[string]struct{ IPAddress string }
-			}
-		}
-		dockerAPI(t, ctx, "GET", "/containers/"+container+"/json", nil, &ct)
-		return ct.NetworkSettings.Networks[network].IPAddress
-	}
-	webIP := ip(name)
+		"HostConfig":       map[string]any{"NetworkMode": f.network},
+		"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{f.network: map[string]any{"Aliases": []string{webHost}}}}})
 	// The test's own calls go to the IP (so a PR opened here gets an html_url on the IP), verified against the CA.
 	base := "https://" + webIP + ":3000"
 	seed := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: webHost}}}
 
-	// git-proxy (clone) and git-api-proxy (feedback): the real image and entrypoint, hardened as in compose.yaml.
-	proxy := func(role string) (addr, container string) {
-		container = name + "-" + role
-		dockerAPI(t, ctx, "POST", "/containers/create?name="+container, map[string]any{"Image": proxyImage, "Labels": map[string]string{"io.berite.test": "1"},
-			"Env": []string{"BERITE_PROXY_ROLE=" + role, "BERITE_GITEA_URL=" + webURL},
-			"HostConfig": map[string]any{"NetworkMode": network, "ReadonlyRootfs": true, "CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges:true"},
-				"Tmpfs": map[string]string{"/tmp": ""}}}, nil)
-		t.Cleanup(func() {
-			dockerAPI(t, context.Background(), "DELETE", "/containers/"+container+"?force=true&v=true", nil, nil)
-		})
-		dockerAPI(t, ctx, "POST", "/containers/"+container+"/start", nil, nil)
-		addr = net.JoinHostPort(ip(container), "3128")
-		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
-			if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
-				c.Close()
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s not listening on %s", container, addr)
-			}
-		}
-		return "http://" + addr, container
-	}
-	cloneProxy, cloneProxyName := proxy("clone")
-	apiProxy, apiProxyName := proxy("feedback")
+	cloneProxy, cloneProxyName := f.proxy("clone", "BERITE_GITEA_URL="+webURL)
+	apiProxy, apiProxyName := f.proxy("feedback", "BERITE_GITEA_URL="+webURL)
 	apiProxyURL, _ := url.Parse(apiProxy)
-	proxyLog := func(container string) string {
-		var raw []byte
-		dockerAPI(t, ctx, "GET", "/containers/"+container+"/logs?stdout=1&stderr=1", nil, &raw)
-		return string(raw)
-	}
-	type answer struct {
-		event, action string
-		code          int
-		body          string
-	}
-	var mu sync.Mutex
-	var all []answer
 	api := func(method, path, user, pw string, in, out any) int {
 		t.Helper()
 		var body io.Reader
@@ -185,54 +121,16 @@ func forgeE2E(t *testing.T, kind, image string) {
 	}
 	for deadline := time.Now().Add(90 * time.Second); api("GET", "/version", "", "", nil, nil) != 200; time.Sleep(time.Second) {
 		if time.Now().After(deadline) {
-			var raw []byte
-			dockerAPI(t, ctx, "GET", "/containers/"+name+"/logs?stdout=1&stderr=1&tail=30", nil, &raw)
-			t.Fatalf("%s not up after 90 s: %s", title, raw)
+			t.Fatalf("%s not up after 90 s: %s", title, f.logTail(f.name))
 		}
 	}
 
-	// Berite's side: the hook on the gateway (the only host address the forge can reach), the clone sandbox on the network.
-	ln, err := net.Listen("tcp", net.JoinHostPort(gateway, "0"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	s.GiteaSecret = secret
-	hs := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(b))
+	hookURL := f.listen(s.GiteaHook, "X-"+title+"-Event", func(b []byte) string {
 		var ev struct{ Action string }
 		json.Unmarshal(b, &ev)
-		rec := httptest.NewRecorder()
-		s.GiteaHook(rec, r)
-		w.WriteHeader(rec.Code) // the forge records Berite's answer in its delivery history
-		w.Write(rec.Body.Bytes())
-		mu.Lock()
-		all = append(all, answer{r.Header.Get("X-" + title + "-Event"), ev.Action, rec.Code, rec.Body.String()})
-		mu.Unlock()
-	})}
-	go hs.Serve(ln)
-	t.Cleanup(func() { hs.Close() })
-	// next waits for the first unseen delivery of event (and action) and returns Berite's answer.
-	seen := 0
-	next := func(event, action string) answer {
-		t.Helper()
-		for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
-			mu.Lock()
-			for i := seen; i < len(all); i++ {
-				if all[i].event == event && all[i].action == action {
-					seen = i + 1
-					a := all[i]
-					mu.Unlock()
-					return a
-				}
-			}
-			mu.Unlock()
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		t.Fatalf("no %s %s delivery within 60 s; got %+v", event, action, all)
-		return answer{}
-	}
+		return ev.Action
+	})
 
 	// Seeding through the forge's API: users, a private repo, the bot as a Write collaborator, its token, the webhook.
 	for _, u := range [][2]string{{owner, ownerPW}, {"berite-bot", botPW}} {
@@ -254,139 +152,30 @@ func forgeE2E(t *testing.T, kind, image string) {
 	}
 	token := tok.SHA1
 	if c := api("POST", "/repos/"+owner+"/app/hooks", owner, ownerPW, map[string]any{"type": kind, "active": true, "events": []string{"push", "pull_request"},
-		"config": map[string]string{"url": "http://" + ln.Addr().String() + "/v1/hooks/gitea", "content_type": "json", "secret": secret}}, nil); c != 201 {
+		"config": map[string]string{"url": hookURL + "/v1/hooks/gitea", "content_type": "json", "secret": secret}}, nil); c != 201 {
 		t.Fatalf("create webhook: %d", c)
 	}
 	repoURL := webURL + "/" + owner + "/app"
 	// The worker's settings: the hosts and BERITE_GIT_CA_FILE as main reads them, the token, and the proxies
 	// (BERITE_GIT_PROXY; the feedback client's HTTPS_PROXY, set on its transport here: Go reads the env only once).
-	workerEnv := envOf("BERITE_GITLAB_URL", "https://gitlab.test", "BERITE_GITEA_URL", webURL, "BERITE_GIT_CA_FILE", caFile)
-	gh, gl, gt, err := NewGitHosts(workerEnv)
-	if err == nil {
-		err = GitCA(workerEnv, &gl, &gt)
-	}
-	s.GitHub, s.GitLab, s.Gitea, s.GitProxy = gh, gl, gt, cloneProxy
-	h := &s.Gitea
-	if err != nil || h.client == nil {
-		t.Fatalf("worker settings: %v, a client trusting the CA: %v", err, h.client != nil)
-	}
-	h.Token = token
-	h.client.Transport.(*http.Transport).Proxy = http.ProxyURL(apiProxyURL)
-	s.GitNetwork, s.CloneDir = network, filepath.Join(tmp, "clones")
-	s.Images["git"] = os.Getenv("BERITE_GIT_IMAGE")
+	h := f.worker(envOf("BERITE_GITLAB_URL", "https://gitlab.test", "BERITE_GITEA_URL", webURL, "BERITE_GIT_CA_FILE", caFile), "gitea", token, cloneProxy, apiProxyURL)
 	sock, requests := recordDocker(t)
 	s.Docker = docker.New(sock)
-	code, b := req(s.CreateRepo, "POST", "/v1/repos", `{"url":"`+repoURL+`"}`, nil)
-	var repo struct{ ID int64 }
-	if json.Unmarshal(b, &repo); code != 201 {
-		t.Fatalf("register: %d %s", code, b)
-	}
+	repoID := f.register(repoURL)
 
-	// The fixture, pushed by the owner over https (the CA, the name resolved to the forge's IP): main = lodash 4.17.15;
-	// feature = main + a secret.
-	work := filepath.Join(tmp, "work")
-	os.MkdirAll(work, 0o755)
-	genv := []string{"HOME=" + tmp, "PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.org", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.org",
-		"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=http.sslCAInfo", "GIT_CONFIG_VALUE_0=" + caFile,
-		"GIT_CONFIG_KEY_1=http.curloptResolve", "GIT_CONFIG_VALUE_1=" + webHost + ":3000:" + webIP}
-	git := func(args ...string) string {
-		t.Helper()
-		cmd := exec.Command(gitBin, args...)
-		cmd.Dir, cmd.Env = work, genv
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v %s", args[0], err, strings.ReplaceAll(string(out), ownerPW, "***"))
-		}
-		return strings.TrimSpace(string(out))
-	}
+	// The fixture, pushed by the owner over https (the CA, the name resolved to the forge's IP).
+	work := filepath.Join(f.tmp, "work")
+	git := f.pusher(work, caFile, webHost+":3000", webIP, ownerPW)
 	remote := "https://" + owner + ":" + ownerPW + "@" + webHost + ":3000/" + owner + "/app.git"
-	git("init", "-q", "-b", "main")
-	os.WriteFile(filepath.Join(work, "package.json"), []byte(`{"name":"fx","version":"1.0.0","license":"MIT","dependencies":{"lodash":"4.17.15"}}`), 0o644)
-	os.WriteFile(filepath.Join(work, "package-lock.json"), []byte(`{"name":"fx","version":"1.0.0","lockfileVersion":3,"requires":true,
-		"packages":{"":{"name":"fx","version":"1.0.0","license":"MIT","dependencies":{"lodash":"4.17.15"}},
-		"node_modules/lodash":{"version":"4.17.15","license":"MIT","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz"}}}`), 0o644)
-	git("add", ".")
-	git("commit", "-q", "-m", "main")
-	git("push", "-q", remote, "main")
-	runHook := func(a answer, what string) scanRow {
-		t.Helper()
-		var out struct{ ID int64 }
-		if json.Unmarshal([]byte(a.body), &out); a.code != 202 || out.ID == 0 {
-			t.Fatalf("%s: Berite answered %d %s", what, a.code, a.body)
-		}
-		var payload []byte
-		if err := s.Pool.QueryRow(ctx, `SELECT payload FROM job WHERE payload->>'scan_id' = $1`, strconv.FormatInt(out.ID, 10)).Scan(&payload); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.RunJob(ctx, payload); err != nil {
-			t.Fatalf("%s: scan %d: %v", what, out.ID, err)
-		}
-		var sc scanRow
-		json.Unmarshal(call(t, s.Get, "/v1/scans/x", "id", strconv.FormatInt(out.ID, 10)).Body.Bytes(), &sc)
-		return sc
-	}
-	byKind := func(sc scanRow) map[string]int {
-		var by map[string]int
-		json.Unmarshal(sc.ByKind, &by)
-		return by
-	}
-	mainSHA := git("rev-parse", "HEAD")
-	sc1 := runHook(next("push", ""), "push to main")
+	mainSHA := pushMain(git, work, remote)
+	sc1 := f.run(f.next("push", ""), "push to main")
 	if sc1.Status != "done" || *sc1.Ref != "HEAD" || *sc1.Commit != mainSHA || sc1.PR != nil || byKind(sc1)["dependency"] < 1 {
 		t.Fatalf("main scan: %+v %s", sc1, sc1.ByKind)
 	}
+	f.noCA(h, repoID, apiProxyURL)
 
-	// Without BERITE_GIT_CA_FILE: the same clone through the same git-proxy fails git_cert, naming the fix, and so
-	// does an API call through git-api-proxy with the default store.
-	withCA, noCA := *h, *h
-	noCA.CA, noCA.client = "", &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(apiProxyURL)}}
-	*h = noCA
-	code, b = req(s.Create, "POST", "/v1/scans", `{"repo_id":`+strconv.FormatInt(repo.ID, 10)+`,"ref":"main"}`, nil)
-	var neg struct{ ID int64 }
-	if json.Unmarshal(b, &neg); code != 202 || neg.ID == 0 {
-		t.Fatalf("scan without the CA: %d %s", code, b)
-	}
-	var payload []byte
-	if err := s.Pool.QueryRow(ctx, `SELECT payload FROM job WHERE payload->>'scan_id' = $1`, strconv.FormatInt(neg.ID, 10)).Scan(&payload); err != nil {
-		t.Fatal(err)
-	}
-	err = s.RunJob(ctx, payload)
-	var sc scanRow
-	json.Unmarshal(call(t, s.Get, "/v1/scans/x", "id", strconv.FormatInt(neg.ID, 10)).Body.Bytes(), &sc)
-	if errClass(ctx, err) != "git_cert" || !strings.Contains(fmt.Sprint(err), untrustedCert) || sc.Status != "failed" || sc.Error == nil || *sc.Error != "git_cert" {
-		t.Errorf("scan without the CA: %s %v, scan %s %v", errClass(ctx, err), err, sc.Status, sc.Error)
-	}
-	t.Logf("scan without the CA: %s: %v", errClass(ctx, err), err)
-	if err := s.gitAPI(ctx, &noCA, http.MethodGet, "/user", nil, nil); err == nil || !strings.Contains(err.Error(), untrustedCert) {
-		t.Errorf("API call without the CA: %v, want %q", err, untrustedCert)
-	} else {
-		t.Logf("API call without the CA: %v", err)
-	}
-	// The default gitlab.com (BERITE_GITLAB_URL unset) never trusts the CA: the same cert error there is clone_failed
-	// with git's plain error, no git_cert and no hint (it would mean TLS interception, not a missing setting).
-	_, defGL, _, _ := NewGitHosts(envOf())
-	defGL.Web = noCA.Web // tests point Web at a local server: the same forge, cloned as gitlab.com
-	dir, _, _, _, err := s.clone(ctx, neg.ID+1_000_000, &defGL, "https://gitlab.com/"+owner+"/app", "main")
-	os.RemoveAll(dir)
-	if errClass(ctx, err) != "clone_failed" || strings.Contains(fmt.Sprint(err), untrustedCert) || !certBad.MatchString(fmt.Sprint(err)) {
-		t.Errorf("default gitlab.com clone with an untrusted cert: %s %v, want clone_failed with git's cert error and no hint", errClass(ctx, err), err)
-	}
-	t.Logf("default gitlab.com clone: %s: %v", errClass(ctx, err), err)
-	*h = withCA
-
-	key := make([]byte, 16)
-	rand.Read(key)
-	for i := range key {
-		key[i] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[key[i]%32]
-	}
-	git("checkout", "-q", "-b", "feature")
-	os.WriteFile(filepath.Join(work, "config.py"), []byte("aws_access_key_id = \"AKIA"+string(key)+"\"\n"), 0o644)
-	git("add", ".")
-	git("commit", "-q", "-m", "feature")
-	prSHA := git("rev-parse", "HEAD")
-	git("push", "-q", remote, "feature")
-	if a := next("push", ""); a.code != 204 { // not the default branch
+	prSHA := pushSecret(git, work, remote)
+	if a := f.next("push", ""); a.code != 204 { // not the default branch
 		t.Errorf("push to feature: %d %s", a.code, a.body)
 	}
 	var pr struct{ Number int }
@@ -394,7 +183,7 @@ func forgeE2E(t *testing.T, kind, image string) {
 		t.Fatalf("open PR: %d", c)
 	}
 	// Opened through the API on the forge's IP, so this delivery's html_url is http://<ip>/…: Berite goes by full_name.
-	sc2 := runHook(next("pull_request", "opened"), "PR opened")
+	sc2 := f.run(f.next("pull_request", "opened"), "PR opened")
 	if sc2.Status != "done" || *sc2.Commit != prSHA || sc2.PR == nil || *sc2.PR != pr.Number || byKind(sc2)["secret"] != 1 {
 		t.Errorf("PR scan: %+v %s", sc2, sc2.ByKind)
 	}
@@ -424,15 +213,11 @@ func forgeE2E(t *testing.T, kind, image string) {
 	}
 
 	// A new commit on the PR (action synchronized): a new scan, a status on the new head, the same comment edited.
-	os.Remove(filepath.Join(work, "config.py"))
-	git("add", "-A")
-	git("commit", "-q", "-m", "drop the key")
-	sha2 := git("rev-parse", "HEAD")
-	git("push", "-q", remote, "feature")
-	if a := next("push", ""); a.code != 204 {
+	sha2 := pushDropSecret(git, work, remote)
+	if a := f.next("push", ""); a.code != 204 {
 		t.Errorf("second push to feature: %d %s", a.code, a.body)
 	}
-	sc3 := runHook(next("pull_request", "synchronized"), "PR synchronized")
+	sc3 := f.run(f.next("pull_request", "synchronized"), "PR synchronized")
 	states, comments = feedback(sha2)
 	if sc3.Status != "done" || *sc3.Commit != sha2 || byKind(sc3)["secret"] != 0 || len(states) != 1 || !strings.HasPrefix(states[0], "berite:success:0 new (0 critical/high), ") ||
 		len(comments) != 1 || !strings.Contains(comments[0], "scanned `"+sha2[:12]+"`") {
@@ -443,19 +228,333 @@ func forgeE2E(t *testing.T, kind, image string) {
 	if c := api("PATCH", "/repos/"+owner+"/app/pulls/"+strconv.Itoa(pr.Number), owner, ownerPW, map[string]any{"state": "closed"}, nil); c/100 != 2 {
 		t.Fatalf("close PR: %d", c)
 	}
-	if a := next("pull_request", "closed"); a.code != 204 {
+	if a := f.next("pull_request", "closed"); a.code != 204 {
 		t.Errorf("closed: %d %s", a.code, a.body)
 	}
-	var open int
-	s.Pool.QueryRow(ctx, `SELECT count(*) FROM finding WHERE asset = $1 AND status = 'open'`, repoURL+"#pr/"+strconv.Itoa(pr.Number)).Scan(&open)
-	if open != 0 {
-		t.Errorf("%d findings of the closed PR still open", open)
-	}
+	f.noneOpen(repoURL + "#pr/" + strconv.Itoa(pr.Number))
+	f.checkPath(webURL, token, requests, cloneProxyName, apiProxyName)
+}
 
-	// The real path: both proxies saw a CONNECT to the forge's name, and git trusted the CA for that origin only.
-	for _, p := range []string{cloneProxyName, apiProxyName} {
-		if l := proxyLog(p); !strings.Contains(l, "CONNECT "+webHost+":3000") {
-			t.Errorf("%s: no CONNECT %s:3000 in its log:\n%s", p, webHost, l)
+// forgeRun is what the forge e2e tests (Gitea, Forgejo, GitLab) share: the service, a fresh internal network and its
+// gateway (the only host address the forge reaches), the log capture, a temp dir, the git-proxy image, git on the
+// host, and the forge's deliveries with Berite's answers.
+type forgeRun struct {
+	t                            *testing.T
+	ctx                          context.Context
+	s                            *Service
+	owner, network, gateway, tmp string
+	name, proxyImage, gitBin     string
+	logs                         *syncBuf
+	mu                           sync.Mutex
+	all                          []forgeAnswer
+	used                         map[int]bool
+}
+
+// forgeAnswer is one delivery: its event and action, and Berite's answer.
+type forgeAnswer struct {
+	event, action string
+	code          int
+	body          string
+}
+
+// newForgeRun skips without the forge's image or the git-proxy image: neither is ever pulled here.
+func newForgeRun(t *testing.T, kind, title, image string) *forgeRun {
+	s, ctx, owner := gitDBService(t)
+	var img struct{ ID string }
+	if code := dockerGet(ctx, "/images/"+image+"/json", &img); code != http.StatusOK {
+		t.Skipf("%s image %s not present (Docker answered %d): docker pull it to run this test; it is never pulled here", title, image, code)
+	}
+	proxyImage := gitProxyImage(t)
+	if code := dockerGet(ctx, "/images/"+proxyImage+"/json", &img); code != http.StatusOK {
+		t.Skipf("git-proxy image %s not present (Docker answered %d): docker compose build git-proxy to run this test; it is never pulled here", proxyImage, code)
+	}
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal("git on the host is needed to push to "+title+":", err)
+	}
+	network, gateway := dastNetwork(t, ctx)
+	return &forgeRun{t: t, ctx: ctx, s: s, owner: owner, network: network, gateway: gateway, tmp: t.TempDir(),
+		name: "berite-" + kind + "-e2e-" + strconv.Itoa(os.Getpid()), proxyImage: proxyImage, gitBin: gitBin, logs: captureLogs(t), used: map[int]bool{}}
+}
+
+// container creates and starts a labelled container (removed at the end) and returns its IP on the test network.
+func (f *forgeRun) container(name string, cfg map[string]any) string {
+	f.t.Helper()
+	cfg["Labels"] = map[string]string{"io.berite.test": "1"}
+	dockerAPI(f.t, f.ctx, "POST", "/containers/create?name="+name, cfg, nil)
+	f.t.Cleanup(func() {
+		dockerAPI(f.t, context.Background(), "DELETE", "/containers/"+name+"?force=true&v=true", nil, nil)
+	})
+	dockerAPI(f.t, f.ctx, "POST", "/containers/"+name+"/start", nil, nil)
+	var ct struct {
+		NetworkSettings struct {
+			Networks map[string]struct{ IPAddress string }
+		}
+	}
+	dockerAPI(f.t, f.ctx, "GET", "/containers/"+name+"/json", nil, &ct)
+	return ct.NetworkSettings.Networks[f.network].IPAddress
+}
+
+// logTail is the last 30 lines of a container's log, for a failure message.
+func (f *forgeRun) logTail(name string) []byte {
+	var raw []byte
+	dockerAPI(f.t, f.ctx, "GET", "/containers/"+name+"/logs?stdout=1&stderr=1&tail=30", nil, &raw)
+	return raw
+}
+
+// proxy runs git-proxy (the real image and entrypoint, hardened as in compose.yaml) in role clone or feedback with the
+// forge's URL setting, and returns its URL and container name.
+func (f *forgeRun) proxy(role, forgeURL string) (string, string) {
+	f.t.Helper()
+	name := f.name + "-" + role
+	addr := net.JoinHostPort(f.container(name, map[string]any{"Image": f.proxyImage, "Env": []string{"BERITE_PROXY_ROLE=" + role, forgeURL},
+		"HostConfig": map[string]any{"NetworkMode": f.network, "ReadonlyRootfs": true, "CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges:true"},
+			"Tmpfs": map[string]string{"/tmp": ""}}}), "3128")
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+			c.Close()
+			return "http://" + addr, name
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("%s not listening on %s", name, addr)
+		}
+	}
+}
+
+// listen serves Berite's hook on the gateway and records each delivery: its eventHeader, the action from its body,
+// and Berite's answer, which the forge also gets (it shows it in the delivery history). Returns the hook's base URL.
+func (f *forgeRun) listen(hook http.HandlerFunc, eventHeader string, action func([]byte) string) string {
+	ln, err := net.Listen("tcp", net.JoinHostPort(f.gateway, "0"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	hs := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(b))
+		rec := httptest.NewRecorder()
+		hook(rec, r)
+		w.WriteHeader(rec.Code)
+		w.Write(rec.Body.Bytes())
+		f.mu.Lock()
+		f.all = append(f.all, forgeAnswer{r.Header.Get(eventHeader), action(b), rec.Code, rec.Body.String()})
+		f.mu.Unlock()
+	})}
+	go hs.Serve(ln)
+	f.t.Cleanup(func() { hs.Close() })
+	return "http://" + ln.Addr().String()
+}
+
+// next waits for the first delivery of event (and action) not returned before, and returns Berite's answer. Forges
+// deliver from a queue, so two events of one action (a merge and its push) may arrive in either order.
+func (f *forgeRun) next(event, action string) forgeAnswer {
+	f.t.Helper()
+	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		f.mu.Lock()
+		for i, a := range f.all {
+			if !f.used[i] && a.event == event && a.action == action {
+				f.used[i] = true
+				f.mu.Unlock()
+				return a
+			}
+		}
+		f.mu.Unlock()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.t.Fatalf("no %s %s delivery within 2 min; got %+v", event, action, f.all)
+	return forgeAnswer{}
+}
+
+// run runs the scan a delivery queued (Berite answered 202 with its id) as the worker would, and returns it.
+func (f *forgeRun) run(a forgeAnswer, what string) scanRow {
+	f.t.Helper()
+	var out struct{ ID int64 }
+	if json.Unmarshal([]byte(a.body), &out); a.code != 202 || out.ID == 0 {
+		f.t.Fatalf("%s: Berite answered %d %s", what, a.code, a.body)
+	}
+	sc, err := f.runScan(out.ID)
+	if err != nil {
+		f.t.Fatalf("%s: scan %d: %v", what, out.ID, err)
+	}
+	return sc
+}
+
+// runScan runs one queued scan's job and returns the scan and the job's error.
+func (f *forgeRun) runScan(id int64) (scanRow, error) {
+	f.t.Helper()
+	var payload []byte
+	if err := f.s.Pool.QueryRow(f.ctx, `SELECT payload FROM job WHERE payload->>'scan_id' = $1`, strconv.FormatInt(id, 10)).Scan(&payload); err != nil {
+		f.t.Fatal(err)
+	}
+	err := f.s.RunJob(f.ctx, payload)
+	var sc scanRow
+	json.Unmarshal(call(f.t, f.s.Get, "/v1/scans/x", "id", strconv.FormatInt(id, 10)).Body.Bytes(), &sc)
+	return sc, err
+}
+
+func byKind(sc scanRow) map[string]int {
+	var by map[string]int
+	json.Unmarshal(sc.ByKind, &by)
+	return by
+}
+
+// worker sets the worker's hosts from env as main reads them (NewGitHosts, GitCA), the provider's token, and the
+// proxies (BERITE_GIT_PROXY; the feedback client's HTTPS_PROXY, set on its transport here: Go reads the env only
+// once), and returns the provider's host.
+func (f *forgeRun) worker(env func(string) string, provider, token, cloneProxy string, apiProxy *url.URL) *GitHost {
+	f.t.Helper()
+	s := f.s
+	gh, gl, gt, err := NewGitHosts(env)
+	if err == nil {
+		err = GitCA(env, &gl, &gt)
+	}
+	s.GitHub, s.GitLab, s.Gitea, s.GitProxy = gh, gl, gt, cloneProxy
+	h := s.host(provider)
+	if err != nil || h.client == nil {
+		f.t.Fatalf("worker settings: %v, a client trusting the CA: %v", err, h.client != nil)
+	}
+	h.Token = token
+	h.client.Transport.(*http.Transport).Proxy = http.ProxyURL(apiProxy)
+	s.GitNetwork, s.CloneDir = f.network, filepath.Join(f.tmp, "clones")
+	s.Images["git"] = os.Getenv("BERITE_GIT_IMAGE")
+	return h
+}
+
+// register registers the repo through POST /v1/repos and returns its id.
+func (f *forgeRun) register(repoURL string) int64 {
+	f.t.Helper()
+	code, b := req(f.s.CreateRepo, "POST", "/v1/repos", `{"url":"`+repoURL+`"}`, nil)
+	var repo struct{ ID int64 }
+	if json.Unmarshal(b, &repo); code != 201 {
+		f.t.Fatalf("register: %d %s", code, b)
+	}
+	return repo.ID
+}
+
+// pusher is git on the host in work as a forge user over https: the CA trusted, hostPort resolved to ip (the host
+// can't resolve the forge's name), pw hidden in errors.
+func (f *forgeRun) pusher(work, caFile, hostPort, ip, pw string) func(args ...string) string {
+	os.MkdirAll(work, 0o755)
+	genv := []string{"HOME=" + f.tmp, "PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.org", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.org",
+		"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=http.sslCAInfo", "GIT_CONFIG_VALUE_0=" + caFile,
+		"GIT_CONFIG_KEY_1=http.curloptResolve", "GIT_CONFIG_VALUE_1=" + hostPort + ":" + ip}
+	return func(args ...string) string {
+		f.t.Helper()
+		cmd := exec.Command(f.gitBin, args...)
+		cmd.Dir, cmd.Env = work, genv
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			f.t.Fatalf("git %v: %v %s", args[0], err, strings.ReplaceAll(string(out), pw, "***"))
+		}
+		return strings.TrimSpace(string(out))
+	}
+}
+
+// pushMain commits the fixture's main (lodash 4.17.15, a known vulnerable version) and pushes it; its sha.
+func pushMain(git func(...string) string, work, remote string) string {
+	git("init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(work, "package.json"), []byte(`{"name":"fx","version":"1.0.0","license":"MIT","dependencies":{"lodash":"4.17.15"}}`), 0o644)
+	os.WriteFile(filepath.Join(work, "package-lock.json"), []byte(`{"name":"fx","version":"1.0.0","lockfileVersion":3,"requires":true,
+		"packages":{"":{"name":"fx","version":"1.0.0","license":"MIT","dependencies":{"lodash":"4.17.15"}},
+		"node_modules/lodash":{"version":"4.17.15","license":"MIT","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz"}}}`), 0o644)
+	git("add", ".")
+	git("commit", "-q", "-m", "main")
+	git("push", "-q", remote, "main")
+	return git("rev-parse", "HEAD")
+}
+
+// pushSecret commits a fake AWS key (made here) on a new branch feature and pushes it; its sha.
+func pushSecret(git func(...string) string, work, remote string) string {
+	key := make([]byte, 16)
+	rand.Read(key)
+	for i := range key {
+		key[i] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[key[i]%32]
+	}
+	git("checkout", "-q", "-b", "feature")
+	os.WriteFile(filepath.Join(work, "config.py"), []byte("aws_access_key_id = \"AKIA"+string(key)+"\"\n"), 0o644)
+	git("add", ".")
+	git("commit", "-q", "-m", "feature")
+	git("push", "-q", remote, "feature")
+	return git("rev-parse", "HEAD")
+}
+
+// pushDropSecret removes the key again in a new commit on feature; its sha.
+func pushDropSecret(git func(...string) string, work, remote string) string {
+	os.Remove(filepath.Join(work, "config.py"))
+	git("add", "-A")
+	git("commit", "-q", "-m", "drop the key")
+	git("push", "-q", remote, "feature")
+	return git("rev-parse", "HEAD")
+}
+
+// noCA: without BERITE_GIT_CA_FILE, the same clone through the same git-proxy fails git_cert, naming the fix, and so
+// does an API call through git-api-proxy with the default store. The default gitlab.com (BERITE_GITLAB_URL unset)
+// never trusts the CA: the same cert error there is clone_failed with git's plain error, no git_cert and no hint (it
+// would mean TLS interception, not a missing setting). h is restored afterwards.
+func (f *forgeRun) noCA(h *GitHost, repoID int64, apiProxy *url.URL) {
+	t, s, ctx := f.t, f.s, f.ctx
+	t.Helper()
+	withCA, noCA := *h, *h
+	noCA.CA, noCA.client = "", &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(apiProxy)}}
+	*h = noCA
+	defer func() { *h = withCA }()
+	code, b := req(s.Create, "POST", "/v1/scans", `{"repo_id":`+strconv.FormatInt(repoID, 10)+`,"ref":"main"}`, nil)
+	var neg struct{ ID int64 }
+	if json.Unmarshal(b, &neg); code != 202 || neg.ID == 0 {
+		t.Fatalf("scan without the CA: %d %s", code, b)
+	}
+	sc, err := f.runScan(neg.ID)
+	if errClass(ctx, err) != "git_cert" || !strings.Contains(fmt.Sprint(err), untrustedCert) || sc.Status != "failed" || sc.Error == nil || *sc.Error != "git_cert" {
+		t.Errorf("scan without the CA: %s %v, scan %s %v", errClass(ctx, err), err, sc.Status, sc.Error)
+	}
+	t.Logf("scan without the CA: %s: %v", errClass(ctx, err), err)
+	if err := s.gitAPI(ctx, &noCA, http.MethodGet, "/user", nil, nil); err == nil || !strings.Contains(err.Error(), untrustedCert) {
+		t.Errorf("API call without the CA: %v, want %q", err, untrustedCert)
+	} else {
+		t.Logf("API call without the CA: %v", err)
+	}
+	_, defGL, _, _ := NewGitHosts(envOf())
+	defGL.Web = noCA.Web // tests point Web at a local server: the same forge, cloned as gitlab.com
+	dir, _, _, _, err := s.clone(ctx, neg.ID+1_000_000, &defGL, "https://gitlab.com/"+f.owner+"/app", "main")
+	os.RemoveAll(dir)
+	if errClass(ctx, err) != "clone_failed" || strings.Contains(fmt.Sprint(err), untrustedCert) || !certBad.MatchString(fmt.Sprint(err)) {
+		t.Errorf("default gitlab.com clone with an untrusted cert: %s %v, want clone_failed with git's cert error and no hint", errClass(ctx, err), err)
+	}
+	t.Logf("default gitlab.com clone: %s: %v", errClass(ctx, err), err)
+}
+
+// noneOpen fails if asset still has open findings.
+func (f *forgeRun) noneOpen(asset string) {
+	f.t.Helper()
+	var open int
+	f.s.Pool.QueryRow(f.ctx, `SELECT count(*) FROM finding WHERE asset = $1 AND status = 'open'`, asset).Scan(&open)
+	if open != 0 {
+		f.t.Errorf("%d findings of %s still open", open, asset)
+	}
+}
+
+// proxyRequest is a request line in Tinyproxy's log.
+var proxyRequest = regexp.MustCompile(`Request \(file descriptor \d+\): (.*)`)
+
+// checkPath: the real path. Both proxies were asked only to CONNECT to the forge's host:port (and were, at least
+// once), git trusted the CA for the forge's origin only, and the token reached the forge and nothing else: not a
+// Docker API request, the log, a DB row, the clone dir or the blob dir.
+func (f *forgeRun) checkPath(webURL, token string, requests func() []string, proxies ...string) {
+	t, s := f.t, f.s
+	t.Helper()
+	want := "CONNECT " + strings.TrimPrefix(webURL, "https://")
+	for _, p := range proxies {
+		var raw []byte
+		dockerAPI(t, f.ctx, "GET", "/containers/"+p+"/logs?stdout=1&stderr=1", nil, &raw)
+		lines := proxyRequest.FindAllStringSubmatch(string(raw), -1)
+		for _, m := range lines {
+			if fs := strings.Fields(m[1]); len(fs) < 2 || fs[0]+" "+fs[1] != want {
+				t.Errorf("%s: request %q, want only %q", p, m[1], want)
+			}
+		}
+		if len(lines) == 0 {
+			t.Errorf("%s: no %q in its log:\n%s", p, want, raw)
 		}
 	}
 	caKeys := map[string]int{}
@@ -467,18 +566,16 @@ func forgeE2E(t *testing.T, kind, image string) {
 	if len(caKeys) != 1 || caKeys["http."+webURL+".sslCAInfo"] == 0 {
 		t.Errorf("sslCAInfo keys in the clone sandboxes: %v, want only http.%s.sslCAInfo", caKeys, webURL)
 	}
-
-	// The token: nowhere but on its way to the forge.
 	for _, r := range requests() {
 		if strings.Contains(r, token) {
 			t.Errorf("token in a Docker API request: %.300s", r)
 		}
 	}
-	if strings.Contains(logs.String(), token) {
+	if strings.Contains(f.logs.String(), token) {
 		t.Error("token in the log")
 	}
 	var n int
-	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM (SELECT x::text t FROM scan x UNION ALL SELECT x::text FROM job x UNION ALL SELECT x::text FROM repo x
+	if err := s.Pool.QueryRow(f.ctx, `SELECT count(*) FROM (SELECT x::text t FROM scan x UNION ALL SELECT x::text FROM job x UNION ALL SELECT x::text FROM repo x
 		UNION ALL SELECT x::text FROM finding x UNION ALL SELECT x::text FROM finding_source x UNION ALL SELECT x::text FROM git_provider x
 		UNION ALL SELECT x::text FROM hook_delivery x) r WHERE strpos(t, $1) > 0`, token).Scan(&n); err != nil || n != 0 {
 		t.Errorf("token in %d DB rows (%v)", n, err)

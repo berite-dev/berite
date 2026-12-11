@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-10
+revision_date: 2026-12-11
 ---
 
 # Repositories and pull requests
@@ -33,35 +33,91 @@ A new commit cancels the request's scans of older commits that are still waiting
 
 If a code scanner's results are missing from the scan (its report went over a limit, see [Coverage gaps](coverage-gaps.md#kinds-of-gap), Opengrep didn't finish, or gosec could load none of the Go code), Berite can't vouch for the change. The status is then an error (GitHub and Gitea `error`, GitLab `failed`), which blocks a required check like a failed scan does. Its description names the tool first, for example `Bandit's results are missing (report had over 20000 findings); 0 new (0 critical/high), 0 open`, and the comment lists each such tool under **Not checked**. With the API, that tool is `null` in the scan's `sast_not_reported.by_tool`.
 
-To set this up, your administrator publishes the webhook routes, sets a webhook secret and adds the webhook in GitHub, GitLab, Gitea or Forgejo. See [Webhooks](../api/webhooks.md), and [Gitea](#gitea) and [Forgejo](#forgejo) below.
+To set this up, your administrator publishes the webhook routes, sets a webhook secret and adds the webhook in GitHub, GitLab, Gitea or Forgejo. See [Webhooks](../api/webhooks.md), and [GitLab on your own server](#gitlab-on-your-own-server), [Gitea](#gitea) and [Forgejo](#forgejo) below.
 
 !!! warning "Not verified yet"
-    For GitHub and GitLab, the commit status and the comment need a real repository with a token and a public webhook URL. We haven't run that end to end for these docs. For Gitea and Forgejo we ran it against a local Gitea and a local Forgejo; see [On a Gitea pull request](#on-a-gitea-pull-request) and [On a Forgejo pull request](#on-a-forgejo-pull-request).
+    For GitHub, the commit status and the comment need a real repository with a token and a public webhook URL. We haven't run that end to end for these docs. For GitLab, Gitea and Forgejo we ran it against a local GitLab, Gitea and Forgejo; see [On a GitLab merge request](#on-a-gitlab-merge-request), [On a Gitea pull request](#on-a-gitea-pull-request) and [On a Forgejo pull request](#on-a-forgejo-pull-request).
+
 
 ## Tokens
 
 Create a token for Berite only, with the least access that works:
 
 - **GitHub** (`BERITE_GITHUB_TOKEN`): a fine-grained personal access token, for selected repositories only, with an expiry. Contents: read. For pull request checks, also Commit statuses: write and Pull requests: write. Never a classic token: its `repo` scope covers every repository you can reach.
-- **GitLab** (`BERITE_GITLAB_TOKEN`): a project access token (or group access token) with the Developer role and an expiry. `read_repository` to clone; add `api` only for merge request checks. Never a personal access token.
+- **GitLab** (`BERITE_GITLAB_TOKEN`): a project access token (or group access token) with an expiry. To clone only: `read_repository`, with the Reporter role or higher. For merge request checks: `api` with the Developer role, which also clones; the Reporter role can't set the commit status. `api` also lets the token push through the API, so give it only if you want the checks. Never a personal access token. See [GitLab on your own server](#gitlab-on-your-own-server).
 - **Gitea** (`BERITE_GITEA_TOKEN`): an access token of a user made for Berite, not an admin. `read:repository` to clone. For pull request checks: `write:repository` (for the commit status), `write:issue` (for the comment) and `read:user` (so Berite finds its own comment). `write:repository` also lets the token push, so give it only if you want the checks. See [Gitea](#gitea). A Forgejo token takes the same scopes; see [Forgejo](#forgejo).
 
 The token stays on the worker. git reads it from a short-lived file next to the clone; it never shows up in URLs, logs, the API or the database.
 
 ## GitLab on your own server
 
-Berite uses gitlab.com until you name your own GitLab. In `.env`, with its address (`https://host[:port]`, no path) and a token as in [Tokens](#tokens):
+Berite uses gitlab.com until you name your own GitLab. If its certificate comes from your own certificate authority (CA) or is self-signed, follow [A private certificate authority](#a-private-certificate-authority) too. Without that, every scan fails with `git_cert` and no check is posted.
+
+!!! warning "Tested against a local GitLab only"
+    We ran every step below on a local GitLab CE 19.6.3 container whose certificate came from a throwaway private CA: the project access token, the webhook and its recent events, the outbound allowlist, and a merge request with its commit status and comment, with a project access token and then a group access token. Not tested: other GitLab versions, GitLab behind a reverse proxy, and merge requests from forks.
+
+### 1. A token for Berite
+
+1. In the project, open **Settings → Access tokens** and select **Add new token**:
+    - **Token name:** `berite`. GitLab makes a bot user with that name for the token, and Berite's comment shows it as the author.
+    - **Expiration date:** GitLab proposes a date 30 days ahead.
+    - **Select a role:** **Developer**.
+    - **Select scopes:** **api**. It also clones. Without merge request checks, **read_repository** with the role **Reporter** is enough.
+
+    Select **Create project access token** and copy it: GitLab shows it once.
+
+For several projects in one group, a group access token with the same role and scope works too.
+
+<a href="../assets/screens/gitlab-token-light.webp"><img src="../assets/screens/gitlab-token-light.webp#only-light" alt="GitLab's project access token form: name berite, an expiration date, role Developer, and only the api scope checked"></a>
+<a href="../assets/screens/gitlab-token-dark.webp"><img src="../assets/screens/gitlab-token-dark.webp#only-dark" alt="GitLab's project access token form: name berite, an expiration date, role Developer, and only the api scope checked"></a>
+
+### 2. GitLab settings
+
+In `.env`, with your GitLab's address (`https://host[:port]`, no path), the token and a new secret from `openssl rand -hex 32`:
 
 ```sh
 COMPOSE_PROFILES=git
 BERITE_GITLAB_URL=https://gitlab.example.org
 BERITE_GITLAB_TOKEN=<the token>
+BERITE_GITLAB_WEBHOOK_SECRET=<the secret>
 ```
 
-If its certificate comes from your own certificate authority (CA) or is self-signed, follow [A private certificate authority](#a-private-certificate-authority) too. Then run `docker compose up -d`.
+Then run `docker compose up -d`. With a certificate from your own CA, add `BERITE_GIT_CA_FILE` as in [A private certificate authority](#a-private-certificate-authority).
 
-!!! warning "Not verified yet"
-    We haven't run Berite against a self-hosted GitLab for these docs, with or without a private CA. GitLab uses the same CA setting and the same code as Gitea, which we did run.
+Register the repository with its URL, for example `https://gitlab.example.org/group/project`, in **Repositories**, or with `POST /v1/repos`; see [Repositories](../api/repos.md#register-a-repository).
+
+### 3. The GitLab webhook
+
+Add a webhook to each project Berite scans. GitLab doesn't show a saved secret token again, not even to the project's maintainers. Our GitLab CE had no group webhooks.
+
+1. Publish `/v1/hooks/gitlab` as described in [Webhooks](../api/webhooks.md#set-it-up).
+2. In the project: **Settings → Webhooks → Add new webhook**.
+3. Fill in:
+    - **URL:** `https://berite.example.org/v1/hooks/gitlab`
+    - **Secret token (not recommended):** the value of `BERITE_GITLAB_WEBHOOK_SECRET`. GitLab sends it as `X-Gitlab-Token`, which is what Berite checks. Berite doesn't check the **Signing token** yet, so leave that empty, and ignore GitLab's advice to switch to it.
+    - **Trigger:** **Push events** (all branches) and **Merge request events**.
+4. Select **Add webhook**.
+
+<a href="../assets/screens/gitlab-webhook-light.webp"><img src="../assets/screens/gitlab-webhook-light.webp#only-light" alt="GitLab's webhook form: URL https://berite.example.org/v1/hooks/gitlab, no signing token, an empty secret token field, and the triggers Push events for all branches and Merge request events checked"></a>
+<a href="../assets/screens/gitlab-webhook-dark.webp"><img src="../assets/screens/gitlab-webhook-dark.webp#only-dark" alt="GitLab's webhook form: URL https://berite.example.org/v1/hooks/gitlab, no signing token, an empty secret token field, and the triggers Push events for all branches and Merge request events checked"></a>
+
+GitLab refuses webhooks to private addresses by default. If Berite's webhook URL resolves to a LAN address, saving it fails with `Invalid url given`. A GitLab admin then opens **Admin area → Settings → Network → Outbound requests** and adds Berite's host name or IP address to **Local IP addresses and domain names that hooks and integrations can access**, or checks **Allow requests to the local network from webhooks and integrations**, and selects **Save changes**. Our test GitLab allowed the host name of its Berite. GitLab takes up to a minute to apply the change to deliveries: a push in that minute shows `URL is blocked: Requests to the local network are not allowed`.
+
+The webhook's edit page lists each delivery under **Recent events**: `202` when a scan is queued, `204` when there is nothing to do, for example a push to another branch, `401` when the secret tokens differ, and `Error` when GitLab didn't send it. **View details** shows the request, Berite's answer such as `{"id":1,"status":"queued"}`, or GitLab's reason; **Resend Request** sends it again. See [Answers](../api/webhooks.md#answers).
+
+<a href="../assets/screens/gitlab-deliveries-light.webp"><img src="../assets/screens/gitlab-deliveries-light.webp#only-light" alt="GitLab's Recent events for the webhook: push and merge request hooks answered 202, 204 and 401, and one push hook that ended in Error"></a>
+<a href="../assets/screens/gitlab-deliveries-dark.webp"><img src="../assets/screens/gitlab-deliveries-dark.webp#only-dark" alt="GitLab's Recent events for the webhook: push and merge request hooks answered 202, 204 and 401, and one push hook that ended in Error"></a>
+
+### On a GitLab merge request
+
+Each scan of a merge request sets the commit status `berite` and keeps one comment by the token's bot user up to date, as described in [Pull and merge request checks](#pull-and-merge-request-checks). GitLab shows the status as a pipeline: here **Pipeline #5 failed**, with the job `berite` in the stage **external**. To block the merge until Berite's check passes, turn on **Settings → Merge requests → Pipelines must succeed**: the merge request then says **Merge blocked: 1 check failed**.
+
+<a href="../assets/screens/gitlab-mr-light.webp"><img src="../assets/screens/gitlab-mr-light.webp#only-light" alt="A GitLab merge request. Pipeline #5 failed, its stage list open on the failed job berite in stage external, and Merge blocked: 1 check failed, Pipeline must succeed. Below, Berite's comment, edited, says it scanned the newest commit: 375 open findings, 2 new, both high, with a table by severity and the 2 new code findings in app/routes/calc.js"></a>
+<a href="../assets/screens/gitlab-mr-dark.webp"><img src="../assets/screens/gitlab-mr-dark.webp#only-dark" alt="A GitLab merge request. Pipeline #5 failed, its stage list open on the failed job berite in stage external, and Merge blocked: 1 check failed, Pipeline must succeed. Below, Berite's comment, edited, says it scanned the newest commit: 375 open findings, 2 new, both high, with a table by severity and the 2 new code findings in app/routes/calc.js"></a>
+
+If you switch to a token of another bot user, for example from a project to a group access token, Berite starts a new comment and leaves the old one as it was.
+
+If Auto DevOps is on and GitLab has no runner, each push also starts an Auto DevOps pipeline whose jobs stay pending, and Berite's status joins it. These jobs aren't Berite's. A GitLab admin turns Auto DevOps off for every project in **Admin area → Settings → CI/CD → Continuous Integration and Deployment** by clearing **Default to Auto DevOps pipeline for all projects**.
 
 ## Gitea
 
@@ -216,7 +272,7 @@ If your GitLab, Gitea or Forgejo has an HTTPS certificate from your own certific
     curl -sS -o /dev/null -w '%{http_code}\n' --cacert /etc/berite/git-ca.pem https://gitea.example.org/
     ```
 
-    It prints a status such as `200`. With the wrong CA, curl says `curl: (60) SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)`.
+    It prints a status such as `200`, or `302` from a GitLab, which sends you to its sign-in page. With the wrong CA, curl says `curl: (60) SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)`.
 
 4. In `.env`, add `BERITE_GIT_CA_FILE=/etc/berite/git-ca.pem`, then run `docker compose up -d`. Compose recreates `docker-guard` and `worker`. If you later change the file but not its path, run `docker compose restart worker`.
 5. Scan the repository again: a scan that failed with `git_cert` isn't retried.

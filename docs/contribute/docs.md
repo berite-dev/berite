@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-10
+revision_date: 2026-12-11
 ---
 
 # These docs
@@ -59,7 +59,15 @@ GITEA_URL=https://gitea.berite.test:3000 GITEA_HOST_RULES='MAP gitea.berite.test
 
 For the same shots from a throwaway Forgejo, add `GITEA_KIND=forgejo` and point `GITEA_URL` at it; they are written as `forgejo-*.webp`.
 
-The deliveries shot opens the newest delivery on its **Response** tab, so make the last event one that queues a scan.
+For GitLab's own screens (the project access token form, the project webhook form, its recent events and a merge request), add `GITEA_KIND=gitlab`, point `GITEA_URL` at a throwaway GitLab, and set `GITEA_ADMIN` to a maintainer of `demo/NodeGoat`; `GITEA_BOT` isn't needed. The project needs a webhook to your demo Berite with deliveries, and a merge request !1 that Berite has scanned. They are written as `gitlab-*.webp`. For a GitLab at `https://gitlab.berite.test:8443` published on `127.0.0.1:8443`:
+
+```sh
+GITEA_KIND=gitlab GITEA_URL=https://gitlab.berite.test:8443 GITEA_HOST_RULES='MAP gitlab.berite.test 127.0.0.1' \
+  GITEA_ADMIN=dev GITEA_PASSWORD_FILE=/path/to/password \
+  node docs/scripts/gitea-screenshots.mjs
+```
+
+The Gitea and Forgejo deliveries shot opens the newest delivery on its **Response** tab, so make the last event one that queues a scan.
 
 The diagrams on [Architecture](architecture.md) are hand-written SVG in `docs/assets/diagrams/`, with real text and a `<title>` and `<desc>`. Colours are attributes (`fill="#111a2e"`), not a `<style>` block: the CSP blocks inline styles when someone opens the SVG on its own. Edit only the `-dark.svg` file, then write the light one from it:
 

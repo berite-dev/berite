@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-10
+revision_date: 2026-12-11
 ---
 
 # Webhooks
@@ -26,6 +26,13 @@ $ curl -s -X POST -H 'Content-Type: application/json' -H 'X-Gitea-Event: push' -
 {"error":"bad signature"}
 ```
 
+GitLab sends the secret as it is, not a signature, and a wrong one gets:
+
+```console
+$ curl -s -X POST -H 'Content-Type: application/json' -H 'X-Gitlab-Event: Push Hook' -H 'X-Gitlab-Token: 00' -d '{}' http://127.0.0.1:8080/v1/hooks/gitlab
+{"error":"bad token"}
+```
+
 ## Set it up
 
 1. Publish only the webhook routes, through a TLS reverse proxy or a tunnel. Keep the app and the rest of the API on your network. A Caddy example:
@@ -48,7 +55,7 @@ $ curl -s -X POST -H 'Content-Type: application/json' -H 'X-Gitea-Event: push' -
 2. In `.env`, add the public hostname to `BERITE_ALLOWED_HOSTS`, set the secret (`openssl rand -hex 32`), and set `BERITE_PUBLIC_URL` to the address your team opens the app at, so checks link back to the scan. Then run `docker compose up -d`.
 3. Add the webhook in the provider with the same secret.
     - **GitHub:** Payload URL `https://berite.example.org/v1/hooks/github`, content type `application/json`, events **Pushes** and **Pull requests**.
-    - **GitLab:** URL `https://berite.example.org/v1/hooks/gitlab`, the secret token, triggers **Push events** and **Merge request events**.
+    - **GitLab:** in each project, URL `https://berite.example.org/v1/hooks/gitlab`, the secret in **Secret token (not recommended)**, not in **Signing token**, triggers **Push events** and **Merge request events**. See [GitLab on your own server](../use/repositories.md#3-the-gitlab-webhook).
     - **Gitea:** a system or organization webhook of type Gitea, Target URL `https://berite.example.org/v1/hooks/gitea`, `POST`, `application/json`, the secret, custom events **Push**, **Pull Request** and **Pull Request Synchronized**. See [Repositories and pull requests](../use/repositories.md#4-the-webhook) for where to add it, and why not per repository.
     - **Forgejo:** as for Gitea, with a webhook of type Forgejo and custom events **Push**, and **Modification** and **Synchronized** under pull request events. See [Forgejo](../use/repositories.md#forgejo).
 4. [Register the repository](repos.md) in Berite. Events for other repositories are ignored.
@@ -72,4 +79,4 @@ A push to the default branch scans that branch as it is when the scan starts, no
 Gitea and Forgejo also send the signature as `X-Hub-Signature-256` with a `sha256=` prefix; Berite checks only `X-Gitea-Signature`, or `X-Forgejo-Signature` when a delivery has no `X-Gitea-Signature`, and reads the event from `X-Gitea-Event` or `X-Forgejo-Event` the same way. For Gitea and Forgejo, Berite finds the repository from `repository.full_name` on your `BERITE_GITEA_URL` host, because they build the event's repository URL from the address the change came in on.
 
 !!! warning "Not verified yet"
-    For GitHub and GitLab, only the `404` answer was run for these docs; a signed delivery from them hasn't been tested end to end here. For Gitea, a local Gitea 28.4 container delivered push and pull request events to `/v1/hooks/gitea` and got `202` and `204`, and the `401` above was run. For Forgejo, a local Forgejo 17.0.2 container did the same, and a delivery signed with only the `X-Forgejo-*` headers got `204`.
+    For GitHub, only the `404` answer was run for these docs; a signed delivery from it hasn't been tested end to end here. For GitLab, a local GitLab CE 19.6.3 container delivered push and merge request events to `/v1/hooks/gitlab` and got `202` and `204`, and `401 {"error":"bad token"}` with a wrong secret token. For Gitea, a local Gitea 28.4 container delivered push and pull request events to `/v1/hooks/gitea` and got `202` and `204`, and the `401` above was run. For Forgejo, a local Forgejo 17.0.2 container did the same, and a delivery signed with only the `X-Forgejo-*` headers got `204`.
