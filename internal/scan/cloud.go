@@ -32,7 +32,7 @@ import (
 // cloudNames are the providers POST /v1/scans {"cloud": …} takes.
 var cloudNames = []string{"aws", "azure", "gcp", "oci"}
 
-// prowler is the cloud posture scanner: Prowler 5.50.0 (Apache-2.0), our own build (deploy/prowler);
+// prowler is the cloud posture scanner: Prowler 5.54.0 (Apache-2.0), our own build (deploy/prowler);
 // BERITE_PROWLER_IMAGE overrides it. No registry in the name, so a missing image fails the scan instead of pulling
 // upstream's. It writes JSON-OCSF and its ERROR log to /out (per scan, the only writable bind); stdout is progress
 // only. -z: FAIL results don't make exit code 3. Needs more than the usual sandbox (1 GiB OOMs; 256 pids gives
@@ -40,14 +40,14 @@ var cloudNames = []string{"aws", "azure", "gcp", "oci"}
 var prowler = scanner{
 	name:  "prowler",
 	title: "Prowler",
-	image: "berite-prowler:5.50.0-b2",
+	image: "berite-prowler:5.54.0-b1",
 	cmd: []string{"-M", "json-ocsf", "-o", "/out", "-F", "prowler", "--no-banner", "--no-color", "-z",
 		"--log-level", "ERROR", "--log-file", "/out/prowler.log"},
 	// AWS_DEFAULT_REGION: a few Prowler clients are built without a region (else NoRegionError);
 	// shortcut: us-east-1 suits the commercial partition only, add a BERITE_AWS_REGION when GovCloud/China accounts come.
 	env:     []string{"HOME=/tmp", "TMPDIR=/tmp", "AWS_EC2_METADATA_DISABLED=true", "AWS_DEFAULT_REGION=us-east-1"},
 	kind:    "cloud",
-	version: "5.50.0",
+	version: "5.54.0",
 	memory:  4 << 30,
 	failed:  func(_ int, stderr string) string { return cloudFailed(stderr) },
 }
@@ -595,7 +595,7 @@ var logGCPAPI = regexp.MustCompile(`^([a-z0-9]+) API has not been used in projec
 
 // gcpAPIServices are the Prowler services (check id prefixes) whose checks skip a project where that API is
 // disabled, where they differ from the API's own name; the first one gets the gap.
-// shortcut: read off Prowler 5.50.0's services/*/…_service.py and its client users; re-check on a Prowler bump.
+// shortcut: read off Prowler 5.54.0's services/*/…_service.py and its client users; re-check on a Prowler bump.
 var gcpAPIServices = map[string][]string{
 	"cloudkms": {"kms"}, "storage": {"cloudstorage"}, "sqladmin": {"cloudsql"}, "container": {"gke"}, "notebooks": {"vertexai"},
 	"cloudfunctions": {"cloudfunction"}, "accessapproval": {"iam"}, "essentialcontacts": {"iam"},

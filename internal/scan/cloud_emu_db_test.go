@@ -235,8 +235,8 @@ func (c *cloudE2E) outbound() []string {
 // TestAzureScanE2E: Prowler (patched build) against a fresh floci-az with TLS on an internal network, through
 // BERITE_AZURE_ENDPOINT_URL and BERITE_AZURE_CA_FILE (the emulator's own CA, trusted only by this run). The NSG
 // seeded with SSH open to the internet is a network finding on the emulator's subscription (resource id, location);
-// what floci-az can't answer is a gap (storage: an account Prowler can't read; the tenant name on Graph's real host,
-// which can't resolve here); fixing the rule fixes that finding on the next scan and nothing else, fingerprints
+// what floci-az can't answer is a gap (storage: an account Prowler can't read; the tenant's domains, which Prowler
+// asks the endpoint override's Graph for); fixing the rule fixes that finding on the next scan and nothing else, fingerprints
 // stay; a stopped emulator fails the scan cloud_unreachable; the service principal never shows. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker, the Prowler and floci-az images.
 func TestAzureScanE2E(t *testing.T) {
 	s, ctx := e2eService(t, t.TempDir())
@@ -278,7 +278,7 @@ func TestAzureScanE2E(t *testing.T) {
 		*sc.Findings == 0 || *sc.NewFindings != *sc.Findings || res.Fail != *sc.Findings || res.Pass == 0 {
 		t.Fatalf("first scan: %v %+v %+v", err, sc, res)
 	}
-	for svc, reason := range map[string]string{"storage": cloudUnreadable, "azure_provider": cloudUnreachable} {
+	for svc, reason := range map[string]string{"storage": cloudUnreadable, "azure_provider": cloudUnreadable} {
 		if !slices.ContainsFunc(gaps, func(g coverageGap) bool { return g.Service == svc && g.Reason == reason && g.Ecosystem == "Azure" }) {
 			t.Errorf("no %s gap (%s): %+v", svc, reason, gaps)
 		}

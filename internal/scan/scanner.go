@@ -57,11 +57,11 @@ var (
 	grype = scanner{
 		name:    "grype",
 		title:   "Grype",
-		image:   "docker.io/anchore/grype:v0.122.0@sha256:013e16ae96bd64108973e3e9fecec63f7ff276358d34c46c25d33e2aac96539f",
+		image:   "docker.io/anchore/grype:v0.122.1@sha256:661583704a253c0448ed63998b5ea2cd9d5a76ee71eedc4aed439b8ce3e93a1c",
 		cmd:     []string{"sbom:/in/sbom.cdx.json", "-o", "json", "-q"},
 		env:     []string{"GRYPE_DB_CACHE_DIR=/db", "GRYPE_DB_AUTO_UPDATE=false", "GRYPE_DB_VALIDATE_AGE=false", "GRYPE_CHECK_FOR_APP_UPDATE=false", "TMPDIR=/tmp", "GOMEMLIMIT=900MiB"},
 		kind:    "dependency",
-		version: "0.122.0",
+		version: "0.122.1",
 	}
 	// Exit 1 = vulns found, 128 = no packages in the SBOM; both are successful scans.
 	osv = scanner{
