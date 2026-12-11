@@ -27,3 +27,37 @@ window.addEventListener('message', (e) => {
   // ruleid: berite.js.dom-xss-sink
   document.getElementById('chat').innerHTML = e.data.text
 })
+
+// Vue: the route's query, params and hash, VueUse's URL params, a render function's innerHTML
+export default {
+  mounted() {
+    // ruleid: berite.js.dom-xss-sink
+    this.$refs.box.innerHTML = this.$route.query.note
+    const title = this.$route.params.title
+    // ruleid: berite.js.dom-xss-sink
+    this.$refs.box.innerHTML = '<h1>' + title + '</h1>'
+    // ok: berite.js.dom-xss-sink
+    this.$refs.box.innerHTML = this.$route.meta.banner
+  },
+  render() {
+    // ruleid: berite.js.dom-xss-sink
+    return h('div', { innerHTML: this.$route.query.msg })
+  },
+}
+
+function setup(box, router) {
+  const route = useRoute()
+  const params = useUrlSearchParams('history')
+  // ruleid: berite.js.dom-xss-sink
+  box.innerHTML = route.hash
+  // ruleid: berite.js.dom-xss-sink
+  box.innerHTML = params.q
+  // ruleid: berite.js.dom-xss-sink
+  box.innerHTML = router.currentRoute.value.fullPath
+  // ruleid: berite.js.dom-xss-sink
+  box.innerHTML = useRoute().query.q
+  // ok: berite.js.dom-xss-sink
+  box.innerHTML = route.name
+  // ok: berite.js.dom-xss-sink
+  return h('div', { innerHTML: route.meta.html })
+}

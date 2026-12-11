@@ -860,6 +860,7 @@ func (s *Service) cleanup(id int64) {
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "tmp"))
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "layers"))             // the unpacked image, secrets included
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "prowler"))            // Prowler's report and log
+		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "vue"))                // the script blocks of Vue components
 		tmps, _ := filepath.Glob(filepath.Join(s.BlobDir, "scans", n, ".tmp-*")) // writeFile's, if an attempt died mid-write
 		for _, t := range tmps {
 			os.Remove(t)
@@ -1259,7 +1260,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	}
 	// 6. SAST: Bandit on Python files, gosec on Go modules; what they could not check at all stays open. Opengrep's
 	// reports on IaC files join Trivy's findings (spans).
-	sastRaw, codeGaps, blind, notReported, err := s.runSAST(ctx, asset, suffix, dir, user, droot, checkDir, spans, queueUpsert)
+	sastRaw, codeGaps, blind, notReported, err := s.runSAST(ctx, asset, suffix, dir, filepath.Join(blob, "vue"), user, droot, checkDir, spans, queueUpsert)
 	if err != nil {
 		return err
 	}

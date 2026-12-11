@@ -242,11 +242,11 @@ Opengrep 2.1.0
   Used for:  finding security problems in JavaScript, TypeScript, Ruby,
              Rust, Java, Kotlin, Scala, PHP, C#, Visual Basic, Apex, Python,
              Go, C, C++, Swift, Dart, Elixir, Solidity, Lua, Clojure, Crystal,
-             Julia, OCaml and R code, and Dockerfile, Terraform, YAML, Bash,
-             package.json, HTML template, HTML and XML files, only with
-             Berite's own rules (written for Berite, AGPL-3.0, in rules/ of
-             Berite's source). We ship upstream's signed release binary
-             unmodified and run it as a
+             Julia, OCaml, R and Vue code, and Dockerfile, Terraform, YAML,
+             Bash, package.json, HTML template, HTML and XML files, only
+             with Berite's own rules (written for Berite, AGPL-3.0, in
+             rules/ of Berite's source). We ship upstream's signed release
+             binary unmodified and run it as a
              separate program. That binary is statically linked and
              bundles the OCaml runtime and libraries, tree-sitter
              grammars, the musl C library (MIT), libstdc++ (GPL-3.0 with

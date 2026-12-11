@@ -38,7 +38,7 @@ Several taint rules have a pattern twin. The taint rule is more precise; the pat
 | regex-injection | a regular expression compiled from request data (ReDoS) | Medium | Medium |
 | prototype-pollution-input | request data deep-merged, or used as a property path or nested key | High | Medium |
 | jwt-decode-unverified | a token from the request read with `jwt.decode()`, without a signature check | Medium | Low |
-| dom-xss-sink | browser data (the URL, the referrer, `window.name`, a `postMessage`) in `innerHTML`, `outerHTML`, `insertAdjacentHTML` or `document.write` | Medium | Medium |
+| dom-xss-sink | browser data (the URL or its Vue Router route, the referrer, `window.name`, a `postMessage`) in `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write` or an `innerHTML` property | Medium | Medium |
 
 ### Pattern rules: risky code
 
@@ -78,10 +78,16 @@ After the block, each rule adds the request parts that can reach its dangerous c
 
 To change the shared block, edit it the same way in all 11 rules, then run the tests.
 
+dom-xss-sink, the browser rule, has its own sources: `location` and its parts, `document.URL`, `document.referrer`,
+`window.name`, the data of a `message` listener, and Vue's: the `query`, `params`, `hash` and `fullPath` of the current
+route (`this.$route`, `route`, `useRoute()`, `router.currentRoute`) and VueUse's `useUrlSearchParams()`.
+
 ## Known limits
 
 - Sources are found by name, so a request object with any other name is missed.
-- There is no rule for Vue `v-html` yet.
+- Vue single-file components (`.vue`): Berite copies their `<script>` blocks out before the scan, so these rules
+  check them on the component's own lines; the Vue pack in `rules/vue` reads the templates as text and leaves
+  `eval` and browser data written as HTML in the scripts to eval-dynamic and dom-xss-sink, so each is one finding.
 - Taint is followed inside one file only.
 
 ## Licence
