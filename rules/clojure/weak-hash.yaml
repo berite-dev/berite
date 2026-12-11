@@ -1,0 +1,49 @@
+# Berite rule pack, Clojure. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.clojure.weak-hash
+    message: >-
+      A password is hashed with MD5 or SHA-1. These hashes are fast, so a leaked hash is cracked quickly.
+    severity: MEDIUM
+    languages: [clojure]
+    metadata:
+      cwe: ["CWE-328", "CWE-916"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Hash passwords with a slow, salted algorithm: buddy.hashers/derive (bcrypt+sha512, argon2) and check them with
+        buddy.hashers/check.
+    # tests, and breach checks: the Have I Been Pwned range API takes the SHA-1 of the password by design
+    paths:
+      exclude: ["test/", "*_test.clj", "*_test.cljc", "*_test.cljs", "*hibp*", "*pwned*"]
+    pattern-either:
+      # a weak hash function applied to a password-named value
+      - patterns:
+          - pattern: ($F $X ...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(([\w.-]+/)?(md5|sha1|sha-1|md5-hex|sha1-hex)|DigestUtils/(md5|md5Hex|sha1|sha1Hex|sha|shaHex))$
+          - metavariable-regex:
+              metavariable: $X
+              regex: (?i).*(passw|pwd|passphrase)
+      # any weak hash inside a function named for passwords
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: ($F ...)
+                  - metavariable-regex:
+                      metavariable: $F
+                      regex: ^(([\w.-]+/)?(md5|sha1|sha-1|md5-hex|sha1-hex)|DigestUtils/(md5|md5Hex|sha1|sha1Hex|sha|shaHex))$
+              - patterns:
+                  - pattern-either:
+                      - pattern: (MessageDigest/getInstance $A ...)
+                      - pattern: (java.security.MessageDigest/getInstance $A ...)
+                  - metavariable-regex:
+                      metavariable: $A
+                      regex: (?i)^"(md5|md2|md4|sha-?1|sha)"$
+          - pattern-either:
+              - pattern-inside: (defn $N [...] ...)
+              - pattern-inside: (defn- $N [...] ...)
+          - metavariable-regex:
+              metavariable: $N
+              regex: (?i).*(passw|pwd|passphrase)

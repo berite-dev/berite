@@ -1,0 +1,130 @@
+# Berite rule pack, OCaml. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ocaml.command-injection
+    message: >-
+      Request data reaches a shell command or picks the program to run (Sys.command, Unix.system,
+      Unix.open_process*, Unix.create_process). An attacker can run any command on the server.
+    severity: HIGH
+    languages: [ocaml]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Run a fixed program without a shell and pass request values as arguments: Unix.create_process "convert"
+        [|"convert"; file; "out.png"|] ...; or quote each value with Filename.quote_command. Check values against an
+        allow list.
+    # >>> shared OCaml request data (rules/ocaml/README.md); edit in gen.py, not here
+    # test suites call handlers with made-up requests
+    paths:
+      exclude: ["test/", "tests/"]
+    pattern-either:
+      # a request value used in place
+      - patterns:
+          - pattern-either:
+              - pattern: Sys.command $X
+              - pattern: Unix.system $X
+              - pattern: Unix.open_process_in $X
+              - pattern: Unix.open_process_out $X
+              - pattern: Unix.open_process $X
+              - pattern: Unix.open_process_full $X $E
+              - pattern: Unix.execv $X $A
+              - pattern: Unix.execvp $X $A
+              - pattern: Unix.create_process $X $A $I $O $E
+              - pattern: Lwt_process.shell $X
+          - metavariable-pattern:
+              metavariable: $X
+              patterns:
+                - pattern-either:
+                    - pattern: Dream.query $R $K
+                    - pattern: Dream.queries $R $K
+                    - pattern: Dream.param $R $K
+                    - pattern: Dream.header $R $K
+                    - pattern: Dream.headers $R $K
+                    - pattern: Dream.cookie $R $K
+                    - pattern: Dream.body $R
+                    - pattern: Dream.form $R
+                    - pattern: Dream.form ~csrf:$C $R
+                    - pattern: Dream.all_queries $R
+                    - pattern: Dream.target $R
+                    - pattern: Opium.Request.query $K $R
+                    - pattern: Request.query $K $R
+                    - pattern: Opium.Router.param $R $K
+                    - pattern: Router.param $R $K
+                    - pattern: Opium.Request.header $K $R
+                    - pattern: Request.header $K $R
+                    - pattern: Opium.Request.to_plain_text $R
+                    - pattern: Request.to_plain_text $R
+                    - pattern: Request.urlencoded $K $R
+                    - pattern: Uri.get_query_param $U $K
+                    - pattern: Uri.get_query_param' $U $K
+                    - pattern: Cohttp_lwt.Body.to_string $B
+                - pattern-not-inside: Filename.quote $Q
+                - pattern-not-inside: Filename.quote_command $P ...
+                - pattern-not-inside: int_of_string $Q
+                - pattern-not-inside: int_of_string_opt $Q
+                - pattern-not-inside: float_of_string $Q
+      # a request value bound by let, match or >>= first
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  let $V = $S in
+                  ...
+              - pattern-inside: |
+                  match $S with
+                  | Some $V -> ...
+              - pattern-inside: |
+                  match $S with
+                  | Ok $V -> ...
+              - pattern-inside: |
+                  $S >>= fun $V -> ...
+              - pattern-inside: |
+                  $S >|= fun $V -> ...
+          - metavariable-pattern:
+              metavariable: $S
+              pattern-either:
+                - pattern: Dream.query $R $K
+                - pattern: Dream.queries $R $K
+                - pattern: Dream.param $R $K
+                - pattern: Dream.header $R $K
+                - pattern: Dream.headers $R $K
+                - pattern: Dream.cookie $R $K
+                - pattern: Dream.body $R
+                - pattern: Dream.form $R
+                - pattern: Dream.form ~csrf:$C $R
+                - pattern: Dream.all_queries $R
+                - pattern: Dream.target $R
+                - pattern: Opium.Request.query $K $R
+                - pattern: Request.query $K $R
+                - pattern: Opium.Router.param $R $K
+                - pattern: Router.param $R $K
+                - pattern: Opium.Request.header $K $R
+                - pattern: Request.header $K $R
+                - pattern: Opium.Request.to_plain_text $R
+                - pattern: Request.to_plain_text $R
+                - pattern: Request.urlencoded $K $R
+                - pattern: Uri.get_query_param $U $K
+                - pattern: Uri.get_query_param' $U $K
+                - pattern: Cohttp_lwt.Body.to_string $B
+          - pattern-either:
+              - pattern: Sys.command $X
+              - pattern: Unix.system $X
+              - pattern: Unix.open_process_in $X
+              - pattern: Unix.open_process_out $X
+              - pattern: Unix.open_process $X
+              - pattern: Unix.open_process_full $X $E
+              - pattern: Unix.execv $X $A
+              - pattern: Unix.execvp $X $A
+              - pattern: Unix.create_process $X $A $I $O $E
+              - pattern: Lwt_process.shell $X
+          - metavariable-pattern:
+              metavariable: $X
+              patterns:
+                - pattern: $V
+                - pattern-not-inside: Filename.quote $Q
+                - pattern-not-inside: Filename.quote_command $P ...
+                - pattern-not-inside: int_of_string $Q
+                - pattern-not-inside: int_of_string_opt $Q
+                - pattern-not-inside: float_of_string $Q
+    # <<< shared OCaml request data

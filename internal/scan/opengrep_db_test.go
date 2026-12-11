@@ -19,15 +19,16 @@ import (
 
 // TestOpengrepRules: every rule in rules/ passes its own ruleid:/ok: tests (`opengrep scan --test --strict`)
 // in the Opengrep image (BERITE_OPENGREP_IMAGE or the default), sandboxed like a scan; up to 30 rules per language
-// pack, at least 20 for a main one (fewer for Kotlin, Scala, Visual Basic, Apex, Swift, Dart, Elixir, Solidity, Lua, Dockerfile, Terraform,
-// YAML, Bash and JSON), one test file each. Needs the Docker socket.
+// pack, at least 20 for a main one (fewer for Kotlin, Scala, Visual Basic, Apex, Swift, Dart, Elixir, Solidity, Lua, Clojure, Crystal,
+// Julia, OCaml, R, Dockerfile, Terraform, YAML, Bash and JSON), one test file each. Needs the Docker socket.
 func TestOpengrepRules(t *testing.T) {
 	rules, _ := filepath.Abs("../../rules")
 	packs := map[string]string{"js": ".*[jt]s*", "ruby": ".*[br]*", "rust": ".rs", "java": ".java", "kotlin": ".kt", "scala": ".scala", "php": ".[bpt]*[pg]",
 		"csharp": ".c*", "vb": ".vb*", "apex": ".[cp]*", "python": ".[ph]*[ly]", "go": ".go", "c": ".c*", "swift": ".swift", "dart": ".dart",
 		"elixir": ".*ex*", "solidity": ".sol", "lua": ".lua",
+		"clojure": ".clj", "crystal": ".cr", "julia": ".jl", "ocaml": ".ml", "r": ".R",
 		"dockerfile": ".dockerfile", "terraform": ".tf", "yaml": ".test.yaml", "bash": ".sh", "json": ".json"} // test file glob after the rule name (.php, .blade.php, .twig; .cs, .cshtml, .config; .vb, .vbhtml; .cls, .page; .py, .html; .c, .cpp; .ex, .heex)
-	least := map[string]int{"kotlin": 15, "scala": 5, "vb": 15, "apex": 5, "swift": 10, "dart": 10, "elixir": 10, "solidity": 5, "lua": 5, "dockerfile": 5, "terraform": 5, "yaml": 10, "bash": 5, "json": 1}
+	least := map[string]int{"kotlin": 15, "scala": 5, "vb": 15, "apex": 5, "swift": 10, "dart": 10, "elixir": 10, "solidity": 5, "lua": 5, "clojure": 5, "crystal": 5, "julia": 5, "ocaml": 5, "r": 5, "dockerfile": 5, "terraform": 5, "yaml": 10, "bash": 5, "json": 1}
 	var yamls []string
 	for p := range packs {
 		y, _ := filepath.Glob(filepath.Join(rules, p, "*.yaml"))

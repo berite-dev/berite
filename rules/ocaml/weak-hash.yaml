@@ -1,0 +1,51 @@
+# Berite rule pack, OCaml. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ocaml.weak-hash
+    message: >-
+      A password is hashed with MD5 or SHA-1 (Digest, which is MD5, Digestif, Cryptokit, Sha1). These hashes are fast,
+      so a leaked hash is cracked quickly.
+    severity: MEDIUM
+    languages: [ocaml]
+    metadata:
+      cwe: ["CWE-328", "CWE-916"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Hash passwords with a slow, salted algorithm: Argon2 or bcrypt (for example the argon2 or safepass
+        libraries), never a plain digest.
+    # tests, and breach checks: the Have I Been Pwned range API takes the SHA-1 of the password by design
+    paths:
+      exclude: ["test/", "tests/", "*hibp*", "*pwned*"]
+    patterns:
+      - pattern-either:
+          - pattern: Digest.string $X
+          - pattern: Digest.bytes $X
+          - pattern: Digest.MD5.string $X
+          - pattern: Digest.MD5.bytes $X
+          - pattern: Digestif.MD5.digest_string $X
+          - pattern: Digestif.SHA1.digest_string $X
+          - pattern: Digestif.MD5.digest_bytes $X
+          - pattern: Digestif.SHA1.digest_bytes $X
+          - pattern: Sha1.string $X
+          - pattern: Cryptokit.hash_string (Cryptokit.Hash.md5 ()) $X
+          - pattern: Cryptokit.hash_string (Cryptokit.Hash.sha1 ()) $X
+      - pattern-either:
+          # hashing a password-named value
+          - patterns:
+              - pattern: $H $X
+              - metavariable-regex:
+                  metavariable: $X
+                  regex: (?i).*(passw|pwd|passphrase)
+          # or any weak hash inside a function named for passwords
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      let $N $P = ...
+                  - pattern-inside: |
+                      let $N $P1 $P2 = ...
+                  - pattern-inside: |
+                      let $N $P1 $P2 $P3 = ...
+              - metavariable-regex:
+                  metavariable: $N
+                  regex: (?i).*(passw|pwd|passphrase)

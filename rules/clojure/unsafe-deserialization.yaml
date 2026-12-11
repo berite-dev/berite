@@ -1,0 +1,50 @@
+# Berite rule pack, Clojure. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.clojure.unsafe-deserialization
+    message: >-
+      Request data is read with Java serialization (ObjectInputStream). A crafted object graph can run code on the
+      server through classes on the classpath.
+    severity: HIGH
+    languages: [clojure]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Accept a data format instead (EDN through clojure.edn, JSON, Transit). If Java serialization can't be avoided,
+        set an ObjectInputFilter that allows only the expected classes.
+    mode: taint
+    # >>> shared Clojure request sources (rules/clojure/README.md); edit in gen.py, not here
+    # test namespaces call handlers with made-up requests
+    paths:
+      exclude: ["test/", "*_test.clj", "*_test.cljc", "*_test.cljs"]
+    pattern-sources:
+      # the Ring request map's client-set parts (Compojure, reitit, Pedestal and Liberator pass the same map)
+      - patterns:
+          - pattern-either:
+              - pattern: ($K $R)
+              - pattern: ($K $R $D)
+              - pattern: (get $R $K)
+              - pattern: (get $R $K $D)
+              - pattern: (get-in $R [$K ...])
+              - pattern: (-> $R $K ...)
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^:(params|query-params|form-params|body-params|path-params|multipart-params|parameters|body|headers|cookies|query-string)$
+      # Compojure route bindings: (GET "/x/:id" [id] ...)
+      - patterns:
+          - pattern-inside: ($M $P [..., $X, ...] ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(GET|POST|PUT|PATCH|DELETE|ANY|compojure\.core/(GET|POST|PUT|PATCH|DELETE|ANY))$
+          - pattern: $X
+    # <<< shared Clojure request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: (ObjectInputStream. $X)
+              - pattern: (java.io.ObjectInputStream. $X)
+              - pattern: (new ObjectInputStream $X)
+              - pattern: (new java.io.ObjectInputStream $X)
+          - focus-metavariable: $X

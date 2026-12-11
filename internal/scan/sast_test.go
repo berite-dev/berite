@@ -1066,6 +1066,71 @@ func TestSASTTargetsBeamSol(t *testing.T) {
 	}
 }
 
+// TestSASTTargetsRare: .clj/.cljs/.cljc/.edn, .cr, .jl, .ml/.mli and .r/.R run Opengrep with ecosystems Clojure,
+// Crystal, Julia, OCaml and R (the extensions its parsers take). Lisp and Scheme files have no rules, so they alone
+// don't run it. Executable scripts whose #! line names one of these languages are tracked, so one Opengrep doesn't
+// read becomes a gap. A file it parses only in part (errors recorded from real Crystal and a Dream OCaml template) is a
+// blind gap of its ecosystem.
+func TestSASTTargetsRare(t *testing.T) {
+	for p, want := range map[string]string{"src/app/core.clj": "Clojure", "web/ui.cljs": "Clojure", "a.cljc": "Clojure",
+		"resources/config.edn": "Clojure", "src/app.cr": "Crystal", "src/App.jl": "Julia", "bin/main.ml": "OCaml",
+		"lib/x.mli": "OCaml", "R/api.R": "R", "analysis.r": "R", "a.lisp": "", "b.el": "", "c.scm": "", "d.ss": "",
+		"e.Rmd": "", "f.bb": ""} {
+		if got := codeEcosystem(p); got != want {
+			t.Errorf("codeEcosystem(%s) = %q, want %q", p, got, want)
+		}
+	}
+	dir := t.TempDir()
+	put := func(p, body string, mode os.FileMode) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte(body), mode)
+	}
+	run := func() (bool, []string, map[string]string) {
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, _, og, unparsed, _, _, scripts := sastTargets(r)
+		return og, unparsed, scripts
+	}
+	for _, p := range []string{"src/app/core.clj", "src/server.cr", "src/App.jl", "bin/main.ml", "R/plumber.R"} {
+		os.RemoveAll(dir)
+		put(p, "x\n", 0o600)
+		if og, unparsed, _ := run(); !og || unparsed != nil {
+			t.Errorf("%s: og %v unparsed %v", p, og, unparsed)
+		}
+	}
+	os.RemoveAll(dir)
+	put("src/a.lisp", "(defun f (x) x)\n", 0o600)
+	put("lib/b.scm", "(define (f x) x)\n", 0o600)
+	if og, _, _ := run(); og {
+		t.Error("Lisp and Scheme only: Opengrep runs")
+	}
+	for body, want := range map[string]string{"#!/usr/bin/env Rscript\n": "R", "#!/usr/bin/env -S julia --startup-file=no\n": "Julia",
+		"#!/usr/bin/env bb\n": "Clojure", "#!/usr/bin/env crystal\n": "Crystal", "#!/usr/bin/ocaml\n": "OCaml", "#!/bin/zsh\n": ""} {
+		os.RemoveAll(dir)
+		put("bin/tool", body+"x\n", 0o700)
+		if og, _, scripts := run(); scripts["bin/tool"] != want || og != (want != "") {
+			t.Errorf("%q: og %v scripts %v", body, og, scripts)
+		}
+	}
+	rep := `{"results": [], "errors": [
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/src/db/users.cr", "start": {"line": 103, "col": 72, "offset": 0}, "end": {"line": 103, "col": 73, "offset": 1}}]],
+	 "message": "Syntax error at line /src/src/db/users.cr:103:\n ` + "`:`" + ` was unexpected", "path": "/src/src/db/users.cr"},
+	{"code": 3, "level": "warn", "type": ["PartialParsing", [{"path": "/src/web/page.eml.ml", "start": {"line": 20, "col": 3, "offset": 0}, "end": {"line": 20, "col": 5, "offset": 2}}]],
+	 "message": "Syntax error at line /src/web/page.eml.ml:20:\n ` + "`<!`" + ` was unexpected", "path": "/src/web/page.eml.ml"}]}`
+	var gaps []coverageGap
+	if err := parseOpengrep(strings.NewReader(rep), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(gaps, func(a, b coverageGap) int { return strings.Compare(a.File, b.File) })
+	if len(gaps) != 2 || gaps[0].File != "src/db/users.cr" || gaps[0].Ecosystem != "Crystal" || gaps[1].Ecosystem != "OCaml" ||
+		!gaps[0].blind || !strings.HasPrefix(gaps[1].Reason, "Opengrep checked this file only in part") {
+		t.Errorf("partial parse gaps %+v", gaps)
+	}
+}
+
 // TestSASTBelow: the severity threshold. At low everything is reported (info too); medium drops low and info; high keeps
 // only high and critical.
 func TestSASTBelow(t *testing.T) {

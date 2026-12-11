@@ -1,0 +1,53 @@
+# Berite rule pack, Clojure. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.clojure.insecure-random
+    message: >-
+      rand, rand-int, rand-nth, shuffle or java.util.Random makes a token, session id, password, key, nonce or code.
+      Their output is predictable, so an attacker can guess the value.
+    severity: MEDIUM
+    languages: [clojure]
+    metadata:
+      cwe: ["CWE-330", "CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use java.security.SecureRandom (for example (.nextBytes (java.security.SecureRandom.) bytes)) or
+        buddy.core.nonce/random-bytes, then encode the bytes.
+    pattern-either:
+      # bound to a secret-named var or local
+      - patterns:
+          - pattern-either:
+              - pattern: (def $N $E)
+              - pattern: (let [..., $N $E, ...] ...)
+          - metavariable-regex:
+              metavariable: $N
+              regex: (?i).*(token|secret|passw|session|nonce|salt|otp|api-?key|csrf|reset|verif)
+          - metavariable-pattern:
+              metavariable: $E
+              pattern-either:
+                - pattern: (rand)
+                - pattern: (rand $X)
+                - pattern: (rand-int $X)
+                - pattern: (rand-nth $X)
+                - pattern: (shuffle $X)
+                - pattern: (Math/random)
+                - pattern: (java.util.Random. ...)
+                - pattern: (Random. ...)
+      # inside a function named like a secret generator
+      - patterns:
+          - pattern-either:
+              - pattern: (rand)
+              - pattern: (rand $X)
+              - pattern: (rand-int $X)
+              - pattern: (rand-nth $X)
+              - pattern: (shuffle $X)
+              - pattern: (Math/random)
+              - pattern: (java.util.Random. ...)
+              - pattern: (Random. ...)
+          - pattern-either:
+              - pattern-inside: (defn $N [...] ...)
+              - pattern-inside: (defn- $N [...] ...)
+          - metavariable-regex:
+              metavariable: $N
+              regex: (?i).*(token|secret|passw|session|nonce|salt|otp|api-?key|csrf)

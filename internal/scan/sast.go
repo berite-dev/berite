@@ -512,7 +512,8 @@ const opengrepMaxBytes = 1_000_000
 // scriptEcosystem is the ecosystem a file's #! line names: Ruby (any word containing ruby), PHP (any word containing
 // php), Python (any word containing python), Elixir (any word containing elixir), JavaScript (node, nodejs, ts-node,
 // bun or deno as a word, also after env -S), Bash (sh or bash as a word, which Opengrep reads as Bash; dash, zsh and
-// ksh it doesn't), Lua (lua, luajit or OpenResty's resty as a word), "" for anything else.
+// ksh it doesn't), Lua (lua, luajit or OpenResty's resty as a word), Crystal, OCaml, R (Rscript), Julia, Clojure
+// (clojure, clj, bb), "" for anything else.
 func scriptEcosystem(root *os.Root, p string) string {
 	f, err := root.Open(p)
 	if err != nil {
@@ -549,16 +550,20 @@ func scriptEcosystem(root *os.Root, p string) string {
 		if slices.Contains([]string{"lua", "luajit", "resty"}, path.Base(w)) {
 			return "Lua"
 		}
+		if eco := map[string]string{"crystal": "Crystal", "ocaml": "OCaml", "Rscript": "R", "julia": "Julia",
+			"clojure": "Clojure", "clj": "Clojure", "bb": "Clojure"}[path.Base(w)]; eco != "" {
+			return eco
+		}
 	}
 	return eco
 }
 
 // codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin,
-// Scala, PHP, C#, Visual Basic, Apex, Python, Go, C, C++, Swift, Dart, Elixir, Solidity,
-// Lua, Bash, and .NET for Web Forms pages) or name
-// (JSON: only package.json, the one JSON file Berite's rules read), "" for any other file. The extensions are the
-// ones Opengrep's parsers take (2.x; it also reads .tpl as PHP, left out here as Smarty templates use it too; it skips
-// .pyw), plus the templates only Berite's template rules read (templateExts).
+// Scala, PHP, C#, Visual Basic, Apex, Python, Go, C, C++, Swift, Dart, Elixir, Solidity, Lua, Clojure, Crystal, Julia,
+// OCaml, R, Bash, and .NET for Web Forms pages) or name (JSON: only package.json, the one JSON file Berite's rules
+// read), "" for any other file. The extensions are the ones Opengrep's parsers take (2.x; it also reads .tpl as PHP,
+// left out here as Smarty templates use it too, and Lisp and Scheme files, left out as Berite has no rules for them;
+// it skips .pyw), plus the templates only Berite's template rules read (templateExts).
 func codeEcosystem(p string) string {
 	if path.Base(p) == "package.json" {
 		return "JSON"
@@ -611,6 +616,16 @@ func codeEcosystem(p string) string {
 		return "Solidity"
 	case ".lua":
 		return "Lua"
+	case ".clj", ".cljs", ".cljc", ".edn":
+		return "Clojure"
+	case ".cr":
+		return "Crystal"
+	case ".jl":
+		return "Julia"
+	case ".ml", ".mli":
+		return "OCaml"
+	case ".r", ".R":
+		return "R"
 	}
 	return ""
 }

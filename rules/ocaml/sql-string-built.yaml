@@ -1,0 +1,73 @@
+# Berite rule pack, OCaml. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ocaml.sql-string-built
+    message: >-
+      An SQL query's text is built from values with ^, Printf.sprintf or String.concat (sqlite3, postgresql, mysql,
+      Caqti). If a value can come from a user, they can change the query.
+    severity: HIGH
+    languages: [ocaml]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep the SQL text constant and bind values: Sqlite3.prepare with ? and Sqlite3.bind, conn#exec ~params, or a
+        Caqti request with typed parameters.
+    paths:
+      exclude: ["test/", "tests/"]
+    pattern-either:
+      # the built text passed in place
+      - patterns:
+          - pattern-either:
+              - pattern: Sqlite3.exec $DB $X
+              - pattern: Sqlite3.exec $DB ~cb:$CB $X
+              - pattern: Sqlite3.exec_no_headers $DB ~cb:$CB $X
+              - pattern: Sqlite3.exec_not_null $DB ~cb:$CB $X
+              - pattern: Sqlite3.prepare $DB $X
+              - pattern: $C#exec $X
+              - pattern: $C#exec ~expect:$E $X
+              - pattern: $C#send_query $X
+              - pattern: Mysql.exec $C $X
+              - pattern: Caqti_query.of_string $X
+              - pattern: Caqti_query.of_string_exn $X
+          - metavariable-pattern:
+              metavariable: $X
+              patterns:
+                - pattern-either:
+                    - pattern: $A ^ $B
+                    - pattern: Printf.sprintf $F $V ...
+                    - pattern: Format.asprintf $F $V ...
+                    - pattern: String.concat $S $L
+                - pattern-not: |
+                    "..." ^ "..."
+      # the built text bound by let first
+      - patterns:
+          - pattern-inside: |
+              let $Q = $B in
+              ...
+          - metavariable-pattern:
+              metavariable: $B
+              patterns:
+                - pattern-either:
+                    - pattern: $A ^ $D
+                    - pattern: Printf.sprintf $F $V ...
+                    - pattern: Format.asprintf $F $V ...
+                    - pattern: String.concat $S $L
+                - pattern-not: |
+                    "..." ^ "..."
+          - pattern-either:
+              - pattern: Sqlite3.exec $DB $X
+              - pattern: Sqlite3.exec $DB ~cb:$CB $X
+              - pattern: Sqlite3.exec_no_headers $DB ~cb:$CB $X
+              - pattern: Sqlite3.exec_not_null $DB ~cb:$CB $X
+              - pattern: Sqlite3.prepare $DB $X
+              - pattern: $C#exec $X
+              - pattern: $C#exec ~expect:$E $X
+              - pattern: $C#send_query $X
+              - pattern: Mysql.exec $C $X
+              - pattern: Caqti_query.of_string $X
+              - pattern: Caqti_query.of_string_exn $X
+          - metavariable-pattern:
+              metavariable: $X
+              pattern: $Q
