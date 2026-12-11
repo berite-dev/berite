@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-05
+revision_date: 2026-12-11
 ---
 
 # Run Berite
@@ -12,7 +12,7 @@ A Berite install is one Docker Compose project on one Linux machine. The pieces 
 |---|---|
 | `api` | Serves the web app, these docs and the `/v1` API on `127.0.0.1:8080`. |
 | `worker` | Takes scans from the queue and runs the scanners, one container per scanner. |
-| `db` | PostgreSQL 18. Holds scans, findings and the job queue. Not reachable from outside the project. |
+| `db` | PostgreSQL 19. Holds scans, findings and the job queue. Not reachable from outside the project. |
 | `dbupdate` | Downloads vulnerability data. You run it by hand or from cron; `up` never starts it. |
 | Scanner images | Built by Compose on the first start; the worker starts them for each scan. |
 | `git-proxy`, `git-api-proxy`, `cloud-proxy` | Allow-list proxies for repository and cloud scans. Off until you turn those features on. |

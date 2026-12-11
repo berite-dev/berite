@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-07
+revision_date: 2026-12-11
 ---
 
 # Accessibility
@@ -39,7 +39,7 @@ This is the workflow's setup, on port 8090 so it doesn't clash with a Berite alr
 
     ```sh
     docker run -d --rm --name berite-a11y-db -p 127.0.0.1:5433:5432 -e POSTGRES_HOST_AUTH_METHOD=trust \
-      --tmpfs /var/lib/postgresql postgres:18.7-alpine
+      --tmpfs /var/lib/postgresql postgres:19.0-alpine3.24
     docker exec berite-a11y-db sh -c 'until pg_isready -q -h 127.0.0.1; do sleep 1; done
       psql -U postgres -q -c "CREATE ROLE berite_api" -c "CREATE ROLE berite_worker"'
     ```
@@ -130,7 +130,7 @@ printf '{"pull_request":{"number":1,"head":{"ref":"local","sha":"%s"},"base":{"r
 printf '%s\n' 'FROM catthehacker/ubuntu:act-24.04' \
   'RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*' \
   | docker build -q -t berite-act-runner:24.04 -
-docker run -d --rm --name berite-act-net -e POSTGRES_PASSWORD=ci-only --tmpfs /var/lib/postgresql postgres:18.7-alpine
+docker run -d --rm --name berite-act-net -e POSTGRES_PASSWORD=ci-only --tmpfs /var/lib/postgresql postgres:19.0-alpine3.24
 act pull_request -W "$A/accessibility.yml" -j a11y -e "$A/event.json" \
   -P ubuntu-24.04=berite-act-runner:24.04 --pull=false --rm \
   --container-options "--network container:berite-act-net" --container-daemon-socket - \

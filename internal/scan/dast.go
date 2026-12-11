@@ -318,7 +318,7 @@ func nucleiDone(stderr string) error {
 var artemis = scanner{
 	name:    "artemis",
 	title:   "Artemis",
-	image:   "berite-artemis:4.0.0-b3",
+	image:   "berite-artemis:4.0.0-b4",
 	cmd:     []string{"bruter,vcs,directory_index"},
 	kind:    "dast",
 	version: "4.0.0",
@@ -332,7 +332,7 @@ var artemis = scanner{
 var artemisInject = scanner{
 	name:    "artemis-inject",
 	title:   "Artemis injection checks",
-	image:   "berite-artemis:4.0.0-b3",
+	image:   "berite-artemis:4.0.0-b4",
 	cmd:     []string{"sql_injection_detector,lfi_detector,command_injection_detector"},
 	kind:    "dast",
 	version: "4.0.0",

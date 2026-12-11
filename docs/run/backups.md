@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-29
+revision_date: 2026-12-11
 ---
 
 # Backups and restore
@@ -8,7 +8,7 @@ Back up three things:
 
 | What | Where | Why |
 |---|---|---|
-| The database | the `pg18` Docker volume | Scans, findings, triage decisions and registered repositories. |
+| The database | the `pg19` Docker volume | Scans, findings, triage decisions and registered repositories. |
 | `.env` | next to `compose.yaml` | Passwords, the API token and, above all, `BERITE_FINGERPRINT_KEY`. Without the same key, a restored database treats every finding as new on the next scan. |
 | Scan files | `BERITE_BLOB_DIR` | The SBOM and SARIF files of past scans, and the stored copy of each [imported SBOM](../use/sbom-import.md). Without them, the export links of old scans answer `404` and scheduled rescans of imported SBOMs fail with `sbom_missing`; findings are not affected. |
 

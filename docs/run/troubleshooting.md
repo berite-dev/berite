@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-09
+revision_date: 2026-12-11
 ---
 
 # Troubleshooting
@@ -158,6 +158,22 @@ The containers see the new owner at once, so you don't need to restart them. If 
 ## A scan says it found nothing
 
 Before you trust "0 findings", look at the scan's coverage gaps: files Berite could not fully check are listed there instead of being skipped silently. See [Coverage gaps](../use/coverage-gaps.md).
+
+## Berite shows no scans after an upgrade
+
+Berite starts, but the app has no scans, findings or repositories, and `docker volume ls` lists both a `_pg18` and a `_pg19` volume. The new version runs PostgreSQL 19, which can't read PostgreSQL 18's data, so it started on a new, empty `pg19` volume. The upgrade step was skipped. Nothing is lost: your data is still in `pg18`.
+
+Removing `pg19` also removes anything done since the upgrade. Then go back to the version you came from and follow [Upgrade to PostgreSQL 19](upgrading.md#upgrade-to-postgresql-19) from step 1:
+
+```sh
+docker compose down
+docker volume rm berite_pg19
+git checkout <old version>
+```
+
+With another `COMPOSE_PROJECT_NAME`, the volume is `<project>_pg19`.
+
+Don't point PostgreSQL 19 at the old volume instead: the `db` container then stops at once, and `docker compose logs db` shows `Error: in 18+, these Docker images are configured to store database data in a` … `there appears to be PostgreSQL data in:` `/var/lib/postgresql/18/docker`.
 
 ## The API answers with an error
 
