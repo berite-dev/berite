@@ -18,7 +18,7 @@ Berite runs open-source security scanners on your own server and merges their re
 
 Every scanner runs in a locked-down container on your machine. The scanners and their versions are listed in [lawyers.txt](web/landing/lawyers.txt).
 
-Status: version 0.5.4. It's early, so expect rough edges and breaking changes before 1.0. <!-- x-release-please-version -->
+Status: version 0.5.5. It's early, so expect rough edges and breaking changes before 1.0. <!-- x-release-please-version -->
 
 ## Quick start
 
