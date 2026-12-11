@@ -87,9 +87,12 @@
   border-bottom: 1px solid var(--md-default-fg-color--lighter);
 }
 
-/* The logo is one image per scheme (overrides/partials/logo.html); the theme's logo rule outranks its #only-* rule. */
+/* The logo is one image per scheme (overrides/partials/logo.html); the theme's logo rules outrank its #only-* rule,
+   in the header and, with a longer selector, in the mobile menu. */
 [data-md-color-scheme="default"] .md-logo img[src$="#only-dark"],
-[data-md-color-scheme="slate"] .md-logo img[src$="#only-light"] {
+[data-md-color-scheme="slate"] .md-logo img[src$="#only-light"],
+[data-md-color-scheme="default"] .md-nav__title[for="__drawer"] .md-logo img[src$="#only-dark"],
+[data-md-color-scheme="slate"] .md-nav__title[for="__drawer"] .md-logo img[src$="#only-light"] {
   display: none;
 }
 
