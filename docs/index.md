@@ -12,7 +12,7 @@ You point it at a folder of code, a Git repository, a container image, a web app
 <a href="assets/screens/hero-dark.webp"><picture><source media="(max-width: 600px)" srcset="assets/screens/hero-mobile-dark.webp 1.5x"><img src="assets/screens/hero-dark.webp#only-dark" alt="The Berite app: open findings counted by severity, the filters, the list of findings with the scanners that reported them, and the details of a dependency finding merged from two scanners"></picture></a>
 
 !!! info "Status"
-    Berite is at version 0.5.0. It's early, so expect rough edges and breaking changes before 1.0. Features that don't exist yet are marked **Planned** or **Coming soon**. <!-- x-release-please-version -->
+    Berite is at version 0.5.1. It's early, so expect rough edges and breaking changes before 1.0. Features that don't exist yet are marked **Planned** or **Coming soon**. <!-- x-release-please-version -->
 
 ## Choose your path
 

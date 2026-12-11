@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/berite-dev/berite/compare/v0.5.0...v0.5.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** bump Vue, Vite, Playwright and Zensical ([#106](https://github.com/berite-dev/berite/issues/106)) ([b753979](https://github.com/berite-dev/berite/commit/b7539797b9ec3b2aa83c82dde974fd0967279808))
+
 ## [0.5.0](https://github.com/berite-dev/berite/compare/v0.4.0...v0.5.0) (2026-12-11)
 
 
