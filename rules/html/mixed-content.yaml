@@ -1,0 +1,25 @@
+# Berite rule pack, HTML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep reads HTML here as text (one tag at a time); template files that produce HTML are read too.
+rules:
+  - id: berite.html.mixed-content
+    message: >-
+      A page loads a script, stylesheet or frame over plain http://. Anyone on the network path can replace it and run
+      their own code in the page; browsers block it on an HTTPS page, so it also breaks there.
+    severity: MEDIUM
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-319", "CWE-494"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Load it over https:// (or serve the file from your own site); never load code or styles over http://.
+    paths:
+      include: ["*.html", "*.htm", "*.xhtml", "*.jinja", "*.jinja2", "*.j2", "*.njk", "*.twig", "*.liquid", "*.hbs",
+        "*.handlebars", "*.mustache", "*.ejs", "*.tmpl", "*.gohtml", "*.gotmpl"]
+    pattern-either:
+      # a local address (loopback) is not on any network path
+      - pattern-regex: >-
+          <(?:script|iframe|frame)\b[^>]*?\ssrc\s*=\s*["']?\s*(?i:http)://(?!(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)(?:[:/"'\s>]|$))
+      - pattern-regex: >-
+          <link\b(?=[^>]*\srel\s*=\s*["']?[^"'>]*\bstylesheet\b)[^>]*?\shref\s*=\s*["']?\s*(?i:http)://(?!(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)(?:[:/"'\s>]|$))

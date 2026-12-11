@@ -1,0 +1,45 @@
+# Berite rule pack, Kotlin. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.kotlin.tls-verify-disabled
+    message: >-
+      TLS certificate or host name checks are turned off (a trust-all TrustManager, a HostnameVerifier that accepts
+      every host, or a trust-all strategy). Anyone on the network path can read and change the traffic.
+    severity: HIGH
+    languages: [kotlin]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep the default TrustManager and HostnameVerifier. For a private CA, load it into a KeyStore and build the
+        SSLContext from a TrustManagerFactory initialised with that store.
+    paths:
+      exclude: ["src/test/", "test/", "*Test.kt", "*Tests.kt"]
+    pattern-either:
+      - pattern: NoopHostnameVerifier.INSTANCE
+      - pattern: NoopHostnameVerifier()
+      - pattern: TrustAllStrategy.INSTANCE
+      - pattern: TrustSelfSignedStrategy()
+      - pattern: InsecureTrustManagerFactory.INSTANCE
+      # a lambda that accepts every host or certificate chain
+      - patterns:
+          - pattern-either:
+              - pattern: '$X.$M { $A, $B -> true }'
+              - pattern: '$X.$M(..., { $A, $B -> true }, ...)'
+              - pattern: 'HostnameVerifier { $A, $B -> true }'
+              - pattern: 'TrustStrategy { $A, $B -> true }'
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(hostnameVerifier|setHostnameVerifier|setDefaultHostnameVerifier|setSSLHostnameVerifier|loadTrustMaterial)$
+          # report the lambda's line, not the start of a long builder chain
+          - focus-metavariable: $A
+      - pattern: 'HostnameVerifier { $A, $B -> true }'
+      - pattern: '$X.hostnameVerifier = HostnameVerifier { $A, $B -> true }'
+      # an X509TrustManager whose server check does nothing
+      - patterns:
+          - pattern-either:
+              - pattern: |
+                  override fun checkServerTrusted(...) {}
+              - pattern: |
+                  override fun checkServerTrusted(...) = Unit

@@ -1,0 +1,44 @@
+# Berite rule pack, YAML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.yaml.gha-pull-request-target-checkout
+    message: >-
+      A pull_request_target workflow checks out the pull request's own code. That workflow runs with the base
+      repository's secrets and a write token, so any build step that runs the checked-out code hands them to the
+      author of a fork's pull request.
+    severity: HIGH
+    languages: [yaml]
+    metadata:
+      cwe: ["CWE-829: Inclusion of Functionality from Untrusted Control Sphere"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Build and test pull requests in a pull_request workflow (no secrets, read-only token). If you need
+        pull_request_target, check out only the base branch, or never run, install or build the PR's code there.
+    paths:
+      include: ["/.github/workflows/"]
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              on: pull_request_target
+              ...
+          - pattern-inside: |
+              on: [..., pull_request_target, ...]
+              ...
+          - pattern-inside: |
+              on:
+                ...
+                pull_request_target: $T
+                ...
+              ...
+      - pattern-inside: |
+          uses: $ACTION
+          ...
+      - metavariable-regex:
+          metavariable: $ACTION
+          regex: ^actions/checkout@
+      - pattern: |
+          ref: $REF
+      - metavariable-regex:
+          metavariable: $REF
+          regex: .*(github\.event\.pull_request\.head\.(sha|ref)|github\.head_ref|refs/pull/)

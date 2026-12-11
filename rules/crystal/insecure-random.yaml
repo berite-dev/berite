@@ -1,0 +1,36 @@
+# Berite rule pack, Crystal. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.crystal.insecure-random
+    message: >-
+      Random.new, Random::DEFAULT or rand makes a token, session id, password, key, nonce or code. These generators
+      are not cryptographic, so an attacker can predict the value.
+    severity: MEDIUM
+    languages: [crystal]
+    metadata:
+      cwe: ["CWE-330", "CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use Random::Secure: Random::Secure.hex(32), Random::Secure.urlsafe_base64(32) or Random::Secure.random_bytes.
+    paths:
+      exclude: ["spec/", "*_spec.cr"]
+    # bound to a secret-named variable or attribute
+    patterns:
+      - pattern: $V = $E
+      - metavariable-regex:
+          metavariable: $V
+          regex: (?i).*(token|secret|passw|session|nonce|salt|otp|api_?key|csrf|reset|verif)
+      - metavariable-pattern:
+          metavariable: $E
+          pattern-either:
+            - pattern: rand(...)
+            - pattern: Random.rand(...)
+            - pattern: Random.new.$F(...)
+            - pattern: Random.new($S).$F(...)
+            - pattern: Random::DEFAULT.$F(...)
+            - pattern: Random::PCG32.new.$F(...)
+            - pattern: Random::ISAAC.new.$F(...)
+            - pattern: $A.sample
+            - pattern: $A.sample($N)
+            - pattern: $A.shuffle

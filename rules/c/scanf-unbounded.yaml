@@ -1,0 +1,29 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.scanf-unbounded
+    message: >-
+      A scanf-family format reads a string with %s or %[ and no width. Input longer than the buffer overwrites the
+      memory after it.
+    severity: HIGH
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-120"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Give every %s and %[ a width one less than the buffer (%31s for char buf[32]), or read the line with fgets and
+        parse it.
+    patterns:
+      - pattern-either:
+          - pattern: scanf($F, ...)
+          - pattern: fscanf($S, $F, ...)
+          - pattern: sscanf($S, $F, ...)
+          - pattern: std::scanf($F, ...)
+          - pattern: std::sscanf($S, $F, ...)
+          - pattern: vscanf($F, ...)
+          - pattern: vsscanf($S, $F, ...)
+      # %s, %ls or %[ with no width; %%s is a literal and %*s stores nothing
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^"(.*[^%])?(%%)*%l?(s|\[)

@@ -1,0 +1,74 @@
+# Berite rule pack, Dart. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.dart.sql-injection
+    message: >-
+      Request data reaches the text of an SQL query (postgres, mysql1, mysql_client, sqflite or sqlite3). An attacker
+      can change the query: read or change any row.
+    severity: HIGH
+    languages: [dart]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep the SQL text fixed and pass the values separately: Sql.named('... @id') with parameters, substitutionValues,
+        query(sql, [values]) or rawQuery(sql, [args]).
+    mode: taint
+    # >>> shared Dart request sources (rules/dart/README.md); edit in gen.py, not here
+    pattern-sources:
+      # a request by name: Shelf (Request request), dart:io (HttpRequest request), dart_frog (context.request)
+      - patterns:
+          - pattern-either:
+              - pattern: $R.url
+              - pattern: $R.uri
+              - pattern: $R.requestedUri
+              - pattern: $R.readAsString()
+              - pattern: $R.read()
+              - pattern: $R.body()
+              - pattern: $R.json()
+              - pattern: $R.formData()
+              - pattern: $R.headers
+              - pattern: $R.params
+              - pattern: $R.cookies
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|\w+\.request)$
+      # a path segment: the String parameters after the request in a shelf_router handler or a dart_frog onRequest
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  ($T $R, String $P, ...) async { ... }
+              - pattern-inside: |
+                  ($T $R, String $P, ...) { ... }
+              - pattern-inside: |
+                  $RT $F($T $R, String $P, ...) async { ... }
+              - pattern-inside: |
+                  $RT $F($T $R, String $P, ...) { ... }
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(Request|RequestContext)$
+          - pattern: $P
+    # <<< shared Dart request sources
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: int.parse(...)
+          - pattern: int.tryParse(...)
+          - pattern: double.parse(...)
+          - pattern: double.tryParse(...)
+          - pattern: num.parse(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.query($Q, ...)
+              - pattern: $DB.execute($Q, ...)
+              - pattern: $DB.mappedResultsQuery($Q, ...)
+              - pattern: $DB.rawQuery($Q, ...)
+              - pattern: $DB.rawInsert($Q, ...)
+              - pattern: $DB.rawUpdate($Q, ...)
+              - pattern: $DB.rawDelete($Q, ...)
+              - pattern: $DB.select($Q, ...)
+              - pattern: $DB.prepare($Q, ...)
+              - pattern: Sql.named($Q)
+              - pattern: Sql($Q, ...)
+          - focus-metavariable: $Q

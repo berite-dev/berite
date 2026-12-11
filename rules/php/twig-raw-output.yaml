@@ -1,0 +1,23 @@
+# Berite rule pack, PHP. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep has no Twig parser, so this rule reads templates as text (one {{ }} tag or autoescape block at a time).
+rules:
+  - id: berite.php.twig-raw-output
+    message: >-
+      A Twig template prints request data with the raw filter (app.request query, request, cookies, headers or
+      attributes, then |raw), or turns autoescaping off around it. Markup in the value runs as script in the page
+      (XSS).
+    severity: HIGH
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-79"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Drop |raw: Twig escapes by default. For rich text, clean it with an HTML sanitizer (Symfony's
+        |sanitize_html) and print only the cleaned result.
+    paths:
+      include: ["*.twig"]
+    pattern-either:
+      - pattern-regex: \{\{(?:(?!\}\})[\s\S])*?\bapp\.request\.(query|request|cookies|headers|attributes|server|get|content|uri|pathInfo|requestUri|queryString)\b(?:(?!\}\})[\s\S])*\|\s*raw\b(?:(?!\}\})[\s\S])*\}\}
+      - pattern-regex: \{%-?\s*autoescape\s+false\s*-?%\}(?:(?!\{%-?\s*endautoescape)[\s\S])*?\{\{(?:(?!\}\})[\s\S])*?\bapp\.request\.(?:(?!\}\})[\s\S])*\}\}

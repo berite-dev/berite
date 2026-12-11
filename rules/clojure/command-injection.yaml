@@ -1,0 +1,62 @@
+# Berite rule pack, Clojure. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.clojure.command-injection
+    message: >-
+      Request data picks the program clojure.java.shell/sh or babashka.process runs, or reaches a shell's -c
+      command. An attacker can run any command on the server.
+    severity: HIGH
+    languages: [clojure]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Run a fixed program and pass request values as separate arguments, (sh "convert" in-file out-file), never
+        through "sh" "-c"; check each value against an allow list.
+    mode: taint
+    # >>> shared Clojure request sources (rules/clojure/README.md); edit in gen.py, not here
+    # test namespaces call handlers with made-up requests
+    paths:
+      exclude: ["test/", "*_test.clj", "*_test.cljc", "*_test.cljs"]
+    pattern-sources:
+      # the Ring request map's client-set parts (Compojure, reitit, Pedestal and Liberator pass the same map)
+      - patterns:
+          - pattern-either:
+              - pattern: ($K $R)
+              - pattern: ($K $R $D)
+              - pattern: (get $R $K)
+              - pattern: (get $R $K $D)
+              - pattern: (get-in $R [$K ...])
+              - pattern: (-> $R $K ...)
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^:(params|query-params|form-params|body-params|path-params|multipart-params|parameters|body|headers|cookies|query-string)$
+      # Compojure route bindings: (GET "/x/:id" [id] ...)
+      - patterns:
+          - pattern-inside: ($M $P [..., $X, ...] ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(GET|POST|PUT|PATCH|DELETE|ANY|compojure\.core/(GET|POST|PUT|PATCH|DELETE|ANY))$
+          - pattern: $X
+    # <<< shared Clojure request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              # the first argument is the program; later ones are passed to it as they are, without a shell
+              - pattern: ($F $X ...)
+              - patterns:
+                  - pattern: ($F $SH $C $X ...)
+                  - metavariable-regex:
+                      metavariable: $SH
+                      regex: ^"(\S*/)?(sh|bash|zsh|dash|ksh)"$
+                  - metavariable-regex:
+                      metavariable: $C
+                      regex: ^"-\w*c"$
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^((clojure\.java\.)?shell/sh|sh|(babashka\.)?process/(shell|process|sh|exec)|p/(shell|process|sh|exec)|shell)$
+          - focus-metavariable: $X
+      - patterns:
+          - pattern: (.exec $RT $X ...)
+          - focus-metavariable: $X

@@ -1,0 +1,34 @@
+# Berite rule pack, Apex. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.apex.insecure-random
+    message: >-
+      Math.random makes a token, password, key or code. Its output can be predicted, so an attacker can guess the
+      secret.
+    severity: MEDIUM
+    languages: [apex]
+    metadata:
+      cwe: ["CWE-330", "CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use Crypto.getRandomInteger, Crypto.getRandomLong or Crypto.generateAesKey (EncodingUtil.convertToHex) for anything
+        secret.
+    paths:
+      exclude: ["*Test.cls", "*Tests.cls", "*_TEST.cls", "tests/"]
+    pattern-either:
+      - patterns:
+          - pattern: Math.random()
+          - pattern-either:
+              - pattern-inside: $T $V = $E;
+              - pattern-inside: $V = $E;
+          - metavariable-regex:
+              metavariable: $V
+              regex: (?i)^(\w+\.)*\w*(token|secret|password|passwd|pwd|nonce|otp|salt|sessionid|apikey|csrf|resetcode|verificationcode|activationcode|captcha|authcode)(__c)?$
+      - patterns:
+          - pattern: Math.random()
+          - pattern-inside: |
+              $RET $M(...) { ... }
+          - metavariable-regex:
+              metavariable: $M
+              regex: (?i)^(generate|create|new|make|random|gen|issue)\w*(token|secret|password|passwd|pwd|nonce|otp|salt|sessionid|apikey|key|code|captcha|pin)$

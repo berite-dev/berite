@@ -1,0 +1,21 @@
+# Berite rule pack, Dart. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.dart.tls-verify-disabled
+    message: >-
+      TLS certificate checking is turned off: badCertificateCallback or onBadCertificate returns true for every
+      certificate. Anyone on the network path can pose as the server and read or change the traffic.
+    severity: HIGH
+    languages: [dart]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Remove the callback. For a private CA, trust its certificate with SecurityContext.setTrustedCertificatesBytes
+        and pass the context to HttpClient; to pin, compare the certificate's hash inside the callback.
+    paths:
+      exclude: ["test/", "integration_test/", "*_test.dart"]
+    # a callback that ignores its arguments and answers true; as a regex, because Dart cascades (..x = f) are not
+    # matched by patterns
+    pattern-regex: (badCertificateCallback\s*=|onBadCertificate\s*:)\s*\([^)]*\)\s*(=>\s*true\b|\{\s*return\s+true\s*;\s*\})

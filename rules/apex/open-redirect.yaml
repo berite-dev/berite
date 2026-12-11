@@ -1,0 +1,112 @@
+# Berite rule pack, Apex. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.apex.open-redirect
+    message: >-
+      Request data is the target of a page redirect (new PageReference). An attacker can send users from a trusted
+      Salesforce link to a phishing site.
+    severity: MEDIUM
+    languages: [apex]
+    metadata:
+      cwe: ["CWE-601"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Redirect only to pages of the org: check that the URL starts with a single / (not //) or map the parameter to a
+        fixed list of pages (Page.MyPage), and never pass retURL-style parameters through unchecked.
+    mode: taint
+    # >>> shared Apex request sources (rules/apex/README.md); edit in gen.py, not here
+    pattern-sources:
+      # the current Visualforce page request: URL parameters, headers, cookies, the URL itself
+      - pattern: ApexPages.currentPage()
+      # the request of an Apex REST service: parameters, body, headers, URI
+      - pattern: RestContext.request
+      - pattern: System.RestContext.request
+      # parameters of methods a browser, a Lightning component or an outside caller can call directly; a number,
+      # boolean, id or date can't carry an attack string
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @$A
+                  $RET $M(..., $T $P, ...) { ... }
+              - pattern-inside: |
+                  @$A(...)
+                  $RET $M(..., $T $P, ...) { ... }
+          - metavariable-regex:
+              metavariable: $A
+              regex: (?i)^(AuraEnabled|RemoteAction|HttpGet|HttpPost|HttpPut|HttpPatch|HttpDelete|InvocableMethod)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: (?i)^(?!(Integer|Long|Decimal|Double|Boolean|Id|Date|Datetime|Time)$)
+          - pattern: $P
+          # after an if that matches it against a fixed pattern (if (!P.matcher(x).matches()) throw ...)
+          - pattern-not-inside: |
+              if (<... $PAT.matcher($P).matches() ...>) { ... }
+              ...
+    # <<< shared Apex request sources
+    pattern-sanitizers:
+    # >>> shared Apex sanitizers (rules/apex/README.md); edit in gen.py, not here
+      - patterns:
+          - pattern: $T.valueOf(...)
+          - metavariable-regex:
+              metavariable: $T
+              regex: (?i)^(Integer|Long|Decimal|Double|Boolean|Id|Date|Datetime)$
+      - patterns:
+          - pattern-either:
+              - pattern: $F(...)
+              - pattern: $O.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^((is|has|equals|contains|startsWith|endsWith)([A-Z_]\w*)?|(?!.*unsafe).*(safe|sanitiz|validat|allowed|allowlist|whitelist).*)$
+      # a record's Id field holds an 18-character id, never text a user chose
+      - patterns:
+          - pattern: $O.$F
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^id$
+    # <<< shared Apex sanitizers
+      # a fixed page path or host before the request value: it can't point to another site
+      - patterns:
+          - pattern: "'$PFX' + $X"
+          - metavariable-regex:
+              metavariable: $PFX
+              regex: ^'?(/[^/\\']|https?://[^/']+/|[?#&])
+      # a value placed after a fixed query string ('/' + id + '/e?retURL=' + url) stays in the query string
+      - patterns:
+          - pattern: "$A + '$Q' + $X"
+          - metavariable-regex:
+              metavariable: $Q
+              regex: (?s).*[?#]
+          - focus-metavariable: $X
+      # a helper that turns the value into a path on this site (getInternalUrlPath, toLocalUrl)
+      - patterns:
+          - pattern-either:
+              - pattern: $F(...)
+              - pattern: $O.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i).*(internal|local|relative)\w*(url|uri|path)
+      # a property or variable of type Id holds a record id: assigning anything else to it throws
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  class $C {
+                    ...
+                    public Id $X { get; set; }
+                    ...
+                  }
+              - pattern-inside: |
+                  Id $X = $V;
+                  ...
+          - pattern: $X
+      - patterns:
+          - pattern-inside: |
+              if (<... $U.startsWith('/') ...>) { ... }
+          - pattern: $U
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: new PageReference($U)
+              - pattern: new System.PageReference($U)
+              - pattern: Aura.redirect($U)
+          - focus-metavariable: $U

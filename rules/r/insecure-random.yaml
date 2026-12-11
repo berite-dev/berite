@@ -1,0 +1,51 @@
+# Berite rule pack, R. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.r.insecure-random
+    message: >-
+      sample, runif or stri_rand_strings makes a token, session id, password, key, nonce or code. R's generator is
+      not cryptographic and set.seed makes it repeat, so an attacker can predict the value.
+    severity: MEDIUM
+    languages: [r]
+    metadata:
+      cwe: ["CWE-330", "CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use a cryptographic source: openssl::rand_bytes(32) or sodium::random(32), then encode it (for example with
+        sodium::bin2hex).
+    paths:
+      exclude: ["tests/", "test-*.R", "test-*.r"]
+    patterns:
+      - pattern-either:
+          - pattern: sample(...)
+          - pattern: sample.int(...)
+          - pattern: base::sample(...)
+          - pattern: runif(...)
+          - pattern: stats::runif(...)
+          - pattern: stringi::stri_rand_strings(...)
+          - pattern: stri_rand_strings(...)
+      - pattern-either:
+          # bound to a secret-named variable or list element
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: $V <- $E
+                  - pattern-inside: $V = $E
+                  - pattern-inside: $O$$V <- $E
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i).*(token|secret|passw|session|nonce|salt|otp|api_?key|csrf|reset|verif)
+              # the nearest assignment, not a function defined under that name
+              - metavariable-regex:
+                  metavariable: $E
+                  regex: ^(?!function\b)
+          # or inside a function named like a secret generator
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      $N <- function(...) { ... }
+                  - pattern-inside: |
+                      $N = function(...) { ... }
+              - metavariable-regex:
+                  metavariable: $N
+                  regex: (?i).*(token|secret|passw|nonce|salt|otp|api_?key|csrf)

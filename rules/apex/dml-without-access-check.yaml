@@ -1,0 +1,95 @@
+# Berite rule pack, Apex. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.apex.dml-without-access-check
+    message: >-
+      A method that a browser, a Lightning component or an outside caller can call directly writes records (insert,
+      update, upsert, delete) without checking the user's object access first. Apex runs in system mode, so the user can
+      change records they have no permission for.
+    severity: MEDIUM
+    languages: [apex]
+    metadata:
+      cwe: ["CWE-862", "CWE-285"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Run the DML in user mode (insert as user records; Database.insert(records, AccessLevel.USER_MODE)), or check
+        Schema.sObjectType.X.isCreateable()/isUpdateable()/isDeletable() and strip fields with Security.stripInaccessible
+        first.
+    paths:
+      exclude: ["*Test.cls", "*Tests.cls", "*_TEST.cls", "tests/"]
+    patterns:
+      - pattern-either:
+          - pattern: insert $X;
+          - pattern: update $X;
+          - pattern: upsert $X;
+          - pattern: delete $X;
+          - pattern: Database.insert(...)
+          - pattern: Database.update(...)
+          - pattern: Database.upsert(...)
+          - pattern: Database.delete(...)
+      - pattern-not-regex: (?i)\b(insert|update|upsert|delete|merge)\s+as\s+user\b
+      # an access check earlier in the same method (a describe call, stripInaccessible, or a helper named for it):
+      # from the check to the last DML before the next entry point
+      - pattern-not-regex: (?s)(?:\b\w*(?:CanTheUser|Access|Permission|Crud|CRUD|Fls|FLS)\w*\.\w+\s*\(|\b(?:check|has|can|assert|ensure|validate|verify)\w*(?:Access|Permission|Crud|CRUD|Fls|FLS)\w*\s*\(|\bcan(?:Create|Insert|Update|Upsert|Edit|Delete)\w*\s*\(|\bis(?:Createable|Updateable|Deletable|Accessible|Upsertable)\s*\(|\bstripInaccessible\s*\()(?:(?!@(?:AuraEnabled|RemoteAction|Http\w+)\b).)*\b(?:insert|update|upsert|delete|Database\.(?:insert|update|upsert|delete))\b(?:(?!@(?:AuraEnabled|RemoteAction|Http\w+)\b)[^;])*;
+      # custom settings (a variable named ...settings) are the app's own configuration records
+      - pattern-not-regex: (?i)\b(?:insert|update|upsert|delete)\s+\w*settings\s*;
+      - pattern-not: Database.$F(..., AccessLevel.USER_MODE, ...)
+      # an entry point
+      - pattern-either:
+          - pattern-inside: |
+              @$A
+              $RET $M(...) { ... }
+          - pattern-inside: |
+              @$A(...)
+              $RET $M(...) { ... }
+      - metavariable-regex:
+          metavariable: $A
+          regex: (?i)^(AuraEnabled|RemoteAction|HttpPost|HttpPut|HttpPatch|HttpDelete)$
+      # access checked in the method: describe calls, stripInaccessible or a helper named for it
+      - pattern-not-inside: |
+          $RET $M(...) {
+            ...
+            <... $S.isCreateable() ...>;
+            ...
+          }
+      - pattern-not-inside: |
+          if (<... $S.isCreateable() ...>) { ... }
+      - pattern-not-inside: |
+          $RET $M(...) {
+            ...
+            <... $S.isUpdateable() ...>;
+            ...
+          }
+      - pattern-not-inside: |
+          if (<... $S.isUpdateable() ...>) { ... }
+      - pattern-not-inside: |
+          $RET $M(...) {
+            ...
+            <... $S.isDeletable() ...>;
+            ...
+          }
+      - pattern-not-inside: |
+          if (<... $S.isDeletable() ...>) { ... }
+      - pattern-not-inside: |
+          $RET $M(...) {
+            ...
+            <... $S.isUpsertable() ...>;
+            ...
+          }
+      - pattern-not-inside: |
+          if (<... $S.isUpsertable() ...>) { ... }
+      - pattern-not-inside: |
+          $RET $M(...) {
+            ...
+            <... $S.isAccessible() ...>;
+            ...
+          }
+      - pattern-not-inside: |
+          if (<... $S.isAccessible() ...>) { ... }
+      - pattern-not-inside: |
+          $RET $M(...) {
+            ...
+            <... Security.stripInaccessible(...) ...>;
+            ...
+          }

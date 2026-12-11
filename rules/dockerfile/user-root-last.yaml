@@ -1,0 +1,19 @@
+# Berite rule pack, Dockerfile. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.dockerfile.user-root-last
+    message: >-
+      The last USER instruction switches to root, so the container runs as root. A flaw in the app then gives the
+      attacker root in the container, one step from the host.
+    severity: MEDIUM
+    languages: [dockerfile]
+    metadata:
+      cwe: ["CWE-250: Execution with Unnecessary Privileges"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Switch back to an unprivileged user after the steps that need root (USER 65532 or a user you create), and
+        give it only the files it must write.
+      trivy: [DS-0002]
+    # USER root or 0 (any group) with no later USER or FROM: it decides who the container runs as
+    pattern-regex: (?im)^[ \t]*USER[ \t]+(?:root|0)(?::\S+)?[ \t]*$(?![\s\S]*^[ \t]*(?:USER|FROM)\b)

@@ -1,0 +1,22 @@
+# Berite rule pack, HTML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep reads HTML here as text (one tag at a time); template files that produce HTML are read too.
+rules:
+  - id: berite.html.iframe-without-sandbox
+    message: >-
+      A page embeds another site in an iframe without the sandbox attribute. If that site is compromised or hostile,
+      its page can run scripts, open pop-ups, submit forms and navigate this page away.
+    severity: LOW
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-829"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Add sandbox and allow only what the embed needs, e.g. sandbox="allow-scripts allow-same-origin" for a video
+        player; leave out allow-top-navigation and allow-forms unless the embed needs them.
+    paths:
+      include: ["*.html", "*.htm", "*.xhtml", "*.jinja", "*.jinja2", "*.j2", "*.njk", "*.twig", "*.liquid", "*.hbs",
+        "*.handlebars", "*.mustache", "*.ejs", "*.tmpl", "*.gohtml", "*.gotmpl"]
+    pattern-regex: >-
+      <iframe\b(?![^>]*\ssandbox\b)[^>]*?\ssrc\s*=\s*["']?\s*(?:https?:)?//[^"'\s>]

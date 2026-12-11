@@ -1,0 +1,53 @@
+# Berite rule pack, Go. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.go.insecure-random
+    message: >-
+      A token, password, key, salt, one-time code or session id is made with math/rand. Its output can be
+      predicted from earlier values (and older Go versions seed it the same way every run), so an attacker can
+      guess the secret.
+    severity: MEDIUM
+    languages: [go]
+    metadata:
+      # 338 and 330: other scanners file math/rand under one or the other
+      cwe: ["CWE-338", "CWE-330"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use crypto/rand: rand.Read(b) then hex or base64 encode, rand.Text() (Go 1.24+), or rand.Int(rand.Reader,
+        max) for a number.
+    paths:
+      exclude: ["*_test.go", "testdata/", "vendor/"]
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              import "math/rand"
+              ...
+          - pattern-inside: |
+              import "math/rand/v2"
+              ...
+      - pattern: rand.$F(...)
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(Int|Intn|Int31|Int31n|Int63|Int63n|IntN|Int32|Int32N|Int64|Int64N|Uint32|Uint64|Uint|UintN|Uint32N|Uint64N|Read|Perm|N)$
+      - pattern-either:
+          # stored under a secret-looking name
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: $V := ...
+                  - pattern-inside: $V = ...
+                  - pattern-inside: $O.$V = ...
+                  - pattern-inside: "$V: ..."
+                  - pattern-inside: $V[$I] = ...
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i).*(token|secret|passw|pwd|nonce|salt|otp|apikey|api_key|sessionid|session_id|csrf|resetcode|verif\w*code|authcode|invitecode|activation)
+          # inside a function that makes one
+          - patterns:
+              - pattern-inside: |
+                  func $FN(...) $RET {
+                    ...
+                  }
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: (?i).*(token|secret|passw|nonce|salt|otp|apikey|sessionid|csrf|resetcode|verif\w*code|authcode|invitecode)

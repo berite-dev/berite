@@ -1,0 +1,102 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.sql-injection
+    message: >-
+      Input reaches the text of an SQL query (SQLite, MySQL or PostgreSQL C API). An attacker can change the query:
+      read or change any row.
+    severity: HIGH
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-89"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Prepare the query with ? or $1 placeholders and bind the values: sqlite3_bind_text, mysql_stmt_bind_param,
+        PQexecParams.
+    mode: taint
+    # >>> shared C input sources (rules/c/README.md); edit in gen.py, not here
+    pattern-sources:
+      # the command line: main's argv
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $T main(int $C, char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, char *$V[], ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char *$V[], ...) { ... }
+          - pattern: $V
+      # the environment; a CGI program gets the query string, the form fields' length and the headers there
+      - pattern-either:
+          - pattern: getenv(...)
+          - pattern: secure_getenv(...)
+          - pattern: std::getenv(...)
+      # bytes read from a socket, a file, a pipe or stdin into the buffer passed in
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, $B, ...)
+              - pattern: recvfrom($FD, $B, ...)
+              - pattern: read($FD, $B, ...)
+              - pattern: fread($B, ...)
+              - pattern: fgets($B, ...)
+              - pattern: gets($B)
+              - pattern: scanf($F, ..., $B, ...)
+              - pattern: fscanf($S, $F, ..., $B, ...)
+          - focus-metavariable: $B
+      # the same into a variable or struct passed by address: read(fd, &len, sizeof len)
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, &$B, ...)
+              - pattern: recvfrom($FD, &$B, ...)
+              - pattern: read($FD, &$B, ...)
+              - pattern: fread(&$B, ...)
+              - pattern: scanf($F, ..., &$B, ...)
+              - pattern: fscanf($S, $F, ..., &$B, ...)
+          - focus-metavariable: $B
+    # copies carry the input into their destination buffer
+    pattern-propagators:
+      - {pattern: "strcpy($D, $S)", from: $S, to: $D}
+      - {pattern: "strncpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strcat($D, $S)", from: $S, to: $D}
+      - {pattern: "strncat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memmove($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "sprintf($D, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "snprintf($D, $N, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "sscanf($S, $F, ..., $D, ...)", from: $S, to: $D}
+    # <<< shared C input sources
+    pattern-sanitizers:
+      # numbers, and text quoted by the database library (sqlite3_mprintf with %q, PQescapeLiteral)
+      - pattern-either:
+          - pattern: atoi(...)
+          - pattern: atol(...)
+          - pattern: strtol(...)
+          - pattern: strtoul(...)
+          - pattern: strtoll(...)
+          - pattern: strtoull(...)
+          - pattern: sqlite3_mprintf(...)
+          - pattern: PQescapeLiteral(...)
+          - pattern: PQescapeIdentifier(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: sqlite3_exec($DB, $X, ...)
+              - pattern: sqlite3_prepare($DB, $X, ...)
+              - pattern: sqlite3_prepare_v2($DB, $X, ...)
+              - pattern: sqlite3_prepare_v3($DB, $X, ...)
+              - pattern: sqlite3_get_table($DB, $X, ...)
+              - pattern: mysql_query($DB, $X)
+              - pattern: mysql_real_query($DB, $X, ...)
+              - pattern: mysql_send_query($DB, $X, ...)
+              - pattern: PQexec($DB, $X)
+              - pattern: PQsendQuery($DB, $X)
+              - pattern: PQexecParams($DB, $X, ...)
+              - pattern: PQprepare($DB, $N, $X, ...)
+          - focus-metavariable: $X

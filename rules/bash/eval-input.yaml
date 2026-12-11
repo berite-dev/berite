@@ -1,0 +1,18 @@
+# Berite rule pack, Bash. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.bash.eval-input
+    message: >-
+      eval runs the script's arguments, the CGI query string or downloaded text as shell code. Whoever controls that
+      input runs any command they like with the script's rights.
+    severity: HIGH
+    languages: [bash]
+    metadata:
+      cwe: ["CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code ('Eval Injection')"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Don't eval input. Run the command directly with the values as quoted arguments ("$@"), use an array for a
+        command built in parts, or match the input against a fixed list (case) first.
+    # eval with a positional parameter ($1..$9, $@, $*), QUERY_STRING or a command substitution that downloads
+    pattern-regex: \beval\b[^\n;|&#]*(?:\$\{?(?:[1-9@*]|QUERY_STRING\b)|\$\([ \t]*(?:curl|wget)\b)

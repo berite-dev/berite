@@ -1,0 +1,67 @@
+# Berite rule pack, Dart. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.dart.command-injection
+    message: >-
+      Request data reaches a command run with Process.run, Process.start or Process.runSync: as the program, as the
+      script of sh -c, or as an argument with runInShell. An attacker can run any command on the server.
+    severity: HIGH
+    languages: [dart]
+    metadata:
+      cwe: ["CWE-78"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Run a fixed program and pass each value as its own list element, without runInShell and without sh -c; check
+        the value against a fixed list where you can.
+    mode: taint
+    # >>> shared Dart request sources (rules/dart/README.md); edit in gen.py, not here
+    pattern-sources:
+      # a request by name: Shelf (Request request), dart:io (HttpRequest request), dart_frog (context.request)
+      - patterns:
+          - pattern-either:
+              - pattern: $R.url
+              - pattern: $R.uri
+              - pattern: $R.requestedUri
+              - pattern: $R.readAsString()
+              - pattern: $R.read()
+              - pattern: $R.body()
+              - pattern: $R.json()
+              - pattern: $R.formData()
+              - pattern: $R.headers
+              - pattern: $R.params
+              - pattern: $R.cookies
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|\w+\.request)$
+      # a path segment: the String parameters after the request in a shelf_router handler or a dart_frog onRequest
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  ($T $R, String $P, ...) async { ... }
+              - pattern-inside: |
+                  ($T $R, String $P, ...) { ... }
+              - pattern-inside: |
+                  $RT $F($T $R, String $P, ...) async { ... }
+              - pattern-inside: |
+                  $RT $F($T $R, String $P, ...) { ... }
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(Request|RequestContext)$
+          - pattern: $P
+    # <<< shared Dart request sources
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: int.parse(...)
+          - pattern: int.tryParse(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Process.$RUN($X, ...)
+              - pattern: "Process.$RUN($SH, [..., '-c', $X, ...], ...)"
+              - pattern: "Process.$RUN($SH, [..., '/c', $X, ...], ...)"
+              - pattern: 'Process.$RUN($E, $X, ..., runInShell: true, ...)'
+          - metavariable-regex:
+              metavariable: $RUN
+              regex: ^(run|start|runSync)$
+          - focus-metavariable: $X

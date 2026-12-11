@@ -1,0 +1,51 @@
+# Berite rule pack, Terraform. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.terraform.iam-full-admin
+    message: >-
+      An IAM policy allows every action on every resource (Action "*" on Resource "*"). Whoever holds it, or
+      takes over what holds it, controls the whole account, including billing, logs and other users' keys.
+    severity: HIGH
+    languages: [hcl]
+    metadata:
+      cwe: ["CWE-269: Improper Privilege Management"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        List only the actions and resources the role needs (for example "s3:GetObject" on one bucket ARN). Use the
+        AWS managed AdministratorAccess policy only for break-glass roles, attached on purpose.
+      trivy: [AWS-0057]
+    pattern-either:
+      # a policy document data source: a statement with actions ["*"] and resources ["*"], not a Deny
+      - patterns:
+          - pattern-inside: |
+              statement {
+                ...
+                resources = ["*"]
+                ...
+              }
+          - pattern-not-inside: |
+              statement {
+                ...
+                effect = "Deny"
+                ...
+              }
+          - pattern: actions = ["*"]
+      # jsonencode({ Statement = [{ Effect = "Allow", Action = "*", Resource = "*" }] }), keys quoted or not: the
+      # statement object
+      - patterns:
+          - pattern-either:
+              - pattern: '{..., Action = "*", ...}'
+              - pattern: '{..., Action = ["*"], ...}'
+              - pattern: '{..., "Action" = "*", ...}'
+              - pattern: '{..., "Action" = ["*"], ...}'
+          - pattern-either:
+              - pattern-inside: '{..., $RES = "*", ...}'
+              - pattern-inside: '{..., $RES = ["*"], ...}'
+          - metavariable-regex:
+              metavariable: $RES
+              regex: ^"?Resource"?$
+          - pattern-inside: '{..., $EFF = "Allow", ...}'
+          - metavariable-regex:
+              metavariable: $EFF
+              regex: ^"?Effect"?$

@@ -1,0 +1,42 @@
+# Test rules for the cross-scanner merge (Python, which Bandit also checks). Written for Berite's tests.
+rules:
+  - id: berite.py.test-shell
+    languages: [python]
+    severity: HIGH
+    message: >-
+      Shell command run with shell=True. Test rule.
+    metadata:
+      cwe: ["CWE-78: OS Command Injection"]
+      confidence: HIGH
+      fix_hint: Pass the arguments as a list.
+    pattern: subprocess.call($X, shell=True)
+  - id: berite.py.test-concat
+    languages: [python]
+    severity: MEDIUM
+    message: >-
+      Command built by string concatenation. Test rule.
+    metadata:
+      cwe: ["CWE-78: OS Command Injection"]
+      confidence: LOW
+      fix_hint: Pass the arguments as a list.
+    pattern: $C = "ls " + $X
+  - id: berite.py.test-md5
+    languages: [python]
+    severity: MEDIUM
+    message: >-
+      MD5 digest. Test rule.
+    metadata:
+      cwe: ["CWE-328: Use of Weak Hash"]
+      confidence: HIGH
+      fix_hint: Use SHA-256.
+    pattern: hashlib.md5(...)
+  - id: berite.py.test-yaml
+    languages: [python]
+    severity: HIGH
+    message: >-
+      YAML loaded without the safe loader. Test rule.
+    metadata:
+      cwe: ["CWE-502: Deserialization of Untrusted Data"]
+      confidence: HIGH
+      fix_hint: Use yaml.safe_load.
+    pattern: yaml.load($X)

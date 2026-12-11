@@ -1,0 +1,25 @@
+<%!-- Test cases for berite.elixir.template-raw-output (opengrep --test). AGPL-3.0, see LICENSE. --%>
+<article class="post">
+  <!-- ruleid: berite.elixir.template-raw-output -->
+  <div class="body">{raw(@post.body)}</div>
+  <!-- ruleid: berite.elixir.template-raw-output -->
+  <p><%= raw @comment.text %></p>
+  <!-- ruleid: berite.elixir.template-raw-output -->
+  <p><%= Phoenix.HTML.raw(@bio) %></p>
+  <!-- ruleid: berite.elixir.template-raw-output -->
+  <div title={raw(@tooltip)}></div>
+  <!-- ruleid: berite.elixir.template-raw-output -->
+  <%= for review <- @reviews do %><p><%= raw review.body %></p><% end %>
+  <!-- ok: berite.elixir.template-raw-output -->
+  <div class="body">{@post.body}</div>
+  <!-- ok: berite.elixir.template-raw-output -->
+  <p><%= @comment.text %></p>
+  <!-- ok: berite.elixir.template-raw-output -->
+  <%= raw("&nbsp;") %>
+  <!-- ok: berite.elixir.template-raw-output -->
+  <span>{raw("&mdash;")}</span>
+  <!-- ok: berite.elixir.template-raw-output -->
+  <div>{raw(@rendered_html)}</div>
+  <!-- ok: berite.elixir.template-raw-output -->
+  <%= raw(Blog.Markdown.to_safe_html(@post.body)) %>
+</article>

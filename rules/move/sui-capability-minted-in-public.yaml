@@ -1,0 +1,46 @@
+# Berite rule pack, Move. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.move.sui-capability-minted-in-public
+    message: >-
+      A public or entry function other than init creates a capability object (a struct named ...Cap or ...Capability)
+      without taking one. Anyone can call it, get the capability and use every function it guards.
+    severity: HIGH
+    languages: [move_on_sui]
+    metadata:
+      cwe: ["CWE-862"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Create capabilities only in init (transfer the first one to ctx.sender()), or require an existing capability to
+        make a new one: public fun new_operator(_: &AdminCap, ctx: &mut TxContext): OperatorCap.
+    # >>> shared Move test skip (rules/move/README.md); edit in gen.py, not here
+    # Move unit tests run with made-up signers and objects
+    paths:
+      exclude: ["tests/", "*_tests.move", "*_test.move"]
+    # <<< shared Move test skip
+    patterns:
+      # >>> shared Sui guard (rules/move/README.md); edit in gen.py, not here
+      # a Sui module names the Sui framework or a TxContext
+      - pattern-regex: (?s)\A(?=.*(\bsui::|\bTxContext\b)).*
+      # <<< shared Sui guard
+      # Opengrep's Move patterns need the return type spelled out: each function shape comes with and without it
+      - pattern-either:
+          - pattern-inside: public fun $F(...) { ... }
+          - pattern-inside: "public fun $F(...): $_ { ... }"
+          - pattern-inside: entry fun $F(...) { ... }
+          - pattern-inside: "entry fun $F(...): $_ { ... }"
+          - pattern-inside: public entry fun $F(...) { ... }
+      - pattern: "$CAP { id: $UID, ... }"
+      # rights to run the module, not a user's own receipt (a supplier or account cap anyone may hold)
+      - metavariable-regex:
+          metavariable: $CAP
+          regex: ^\w*(Admin|Owner|Governance|Governor|Operator|Manager|Treasury|Mint|Minter|Pause|Upgrade|Authority|Root|Super)\w*(Cap|Capability)$
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(?!init$)
+      # the caller proves its rights with a capability or Publisher passed by reference: a function whose parameters
+      # include one (unused ones are named _ or _x), up to its closing brace at the indentation it starts at
+      - pattern-not-regex: (?ms)^( *)(public\s+)?(entry\s+)?fun\s+\w+[^{]*?\b\w*\s*:\s*&\s*(mut\s+)?[\w:]*(Cap|Capability|Publisher)\b[^{]*\{.*?\n\1\}
+      # test-only helpers
+      - pattern-not-regex: (?ms)^( *)#\[test_only\]\s*\n\1(public\s+)?(entry\s+)?fun\b.*?\n\1\}

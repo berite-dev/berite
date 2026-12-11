@@ -1,0 +1,78 @@
+# Berite rule pack, Apex. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.apex.soql-injection
+    message: >-
+      Request data reaches the text of a dynamic SOQL or SOSL query (Database.query, Search.query). An attacker can change
+      the query and read records the page was not meant to show.
+    severity: HIGH
+    languages: [apex]
+    metadata:
+      cwe: ["CWE-943", "CWE-89"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use a static query with a bind variable ([SELECT ... WHERE Name = :name]) or Database.queryWithBinds with a binds map.
+        If text must be joined, escape it with String.escapeSingleQuotes and map field and sort names to a fixed list.
+    mode: taint
+    # >>> shared Apex request sources (rules/apex/README.md); edit in gen.py, not here
+    pattern-sources:
+      # the current Visualforce page request: URL parameters, headers, cookies, the URL itself
+      - pattern: ApexPages.currentPage()
+      # the request of an Apex REST service: parameters, body, headers, URI
+      - pattern: RestContext.request
+      - pattern: System.RestContext.request
+      # parameters of methods a browser, a Lightning component or an outside caller can call directly; a number,
+      # boolean, id or date can't carry an attack string
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @$A
+                  $RET $M(..., $T $P, ...) { ... }
+              - pattern-inside: |
+                  @$A(...)
+                  $RET $M(..., $T $P, ...) { ... }
+          - metavariable-regex:
+              metavariable: $A
+              regex: (?i)^(AuraEnabled|RemoteAction|HttpGet|HttpPost|HttpPut|HttpPatch|HttpDelete|InvocableMethod)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: (?i)^(?!(Integer|Long|Decimal|Double|Boolean|Id|Date|Datetime|Time)$)
+          - pattern: $P
+          # after an if that matches it against a fixed pattern (if (!P.matcher(x).matches()) throw ...)
+          - pattern-not-inside: |
+              if (<... $PAT.matcher($P).matches() ...>) { ... }
+              ...
+    # <<< shared Apex request sources
+    pattern-sanitizers:
+    # >>> shared Apex sanitizers (rules/apex/README.md); edit in gen.py, not here
+      - patterns:
+          - pattern: $T.valueOf(...)
+          - metavariable-regex:
+              metavariable: $T
+              regex: (?i)^(Integer|Long|Decimal|Double|Boolean|Id|Date|Datetime)$
+      - patterns:
+          - pattern-either:
+              - pattern: $F(...)
+              - pattern: $O.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^((is|has|equals|contains|startsWith|endsWith)([A-Z_]\w*)?|(?!.*unsafe).*(safe|sanitiz|validat|allowed|allowlist|whitelist).*)$
+      # a record's Id field holds an 18-character id, never text a user chose
+      - patterns:
+          - pattern: $O.$F
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^id$
+    # <<< shared Apex sanitizers
+      - pattern: String.escapeSingleQuotes(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Database.query($Q, ...)
+              - pattern: Database.queryWithBinds($Q, ...)
+              - pattern: Database.countQuery($Q, ...)
+              - pattern: Database.countQueryWithBinds($Q, ...)
+              - pattern: Database.getQueryLocator($Q, ...)
+              - pattern: Search.query($Q, ...)
+          - focus-metavariable: $Q

@@ -1,0 +1,39 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.python.unsafe-deserialization
+    message: >-
+      Data is loaded with a format that can create any object (pickle, cPickle, dill, shelve, marshal,
+      jsonpickle, pandas read_pickle, numpy load with allow_pickle, torch.load without weights_only). Loading data
+      an attacker can change runs code on the server.
+    severity: MEDIUM
+    languages: [python]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use a data-only format for anything that crosses a trust boundary: json, msgpack, or protobuf. For
+        PyTorch, torch.load(path, weights_only=True); for numpy, keep allow_pickle=False. If pickles must be
+        exchanged, sign them (hmac) and check the signature before loading.
+    paths:
+      exclude: ["tests/", "test/", "*_test.py", "test_*.py"]
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+      - pattern: pickle.Unpickler(...)
+      - pattern: _pickle.load(...)
+      - pattern: _pickle.loads(...)
+      - pattern: cPickle.load(...)
+      - pattern: cPickle.loads(...)
+      - pattern: dill.load(...)
+      - pattern: dill.loads(...)
+      - pattern: shelve.open(...)
+      - pattern: marshal.load(...)
+      - pattern: marshal.loads(...)
+      - pattern: jsonpickle.decode(...)
+      - pattern: pandas.read_pickle(...)
+      - pattern: numpy.load(..., allow_pickle=True, ...)
+      - patterns:
+          - pattern: torch.load(...)
+          - pattern-not: torch.load(..., weights_only=True, ...)

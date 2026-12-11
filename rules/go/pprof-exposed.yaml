@@ -1,0 +1,22 @@
+# Berite rule pack, Go. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.go.pprof-exposed
+    message: >-
+      net/http/pprof is imported for its side effect, which adds the /debug/pprof/ profiling pages to
+      http.DefaultServeMux. If that mux serves the public port, anyone can read memory profiles, goroutine stacks
+      and command lines, and keep the CPU busy.
+    severity: MEDIUM
+    languages: [go]
+    metadata:
+      # 200 too: other scanners file the profiling pages under information exposure
+      cwe: ["CWE-489", "CWE-200"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Register the pprof handlers on a separate mux served only on localhost or an admin port
+        (mux.HandleFunc("/debug/pprof/", pprof.Index)), and serve the public API from its own http.ServeMux.
+    paths:
+      exclude: ["*_test.go", "testdata/", "vendor/", "examples/", "example/", "cmd/debug*/", "tools/"]
+    # an import block reports its first line, so the import is matched as text to report its own line
+    pattern-regex: (?m)^[ \t]*(import[ \t]+)?_[ \t]+"net/http/pprof"

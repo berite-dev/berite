@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-10
+revision_date: 2026-12-11
 ---
 
 # Configuration
@@ -53,7 +53,7 @@ You set these once during the [install](install.md).
 | `BERITE_SCAN_TIMEOUT` | worker | `15m` | Longest a scan may run (a Go duration such as `30m`). A longer scan fails with `timeout`. A large repository can need more: one with 12,000 Python files took about 21 minutes. |
 | `BERITE_VULNDB_MAX_AGE` | worker | `48h` | Scans fail with `vulndb_stale` when the last vulnerability data update is older than this. |
 | `BERITE_RESCAN_INTERVAL` | api, worker | empty (off) | Rescan every asset whose last finished scan is older than this, for example `24h`. At least `1m`. See [Scheduled rescans](../use/rescans.md). |
-| `BERITE_SAST_MIN_SEVERITY` | worker | `medium` | Lowest severity a code finding from Bandit, gosec or Opengrep needs to be stored: `low`, `medium` or `high`. Lower results are only counted. Doesn't apply to SARIF imports. |
+| `BERITE_SAST_MIN_SEVERITY` | worker | `medium` | Lowest severity a code finding from Bandit, gosec or Opengrep needs to be stored: `low`, `medium` or `high`. Lower results are only counted. Doesn't apply to SARIF imports, nor to Opengrep's IaC findings (stored at every severity, like Trivy's). |
 | `BERITE_LICENSE_DENY` | worker | `BUSL-1.1,SSPL-1.0,Elastic-2.0,Commons-Clause` | Licences that make a medium finding, comma-separated SPDX ids. Empty means the default; a single `,` denies nothing. |
 | `BERITE_GO_MODCACHE` | worker, docker-guard | empty (off) | Absolute host path of a Go module cache, the folder `go env GOMODCACHE` prints (for example `/home/you/go/pkg/mod`). The Go code check, the Go reachability check and the licence check then read it read-only, offline, so Go modules whose dependencies are in it are fully checked and their licences are read. Berite never downloads into it: run `go mod download` in a project on the host to fill it. Every scan, including repository and pull request scans, can read every module in it, and a scanned project's `go.mod` can reference any of them, so code-check gaps can quote their constants. Use a cache that holds only the modules of the projects Berite scans, for example `/srv/berite/gomod` filled with `GOMODCACHE=/srv/berite/gomod go mod download` in each project; `docker-guard` refuses a folder without `cache/download`, and Compose refuses to start when the path doesn't exist. |
 | `BERITE_IMAGE_MAX_BYTES` | worker | `8589934592` (8 GiB) | Largest container image an image scan takes, checked on the export and on the unpacked layers. Bigger fails with `image_too_large`. Not passed by Compose. |
@@ -132,7 +132,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_GRANT_IMAGE` | `berite-grant:0.8.0` |
 | `BERITE_BANDIT_IMAGE` | `berite-bandit:1.9.4` |
 | `BERITE_GOSEC_IMAGE` | `berite-gosec:2.30.0` |
-| `BERITE_OPENGREP_IMAGE` | `berite-opengrep:2.0.0` |
+| `BERITE_OPENGREP_IMAGE` | `berite-opengrep:2.1.0` |
 | `BERITE_GOVULNCHECK_IMAGE` | `berite-govulncheck:1.10.0` |
 | `BERITE_ZAP_IMAGE` | `berite-zap:2.17.0` |
 | `BERITE_NUCLEI_IMAGE` | `berite-nuclei:3.11.1` |

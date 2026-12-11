@@ -1,0 +1,58 @@
+# Berite rule pack, Julia. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.julia.unsafe-deserialization
+    message: >-
+      Request data is read with Serialization.deserialize. Its format can build any object and is not meant for
+      untrusted input, so a crafted payload can run code on the server.
+    severity: HIGH
+    languages: [julia]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Accept a data format instead (JSON through JSON3 or JSON.jl, Arrow, CSV) and convert it to your own types.
+    mode: taint
+    # >>> shared Julia request sources (rules/julia/README.md); edit in gen.py, not here
+    # test suites call handlers with made-up requests
+    paths:
+      exclude: ["test/"]
+    pattern-sources:
+      # HTTP.jl: the request's target, headers and body, and the query parsed from it
+      - patterns:
+          - pattern: $R.$F
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|http_request)$
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(target|body|headers)$
+      - pattern: HTTP.queryparams(...)
+      - pattern: HTTP.header($R, ...)
+      - pattern: HTTP.payload($R, ...)
+      # Genie route parameters and payload; Oxygen's request helpers
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^((Genie\.)?(Requests\.)?(params|payload|getpayload|postpayload|jsonpayload|rawpayload|filespayload|query)|(Oxygen\.)?queryparams|(Oxygen\.)?formdata)$
+      - patterns:
+          - pattern: $F($R)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Oxygen\.)?(json|text|binary)$
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request)$
+    # a number parsed from the value is no longer request text
+    pattern-sanitizers:
+      - pattern: parse($T, ...)
+      - pattern: tryparse($T, ...)
+    # <<< shared Julia request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: deserialize($X, ...)
+              - pattern: Serialization.deserialize($X, ...)
+          - focus-metavariable: $X

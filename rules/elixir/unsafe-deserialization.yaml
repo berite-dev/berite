@@ -1,0 +1,96 @@
+# Berite rule pack, Elixir. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.elixir.unsafe-deserialization
+    message: >-
+      Request data is decoded with :erlang.binary_to_term. A crafted binary can create atoms until the VM crashes and
+      can carry functions that run when the app calls them; the :safe option stops the first, not the second.
+    severity: HIGH
+    languages: [elixir]
+    metadata:
+      cwe: ["CWE-502"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Exchange JSON (Jason.decode) instead of Erlang terms. If you must read terms from outside, use
+        Plug.Crypto.non_executable_binary_to_term(data, [:safe]), or sign them (Phoenix.Token) and verify first.
+    mode: taint
+    # >>> shared Elixir request sources (rules/elixir/README.md); edit in gen.py, not here
+    pattern-sources:
+      # a Phoenix controller action's params: the argument after conn (also a map pattern on it), not a plug's opts
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  def $A($C, $P) do
+                    ...
+                  end
+              - pattern-inside: |
+                  def $A($C, $P) when $G do
+                    ...
+                  end
+          - focus-metavariable: $P
+          - metavariable-regex:
+              metavariable: $C
+              regex: ^_?conn$
+          - metavariable-regex:
+              metavariable: $A
+              regex: ^(?!(call|init)$)
+      # LiveView callbacks: event and URL params
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  def handle_event($E, $P, $S) do
+                    ...
+                  end
+              - pattern-inside: |
+                  def handle_params($P, $U, $S) do
+                    ...
+                  end
+              - pattern-inside: |
+                  def mount($P, $SESSION, $S) do
+                    ...
+                  end
+          - focus-metavariable: $P
+      # the conn itself: params, headers, cookies, the path and query string
+      - patterns:
+          - pattern-either:
+              - pattern: $C.params
+              - pattern: $C.query_params
+              - pattern: $C.body_params
+              - pattern: $C.path_params
+              - pattern: $C.req_headers
+              - pattern: $C.req_cookies
+              - pattern: $C.cookies
+              - pattern: $C.query_string
+              - pattern: $C.request_path
+              - pattern: $C.path_info
+          - metavariable-regex:
+              metavariable: $C
+              regex: ^conn$
+      - pattern: get_req_header(...)
+      - pattern: Plug.Conn.get_req_header(...)
+      - pattern: read_body(...)
+      - pattern: Plug.Conn.read_body(...)
+    # <<< shared Elixir request sources
+    # >>> shared Elixir app-call sanitizer (rules/elixir/README.md); edit in gen.py, not here
+    pattern-sanitizers:
+      # a call into the app's own modules (Accounts.get_user!, MyAppWeb.Router.Helpers...) returns app data, not the
+      # request text; standard library, Ecto, Phoenix, Plug and HTTP client calls pass request data through
+      - patterns:
+          - pattern: $MOD.$FN(...)
+          - metavariable-regex:
+              metavariable: $MOD
+              regex: ^(?!(Map|String|URI|Base|Keyword|List|Enum|Jason|Poison|Path|Kernel|Atom|Tuple|IO|File|Code|EEx|System|Port|Module|Postgrex|MyXQL|HTTPoison|Req|Tesla|Finch|Integer|Float)$)(?!(Ecto|Phoenix|Plug|Mint)([.]|$))(?!(.*[.])?Repo$)[A-Z]
+      # a value the app has checked: validate_redirect_uri(client, params["redirect_uri"])
+      - patterns:
+          - pattern: $FN(...)
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^_?(validate|verify|sanitize|whitelist|allowlist|allowed|safe)_
+    # <<< shared Elixir app-call sanitizer
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: :erlang.binary_to_term($X, ...)
+              - pattern: :erlang.binary_to_term($X)
+          - focus-metavariable: $X

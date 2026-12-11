@@ -1,0 +1,35 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.python.yaml-unsafe-load
+    message: >-
+      YAML is loaded with a loader that can create Python objects (yaml.load without SafeLoader, Loader,
+      UnsafeLoader, unsafe_load, ruamel typ="unsafe"). A YAML document an attacker can change runs code on the
+      server.
+    severity: MEDIUM
+    languages: [python]
+    metadata:
+      # 20 too: other scanners file unsafe YAML loading under it, so their finding on the same line merges
+      cwe: ["CWE-502", "CWE-20"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Use yaml.safe_load(data) or yaml.load(data, Loader=yaml.SafeLoader) (CSafeLoader for speed); with
+        ruamel.yaml, YAML(typ="safe").
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: yaml.load(...)
+              - pattern: yaml.load_all(...)
+          - pattern-not: yaml.$L(..., Loader=yaml.SafeLoader, ...)
+          - pattern-not: yaml.$L(..., Loader=yaml.CSafeLoader, ...)
+          - pattern-not: yaml.$L(..., Loader=yaml.BaseLoader, ...)
+          - pattern-not: yaml.$L(..., Loader=yaml.CBaseLoader, ...)
+          - pattern-not: yaml.$L(..., Loader=SafeLoader, ...)
+          - pattern-not: yaml.$L(..., Loader=CSafeLoader, ...)
+          - pattern-not: yaml.$L($X, yaml.SafeLoader)
+          - pattern-not: yaml.$L($X, yaml.CSafeLoader)
+          - pattern-not: yaml.$L($X, SafeLoader)
+      - pattern: yaml.unsafe_load(...)
+      - pattern: yaml.unsafe_load_all(...)
+      - pattern: ruamel.yaml.YAML(..., typ="unsafe", ...)

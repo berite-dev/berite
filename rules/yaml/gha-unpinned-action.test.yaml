@@ -1,0 +1,18 @@
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      # ok: berite.yaml.gha-unpinned-action
+      - uses: actions/checkout@v5
+      # ruleid: berite.yaml.gha-unpinned-action
+      - uses: some-org/setup-tool@v2
+      # ruleid: berite.yaml.gha-unpinned-action
+      - uses: some-org/monorepo/sub-action@main
+      # ok: berite.yaml.gha-unpinned-action
+      - uses: some-org/setup-tool@8f4b7f84864484a7bf31766abe9204da3cbe65b3 # v2.1.0
+      # ok: berite.yaml.gha-unpinned-action
+      - uses: ./.github/actions/local
+  reuse:
+    # ruleid: berite.yaml.gha-unpinned-action
+    uses: some-org/workflows/.github/workflows/release.yml@v1

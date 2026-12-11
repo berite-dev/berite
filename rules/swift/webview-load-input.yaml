@@ -1,0 +1,59 @@
+# Berite rule pack, Swift. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.swift.webview-load-input
+    message: >-
+      A URL or HTML that comes from outside the app (a deep link, a universal link, a URL scheme, the pasteboard) is
+      loaded into a web view, or run in it as JavaScript. A crafted link opens an attacker's page inside the app, with
+      access to its JavaScript bridges and cookies.
+    severity: HIGH
+    languages: [swift]
+    metadata:
+      cwe: ["CWE-939"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Load only URLs whose scheme and host are on a fixed allow-list (check url.host against it), open anything else
+        in the browser with UIApplication.shared.open, and never pass link data to evaluateJavaScript.
+    mode: taint
+    pattern-sources:
+      # the URL handed to the app: application(_:open:options:), scene(_:openURLContexts:), SwiftUI onOpenURL, a
+      # universal link's user activity
+      - patterns:
+          - pattern-inside: |
+              func application(_ $APP: UIApplication, open $U: URL, ...) -> Bool { ... }
+          - pattern: $U
+      - patterns:
+          - pattern-inside: |
+              func scene(_ $S: UIScene, openURLContexts $U: Set<UIOpenURLContext>) { ... }
+          - pattern: $U
+      - patterns:
+          - pattern-inside: |
+              $V.onOpenURL { $U in ... }
+          - pattern: $U
+      - pattern: $A.webpageURL
+      - pattern: UIPasteboard.general.string
+      - pattern: UIPasteboard.general.url
+      - pattern: UIPasteboard.general.strings
+    pattern-sanitizers:
+      # an allow-list check on the host
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $L.contains($X.host)
+              - pattern: $L.contains($X.host!)
+              - pattern: $L.contains($X.host ?? $D)
+              - pattern: $X.host == $H
+          - focus-metavariable: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: '$W.load(URLRequest(url: $X, ...))'
+              - pattern: $W.load($X)
+              - pattern: $W.loadHTMLString($X, ...)
+              - pattern: $W.evaluateJavaScript($X, ...)
+              - pattern: $W.loadFileURL($X, ...)
+          - metavariable-regex:
+              metavariable: $W
+              regex: (?i)^.*web\w*$
+          - focus-metavariable: $X

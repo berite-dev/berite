@@ -1,0 +1,57 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.tls-verify-disabled
+    message: >-
+      TLS certificate checking is turned off on a client (SSL_VERIFY_NONE, CURLOPT_SSL_VERIFYPEER or VERIFYHOST set to
+      0, MBEDTLS_SSL_VERIFY_NONE). Anyone on the network path can pose as the server and read or change the traffic.
+    severity: HIGH
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep verification on (SSL_VERIFY_PEER, VERIFYPEER 1 and VERIFYHOST 2) and load the right CA bundle
+        (SSL_CTX_load_verify_locations, CURLOPT_CAINFO) for a private CA.
+    # test code sets these on purpose (a local test server, fixtures, known-answer vectors)
+    paths:
+      exclude: ["test/", "tests/", "testing/", "*_test.c", "*_test.cc", "*_test.cpp", "*_unittest.cc", "test_*.c"]
+    patterns:
+      - pattern-either:
+          - pattern: SSL_CTX_set_verify($C, SSL_VERIFY_NONE, ...)
+          - pattern: SSL_set_verify($C, SSL_VERIFY_NONE, ...)
+          - pattern: wolfSSL_CTX_set_verify($C, WOLFSSL_VERIFY_NONE, ...)
+          - pattern: mbedtls_ssl_conf_authmode($C, MBEDTLS_SSL_VERIFY_NONE)
+          - patterns:
+              - pattern-either:
+                  - pattern: curl_easy_setopt($H, CURLOPT_SSL_VERIFYPEER, $V)
+                  - pattern: curl_easy_setopt($H, CURLOPT_SSL_VERIFYHOST, $V)
+                  - pattern: curl_easy_setopt($H, CURLOPT_PROXY_SSL_VERIFYPEER, $V)
+                  - pattern: curl_easy_setopt($H, CURLOPT_PROXY_SSL_VERIFYHOST, $V)
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: ^(0L?|FALSE|false|\(long\) *0)$
+      # a server that doesn't ask clients for a certificate also sets SSL_VERIFY_NONE; that is not a client check
+      - pattern-not-inside: |
+          $X = SSL_CTX_new(TLS_server_method());
+          ...
+      - pattern-not-inside: |
+          $T *$X = SSL_CTX_new(TLS_server_method());
+          ...
+      - pattern-not-inside: |
+          $X = SSL_CTX_new(SSLv23_server_method());
+          ...
+      - pattern-not-inside: |
+          $T *$X = SSL_CTX_new(SSLv23_server_method());
+          ...
+      - pattern-not-inside: |
+          $X = SSL_CTX_new(DTLS_server_method());
+          ...
+      - pattern-not-inside: |
+          $T *$X = SSL_CTX_new(DTLS_server_method());
+          ...
+      - pattern-not-inside: |
+          $RT $FN(...) { ... SSL_accept(...); ... }
+      - pattern-not-inside: |
+          $RT $FN(...) { ... mbedtls_ssl_config_defaults($C, MBEDTLS_SSL_IS_SERVER, ...); ... }

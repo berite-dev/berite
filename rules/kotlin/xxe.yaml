@@ -1,0 +1,88 @@
+# Berite rule pack, Kotlin. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.kotlin.xxe
+    message: >-
+      An XML parser is created without turning off DTDs or external entities (DOM, SAX, StAX, XSLT or Schema). A
+      crafted document can read local files, call internal URLs or exhaust memory (XXE).
+    severity: HIGH
+    languages: [kotlin]
+    paths:
+      exclude: ["src/test/", "test/", "*Test.kt", "*Tests.kt"]
+    metadata:
+      cwe: ["CWE-611"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Before parsing, turn DTDs off: factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl",
+        true), or for StAX setProperty(XMLInputFactory.SUPPORT_DTD, false); for XSLT and Schema set
+        XMLConstants.ACCESS_EXTERNAL_DTD and ACCESS_EXTERNAL_STYLESHEET (or SCHEMA) to "".
+    # shortcut: a factory kept in a property is not checked (only one made inside a function), upgrade when real code
+    # shows unhardened shared factories
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              fun $M(...) { ... }
+          - pattern-inside: |
+              fun $M(...): $R { ... }
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: $FAC.newInstance(...)
+                  - pattern: $FAC.newDefaultInstance(...)
+                  - pattern: $FAC.newFactory(...)
+                  - pattern: $FAC.newDefaultFactory(...)
+              - metavariable-regex:
+                  metavariable: $FAC
+                  regex: ^(javax\.xml\.\w+\.)?(DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SAXTransformerFactory|SchemaFactory)$
+          - pattern: SAXReader(...)
+          - pattern: SAXBuilder(...)
+      # any hardening call in the same function counts
+      - pattern-not-inside: |
+          fun $M(...) {
+            ...
+            $Y.setFeature(...)
+            ...
+          }
+      - pattern-not-inside: |
+          fun $M(...): $R {
+            ...
+            $Y.setFeature(...)
+            ...
+          }
+      - pattern-not-inside: |
+          fun $M(...) {
+            ...
+            $Y.setProperty(...)
+            ...
+          }
+      - pattern-not-inside: |
+          fun $M(...): $R {
+            ...
+            $Y.setProperty(...)
+            ...
+          }
+      - pattern-not-inside: |
+          fun $M(...) {
+            ...
+            $Y.setAttribute(...)
+            ...
+          }
+      - pattern-not-inside: |
+          fun $M(...): $R {
+            ...
+            $Y.setAttribute(...)
+            ...
+          }
+      - pattern-not-inside: |
+          fun $M(...) {
+            ...
+            $Y.isExpandEntityReferences = false
+            ...
+          }
+      - pattern-not-inside: |
+          fun $M(...): $R {
+            ...
+            $Y.isExpandEntityReferences = false
+            ...
+          }

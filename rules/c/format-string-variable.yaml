@@ -1,0 +1,33 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.format-string-variable
+    message: >-
+      A printf-style call takes its format from a variable and has no other arguments. If the text ever holds a %
+      sign (a file name, a message, input), printf reads or writes memory that isn't there.
+    severity: MEDIUM
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-134"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Print the text through a fixed format: printf("%s", msg), fputs(msg, stdout), syslog(LOG_ERR, "%s", msg).
+    patterns:
+      - pattern-either:
+          - pattern: printf($X)
+          - pattern: std::printf($X)
+          - pattern: fprintf($F, $X)
+          - pattern: std::fprintf($F, $X)
+          - pattern: dprintf($F, $X)
+          - pattern: sprintf($D, $X)
+          - pattern: snprintf($D, $N, $X)
+          - pattern: syslog($P, $X)
+          - pattern: err($E, $X)
+          - pattern: errx($E, $X)
+          - pattern: warn($X)
+          - pattern: warnx($X)
+      # a literal, a translated literal (_("..."), gettext) or an upper-case constant is the author's text
+      - metavariable-regex:
+          metavariable: $X
+          regex: ^(?!(L|u8|u|U)?"|_\(|N_\(|gettext\(|dgettext\(|[A-Z][A-Z0-9_]*$)

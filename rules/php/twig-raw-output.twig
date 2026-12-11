@@ -1,0 +1,20 @@
+<!-- Test cases for berite.php.twig-raw-output (opengrep --test). AGPL-3.0, see LICENSE. -->
+{% extends 'base.html.twig' %}
+
+{% block body %}
+<!-- ruleid: berite.php.twig-raw-output -->
+<h1>Results for {{ app.request.query.get('q')|raw }}</h1>
+<!-- ruleid: berite.php.twig-raw-output -->
+<p>{{ app.request.get('name') | raw }}</p>
+<!-- ruleid: berite.php.twig-raw-output -->
+{% autoescape false %}<p>{{ app.request.query.get('msg') }}</p>{% endautoescape %}
+
+<!-- ok: berite.php.twig-raw-output -->
+<h1>Results for {{ app.request.query.get('q') }}</h1>
+<!-- ok: berite.php.twig-raw-output -->
+<div>{{ post.body|raw }}</div>
+<!-- ok: berite.php.twig-raw-output -->
+<p>{{ app.request.query.get('msg')|sanitize_html }}</p>
+<!-- ok: berite.php.twig-raw-output -->
+{% autoescape false %}<p>{{ intro }}</p>{% endautoescape %}
+{% endblock %}

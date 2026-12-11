@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -71,14 +72,14 @@ var (
 	opengrep = scanner{
 		name:  "opengrep",
 		title: "Opengrep",
-		image: "berite-opengrep:2.0.0",
+		image: "berite-opengrep:2.1.0",
 		cmd: []string{"scan", "--config", "/rules", "--json", "--verbose", "--no-rewrite-rule-ids",
 			"--disable-nosem", "--x-ignore-semgrepignore-files", "--no-git-ignore", "--taint-intrafile",
 			"--exclude", "node_modules", "--exclude", ".git", "--exclude-minified-files",
 			"--jobs", "2", "--timeout", "10", "--max-memory", "700", "/src"},
 		env:     []string{"HOME=/tmp", "TMPDIR=/tmp"},
 		kind:    "sast",
-		version: "2.0.0",
+		version: "2.1.0",
 	}
 )
 
@@ -133,11 +134,12 @@ func capRead(r io.Reader, max int64, base int, parse func(io.Reader) error) erro
 
 const capGapReason = "%[1]s's %[2]s, so %[1]s's results are missing from this scan and its earlier findings stay open"
 
-// sastReport is one Bandit/gosec issue or one imported SARIF result, normalised.
+// sastReport is one Bandit/gosec issue or one imported SARIF result, normalised. trivy: the Trivy check ids an
+// Opengrep rule says it duplicates (metadata.trivy), upper case.
 type sastReport struct {
 	ruleID, title, description, file, snippet, norm, severity, confidence string
 	line                                                                  int
-	cwe, refs                                                             []string
+	cwe, refs, trivy                                                      []string
 }
 
 // toolSeverity maps a tool's HIGH/MEDIUM/LOW to a finding severity; anything else (Bandit's UNDEFINED) is info.
@@ -383,13 +385,16 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 	return err
 }
 
-// sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod (gosec runs) and a JavaScript/TypeScript,
-// Ruby or Rust file outside node_modules (Opengrep runs), lists the Ruby files the Ruby rules can't read (ERB templates:
-// template rules only; .rake/.ru/Rakefile, HAML/Slim, non-executable ruby scripts: not read at all) and the code
-// files that are not valid UTF-8 (Opengrep's regex-backed rules silently skip those). .git is skipped. skip
-// lists the Rust build output and vendored crates Opengrep leaves out on purpose (rustSkipDir), each safe to pass
-// as an --exclude pattern. scripts maps the executable extension-less Ruby and JavaScript scripts to their ecosystem;
-// Opengrep reads them only if it knows their #! line (unreadScripts).
+// sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod (gosec runs) and a code (codeEcosystem)
+// or IaC (iacEcosystem) file outside node_modules (Opengrep runs), lists the files the rules can't read or read only
+// in part (ERB, Blade, Razor, Web Forms, Visualforce and EEx/HEEx templates and Vue components: template or
+// Vue rules only, runSAST copies the components' script blocks out for the JavaScript and TypeScript rules; .rake/.ru/Rakefile,
+// HAML/Slim, non-executable ruby scripts, Scala .sc/.sbt, PHP in .inc/.php5-style files, C# scripts, .ashx/.asmx
+// handlers, C++ in .H/.h++/.ino, Lua inside nginx configs: not read at all) and the code or IaC files that are not
+// valid UTF-8 (Opengrep's regex-backed rules silently skip those). .git is skipped. skip lists the Rust build output,
+// vendored crates and vendored Go modules Opengrep leaves out on purpose (rustSkipDir, goVendorDir), each safe to pass
+// as an --exclude pattern. scripts maps the executable extension-less Ruby, JavaScript, PHP, Python, Elixir, Lua, Hack and
+// shell scripts to their ecosystem; Opengrep reads them only if it knows their #! line (unreadScripts).
 func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []string, scripts map[string]string) {
 	scripts = map[string]string{}
 	var others []string // entries named like a skip dir but not skipped: an --exclude pattern matching them would hide them
@@ -401,7 +406,7 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 			case d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules"):
 				return fs.SkipDir
 			case skipping && p != dir && rustSkipNames[d.Name()]:
-				if d.IsDir() && rustSkipDir(root, p) {
+				if d.IsDir() && (rustSkipDir(root, p) || goVendorDir(root, p)) {
 					skip = append(skip, p)
 					return fs.SkipDir
 				}
@@ -413,7 +418,7 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 				py = true
 			case d.Name() == "go.mod":
 				gomod = true
-			case unparsedRuby(p):
+			case unparsedCode(p) || phpInclude(root, p) || visualforce(root, p) || nginxLua(root, p):
 				og, unparsed = true, append(unparsed, p)
 			case path.Ext(p) == "":
 				eco := scriptEcosystem(root, p)
@@ -424,9 +429,9 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 					og, unparsed = true, append(unparsed, p)
 				}
 			}
-			if d.Type().IsRegular() && codeEcosystem(p) != "" {
+			if d.Type().IsRegular() && (codeEcosystem(p) != "" || iacEcosystem(p) != "") {
 				og = true
-				if strings.HasSuffix(p, ".erb") {
+				if strings.HasSuffix(p, ".blade.php") || slices.Contains(templateExts, path.Ext(p)) {
 					unparsed = append(unparsed, p)
 				}
 				// shortcut: executable extension-less scripts (also read by Opengrep) are not checked for UTF-8
@@ -470,11 +475,46 @@ func rustSkipDir(root *os.Root, p string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
+// goVendorDir: `go mod vendor` puts copies of the module's dependencies in vendor/ next to go.mod; third-party
+// code, skipped on purpose like node_modules, not a gap.
+func goVendorDir(root *os.Root, p string) bool {
+	if path.Base(p) != "vendor" {
+		return false
+	}
+	fi, err := root.Stat(path.Join(path.Dir(p), "go.mod"))
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// skipGaps: one non-blind code gap for the skipped Rust dirs and one for the vendored Go modules (none for none).
+func skipGaps(root *os.Root, skip []string) (gaps []coverageGap) {
+	var rs, gs []string
+	for _, d := range skip {
+		if goVendorDir(root, d) {
+			gs = append(gs, d)
+		} else {
+			rs = append(rs, d)
+		}
+	}
+	for _, k := range []struct {
+		eco, reason string
+		dirs        []string
+	}{{"Rust", rustSkipGapReason, rs}, {"Go", goVendorGapReason, gs}} {
+		if len(k.dirs) > 0 {
+			gaps = append(gaps, coverageGap{File: ".", Check: "code", Ecosystem: k.eco, Count: len(k.dirs),
+				Examples: k.dirs[:min(len(k.dirs), maxGapExamples)], Reason: k.reason})
+		}
+	}
+	return gaps
+}
+
 // opengrepMaxBytes is Opengrep's --max-target-bytes default: bigger files are skipped (a blind gap of their own).
 const opengrepMaxBytes = 1_000_000
 
-// scriptEcosystem is the ecosystem a file's #! line names: Ruby (any word containing ruby), JavaScript (node, nodejs,
-// ts-node, bun or deno as a word, also after env -S), "" for anything else.
+// scriptEcosystem is the ecosystem a file's #! line names: Ruby (any word containing ruby), PHP (any word containing
+// php), Python (any word containing python), Elixir (any word containing elixir), JavaScript (node, nodejs, ts-node,
+// bun or deno as a word, also after env -S), Bash (sh or bash as a word, which Opengrep reads as Bash; dash, zsh and
+// ksh it doesn't), Lua (lua, luajit or OpenResty's resty as a word), Crystal, OCaml, R (Rscript), Julia, Clojure
+// (clojure, clj, bb), Hack (hhvm as a word), "" for anything else.
 func scriptEcosystem(root *os.Root, p string) string {
 	f, err := root.Open(p)
 	if err != nil {
@@ -491,17 +531,52 @@ func scriptEcosystem(root *os.Root, p string) string {
 	if bytes.Contains(line, []byte("ruby")) {
 		return "Ruby"
 	}
+	if bytes.Contains(line, []byte("php")) {
+		return "PHP"
+	}
+	if bytes.Contains(line, []byte("python")) {
+		return "Python"
+	}
+	if bytes.Contains(line, []byte("elixir")) {
+		return "Elixir"
+	}
+	eco := ""
 	for _, w := range strings.Fields(string(line)) {
-		if slices.Contains([]string{"node", "nodejs", "ts-node", "bun", "deno"}, path.Base(w)) {
+		switch path.Base(w) {
+		case "node", "nodejs", "ts-node", "bun", "deno":
 			return "JavaScript"
+		case "sh", "bash":
+			eco = "Bash"
+		}
+		if slices.Contains([]string{"lua", "luajit", "resty"}, path.Base(w)) {
+			return "Lua"
+		}
+		if eco := map[string]string{"crystal": "Crystal", "ocaml": "OCaml", "Rscript": "R", "julia": "Julia",
+			"clojure": "Clojure", "clj": "Clojure", "bb": "Clojure"}[path.Base(w)]; eco != "" {
+			return eco
+		}
+		if path.Base(w) == "hhvm" {
+			return "Hack"
 		}
 	}
-	return ""
+	return eco
 }
 
-// codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust), "" for any other
-// file.
+// codeEcosystem is a file's ecosystem for Opengrep by extension (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin,
+// Scala, PHP, C#, Visual Basic, Apex, Python, Go, C, C++, Swift, Dart, Elixir, Solidity, Lua, Clojure, Crystal, Julia,
+// OCaml, R, Hack, Move, Circom, Bash, and .NET for Web Forms pages) or name (JSON: only package.json, the one JSON file Berite's rules
+// read), "" for any other file. The extensions are the ones Opengrep's parsers take (2.x; it also reads .tpl as PHP,
+// left out here as Smarty templates use it too, and Lisp and Scheme files, left out as Berite has no rules for them;
+// it skips .pyw; Hack in a .php file is labelled PHP; .hh is a C++ header far more often than Hack, so the Hack
+// rules skip it; Cairo is left out as Berite has no rules for it), plus the templates only Berite's template rules read (templateExts), the HTML and XML files its
+// text rules read, and Vue components, which Berite's Vue rules read as text and the JavaScript and TypeScript rules
+// through vueScripts (Opengrep 2.x lists vue as a language but its parser fails on every .vue file). None of those is
+// an extension a language parser takes (Opengrep's JavaScript parser reads no .html, .ejs or .vue file), so the text
+// rules never run on a file a language pack already checks.
 func codeEcosystem(p string) string {
+	if path.Base(p) == "package.json" {
+		return "JSON"
+	}
 	switch path.Ext(p) {
 	case ".js", ".jsx", ".mjs", ".cjs":
 		return "JavaScript"
@@ -511,19 +586,144 @@ func codeEcosystem(p string) string {
 		return "Ruby"
 	case ".rs":
 		return "Rust"
+	case ".java":
+		return "Java"
+	case ".kt", ".kts", ".ktm":
+		return "Kotlin"
+	case ".scala":
+		return "Scala"
+	case ".php", ".phtml":
+		return "PHP"
+	case ".cs", ".cshtml", ".razor":
+		return "C#"
+	case ".vb", ".vbhtml":
+		return "Visual Basic"
+	// shortcut: a LaTeX class file (.cls) is parsed as Apex too and shows as a code gap; tell them apart by the
+	// .cls-meta.xml Salesforce writes next to each class if that turns out noisy
+	case ".cls", ".trigger":
+		return "Apex"
+	case ".aspx", ".ascx", ".master":
+		return ".NET"
+	case ".py", ".pyi":
+		return "Python"
+	case ".go":
+		return "Go"
+	case ".c", ".h":
+		return "C"
+	// .C (upper case) is C++ by convention, and Opengrep reads it
+	case ".cc", ".cpp", ".cxx", ".c++", ".C", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp":
+		return "C++"
+	case ".swift":
+		return "Swift"
+	case ".dart":
+		return "Dart"
+	case ".sh", ".bash":
+		return "Bash"
+	case ".ex", ".exs", ".eex", ".heex", ".leex":
+		return "Elixir"
+	case ".sol":
+		return "Solidity"
+	case ".lua":
+		return "Lua"
+	case ".clj", ".cljs", ".cljc", ".edn":
+		return "Clojure"
+	case ".cr":
+		return "Crystal"
+	case ".jl":
+		return "Julia"
+	case ".ml", ".mli":
+		return "OCaml"
+	case ".r", ".R":
+		return "R"
+	case ".html", ".htm", ".xhtml":
+		return "HTML"
+	case ".xml", ".xsl", ".xslt":
+		return "XML"
+	case ".vue":
+		return "Vue"
+	case ".hack", ".hck":
+		return "Hack"
+	case ".move":
+		return "Move"
+	case ".circom":
+		return "Circom"
+	}
+	if slices.Contains(textTemplateExts, path.Ext(p)) {
+		return "Templates"
 	}
 	return ""
 }
 
-// unparsedRuby: Ruby code Opengrep never picks up, because its Ruby parser only takes .rb files (v1.33.1),
-// and HAML/Slim templates (no parser at all).
-func unparsedRuby(p string) bool {
-	return slices.Contains([]string{".rake", ".ru", ".thor", ".jbuilder", ".builder", ".rabl", ".gemspec", ".haml", ".slim"}, path.Ext(p)) ||
+// templateExts: templates Opengrep has no parser for, read only by Berite's regex rules (ERB; Razor; Web Forms pages,
+// whose code may be C# or Visual Basic; EEx and HEEx; Jinja, Nunjucks, Twig, Liquid, Handlebars, Mustache, EJS and Go
+// templates; Vue single-file components). Jinja, Django and Go templates named .html are read the same way but are not listed: nothing tells them
+// from plain HTML.
+var templateExts = append([]string{".erb", ".cshtml", ".razor", ".vbhtml", ".aspx", ".ascx", ".master", ".eex", ".heex", ".leex", ".vue"},
+	textTemplateExts...)
+
+// textTemplateExts: the template files the template pack reads (ecosystem Templates).
+var textTemplateExts = []string{".jinja", ".jinja2", ".j2", ".njk", ".twig", ".liquid", ".hbs", ".handlebars", ".mustache",
+	".ejs", ".tmpl", ".gohtml", ".gotmpl"}
+
+// unparsedCode: Ruby code Opengrep never picks up, because its Ruby parser only takes .rb files (v1.33.1), HAML/Slim
+// templates (no parser at all), Scala scripts and sbt builds (its Scala parser only takes .scala files, 2.0.0), PHP
+// in the older or framework extensions its PHP parser skips (2.x), C# scripts and ASP.NET handlers (its C# parser
+// only takes .cs files, 2.0.0), C++ in the extensions its C and C++ parsers skip (.H, .h++, Arduino .ino; 2.1.0).
+func unparsedCode(p string) bool {
+	return slices.Contains([]string{".rake", ".ru", ".thor", ".jbuilder", ".builder", ".rabl", ".gemspec", ".haml", ".slim",
+		".sc", ".sbt", ".php3", ".php4", ".php5", ".php7", ".php8", ".phps", ".pht", ".phpt", ".ctp",
+		".csx", ".cake", ".ashx", ".asmx", ".H", ".h++", ".ino"}, path.Ext(p)) ||
 		slices.Contains([]string{"Rakefile", "Gemfile", "Capfile", "Guardfile", "Vagrantfile"}, path.Base(p))
 }
 
+// visualforce: a Visualforce page or component (.page, .component with the -meta.xml file Salesforce writes next to
+// it; other tools use these extensions too). Only Berite's template rule reads it.
+func visualforce(root *os.Root, p string) bool {
+	if !slices.Contains([]string{".page", ".component"}, path.Ext(p)) {
+		return false
+	}
+	fi, err := root.Stat(p + "-meta.xml")
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// phpInclude: a .inc, .module, .install or .theme file that starts with a PHP tag (PHP includes, Drupal modules).
+// Other tools use these extensions too, so the content decides; Opengrep reads none of them.
+func phpInclude(root *os.Root, p string) bool {
+	if !slices.Contains([]string{".inc", ".module", ".install", ".theme"}, path.Ext(p)) {
+		return false
+	}
+	f, err := root.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, 256)
+	n, _ := io.ReadFull(f, b)
+	return bytes.Contains(b[:n], []byte("<?php"))
+}
+
+// nginxLua: an nginx config with inline OpenResty Lua (*_by_lua_block { } or *_by_lua '...'). Opengrep reads Lua only
+// from .lua files; *_by_lua_file points at one, so it doesn't count.
+func nginxLua(root *os.Root, p string) bool {
+	if path.Ext(p) != ".conf" {
+		return false
+	}
+	f, err := root.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b, _ := io.ReadAll(io.LimitReader(f, opengrepMaxBytes))
+	for _, k := range []string{"_by_lua_block", "_by_lua "} {
+		if bytes.Contains(b, []byte(k)) {
+			return true
+		}
+	}
+	return false
+}
+
 // unreadScripts: the executable scripts (path -> ecosystem) Opengrep did not list as scanned. Which #! lines it knows
-// depends on its version (2.0.0 skips `#!/bin/env ruby`, 1.33.1 `#!/usr/bin/env -S ruby …`; neither reads bun or
+// depends on its version (2.x skips `#!/bin/env ruby`, 1.33.1 `#!/usr/bin/env -S ruby …`; neither reads bun or
 // deno), so its own list decides. One gap per directory and ecosystem; files are blind (an earlier version or #! line
 // may have been read, so their findings stay open).
 func unreadScripts(unread map[string]string) (gaps []coverageGap, files []string) {
@@ -531,16 +731,43 @@ func unreadScripts(unread map[string]string) (gaps []coverageGap, files []string
 	return dirGaps(files, func(f string) (string, string) { return unread[f], unreadScriptReason }), files
 }
 
-// unparsedGaps: one non-blind code gap per directory and kind (ERB templates, HAML/Slim templates, other Ruby files)
-// for files the Ruby rules never read. Not blind: no Ruby rule ever reports on them, and the template rules read a
-// template whole (a non-UTF-8 one is a blind gap of its own), so nothing there can be wrongly fixed.
+// unparsedGaps: one non-blind code gap per directory and kind (ERB, Blade, Razor, Web Forms, Visualforce and EEx/HEEx
+// templates, HAML/Slim templates, other Ruby files, Scala scripts and sbt builds, PHP files, C# scripts, ASP.NET
+// handlers, C++ in extensions Opengrep skips, nginx configs with inline Lua) for
+// files the rules never read or read only with the template rules. Not blind: no other rule ever reports on them, and
+// the template rules read a template whole (a non-UTF-8 one is a blind gap of its own), so nothing there can be wrongly
+// fixed. Vue components are not in files: their scripts are read (vueScripts).
 func unparsedGaps(files []string) []coverageGap {
 	return dirGaps(files, func(f string) (string, string) {
+		if strings.HasSuffix(f, ".blade.php") {
+			return "PHP", bladeGapReason
+		}
 		switch path.Ext(f) {
 		case ".erb":
 			return "Ruby", erbGapReason
 		case ".haml", ".slim":
 			return "Ruby", templateGapReason
+		case ".sc", ".sbt":
+			return "Scala", scalaExtGapReason
+		case ".php3", ".php4", ".php5", ".php7", ".php8", ".phps", ".pht", ".phpt", ".ctp", ".inc", ".module", ".install", ".theme":
+			return "PHP", phpExtGapReason
+		case ".cshtml", ".razor", ".vbhtml":
+			return codeEcosystem(f), razorGapReason
+		case ".aspx", ".ascx", ".master", ".ashx", ".asmx":
+			return ".NET", webFormsGapReason
+		case ".csx", ".cake":
+			return "C#", csxGapReason
+		case ".page", ".component":
+			return "Apex", visualforceGapReason
+		case ".H", ".h++", ".ino":
+			return "C++", cppExtGapReason
+		case ".eex", ".heex", ".leex":
+			return "Elixir", eexGapReason
+		case ".conf":
+			return "Lua", nginxLuaGapReason
+		}
+		if slices.Contains(textTemplateExts, path.Ext(f)) {
+			return "Templates", textTemplateGapReason
 		}
 		return "Ruby", rubyExtGapReason
 	})
@@ -570,15 +797,27 @@ func dirGaps(files []string, what func(f string) (ecosystem, reason string)) (ga
 }
 
 const (
-	opengrepBlind      = "Opengrep could not check this file (%s), so its earlier findings stay open"
-	opengrepPartial    = "Opengrep checked this file only in part (%s): findings in the rest may be missing, so its earlier findings stay open"
-	opengrepUnfinished = "Opengrep did not finish (%s), so no file was checked by it and earlier findings stay open"
-	rustSkipGapReason  = "Rust build output and vendored crates (target/ or vendor/ next to a Cargo.toml, .cargo) are left out of the code check on purpose, so their earlier findings stay open"
-	unreadScriptReason = "Opengrep did not check these extension-less scripts (a #! line it does not recognise, or not executable), so their earlier findings stay open"
-	notUTF8GapReason   = "Not valid UTF-8: some rules can't run on this file, so its earlier findings stay open"
-	erbGapReason       = "Opengrep has no ERB parser: only Berite's template rules (unescaped <%== output, raw, html_safe) ran on these files; the Ruby code inside <% %> was not checked"
-	templateGapReason  = "Opengrep has no HAML or Slim parser: these templates (and the Ruby inside them) were not checked"
-	rubyExtGapReason   = "Opengrep reads Ruby only from .rb files and executable scripts, so these Ruby files (.rake, .ru, .thor, .jbuilder, .builder, .rabl, .gemspec, Rakefile, Gemfile, Capfile, Guardfile, Vagrantfile, non-executable ruby scripts) were not checked"
+	opengrepBlind         = "Opengrep could not check this file (%s), so its earlier findings stay open"
+	opengrepPartial       = "Opengrep checked this file only in part (%s): findings in the rest may be missing, so its earlier findings stay open"
+	opengrepUnfinished    = "Opengrep did not finish (%s), so no file was checked by it and earlier findings stay open"
+	rustSkipGapReason     = "Rust build output and vendored crates (target/ or vendor/ next to a Cargo.toml, .cargo) are left out of the code check on purpose, so their earlier findings stay open"
+	goVendorGapReason     = "Vendored Go modules (vendor/ next to a go.mod) are third-party code, left out of the Opengrep check on purpose, so their earlier findings stay open"
+	unreadScriptReason    = "Opengrep did not check these extension-less scripts (a #! line it does not recognise, or not executable), so their earlier findings stay open"
+	notUTF8GapReason      = "Not valid UTF-8: some rules can't run on this file, so its earlier findings stay open"
+	erbGapReason          = "Opengrep has no ERB parser: only Berite's template rules (unescaped <%== output, raw, html_safe) ran on these files; the Ruby code inside <% %> was not checked"
+	templateGapReason     = "Opengrep has no HAML or Slim parser: these templates (and the Ruby inside them) were not checked"
+	rubyExtGapReason      = "Opengrep reads Ruby only from .rb files and executable scripts, so these Ruby files (.rake, .ru, .thor, .jbuilder, .builder, .rabl, .gemspec, Rakefile, Gemfile, Capfile, Guardfile, Vagrantfile, non-executable ruby scripts) were not checked"
+	bladeGapReason        = "Opengrep reads a Blade template as HTML: only Berite's template rule (unescaped {!! !!} output) and the rules for plain <?php ?> blocks ran on these files; the PHP inside @php blocks and {{ }} was not checked"
+	phpExtGapReason       = "Opengrep reads PHP only from .php and .phtml files and executable scripts, so these PHP files (.inc, .module, .install, .theme, .php5 and other numbered extensions, .phps, .pht, .phpt, .ctp) were not checked"
+	scalaExtGapReason     = "Opengrep reads Scala only from .scala files, so these Scala scripts and sbt build files (.sc, .sbt) were not checked"
+	razorGapReason        = "Opengrep has no Razor parser: only Berite's template rule (Html.Raw over request or view data) ran on these files; the C# or Visual Basic code inside @{ }, @code and @functions was not checked"
+	webFormsGapReason     = "Opengrep has no Web Forms parser: only Berite's rule for turned-off request validation ran on .aspx, .ascx and .master files; the code inside <% %> and <script runat=\"server\">, and .ashx and .asmx handlers, were not checked"
+	csxGapReason          = "Opengrep reads C# only from .cs files, so these C# scripts (.csx, .cake) were not checked"
+	visualforceGapReason  = "Opengrep has no Visualforce parser: only Berite's template rule (escape=\"false\") ran on these pages and components; the expressions inside {! } and their scripts were not checked"
+	cppExtGapReason       = "Opengrep reads C and C++ only from .c, .h, .cc, .cpp, .cxx, .c++, .C, .hh, .hpp, .hxx, .inl, .ipp and .tpp files, so these C++ files (.H, .h++, Arduino .ino) were not checked"
+	eexGapReason          = "Opengrep has no EEx or HEEx parser: only Berite's template rule (raw/1) ran on these templates; the Elixir code inside <%= %> and { } was not checked"
+	nginxLuaGapReason     = "Opengrep reads Lua only from .lua files, so the Lua inside these nginx configs (*_by_lua_block and *_by_lua directives) was not checked"
+	textTemplateGapReason = "Opengrep has no parser for these templates (Jinja, Nunjucks, Twig, Liquid, Handlebars, Mustache, EJS, Go): only Berite's template and HTML rules ran on them, as text; the code inside {% %}, <% %> and {{ }} tags and inline scripts were not checked"
 )
 
 // opengrepSeverity maps a rule's severity (CRITICAL/HIGH/MEDIUM/LOW/INFO, or the older ERROR/WARNING) to a finding's.
@@ -587,22 +826,56 @@ func opengrepSeverity(s string) string {
 		"low": "low"}[strings.ToLower(s)], "info")
 }
 
+// gapOf is the check and ecosystem of an Opengrep gap on file: iac and its IaC type for an IaC file, else code.
+func gapOf(file string) (check, ecosystem string) {
+	if e := iacEcosystem(file); e != "" {
+		return "iac", e
+	}
+	return "code", codeEcosystem(file)
+}
+
+// ogPath is the tree's path of a path in Opengrep's report: /src/<p> is <p>, /vue/<p>.<ext> the script blocks of
+// the component <p> (vueScripts), on the same lines.
+func ogPath(p string) string {
+	if v, ok := strings.CutPrefix(p, "/vue/"); ok {
+		return strings.TrimSuffix(v, path.Ext(v))
+	}
+	return strings.TrimPrefix(p, "/src/")
+}
+
+// trivyIDs reads a rule's metadata.trivy (a list of Trivy check ids, or one), upper case as Trivy's reports are.
+func trivyIDs(raw json.RawMessage) []string {
+	var ids []string
+	if json.Unmarshal(raw, &ids) != nil {
+		var one string
+		if json.Unmarshal(raw, &one) != nil || one == "" {
+			return nil
+		}
+		ids = []string{one}
+	}
+	for i := range ids {
+		ids[i] = strings.ToUpper(strings.TrimSpace(ids[i]))
+	}
+	return ids
+}
+
 // parseOpengrep streams Opengrep's JSON report (--json --verbose). results become reports: the rule message's first
 // sentence is the title, message + fix hint the description, the matched lines the code. errors with a path (a file it
 // could not parse, a rule timeout) and skipped files (over the size limit, minified, too many matches) become one code
 // gap per file. Every such gap is blind: after a timeout Opengrep drops the file's remaining rules, and a
 // partly parsed file may hide a finding in the unparsed span, so a gap never fixes that file's earlier findings. An
 // error without a path at level "error" (a broken rule) fails the scan. scanned (if not nil) gets each file Opengrep
-// lists as scanned (paths.scanned, --verbose).
+// lists as scanned (paths.scanned, --verbose). Every path is the tree's (ogPath).
 func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), scanned func(string)) error {
 	dec := json.NewDecoder(r)
 	gaps := map[string]*coverageGap{}
 	skipped := map[string]bool{} // not checked at all, else only in part
 	addGap := func(file, what string, notChecked bool) {
-		file = strings.TrimPrefix(file, "/src/")
+		file = ogPath(file)
 		g := gaps[file]
 		if g == nil {
-			g = &coverageGap{File: file, Check: "code", Ecosystem: cmp.Or(codeEcosystem(file), "Code"), blind: true}
+			check, eco := gapOf(file)
+			g = &coverageGap{File: file, Check: check, Ecosystem: cmp.Or(eco, "Code"), blind: true}
 			gaps[file] = g
 		}
 		g.Count++
@@ -626,7 +899,8 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 						Metadata                 struct {
 							CWE        json.RawMessage // a list or one string
 							Confidence string
-							FixHint    string `json:"fix_hint"`
+							FixHint    string          `json:"fix_hint"`
+							Trivy      json.RawMessage // a list or one string
 						}
 					}
 				}
@@ -638,8 +912,9 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 				if more {
 					title += "."
 				}
-				rep := sastReport{ruleID: o.CheckID, title: title, file: strings.TrimPrefix(o.Path, "/src/"), line: o.Start.Line,
-					severity: opengrepSeverity(o.Extra.Severity), confidence: confidence(o.Extra.Metadata.Confidence)}
+				rep := sastReport{ruleID: o.CheckID, title: title, file: ogPath(o.Path), line: o.Start.Line,
+					severity: opengrepSeverity(o.Extra.Severity), confidence: confidence(o.Extra.Metadata.Confidence),
+					trivy: trivyIDs(o.Extra.Metadata.Trivy)}
 				if h := strings.Join(strings.Fields(o.Extra.Metadata.FixHint), " "); h != "" {
 					msg += "\n\nFix: " + h
 				}
@@ -679,7 +954,7 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 					for i := range parts {
 						parts[i] = scrub(parts[i])
 					}
-					addGap(e.Path, shortTitle(strings.Join(parts, strings.TrimPrefix(e.Path, "/src/"))),
+					addGap(e.Path, shortTitle(strings.Join(parts, ogPath(e.Path))),
 						!slices.Contains([]string{"PartialParsing", "Timeout", "Fixpoint timeout"}, typ))
 				case e.Level == "error" && strings.Contains(e.Message, "engine was killed"):
 					// opengrep-core OOM-killed in the sandbox while the wrapper lived on (exit 2, no path): a blind "."
@@ -698,7 +973,7 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 						if err := dec.Decode(&p); err != nil {
 							return err
 						}
-						scanned(strings.TrimPrefix(p, "/src/"))
+						scanned(ogPath(p))
 						return nil
 					})
 				}
@@ -711,8 +986,8 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 						return err
 					}
 					// the ERB regex rule makes Opengrep look at every file (fonts, images, caches): only a file some
-					// rule reads (a code file, or an extension-less script) is a gap
-					if codeEcosystem(s.Path) == "" && path.Ext(s.Path) != "" {
+					// rule reads (a code or IaC file, or an extension-less script) is a gap
+					if codeEcosystem(s.Path) == "" && iacEcosystem(s.Path) == "" && path.Ext(s.Path) != "" {
 						return nil
 					}
 					switch s.Reason { // the rest are our own exclusions (node_modules, .git) or files no rule targets
@@ -762,29 +1037,247 @@ func sastBase(asset, tool string, r *sastReport) string {
 	return key("sast", asset, tool, r.ruleID, r.file, r.norm)
 }
 
+// sameWeakness maps a CWE id to its class's id where scanners name one bug differently, so their findings on one
+// line merge: command injection 77/78, XSS 79/80, code injection 94/95, weak hash 327/328 (Bandit 327, gosec 328),
+// weak random 330/338 (Bandit 330, gosec 338), hard-coded credentials 259/321/798 (Bandit 259, gosec 798).
+var sameWeakness = map[string]string{"CWE-77": "CWE-78", "CWE-80": "CWE-79", "CWE-95": "CWE-94", "CWE-328": "CWE-327",
+	"CWE-338": "CWE-330", "CWE-259": "CWE-798", "CWE-321": "CWE-798"}
+
+// weakness returns the classes of cwe (sameWeakness) and every CWE id in them, for the lookup in stored findings.
+func weakness(cwe []string) (classes, ids []string) {
+	for _, c := range cwe {
+		if cl := cmp.Or(sameWeakness[c], c); !slices.Contains(classes, cl) {
+			classes = append(classes, cl)
+			ids = append(ids, cl)
+			for id, to := range sameWeakness {
+				if to == cl {
+					ids = append(ids, id)
+				}
+			}
+		}
+	}
+	return classes, ids
+}
+
+// sastSpot is a file (hashed: a path can be KBs), a line and a weakness class.
+type sastSpot struct {
+	file  uint64
+	line  int
+	class string
+}
+
+// sastMerger makes one finding of the reports of different scanners in one scan on the same weakness at the same file
+// and line, as dependency findings merge. Existing findings keep their keys: a report joins the finding that already
+// holds it (its own key, or its src_key in a merged one), else a finding another scanner reported at that spot (in
+// this scan, else stored), else it makes its own. A finding gets at most one report per scanner. at holds the keys
+// reported at each spot so far in this scan. An Opengrep report on an IaC file is an iac finding: its spot is a Trivy
+// finding of this scan in that file (trivy) whose check the rule names and whose lines hold the report's line.
+type sastMerger struct {
+	seed  maphash.Seed
+	at    map[sastSpot][]string
+	trivy map[string][]iacSpan
+}
+
+// queue upserts one scanner's reports (deduped, numbered, norm = the report's own key, without suffix).
+func (m *sastMerger) queue(ctx context.Context, s *Service, tool, asset, suffix string, reps []sastReport, upsert func(up) error) error {
+	homes, nears, err := s.sastHomes(ctx, asset+suffix, suffix, tool, reps)
+	if err != nil {
+		return err
+	}
+	mine := map[string]bool{} // findings this scanner reported into in this scan
+	// its own key first, then a src_key home, then the rest: a merge never takes a finding a later report owns
+	pass := func(i int) int {
+		switch homes[i] {
+		case reps[i].norm:
+			return 0
+		case "":
+			return 2
+		}
+		return 1
+	}
+	for p := range 3 {
+		for i := range reps {
+			if pass(i) != p {
+				continue
+			}
+			r := &reps[i]
+			kind := "sast"
+			classes, _ := weakness(r.cwe)
+			if iacEcosystem(r.file) != "" {
+				kind, classes = "iac", nil // no code spot: CWE classes don't join Trivy's checks
+			}
+			fh := maphash.String(m.seed, r.file)
+			k := homes[i]
+			if k == "" || mine[k] {
+				k = r.norm
+				free := func(keys []string) bool {
+					for _, c := range keys {
+						if !mine[c] {
+							k = c
+							return true
+						}
+					}
+					return false
+				}
+				for _, cl := range classes {
+					if r.line > 0 && free(m.at[sastSpot{fh, r.line, cl}]) {
+						break
+					}
+				}
+				for _, sp := range m.trivy[r.file] {
+					if kind == "iac" && r.line > 0 && sp.from <= r.line && r.line <= sp.to && slices.Contains(r.trivy, sp.check) &&
+						free([]string{sp.key}) {
+						break
+					}
+				}
+				if k == r.norm {
+					free(nears[i])
+				}
+			}
+			mine[k] = true
+			for _, cl := range classes {
+				if sp := (sastSpot{fh, r.line, cl}); r.line > 0 && !slices.Contains(m.at[sp], k) {
+					m.at[sp] = append(m.at[sp], k)
+				}
+			}
+			if err := upsert(up{key: k, kind: kind, scanner: tool, ruleID: r.ruleID, title: r.title, file: r.file, line: r.line,
+				severity: r.severity, description: r.description, refs: r.refs, cwe: r.cwe, snippet: r.snippet, confidence: r.confidence,
+				srcKey: r.norm}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// sastHomes looks up each of tool's reports (norm = own key) on asset (suffix included): home is the finding holding
+// it (keyed by its own key, or by tool's src_key in a merged one), "" for none; near lists, oldest first, the code
+// findings at its file and line with a CWE of its classes that another of Berite's scanners reported. In chunks: a
+// report's path can be KBs.
+func (s *Service) sastHomes(ctx context.Context, asset, suffix, tool string, reps []sastReport) (homes []string, near [][]string, err error) {
+	for c := range slices.Chunk(reps, 1000) {
+		var keys, files, cwes []string
+		var lines []int
+		for _, r := range c {
+			_, ids := weakness(r.cwe)
+			if iacEcosystem(r.file) != "" {
+				ids = nil // an iac report joins only Trivy's findings of this scan (sastMerger)
+			}
+			keys, files, lines, cwes = append(keys, r.norm+suffix), append(files, r.file), append(lines, r.line), append(cwes, strings.Join(ids, ","))
+		}
+		rows, err := s.Pool.Query(ctx, `SELECT coalesce(h.key, ''), CASE WHEN h.key IS NULL AND r.line > 0 AND r.cwes <> '' THEN ARRAY(
+				SELECT f.key FROM finding f WHERE f.asset = $1 AND f.kind = 'sast' AND md5(f.file) = md5(r.file) AND f.line = r.line
+				AND f.file = r.file AND f.cwe && string_to_array(r.cwes, ',') AND f.scanner = ANY($3)
+				AND EXISTS (SELECT 1 FROM finding_source o WHERE o.finding_id = f.id AND o.scanner <> $2) ORDER BY f.id LIMIT 5) END
+			FROM unnest($4::text[], $5::text[], $6::int[], $7::text[]) WITH ORDINALITY r(k, file, line, cwes, i)
+			CROSS JOIN LATERAL (SELECT coalesce((SELECT f.key FROM finding f WHERE f.key = r.k),
+				(SELECT f.key FROM finding_source fs JOIN finding f ON f.id = fs.finding_id WHERE fs.src_key = r.k AND fs.scanner = $2 LIMIT 1)) key) h
+			ORDER BY r.i`, asset, tool, sastScanners, keys, files, lines, cwes)
+		if err != nil {
+			return nil, nil, err
+		}
+		var h string
+		var n []string
+		if _, err := pgx.ForEachRow(rows, []any{&h, &n}, func() error {
+			for i := range n {
+				n[i] = strings.TrimSuffix(n[i], suffix)
+			}
+			homes, near = append(homes, strings.TrimSuffix(h, suffix)), append(near, n)
+			return nil
+		}); err != nil {
+			return nil, nil, err
+		}
+	}
+	return homes, near, nil
+}
+
+// mergedFiles maps each scanner of asset's open merged code and IaC findings (two or more scanners) to their files,
+// each false (not seen by it in this scan yet).
+func (s *Service) mergedFiles(ctx context.Context, asset string) (map[string]map[string]bool, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT fs.scanner, f.file FROM finding f JOIN finding_source fs ON fs.finding_id = f.id
+		WHERE f.asset = $1 AND f.kind IN ('sast', 'iac') AND f.status = 'open' AND f.file IS NOT NULL
+		AND EXISTS (SELECT 1 FROM finding_source o WHERE o.finding_id = f.id AND o.scanner <> fs.scanner)`, asset)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]map[string]bool{}
+	var sc, f string
+	_, err = pgx.ForEachRow(rows, []any{&sc, &f}, func() error {
+		if out[sc] == nil {
+			out[sc] = map[string]bool{}
+		}
+		out[sc][f] = false
+		return nil
+	})
+	return out, err
+}
+
 // runSAST runs Bandit, gosec and/or Opengrep on dir and queues their findings at or above the threshold; the rest
 // are only counted (nr). blind maps a scanner to the files/package dirs it could not check at all; their open findings
 // are kept (keepOpen), never fixed by this scan. The scan's findings live on asset+suffix (a PR head: "#pr/<n>").
-func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, droot *os.Root, checkDir func() error,
-	upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, nr *sastNotReported, err error) {
+// Reports of different scanners on one weakness at one line become one finding (sastMerger); Opengrep's reports on IaC
+// files are iac findings, joined to this scan's Trivy findings in trivy (file → spans) and never under the threshold.
+func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user string, droot *os.Root, checkDir func() error,
+	trivy map[string][]iacSpan, upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, nr *sastNotReported, err error) {
 	py, gomod, og, unparsed, invalid, rustSkip, scripts := sastTargets(droot)
+	var vues []string // Vue components: their script blocks go to vueDir for the JavaScript and TypeScript rules
+	unparsed = slices.DeleteFunc(unparsed, func(p string) bool {
+		if path.Ext(p) == ".vue" {
+			vues = append(vues, p)
+			return true
+		}
+		return false
+	})
 	unread := maps.Clone(scripts) // executable scripts until Opengrep lists them as scanned
 	listed := map[string]bool{}
-	parseOG := func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
-		return parseOpengrep(r, add, gap, opengrepScanned(listed, unread))
+	// A merged finding is fixed only once every scanner of it ran on its file: a scanner that did not (not run,
+	// or Opengrep not listing the file) keeps it open there, as if blind
+	merged, err := s.mergedFiles(ctx, asset+suffix)
+	if err != nil {
+		return 0, nil, nil, nil, err
 	}
+	unseen := func(tool string) {
+		for f := range merged[tool] {
+			if fi, err := droot.Stat(f); err == nil && fi.Mode().IsRegular() && !merged[tool][f] {
+				blind[tool] = append(blind[tool], f)
+			}
+		}
+	}
+	scannedOG := opengrepScanned(listed, unread)
+	parseOG := func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
+		return parseOpengrep(r, add, gap, func(p string) {
+			scannedOG(p)
+			if _, ok := merged["opengrep"][p]; ok {
+				merged["opengrep"][p] = true
+			}
+		})
+	}
+	m := sastMerger{seed: maphash.MakeSeed(), at: map[sastSpot][]string{}, trivy: trivy}
 	blind = map[string][]string{}
 	nr = &sastNotReported{ByTool: map[string]*int{"bandit": new(int), "gosec": new(int), "opengrep": new(int)}, Min: s.sastMin()}
-	// Rust build output and vendored crates are left out on purpose (rustSkipDir): unseen, so their earlier findings
-	// stay open, and one non-blind gap shows the skip. "=" so a dir named -x is no option.
+	// Rust build output, vendored crates and vendored Go modules are left out on purpose (rustSkipDir,
+	// goVendorDir): unseen, so their earlier findings stay open, and one non-blind gap per language shows the skip.
+	// "=" so a dir named -x is no option.
 	ogs := opengrep
 	for _, d := range rustSkip {
 		ogs.cmd = append(slices.Clip(ogs.cmd), "--exclude="+d)
 	}
 	if len(rustSkip) > 0 {
 		blind["opengrep"] = slices.Clone(rustSkip)
-		gaps = append(gaps, coverageGap{File: ".", Check: "code", Ecosystem: "Rust", Count: len(rustSkip),
-			Examples: rustSkip[:min(len(rustSkip), maxGapExamples)], Reason: rustSkipGapReason})
+		gaps = append(gaps, skipGaps(droot, rustSkip)...)
+	}
+	// The scripts go in as extra files at /vue (read-only), mapped back to the components by parseOpengrep. The
+	// caps are the clone's (main's defaults for a Service built in code).
+	var vueGaps []coverageGap
+	vueRead := false
+	if len(vues) > 0 {
+		n, g, err := vueScripts(droot, vues, vueDir, cmp.Or(s.RepoMaxBytes, 2<<30), cmp.Or(s.RepoMaxFiles, 300_000))
+		if err != nil {
+			return 0, nil, nil, nil, err
+		}
+		if vueGaps, vueRead = g, n > 0; vueRead {
+			ogs.cmd = append(slices.Clip(ogs.cmd), "/vue")
+		}
 	}
 	// Above low, Bandit doesn't print the reports under the threshold (on a big repo nearly all are low); its
 	// metrics still count them, so Bandit's share of nr comes from there
@@ -820,6 +1313,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 		return parseBandit(r, add, gap, banditTotal)
 	}}, {&gosec, gomod, "Go", parseGosec}, {&ogs, og, "Code", parseOG}} {
 		if !t.on {
+			unseen(t.sc.name)
 			if t.sc == &ogs {
 				if err := unreadGaps(); err != nil {
 					return 0, nil, nil, nil, err
@@ -831,7 +1325,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 		steps(ctx).start(t.sc.title)
 		var reps []sastReport
 		add := func(r sastReport) {
-			if sastBelow(r.severity, nr.Min) {
+			if sastBelow(r.severity, nr.Min) && iacEcosystem(r.file) == "" { // IaC findings are reported at every severity, as Trivy's
 				nr.Count++
 				*nr.ByTool[t.sc.name]++
 			} else if len(reps) <= maxSASTReports { // one over marks the overflow
@@ -851,11 +1345,15 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 			if s.OpengrepRules != "" {
 				spec.Mounts = append(spec.Mounts, docker.Mount{Type: "bind", Source: s.OpengrepRules, Target: "/rules", ReadOnly: true})
 			}
+			if vueRead {
+				spec.Mounts = append(spec.Mounts, docker.Mount{Type: "bind", Source: vueDir, Target: "/vue", ReadOnly: true})
+			}
 			for _, g := range unparsedGaps(unparsed) {
 				addGap(g)
 			}
 			for _, f := range invalid {
-				addGap(coverageGap{File: f, Check: "code", Ecosystem: codeEcosystem(f), Count: 1, Examples: []string{"not valid UTF-8"},
+				check, eco := gapOf(f)
+				addGap(coverageGap{File: f, Check: check, Ecosystem: eco, Count: 1, Examples: []string{"not valid UTF-8"},
 					Reason: notUTF8GapReason, blind: true})
 			}
 			// Opengrep's --timeout bounds a rule on a file, not its parser; one crafted file can hang it
@@ -930,6 +1428,12 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 				addGap(g)
 			}
 			if t.sc == &ogs {
+				for _, g := range vueGaps { // a component Opengrep skipped too (over 1 MB) has its gap already
+					if !slices.ContainsFunc(ogGaps, func(o coverageGap) bool { return o.File == g.File }) {
+						addGap(g)
+					}
+				}
+				unseen(t.sc.name)
 				if err := unreadGaps(); err != nil {
 					return 0, nil, nil, nil, err
 				}
@@ -939,27 +1443,28 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, user string, 
 		raw += len(reps)
 		slices.SortFunc(reps, func(a, b sastReport) int { return cmp.Or(strings.Compare(a.norm, b.norm), a.line-b.line) }) // norm = base (add)
 		var o occ
-		for _, r := range reps {
-			k, dup := o.next(r.norm, r.line)
-			if dup {
-				continue
+		n := 0
+		for _, r := range reps { // deduped and numbered in place; norm becomes the report's own key
+			if k, dup := o.next(r.norm, r.line); !dup {
+				r.norm = s.fingerprint(k)
+				reps[n] = r
+				n++
 			}
-			if err := upsert(up{key: s.fingerprint(k), kind: "sast", scanner: t.sc.name, ruleID: r.ruleID, title: r.title, file: r.file,
-				line: r.line, severity: r.severity, description: r.description, refs: r.refs, cwe: r.cwe, snippet: r.snippet,
-				confidence: r.confidence}); err != nil {
-				return 0, nil, nil, nil, err
-			}
+		}
+		if err := m.queue(ctx, s, t.sc.name, asset, suffix, reps[:n], upsert); err != nil {
+			return 0, nil, nil, nil, err
 		}
 	}
 	return raw, gaps, blind, nr, nil
 }
 
-// unlistedFindings adds to unread every extension-less file of asset with open Opengrep findings that still
+// unlistedFindings adds to unread every extension-less file of asset with open Opengrep code findings (a Dockerfile's
+// are iac, not a script's) that still
 // exists and that Opengrep did not list as scanned (not executable, or a #! line no version reads: tsx, zx), so its
 // findings stay open whatever the engine or the #! form. Its ecosystem is the rules' language.
 func (s *Service) unlistedFindings(ctx context.Context, asset string, root *os.Root, listed map[string]bool, unread map[string]string) error {
 	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT ON (file) file, rule_id FROM finding
-		WHERE asset = $1 AND scanner = 'opengrep' AND status = 'open'`, asset)
+		WHERE asset = $1 AND scanner = 'opengrep' AND kind = 'sast' AND status = 'open'`, asset)
 	if err != nil {
 		return err
 	}
@@ -993,14 +1498,15 @@ func opengrepScanned(listed map[string]bool, unread map[string]string) func(stri
 }
 
 // keepOpen marks the open findings of scanner in blind paths (files, or package dirs; "." = all) as seen by this
-// scan, so a scan that could not check them does not fix them.
+// scan, so a scan that could not check them does not fix them. A merged finding counts for each of its scanners.
 func (s *Service) keepOpen(ctx context.Context, scanID int64, asset string, blind map[string][]string) error {
 	for sc, paths := range blind {
 		for i, p := range paths { // a tree's raw name: Postgres refuses invalid UTF-8, a scanner's report has U+FFFD
 			paths[i] = strings.ToValidUTF8(p, "\uFFFD")
 		}
-		if _, err := s.Pool.Exec(ctx, `UPDATE finding SET last_seen_scan_id = $1
-			WHERE asset = $2 AND scanner = $3 AND status = 'open' AND last_seen_scan_id <> $1
+		if _, err := s.Pool.Exec(ctx, `UPDATE finding f SET last_seen_scan_id = $1
+			WHERE asset = $2 AND status = 'open' AND last_seen_scan_id <> $1
+			AND (scanner = $3 OR EXISTS (SELECT 1 FROM finding_source fs WHERE fs.finding_id = f.id AND fs.scanner = $3))
 			AND EXISTS (SELECT 1 FROM unnest($4::text[]) p WHERE p IN ('.', file) OR starts_with(file, p || '/'))`,
 			scanID, asset, sc, paths); err != nil {
 			return err

@@ -1,0 +1,26 @@
+# Berite rule pack, XML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep reads XML here as text: a Maven repository, plugin repository or mirror (pom.xml, settings.xml) whose URL
+# is plain http://.
+rules:
+  - id: berite.xml.maven-http-repository
+    message: >-
+      A Maven build downloads dependencies or plugins from a plain http:// repository. Anyone on the network path can
+      swap a jar for one with their own code, which then runs in the build and in the app.
+    severity: MEDIUM
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-494", "CWE-319"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Change the repository URL to https://. If the repository has no HTTPS, mirror it into a repository manager that
+        serves HTTPS.
+    paths:
+      include: ["*.xml"]
+    patterns:
+      - pattern-regex: >-
+          <(repository|pluginRepository|snapshotRepository|mirror)\b[^>]*>(?:(?!</\1\s*>)[\s\S])*?</\1\s*>
+      # a local address (loopback) is not on any network path
+      - pattern-regex: >-
+          <url>\s*(?i:http)://(?!(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)(?:[:/<\s]|$))[^<]*</url>

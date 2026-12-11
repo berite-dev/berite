@@ -94,7 +94,7 @@ func TestGoModCacheE2E(t *testing.T) {
 		json.Unmarshal(sc.CoverageGaps, &all)
 		m := map[string]coverageGap{}
 		for _, g := range all {
-			if g.Ecosystem == "Go" {
+			if g.Ecosystem == "Go" && g.Reason != goVendorGapReason { // vend/vendor is left out of Opengrep on purpose, not a cache gap
 				m[g.Check+" "+g.File] = g
 			}
 		}

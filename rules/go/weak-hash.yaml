@@ -1,0 +1,29 @@
+# Berite rule pack, Go. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.go.weak-hash
+    message: >-
+      Data is hashed with MD5 or SHA-1 (crypto/md5, crypto/sha1). Both have practical collisions, and as fast
+      hashes they are no protection for passwords. If this hash signs, verifies or protects anything, it can be
+      forged or brute-forced.
+    severity: MEDIUM
+    languages: [go]
+    metadata:
+      cwe: ["CWE-328"]
+      confidence: LOW
+      category: security
+      fix_hint: >-
+        Use SHA-256 (crypto/sha256) for integrity, HMAC-SHA-256 for message authentication, and bcrypt, scrypt or
+        argon2 (golang.org/x/crypto) for passwords. MD5 is fine only for non-security checksums: name the use in
+        a comment.
+    paths:
+      exclude: ["*_test.go", "testdata/", "vendor/"]
+    patterns:
+      - pattern-either:
+          - pattern: md5.New()
+          - pattern: md5.Sum(...)
+          - pattern: sha1.New()
+          - pattern: sha1.Sum(...)
+      # HMAC with them is still sound, and a hash.Hash passed as a function (hmac.New(sha1.New, k)) is no call
+      - pattern-not-inside: hmac.New(...)
+      - pattern-not-inside: pbkdf2.Key(...)

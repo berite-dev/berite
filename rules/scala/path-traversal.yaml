@@ -1,0 +1,159 @@
+# Berite rule pack, Scala. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.scala.path-traversal
+    message: >-
+      Request data is used in a file path that is opened, written, sent or deleted. With ../ or an absolute path an
+      attacker can read or overwrite files outside the folder you meant.
+    severity: HIGH
+    languages: [scala]
+    metadata:
+      cwe: ["CWE-22"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep only the file name (Paths.get(name).getFileName, new File(name).getName), or resolve the path, normalize
+        it and check that it still startsWith the base folder before you open it. Better: look the file up by an id.
+    mode: taint
+    # >>> shared Scala request sources (rules/scala/README.md); edit in gen.py, not here
+    pattern-sources:
+      # Play: the request (named request, req or rh): query string, body, headers, cookies, path
+      - patterns:
+          - pattern-either:
+              - pattern: $R.$M
+              - pattern: $R.$M(...)
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(request|req|rh)$
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(getQueryString|queryString|body|headers|cookies|uri|path|rawQueryString|target)$
+      # Play: a controller action's parameters, bound from the route (String, Option[String] and lists of them)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  def $F(..., $P: $T, ...) = $A { ... }
+              - pattern-inside: |
+                  def $F(..., $P: $T, ...) = $A.async { ... }
+              - pattern-inside: |
+                  def $F(..., $P: $T, ...) = $A($B) { ... }
+              - pattern-inside: |
+                  def $F(..., $P: $T, ...) = $A.async($B) { ... }
+          - metavariable-regex:
+              metavariable: $A
+              regex: (?i)^(\w+\.)*\w*action\w*$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^((Option|Seq|List)\[)?String\]?$
+          - pattern: $P
+      # Akka HTTP and Pekko HTTP: values a directive extracts from the request
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $D(...) { $P => ... }
+              - pattern-inside: |
+                  $D(...) { ($P, $P2) => ... }
+              - pattern-inside: |
+                  $D(...) { ($P1, $P) => ... }
+              - pattern-inside: |
+                  $D { $P => ... }
+          - metavariable-regex:
+              metavariable: $D
+              regex: ^(parameter|parameters|parameterMap|parameterSeq|path|pathPrefix|pathSuffix|formField|formFields|formFieldMap|entity|headerValueByName|optionalHeaderValueByName|cookie|optionalCookie|extractUri|extractUnmatchedPath|extractRequest|uploadedFile|fileUpload|storeUploadedFile)$
+          - pattern: $P
+    # <<< shared Scala request sources
+    pattern-sanitizers:
+    # >>> shared Scala sanitizers (rules/scala/README.md); edit in gen.py, not here
+      - pattern-either:
+          - pattern: $X.toInt
+          - pattern: $X.toLong
+          - pattern: $X.toDouble
+          - pattern: $X.toBoolean
+          - pattern: $X.toIntOption
+          - pattern: $X.toLongOption
+          - pattern: UUID.fromString(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $F(...)
+              - pattern: $O.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^((is|has|equals|contains|startsWith|endsWith|matches|size|length|count|hashCode|compare)([A-Z_]\w*)?|(?!.*unsafe).*(safe|sanitiz|validat|allowed|allowlist|whitelist).*)$
+      # what a lookup by key returns is stored data, not the key (the key must be a plain name, as a sanitizer also
+      # clears everything inside its arguments)
+      - patterns:
+          - pattern: $O.$F($K, ...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^((find|fetch)(?!All$)\w*|load(?!Class)\w*|get\w*By[A-Z]\w*|getItem\w*)$
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^[A-Za-z_]\w*$
+      # a value passed to a check that throws when it is bad (checkGoodName(name), validatePath(p)); a null or
+      # emptiness check doesn't look at the content
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $C.$CHECK(..., $X, ...)
+                  ...
+              - pattern-inside: |
+                  $CHECK(..., $X, ...)
+                  ...
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: (?i)^(check|validate|verify|ensure|assert|require)(?!.*(null|empty|blank|state|argument|permission|access))\w*$
+          - pattern: $X
+    # <<< shared Scala sanitizers
+      - pattern-either:
+          - pattern: $P.getFileName
+          - pattern: $P.getFileName()
+          - pattern: new File($X).getName
+          - pattern: FilenameUtils.getName(...)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (<... $X.startsWith(...) ...>) ...
+              - pattern-inside: |
+                  require(<... $X.startsWith(...) ...>)
+                  ...
+          - pattern: $X
+    # building a path reads nothing, so the check can come after it; the sinks open, write, send or delete
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: Source.fromFile(...)
+              - pattern: scala.io.Source.fromFile(...)
+              - pattern: new FileInputStream(...)
+              - pattern: new FileOutputStream(...)
+              - pattern: new FileReader(...)
+              - pattern: new FileWriter(...)
+              - pattern: new PrintWriter(...)
+              - pattern: new RandomAccessFile(...)
+              - pattern: FileIO.fromPath(...)
+              - pattern: FileIO.toPath(...)
+              - pattern: getFromFile(...)
+              - pattern: $R.sendFile(...)
+              - pattern: $R.sendPath(...)
+              - pattern: os.read(...)
+              - pattern: os.write(...)
+              - pattern: os.remove(...)
+              - patterns:
+                  - pattern: Files.$F(...)
+                  - metavariable-regex:
+                      metavariable: $F
+                      regex: ^(newInputStream|newOutputStream|newBufferedReader|newBufferedWriter|newByteChannel|readAllBytes|readAllLines|readString|lines|write|writeString|copy|move|delete|deleteIfExists|createFile|createDirectory|createDirectories|walk|list)$
+      - patterns:
+          - pattern: $F.$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(delete|deleteOnExit|renameTo|listFiles|mkdirs|createNewFile)$
+          - focus-metavariable: $F
+      - patterns:
+          - pattern: $F.$M
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(delete|listFiles|mkdirs|createNewFile)$
+          - focus-metavariable: $F
+      - patterns:
+          - pattern: $UP.ref.moveTo($F, ...)
+          - focus-metavariable: $F

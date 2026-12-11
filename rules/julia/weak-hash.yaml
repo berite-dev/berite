@@ -1,0 +1,61 @@
+# Berite rule pack, Julia. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.julia.weak-hash
+    message: >-
+      A password is hashed with MD5 or SHA-1. These hashes are fast, so a leaked hash is cracked quickly.
+    severity: MEDIUM
+    languages: [julia]
+    metadata:
+      cwe: ["CWE-328", "CWE-916"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Hash passwords with a slow, salted algorithm (bcrypt, scrypt or Argon2, for example through libsodium's
+        crypto_pwhash in Sodium.jl), never a plain digest.
+    # tests, and breach checks: the Have I Been Pwned range API takes the SHA-1 of the password by design
+    paths:
+      exclude: ["test/", "*hibp*", "*pwned*"]
+    pattern-either:
+      # a weak hash of a password-named value
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: $F($X, ...)
+                  - metavariable-regex:
+                      metavariable: $F
+                      regex: ^((MD5|SHA|Nettle)\.)?(md5|sha1)$
+              - patterns:
+                  - pattern-either:
+                      - pattern: hexdigest($A, $X, ...)
+                      - pattern: Nettle.hexdigest($A, $X, ...)
+                      - pattern: Nettle.digest($A, $X, ...)
+                  - metavariable-regex:
+                      metavariable: $A
+                      regex: (?i)^"(md5|md4|md2|sha1)"$
+          - metavariable-regex:
+              metavariable: $X
+              regex: (?i).*(passw|pwd|passphrase)
+      # any weak hash inside a function named for passwords
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: $F(...)
+                  - metavariable-regex:
+                      metavariable: $F
+                      regex: ^((MD5|SHA|Nettle)\.)?(md5|sha1)$
+              - patterns:
+                  - pattern-either:
+                      - pattern: hexdigest($A, ...)
+                      - pattern: Nettle.hexdigest($A, ...)
+                      - pattern: Nettle.digest($A, ...)
+                  - metavariable-regex:
+                      metavariable: $A
+                      regex: (?i)^"(md5|md4|md2|sha1)"$
+          - pattern-inside: |
+              function $N(...)
+                ...
+              end
+          - metavariable-regex:
+              metavariable: $N
+              regex: (?i).*(passw|pwd|passphrase)

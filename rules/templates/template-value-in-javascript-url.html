@@ -1,0 +1,16 @@
+<!-- Test cases for berite.templates.template-value-in-javascript-url (opengrep --test). AGPL-3.0, see LICENSE. -->
+<!-- ruleid: berite.templates.template-value-in-javascript-url -->
+<a href="javascript:openProfile('{{ user.name }}')">Profile</a>
+<!-- ruleid: berite.templates.template-value-in-javascript-url -->
+<a href='javascript:void(show("<%= note %>"))'>Note</a>
+<!-- ruleid: berite.templates.template-value-in-javascript-url -->
+<form action="JavaScript:send('{{ target }}')"></form>
+
+<!-- ok: berite.templates.template-value-in-javascript-url -->
+<a href="javascript:void(0)" data-name="{{ user.name }}">Profile</a>
+<!-- ok: berite.templates.template-value-in-javascript-url -->
+<a href="javascript:openItem({{ item.id }})">Item</a>
+<!-- ok: berite.templates.template-value-in-javascript-url -->
+<a href="javascript:openProfile('{{ user.name|escapejs }}')">Profile</a>
+<!-- ok: berite.templates.template-value-in-javascript-url -->
+<a href="/profile/{{ user.name }}">Profile</a>

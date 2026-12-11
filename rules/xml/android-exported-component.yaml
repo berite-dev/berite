@@ -1,0 +1,31 @@
+# Berite rule pack, XML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep reads XML here as text, one Android manifest component element at a time. Activities are left out: a
+# launcher or deep-link activity must be exported.
+rules:
+  - id: berite.xml.android-exported-component
+    message: >-
+      An Android service, broadcast receiver or content provider is exported (android:exported="true") without a
+      permission. Any other app on the device can start it, send it broadcasts or read and write its data.
+    severity: MEDIUM
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-926"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Set android:exported="false" if only your app uses it. Otherwise protect it with android:permission (for a
+        provider also readPermission/writePermission), using a signature-level permission for your own apps.
+    paths:
+      include: ["*.xml"]
+      exclude: ["debug/", "build/"]
+    pattern-either:
+      # a provider has no intent filter: exported without a permission, its data is open to every app
+      - pattern-regex: >-
+          <provider\b(?=[^>]*\sandroid:exported\s*=\s*["']true["'])(?![^>]*\sandroid:(?:permission|readPermission|writePermission)\s*=)[^>]*>
+      # a service or receiver with no intent filter action, or one with an action of its own (not android.*); one
+      # that only answers platform actions (media buttons, boot, a system binding) must be exported for them
+      - pattern-regex: >-
+          <(service|receiver)\b(?=[^>]*\sandroid:exported\s*=\s*["']true["'])(?![^>]*\sandroid:permission\s*=)(?:[^>]*/>|[^>]*>(?!(?:(?!</\1\s*>)[\s\S])*?<action\b)(?:(?!</\1\s*>)[\s\S])*</\1\s*>)
+      - pattern-regex: >-
+          <(service|receiver)\b(?=[^>]*\sandroid:exported\s*=\s*["']true["'])(?![^>]*\sandroid:permission\s*=)[^>]*>(?=(?:(?!</\1\s*>)[\s\S])*?<action\b[^>]*\sandroid:name\s*=\s*["'](?!android\.))

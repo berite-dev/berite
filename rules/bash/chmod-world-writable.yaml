@@ -1,0 +1,18 @@
+# Berite rule pack, Bash. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.bash.chmod-world-writable
+    message: >-
+      A script makes files world-writable (chmod 777, 666, o+w or a+w). Every user and process on the machine can
+      then change them, for example to replace a script or binary that root or a service runs later.
+    severity: MEDIUM
+    languages: [bash]
+    metadata:
+      cwe: ["CWE-732: Incorrect Permission Assignment for Critical Resource"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Give the files to the user or group that needs them (chown/chgrp) and use 755/644, or 700/600 for private
+        data. For a shared temp directory use 1777 (sticky bit) or mktemp.
+    # an octal mode whose last digit has the write bit (2, 3, 6, 7) without the sticky bit, or o/a + w
+    pattern-regex: \bchmod[ \t]+(?:-[A-Za-z]+[ \t]+)*(?:(?:0?[0246])?[0-7][0-7][2367]|[ugo]*[ao][ugo]*\+[rwxXst]*w[rwxXst]*)(?=[ \t]|$)

@@ -1,0 +1,67 @@
+# Berite rule pack, Solidity. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.solidity.unchecked-call-result
+    message: >-
+      The success flag of a low-level call, delegatecall or send is ignored. When the call fails (the receiver
+      reverts or runs out of gas), the contract carries on as if the payment or call went through.
+    severity: MEDIUM
+    languages: [solidity]
+    metadata:
+      cwe: ["CWE-252", "CWE-754"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Check the flag: (bool ok, ) = to.call{value: amount}(""); require(ok, "transfer failed"); or use OpenZeppelin's
+        Address.sendValue / functionCall, which revert on failure.
+    options:
+      # only a call that is a statement of its own; one inside require(...) or an if is checked
+      implicit_deep_exprstmt: false
+    # >>> shared Solidity test skip (rules/solidity/README.md); edit in gen.py, not here
+    # Foundry tests and scripts; each rule also skips contracts that inherit forge-std's Test
+    paths:
+      exclude: ["*.t.sol", "*.s.sol"]
+    # <<< shared Solidity test skip
+    patterns:
+      - pattern-not-inside: 'contract $TC is ..., Test, ... { ... }'
+      - pattern-either:
+          # the call as a statement of its own: the returned flag is dropped
+          - patterns:
+              - pattern-either:
+                  - pattern: '$A.call{value: $V}(...);'
+                  - pattern: '$A.call{gas: $G}(...);'
+                  - pattern: '$A.call{value: $V, gas: $G}(...);'
+                  - pattern: '$A.call{gas: $G, value: $V}(...);'
+                  - pattern: $A.call(...);
+                  - pattern: $A.send(...);
+                  - pattern: $A.delegatecall(...);
+              - pattern-not-inside: $L = $E;
+              - pattern-not-inside: return ...;
+          # the flag is stored but never read
+          - patterns:
+              - pattern-either:
+                  - pattern: '(bool $OK, ) = $A.call{value: $V}(...);'
+                  - pattern: '(bool $OK, ) = $A.call{gas: $G}(...);'
+                  - pattern: '(bool $OK, ) = $A.call{value: $V, gas: $G}(...);'
+                  - pattern: (bool $OK, ) = $A.call(...);
+                  - pattern: (bool $OK, ) = $A.delegatecall(...);
+                  - pattern: '(bool $OK, $T $D) = $A.call{value: $V}(...);'
+                  - pattern: (bool $OK, $T $D) = $A.call(...);
+                  - pattern: (bool $OK, $T $D) = $A.delegatecall(...);
+                  - pattern: bool $OK = $A.send(...);
+              - pattern-not-inside: |
+                  $S;
+                  ...
+                  <... $OK ...>;
+              - pattern-not-inside: |
+                  $S;
+                  ...
+                  emit $EV(..., <... $OK ...>, ...);
+              - pattern-not-inside: |
+                  $S;
+                  ...
+                  if (<... $OK ...>) $B;
+              - pattern-not-inside: |
+                  $S;
+                  ...
+                  if (<... $OK ...>) $B; else $C;

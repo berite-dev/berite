@@ -1,0 +1,130 @@
+# Berite rule pack, C#. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.csharp.ldap-injection
+    message: >-
+      Request data reaches an LDAP search filter. An attacker can widen the search or bypass an LDAP login check.
+    severity: HIGH
+    languages: [csharp]
+    metadata:
+      cwe: ["CWE-90"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Escape every value put into a filter (RFC 4515: \, *, (, ), NUL as \5c, \2a, \28, \29, \00), or check it
+        against a strict pattern such as ^[A-Za-z0-9._-]+$ first.
+    mode: taint
+    # generated code (EF migrations and model snapshots, designer files) never handles a request
+    paths:
+      exclude: ["*.Designer.cs", "*.designer.cs", "*ModelSnapshot.cs", "*.g.cs", "Migrations/"]
+    # >>> shared C# request sources (rules/csharp/README.md); edit in gen.py, not here
+    pattern-sources:
+      # the request of ASP.NET Core, MVC 5 and Web Forms (Request, HttpContext.Request, Context.Request, a request
+      # variable): query, form, headers, cookies, route values, body, path and uploaded files
+      - patterns:
+          - pattern: $R.$P
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(.*\.)?(Request|request|req|httpRequest|HttpRequest)(\.Unvalidated)?$
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(Query|QueryString|Form|Headers|Cookies|Params|ServerVariables|RouteValues|Path|PathBase|PathInfo|RawUrl|Url|UrlReferrer|Body|BodyReader|InputStream|Files|ReadFormAsync|ReadFromJsonAsync)$
+      - patterns:
+          - pattern: $R[$K]
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(.*\.)?Request$
+      # parameters of a controller action or a Razor Pages handler: model binding fills them from the request
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-inside: |
+                      class $C : $B { ... }
+                  - metavariable-regex:
+                      metavariable: $B
+                      regex: ^(\w+\.)*\w*(Controller|ControllerBase|PageModel|ApiController)(<.*>)?$
+              - pattern-inside: |
+                  [ApiController]
+                  class $C { ... }
+          - pattern-inside: |
+              public $RET $M(..., $T $P, ...) { ... }
+          - pattern-not-inside: |
+              public $RET $M(..., [FromServices] $T $P, ...) { ... }
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(?!(int|uint|long|ulong|short|ushort|byte|sbyte|bool|decimal|double|float|char|Int16|Int32|Int64|UInt16|UInt32|UInt64|Boolean|Decimal|Double|Single|Guid|DateTime|DateTimeOffset|DateOnly|TimeOnly|TimeSpan|CancellationToken|HttpContext|ClaimsPrincipal|I[A-Z]\w*(Service|Repository|Factory|Logger|Provider|Manager|Context|Store|Client|Mediator|Bus|Sender)(<.*>)?|ILogger<.*>)\??$)
+          - pattern: $P
+      # minimal API handlers: string parameters of the lambda given to MapGet, MapPost, ...
+      - patterns:
+          - pattern-inside: $APP.$MAP($ROUTE, (..., $T $P, ...) => $BODY)
+          - metavariable-regex:
+              metavariable: $MAP
+              regex: ^Map(Get|Post|Put|Delete|Patch|Methods)?$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(string|string\[\]|StringValues)\??$
+          - pattern: $P
+      # Web Forms input controls by their usual names (txtName.Text, hfId.Value, ddlSort.SelectedValue)
+      - patterns:
+          - pattern-either:
+              - pattern: $CTL.Text
+              - pattern: $CTL.Value
+              - pattern: $CTL.SelectedValue
+          - metavariable-regex:
+              metavariable: $CTL
+              regex: ^(txt|tb|hf|hdn|ddl)[A-Z_]\w*$|^\w*(TextBox|Txt)$
+    # a value added to a list, a dictionary or a StringBuilder taints it
+    pattern-propagators:
+      - pattern: $C.Add($X)
+        from: $X
+        to: $C
+      - pattern: $C.Append($X)
+        from: $X
+        to: $C
+      - pattern: $C.AppendFormat($F, $X)
+        from: $X
+        to: $C
+      - pattern: $C.Add($K, $X)
+        from: $X
+        to: $C
+    # <<< shared C# request sources
+    pattern-sanitizers:
+    # >>> shared C# sanitizers (rules/csharp/README.md); edit in gen.py, not here
+      - patterns:
+          - pattern-either:
+              - pattern: $T.Parse(...)
+              - pattern: $T.ParseExact(...)
+              - pattern: Convert.$F(...)
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(int|uint|long|ulong|short|byte|bool|decimal|double|float|Int16|Int32|Int64|UInt32|UInt64|Boolean|Decimal|Double|Guid|DateTime|DateTimeOffset|DateOnly|TimeSpan)$
+      - patterns:
+          - pattern: Convert.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^To(Int16|Int32|Int64|UInt16|UInt32|UInt64|Boolean|Decimal|Double|Single|Byte|DateTime)$
+      - patterns:
+          - pattern-either:
+              - pattern: $F(...)
+              - pattern: $O.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^((is|has|equals|contains|startsWith|endsWith|any|all|count|compare)([A-Z_]\w*)?|(?!.*unsafe).*(safe|sanitiz|validat|allowed|allowlist|whitelist).*)$
+          # Regex.IsMatch(text, pattern) is the regex rule's sink
+          - pattern-not: Regex.$F(...)
+      # what a lookup returns is stored data, not the key (Find(id), FirstOrDefault(u => u.Name == name), GetUserByName(n))
+      - patterns:
+          - pattern: $O.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Find|FindAsync|First|FirstOrDefault|FirstOrDefaultAsync|FirstAsync|Single|SingleOrDefault|SingleOrDefaultAsync|SingleAsync|Where|Get\w*By[A-Z]\w*)$
+    # <<< shared C# sanitizers
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $S.Filter = $F
+              - pattern: new DirectorySearcher($F)
+              - pattern: new DirectorySearcher($ROOT, $F, ...)
+              - pattern: new SearchRequest($DN, $F, ...)
+              - pattern: "new DirectorySearcher(...) { ..., Filter = $F, ... }"
+          - focus-metavariable: $F

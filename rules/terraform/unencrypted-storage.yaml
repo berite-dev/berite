@@ -1,0 +1,79 @@
+# Berite rule pack, Terraform. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.terraform.unencrypted-storage
+    message: >-
+      A disk or database is stored without encryption at rest (encryption is turned off or never turned on). A
+      leaked snapshot, backup or retired disk can then be read by anyone who gets hold of it.
+    severity: MEDIUM
+    languages: [hcl]
+    metadata:
+      cwe: ["CWE-311: Missing Encryption of Sensitive Data"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Set encrypted = true (EBS volumes and block devices) or storage_encrypted = true (RDS), ideally with a
+        kms_key_id you manage. An existing database must be restored from an encrypted snapshot.
+      trivy: [AWS-0026, AWS-0079, AWS-0080, AWS-0131, AWS-0008]
+    pattern-either:
+      # turned off on purpose: the attribute's line
+      - patterns:
+          - pattern-either:
+              - pattern-inside: resource "aws_ebs_volume" $N {...}
+              - pattern-inside: |
+                  root_block_device {
+                    ...
+                  }
+              - pattern-inside: |
+                  ebs_block_device {
+                    ...
+                  }
+          - pattern: encrypted = false
+      - patterns:
+          - pattern-either:
+              - pattern-inside: resource "aws_db_instance" $N {...}
+              - pattern-inside: resource "aws_rds_cluster" $N {...}
+          - pattern: storage_encrypted = false
+      # never turned on: the resource (a replica or a restore from a snapshot inherits the source's encryption)
+      - patterns:
+          - pattern: resource "aws_ebs_volume" $N {...}
+          - pattern-not: |
+              resource "aws_ebs_volume" $N {
+                ...
+                encrypted = $E
+                ...
+              }
+          - pattern-not: |
+              resource "aws_ebs_volume" $N {
+                ...
+                snapshot_id = $S
+                ...
+              }
+      - patterns:
+          - pattern-either:
+              - pattern: resource "aws_db_instance" $N {...}
+              - pattern: resource "aws_rds_cluster" $N {...}
+          - pattern-not: |
+              resource $T $N {
+                ...
+                storage_encrypted = $E
+                ...
+              }
+          - pattern-not: |
+              resource $T $N {
+                ...
+                replicate_source_db = $S
+                ...
+              }
+          - pattern-not: |
+              resource $T $N {
+                ...
+                snapshot_identifier = $S
+                ...
+              }
+          - pattern-not: |
+              resource $T $N {
+                ...
+                replication_source_identifier = $S
+                ...
+              }

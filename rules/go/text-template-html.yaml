@@ -1,0 +1,28 @@
+# Berite rule pack, Go. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.go.text-template-html
+    message: >-
+      An HTTP response is rendered with text/template, which does not escape HTML. Any user text in the data
+      runs as script in the page (XSS).
+    severity: MEDIUM
+    languages: [go]
+    metadata:
+      cwe: ["CWE-79"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Import html/template instead of text/template for anything sent to a browser: it has the same API and
+        escapes each value for the place it is printed.
+    patterns:
+      - pattern-inside: |
+          import "text/template"
+          ...
+      - pattern-either:
+          - pattern: "$T.Execute(($W : http.ResponseWriter), ...)"
+          - pattern: "$T.ExecuteTemplate(($W : http.ResponseWriter), ...)"
+          - pattern: "$T.Execute(($C : *gin.Context).Writer, ...)"
+          - pattern: "$T.ExecuteTemplate(($C : *gin.Context).Writer, ...)"
+          - pattern: "$T.Execute(($C : echo.Context).Response(), ...)"
+          - pattern: "$T.ExecuteTemplate(($C : echo.Context).Response(), ...)"
+          - pattern: "$T.Execute(($C : echo.Context).Response().Writer, ...)"

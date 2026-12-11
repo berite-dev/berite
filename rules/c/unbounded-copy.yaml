@@ -1,0 +1,59 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.unbounded-copy
+    message: >-
+      A string of unchecked length is copied into a fixed-size array with strcpy, strcat, sprintf with %s or
+      vsprintf. A longer string overwrites the memory after the array.
+    severity: MEDIUM
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-120"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Copy with a bound: snprintf(buf, sizeof buf, "%s", s) (check the result for truncation), strlcpy, or check
+        strlen(s) < sizeof buf first.
+    patterns:
+      # the destination is an array declared in this function with a fixed size
+      - pattern-either:
+          - pattern-inside: |
+              $T $D[$N];
+              ...
+          - pattern-inside: |
+              $T $D[$N] = $I;
+              ...
+      - pattern-either:
+          - pattern: strcpy($D, $S)
+          - pattern: strcat($D, $S)
+          - pattern: wcscpy($D, $S)
+          - pattern: wcscat($D, $S)
+          - pattern: vsprintf($D, $S, ...)
+          - patterns:
+              - pattern: sprintf($D, $F, ..., $S, ...)
+              # a %s without a precision (%.20s) copies the whole string; a width (%10s) is only a minimum
+              - metavariable-regex:
+                  metavariable: $F
+                  regex: ^"(.*[^%])?(%%)*%-?[0-9]*s
+      # a string literal or an upper-case constant has a length the author can see
+      - pattern-not: strcpy($D, "...")
+      - pattern-not: strcat($D, "...")
+      - pattern-not: sprintf($D, $F, "...")
+      - metavariable-regex:
+          metavariable: $S
+          regex: ^(?![A-Z][A-Z0-9_]*$)
+      # the source's length was checked against something before the copy
+      - pattern-not-inside: |
+          if (<... strlen($S) ...>)
+            $STMT;
+          ...
+      - pattern-not-inside: |
+          if (<... strlen($S) ...>) { ... }
+          ...
+      - pattern-not-inside: |
+          if (<... strlen($S) ...>) { ... }
+      - pattern-not-inside: |
+          if (<... strlen($S) ...>) $STMT;
+      - pattern-not-inside: |
+          $L = strlen($S);
+          ...

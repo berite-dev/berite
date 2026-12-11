@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<body>
+<!-- ruleid: berite.python.template-unescaped-output -->
+<p>{{ request.args.q|safe }}</p>
+<!-- ruleid: berite.python.template-unescaped-output -->
+<p>{{ request.GET.name | striptags | safe }}</p>
+<!-- ok: berite.python.template-unescaped-output -->
+<p>{{ request.args.q }}</p>
+<!-- ok: berite.python.template-unescaped-output -->
+<p>{{ doc.body|safe }}</p>
+<!-- ok: berite.python.template-unescaped-output -->
+<p>{{ "<br>"|safe }}</p>
+<!-- ok: berite.python.template-unescaped-output -->
+<script>const token = "{{ csrf_token|safe }}";</script>
+<!-- ruleid: berite.python.template-unescaped-output -->
+{% autoescape off %}<div>{{ request.POST.bio }}</div>{% endautoescape %}
+<!-- ok: berite.python.template-unescaped-output -->
+{% autoescape off %}Hello {{ user.get_username }}{% endautoescape %}
+</body>
+</html>

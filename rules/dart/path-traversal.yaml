@@ -1,0 +1,68 @@
+# Berite rule pack, Dart. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.dart.path-traversal
+    message: >-
+      Request data is used in a file path that is opened, read, written or deleted. With ../ in it an attacker reaches
+      files outside the intended folder.
+    severity: HIGH
+    languages: [dart]
+    metadata:
+      cwe: ["CWE-22"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Keep only the file name (p.basename(name)) or map the input to a known file, then check that p.normalize of the
+        joined path is still inside the base folder (p.isWithin).
+    mode: taint
+    # >>> shared Dart request sources (rules/dart/README.md); edit in gen.py, not here
+    pattern-sources:
+      # a request by name: Shelf (Request request), dart:io (HttpRequest request), dart_frog (context.request)
+      - patterns:
+          - pattern-either:
+              - pattern: $R.url
+              - pattern: $R.uri
+              - pattern: $R.requestedUri
+              - pattern: $R.readAsString()
+              - pattern: $R.read()
+              - pattern: $R.body()
+              - pattern: $R.json()
+              - pattern: $R.formData()
+              - pattern: $R.headers
+              - pattern: $R.params
+              - pattern: $R.cookies
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|\w+\.request)$
+      # a path segment: the String parameters after the request in a shelf_router handler or a dart_frog onRequest
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  ($T $R, String $P, ...) async { ... }
+              - pattern-inside: |
+                  ($T $R, String $P, ...) { ... }
+              - pattern-inside: |
+                  $RT $F($T $R, String $P, ...) async { ... }
+              - pattern-inside: |
+                  $RT $F($T $R, String $P, ...) { ... }
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(Request|RequestContext)$
+          - pattern: $P
+    # <<< shared Dart request sources
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: basename(...)
+          - pattern: $P.basename(...)
+          - pattern: int.parse(...)
+          - pattern: int.tryParse(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: File($X)
+              - pattern: Directory($X)
+              - pattern: Link($X)
+              - pattern: File.fromUri($X)
+              - pattern: join(..., $X, ...)
+              - pattern: $P.join(..., $X, ...)
+          - focus-metavariable: $X

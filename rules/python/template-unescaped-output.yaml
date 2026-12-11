@@ -1,0 +1,25 @@
+# Berite rule pack, Python. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+# Opengrep has no Jinja2 or Django template parser, so this rule reads templates as text (one tag at a time).
+rules:
+  - id: berite.python.template-unescaped-output
+    message: >-
+      A Jinja2 or Django template prints request data with the safe filter (request.args, GET, POST, form,
+      cookies or headers, then |safe), or with autoescaping turned off around it. Markup in the value runs as
+      script in the page (XSS).
+    severity: HIGH
+    languages: [regex]
+    metadata:
+      cwe: ["CWE-79"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Drop |safe and let the template escape the value. For rich text, clean it with an HTML sanitizer (bleach,
+        nh3) in Python and mark only the cleaned result safe.
+    paths:
+      include: ["*.html", "*.htm", "*.jinja", "*.jinja2", "*.j2", "*.djhtml"]
+    pattern-either:
+      # {{ request...|safe }}: a value the client sets, printed raw
+      - pattern-regex: \{\{-?\s*request\.(args|form|values|cookies|headers|GET|POST|COOKIES|META|query_params|path_params|view_args|json|data)\b[^}]*\|\s*safe\b[^}]*\}\}
+      # {% autoescape false %} (Jinja2) or {% autoescape off %} (Django) around request data
+      - pattern-regex: \{%-?\s*autoescape\s+(false|off)\s*-?%\}(?:(?!\{%-?\s*endautoescape)[\s\S])*?\{\{-?\s*request\.(args|form|values|cookies|headers|GET|POST|COOKIES|META|query_params|path_params|view_args|json|data)\b(?:(?!\}\})[\s\S])*\}\}

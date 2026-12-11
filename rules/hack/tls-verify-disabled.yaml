@@ -1,0 +1,36 @@
+# Berite rule pack, Hack. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.hack.tls-verify-disabled
+    message: >-
+      TLS certificate checks are turned off for a curl request (CURLOPT_SSL_VERIFYPEER off, or CURLOPT_SSL_VERIFYHOST
+      below 2). Anyone on the network path can read and change the traffic.
+    severity: MEDIUM
+    languages: [hack]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep verification on. For a private CA, point curl at its certificate with CURLOPT_CAINFO instead of turning
+        the checks off.
+    paths:
+      exclude: ["*.hh"]
+    pattern-either:
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYPEER, false)
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYPEER, 0)
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYHOST, false)
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYHOST, 0)
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYHOST, 1)
+      # an option in curl_setopt_array's dict; the line of the option, not of the dict
+      - patterns:
+          - pattern-either:
+              - pattern: "dict[..., $K => $F, ...]"
+              - pattern: "darray[..., $K => $F, ...]"
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^(CURLOPT_SSL_VERIFYPEER|CURLOPT_SSL_VERIFYHOST)$
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^(false|0)$
+          - focus-metavariable: $K

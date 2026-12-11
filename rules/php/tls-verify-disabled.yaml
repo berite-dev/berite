@@ -1,0 +1,42 @@
+# Berite rule pack, PHP. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.php.tls-verify-disabled
+    message: >-
+      TLS certificate checks are turned off (curl CURLOPT_SSL_VERIFYPEER or VERIFYHOST off, a stream context with
+      verify_peer false, Guzzle or Laravel Http verify false, Symfony HttpClient verify_peer false). Anyone on the
+      network path can read and change the traffic.
+    severity: MEDIUM
+    languages: [php]
+    metadata:
+      cwe: ["CWE-295"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep verification on. For a private CA, point the client at its certificate (CURLOPT_CAINFO, 'cafile' in
+        the stream context, Guzzle 'verify' => '/path/ca.pem') instead of turning checks off.
+    pattern-either:
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYPEER, false)
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYPEER, 0)
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYHOST, false)
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYHOST, 0)
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYHOST, 1)
+      - pattern: Http::withoutVerifying(...)
+      - pattern: $H->withoutVerifying(...)
+      # an option in an array (curl_setopt_array, a stream context, Guzzle, Symfony HttpClient); the line of the
+      # option, not of the array
+      - patterns:
+          - pattern: "[..., $K => $F, ...]"
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^(CURLOPT_SSL_VERIFYPEER|CURLOPT_SSL_VERIFYHOST|["'](verify_peer|verify_peer_name|verify_host|verify)["'])$
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^(false|0)$
+          - focus-metavariable: $K
+      - patterns:
+          - pattern: "[..., $K => true, ...]"
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^["']allow_self_signed["']$
+          - focus-metavariable: $K

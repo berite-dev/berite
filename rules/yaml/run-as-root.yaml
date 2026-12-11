@@ -1,0 +1,56 @@
+# Berite rule pack, YAML. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.yaml.run-as-root
+    message: >-
+      A Kubernetes container may run as root: neither it nor its pod sets runAsNonRoot: true or a non-root
+      runAsUser, or it sets runAsUser: 0. If the image's user is root, a flaw in the app gives root in the
+      container.
+    severity: MEDIUM
+    languages: [yaml]
+    metadata:
+      cwe: ["CWE-250: Execution with Unnecessary Privileges"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Set securityContext.runAsNonRoot: true (pod or container) and a runAsUser above 0, and build the image with
+        a non-root USER.
+      trivy: [KSV-0012, KSV-0105]
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  containers: ...
+              - pattern-inside: |
+                  initContainers: ...
+          # the container's image line (inside Trivy's range for the container)
+          - pattern: |
+              image: $IMG
+          - pattern-not-inside: |
+              image: $I
+              ...
+              securityContext:
+                ...
+                runAsNonRoot: true
+          - pattern-not-inside: |
+              image: $I
+              ...
+              securityContext:
+                ...
+                runAsUser: $U
+          - pattern-not-inside: |
+              securityContext:
+                ...
+                runAsNonRoot: true
+              ...
+              containers: ...
+          - pattern-not-inside: |
+              securityContext:
+                ...
+                runAsUser: $U
+              ...
+              containers: ...
+      - patterns:
+          - pattern-inside: |
+              securityContext: ...
+          - pattern: "runAsUser: 0"

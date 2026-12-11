@@ -1,0 +1,51 @@
+# Berite rule pack, Terraform. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.terraform.public-storage
+    message: >-
+      A storage bucket or container is open to the public (a public ACL, allUsers or allAuthenticatedUsers, or
+      anonymous blob access). Anyone on the internet can list or read what is stored in it, or write to it.
+    severity: HIGH
+    languages: [hcl]
+    metadata:
+      cwe: ["CWE-732: Incorrect Permission Assignment for Critical Resource"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Keep the bucket private (acl = "private", no allUsers members, container_access_type = "private") and
+        share objects through signed URLs or a CDN with its own access control.
+      trivy: [AWS-0092, GCP-0001, AZU-0007]
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: resource "aws_s3_bucket" $N {...}
+              - pattern-inside: resource "aws_s3_bucket_acl" $N {...}
+          - pattern: acl = "$ACL"
+          - metavariable-regex:
+              metavariable: $ACL
+              regex: ^(public-read|public-read-write|authenticated-read)$
+      - patterns:
+          - pattern-either:
+              - pattern-inside: resource "google_storage_bucket_iam_member" $N {...}
+              - pattern-inside: resource "google_storage_bucket_iam_binding" $N {...}
+              - pattern-inside: resource "google_storage_bucket_access_control" $N {...}
+              - pattern-inside: resource "google_storage_default_object_access_control" $N {...}
+              - pattern-inside: resource "google_storage_object_access_control" $N {...}
+          - pattern-either:
+              - pattern: member = "$M"
+              - pattern: members = [..., "$M", ...]
+              - pattern: entity = "$M"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(allUsers|allAuthenticatedUsers)$
+      - patterns:
+          - pattern-inside: resource "azurerm_storage_container" $N {...}
+          - pattern: container_access_type = "$T"
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(blob|container)$
+      - patterns:
+          - pattern-inside: resource "azurerm_storage_account" $N {...}
+          - pattern-either:
+              - pattern: allow_nested_items_to_be_public = true
+              - pattern: allow_blob_public_access = true

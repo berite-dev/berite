@@ -1,0 +1,55 @@
+# Berite rule pack, OCaml. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.ocaml.insecure-random
+    message: >-
+      The Random module makes a token, session id, password, key, nonce or code. It is not cryptographic, so an
+      attacker can predict the value.
+    severity: MEDIUM
+    languages: [ocaml]
+    metadata:
+      cwe: ["CWE-330", "CWE-338"]
+      confidence: MEDIUM
+      category: security
+      fix_hint: >-
+        Use a cryptographic generator: Mirage_crypto_rng.generate 32 (after Mirage_crypto_rng_unix.use_default ()),
+        Cryptokit.Random.secure_rng, or read /dev/urandom.
+    paths:
+      exclude: ["test/", "tests/"]
+    pattern-either:
+      # bound to a secret-named value
+      - patterns:
+          - pattern-either:
+              - pattern: let $V = $E in ...
+              - pattern: let $V = $E
+          - metavariable-regex:
+              metavariable: $V
+              regex: (?i).*(token|secret|passw|session|nonce|salt|otp|api_?key|csrf|reset|verif)
+          - metavariable-pattern:
+              metavariable: $E
+              patterns:
+                - pattern-either:
+                    - pattern: Random.$F ...
+                    - pattern: Stdlib.Random.$F ...
+                    - pattern: Random.State.$F ...
+                # the standard library's generators only: a project may have its own Random module
+                - metavariable-regex:
+                    metavariable: $F
+                    regex: ^(int|full_int|int_in_range|int32|int32_in_range|int64|int64_in_range|nativeint|nativeint_in_range|bits|bits32|bits64|nativebits|float|bool|char)$
+      # inside a function named like a secret generator
+      - patterns:
+          - pattern-either:
+              - pattern: Random.$F ...
+              - pattern: Stdlib.Random.$F ...
+              - pattern: Random.State.$F ...
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(int|full_int|int_in_range|int32|int32_in_range|int64|int64_in_range|nativeint|nativeint_in_range|bits|bits32|bits64|nativebits|float|bool|char)$
+          - pattern-either:
+              - pattern-inside: |
+                  let $N $P = ...
+              - pattern-inside: |
+                  let $N $P1 $P2 = ...
+          - metavariable-regex:
+              metavariable: $N
+              regex: (?i).*(token|secret|passw|nonce|salt|otp|api_?key|csrf)

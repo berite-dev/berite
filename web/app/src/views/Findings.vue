@@ -126,6 +126,8 @@ const vulnIds = (f) => [...new Set([f.rule_id, ...f.sources.map((s) => s.rule_id
 // what the provider calls the account, resource id and region (Azure: subscription, resource ID, location)
 const cloud = computed(() => CLOUDS[selected.value?.asset] ?? ['', 'Account', 'Resource', 'Region'])
 const compliance = computed(() => Object.entries(selected.value?.compliance ?? {}))
+// code findings and IaC findings Opengrep reported carry code, CWE and confidence; Trivy's IaC findings have none
+const codeRows = computed(() => selected.value?.kind === 'sast' || selected.value?.sources.some((s) => s.scanner === 'opengrep'))
 
 // the VEX row's author and version come from the asset's document list, fetched once per asset
 const vexDocs = ref({})
@@ -417,7 +419,7 @@ async function back() {
                 <template v-if="selected.confidence"><dt>Confidence</dt><dd>{{ selected.confidence[0].toUpperCase() + selected.confidence.slice(1) }}: found only in a dependency’s test folder, so it is likely test data.</dd></template>
               </template>
               <template v-else><dt>Location</dt><dd class="mono">{{ selected.loc || '—' }}</dd></template>
-              <template v-if="selected.kind === 'sast'">
+              <template v-if="codeRows">
                 <template v-if="selected.cwe?.length">
                   <dt>CWE</dt>
                   <dd><template v-for="(c, i) in selected.cwe" :key="c">{{ i ? ', ' : '' }}<a v-if="cweUrl(c)" class="mono" :href="cweUrl(c)" rel="noopener noreferrer">{{ c }}</a><span v-else class="mono">{{ c }}</span></template></dd>
@@ -449,7 +451,7 @@ async function back() {
                 </dd>
               </template>
             </template>
-            <template v-if="selected.kind === 'sast'"><dt>Reported by</dt><dd class="mono">{{ selected.sources.map((s) => s.scanner).join(', ') || selected.scanner }}</dd></template>
+            <template v-if="codeRows"><dt>Reported by</dt><dd class="mono">{{ selected.sources.map((s) => s.scanner).join(', ') || selected.scanner }}</dd></template>
             <template v-if="selected.kind !== 'cloud'"><dt>{{ scopeWord(scopeOf(selected)) }}</dt><dd class="mono">{{ scopeOf(selected) === 4 ? selected.asset.slice(7) : selected.repo }}</dd></template>
             <dt>Kind</dt><dd>{{ kindName(selected.kind) }}</dd>
             <dt>Status</dt>

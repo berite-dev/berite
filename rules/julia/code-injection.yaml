@@ -1,0 +1,63 @@
+# Berite rule pack, Julia. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.julia.code-injection
+    message: >-
+      Request data is parsed and run as Julia code (eval of Meta.parse, include_string). An attacker can run any code
+      on the server.
+    severity: HIGH
+    languages: [julia]
+    metadata:
+      cwe: ["CWE-94", "CWE-95"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Never evaluate request data. Parse the value as data (JSON3.read, parse(Int, x)) or map it to a fixed set of
+        functions through a Dict.
+    mode: taint
+    # >>> shared Julia request sources (rules/julia/README.md); edit in gen.py, not here
+    # test suites call handlers with made-up requests
+    paths:
+      exclude: ["test/"]
+    pattern-sources:
+      # HTTP.jl: the request's target, headers and body, and the query parsed from it
+      - patterns:
+          - pattern: $R.$F
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|http_request)$
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(target|body|headers)$
+      - pattern: HTTP.queryparams(...)
+      - pattern: HTTP.header($R, ...)
+      - pattern: HTTP.payload($R, ...)
+      # Genie route parameters and payload; Oxygen's request helpers
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^((Genie\.)?(Requests\.)?(params|payload|getpayload|postpayload|jsonpayload|rawpayload|filespayload|query)|(Oxygen\.)?queryparams|(Oxygen\.)?formdata)$
+      - patterns:
+          - pattern: $F($R)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Oxygen\.)?(json|text|binary)$
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request)$
+    # a number parsed from the value is no longer request text
+    pattern-sanitizers:
+      - pattern: parse($T, ...)
+      - pattern: tryparse($T, ...)
+    # <<< shared Julia request sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: eval($X)
+              - pattern: Core.eval($M, $X)
+              - pattern: $M.eval($X)
+              - pattern: include_string($M, $X, ...)
+              - pattern: Base.include_string($M, $X, ...)
+              - pattern: evalfile($X, ...)
+          - focus-metavariable: $X

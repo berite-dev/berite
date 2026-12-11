@@ -763,7 +763,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 		if real, rerr := Resolve(s.Root, path); rerr != nil || real != path {
 			err = &classErr{"path_rejected", fmt.Errorf("path rejected: %v", rerr)}
 		} else {
-			err = s.run(ctx, p.ScanID, path, path, untracked, "", nil)
+			err = s.run(ctx, p.ScanID, path, path, untracked, "", nil, nil)
 		}
 	}
 	tr.close()
@@ -860,6 +860,7 @@ func (s *Service) cleanup(id int64) {
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "tmp"))
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "layers"))             // the unpacked image, secrets included
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "prowler"))            // Prowler's report and log
+		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "vue"))                // the script blocks of Vue components
 		tmps, _ := filepath.Glob(filepath.Join(s.BlobDir, "scans", n, ".tmp-*")) // writeFile's, if an attempt died mid-write
 		for _, t := range tmps {
 			os.Remove(t)
@@ -875,6 +876,29 @@ func (s *Service) Rekey(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	total := 0
+	// the merged sources' own keys first (same form as a finding key; no uniqueness to keep)
+	for {
+		rows, err := s.Pool.Query(ctx, `SELECT DISTINCT src_key FROM finding_source WHERE src_key NOT LIKE 'h1:%' LIMIT 500`)
+		if err != nil {
+			return 0, err
+		}
+		old, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return 0, err
+		}
+		if len(old) == 0 {
+			break
+		}
+		keyed := make([]string, len(old))
+		for i, k := range old {
+			n := min(len(k), 64)
+			keyed[i] = s.fingerprint(k[:n]) + k[n:]
+		}
+		if _, err := s.Pool.Exec(ctx, `UPDATE finding_source fs SET src_key = r.key FROM unnest($1::text[], $2::text[]) r(old, key)
+			WHERE fs.src_key = r.old`, old, keyed); err != nil {
+			return 0, err
+		}
+	}
 	for {
 		rows, err := s.Pool.Query(ctx, `SELECT id, key FROM finding WHERE key NOT LIKE 'h1:%' ORDER BY id LIMIT 500`)
 		if err != nil {
@@ -904,7 +928,9 @@ func (s *Service) Rekey(ctx context.Context) (int, error) {
 // upsertFinding inserts or refreshes one finding and the source row of the scanner reporting it ($4), so a
 // finding two scanners report gets two finding_source rows. 0 / "" / nil for line / purl / fixed_in store
 // NULL / NULL / {}. An ignored finding stays ignored: only 'fixed' flips back to open. Seen again means not
-// fixed, so fixed_at is cleared (for an ignored finding too: Triage's restore reads it). Arguments: upArgs.
+// fixed, so fixed_at is cleared (for an ignored finding too: Triage's restore reads it). A code finding reported by a
+// second scanner in the same scan (mergeSAST) keeps the higher severity and every CWE and reference; a source whose
+// own key ($38) is not the finding's keeps it in src_key. Arguments: upArgs.
 const upsertFinding = `WITH f AS (
 	INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, line, severity, purl, first_seen_scan_id, last_seen_scan_id, fixed_in,
 		description, resource, resolution, refs, license, url, method, parameter, evidence, cwe, snippet, confidence, reachable,
@@ -915,11 +941,32 @@ const upsertFinding = `WITH f AS (
 		NULLIF($27, ''), NULLIF($28, ''), NULLIF($29, ''), NULLIF($30, '')::jsonb,
 		$31::boolean, $32::boolean, NULLIF($33, '')::date, $34::float8, $35::float8, $36::float8, coalesce($37::text[], '{}'))
 	ON CONFLICT (key) DO UPDATE SET last_seen = now(), last_seen_scan_id = EXCLUDED.last_seen_scan_id,
-		line = EXCLUDED.line, title = EXCLUDED.title, severity = EXCLUDED.severity, file = EXCLUDED.file, purl = EXCLUDED.purl,
-		fixed_in = EXCLUDED.fixed_in, description = EXCLUDED.description, resource = EXCLUDED.resource,
-		resolution = EXCLUDED.resolution, refs = EXCLUDED.refs, license = EXCLUDED.license,
+		-- an iac finding Opengrep joins in the scan Trivy reported it keeps Trivy's line and text, and gets
+		-- Opengrep's code; it keeps its resource (part of Trivy's key) when only Opengrep reports it
+		line = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id THEN finding.line ELSE EXCLUDED.line END,
+		title = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id THEN finding.title ELSE EXCLUDED.title END,
+		file = EXCLUDED.file, purl = EXCLUDED.purl,
+		severity = CASE WHEN finding.kind IN ('sast', 'iac') AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			AND array_position(ARRAY['info', 'low', 'medium', 'high', 'critical'], finding.severity) >
+				array_position(ARRAY['info', 'low', 'medium', 'high', 'critical'], EXCLUDED.severity)
+			THEN finding.severity ELSE EXCLUDED.severity END,
+		fixed_in = EXCLUDED.fixed_in,
+		description = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			THEN coalesce(finding.description, EXCLUDED.description) ELSE EXCLUDED.description END,
+		resource = CASE WHEN finding.kind = 'iac' THEN coalesce(EXCLUDED.resource, finding.resource) ELSE EXCLUDED.resource END,
+		resolution = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			THEN coalesce(finding.resolution, EXCLUDED.resolution) ELSE EXCLUDED.resolution END,
+		license = EXCLUDED.license,
+		refs = CASE WHEN finding.kind IN ('sast', 'iac') AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			THEN ARRAY(SELECT DISTINCT unnest(finding.refs || EXCLUDED.refs) ORDER BY 1) ELSE EXCLUDED.refs END,
 		url = EXCLUDED.url, method = EXCLUDED.method, parameter = EXCLUDED.parameter, evidence = EXCLUDED.evidence,
-		cwe = EXCLUDED.cwe, snippet = EXCLUDED.snippet, confidence = EXCLUDED.confidence, reachable = EXCLUDED.reachable,
+		cwe = CASE WHEN finding.kind IN ('sast', 'iac') AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			THEN ARRAY(SELECT DISTINCT unnest(finding.cwe || EXCLUDED.cwe) ORDER BY 1) ELSE EXCLUDED.cwe END,
+		snippet = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			THEN coalesce(finding.snippet, EXCLUDED.snippet) ELSE EXCLUDED.snippet END,
+		confidence = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+			THEN coalesce(finding.confidence, EXCLUDED.confidence) ELSE EXCLUDED.confidence END,
+		reachable = EXCLUDED.reachable,
 		account = EXCLUDED.account, region = EXCLUDED.region, service = EXCLUDED.service, compliance = EXCLUDED.compliance,
 		-- refreshed on every scan (EPSS changes daily)
 		kev = EXCLUDED.kev, kev_ransomware = EXCLUDED.kev_ransomware, kev_added = EXCLUDED.kev_added,
@@ -931,8 +978,9 @@ const upsertFinding = `WITH f AS (
 		reopen_count = finding.reopen_count + (finding.status = 'fixed')::int,
 		reopened_scan_id = CASE WHEN finding.status = 'fixed' THEN EXCLUDED.last_seen_scan_id ELSE finding.reopened_scan_id END
 	RETURNING id)
-INSERT INTO finding_source (finding_id, scanner, rule_id, last_seen_scan_id) SELECT id, $4, $12, $11 FROM f
-ON CONFLICT (finding_id, scanner) DO UPDATE SET rule_id = EXCLUDED.rule_id, last_seen_scan_id = EXCLUDED.last_seen_scan_id`
+INSERT INTO finding_source (finding_id, scanner, rule_id, last_seen_scan_id, src_key) SELECT id, $4, $12, $11, NULLIF(NULLIF($38, ''), $1) FROM f
+ON CONFLICT (finding_id, scanner) DO UPDATE SET rule_id = EXCLUDED.rule_id, last_seen_scan_id = EXCLUDED.last_seen_scan_id,
+	src_key = EXCLUDED.src_key`
 
 // sameDir reports whether path (not following a final symlink) is still the directory opened as root.
 func sameDir(root *os.Root, path string) bool {
@@ -986,8 +1034,9 @@ func (s *Service) sandboxed(ctx context.Context, sc *scanner, spec docker.Spec, 
 // scan (suffix "#pr/<n>") stores them on asset+suffix with key+suffix, so fork code never lands in the repo's own
 // findings and feedback can still tell what the base has. baseIgnore (PR/MR scans): the target branch's
 // .beriteignore (and the default branch's), each with its own tree, used instead of src's own, so a PR cannot hide
-// its own findings; nil = src's.
-func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untracked bool, suffix string, baseIgnore []ignoreSrc) error {
+// its own findings; nil = src's. def (a scan of a repo ref other than the default branch): the default branch's
+// .beriteignore, which src's own must equal to skip the 50 % check (ownIgnore); nil = src's skips it.
+func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untracked bool, suffix string, baseIgnore []ignoreSrc, def *ignoreSrc) error {
 	// No vuln data, no scan: a dependency scan must never pass silently without it.
 	if err := CheckVulnDB(s.VulnDB, s.VulnDBMaxAge, time.Now()); err != nil {
 		return err
@@ -1155,8 +1204,11 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	}
 	steps(ctx).end(tv.title)
 	raw += len(iacs)
+	spans := map[string][]iacSpan{} // file → this scan's Trivy findings, for Opengrep's IaC reports to join
 	for _, m := range mergeIaC(iacs) {
-		if err := queueUpsert(up{key: s.fingerprint(key("iac", asset, m.ruleID, m.file, m.resource)), kind: "iac", scanner: tv.name,
+		k := s.fingerprint(key("iac", asset, m.ruleID, m.file, m.resource))
+		spans[m.file] = append(spans[m.file], iacSpan{key: k, check: m.ruleID, from: m.line, to: m.end})
+		if err := queueUpsert(up{key: k, kind: "iac", scanner: tv.name,
 			ruleID: m.ruleID, title: m.title, file: m.file, line: m.line, severity: m.severity,
 			description: m.message, resource: m.resource, resolution: m.resolution, refs: m.refs}); err != nil {
 			return err
@@ -1206,8 +1258,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 			return err
 		}
 	}
-	// 6. SAST: Bandit on Python files, gosec on Go modules; what they could not check at all stays open.
-	sastRaw, codeGaps, blind, notReported, err := s.runSAST(ctx, asset, suffix, dir, user, droot, checkDir, queueUpsert)
+	// 6. SAST: Bandit on Python files, gosec on Go modules; what they could not check at all stays open. Opengrep's
+	// reports on IaC files join Trivy's findings (spans).
+	sastRaw, codeGaps, blind, notReported, err := s.runSAST(ctx, asset, suffix, dir, filepath.Join(blob, "vue"), user, droot, checkDir, spans, queueUpsert)
 	if err != nil {
 		return err
 	}
@@ -1241,18 +1294,10 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		return err
 	}
 	// .beriteignore: a PR/MR scan's comes from its target branch (baseIgnore), never its own, and its share from that
-	// branch's tree; else the tree's, as the scanners saw it (a tracked-only scan: the tracked copy). copyTracked skips
-	// symlinks: one is still refused.
+	// branch's tree; else the tree's, as the scanners saw it (a tracked-only scan: the tracked copy).
 	srcs := baseIgnore
 	if srcs == nil {
-		var own ignoreSrc
-		if fi, err := root.Lstat(ignoreName); droot != root && err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-			own.err = errors.New("a symlink, not a regular file")
-		} else {
-			own.data, own.err = readTreeFile(droot, ignoreName, maxIgnoreBytes)
-		}
-		own.files = treeFiles(droot)
-		srcs = []ignoreSrc{own}
+		srcs = []ignoreSrc{ownIgnore(root, droot, def)}
 	}
 	ignoreGaps, err := s.applyIgnoreFile(ctx, scanID, asset+suffix, srcs...)
 	if err != nil {
@@ -1340,6 +1385,9 @@ func (s *Service) upserter(ctx context.Context, scanID int64, suffix, asset stri
 			enc = gob.NewEncoder(w)
 		}
 		u.key += suffix
+		if u.srcKey != "" {
+			u.srcKey += suffix
+		}
 		args := upArgs(u, asset, scanID)
 		for i, a := range args {
 			if v := reflect.ValueOf(a); v.Kind() == reflect.Pointer && v.IsNil() {
@@ -1445,6 +1493,7 @@ type up struct {
 	account, region, service, compliance                              string   // cloud; compliance = JSON object
 	exploit                                                           exploit  // dependency: Grype's KEV/EPSS/risk; zero = null
 	aliases                                                           []string // dependency: every id and alias of its sources
+	srcKey                                                            string   // sast: the scanner's own key when key is a merged finding's
 }
 
 // upArgs are upsertFinding's arguments for u, reported on asset by scan scanID.
@@ -1452,7 +1501,7 @@ func upArgs(u up, asset string, scanID int64) []any {
 	return []any{u.key, asset, u.kind, u.scanner, u.ruleID, u.title, u.file, u.line, u.severity, u.purl, scanID,
 		cmp.Or(u.sourceID, u.ruleID), u.fixedIn, u.description, u.resource, u.resolution, u.refs, u.license,
 		u.url, u.method, u.parameter, u.evidence, u.cwe, u.snippet, u.confidence, u.reachable, u.account, u.region, u.service, u.compliance,
-		u.exploit.kev, u.exploit.ransomware, u.exploit.added, u.exploit.epss, u.exploit.pct, u.exploit.risk, u.aliases}
+		u.exploit.kev, u.exploit.ransomware, u.exploit.added, u.exploit.epss, u.exploit.pct, u.exploit.risk, u.aliases, u.srcKey}
 }
 
 // finish closes a successful scan of path. Anything open that the scan could have seen but no longer reports is
@@ -1515,11 +1564,13 @@ func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int
 	})
 }
 
-// iacBlind fails a scan in which Trivy ran no check at all while a file with open iac findings is still there: that
-// is a broken checks bundle, not a fix, so nothing may turn fixed. Not retried. Findings in deleted files
-// still get fixed. root nil (an image): its config is always there, so any open iac finding fails it.
+// iacBlind fails a scan in which Trivy ran no check at all while a file with open iac findings of Trivy is still there:
+// that is a broken checks bundle, not a fix, so nothing may turn fixed. Not retried. Findings in deleted files
+// still get fixed, and findings only Opengrep reports don't count (Trivy's bundle can't hide them).
+// root nil (an image): its config is always there, so any open iac finding fails it.
 func (s *Service) iacBlind(ctx context.Context, path string, root *os.Root) error {
-	rows, _ := s.Pool.Query(ctx, `SELECT DISTINCT file FROM finding WHERE asset = $1 AND kind = 'iac' AND status = 'open'`, path)
+	rows, _ := s.Pool.Query(ctx, `SELECT DISTINCT file FROM finding f WHERE asset = $1 AND kind = 'iac' AND status = 'open'
+		AND (scanner = 'trivy' OR EXISTS (SELECT 1 FROM finding_source fs WHERE fs.finding_id = f.id AND fs.scanner = 'trivy'))`, path)
 	files, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return err

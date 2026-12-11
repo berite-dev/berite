@@ -1,0 +1,21 @@
+# Berite rule pack, C and C++. Written from scratch for Berite.
+# Licensed AGPL-3.0, like the rest of this repository (see LICENSE).
+rules:
+  - id: berite.c.strncat-sizeof
+    message: >-
+      strncat is given the whole size of the destination. Its limit counts only the bytes to append, and it writes a
+      terminating NUL after them, so a full buffer overflows.
+    severity: MEDIUM
+    languages: [c, cpp]
+    metadata:
+      cwe: ["CWE-193"]
+      confidence: HIGH
+      category: security
+      fix_hint: >-
+        Pass the space that is left minus one: strncat(d, s, sizeof d - strlen(d) - 1), or use strlcat(d, s, sizeof
+        d) or snprintf.
+    pattern-either:
+      - pattern: strncat($D, $S, sizeof($D))
+      - pattern: strncat($D, $S, sizeof $D)
+      - pattern: strncat($D, $S, sizeof($D) - strlen($D))
+      - pattern: strncat($D, $S, sizeof $D - strlen($D))
