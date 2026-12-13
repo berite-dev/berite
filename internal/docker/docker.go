@@ -15,6 +15,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -114,7 +115,7 @@ func (c *Client) Labels() map[string]string {
 }
 
 // Member is a running container on a network: the names it answers to there (container name, aliases, DNS names,
-// its IPv4 address) and whether it is a sandbox this Client started (io.berite.worker = its id).
+// its IPv4 and global IPv6 address) and whether it is a sandbox this Client started (io.berite.worker = its id).
 type Member struct {
 	Names   []string
 	Sandbox bool
@@ -136,8 +137,8 @@ func (c *Client) Members(ctx context.Context, network string) ([]Member, error) 
 			Config          struct{ Labels map[string]string }
 			NetworkSettings struct {
 				Networks map[string]struct {
-					Aliases, DNSNames []string
-					IPAddress         string
+					Aliases, DNSNames            []string
+					IPAddress, GlobalIPv6Address string
 				}
 			}
 		}
@@ -148,7 +149,11 @@ func (c *Client) Members(ctx context.Context, network string) ([]Member, error) 
 			return nil, err
 		}
 		ep := ct.NetworkSettings.Networks[n.Name]
-		out = append(out, Member{Names: slices.Concat([]string{strings.TrimPrefix(ct.Name, "/"), ep.IPAddress}, ep.Aliases, ep.DNSNames),
+		v6 := "" // canonical, the form BERITE_DAST_TARGETS keeps; a zone stays on, so it never matches a target
+		if a, err := netip.ParseAddr(ep.GlobalIPv6Address); err == nil {
+			v6 = a.String()
+		}
+		out = append(out, Member{Names: slices.Concat([]string{strings.TrimPrefix(ct.Name, "/"), ep.IPAddress, v6}, ep.Aliases, ep.DNSNames),
 			Sandbox: ct.Config.Labels["io.berite.sandbox"] == "1" && ct.Config.Labels["io.berite.worker"] == c.id})
 	}
 	return out, nil

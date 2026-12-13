@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -150,5 +152,56 @@ func TestGuardSwapE2E(t *testing.T) {
 		if code, out := call("POST", "containers/"+ct.Id+"/start", ""); code < 300 || !strings.Contains(out, "escapes the base directory") {
 			t.Fatalf("%s → %s: start %d %s, want Docker's subpath refusal", c.src, c.link, code, out)
 		}
+	}
+}
+
+// TestDASTNetworkIPv6E2E: a target allow-listed by its IPv6 address (any spelling) answers to it on the DAST
+// network as the worker sees it through docker-guard, while a container on the next address stays a stranger.
+// Needs only Docker and berite-git:2.54.1; set BERITE_TEST_SUBNET when Docker's IPv4 pools are full.
+func TestDASTNetworkIPv6E2E(t *testing.T) {
+	needImage(t, "berite-git:2.54.1")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	prefix := fmt.Sprintf("fd00:b:%x:", os.Getpid()&0xffff) // its own /64, so parallel runs don't overlap
+	allowed, err := ParseTargets("http://[" + strings.ReplaceAll(prefix, ":b:", ":000b:") + "0:0:0:0:10]:3000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CheckTarget(allowed, "http://["+prefix+":10]:3000/"); err != nil {
+		t.Fatal(err)
+	}
+	network := fmt.Sprintf("berite-dast-v6-%d", os.Getpid())
+	ipam := []map[string]string{{"Subnet": prefix + ":/64"}}
+	if sn := os.Getenv("BERITE_TEST_SUBNET"); sn != "" {
+		ipam = append(ipam, map[string]string{"Subnet": sn})
+	}
+	dockerAPI(t, ctx, "POST", "/networks/create", map[string]any{"Name": network, "Internal": true, "EnableIPv6": true,
+		"Labels": map[string]string{"io.berite.test": "1"}, "IPAM": map[string]any{"Config": ipam}}, nil)
+	t.Cleanup(func() { dockerAPI(t, context.Background(), "DELETE", "/networks/"+network, nil, nil) })
+	target, stray := fmt.Sprintf("berite-dast-v6-target-%d", os.Getpid()), fmt.Sprintf("berite-dast-v6-stray-%d", os.Getpid())
+	for name, ip := range map[string]string{target: prefix + ":10", stray: prefix + ":11"} {
+		var c struct{ Id string }
+		dockerAPI(t, ctx, "POST", "/containers/create?name="+name, map[string]any{"Image": "berite-git:2.54.1", "Cmd": []string{"sleep", "300"},
+			"HostConfig":       map[string]any{"NetworkMode": network},
+			"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{network: map[string]any{"IPAMConfig": map[string]string{"IPv6Address": ip}}}}}, &c)
+		t.Cleanup(func() { dockerAPI(t, context.Background(), "DELETE", "/containers/"+c.Id+"?force=true", nil, nil) })
+		dockerAPI(t, ctx, "POST", "/containers/"+c.Id+"/start", nil, nil)
+	}
+	sock := filepath.Join(t.TempDir(), "g.sock")
+	go dockerguard.Serve(ctx, sock, dockerguard.New(docker.Transport("/var/run/docker.sock"), nil, []string{network}, nil,
+		dockerguard.Vol{}, dockerguard.Vol{}, nil, "1"))
+	for i := 0; i < 50; i++ {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	members, err := docker.New(sock).Members(ctx, network)
+	if err != nil || len(members) != 2 || stranger(members, allowed) != stray {
+		t.Fatalf("members %+v (%v): want 2, stranger %s", members, err, stray)
+	}
+	members = slices.DeleteFunc(members, func(m docker.Member) bool { return m.Names[0] == stray })
+	if name := stranger(members, allowed); name != "" {
+		t.Fatalf("the IPv6 target %+v is a stranger: %q", members, name)
 	}
 }

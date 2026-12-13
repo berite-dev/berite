@@ -336,7 +336,10 @@ func TestDASTNetworkMembers(t *testing.T) {
 }
 
 func TestStranger(t *testing.T) {
-	allowed := []string{"http://juice-shop:3000", "https://10.0.0.5:8443"}
+	allowed, err := ParseTargets("http://juice-shop:3000, https://10.0.0.5:8443, http://[fd00:000b:0:0:0:0:0:10]:3000, http://[fe80::6]:3000")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		m    docker.Member
 		want string
@@ -347,6 +350,10 @@ func TestStranger(t *testing.T) {
 		{docker.Member{Names: []string{"zap-x", "172.20.0.9"}, Sandbox: true}, ""},
 		{docker.Member{Names: []string{"canary", "172.20.0.4", "juice-shop-2"}}, "canary"},
 		{docker.Member{Names: []string{"other", ""}}, "other"},
+		{docker.Member{Names: []string{"web", "172.20.0.6", "fd00:b::10"}}, ""},      // both families, the IPv6 one listed
+		{docker.Member{Names: []string{"web2", "172.20.0.7", "fd00:b::11"}}, "web2"}, // the next IPv6 address
+		{docker.Member{Names: []string{"ll", "", "fe80::6%eth0"}}, "ll"},             // a zone never matches the zone-less fe80::6
+		{docker.Member{Names: []string{"v4only", "172.20.0.8", ""}}, "v4only"},       // no IPv6 address: "" matches nothing
 	} {
 		if got := stranger([]docker.Member{c.m}, allowed); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.m, got, c.want)
