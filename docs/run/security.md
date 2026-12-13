@@ -36,6 +36,7 @@ Whoever controls the Docker socket controls the machine. In Berite, only one sma
 
 - The `worker` and `dbupdate` reach Docker only through the guard. It passes only the calls they need: create, start, wait for, read the logs of and remove a scanner container, and look up or export an image. Start, logs and remove work only on containers the guard created itself.
 - The `api` reaches Docker only through `docker-proxy`. For image scans it asks whether an image exists: the proxy passes `GET /images/{name}/json` and answers `403` to everything else.
+- The `migrate` job gets its own `docker-proxy` socket. On an empty database it asks whether the project's PostgreSQL 18 volume exists: the proxy passes exactly `GET /volumes/<project>_pg18` and answers `403` to everything else.
 
 The guard checks every container before Docker creates it. It refuses a container that:
 

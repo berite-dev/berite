@@ -113,7 +113,8 @@ services:
         -v api_password="$$API_PASSWORD" -v worker_password="$$WORKER_PASSWORD" -f /app-role.sql
 
   # One-shot: the only DDL path. Applies the embedded migrations (incl. the runtime grants) as the owner berite_app;
-  # api/worker refuse to start on an old schema.
+  # api/worker refuse to start on an old schema. On an empty database it first asks docker-proxy whether this
+  # project's PostgreSQL 18 volume exists, and stops if it does (docs/run/upgrading.md "Upgrade to PostgreSQL 19").
   migrate:
     <<: *oneshot
     build: .
@@ -121,8 +122,13 @@ services:
     command: [migrate]
     depends_on:
       db-init: { condition: service_completed_successfully }
+      docker-proxy: { condition: service_started }
     environment:
       DATABASE_URL: postgres://berite_app:${POSTGRES_APP_PASSWORD}@db:5432/berite?sslmode=disable&pool_max_conns=1
+      BERITE_PG18_VOLUME: ${COMPOSE_PROJECT_NAME}_pg18
+      BERITE_DOCKER_SOCKET: /run/docker-proxy-migrate/docker.sock # that one call, through docker-proxy only
+    volumes:
+      - docker-proxy-migrate:/run/docker-proxy-migrate:ro
     healthcheck:
       disable: true
 
@@ -282,19 +288,23 @@ services:
 
   # The api's only Docker access, a filter on the host socket: GET /images/{ref}/json (image-scan lookup), every
   # other call 403 (deploy/docker-proxy/haproxy.cfg). It serves a unix socket in the docker-proxy volume, which only
-  # the api mounts; no network at all.
+  # the api mounts; no network at all. A second socket, in docker-proxy-migrate (only migrate mounts it), answers
+  # only GET /volumes/<project>_pg18.
   docker-proxy:
     <<: *hardening
     build: deploy/docker-proxy
-    image: berite-docker-proxy:3.4.9
+    image: berite-docker-proxy:3.4.9-b1
     network_mode: none
     group_add: ["${DOCKER_GID:?set DOCKER_GID in .env}"]
     mem_limit: 32m
     cpus: 0.25
     pids_limit: 32
+    environment:
+      BERITE_PG18_VOLUME: ${COMPOSE_PROJECT_NAME}_pg18
     volumes:
       - { type: bind, source: "${DOCKER_SOCKET:-/var/run/docker.sock}", target: /var/run/docker.sock, bind: { create_host_path: false } }
       - docker-proxy:/run/docker-proxy
+      - docker-proxy-migrate:/run/docker-proxy-migrate
 
   # The only service with the Docker socket. worker and dbupdate reach Docker only through its unix socket in the
   # docker-guard volume: just the calls they make, every container-create body checked (the images above, non-root,
@@ -581,6 +591,7 @@ volumes:
   blobs:
     driver_opts: { type: none, o: bind, device: "${BERITE_BLOB_DIR:?set BERITE_BLOB_DIR in .env}" }
   docker-proxy: # just the filtered unix socket (docker-proxy writes, api reads)
+  docker-proxy-migrate: # the same for migrate's one call
   # docker-guard's unix socket (guard writes, worker + dbupdate connect), on tmpfs owned by SCAN_UID: the guard
   # runs as SCAN_UID, not root, so it can't create the socket in a root-owned volume dir.
   docker-guard:

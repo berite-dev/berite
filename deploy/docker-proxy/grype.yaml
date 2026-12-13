@@ -1,4 +1,4 @@
-# grype ignore list for berite-docker-proxy. Gate: grype -c deploy/docker-proxy/grype.yaml docker:berite-docker-proxy:3.4.9 --fail-on high
+# grype ignore list for berite-docker-proxy. Gate: grype -c deploy/docker-proxy/grype.yaml docker:berite-docker-proxy:3.4.9-b1 --fail-on high
 # Each rule is one CVE in one package version, so it stops matching when the image gets a newer busybox.
 # BusyBox 1.38.0-r9 (Alpine 3.25): ash field splitting / evalcommand heap overflows and an awk sub() use-after-free,
 # matched by NVD CPE with no Alpine fix yet. The entrypoint is HAProxy itself: no shell or awk runs in this container.

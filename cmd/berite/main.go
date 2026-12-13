@@ -107,6 +107,9 @@ func run(ctx context.Context, role string) error {
 	}
 	defer pool.Close()
 	if role == "migrate" {
+		if err := skippedUpgrade(ctx, pool); err != nil {
+			return err
+		}
 		return db.Migrate(ctx, pool)
 	}
 	if err := db.Check(ctx, pool); err != nil {
@@ -282,6 +285,33 @@ func run(ctx context.Context, role string) error {
 	}
 	wg.Wait()
 	return err
+}
+
+// skippedUpgrade stops migrate on an empty database (no schema_migrations yet) while PostgreSQL 18's volume
+// (BERITE_PG18_VOLUME, set by compose) exists: migrating would start Berite on an empty database.
+func skippedUpgrade(ctx context.Context, pool *pgxpool.Pool) error {
+	vol := os.Getenv("BERITE_PG18_VOLUME")
+	if vol == "" {
+		return nil // outside compose there is no pg18 volume to look for
+	}
+	var empty bool
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('schema_migrations') IS NULL").Scan(&empty); err != nil || !empty {
+		return err
+	}
+	return pg18Left(ctx, docker.New(env("BERITE_DOCKER_SOCKET", "/var/run/docker.sock")), vol)
+}
+
+// pg18Left fails if the volume exists, or if Docker can't say: never migrate on a guess.
+func pg18Left(ctx context.Context, c *docker.Client, vol string) error {
+	ok, err := c.VolumeExists(ctx, vol)
+	if err != nil {
+		return fmt.Errorf("not migrating: can't tell whether volume %s (PostgreSQL 18's data) exists: %w", vol, err)
+	}
+	if ok {
+		return fmt.Errorf("not migrating: this PostgreSQL 19 database is empty and PostgreSQL 18's data is still in volume %s; "+
+			"follow 'Upgrade to PostgreSQL 19' in the docs (Run, then Upgrading)", vol) // single quotes: slog escapes double ones
+	}
+	return nil
 }
 
 func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {

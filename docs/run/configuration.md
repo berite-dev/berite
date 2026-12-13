@@ -43,7 +43,7 @@ You set these once during the [install](install.md).
 | `BERITE_SOURCE_URL` | api | `https://github.com/berite-dev/berite` | The source-code link `/v1/meta` returns, as the AGPL asks. Change it if you run a modified version. |
 | `BERITE_HTTP_ADDR` | api | `0.0.0.0:8080` in the image, `127.0.0.1:8080` outside it | Address the HTTP server listens on. Compose publishes it on `127.0.0.1:8080` only. Not passed by Compose. |
 | `BERITE_WEB_DIR` | api | `/web` in the image, `./web/landing` outside it | Folder of static files served at `/`. Not passed by Compose. |
-| `BERITE_DOCKER_SOCKET` | api, worker, dbupdate, docker-guard | `/var/run/docker.sock` | Docker Engine API socket. Compose gives the real socket only to `docker-guard`. It points the worker and `dbupdate` at the guard's socket, and the api at the `docker-proxy` socket, so the api can only look up images. |
+| `BERITE_DOCKER_SOCKET` | api, worker, dbupdate, docker-guard, migrate | `/var/run/docker.sock` | Docker Engine API socket. Compose gives the real socket only to `docker-guard`. It points the worker and `dbupdate` at the guard's socket, and the api at the `docker-proxy` socket, so the api can only look up images. `migrate` gets a second `docker-proxy` socket that only answers whether the PostgreSQL 18 volume exists. |
 | `BERITE_GUARD_SOCKET` | docker-guard | `/run/docker-guard/docker.sock` | Where `docker-guard` serves its filtered Docker API. Compose sets it. |
 
 ## Scans
