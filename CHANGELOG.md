@@ -2,6 +2,8 @@
 
 ## [0.5.5](https://github.com/berite-dev/berite/compare/v0.5.4...v0.5.5) (2026-12-11)
 
+> [!WARNING]
+> **PostgreSQL 19: one manual step before you upgrade.** This release moves Berite's database from PostgreSQL 18 to PostgreSQL 19, and PostgreSQL 19 can't read 18's data files. On an existing install, dump the database before you get the new version and load it after: follow [Upgrade to PostgreSQL 19](https://docs.berite.dev/run/upgrading/#upgrade-to-postgresql-19). If you upgrade the usual way instead, nothing is lost, but Berite starts on a new, empty database; [Berite shows no scans after an upgrade](https://docs.berite.dev/run/troubleshooting/#berite-shows-no-scans-after-an-upgrade) takes you back. New installs need nothing.
 
 ### Bug Fixes
 
