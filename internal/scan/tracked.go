@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/berite-dev/berite/internal/queue"
 )
 
 // copyTracked copies the regular files that src's .git/index lists into dst (created 0700, files 0600, or 0700 when
@@ -22,9 +24,10 @@ import (
 // is) and non-nil, maybe empty, for a work tree.
 // Skipped: symlinks and submodules (gitlinks; their files live in another index), entries missing from the work
 // tree. chown hands the copy to 65534 when the worker runs as root (scanners never run as root).
+// More than maxFiles tracked files fails repo_too_large before the next name is kept: the list lives in a 64 MiB worker.
 // shortcut: a .git file (linked worktree, submodule checkout), a split index or a SHA-256 repo fails the scan
 // with git_unsupported (include_untracked scans everything); support them when a user needs it.
-func copyTracked(src *os.Root, dst string, chown bool) (tracked []string, err error) {
+func copyTracked(src *os.Root, dst string, chown bool, maxFiles int64) (tracked []string, err error) {
 	fi, err := src.Lstat(".git")
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -112,6 +115,9 @@ func copyTracked(src *os.Root, dst string, chown bool) (tracked []string, err er
 		}
 		if mode>>12 != 0o10 || flags>>12&3 > 1 { // regular files only; one stage of a merge conflict
 			continue
+		}
+		if int64(len(tracked)) >= maxFiles {
+			return nil, &classErr{"repo_too_large", fmt.Errorf("%w: work tree over BERITE_REPO_MAX_FILES (%d tracked files)", queue.ErrNoRetry, maxFiles)}
 		}
 		name := string(path)
 		tracked = append(tracked, strings.ToValidUTF8(name, "\uFFFD")) // as a scanner's JSON report names it; Postgres refuses invalid UTF-8

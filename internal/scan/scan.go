@@ -72,7 +72,7 @@ type Service struct {
 	GitHub, GitLab, Gitea                   GitHost
 	GitNetwork, GitProxy, CloneDir          string
 	RepoMaxBytes                            int64 // BERITE_REPO_MAX_BYTES (worker): a clone's tree over this fails repo_too_large
-	RepoMaxFiles                            int64 // BERITE_REPO_MAX_FILES (worker): a clone's tree with more entries fails repo_too_large
+	RepoMaxFiles                            int64 // BERITE_REPO_MAX_FILES (worker): a clone's tree with more entries, or a folder with more tracked files, fails repo_too_large
 	ImageMaxBytes, ImageMaxFiles            int64 // BERITE_IMAGE_MAX_BYTES/_FILES (worker): an image whose layers unpack over either fails image_too_large; 0 = default
 	PublicURL                               string
 	GitHubSecret, GitLabSecret, GiteaSecret string
@@ -1072,7 +1072,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	var tracked []string // nil: the scanners see everything under src
 	if !untracked {
 		cp := filepath.Join(blob, "src")
-		if tracked, err = copyTracked(root, cp, os.Getuid() == 0); err != nil {
+		if tracked, err = copyTracked(root, cp, os.Getuid() == 0, cmp.Or(s.RepoMaxFiles, 300_000)); err != nil {
 			if ce := (*classErr)(nil); !errors.As(err, &ce) {
 				err = &classErr{"git_copy_failed", err}
 			}

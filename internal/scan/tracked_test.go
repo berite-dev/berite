@@ -8,9 +8,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/berite-dev/berite/internal/queue"
 )
 
 // gitRepo makes a work tree with tracked, ignored, untracked, symlinked and deleted files, staged in an index of
@@ -48,7 +51,7 @@ func TestCopyTracked(t *testing.T) {
 		src := gitRepo(t, v)
 		root, _ := os.OpenRoot(src)
 		dst := filepath.Join(t.TempDir(), "src")
-		tracked, err := copyTracked(root, dst, false)
+		tracked, err := copyTracked(root, dst, false, 300_000)
 		root.Close()
 		if err != nil {
 			t.Fatalf("v%s: %v", v, err)
@@ -88,18 +91,32 @@ func TestCopyTracked(t *testing.T) {
 	plain := t.TempDir()
 	root, _ := os.OpenRoot(plain)
 	defer root.Close()
-	if tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false); tracked != nil || err != nil {
+	if tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000); tracked != nil || err != nil {
 		t.Errorf("plain dir: %v %v", tracked, err)
 	}
 	os.Mkdir(filepath.Join(plain, ".git"), 0o700) // fresh repo, no index: a work tree with nothing tracked
-	if tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false); tracked == nil || len(tracked) != 0 || err != nil {
+	if tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000); tracked == nil || len(tracked) != 0 || err != nil {
 		t.Errorf("fresh repo: %#v %v, want non-nil empty", tracked, err)
 	}
 	os.Remove(filepath.Join(plain, ".git"))
 	os.WriteFile(filepath.Join(plain, ".git"), []byte("gitdir: /elsewhere\n"), 0o600)
 	var ce *classErr
-	if _, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false); !errors.As(err, &ce) || ce.class != "git_unsupported" {
+	if _, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000); !errors.As(err, &ce) || ce.class != "git_unsupported" {
 		t.Errorf(".git file: %v", err)
+	}
+}
+
+// A work tree with more tracked files than BERITE_REPO_MAX_FILES fails repo_too_large, no retry, like a clone.
+func TestCopyTrackedMaxFiles(t *testing.T) {
+	root, _ := os.OpenRoot(gitRepo(t, "2")) // five tracked files
+	defer root.Close()
+	var ce *classErr
+	if _, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 4); !errors.As(err, &ce) || ce.class != "repo_too_large" ||
+		!errors.Is(err, queue.ErrNoRetry) || !strings.Contains(err.Error(), "BERITE_REPO_MAX_FILES (4") {
+		t.Errorf("5 files, cap 4: %v, want repo_too_large naming BERITE_REPO_MAX_FILES", err)
+	}
+	if tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 5); err != nil || len(tracked) != 5 {
+		t.Errorf("5 files, cap 5: %v %v", tracked, err)
 	}
 }
 
@@ -113,7 +130,7 @@ func TestCopyTrackedFIFOIndex(t *testing.T) {
 	root, _ := os.OpenRoot(dir)
 	defer root.Close()
 	done := make(chan error, 1)
-	go func() { _, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false); done <- err }()
+	go func() { _, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000); done <- err }()
 	select {
 	case err := <-done:
 		if ce := (*classErr)(nil); !errors.As(err, &ce) || ce.class != "git_unsupported" {
