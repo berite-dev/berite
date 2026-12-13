@@ -1038,6 +1038,9 @@ type cdxLicenseName struct {
 
 var spdxID = regexp.MustCompile(`^[A-Za-z0-9.+-]+$`)
 
+// notRefChars are what SPDX's LicenseRef-<idstring> may not hold.
+var notRefChars = regexp.MustCompile(`[^A-Za-z0-9.-]+`)
+
 // bareDistro finds an OS purl whose distro qualifier is only a version (Trivy writes apk purls so): Grype reads
 // <id>-<version> and otherwise matches none of the SBOM's OS packages, so writeCDX puts the namespace (the id) in front.
 // The namespace must look like a distro id, so it can't carry & or = into the qualifiers.
@@ -1105,17 +1108,28 @@ func writeCDX(w io.Writer, doc *sbomDoc, next func() (*sbomComponent, error)) er
 			CPE      string       `json:"cpe,omitempty"`
 			Licenses []cdxLicense `json:"licenses,omitempty"`
 		}{Type: c.typ, Group: c.group, Name: c.name, Version: c.version, PURL: bareDistro.ReplaceAllString(c.purl, "${1}${2}-${3}"), CPE: c.cpe}
-		for _, l := range c.licenses {
-			var cl cdxLicense
-			switch {
-			case spdxExpression(l):
-				cl.Expression = l
-			case spdxID.MatchString(l):
-				cl.License = &cdxLicenseName{ID: l}
-			default:
-				cl.License = &cdxLicenseName{Name: l}
+		// CycloneDX 1.6 takes a list of licences or exactly one expression, so any expression takes in all the licences
+		if slices.ContainsFunc(c.licenses, spdxExpression) {
+			parts := make([]string, len(c.licenses))
+			for i, l := range c.licenses {
+				switch {
+				case spdxExpression(l) && len(c.licenses) > 1:
+					parts[i] = "(" + l + ")"
+				case spdxExpression(l) || spdxID.MatchString(l):
+					parts[i] = l
+				default: // a name is no SPDX term; a LicenseRef is
+					parts[i] = "LicenseRef-" + notRefChars.ReplaceAllString(l, "-")
+				}
 			}
-			out.Licenses = append(out.Licenses, cl)
+			out.Licenses = []cdxLicense{{Expression: strings.Join(parts, " AND ")}}
+		} else {
+			for _, l := range c.licenses {
+				cl := cdxLicense{License: &cdxLicenseName{Name: l}}
+				if spdxID.MatchString(l) && !strings.HasPrefix(l, "LicenseRef-") { // the schema's id is an SPDX list id
+					cl.License = &cdxLicenseName{ID: l}
+				}
+				out.Licenses = append(out.Licenses, cl)
+			}
 		}
 		if n > 0 {
 			bw.WriteByte(',')

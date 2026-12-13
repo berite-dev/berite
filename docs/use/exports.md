@@ -32,7 +32,7 @@ curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1/sarif -o findings.sarif
 
 A web app result in SARIF points at its URL, not a file. Scans made before SPDX export existed have only the CycloneDX file; the SPDX button explains that.
 
-For an [imported SBOM](sbom-import.md), **Download SBOM** gives Berite's copy, normalised from your upload: CycloneDX 1.6 with the product and the components Berite checked (type, group, name, version, package URL, CPE and licenses), nothing else from your file. The SPDX file is converted from that copy and names the product and its version.
+For an [imported SBOM](sbom-import.md), **Download SBOM** gives Berite's copy, normalised from your upload: CycloneDX 1.6 with the product and the components Berite checked (type, group, name, version, package URL, CPE and licenses), nothing else from your file. CycloneDX takes a list of licenses or one SPDX expression, so a component with an expression gets all its licenses as one expression joined with `AND`, and a license name inside it becomes a `LicenseRef-` id. The SPDX file is converted from that copy and names the product and its version.
 
 ## Crypto assets in the SBOM
 
