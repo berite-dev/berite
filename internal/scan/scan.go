@@ -807,7 +807,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 		if errors.Is(err, queue.ErrNoRetry) {
 			status = "failed"
 		} else if strings.HasPrefix(class, "vulndb_") || slices.Contains([]string{"path_rejected", "target_rejected", "dast_network", "dast_artemis", "request_cap",
-			"scanner_oom", "scanner_incomplete", "scanner_failed", "repo_deleted", "repo_rejected", "git_network", "image_missing", "image_too_large", "image_unsupported", "sbom_missing",
+			"scanner_oom", "scanner_incomplete", "scanner_failed", "repo_deleted", "repo_rejected", "git_network", "git_unsupported", "image_missing", "image_too_large", "image_unsupported", "sbom_missing",
 			"cloud_not_configured", "cloud_network", "cloud_auth", "cloud_unreachable"}, class) ||
 			class == "timeout" && target != nil { // a dast retry repeats its requests (and active checks) and hits the same limit
 			err = fmt.Errorf("%w: %w", queue.ErrNoRetry, err)

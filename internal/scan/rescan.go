@@ -20,10 +20,11 @@ import (
 const MinRescanInterval = time.Minute
 
 // permanentFailures are the scan.error classes (an SQL list) of an asset that can't be scanned any more as it is (image
-// removed, dir or repo gone, target no longer allowed, over a size cap): it is not rescanned, and shows no next rescan,
-// until a scan by hand ends otherwise. Any other failure (DB out of date, timeout, scanner error) is rescanned.
+// removed, dir or repo gone, target no longer allowed, over a size cap, a git layout it can't read): it is not
+// rescanned, and shows no next rescan, until a scan by hand ends otherwise. Any other failure (DB out of date, timeout,
+// scanner error) is rescanned.
 const permanentFailures = `'image_missing', 'image_too_large', 'image_unsupported', 'path_rejected', 'target_rejected', 'cloud_not_configured',
-	'repo_deleted', 'repo_rejected', 'repo_too_large', 'sbom_missing'`
+	'repo_deleted', 'repo_rejected', 'repo_too_large', 'git_unsupported', 'sbom_missing'`
 
 // RunRescans enqueues due rescans every minute until ctx ends; nothing when RescanInterval is 0.
 func (s *Service) RunRescans(ctx context.Context) {

@@ -110,18 +110,24 @@ func TestFailStaleAndRekey(t *testing.T) {
 	fakeBundle(t, vdb, minRegoFiles, minRegoFiles)
 	blobFile := filepath.Join(root, "blob") // a file, so the blob dir cannot be made: internal_error, retryable
 	os.WriteFile(blobFile, nil, 0o600)
-	s.Root, s.BlobDir, s.VulnDB, s.VulnDBMaxAge = root, blobFile, vdb, time.Hour
+	worktree := filepath.Join(root, "worktree") // a linked worktree: .git is a file
+	os.Mkdir(worktree, 0o700)
+	os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: /elsewhere\n"), 0o600)
+	s.Root, s.VulnDB, s.VulnDBMaxAge = root, vdb, time.Hour
+	now := time.Now().UTC().Format(time.RFC3339)
 	for _, c := range []struct {
-		stamp, status, class string
-		noRetry              bool
+		stamp, path, blob, status, class string
+		noRetry                          bool
 	}{
-		{time.Now().UTC().Format(time.RFC3339), "queued", "internal_error", false},
-		{"2000-01-01T00:00:00Z", "failed", "vulndb_stale", true},
-		{"garbage", "failed", "vulndb_missing", true},
+		{now, root, blobFile, "queued", "internal_error", false},
+		{"2000-01-01T00:00:00Z", root, blobFile, "failed", "vulndb_stale", true},
+		{"garbage", root, blobFile, "failed", "vulndb_missing", true},
+		{now, worktree, t.TempDir(), "failed", "git_unsupported", true},
 	} {
 		os.WriteFile(filepath.Join(vdb, "updated"), []byte(c.stamp), 0o600)
+		s.BlobDir = c.blob
 		id := newScan("/retry", "queued")
-		pool.Exec(ctx, "UPDATE scan SET path = $2, finished_at = now() WHERE id = $1", id, root) // finished_at: an earlier attempt
+		pool.Exec(ctx, "UPDATE scan SET path = $2, finished_at = now() WHERE id = $1", id, c.path) // finished_at: an earlier attempt
 		err := s.RunJob(ctx, []byte(`{"scan_id":`+strconv.FormatInt(id, 10)+`}`))
 		var status, class string
 		var finished *time.Time

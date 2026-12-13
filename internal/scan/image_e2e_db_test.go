@@ -272,7 +272,8 @@ func TestReachabilityE2E(t *testing.T) {
 
 // TestRescanDB: Rescan enqueues one copy of the last scan per due asset (dir, repo+ref, image, allowed DAST
 // target, SBOM import: an sbom scan re-matching the last one's stored SBOM) and nothing for an asset scanned recently,
-// one with a queued scan, a deleted repo, a DAST target no longer allowed, an SBOM whose stored copy is gone, PR scans
+// one with a queued scan, a deleted repo, a DAST target no longer allowed, an SBOM whose stored copy is gone, a git
+// layout Berite cannot read, PR scans
 // or SARIF imports; a second call enqueues nothing (the copies are queued). next_rescan_at is the last
 // finished scan + the interval, only on an asset's newest scan as Rescan groups them (a repo's HEAD and shas, an image
 // ID's names), and null for a target no longer allowed: never a past time once the due assets are queued. Needs DATABASE_URL.
@@ -357,6 +358,7 @@ func TestRescanDB(t *testing.T) {
 	ins(admin, old, "done", `$1 target, NULL::bigint repo_id, NULL::text ref, NULL::int pr, NULL::text image, NULL::text type, NULL::bool untracked`)
 	s.Pool.Exec(ctx, "UPDATE scan SET error = 'image_missing' WHERE id = $1", ins(imgGone, old, "failed", imgCols))
 	s.Pool.Exec(ctx, "UPDATE scan SET error = 'timeout' WHERE id = $1", ins(p("slow"), old, "failed", none))
+	s.Pool.Exec(ctx, "UPDATE scan SET error = 'git_unsupported' WHERE id = $1", ins(p("worktree"), old, "failed", none))
 	sbomCols := `NULL::text target, NULL::bigint repo_id, NULL::text ref, NULL::int pr, NULL::text image, 'sbom' type, NULL::bool untracked`
 	sbomID := ins(sbomP, old, "done", sbomCols)
 	s.Pool.Exec(ctx, `UPDATE scan SET scanner = 'grype,osv-scanner,grant', sbom = '{"product": "p", "components": 3, "previous_components": 9, "warning": "w"}' WHERE id = $1`, sbomID)
@@ -414,7 +416,7 @@ func TestRescanDB(t *testing.T) {
 			if sc.NextRescanAt == nil || sc.NextRescanAt.Sub(*sc.FinishedAt) != time.Hour {
 				t.Errorf("%d: next %v", sc.ID, sc.NextRescanAt)
 			}
-		case sc.Path != nil && *sc.Path == "dir", sc.Path != nil && *sc.Path == "imported", sc.Image != nil && *sc.Image == imgGone,
+		case sc.Path != nil && *sc.Path == "dir", sc.Path != nil && *sc.Path == "imported", sc.Path != nil && *sc.Path == "worktree", sc.Image != nil && *sc.Image == imgGone,
 			sc.Path != nil && *sc.Path == sbomGone:
 			if sc.NextRescanAt != nil {
 				t.Errorf("%s %d (%s): next %v", *cmp.Or(sc.Path, sc.Image), sc.ID, sc.Status, sc.NextRescanAt)
