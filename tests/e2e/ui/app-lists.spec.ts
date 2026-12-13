@@ -16,21 +16,25 @@ const scan = (id: number, status = 'done') => ({ id, path: `shop-${id}`, status,
   created_at: new Date().toISOString(), started_at: T0, finished_at: status === 'done' ? T0 : null, findings: 0, new_findings: 0,
   fixed_findings: 0, coverage_gaps: [], progress: status === 'running' ? { total: 2, done: 1, running: ['Gitleaks'], updated_at: new Date().toISOString() } : null });
 
-/** /v1/findings that honours ?status= like the API; records every query it was asked. */
-async function findingsApi(page: Page, rows: object[], asked: string[]) {
+/** /v1/findings that honours ?status=, ?limit= and ?before= like the API (newest first); records the status and the query it was asked. */
+async function findingsApi(page: Page, rows: { id: number, status?: string }[], asked: string[], queries: string[] = []) {
   await page.route(/\/v1\/findings(\?|$)/, (r: Route) => {
     const q = new URL(r.request().url()).searchParams;
     asked.push(q.get('status') ?? '');
-    const st = q.get('status') ?? 'all';
-    return r.fulfill({ json: { findings: rows.filter((f: { status?: string }) => st === 'all' || f.status === st) } });
+    queries.push(q.toString());
+    const st = q.get('status') ?? 'all', before = Number(q.get('before') ?? Infinity), limit = Number(q.get('limit') ?? 100);
+    const findings = rows.filter((f) => (st === 'all' || f.status === st) && f.id < before).sort((a, b) => b.id - a.id).slice(0, limit);
+    return r.fulfill({ json: { findings } });
   });
 }
-/** /v1/scans that honours ?limit= and ?before= like the API (newest first). */
-async function scansApi(page: Page, scans: { id: number }[]) {
+/** /v1/scans that honours ?limit= and ?before= like the API (newest first); records each query and how many rows it sent. */
+async function scansApi(page: Page, scans: { id: number }[], asked: string[] = []) {
   await page.route(/\/v1\/scans(\?|$)/, (r: Route) => {
     const q = new URL(r.request().url()).searchParams;
     const before = Number(q.get('before') ?? Infinity), limit = Number(q.get('limit') ?? 100);
-    return r.fulfill({ json: { scans: scans.filter((s) => s.id < before).slice(0, limit) } });
+    const rows = scans.filter((s) => s.id < before).slice(0, limit);
+    asked.push(`${q.toString()} → ${rows.length}`);
+    return r.fulfill({ json: { scans: rows } });
   });
   await page.route(/\/v1\/repos(\?|$)/, (r: Route) => r.fulfill({ json: { repos: [], providers: [] } }));
 }
@@ -87,6 +91,59 @@ test('Scans: a burst of 150 new scans while one runs; the poll pages until it re
   await expect(page.locator('#scan-link-153')).toBeVisible({ timeout: 10_000 });
   const shown = await page.locator('tbody a.rowlink').evaluateAll((as) => as.map((a) => Number(a.id.slice(10))));
   expect(shown).toEqual(scans.map((s) => s.id));
+});
+
+test('Repos: while a repo scan runs, the poll reads only the newest scans, never the whole history', async ({ page }) => {
+  const scans = [{ ...scan(1500, 'running'), path: null, repo: 'https://github.com/o/r', repo_id: 1, ref: 'HEAD' }, ...Array.from({ length: 1499 }, (_, i) => scan(1499 - i))];
+  const asked: string[] = [];
+  await scansApi(page, scans, asked);
+  await signIn(page, '#/repos');
+  await expect.poll(() => asked.length).toBeGreaterThan(0);
+  await page.waitForTimeout(500); // the first load, whatever it reads, is done
+  asked.length = 0;
+  await expect.poll(() => asked.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+  expect(asked.slice(0, 2), 'one small page per poll').toEqual(['limit=20 → 20', 'limit=20 → 20']);
+  scans.unshift(...Array.from({ length: 30 }, (_, i) => scan(1530 - i))); // newer scans push the running one off the first page
+  asked.length = 0;
+  await expect.poll(() => asked.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(4);
+  expect(asked.slice(0, 4), 'every poll reads down to the running scan, not only to the newest row it has').toEqual(
+    ['limit=20 → 20', 'limit=20&before=1511 → 20', 'limit=20 → 20', 'limit=20&before=1511 → 20']);
+  const i = scans.findIndex((s) => s.id === 1500);
+  scans[i] = { ...scans[i], status: 'done', finished_at: T0, progress: null };
+  await page.waitForTimeout(2500); // the poll that reads the scan as done
+  const n = asked.length;
+  await page.waitForTimeout(4500);
+  expect(asked.length, 'no poll once no scan runs').toBe(n);
+});
+
+test('Scans loads the newest 100 scans, and Load older scans reads the next page before the oldest row', async ({ page }) => {
+  const asked: string[] = [];
+  await scansApi(page, Array.from({ length: 250 }, (_, i) => scan(250 - i)), asked);
+  await page.route(/\/v1\/findings(\?|$)/, (r: Route) => r.fulfill({ json: { findings: [] } }));
+  await signIn(page, '#/scans');
+  await expect(page.locator('#scan-link-250')).toBeVisible();
+  const links = page.locator('tbody a.rowlink');
+  await expect(links).toHaveCount(100);
+  const more = page.getByRole('button', { name: 'Load older scans' });
+  await more.click();
+  await expect(links).toHaveCount(200);
+  await expect(more).toBeFocused();
+  await more.press('Enter');
+  await expect(links).toHaveCount(250);
+  await expect(more).toHaveCount(0);
+  await expect(page.locator('#scan-link-1'), 'focus stays at the end of the list').toBeFocused();
+  expect(asked).toEqual(['limit=100 → 100', 'limit=100&before=151 → 100', 'limit=100&before=51 → 50']);
+});
+
+test('Findings reads every open finding, so an old critical one still leads "Most severe first"', async ({ page }) => {
+  // the list is sorted and counted in the browser: a first page only would drop the oldest finding from both
+  const rows = [fnd(1, 'open', { severity: 'critical' }), ...Array.from({ length: 1200 }, (_, i) => fnd(i + 2, 'open', { severity: 'low' }))];
+  await findingsApi(page, rows, []);
+  await scansApi(page, [scan(1)]);
+  await signIn(page);
+  await ready(page);
+  await expect(page.locator('.title-row p.sub').first()).toHaveText('1,201 open findings across 1 repository; the most severe is critical.');
+  expect((await ids(page))[0]).toBe(1);
 });
 
 // the API sends 200 and then stops mid-list on a database error; the view must not take it as a short list

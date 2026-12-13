@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, nextTick } from 'vue'
-import { all, getRepos, addRepo, removeRepo, startScan, isLive, stateWord, usePoll } from '../api.js'
+import { all, newScans, getRepos, addRepo, removeRepo, startScan, isLive, stateWord, usePoll } from '../api.js'
 import { when, plural, providerName, tokenText, webhookText, refText, twin } from '../format.js'
 
 // GET /v1/repos: {repos, providers}; scans give each repo its latest scan
@@ -21,7 +21,8 @@ async function load() {
     if (e.status !== 401) error.value = `Couldn't load repositories: ${e.message}.`
   }
 }
-const kick = usePoll(async () => { scans.value = await all('/v1/scans', 'scans') }, () => scans.value.some((s) => s.repo_id && isLive(s)))
+// the first load reads every scan (each repo's last one can be old); the poll reads only the new and live ones
+const kick = usePoll(() => newScans(scans), () => scans.value.some((s) => s.repo_id && isLive(s)))
 onMounted(load)
 
 const repos = computed(() => data.value?.repos ?? [])
@@ -89,7 +90,7 @@ async function scan(r) {
     const { id } = await startScan({ repo_id: r.id, ...(ref_ && { ref: ref_ }) })
     live.value = `Scan ${id} of ${r.full_name}@${ref_ || 'HEAD'}${twin(r.url, urls.value)} is queued.`
     liveScan.value = id
-    scans.value = await all('/v1/scans', 'scans')
+    await newScans(scans)
     kick()
     close()
   } catch (e) {
