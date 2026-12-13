@@ -942,12 +942,12 @@ func (s *Service) Rekey(ctx context.Context) (int, error) {
 const upsertFinding = `WITH f AS (
 	INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, line, severity, purl, first_seen_scan_id, last_seen_scan_id, fixed_in,
 		description, resource, resolution, refs, license, url, method, parameter, evidence, cwe, snippet, confidence, reachable,
-		account, region, service, compliance, kev, kev_ransomware, kev_added, epss, epss_percentile, risk, aliases)
+		account, region, service, compliance, kev, kev_ransomware, kev_added, epss, epss_percentile, risk, aliases, versions)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8::int, 0), $9, NULLIF($10, ''), $11, $11, coalesce($13::text[], '{}'),
 		NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''), coalesce($17::text[], '{}'), NULLIF($18, ''),
 		NULLIF($19, ''), NULLIF($20, ''), NULLIF($21, ''), NULLIF($22, ''), coalesce($23::text[], '{}'), NULLIF($24, ''), NULLIF($25, ''), $26::boolean,
 		NULLIF($27, ''), NULLIF($28, ''), NULLIF($29, ''), NULLIF($30, '')::jsonb,
-		$31::boolean, $32::boolean, NULLIF($33, '')::date, $34::float8, $35::float8, $36::float8, coalesce($37::text[], '{}'))
+		$31::boolean, $32::boolean, NULLIF($33, '')::date, $34::float8, $35::float8, $36::float8, coalesce($37::text[], '{}'), $39::text[])
 	ON CONFLICT (key) DO UPDATE SET last_seen = now(), last_seen_scan_id = EXCLUDED.last_seen_scan_id,
 		-- an iac finding Opengrep joins in the scan Trivy reported it keeps Trivy's line and text, and gets
 		-- Opengrep's code; it keeps its resource (part of Trivy's key) when only Opengrep reports it
@@ -979,6 +979,7 @@ const upsertFinding = `WITH f AS (
 		-- refreshed on every scan (EPSS changes daily)
 		kev = EXCLUDED.kev, kev_ransomware = EXCLUDED.kev_ransomware, kev_added = EXCLUDED.kev_added,
 		epss = EXCLUDED.epss, epss_percentile = EXCLUDED.epss_percentile, risk = EXCLUDED.risk, aliases = EXCLUDED.aliases,
+		versions = EXCLUDED.versions,
 		status = CASE WHEN finding.status = 'fixed' THEN 'open' ELSE finding.status END,
 		fixed_at = NULL,
 		-- a fixed finding that comes back is reopened, not silently open again
@@ -1435,7 +1436,7 @@ func (s *Service) queueDeps(asset string, findings []depFinding, queueUpsert fun
 		for _, src := range f.sources {
 			if err := queueUpsert(up{key: k, kind: "dependency", scanner: src.scanner, ruleID: f.vulnID, title: f.title, file: f.file,
 				severity: f.severity, purl: f.purl, sourceID: src.id, fixedIn: f.fixedIn, reachable: r, confidence: conf, description: desc,
-				exploit: f.exploit, aliases: f.ids}); err != nil {
+				exploit: f.exploit, aliases: f.ids, versions: f.versions}); err != nil {
 				return err
 			}
 		}
@@ -1502,6 +1503,7 @@ type up struct {
 	exploit                                                           exploit  // dependency: Grype's KEV/EPSS/risk; zero = null
 	aliases                                                           []string // dependency: every id and alias of its sources
 	srcKey                                                            string   // sast: the scanner's own key when key is a merged finding's
+	versions                                                          []string // dependency: every installed version merged in; nil = NULL
 }
 
 // upArgs are upsertFinding's arguments for u, reported on asset by scan scanID.
@@ -1509,7 +1511,7 @@ func upArgs(u up, asset string, scanID int64) []any {
 	return []any{u.key, asset, u.kind, u.scanner, u.ruleID, u.title, u.file, u.line, u.severity, u.purl, scanID,
 		cmp.Or(u.sourceID, u.ruleID), u.fixedIn, u.description, u.resource, u.resolution, u.refs, u.license,
 		u.url, u.method, u.parameter, u.evidence, u.cwe, u.snippet, u.confidence, u.reachable, u.account, u.region, u.service, u.compliance,
-		u.exploit.kev, u.exploit.ransomware, u.exploit.added, u.exploit.epss, u.exploit.pct, u.exploit.risk, u.aliases, u.srcKey}
+		u.exploit.kev, u.exploit.ransomware, u.exploit.added, u.exploit.epss, u.exploit.pct, u.exploit.risk, u.aliases, u.srcKey, u.versions}
 }
 
 // finish closes a successful scan of path. Anything open that the scan could have seen but no longer reports is

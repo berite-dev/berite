@@ -69,6 +69,7 @@ type depFinding struct {
 	sources               []report // at most one per scanner
 	ids                   []string // every id and alias of its reports, sorted, once (govulncheck and VEX match on them)
 	files                 []string // every location of its reports, sorted (each Go module's verdict counts)
+	versions              []string // every installed version it covers, as vexPURL decodes them: VEX must cover them all
 	exploit               exploit  // the max over its reports
 }
 
@@ -141,7 +142,8 @@ func (m *merger) add(r report) error {
 			m.held += 64 + len(k)
 		}
 	}
-	m.fold(n, depFinding{severity: r.severity, title: r.title, file: r.file, notice: r.notice, files: r.files, fixedIn: r.fixedIn,
+	_, version := cutVersion(vexPURL(r.purl))
+	m.fold(n, depFinding{severity: r.severity, title: r.title, file: r.file, notice: r.notice, files: r.files, fixedIn: r.fixedIn, versions: []string{version},
 		exploit: r.exploit, sources: []report{{scanner: r.scanner, id: r.id}}}, ids) // a source is read for its scanner and id only
 	return nil
 }
@@ -178,6 +180,7 @@ func (m *merger) fold(n int, o depFinding, ids []string) {
 	f.file, f.notice = cmp.Or(f.file, o.file), cmp.Or(f.notice, o.notice)
 	put(&f.files, o.files)
 	put(&f.fixedIn, o.fixedIn)
+	put(&f.versions, o.versions)
 	f.exploit.max(o.exploit)
 	for _, s := range o.sources {
 		if !slices.ContainsFunc(f.sources, func(x report) bool { return x.scanner == s.scanner }) {

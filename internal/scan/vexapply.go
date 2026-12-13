@@ -174,7 +174,8 @@ func vexIgnores(s *vexStatement) bool {
 // the files ignores only if every tree's does, the stricter of the two). The api (scanID 0, at upload and delete)
 // covers base and its #pr/ and @ref assets; a repo file's statement is known there only as a finding's current vex.
 // A not_affected or fixed statement ignores (reason vex) an open finding (the worker: one this scan reported) or one
-// .beriteignore ignored; a vex finding whose statement is gone or no longer ignores is open again. Hand-made ignores
+// .beriteignore ignored; a vex finding whose statement is gone or no longer ignores is open again. A finding that
+// merges several installed versions is ignored only if a statement ignores each of them. Hand-made ignores
 // are never touched. It returns the summary (without files) and, per document, its statements that matched nothing.
 func applyVEX(ctx context.Context, tx pgx.Tx, scanID int64, base, asset string, sets [][]vexStatement) (sum vexSummary, unmatched map[int64]int, gaps []coverageGap, err error) {
 	// It reads the statements, then the findings: an upload committed in between would be undone.
@@ -247,38 +248,44 @@ func applyVEX(ctx context.Context, tx pgx.Tx, scanID int64, base, asset string, 
 
 	rows, _ = tx.Query(ctx, `SELECT f.id, f.asset, f.title, coalesce(f.purl, ''), f.rule_id,
 		f.aliases || coalesce((SELECT array_agg(s.rule_id) FROM finding_source s WHERE s.finding_id = f.id), '{}'),
-		f.status, coalesce(f.ignored_reason, ''), $3 = 0 OR f.last_seen_scan_id = $3, f.vex
+		f.status, coalesce(f.ignored_reason, ''), $3 = 0 OR f.last_seen_scan_id = $3, f.vex, f.versions
 		FROM finding f WHERE `+scope, asset, wide, scanID)
 	var ids, ign, reopen []int64
 	var views, notes []string
 	var id int64
 	var title, purl, rule, status, reason string
-	var fids []string
+	var fids, versions []string
 	var seen bool
 	var old []byte
 	var malware []string
 	nMal := 0
-	if _, err := pgx.ForEachRow(rows, []any{&id, &fasset, &title, &purl, &rule, &fids, &status, &reason, &seen, &old}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&id, &fasset, &title, &purl, &rule, &fids, &status, &reason, &seen, &old, &versions}, func() error {
 		fids = append(fids, rule)
 		b, v := cutVersion(vexPURL(purl))
+		if len(versions) == 0 { // a row stored before versions were kept knows only its purl's, until its next scan
+			versions = []string{v}
+		}
 		var extra *vexStatement // the api's only view of a repo file's statement: the one the last scan applied
 		var ov vexView
 		if scanID == 0 && old != nil && json.Unmarshal(old, &ov) == nil && ov.DocumentID == nil {
 			extra = &vexStatement{Status: ov.Status, Justification: ov.Justification, Note: ov.Statement, Action: ov.Action, TS: ov.Timestamp, Source: ov.Source}
 		}
+		// per tree and installed version the newest statement; the finding gets the first, or one that doesn't ignore
 		var st *vexStatement
 		for k := range max(1, len(sets)) {
-			best := extra
-			for _, i := range byBase[b] {
-				if s := &all[i]; (set[i] == -1 || set[i] == k) && s.matches(b, v, fids) {
-					hit[i] = true
-					if s.beats(best) {
-						best = s
+			for j, v := range versions {
+				best := extra
+				for _, i := range byBase[b] {
+					if s := &all[i]; (set[i] == -1 || set[i] == k) && s.matches(b, v, fids) {
+						hit[i] = true
+						if s.beats(best) {
+							best = s
+						}
 					}
 				}
-			}
-			if k == 0 || vexIgnores(st) && !vexIgnores(best) {
-				st = best
+				if k == 0 && j == 0 || vexIgnores(st) && !vexIgnores(best) {
+					st = best
+				}
 			}
 		}
 		view := ""
