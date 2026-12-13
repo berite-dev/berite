@@ -213,10 +213,10 @@ func hookBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 }
 
 // hookClose handles a closed or merged PR/MR of a registered repo: its asset (<repo>#pr/<n>) is never scanned again,
-// so its open findings turn fixed in one statement; 204. The delivery is remembered like hookScan's: a replay of it
-// (same delivery id or body) within hookWindow answers 202 duplicate and fixes nothing, so it can't fix a reopened
-// PR/MR's findings again. shortcut: a scan of it still queued or running saves its findings open again; cancel those
-// too if that shows up.
+// so its open findings, and those ignored by .beriteignore or VEX (else kept forever), turn fixed in one statement;
+// 204. Ignores set by hand stay. The delivery is remembered like hookScan's: a replay of it (same delivery id or body)
+// within hookWindow answers 202 duplicate and fixes nothing, so it can't fix a reopened PR/MR's findings again.
+// shortcut: a scan of it still queued or running saves its findings open again; cancel those too if that shows up.
 func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte, provider, webURL string, pr int) {
 	h, canon, err := s.parseRepo(webURL)
 	if err != nil || h.Name != provider || pr < 1 {
@@ -243,8 +243,10 @@ func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte,
 			return errSeen
 		}
 		if err == nil {
-			tag, err = tx.Exec(r.Context(), `UPDATE finding SET status = 'fixed', fixed_at = now() WHERE asset = $1 AND status = 'open'`,
-				url+"#pr/"+strconv.Itoa(pr))
+			// the CASE keeps an open finding's MCP restore mark, which the ignored_note CHECK allows
+			tag, err = tx.Exec(r.Context(), `UPDATE finding SET status = 'fixed', fixed_at = coalesce(fixed_at, now()),
+				ignored_reason = NULL, ignored_at = NULL, ignored_note = CASE WHEN status = 'ignored' THEN NULL ELSE ignored_note END
+				WHERE asset = $1 AND (status = 'open' OR ignored_reason IN ('ignore_file', 'vex'))`, url+"#pr/"+strconv.Itoa(pr))
 			fixed = tag.RowsAffected()
 		}
 		return err

@@ -169,7 +169,7 @@ func forgeE2E(t *testing.T, kind, image string) {
 	remote := "https://" + owner + ":" + ownerPW + "@" + webHost + ":3000/" + owner + "/app.git"
 	mainSHA := pushMain(git, work, remote)
 	sc1 := f.run(f.next("push", ""), "push to main")
-	if sc1.Status != "done" || *sc1.Ref != "HEAD" || *sc1.Commit != mainSHA || sc1.PR != nil || byKind(sc1)["dependency"] < 1 {
+	if _, ign := f.left(repoURL); sc1.Status != "done" || *sc1.Ref != "HEAD" || *sc1.Commit != mainSHA || sc1.PR != nil || ign < 1 {
 		t.Fatalf("main scan: %+v %s", sc1, sc1.ByKind)
 	}
 	f.noCA(h, repoID, apiProxyURL)
@@ -224,14 +224,24 @@ func forgeE2E(t *testing.T, kind, image string) {
 		t.Errorf("after synchronized: scan %+v, statuses %q, comments %q", sc3, states, comments)
 	}
 
-	// Closed: Berite answers 204 and the PR's remaining open findings turn fixed.
+	// Closed: Berite answers 204, and the PR's open findings and those .beriteignore ignores turn fixed.
+	prAsset := repoURL + "#pr/" + strconv.Itoa(pr.Number)
+	open0, ign0 := f.left(prAsset)
+	t.Logf("before the close: %d open, %d ignored (ignore_file) on %s", open0, ign0, prAsset)
+	if ign0 == 0 {
+		t.Errorf("before the close: no finding of %s ignored by .beriteignore", prAsset)
+	}
 	if c := api("PATCH", "/repos/"+owner+"/app/pulls/"+strconv.Itoa(pr.Number), owner, ownerPW, map[string]any{"state": "closed"}, nil); c/100 != 2 {
 		t.Fatalf("close PR: %d", c)
 	}
 	if a := f.next("pull_request", "closed"); a.code != 204 {
 		t.Errorf("closed: %d %s", a.code, a.body)
 	}
-	f.noneOpen(repoURL + "#pr/" + strconv.Itoa(pr.Number))
+	open, ign := f.left(prAsset)
+	t.Logf("after the close: %d open, %d ignored (ignore_file)", open, ign)
+	if open+ign != 0 {
+		t.Errorf("after the close: %d open and %d ignored findings of %s, want none", open, ign, prAsset)
+	}
 	f.checkPath(webURL, token, requests, cloneProxyName, apiProxyName)
 }
 
@@ -451,9 +461,12 @@ func (f *forgeRun) pusher(work, caFile, hostPort, ip, pw string) func(args ...st
 	}
 }
 
-// pushMain commits the fixture's main (lodash 4.17.15, a known vulnerable version) and pushes it; its sha.
+// pushMain commits the fixture's main (lodash 4.17.15, a known vulnerable version) and pushes it; its sha. Its
+// .beriteignore names package-lock.json: a PR scan applies only its target's file, so the PR's lodash finding is
+// ignored (reason ignore_file), as is main's.
 func pushMain(git func(...string) string, work, remote string) string {
 	git("init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(work, ignoreName), []byte("package-lock.json\n"), 0o644)
 	os.WriteFile(filepath.Join(work, "package.json"), []byte(`{"name":"fx","version":"1.0.0","license":"MIT","dependencies":{"lodash":"4.17.15"}}`), 0o644)
 	os.WriteFile(filepath.Join(work, "package-lock.json"), []byte(`{"name":"fx","version":"1.0.0","lockfileVersion":3,"requires":true,
 		"packages":{"":{"name":"fx","version":"1.0.0","license":"MIT","dependencies":{"lodash":"4.17.15"}},
@@ -524,14 +537,14 @@ func (f *forgeRun) noCA(h *GitHost, repoID int64, apiProxy *url.URL) {
 	t.Logf("default gitlab.com clone: %s: %v", errClass(ctx, err), err)
 }
 
-// noneOpen fails if asset still has open findings.
-func (f *forgeRun) noneOpen(asset string) {
+// left counts asset's open findings and those its .beriteignore ignores.
+func (f *forgeRun) left(asset string) (open, ignored int) {
 	f.t.Helper()
-	var open int
-	f.s.Pool.QueryRow(f.ctx, `SELECT count(*) FROM finding WHERE asset = $1 AND status = 'open'`, asset).Scan(&open)
-	if open != 0 {
-		f.t.Errorf("%d findings of %s still open", open, asset)
+	if err := f.s.Pool.QueryRow(f.ctx, `SELECT count(*) FILTER (WHERE status = 'open'),
+		count(*) FILTER (WHERE status = 'ignored' AND ignored_reason = 'ignore_file') FROM finding WHERE asset = $1`, asset).Scan(&open, &ignored); err != nil {
+		f.t.Fatal(err)
 	}
+	return open, ignored
 }
 
 // proxyRequest is a request line in Tinyproxy's log.
