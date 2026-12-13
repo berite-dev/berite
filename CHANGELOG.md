@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/berite-dev/berite/compare/v0.6.3...v0.7.0) (2026-12-13)
+
+
+### Features
+
+* **ai:** add AI triage hints to pull and merge request comments ([#160](https://github.com/berite-dev/berite/issues/160)) ([72c34f4](https://github.com/berite-dev/berite/commit/72c34f40d5be12eb917ec571128839e73f4fb6ec))
+
 ## [0.6.3](https://github.com/berite-dev/berite/compare/v0.6.2...v0.6.3) (2026-12-13)
 
 
