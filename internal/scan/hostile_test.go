@@ -123,6 +123,23 @@ func TestManifestNamesLinear(t *testing.T) {
 	}
 }
 
+// A dependency list that is not an object is an error, not a panic that kills the worker; names read before it stay.
+func TestManifestDepsNotObject(t *testing.T) {
+	for _, c := range []struct {
+		file, in string
+		want     []string
+	}{
+		{"package.json", `{"dependencies":[1]}`, nil},
+		{"package.json", `{"dependencies":{"a":"1"},"devDependencies":[1]}`, []string{"a"}},
+		{"composer.json", `{"require":[1]}`, nil},
+	} {
+		got, err := lockManifests[c.file].deps(strings.NewReader(c.in))
+		if err == nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s %s: %q %v, want %q and an error", c.file, c.in, got, err, c.want)
+		}
+	}
+}
+
 // ownPackages reads an npm lockfile only up to maxManifest: a workspace named past that is not read.
 func TestOwnPackagesCap(t *testing.T) {
 	dir := t.TempDir()

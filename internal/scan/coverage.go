@@ -442,47 +442,25 @@ func addName(names []string, seen map[string]bool, name string) []string {
 }
 
 // jsonDeps lists the member names of the given top-level objects (package.json "dependencies" …, composer.json
-// "require" …), in file order. Composer platform requirements (php, ext-json: no "/") are not packages.
+// "require" …), in file order. Composer platform requirements (php, ext-json: no "/") are not packages. A listed key
+// that holds no object is an error; the names read before it are kept.
 func jsonDeps(keys ...string) func(io.Reader) ([]string, error) {
 	return func(r io.Reader) ([]string, error) {
 		var names []string
 		seen := map[string]bool{}
 		dec := json.NewDecoder(r)
-		if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-			return nil, fmt.Errorf("not a JSON object: %v", err)
-		}
-		for dec.More() {
-			k, err := dec.Token()
-			if err != nil {
-				return names, err
+		err := jsonstream.Object(dec, func(k string) error {
+			if !slices.Contains(keys, k) {
+				return jsonstream.Skip(dec)
 			}
-			var raw json.RawMessage
-			if !slices.Contains(keys, k.(string)) {
-				if err := dec.Decode(&raw); err != nil {
-					return names, err
-				}
-				continue
-			}
-			if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-				continue // not an object: nothing declared
-			}
-			for dec.More() {
-				n, err := dec.Token()
-				if err != nil {
-					return names, err
-				}
-				if err := dec.Decode(&raw); err != nil {
-					return names, err
-				}
-				if name := n.(string); keys[0] != "require" || strings.Contains(name, "/") {
+			return jsonstream.Object(dec, func(name string) error {
+				if keys[0] != "require" || strings.Contains(name, "/") {
 					names = addName(names, seen, name)
 				}
-			}
-			if _, err := dec.Token(); err != nil { // '}'
-				return names, err
-			}
-		}
-		return names, nil
+				return jsonstream.Skip(dec)
+			})
+		})
+		return names, err
 	}
 }
 
