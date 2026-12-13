@@ -328,8 +328,8 @@ func (g *Guard) container(w http.ResponseWriter, r *http.Request, id, rest strin
 		Config          struct{ Labels map[string]string }
 		NetworkSettings struct {
 			Networks map[string]struct {
-				Aliases, DNSNames []string
-				IPAddress         string
+				Aliases, DNSNames            []string
+				IPAddress, GlobalIPv6Address string
 			}
 		}
 	}

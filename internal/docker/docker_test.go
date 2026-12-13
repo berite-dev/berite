@@ -102,6 +102,43 @@ func TestRunOOM(t *testing.T) {
 	}
 }
 
+// TestMembers: a member answers to its global IPv6 address in canonical form, next to its IPv4 one; an empty field,
+// a link-local address (Docker reports it apart) or a zoned address adds no name an allow-list could hold.
+func TestMembers(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eps := map[string]string{
+		"both":  `"IPAddress":"172.20.0.2","GlobalIPv6Address":"fd00:000b:0:0:0:0:0:10","Aliases":["app"]`,
+		"v4":    `"IPAddress":"172.20.0.3","GlobalIPv6Address":""`,
+		"local": `"GlobalIPv6Address":"","LinkLocalIPv6Address":"fe80::5"`,
+		"zone":  `"GlobalIPv6Address":"fe80::6%eth0"`,
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1.45/networks/dast" {
+			w.Write([]byte(`{"Name":"dast","Containers":{"both":{},"v4":{},"local":{},"zone":{}}}`))
+			return
+		}
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1.45/containers/"), "/json")
+		w.Write([]byte(`{"Name":"/` + id + `","NetworkSettings":{"Networks":{"dast":{` + eps[id] + `},"other":{"GlobalIPv6Address":"fd00:c::1"}}}}`))
+	})}
+	go srv.Serve(ln)
+	defer srv.Close()
+	ms, err := New(sock).Members(context.Background(), "dast")
+	if err != nil || len(ms) != 4 {
+		t.Fatalf("%+v %v", ms, err)
+	}
+	want := map[string][]string{"both": {"both", "172.20.0.2", "fd00:b::10", "app"}, "v4": {"v4", "172.20.0.3", ""},
+		"local": {"local", "", ""}, "zone": {"zone", "", "fe80::6%eth0"}}
+	for _, m := range ms {
+		if !slices.Equal(m.Names, want[m.Names[0]]) {
+			t.Errorf("names %q, want %q", m.Names, want[m.Names[0]])
+		}
+	}
+}
+
 // TestRemoveLeftovers: the sweep lists only this Client's sandboxes (all states) and force-removes each.
 func TestRemoveLeftovers(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "d.sock")

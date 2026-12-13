@@ -53,7 +53,7 @@ func (f *fakeDocker) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	case r.URL.Path == "/v1.45/containers/other/json":
 		w.Write([]byte(`{"Id":"` + otherID + `","Name":"/target","Config":{"Env":["PW=x"],"Labels":{"com.example":"y","io.berite.sandbox":"1"}},
-			"HostConfig":{"Binds":["/:/host"]},"NetworkSettings":{"Networks":{"berite_dast":{"IPAddress":"10.0.0.2","Aliases":["t"]},"bridge":{"IPAddress":"172.17.0.2"}}}}`))
+			"HostConfig":{"Binds":["/:/host"]},"NetworkSettings":{"Networks":{"berite_dast":{"IPAddress":"10.0.0.2","GlobalIPv6Address":"fd00:b::2","LinkLocalIPv6Address":"fe80::2","Aliases":["t"]},"bridge":{"IPAddress":"172.17.0.2"}}}}`))
 		return
 	case strings.HasSuffix(r.URL.Path, "/json") && strings.HasPrefix(r.URL.Path, "/v1.45/containers/"):
 		http.Error(w, `{"message":"no such container"}`, http.StatusNotFound)
@@ -389,7 +389,8 @@ func TestInspectOther(t *testing.T) {
 	json.Unmarshal(w.Body.Bytes(), &got)
 	s := w.Body.String()
 	if strings.Contains(s, "PW=") || strings.Contains(s, "Binds") || strings.Contains(s, "bridge") || strings.Contains(s, "com.example") ||
-		!strings.Contains(s, `"Aliases":["t"]`) || !strings.Contains(s, `"io.berite.sandbox":"1"`) || got["Name"] != "/target" {
+		!strings.Contains(s, `"Aliases":["t"]`) || !strings.Contains(s, `"io.berite.sandbox":"1"`) || got["Name"] != "/target" ||
+		!strings.Contains(s, `"GlobalIPv6Address":"fd00:b::2"`) || strings.Contains(s, "fe80") { // the DAST check matches IPv6 targets
 		t.Fatalf("trimmed inspect: %s", s)
 	}
 	if own := do(g, "GET", "/v1.45/containers/own/json", "").Body.String(); !strings.Contains(own, "K=v") {
