@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.2](https://github.com/berite-dev/berite/compare/v0.6.1...v0.6.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **scan:** stop ignored findings of closed PRs piling up ([#132](https://github.com/berite-dev/berite/issues/132)) ([6f7a956](https://github.com/berite-dev/berite/commit/6f7a95601747401f6c6d9f18ff8d57c4aa89731a))
+
 ## [0.6.1](https://github.com/berite-dev/berite/compare/v0.6.0...v0.6.1) (2026-12-13)
 
 
