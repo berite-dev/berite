@@ -202,21 +202,25 @@ func giteaHooks(t *testing.T, prefix string) {
 	}
 }
 
-// A closed or merged pull/merge request's open findings turn fixed (its asset is never scanned again); ignored ones,
-// other PRs' and the branch's stay, and so does every finding on a bad signature. Reopened, a replay of the same close
-// delivery fixes nothing (202 duplicate); a new close does.
+// A closed or merged pull/merge request's open findings, and those ignored by .beriteignore or VEX, turn fixed (its
+// asset is never scanned again); ignores set by hand, other PRs' and the branch's findings stay, and so does every
+// finding on a bad signature. Reopened, a replay of the same close delivery fixes nothing (202 duplicate); a new
+// close does.
 func TestHookPRClosed(t *testing.T) {
 	s, owner, ctx, gh, gl := hookService(t)
 	var scanID int64
 	if err := owner.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, status) VALUES ($1, 'gitleaks', 'done') RETURNING id`, gh).Scan(&scanID); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []struct{ asset, status string }{
-		{gh + "#pr/7", "open"}, {gh + "#pr/7", "open"}, {gh + "#pr/7", "ignored"}, {gh + "#pr/70", "open"}, {gh, "open"},
-		{gl + "#pr/3", "open"}, {gl + "#pr/4", "open"}, {gl + "#pr/5", "open"},
+	for _, f := range []struct{ asset, status, reason, note string }{
+		{gh + "#pr/7", "open", "", ""}, {gh + "#pr/7", "open", "", "[via MCP] restored (was ignored as vex)"},
+		{gh + "#pr/7", "ignored", "accepted_risk", ""}, {gh + "#pr/7", "ignored", "ignore_file", "test data"},
+		{gh + "#pr/7", "ignored", "vex", ""}, {gh + "#pr/70", "open", "", ""}, {gh, "open", "", ""}, {gh, "ignored", "vex", ""},
+		{gl + "#pr/3", "open", "", ""}, {gl + "#pr/4", "open", "", ""}, {gl + "#pr/5", "open", "", ""},
 	} {
-		if _, err := owner.Pool.Exec(ctx, `INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, severity, status, last_seen_scan_id, ignored_reason, ignored_at)
-			VALUES ($1, $2, 'secret', 'gitleaks', 'r', 'r', 'a.txt', 'high', $3, $4, CASE WHEN $3 = 'ignored' THEN 'accepted_risk' END, CASE WHEN $3 = 'ignored' THEN now() END)`, randHex(8), f.asset, f.status, scanID); err != nil {
+		if _, err := owner.Pool.Exec(ctx, `INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, severity, status, last_seen_scan_id, ignored_reason, ignored_note, ignored_at)
+			VALUES ($1, $2, 'secret', 'gitleaks', 'r', 'r', 'a.txt', 'high', $3, $4, NULLIF($5, ''), NULLIF($6, ''), CASE WHEN $3 = 'ignored' THEN now() END)`,
+			randHex(8), f.asset, f.status, scanID, f.reason, f.note); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -254,9 +258,15 @@ func TestHookPRClosed(t *testing.T) {
 		slices.Sort(got)
 		return got
 	}
-	want := strings.Fields("gh=openfalse gh#pr/7=fixedtrue gh#pr/7=fixedtrue gh#pr/7=ignoredfalse gh#pr/70=openfalse gl#pr/3=fixedtrue gl#pr/4=fixedtrue gl#pr/5=openfalse")
+	want := strings.Fields("gh=openfalse gh=ignoredfalse gh#pr/7=fixedtrue gh#pr/7=fixedtrue gh#pr/7=fixedtrue gh#pr/7=fixedtrue " +
+		"gh#pr/7=ignoredfalse gh#pr/70=openfalse gl#pr/3=fixedtrue gl#pr/4=fixedtrue gl#pr/5=openfalse")
 	if slices.Sort(want); !slices.Equal(findings(), want) {
 		t.Errorf("findings %v\nwant %v", got, want)
+	}
+	var cleared, marked int
+	if err := owner.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE ignored_reason IS NULL AND ignored_note IS NULL AND ignored_at IS NULL),
+		count(*) FILTER (WHERE ignored_note LIKE '[via MCP] restored%') FROM finding WHERE asset = $1 AND status = 'fixed'`, gh+"#pr/7").Scan(&cleared, &marked); err != nil || cleared != 3 || marked != 1 {
+		t.Errorf("fixed #pr/7 findings: %d with no ignore fields (want 3), %d with the MCP mark (want 1), err %v", cleared, marked, err)
 	}
 
 	// Reopened (as their next scan would), a replay of the same close fixes nothing: 202 duplicate. A new close does.
@@ -267,7 +277,8 @@ func TestHookPRClosed(t *testing.T) {
 	if code, b := glEvent(s, "Merge Request Hook", glBodies[4]); code != 202 || !strings.Contains(b, `"duplicate"`) {
 		t.Errorf("GitLab close replayed: %d %s", code, b)
 	}
-	reopened := strings.Fields("gh=openfalse gh#pr/7=openfalse gh#pr/7=openfalse gh#pr/7=ignoredfalse gh#pr/70=openfalse gl#pr/3=openfalse gl#pr/4=openfalse gl#pr/5=openfalse")
+	reopened := strings.Fields("gh=openfalse gh=ignoredfalse gh#pr/7=openfalse gh#pr/7=openfalse gh#pr/7=openfalse gh#pr/7=openfalse " +
+		"gh#pr/7=ignoredfalse gh#pr/70=openfalse gl#pr/3=openfalse gl#pr/4=openfalse gl#pr/5=openfalse")
 	if slices.Sort(reopened); !slices.Equal(findings(), reopened) {
 		t.Errorf("after the replays: findings %v\nwant %v", got, reopened)
 	}
