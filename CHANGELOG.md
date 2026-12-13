@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.12](https://github.com/berite-dev/berite/compare/v0.5.11...v0.5.12) (2026-12-13)
+
+
+### Bug Fixes
+
+* **scan:** stop a non-object dependency list crashing the worker ([#130](https://github.com/berite-dev/berite/issues/130)) ([50fb94f](https://github.com/berite-dev/berite/commit/50fb94f2b8e1bef3404fc7a2be7f878b1b50f1db))
+
 ## [0.5.11](https://github.com/berite-dev/berite/compare/v0.5.10...v0.5.11) (2026-12-13)
 
 
