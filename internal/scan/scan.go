@@ -1060,7 +1060,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	user := "65534:65534"
 	if fi, err := root.Stat("."); err == nil {
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid != 0 {
-			user = fmt.Sprintf("%d:%d", st.Uid, st.Gid)
+			user = runAs(st)
 		}
 	}
 	blob := filepath.Join(s.BlobDir, "scans", strconv.FormatInt(scanID, 10))

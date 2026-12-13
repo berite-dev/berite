@@ -146,7 +146,17 @@ func owner(dir string) (string, error) {
 	if !ok || st.Uid == 0 {
 		return "", fmt.Errorf("%s must be owned by a non-root user", dir)
 	}
-	return fmt.Sprintf("%d:%d", st.Uid, st.Gid), nil
+	return runAs(st), nil
+}
+
+// runAs is the sandbox "uid:gid" for a dir owned by st. docker-guard refuses gid 0, so it becomes 65534: the scanner
+// keeps the owner's access, since the kernel checks only the owner bits when the uid matches.
+func runAs(st *syscall.Stat_t) string {
+	gid := st.Gid
+	if gid == 0 {
+		gid = 65534
+	}
+	return fmt.Sprintf("%d:%d", st.Uid, gid)
 }
 
 // UpdateVulnDB downloads the Grype DB and the OSV offline DBs into dir (BERITE_VULNDB_DIR). It is the only step
