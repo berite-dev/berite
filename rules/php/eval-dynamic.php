@@ -21,3 +21,13 @@ function calc($expr, $code)
     // ok: berite.php.eval-dynamic
     $f = fn ($a) => $a * 2;
 }
+
+// request data is code-injection's finding; a value from elsewhere in the same function is still this rule's
+function run_rule()
+{
+    $rule = stored_rule();
+    // ok: berite.php.eval-dynamic
+    eval('return ' . $_GET['expr'] . ';');
+    // ruleid: berite.php.eval-dynamic
+    eval('return ' . $rule . ';');
+}

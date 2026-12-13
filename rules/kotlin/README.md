@@ -24,6 +24,7 @@ marked `ok:` must not.
 - A pattern rule flags risky code even when no request data is involved.
 
 sql-injection has a pattern twin, sql-string-built. The taint rule is more precise; the pattern rule finds more cases.
+It skips what its taint rule reports, so one bug gives one finding.
 
 ### Taint rules: request data reaches a dangerous call
 

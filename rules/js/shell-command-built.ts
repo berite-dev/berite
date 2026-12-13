@@ -19,3 +19,13 @@ export function thumbnail(file: string) {
   // ok: berite.js.shell-command-built
   child.exec('ls ' + '-la')
 }
+
+// request data is command-injection's finding; a value from elsewhere in the same handler is still this rule's
+export async function convert(formData: FormData) {
+  'use server'
+  const preset: string = config.preset
+  // ok: berite.js.shell-command-built
+  exec('convert ' + formData.get('name'))
+  // ruleid: berite.js.shell-command-built
+  exec('convert ' + preset)
+}

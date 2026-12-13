@@ -62,8 +62,15 @@ SOURCES = '''    # >>> shared C input sources (rules/c/README.md); edit in gen.p
     # <<< shared C input sources
 '''
 
+def sources(m):
+    # a pattern twin keeps its own sources (README) in the shared list, before the propagators
+    own = re.search(r"      # this rule's own .*?\n(?=(    #[^\n]*\n)*    pattern-propagators:)", m.group(0), flags=re.S)
+    if not own:
+        return SOURCES
+    return re.sub(r'(?m)^(?=(    #[^\n]*\n)*    pattern-propagators:)', lambda _: own.group(0), SOURCES, count=1)
+
 for f in sorted(glob.glob(sys.argv[1] + '/*.yaml')):
     t = open(f).read()
-    n = re.sub(r'    # >>> shared C input sources.*?    # <<< shared C input sources\n', lambda m: SOURCES, t, flags=re.S)
+    n = re.sub(r'    # >>> shared C input sources.*?    # <<< shared C input sources\n', sources, t, flags=re.S)
     if n != t:
         open(f, 'w').write(n)

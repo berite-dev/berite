@@ -26,3 +26,13 @@ app.get('/captcha', (req, res) => {
   // ok: berite.js.eval-dynamic
   res.json({ answer: eval(expression) })
 })
+
+// request data is code-injection's finding; a value from elsewhere in the same handler is still this rule's
+export async function POST(request) {
+  const expr = request.nextUrl.searchParams.get('expr')
+  const stored = rules.current
+  // ok: berite.js.eval-dynamic
+  const a = eval(expr)
+  // ruleid: berite.js.eval-dynamic
+  const b = eval(stored)
+}

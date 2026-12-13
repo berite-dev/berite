@@ -24,3 +24,16 @@ class DiskProbe
     vm.sshable.cmd("sudo resize2fs /dev/vdb #{size.to_i}G")
   end
 end
+
+# request data is command-injection's finding; a value from elsewhere in the same action is still this rule's
+class DisksController < ApplicationController
+  def show
+    dir = Setting.data_dir
+    Net::SSH.start(Setting.host, "ops") do |ssh|
+      # ok: berite.ruby.ssh-command-built
+      ssh.exec!("df -h #{params[:dir]}")
+      # ruleid: berite.ruby.ssh-command-built
+      ssh.exec!("df -h #{dir}")
+    end
+  end
+end

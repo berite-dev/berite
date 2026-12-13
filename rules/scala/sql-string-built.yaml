@@ -17,20 +17,133 @@ rules:
       fix_hint: >-
         Bind values instead of splicing them: Slick $value (not #$value), Anorm SQL"..." or .on(...), Doobie fr"...",
         PreparedStatement with ?. For a table, column or sort order, pick the name from a fixed list.
-    pattern-either:
-      # a #$ splice of anything but a constant (an UpperCamel or UPPER_CASE name)
-      - patterns:
-          - pattern-regex: '\b(?:sql|sqlu|tsql|infix)(?:"{3}(?:[^"]|"(?!""))*?|"(?:[^"\\\n]|\\.)*?)\K#\$(?:\{[^}\n]*\}|[A-Za-z_][\w.]*)'
-          - pattern-not-regex: '#\$(\{\s*)?([A-Z][\w]*)(\s*\})?(?![\w.(])'
+    mode: taint
+    # >>> shared Scala request sources (rules/scala/README.md); edit in gen.py, not here
+    pattern-sources:
+      # Play: the request (named request, req or rh): query string, body, headers, cookies, path
       - patterns:
           - pattern-either:
-              - pattern: SQL($Q)
-              - pattern: anorm.SQL($Q)
-              - pattern: Fragment.const($Q)
-              - pattern: $C.prepareStatement($Q, ...)
-              - pattern: $S.executeQuery($Q, ...)
-              - pattern: $S.executeUpdate($Q, ...)
-          # SQL text built with an s"..." template or a + join of a non-constant
+              - pattern: $R.$M
+              - pattern: $R.$M(...)
           - metavariable-regex:
-              metavariable: $Q
-              regex: (?is)^(s"(?=.*\$\{?[a-z_]).*|".*"\s*\+\s*[a-z_].*)$
+              metavariable: $R
+              regex: ^(request|req|rh)$
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(getQueryString|queryString|body|headers|cookies|uri|path|rawQueryString|target)$
+      # Play: a controller action's parameters, bound from the route (String, Option[String] and lists of them)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  def $F(..., $P: $T, ...) = $A { ... }
+              - pattern-inside: |
+                  def $F(..., $P: $T, ...) = $A.async { ... }
+              - pattern-inside: |
+                  def $F(..., $P: $T, ...) = $A($B) { ... }
+              - pattern-inside: |
+                  def $F(..., $P: $T, ...) = $A.async($B) { ... }
+          - metavariable-regex:
+              metavariable: $A
+              regex: (?i)^(\w+\.)*\w*action\w*$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^((Option|Seq|List)\[)?String\]?$
+          - pattern: $P
+      # Akka HTTP and Pekko HTTP: values a directive extracts from the request
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $D(...) { $P => ... }
+              - pattern-inside: |
+                  $D(...) { ($P, $P2) => ... }
+              - pattern-inside: |
+                  $D(...) { ($P1, $P) => ... }
+              - pattern-inside: |
+                  $D { $P => ... }
+          - metavariable-regex:
+              metavariable: $D
+              regex: ^(parameter|parameters|parameterMap|parameterSeq|path|pathPrefix|pathSuffix|formField|formFields|formFieldMap|entity|headerValueByName|optionalHeaderValueByName|cookie|optionalCookie|extractUri|extractUnmatchedPath|extractRequest|uploadedFile|fileUpload|storeUploadedFile)$
+          - pattern: $P
+    # <<< shared Scala request sources
+      # this rule's own pattern, reported only where no request data reaches it (that is the taint rule's
+      # finding; unlabelled sources get the label __SOURCE__). exact: its parts don't carry the label alone
+      - label: PATTERN
+        exact: true
+        pattern-either:
+          # a #$ splice of anything but a constant (an UpperCamel or UPPER_CASE name)
+          - patterns:
+              - pattern-regex: '\b(?:sql|sqlu|tsql|infix)(?:"{3}(?:[^"]|"(?!""))*?|"(?:[^"\\\n]|\\.)*?)\K#\$(?:\{[^}\n]*\}|[A-Za-z_][\w.]*)'
+              - pattern-not-regex: '#\$(\{\s*)?([A-Z][\w]*)(\s*\})?(?![\w.(])'
+          - patterns:
+              - pattern-either:
+                  - pattern: SQL($Q)
+                  - pattern: anorm.SQL($Q)
+                  - pattern: Fragment.const($Q)
+                  - pattern: $C.prepareStatement($Q, ...)
+                  - pattern: $S.executeQuery($Q, ...)
+                  - pattern: $S.executeUpdate($Q, ...)
+              # SQL text built with an s"..." template or a + join of a non-constant
+              - metavariable-regex:
+                  metavariable: $Q
+                  regex: (?is)^(s"(?=.*\$\{?[a-z_]).*|".*"\s*\+\s*[a-z_].*)$
+    pattern-sanitizers:
+    # >>> shared Scala sanitizers (rules/scala/README.md); edit in gen.py, not here
+      - pattern-either:
+          - pattern: $X.toInt
+          - pattern: $X.toLong
+          - pattern: $X.toDouble
+          - pattern: $X.toBoolean
+          - pattern: $X.toIntOption
+          - pattern: $X.toLongOption
+          - pattern: UUID.fromString(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $F(...)
+              - pattern: $O.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^((is|has|equals|contains|startsWith|endsWith|matches|size|length|count|hashCode|compare)([A-Z_]\w*)?|(?!.*unsafe).*(safe|sanitiz|validat|allowed|allowlist|whitelist).*)$
+      # what a lookup by key returns is stored data, not the key (the key must be a plain name, as a sanitizer also
+      # clears everything inside its arguments)
+      - patterns:
+          - pattern: $O.$F($K, ...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^((find|fetch)(?!All$)\w*|load(?!Class)\w*|get\w*By[A-Z]\w*|getItem\w*)$
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^[A-Za-z_]\w*$
+      # a value passed to a check that throws when it is bad (checkGoodName(name), validatePath(p)); a null or
+      # emptiness check doesn't look at the content
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $C.$CHECK(..., $X, ...)
+                  ...
+              - pattern-inside: |
+                  $CHECK(..., $X, ...)
+                  ...
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: (?i)^(check|validate|verify|ensure|assert|require)(?!.*(null|empty|blank|state|argument|permission|access))\w*$
+          - pattern: $X
+    # <<< shared Scala sanitizers
+    pattern-sinks:
+      - requires: PATTERN and not __SOURCE__
+        pattern-either:
+          # a #$ splice of anything but a constant (an UpperCamel or UPPER_CASE name)
+          - patterns:
+              - pattern-regex: '\b(?:sql|sqlu|tsql|infix)(?:"{3}(?:[^"]|"(?!""))*?|"(?:[^"\\\n]|\\.)*?)\K#\$(?:\{[^}\n]*\}|[A-Za-z_][\w.]*)'
+              - pattern-not-regex: '#\$(\{\s*)?([A-Z][\w]*)(\s*\})?(?![\w.(])'
+          - patterns:
+              - pattern-either:
+                  - pattern: SQL($Q)
+                  - pattern: anorm.SQL($Q)
+                  - pattern: Fragment.const($Q)
+                  - pattern: $C.prepareStatement($Q, ...)
+                  - pattern: $S.executeQuery($Q, ...)
+                  - pattern: $S.executeUpdate($Q, ...)
+              # SQL text built with an s"..." template or a + join of a non-constant
+              - metavariable-regex:
+                  metavariable: $Q
+                  regex: (?is)^(s"(?=.*\$\{?[a-z_]).*|".*"\s*\+\s*[a-z_].*)$

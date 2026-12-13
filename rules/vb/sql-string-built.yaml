@@ -17,8 +17,56 @@ rules:
     paths:
       exclude: ["*Tests.vb", "*Test.vb", "test/", "tests/"]
     mode: taint
+    # >>> shared VB request sources (rules/vb/README.md); edit in gen.py, not here
     pattern-sources:
+      # the request of ASP.NET Core, MVC 5 and Web Forms (Request, HttpContext.Request, a request variable): query,
+      # form, headers, cookies, route values, body, path and uploaded files
       - patterns:
+          - pattern: $R.$P
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(.*\.)?(Request|request|req|httpRequest|HttpRequest)(\.Unvalidated)?$
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(Query|QueryString|Form|Headers|Cookies|Params|ServerVariables|RouteValues|Path|PathInfo|RawUrl|Url|UrlReferrer|Body|InputStream|Files)$
+      - patterns:
+          - pattern: $R($K)
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(.*\.)?Request$
+      # String parameters of a public action of a controller or Razor Pages model: model binding fills them
+      - patterns:
+          - pattern-inside: |
+              Class $C
+                Inherits $B
+                ...
+              End Class
+          - metavariable-regex:
+              metavariable: $B
+              regex: ^(\w+\.)*\w*(Controller|ControllerBase|PageModel|ApiController)$
+          - pattern-inside: |
+              Public Function $M(..., $P As $T, ...) As $RET
+                ...
+              End Function
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(String|String\(\))$
+          - pattern: $P
+      # Web Forms input controls by their usual names (txtName.Text, hfId.Value, ddlSort.SelectedValue)
+      - patterns:
+          - pattern-either:
+              - pattern: $CTL.Text
+              - pattern: $CTL.Value
+              - pattern: $CTL.SelectedValue
+          - metavariable-regex:
+              metavariable: $CTL
+              regex: ^(txt|tb|hf|hdn|ddl)[A-Z_]\w*$|^\w*(TextBox|Txt)$
+    # <<< shared VB request sources
+      # this rule's own sources, reported only where no request data reaches the sink too (that is the taint
+      # rule's finding; unlabelled sources get the label __SOURCE__). exact: their parts don't carry the label
+      - label: PATTERN
+        exact: true
+        patterns:
           - pattern-either:
               - pattern: '"$SQL" & $X'
               - pattern: '"$SQL" + $X'
@@ -32,23 +80,59 @@ rules:
           - metavariable-regex:
               metavariable: $SQL
               regex: (?is)^"?\s*(select\s.*\bfrom\b|insert\s+into\b|update\s+\w+\s+set\b|delete\s+from\b|.*\s(where|and|or|having)\s+[\w.\[\]]+\s*(=|<>|!=|<=|>=|<|>|like|in)\s*\(?'?%?"?$|.*\border\s+by\s*"?$)
-      - patterns:
+      - label: PATTERN
+        exact: true
+        patterns:
           - pattern: String.Format("$SQL", ...)
           - metavariable-regex:
               metavariable: $SQL
               regex: (?is)^"?\s*(select\s.*\bfrom\b|insert\s+into\b|update\s+\w+\s+set\b|delete\s+from\b|.*\s(where|and|or|having)\s+[\w.\[\]]+\s*(=|<>|!=|<=|>=|<|>|like|in)\s*\(?'?%?"?$|.*\border\s+by\s*"?$)
-      - patterns:
+      - label: PATTERN
+        exact: true
+        patterns:
           - pattern: $"...{$X}..."
           # the SQL words must be in this literal ([^"] never runs past its closing quote); a literal whose every
           # hole names the database, schema, table or collation is built from settings
           - pattern-not-regex: (?i)\$"(?:[^"{]|""|\{\{|\{[\w.]*(?:schema|table|database|db_?name|collation|charset|settings|config)\w*\})*"
-          - pattern-regex: (?is)\$"\s*(select\s[^"]*\bfrom\b|insert\s+into\b|update\s+\w+\s+set\b|delete\s+from\b|[^"]*\s(where|and|or|having)\s+[\w.\[\]]+\s*(=|<>|!=|<=|>=|<|>|like|in)\s*\(?'?%?\{|[^"]*\border\s+by\s*\{)
+          # written as a pattern-not-regex on the literals without SQL words: a pattern-regex would shrink the
+          # source to its match
+          - pattern-not-regex: (?is)\$"(?!\s*(select\s[^"]*\bfrom\b|insert\s+into\b|update\s+\w+\s+set\b|delete\s+from\b|[^"]*\s(where|and|or|having)\s+[\w.\[\]]+\s*(=|<>|!=|<=|>=|<|>|like|in)\s*\(?'?%?\{|[^"]*\border\s+by\s*\{))(?:[^"]|"")*"
     pattern-sanitizers:
+    # >>> shared VB sanitizers (rules/vb/README.md); edit in gen.py, not here
+      - patterns:
+          - pattern: $T.Parse(...)
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(Integer|Long|Short|Byte|Boolean|Decimal|Double|Int32|Int64|Guid|Date|DateTime)$
+      # VB's conversion operators (CInt and the rest are operators, so each is listed)
+      - pattern-either:
+          - pattern: CInt(...)
+          - pattern: CLng(...)
+          - pattern: CShort(...)
+          - pattern: CByte(...)
+          - pattern: CBool(...)
+          - pattern: CDec(...)
+          - pattern: CDbl(...)
+          - pattern: CSng(...)
+          - pattern: CDate(...)
+          - pattern: Val(...)
+          - pattern: Convert.ToInt32(...)
+          - pattern: Convert.ToInt64(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $F(...)
+              - pattern: $O.$F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^((is|has|equals|contains|startsWith|endsWith|any|count)([A-Z_]\w*)?|(?!.*unsafe).*(safe|sanitiz|validat|allowed|allowlist|whitelist).*)$
+          - pattern-not: Regex.$F(...)
+    # <<< shared VB sanitizers
       - pattern: CInt(...)
       - pattern: CLng(...)
       - pattern: Integer.Parse(...)
     pattern-sinks:
-      - patterns:
+      - requires: PATTERN and not __SOURCE__
+        patterns:
           - pattern-either:
               - patterns:
                   - pattern: New $CMD($Q, ...)

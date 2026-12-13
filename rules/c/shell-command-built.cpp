@@ -32,3 +32,16 @@ void fixed(int pid) {
   // ok: berite.c.shell-command-built
   system("sync");
 }
+
+// request data is command-injection's finding; a value from elsewhere in the same function is still this rule's
+void lookup(int fd, const std::string &dir) {
+  char host[128];
+  read(fd, host, sizeof host - 1);
+  std::string cmd = std::string("nslookup ") + host;
+  // ok: berite.c.shell-command-built
+  FILE *p = popen(cmd.c_str(), "r");
+  pclose(p);
+  std::string tar = "tar czf /tmp/out.tgz " + dir;
+  // ruleid: berite.c.shell-command-built
+  std::system(tar.c_str());
+}

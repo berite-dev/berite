@@ -130,7 +130,10 @@ SANITIZERS = '''    # >>> shared Python sanitizers (rules/python/README.md); edi
 
 for f in sorted(glob.glob(sys.argv[1] + '/*.yaml')):
     t = open(f).read()
-    n = re.sub(r'    # >>> shared Python request sources.*?    # <<< shared Python request sources\n', lambda m: SOURCES, t, flags=re.S)
+    # a pattern twin keeps its own paths (README), so it gets the sources without them
+    own = '\n    paths:' in t.split('# >>> shared Python request sources')[0]
+    src = re.sub(r'    # test code[^\n]*\n    paths:\n[^\n]*\n', '', SOURCES) if own else SOURCES
+    n = re.sub(r'    # >>> shared Python request sources.*?    # <<< shared Python request sources\n', lambda m: src, t, flags=re.S)
     n = re.sub(r'    # >>> shared Python sanitizers.*?    # <<< shared Python sanitizers\n', lambda m: SANITIZERS, n, flags=re.S)
     if n != t:
         open(f, 'w').write(n)

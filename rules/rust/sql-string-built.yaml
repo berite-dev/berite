@@ -19,8 +19,146 @@ rules:
     mode: taint
     # BUILT: any string built at run time, for the known raw-SQL APIs. SQL: a built string whose text starts like a
     # statement, for an app's own query/execute wrapper (any receiver).
+    # >>> shared Rust request sources (rules/rust/README.md); edit in gen.py, not here
     pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: 'fn $FN(..., $W($P): $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $W($P): $M::$E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $M::$E<$X>, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $E
+              regex: ^(Query|Path|Json|Form|Multipart|TypedHeader|Request)$
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?!(\w+::)*([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid)$)
+          - pattern: $P
+      - patterns:
+          - pattern-either:
+              - pattern-inside: 'fn $FN(..., $W($P): $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $W($P): $M::$E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $M::$E<$X>, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $E
+              regex: ^(Query|Path|Json|Form|Multipart|TypedHeader|Request)$
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?!(\w+::)*([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid)$)
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(\w+::)*(HttpRequest|HeaderMap|Request|Uri|RawQuery)$
+          - pattern: $P
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(\w+::)*(HttpRequest|HeaderMap|Request|Uri|RawQuery)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&mut self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(mut self, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(\w+::)*Bytes$
+          - pattern: $P
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&mut self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(mut self, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(\w+::)*Bytes$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  #[$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+              - pattern-inside: |
+                  #[$RM::$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(get|post|put|delete|patch|head|route)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(\w+::)*(String|&str|&'\w+ str|Option<(String|&str|&'\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
+          - pattern: $P
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  #[$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+              - pattern-inside: |
+                  #[$RM::$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(get|post|put|delete|patch|head|route)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(\w+::)*(String|&str|&'\w+ str|Option<(String|&str|&'\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&mut self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(mut self, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(body|payload|raw_body)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(\w+::)*(String|Bytes)$
+          - pattern: $P
+      - patterns:
+          - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&mut self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(mut self, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(body|payload|raw_body)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(\w+::)*(String|Bytes)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      # this rule's own sources, reported only where no request data reaches the sink too (that is the taint
+      # rule's finding; unlabelled sources get the label __SOURCE__). exact: their parts don't carry the label
       - label: BUILT
+        exact: true
         pattern-either:
           - pattern: format!($S, $A, ...)
           # a method-call argument (x.trim()) keeps format!'s arguments raw tokens, so $S, $A don't match
@@ -35,8 +173,10 @@ rules:
               - pattern-not: '"..." + "..."'
           - pattern: '[...].concat()'
       - label: SQL
+        exact: true
         pattern-regex: '(?i)format!\(\s*"\s*(?:select|insert|update|delete|replace|merge|with)\s(?:[^"\\]|\\.)*"\s*,[^;{}]*'
       - label: SQL
+        exact: true
         patterns:
           - pattern-either:
               - pattern: format!($S, $A, ...)
@@ -47,8 +187,15 @@ rules:
           - metavariable-regex:
               metavariable: $S
               regex: (?i)^r?#*"\s*(select|insert|update|delete|replace|merge|with)\s(.|\n)*(\{|'$)
+    # with --taint-intrafile (the adapter's flag) taint is lost through a closure argument, e.g.
+    # req.headers().get(h).and_then(|v| v.to_str().ok()) (measured; opengrep --test runs without the flag)
+    pattern-propagators:
+      - pattern: let $TO = <... $FROM.$PM(|$PV| $PBODY) ...>;
+        from: $FROM
+        to: $TO
+    # <<< shared Rust request sources
     pattern-sinks:
-      - requires: BUILT
+      - requires: BUILT and not __SOURCE__
         patterns:
           - pattern-either:
               - pattern: diesel::sql_query($Q)
@@ -81,7 +228,7 @@ rules:
               #[$TESTATTR::test]
               async fn $TESTFN(...) { ... }
           # <<< Rust test code
-      - requires: SQL
+      - requires: SQL and not __SOURCE__
         patterns:
           - pattern: $C.$F($Q, ...)
           - metavariable-regex:

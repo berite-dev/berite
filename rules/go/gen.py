@@ -111,7 +111,10 @@ SANITIZERS = '''    # >>> shared Go sanitizers (rules/go/README.md); edit in gen
 
 for f in sorted(glob.glob(sys.argv[1] + '/*.yaml')):
     t = open(f).read()
-    n = re.sub(r'    # >>> shared Go request sources.*?    # <<< shared Go request sources\n', lambda m: SOURCES, t, flags=re.S)
+    # a pattern twin keeps its own paths (README), so it gets the sources without them
+    own = '\n    paths:' in t.split('# >>> shared Go request sources')[0]
+    src = re.sub(r'    # test code and vendored[^\n]*\n    paths:\n[^\n]*\n', '', SOURCES) if own else SOURCES
+    n = re.sub(r'    # >>> shared Go request sources.*?    # <<< shared Go request sources\n', lambda m: src, t, flags=re.S)
     n = re.sub(r'    # >>> shared Go sanitizers.*?    # <<< shared Go sanitizers\n', lambda m: SANITIZERS, n, flags=re.S)
     if n != t:
         open(f, 'w').write(n)

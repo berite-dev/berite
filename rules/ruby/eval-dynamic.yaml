@@ -17,27 +17,164 @@ rules:
     paths:
       # bin/ and script/ hold the operator's own command-line tools: their input is the operator's, not a user's
       exclude: ["*_spec.rb", "*_test.rb", "spec/", "test/", "bin/", "script/"]
-    patterns:
-      - pattern-either:
-          - pattern: eval($X, ...)
-          - pattern: Kernel.eval($X, ...)
-          - pattern: $B.eval($X, ...)
-          - pattern: instance_eval($X, ...)
-          - pattern: $O.instance_eval($X, ...)
-          - pattern: class_eval($X, ...)
-          - pattern: $O.class_eval($X, ...)
-          - pattern: module_eval($X, ...)
-          - pattern: $O.module_eval($X, ...)
-          - pattern: class_exec($X, ...)
-      # code generation with a file/line for backtraces names code-defined methods (attr helpers): not data
-      - pattern-not: $F($X, __FILE__, ...)
-      - pattern-not: $O.$F($X, __FILE__, ...)
-      - pattern-not: $F("...", ...)
-      - pattern-not: $O.$F("...", ...)
-      - metavariable-pattern:
-          metavariable: $X
-          patterns:
-            - pattern-not: |
-                "..."
-            - pattern-not-regex: ^:\w+$
-      - focus-metavariable: $X
+    mode: taint
+    pattern-sources:
+      # --- shared Ruby request sources: the same block in every Ruby taint rule ---
+      # Rails / Sinatra params (not a method's own parameter that happens to be called params)
+      - patterns:
+          - pattern-either:
+              - pattern: params
+              - pattern: cookies[...]
+          - pattern-not-inside: |
+              def $M(..., params, ...)
+                ...
+              end
+          - pattern-not-inside: |
+              def self.$M(..., params, ...)
+                ...
+              end
+          # a local variable assigned in the method (params = JSON.parse(...)) is not the request's params
+          - pattern-not-inside: |
+              params = $X
+              ...
+          # a block's own parameter (items.map { |params| ... }) is not the request's params
+          - pattern-not-inside: |
+              $X do |..., params, ...|
+                ...
+              end
+          - pattern-not-inside: |
+              $X { |..., params, ...| ... }
+          # nor a lambda's (->(params) { ... }); lambda { |params| } and proc are blocks, skipped above
+          - pattern-not-inside: |
+              ->(..., params, ...) { ... }
+      # the request object: Rails (request), Rack/Sinatra (request, req), Roda (request)
+      - patterns:
+          - pattern-either:
+              - pattern: $R.params
+              - pattern: $R.GET
+              - pattern: $R.POST
+              - pattern: $R.query_parameters
+              - pattern: $R.request_parameters
+              - pattern: $R.path_parameters
+              - pattern: $R.raw_post
+              - pattern: $R.body
+              - pattern: $R.headers
+              - pattern: $R.cookies
+              - pattern: $R.referer
+              - pattern: $R.referrer
+              - pattern: $R.url
+              - pattern: $R.original_url
+              - pattern: $R.fullpath
+              - pattern: $R.path
+              - pattern: $R.path_info
+              - pattern: $R.query_string
+              - pattern: $R.user_agent
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|rack_request)$
+      # Rack env: only the keys the client sets (headers, query, path); keys like "app.user" are set by the app
+      - patterns:
+          - pattern: $R.env[$K]
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|req|request|rack_request)$
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^["'](HTTP_|QUERY_STRING|PATH_INFO|REQUEST_URI|REQUEST_PATH|rack\.input)
+      # Roda: r is the request inside route / hash_branch blocks
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  route do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  route(...) do |r|
+                    ...
+                  end
+              - pattern-inside: |
+                  hash_branch(...) do |r|
+                    ...
+                  end
+          - pattern-either:
+              - pattern: r.params
+              - pattern: r.GET
+              - pattern: r.POST
+              - pattern: r.body
+              - pattern: r.cookies
+              - pattern: r.referrer
+              - pattern: r.url
+              - pattern: r.path
+              - pattern: r.query_string
+      # Roda typecast_params: the string and raw getters (int, pos_int, float, bool, date... are typed)
+      - patterns:
+          - pattern: typecast_params.$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(str|nonempty_str|str!|nonempty_str!|any|any!|array|array!|Hash|Hash!|file|file!)$
+      # Roda: a path segment captured with the String matcher, r.on "files", String do |name|
+      - patterns:
+          - pattern-inside: |
+              $R.$VERB(..., String, ...) do |..., $X, ...|
+                ...
+              end
+          - pattern: $X
+          # the routing tree's request (r), not OptionParser#on("--x", String) { |v| }
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(r|request)$
+      # --- end of the shared Ruby sources ---
+      # this rule's own pattern, reported only where no request data reaches it (that is the taint rule's
+      # finding; unlabelled sources get the label __SOURCE__). exact: its parts don't carry the label alone
+      - label: PATTERN
+        exact: true
+        patterns:
+          - pattern-either:
+              - pattern: eval($X, ...)
+              - pattern: Kernel.eval($X, ...)
+              - pattern: $B.eval($X, ...)
+              - pattern: instance_eval($X, ...)
+              - pattern: $O.instance_eval($X, ...)
+              - pattern: class_eval($X, ...)
+              - pattern: $O.class_eval($X, ...)
+              - pattern: module_eval($X, ...)
+              - pattern: $O.module_eval($X, ...)
+              - pattern: class_exec($X, ...)
+          # code generation with a file/line for backtraces names code-defined methods (attr helpers): not data
+          - pattern-not: $F($X, __FILE__, ...)
+          - pattern-not: $O.$F($X, __FILE__, ...)
+          - pattern-not: $F("...", ...)
+          - pattern-not: $O.$F("...", ...)
+          - metavariable-pattern:
+              metavariable: $X
+              patterns:
+                - pattern-not: |
+                    "..."
+                - pattern-not-regex: ^:\w+$
+          - focus-metavariable: $X
+    pattern-sinks:
+      - requires: PATTERN and not __SOURCE__
+        patterns:
+          - pattern-either:
+              - pattern: eval($X, ...)
+              - pattern: Kernel.eval($X, ...)
+              - pattern: $B.eval($X, ...)
+              - pattern: instance_eval($X, ...)
+              - pattern: $O.instance_eval($X, ...)
+              - pattern: class_eval($X, ...)
+              - pattern: $O.class_eval($X, ...)
+              - pattern: module_eval($X, ...)
+              - pattern: $O.module_eval($X, ...)
+              - pattern: class_exec($X, ...)
+          # code generation with a file/line for backtraces names code-defined methods (attr helpers): not data
+          - pattern-not: $F($X, __FILE__, ...)
+          - pattern-not: $O.$F($X, __FILE__, ...)
+          - pattern-not: $F("...", ...)
+          - pattern-not: $O.$F("...", ...)
+          - metavariable-pattern:
+              metavariable: $X
+              patterns:
+                - pattern-not: |
+                    "..."
+                - pattern-not-regex: ^:\w+$
+          - focus-metavariable: $X

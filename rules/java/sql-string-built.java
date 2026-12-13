@@ -30,3 +30,20 @@ class OrderDao {
         return null;
     }
 }
+
+// request data is sql-injection's finding; a value from elsewhere in the same handler is still this rule's
+@RestController
+class OwnerController {
+    private Connection conn;
+
+    @GetMapping("/orders")
+    public Object find(@RequestParam("owner") String owner) throws SQLException {
+        Statement st = conn.createStatement();
+        String fallback = settings.defaultOwner();
+        // ok: berite.java.sql-string-built
+        st.executeQuery("SELECT * FROM orders WHERE owner = '" + owner + "'");
+        // ruleid: berite.java.sql-string-built
+        st.executeQuery("SELECT * FROM orders WHERE owner = '" + fallback + "'");
+        return null;
+    }
+}

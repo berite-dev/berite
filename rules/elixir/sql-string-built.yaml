@@ -17,30 +17,139 @@ rules:
         ["%" <> name <> "%"]), or write the query with Ecto.Query and ^pinned values.
     paths:
       exclude: ["test/", "*_test.exs", "priv/repo/migrations/"]
-    patterns:
-      # the SQL text is the first argument of Repo.query and the second of Ecto.Adapters.SQL.query, Postgrex.query
-      # and MyXQL.query; the text checks below drop the other position (a module or a parameter list)
-      - pattern-either:
-          - pattern: $M.$F($Q, ...)
-          - pattern: $M.$F($R, $Q, ...)
-      - metavariable-regex:
-          metavariable: $M
-          regex: ^(Ecto\.Adapters\.SQL|Postgrex|MyXQL|(.*\.)?Repo)$
-      - metavariable-regex:
-          metavariable: $F
-          regex: ^(query|query!|query_many|query_many!|stream)$
-      # built in place ("... #{name} ..." or "..." <> name), or a variable assigned such text earlier; SET and SHOW
-      # take no parameters in PostgreSQL, so their values are always written into the text
-      - pattern-either:
-          - patterns:
+    mode: taint
+    # >>> shared Elixir request sources (rules/elixir/README.md); edit in gen.py, not here
+    pattern-sources:
+      # a Phoenix controller action's params: the argument after conn (also a map pattern on it), not a plug's opts
+      - patterns:
+          - pattern-either:
               - pattern-inside: |
-                  $Q = $S
-                  ...
-              - metavariable-regex:
-                  metavariable: $S
-                  regex: (?s)^("""|")(?!\s*(?i:set|show)\s).*(#\{\s*[a-z_]|"\s*<>\s*[a-z_])
-          - patterns:
-              - pattern-inside: $M.$F(..., $Q, ...)
-              - metavariable-regex:
-                  metavariable: $Q
-                  regex: (?s)^("""|")(?!\s*(?i:set|show)\s).*(#\{\s*[a-z_]|"\s*<>\s*[a-z_])
+                  def $A($C, $P) do
+                    ...
+                  end
+              - pattern-inside: |
+                  def $A($C, $P) when $G do
+                    ...
+                  end
+          - focus-metavariable: $P
+          - metavariable-regex:
+              metavariable: $C
+              regex: ^_?conn$
+          - metavariable-regex:
+              metavariable: $A
+              regex: ^(?!(call|init)$)
+      # LiveView callbacks: event and URL params
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  def handle_event($E, $P, $S) do
+                    ...
+                  end
+              - pattern-inside: |
+                  def handle_params($P, $U, $S) do
+                    ...
+                  end
+              - pattern-inside: |
+                  def mount($P, $SESSION, $S) do
+                    ...
+                  end
+          - focus-metavariable: $P
+      # the conn itself: params, headers, cookies, the path and query string
+      - patterns:
+          - pattern-either:
+              - pattern: $C.params
+              - pattern: $C.query_params
+              - pattern: $C.body_params
+              - pattern: $C.path_params
+              - pattern: $C.req_headers
+              - pattern: $C.req_cookies
+              - pattern: $C.cookies
+              - pattern: $C.query_string
+              - pattern: $C.request_path
+              - pattern: $C.path_info
+          - metavariable-regex:
+              metavariable: $C
+              regex: ^conn$
+      - pattern: get_req_header(...)
+      - pattern: Plug.Conn.get_req_header(...)
+      - pattern: read_body(...)
+      - pattern: Plug.Conn.read_body(...)
+    # <<< shared Elixir request sources
+      # this rule's own pattern, reported only where no request data reaches it (that is the taint rule's
+      # finding; unlabelled sources get the label __SOURCE__). exact: its parts don't carry the label alone
+      - label: PATTERN
+        exact: true
+        patterns:
+          # the SQL text is the first argument of Repo.query and the second of Ecto.Adapters.SQL.query, Postgrex.query
+          # and MyXQL.query; the text checks below drop the other position (a module or a parameter list)
+          - pattern-either:
+              - pattern: $M.$F($Q, ...)
+              - pattern: $M.$F($R, $Q, ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Ecto\.Adapters\.SQL|Postgrex|MyXQL|(.*\.)?Repo)$
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(query|query!|query_many|query_many!|stream)$
+          # built in place ("... #{name} ..." or "..." <> name), or a variable assigned such text earlier; SET and SHOW
+          # take no parameters in PostgreSQL, so their values are always written into the text
+          - pattern-either:
+              - patterns:
+                  - pattern-inside: |
+                      $Q = $S
+                      ...
+                  - metavariable-regex:
+                      metavariable: $S
+                      regex: (?s)^("""|")(?!\s*(?i:set|show)\s).*(#\{\s*[a-z_]|"\s*<>\s*[a-z_])
+              - patterns:
+                  - pattern-inside: $M.$F(..., $Q, ...)
+                  - metavariable-regex:
+                      metavariable: $Q
+                      regex: (?s)^("""|")(?!\s*(?i:set|show)\s).*(#\{\s*[a-z_]|"\s*<>\s*[a-z_])
+    # >>> shared Elixir app-call sanitizer (rules/elixir/README.md); edit in gen.py, not here
+    pattern-sanitizers:
+      # a call into the app's own modules (Accounts.get_user!, MyAppWeb.Router.Helpers...) returns app data, not the
+      # request text; standard library, Ecto, Phoenix, Plug and HTTP client calls pass request data through
+      - patterns:
+          - pattern: $MOD.$FN(...)
+          - metavariable-regex:
+              metavariable: $MOD
+              regex: ^(?!(Map|String|URI|Base|Keyword|List|Enum|Jason|Poison|Path|Kernel|Atom|Tuple|IO|File|Code|EEx|System|Port|Module|Postgrex|MyXQL|HTTPoison|Req|Tesla|Finch|Integer|Float)$)(?!(Ecto|Phoenix|Plug|Mint)([.]|$))(?!(.*[.])?Repo$)[A-Z]
+      # a value the app has checked: validate_redirect_uri(client, params["redirect_uri"])
+      - patterns:
+          - pattern: $FN(...)
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^_?(validate|verify|sanitize|whitelist|allowlist|allowed|safe)_
+    # <<< shared Elixir app-call sanitizer
+      - pattern: String.to_integer(...)
+      - pattern: Integer.parse(...)
+    pattern-sinks:
+      - requires: PATTERN and not __SOURCE__
+        patterns:
+          # the SQL text is the first argument of Repo.query and the second of Ecto.Adapters.SQL.query, Postgrex.query
+          # and MyXQL.query; the text checks below drop the other position (a module or a parameter list)
+          - pattern-either:
+              - pattern: $M.$F($Q, ...)
+              - pattern: $M.$F($R, $Q, ...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Ecto\.Adapters\.SQL|Postgrex|MyXQL|(.*\.)?Repo)$
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(query|query!|query_many|query_many!|stream)$
+          # built in place ("... #{name} ..." or "..." <> name), or a variable assigned such text earlier; SET and SHOW
+          # take no parameters in PostgreSQL, so their values are always written into the text
+          - pattern-either:
+              - patterns:
+                  - pattern-inside: |
+                      $Q = $S
+                      ...
+                  - metavariable-regex:
+                      metavariable: $S
+                      regex: (?s)^("""|")(?!\s*(?i:set|show)\s).*(#\{\s*[a-z_]|"\s*<>\s*[a-z_])
+              - patterns:
+                  - pattern-inside: $M.$F(..., $Q, ...)
+                  - metavariable-regex:
+                      metavariable: $Q
+                      regex: (?s)^("""|")(?!\s*(?i:set|show)\s).*(#\{\s*[a-z_]|"\s*<>\s*[a-z_])

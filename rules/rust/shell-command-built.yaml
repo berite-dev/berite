@@ -16,47 +16,241 @@ rules:
         needed, keep the script constant and pass values as positional parameters (sh -c 'cmd "$1"' sh value).
     paths:
       exclude: ["tests/", "benches/", "build.rs"]
-    patterns:
-      - pattern-either:
-          - pattern: $CMD::new($SH).arg($FLAG).arg($X)
-          - pattern: $CMD::new($SH).args([$FLAG, $X])
-          - pattern: $CMD::new($SH).args(&[$FLAG, $X])
-          - patterns:
+    mode: taint
+    # >>> shared Rust request sources (rules/rust/README.md); edit in gen.py, not here
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: 'fn $FN(..., $W($P): $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $W($P): $M::$E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $M::$E<$X>, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $E
+              regex: ^(Query|Path|Json|Form|Multipart|TypedHeader|Request)$
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?!(\w+::)*([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid)$)
+          - pattern: $P
+      - patterns:
+          - pattern-either:
+              - pattern-inside: 'fn $FN(..., $W($P): $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $W($P): $M::$E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $E<$X>, ...) { ... }'
+              - pattern-inside: 'fn $FN(..., $P: $M::$E<$X>, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $E
+              regex: ^(Query|Path|Json|Form|Multipart|TypedHeader|Request)$
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?!(\w+::)*([iu](8|16|32|64|128|size)|f32|f64|bool|Uuid)$)
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(\w+::)*(HttpRequest|HeaderMap|Request|Uri|RawQuery)$
+          - pattern: $P
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(\w+::)*(HttpRequest|HeaderMap|Request|Uri|RawQuery)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&mut self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(mut self, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(\w+::)*Bytes$
+          - pattern: $P
+      - patterns:
+          - pattern-inside: 'fn $FN(..., $P: $T, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&mut self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(mut self, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^&?(\w+::)*Bytes$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-either:
               - pattern-inside: |
-                  let mut $C = $CMD::new($SH);
-                  ...
-              - pattern-either:
-                  - pattern: $C.arg($FLAG).arg($X)
-                  - pattern: $C.args([$FLAG, $X])
-                  - pattern: $C.args(&[$FLAG, $X])
-      - metavariable-regex:
-          metavariable: $SH
-          regex: ^"(/bin/|/usr/bin/)?(sh|bash|zsh|dash|ksh|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)"$
-      - metavariable-regex:
-          metavariable: $FLAG
-          regex: ^"(-c|/C|/c|-Command|-lc)"$
-      - metavariable-pattern:
-          metavariable: $X
-          pattern-either:
-            - pattern: format!($S, $A, ...)
-            - pattern: '&format!($S, $A, ...)'
-            - patterns:
-                - pattern-either:
-                    - pattern: format!($S)
-                    - pattern: '&format!($S)'
-                - metavariable-regex:
-                    metavariable: $S
-                    regex: .*\{[A-Za-z_]
-            - pattern: $A + $B
-            - pattern: '&($A + $B)'
-            - pattern: '[...].concat()'
-            - pattern: '&[...].concat()'
-      # >>> Rust test code: #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
-      - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
-      - pattern-not-inside: |
-          #[test]
-          fn $TESTFN(...) { ... }
-      - pattern-not-inside: |
-          #[$TESTATTR::test]
-          async fn $TESTFN(...) { ... }
-      # <<< Rust test code
+                  #[$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+              - pattern-inside: |
+                  #[$RM::$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(get|post|put|delete|patch|head|route)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(\w+::)*(String|&str|&'\w+ str|Option<(String|&str|&'\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
+          - pattern: $P
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  #[$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+              - pattern-inside: |
+                  #[$RM::$ROUTE(...)]
+                  fn $FN(..., $P: $T, ...) { ... }
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: ^(get|post|put|delete|patch|head|route)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(\w+::)*(String|&str|&'\w+ str|Option<(String|&str|&'\w+ str)>|Vec<String>|Form<.*>|Json<.*>)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      - patterns:
+          - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&mut self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(mut self, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(body|payload|raw_body)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(\w+::)*(String|Bytes)$
+          - pattern: $P
+      - patterns:
+          - pattern-inside: 'async fn $FN(..., $P: $T, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(&mut self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(self, ...) { ... }'
+          - pattern-not-inside: 'fn $FN(mut self, ...) { ... }'
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(body|payload|raw_body)$
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^(\w+::)*(String|Bytes)$
+          - pattern-either:
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*?,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+              - pattern-regex: 'format!\(\s*"(?:[^"\\]|\\.)*"(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*,\s*[&*]*(?P<A>[A-Za-z_]\w*)\s*[.\[](?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*\)'
+          - metavariable-comparison:
+              comparison: str($A) == str($P)
+      # this rule's own pattern, reported only where no request data reaches it (that is the taint rule's
+      # finding; unlabelled sources get the label __SOURCE__). exact: its parts don't carry the label alone
+      - label: PATTERN
+        exact: true
+        patterns:
+          - pattern-either:
+              - pattern: $CMD::new($SH).arg($FLAG).arg($X)
+              - pattern: $CMD::new($SH).args([$FLAG, $X])
+              - pattern: $CMD::new($SH).args(&[$FLAG, $X])
+              - patterns:
+                  - pattern-inside: |
+                      let mut $C = $CMD::new($SH);
+                      ...
+                  - pattern-either:
+                      - pattern: $C.arg($FLAG).arg($X)
+                      - pattern: $C.args([$FLAG, $X])
+                      - pattern: $C.args(&[$FLAG, $X])
+          - metavariable-regex:
+              metavariable: $SH
+              regex: ^"(/bin/|/usr/bin/)?(sh|bash|zsh|dash|ksh|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)"$
+          - metavariable-regex:
+              metavariable: $FLAG
+              regex: ^"(-c|/C|/c|-Command|-lc)"$
+          - metavariable-pattern:
+              metavariable: $X
+              pattern-either:
+                - pattern: format!($S, $A, ...)
+                - pattern: '&format!($S, $A, ...)'
+                - patterns:
+                    - pattern-either:
+                        - pattern: format!($S)
+                        - pattern: '&format!($S)'
+                    - metavariable-regex:
+                        metavariable: $S
+                        regex: .*\{[A-Za-z_]
+                - pattern: $A + $B
+                - pattern: '&($A + $B)'
+                - pattern: '[...].concat()'
+                - pattern: '&[...].concat()'
+          # >>> Rust test code: #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+          - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+          - pattern-not-inside: |
+              #[test]
+              fn $TESTFN(...) { ... }
+          - pattern-not-inside: |
+              #[$TESTATTR::test]
+              async fn $TESTFN(...) { ... }
+          # <<< Rust test code
+    # with --taint-intrafile (the adapter's flag) taint is lost through a closure argument, e.g.
+    # req.headers().get(h).and_then(|v| v.to_str().ok()) (measured; opengrep --test runs without the flag)
+    pattern-propagators:
+      - pattern: let $TO = <... $FROM.$PM(|$PV| $PBODY) ...>;
+        from: $FROM
+        to: $TO
+    # <<< shared Rust request sources
+    pattern-sinks:
+      - requires: PATTERN and not __SOURCE__
+        patterns:
+          - pattern-either:
+              - pattern: $CMD::new($SH).arg($FLAG).arg($X)
+              - pattern: $CMD::new($SH).args([$FLAG, $X])
+              - pattern: $CMD::new($SH).args(&[$FLAG, $X])
+              - patterns:
+                  - pattern-inside: |
+                      let mut $C = $CMD::new($SH);
+                      ...
+                  - pattern-either:
+                      - pattern: $C.arg($FLAG).arg($X)
+                      - pattern: $C.args([$FLAG, $X])
+                      - pattern: $C.args(&[$FLAG, $X])
+          - metavariable-regex:
+              metavariable: $SH
+              regex: ^"(/bin/|/usr/bin/)?(sh|bash|zsh|dash|ksh|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)"$
+          - metavariable-regex:
+              metavariable: $FLAG
+              regex: ^"(-c|/C|/c|-Command|-lc)"$
+          - metavariable-pattern:
+              metavariable: $X
+              pattern-either:
+                - pattern: format!($S, $A, ...)
+                - pattern: '&format!($S, $A, ...)'
+                - patterns:
+                    - pattern-either:
+                        - pattern: format!($S)
+                        - pattern: '&format!($S)'
+                    - metavariable-regex:
+                        metavariable: $S
+                        regex: .*\{[A-Za-z_]
+                - pattern: $A + $B
+                - pattern: '&($A + $B)'
+                - pattern: '[...].concat()'
+                - pattern: '&[...].concat()'
+          # >>> Rust test code: #[cfg(test)] modules, #[test]/#[tokio::test] functions; edit in gen.py, not here
+          - pattern-not-regex: (?sm)^([ \t]*)#\[cfg\((all\()?test\b[^\]]*\]\s*(pub(\([\w:]+\))?\s+)?mod\s+\w+\s*\{.*?\n\1\}
+          - pattern-not-inside: |
+              #[test]
+              fn $TESTFN(...) { ... }
+          - pattern-not-inside: |
+              #[$TESTATTR::test]
+              async fn $TESTFN(...) { ... }
+          # <<< Rust test code

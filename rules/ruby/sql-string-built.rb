@@ -25,3 +25,14 @@ class Report
     DB[:"reports_#{sort}"].count
   end
 end
+
+# request data is sql-injection's finding; a value from elsewhere in the same action is still this rule's
+class ReportsController < ApplicationController
+  def index
+    owner = Setting.default_owner
+    # ok: berite.ruby.sql-string-built
+    @mine = Report.where("owner = '#{params[:owner]}'")
+    # ruleid: berite.ruby.sql-string-built
+    @theirs = Report.where("owner = '#{owner}'")
+  end
+end

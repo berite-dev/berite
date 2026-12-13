@@ -50,3 +50,15 @@ fn find(store: &Store, name: &Name) -> Vec<Row> {
     // ruleid: berite.rust.sql-string-built
     store.query_rows(&format!("SELECT id FROM items WHERE name = '{}'", name.as_str()))
 }
+
+// request data is sql-injection's finding; a value from elsewhere in the same handler is still this rule's
+async fn axum_rename(Query(p): Query<Rename>, State(pool): State<PgPool>) -> String {
+    let theirs = format!("UPDATE tags SET name = '{}'", p.name);
+    // ok: berite.rust.sql-string-built
+    sqlx::query(&theirs).execute(&pool).await.unwrap();
+    let tag = load_default_tag();
+    let ours = format!("UPDATE tags SET name = '{}'", tag);
+    // ruleid: berite.rust.sql-string-built
+    sqlx::query(&ours).execute(&pool).await.unwrap();
+    String::new()
+}

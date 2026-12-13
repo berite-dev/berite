@@ -22,3 +22,14 @@ class Calculator
     RUBY
   end
 end
+
+# request data is code-injection's finding; a value from elsewhere in the same action is still this rule's
+class FormulasController < ApplicationController
+  def show
+    stored = Setting.formula
+    # ok: berite.ruby.eval-dynamic
+    eval(params[:expr])
+    # ruleid: berite.ruby.eval-dynamic
+    eval(stored)
+  end
+end

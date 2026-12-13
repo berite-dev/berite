@@ -19,3 +19,13 @@ def backup(path, host):
     # ok: berite.python.shell-command-built
     subprocess.call(f"scp /tmp/b.tgz {host}:", shell=False)
     return out
+
+
+# request data is command-injection's finding; a value from elsewhere in the same view is still this rule's
+@app.route("/ping")
+def ping():
+    gateway = load_gateway()
+    # ok: berite.python.shell-command-built
+    os.system("ping -c 1 " + request.args["host"])
+    # ruleid: berite.python.shell-command-built
+    os.system("ping -c 1 " + gateway)

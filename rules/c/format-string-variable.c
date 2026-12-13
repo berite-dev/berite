@@ -28,3 +28,15 @@ void report(const char *msg, const char *path) {
   // ok: berite.c.format-string-variable
   fputs(msg, stdout);
 }
+
+// request data is format-string-input's finding; a value from elsewhere in the same function is still this rule's
+void log_request(int fd, const char *note) {
+  char req[256];
+  recv(fd, req, sizeof req - 1, 0);
+  // ok: berite.c.format-string-variable
+  syslog(LOG_INFO, req);
+  // ruleid: berite.c.format-string-variable
+  syslog(LOG_INFO, note);
+  // ruleid: berite.c.format-string-variable
+  snprintf(req, sizeof req, note);
+}

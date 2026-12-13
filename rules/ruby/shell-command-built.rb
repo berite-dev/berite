@@ -20,3 +20,14 @@ class Backup
     out
   end
 end
+
+# request data is command-injection's finding; a value from elsewhere in the same action is still this rule's
+class ToolsController < ApplicationController
+  def ping
+    gateway = Setting.gateway
+    # ok: berite.ruby.shell-command-built
+    system("ping -c 1 #{params[:host]}")
+    # ruleid: berite.ruby.shell-command-built
+    system("ping -c 1 #{gateway}")
+  end
+end
