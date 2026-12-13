@@ -50,6 +50,8 @@ Berite moved from PostgreSQL 18 (volume `pg18`) to PostgreSQL 19 (volume `pg19`)
 
 If you skip it, nothing is lost, but Berite starts on a new, empty database: see [Berite shows no scans after an upgrade](troubleshooting.md#berite-shows-no-scans-after-an-upgrade).
 
+If `docker compose up` stops with `service "migrate" didn't complete successfully: exit 1` and `docker compose logs migrate` shows `not migrating: this PostgreSQL 19 database is empty and PostgreSQL 18's data is still in volume <project>_pg18`, this section was skipped and Berite didn't start: follow [Berite shows no scans after an upgrade](troubleshooting.md#berite-shows-no-scans-after-an-upgrade).
+
 We tested these steps, and the way back below, on a 0.5.2 install with a scanned repository (48 findings, one ignored as a false positive and one as an accepted risk), a registered GitHub repository with a webhook delivery, and a cloud scan of an AWS emulator (208 findings). Every table, sequence, owner and grant, the database roles and the C collation came across identical. Both ignored findings stayed ignored after a rescan, the API token and the webhook secret kept working, and a new cloud scan with the same credentials found the same 208 findings.
 
 Steps 1 to 3 run on the version you have now, before you get the new one.

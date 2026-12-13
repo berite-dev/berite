@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/berite-dev/berite/internal/db"
+	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/mcp"
 	"github.com/berite-dev/berite/internal/scan"
 	"github.com/berite-dev/berite/internal/web"
@@ -400,5 +402,50 @@ func TestMCPRoutes(t *testing.T) {
 		if w.Body.String() != "site" {
 			t.Errorf("%s: GET / %d", mode, w.Code)
 		}
+	}
+}
+
+// migrate asks only GET /v1.45/volumes/<vol>: 404 migrates, 200 stops with the upgrade error, and any other answer
+// or no socket at all stops with a different one (never migrate on a guess).
+func TestPG18Left(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := 0
+	var got []string
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.RequestURI())
+		w.WriteHeader(status)
+		w.Write([]byte(`{"message":"hostile body text"}`)) // must never reach migrate's log line
+	})}
+	go srv.Serve(ln)
+	defer srv.Close()
+	ctx := context.Background()
+	for _, c := range []struct {
+		status int
+		want   string // "" = migrate
+	}{
+		{404, ""},
+		{200, "PostgreSQL 18's data is still in volume p_pg18; follow 'Upgrade to PostgreSQL 19' in the docs (Run, then Upgrading)"},
+		{403, "can't tell whether volume p_pg18 (PostgreSQL 18's data) exists: docker api 403"},
+		{500, "can't tell whether volume p_pg18 (PostgreSQL 18's data) exists: docker api 500"},
+	} {
+		status, got = c.status, nil
+		err := pg18Left(ctx, docker.New(sock), "p_pg18")
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%d: err = %v, want %q", c.status, err, c.want)
+		}
+		if err != nil && strings.Contains(err.Error(), "hostile") {
+			t.Errorf("%d: the response body reached the error: %v", c.status, err)
+		}
+		if !slices.Equal(got, []string{"GET /v1.45/volumes/p_pg18"}) {
+			t.Errorf("%d: calls = %q", c.status, got)
+		}
+	}
+	if err := pg18Left(ctx, docker.New(filepath.Join(t.TempDir(), "none.sock")), "p_pg18"); err == nil ||
+		!strings.Contains(err.Error(), "can't tell whether volume p_pg18") {
+		t.Errorf("no socket: err = %v", err)
 	}
 }

@@ -232,6 +232,18 @@ func (c *Client) ImageID(ctx context.Context, ref string) (string, error) {
 	return img.Id, err
 }
 
+// VolumeExists inspects a volume by name (GET /volumes/{name}, read-only): 200 true, 404 false, anything else an error.
+func (c *Client) VolumeExists(ctx context.Context, name string) (bool, error) {
+	err := c.do(ctx, http.MethodGet, "/volumes/"+url.PathEscape(name), nil, nil)
+	if e, ok := err.(*apiError); ok {
+		if e.status == http.StatusNotFound {
+			return false, nil
+		}
+		return false, fmt.Errorf("docker api %d", e.status) // status only: migrate logs this error
+	}
+	return err == nil, err
+}
+
 // ExportImage streams `docker save` of one image (GET /images/{id}/get, read-only) into w, at most max bytes.
 func (c *Client) ExportImage(ctx context.Context, id string, w io.Writer, max int64) error {
 	resp, err := c.req(ctx, http.MethodGet, "/images/"+id+"/get", nil)
