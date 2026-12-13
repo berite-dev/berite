@@ -9,6 +9,7 @@ import (
 	"io"
 	"iter"
 	"maps"
+	"net/url"
 	"strings"
 
 	"github.com/berite-dev/berite/internal/jsonstream"
@@ -76,7 +77,8 @@ type Out struct {
 	RuleID      string // canonical vuln id, or the secret rule id
 	Level       string // error | warning | note
 	Message     string
-	URI         string   // file relative to the scanned dir, or the URL of a dast finding; "" = none
+	URI         string   // file relative to the scanned dir (written percent-encoded), or the URL of a dast finding; "" = none
+	URL         bool     // URI is a dast URL, written as it is
 	Line        int      // 0 = none
 	Package     string   // purl of a dependency finding; "" = none
 	Fingerprint string   // Berite's finding fingerprint; "" = none
@@ -155,6 +157,9 @@ func result(o Out) any {
 	if o.URI != "" {
 		loc.PhysicalLocation = &physical{}
 		loc.PhysicalLocation.ArtifactLocation.URI = o.URI
+		if !o.URL { // uri is a URI reference: a raw "C#/a.cs" reads back as the file "C"
+			loc.PhysicalLocation.ArtifactLocation.URI = (&url.URL{Path: o.URI}).String()
+		}
 		if o.Line > 0 {
 			loc.PhysicalLocation.Region = &region{o.Line}
 		}

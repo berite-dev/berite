@@ -1699,7 +1699,7 @@ func (s *Service) writeSARIF(ctx context.Context, scanID int64, dst string, eolG
 			if serr = rows.Scan(&o.RuleID, &o.Message, &o.URI, &o.Line, &sev, &o.Package, &o.Fingerprint, &o.FixedIn, &o.Suppressed, &inSource, &o.Sources, &resource, &kind, &desc, &o.Props); serr != nil {
 				return
 			}
-			o.InSource = inSource != nil && *inSource
+			o.InSource, o.URL = inSource != nil && *inSource, kind == "dast"
 			for i := range o.Sources {
 				o.Sources[i].Version = versions[o.Sources[i].Scanner]
 			}

@@ -184,7 +184,7 @@ func TestImportPath(t *testing.T) {
 		"app/db.py": "app/db.py", "./app/db.py": "app/db.py", "src/a%20b.py": "src/a b.py", "a/./b/../c.py": "a/c.py", "a.py?x=1#f": "a.py",
 		"/etc/passwd": "", "file:///etc/passwd": "", "file:app.py": "", "http://evil.test/x.py": "", "//evil.test/x": "",
 		"../x.py": "", "a/../../x.py": "", "%2e%2e/x.py": "", "..": "", ".": "", "": "", `C:\x\y.py`: "", `a\..\..\x`: "",
-		"a%00.py": "", "a%0a.py": "", strings.Repeat("a/", 600) + "x": "",
+		"a%00.py": "", "a%0a.py": "", "%2Fetc/passwd": "", "..%2Fx.py": "", "a/..%2F..%2Fx.py": "", "C%23/P.cs": "C#/P.cs", "100%25.py": "100%.py", strings.Repeat("a/", 600) + "x": "",
 		"src/\u202eyp.exe": "src/yp.exe", "src/%E2%80%AEyp.exe": "src/yp.exe", "a\u200b.py": "a.py", "..\u200b/x.py": "", "a%ff.py": "",
 		// not Cf, still hidden: variation selectors, a Hangul filler, CGJ, a Mongolian FVS, a line separator
 		"s\ufe0f\U000e0100\u3164\u034f\u180b\u2028.py": "s.py",
@@ -192,6 +192,43 @@ func TestImportPath(t *testing.T) {
 		if got := importPath(uri); got != want {
 			t.Errorf("importPath(%q) = %q, want %q", uri, got, want)
 		}
+	}
+}
+
+// TestSARIFRoundTrip: Berite's own import reads back each file of its export, however it is named; a dast URL is
+// written as it is (and the import, which takes only relative paths, drops it).
+func TestSARIFRoundTrip(t *testing.T) {
+	files := []string{"C#/Program.cs", "100%.py", "src/x?.go", "my file.py", "src/ünï 文件.go", "a:b.go", "src/#x.go", "/layer/etc/key"}
+	var outs []sarif.Out
+	for _, f := range files {
+		outs = append(outs, sarif.Out{RuleID: "r", Level: "warning", Message: f, URI: f, Line: 3})
+	}
+	dast := "http://app.test:8080/a b/?q=1#frag"
+	outs = append(outs, sarif.Out{RuleID: "r", Level: "warning", Message: dast, URI: dast, URL: true})
+	var buf strings.Builder
+	if err := sarif.Write(&buf, sarif.Tool{Name: "Berite"}, nil, slices.Values(outs)); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]sastReport{}
+	if err := sarif.Import(strings.NewReader(buf.String()), func(string) error { return nil }, func(_ string, rule *sarif.Rule, f *sarif.Finding) error {
+		got[f.Message.Text] = importReport(rule, f)
+		return nil
+	}); err != nil {
+		t.Fatalf("import of the export: %v\n%s", err, buf.String())
+	}
+	for _, f := range files[:len(files)-1] {
+		if r := got[f]; r.file != f || r.line != 3 {
+			t.Errorf("%q came back as file %q line %d", f, r.file, r.line)
+		}
+	}
+	if r, ok := got["/layer/etc/key"]; !ok || r.file != "" { // an image path stays absolute, which the import never takes
+		t.Errorf("absolute image path came back as %q (present %v)", r.file, ok)
+	}
+	if !strings.Contains(buf.String(), `"uri":"`+dast+`"`) {
+		t.Errorf("dast URL not written as it is:\n%s", buf.String())
+	}
+	if r, ok := got[dast]; !ok || r.file != "" {
+		t.Errorf("dast URL came back as file %q (present %v)", r.file, ok)
 	}
 }
 
