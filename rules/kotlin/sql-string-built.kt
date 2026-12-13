@@ -25,3 +25,18 @@ class OrderDao(private val jdbcTemplate: JdbcTemplate) {
         const val TABLE = "orders"
     }
 }
+
+// request data is sql-injection's finding; a value from elsewhere in the same handler is still this rule's
+@RestController
+class OwnerController(private val jdbcTemplate: JdbcTemplate) {
+    @GetMapping("/orders")
+    fun find(@RequestParam("owner") owner: String, conn: Connection): Any {
+        val st = conn.createStatement()
+        val fallback = settings.defaultOwner()
+        // ok: berite.kotlin.sql-string-built
+        st.executeQuery("SELECT * FROM orders WHERE owner = '$owner'")
+        // ruleid: berite.kotlin.sql-string-built
+        st.executeQuery("SELECT * FROM orders WHERE owner = '$fallback'")
+        return Unit
+    }
+}

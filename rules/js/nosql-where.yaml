@@ -16,16 +16,141 @@ rules:
       fix_hint: >-
         Replace $where with ordinary query operators ($eq, $in, $expr). If $where is unavoidable, pass a constant
         function and never splice values into its source.
-    patterns:
+    mode: taint
+    pattern-sources:
+      # --- shared framework sources: the same block in every taint rule ---
+      # plain Node http: the request URL (also parsed: new URL(req.url, base), url.parse(req.url, true).query)
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.url
+              - pattern: $REQ.originalUrl
+              - pattern: $REQ.path
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|context|context\.request)$
+      # NestJS: a handler parameter bound with @Query() / @Body() / @Param() / @Headers() / @Cookies()
+      - patterns:
+          - pattern-inside: |
+              function $M(..., @$D(...) $P: $T, ...) { ... }
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $D
+              regex: ^(Query|Body|Param|Headers|Cookies)$
+      # Next.js route handler: the dynamic segments, GET(request, { params })
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $F($R, {..., $P, ...}: $T, ...) { ... }
+              - pattern-inside: |
+                  function $F($R, {..., $P, ...}, ...) { ... }
+              - pattern-inside: |
+                  ($R, {..., $P, ...}: $T, ...) => { ... }
+              - pattern-inside: |
+                  ($R, {..., $P, ...}, ...) => { ... }
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^_?(req|request)$
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^params$
+      # Next.js page: Page({ searchParams })
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $F({..., $P, ...}: $T, ...) { ... }
+              - pattern-inside: |
+                  function $F({..., $P, ...}, ...) { ... }
+              - pattern-inside: |
+                  ({..., $P, ...}: $T, ...) => { ... }
+              - pattern-inside: |
+                  ({..., $P, ...}, ...) => { ... }
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^searchParams$
+      # Next.js Server Action: formData.get('field')
       - pattern-either:
-          - pattern: '{..., $where: $X, ...}'
-          - pattern: $Q.$where($X)
-      - pattern-not: '{..., $where: "...", ...}'
-      - pattern-not: '{..., $where: function (...) { ... }, ...}'
-      - pattern-not: '{..., $where: (...) => $Y, ...}'
-      - pattern-not: $Q.$where("...")
-      - pattern-not: $Q.$where(function (...) { ... })
-      - pattern-not: '{..., $where: "..." + Number(...), ...}'
-      - pattern-not: '{..., $where: "..." + parseInt(...), ...}'
-      - pattern-not: '{..., $where: "..." + parseFloat(...), ...}'
-      - focus-metavariable: $X
+          - pattern: formData.get(...)
+          - pattern: formData.getAll(...)
+      # --- end of the shared block ---
+      # destructured handler parameters: ({ query, body }: Request, res) => ..., ({ params }, res) => ...
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          ({..., $P, ...}: $T, ...) => { ... }
+                      - pattern-inside: |
+                          function $F({..., $P, ...}: $T, ...) { ... }
+                  - metavariable-regex:
+                      metavariable: $T
+                      regex: ^(.*Request.*|Req)$
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          ({..., $P, ...}, $RES, ...) => { ... }
+                      - pattern-inside: |
+                          function $F({..., $P, ...}, $RES, ...) { ... }
+                  - metavariable-regex:
+                      metavariable: $RES
+                      regex: ^(res|response|resp|reply)$
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(query|body|cookies|headers)$
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+              - pattern: $REQ.cookies
+              - pattern: $REQ.json()
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|context|context\.request)$
+      # this rule's own pattern, reported only where no request data reaches it (that is the taint rule's
+      # finding; unlabelled sources get the label __SOURCE__). exact: its parts don't carry the label alone
+      - label: PATTERN
+        exact: true
+        patterns:
+          - pattern-either:
+              - pattern: '{..., $where: $X, ...}'
+              - pattern: $Q.$where($X)
+          - pattern-not: '{..., $where: "...", ...}'
+          - pattern-not: '{..., $where: function (...) { ... }, ...}'
+          - pattern-not: '{..., $where: (...) => $Y, ...}'
+          - pattern-not: $Q.$where("...")
+          - pattern-not: $Q.$where(function (...) { ... })
+          - pattern-not: '{..., $where: "..." + Number(...), ...}'
+          - pattern-not: '{..., $where: "..." + parseInt(...), ...}'
+          - pattern-not: '{..., $where: "..." + parseFloat(...), ...}'
+          - focus-metavariable: $X
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: String(...)
+          - pattern: Number(...)
+          - pattern: parseInt(...)
+          - pattern: parseFloat(...)
+          - pattern: $X.toString()
+          - pattern: sanitize(...)
+          - pattern: mongoSanitize(...)
+          - pattern: $M.sanitize(...)
+          - pattern: ObjectId(...)
+          - pattern: new ObjectId(...)
+          - pattern: new $T.ObjectId(...)
+          - pattern: $X.length
+    pattern-sinks:
+      - requires: PATTERN and not __SOURCE__
+        patterns:
+          - pattern-either:
+              - pattern: '{..., $where: $X, ...}'
+              - pattern: $Q.$where($X)
+          - pattern-not: '{..., $where: "...", ...}'
+          - pattern-not: '{..., $where: function (...) { ... }, ...}'
+          - pattern-not: '{..., $where: (...) => $Y, ...}'
+          - pattern-not: $Q.$where("...")
+          - pattern-not: $Q.$where(function (...) { ... })
+          - pattern-not: '{..., $where: "..." + Number(...), ...}'
+          - pattern-not: '{..., $where: "..." + parseInt(...), ...}'
+          - pattern-not: '{..., $where: "..." + parseFloat(...), ...}'
+          - focus-metavariable: $X

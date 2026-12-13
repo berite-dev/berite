@@ -31,3 +31,14 @@ function find($conn, $id, $table)
     // ok: berite.php.sql-string-built
     User::query()->orderByRaw('FIELD(id, ' . implode(',', array_map('intval', $ids)) . ')');
 }
+
+// request data is sql-injection's finding; a value from elsewhere in the same function is still this rule's
+function search_owner($conn)
+{
+    $name = $_GET['name'];
+    $owner = load_owner();
+    // ok: berite.php.sql-string-built
+    mysqli_query($conn, "SELECT * FROM users WHERE name = '$name'");
+    // ruleid: berite.php.sql-string-built
+    mysqli_query($conn, "SELECT * FROM users WHERE owner = '$owner'");
+}

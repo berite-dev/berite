@@ -40,3 +40,18 @@ defmodule Shop.Catalog do
     Ecto.Adapters.SQL.query!(Repo, q, [])
   end
 end
+
+# request data is sql-injection's finding; a value from elsewhere in the same action is still this rule's
+defmodule ShopWeb.OwnerController do
+  use ShopWeb, :controller
+  alias Shop.Repo
+
+  def show(conn, params) do
+    owner = Shop.Settings.default_owner()
+    # ok: berite.elixir.sql-string-built
+    Repo.query!("SELECT * FROM products WHERE owner = '" <> params["owner"] <> "'")
+    # ruleid: berite.elixir.sql-string-built
+    Repo.query!("SELECT * FROM products WHERE owner = '" <> owner <> "'")
+    json(conn, %{})
+  end
+end

@@ -16,64 +16,214 @@ rules:
         to a fixed list.
     paths:
       exclude: ["*_test.go", "testdata/", "vendor/", "migrations/"]
-    patterns:
-      - pattern-either:
-          # built inline in the call (the query first, or after a context)
-          - patterns:
-              - pattern-either:
-                  - pattern: $DB.$M($Q, ...)
-                  - pattern: $DB.$M($CTX, $Q, ...)
-              - metavariable-regex:
-                  metavariable: $M
-                  regex: ^(Query|QueryRow|Exec|Prepare|QueryContext|QueryRowContext|ExecContext|PrepareContext|Queryx|QueryRowx|QueryxContext|QueryRowxContext|MustExec|NamedExec|NamedQuery|Raw|Select|Get|SelectContext|GetContext)$
-          # built in a variable first: the finding is where the text is built
-          - patterns:
-              - pattern-either:
-                  - pattern-inside: |
-                      $V := $Q
-                      ...
-                      $DB.$M($V, ...)
-                  - pattern-inside: |
-                      $V := $Q
-                      ...
-                      $DB.$M($CTX, $V, ...)
-                  - pattern-inside: |
-                      $V = $Q
-                      ...
-                      $DB.$M($V, ...)
-                  - pattern-inside: |
-                      $V = $Q
-                      ...
-                      $DB.$M($CTX, $V, ...)
-              - metavariable-regex:
-                  metavariable: $M
-                  regex: ^(Query|QueryRow|Exec|Prepare|QueryContext|QueryRowContext|ExecContext|PrepareContext|Queryx|QueryRowx|QueryxContext|QueryRowxContext|MustExec|NamedExec|NamedQuery|Raw)$
-              - pattern-either:
-                  - pattern: $V := $Q
-                  - pattern: $V = $Q
-      - metavariable-pattern:
-          metavariable: $Q
-          patterns:
-            - pattern-either:
-                - pattern: fmt.Sprintf("$S", ...)
-                - pattern: '"$S" + $X'
-            # only numbers or placeholders formatted in
-            - pattern-not: fmt.Sprintf("$S", strings.Join(...))
-            - pattern-not: fmt.Sprintf("$S", strings.Repeat(...))
-            - pattern-not: fmt.Sprintf("$S", strings.Repeat(...) + $Y)
-            - pattern-not: '"$S" + strings.Repeat(...)'
-            - pattern-not: '"$S" + strings.Join(...)'
-            - pattern-not: '"$S" + strconv.Itoa(...)'
-            # a part built by a call (a condition builder, an identifier quoter) is not a plain value
-            - pattern-not: '"$S" + $F(...)'
-            - pattern-not: '"$S" + $F(...) + "$T"'
-      # the text starts like a query
-      - metavariable-regex:
-          metavariable: $Q
-          regex: (?is)^(fmt\.Sprintf\()?\s*["`]\s*(select|insert|update|delete|replace|merge|with)\s
-      # a value named like a column, table or sort order is usually the app's own identifier (the taint rule still
-      # reports one that comes from a request)
-      - metavariable-regex:
-          metavariable: $Q
-          regex: (?is)^(?!.*([+,]\s*[\w.]*(column|table|order|sort|field|cols|limit|offset)\w*\s*([+,)]|$)))
-      - focus-metavariable: $Q
+    mode: taint
+    # >>> shared Go request sources (rules/go/README.md); edit in gen.py, not here
+    pattern-sources:
+      # net/http: what the client sets on an *http.Request (form and query values, body, headers, cookies, URL)
+      - patterns:
+          - pattern: "($R : *http.Request).$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(FormValue|PostFormValue|FormFile|Cookie|Cookies|Referer|UserAgent|PathValue|MultipartReader|BasicAuth)$
+      - patterns:
+          - pattern: "($R : *http.Request).$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # gin
+      - patterns:
+          - pattern-either:
+              - pattern: "($C : *gin.Context).$M(...)"
+              - pattern: "($C : *gin.Context).Request.$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Query|DefaultQuery|GetQuery|QueryArray|GetQueryArray|QueryMap|GetQueryMap|Param|PostForm|DefaultPostForm|GetPostForm|PostFormArray|GetPostFormArray|PostFormMap|GetPostFormMap|FormFile|MultipartForm|GetHeader|Cookie|GetRawData)$
+      - patterns:
+          - pattern: "($C : *gin.Context).Request.$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # echo
+      - patterns:
+          - pattern-either:
+              - pattern: "($C : echo.Context).$M(...)"
+              - pattern: "($C : echo.Context).Request().$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(QueryParam|QueryParams|QueryString|Param|ParamValues|FormValue|FormParams|FormFile|MultipartForm|Cookie|Cookies)$
+      - patterns:
+          - pattern: "($C : echo.Context).Request().$F"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(Form|PostForm|MultipartForm|Body|Header|URL|Host|RequestURI|Trailer)$
+      # fiber
+      - patterns:
+          - pattern: "($C : *fiber.Ctx).$M(...)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Params|Query|Queries|FormValue|FormFile|Body|BodyRaw|Get|Cookies|OriginalURL|Path|AllParams)$
+      # chi, gorilla/mux and httprouter path parameters
+      - pattern: chi.URLParam(...)
+      - pattern: chi.URLParamFromCtx(...)
+      - pattern: mux.Vars(...)
+      - pattern: "($P : httprouter.Params).ByName(...)"
+      # a struct the framework fills from the body, query or path (c.ShouldBindJSON(&req))
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: "($C : *gin.Context).$M(&$X, ...)"
+              - pattern: "($C : echo.Context).$M(&$X)"
+              - pattern: "($C : *fiber.Ctx).$M(&$X)"
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(Bind|BindJSON|BindXML|BindQuery|BindUri|BindHeader|BindWith|ShouldBind|ShouldBindJSON|ShouldBindXML|ShouldBindQuery|ShouldBindUri|ShouldBindHeader|ShouldBindWith|ShouldBindBodyWith|BodyParser|QueryParser|ParamsParser|ReqHeaderParser)$
+          - focus-metavariable: $X
+      - by-side-effect: true
+        patterns:
+          - pattern: "json.NewDecoder(($R : *http.Request).Body).Decode(&$X)"
+          - focus-metavariable: $X
+    # <<< shared Go request sources
+      # this rule's own pattern, reported only where no request data reaches it (that is the taint rule's
+      # finding; unlabelled sources get the label __SOURCE__). exact: its parts don't carry the label alone
+      - label: PATTERN
+        exact: true
+        patterns:
+          - pattern-either:
+              # built inline in the call (the query first, or after a context)
+              - patterns:
+                  - pattern-either:
+                      - pattern: $DB.$M($Q, ...)
+                      - pattern: $DB.$M($CTX, $Q, ...)
+                  - metavariable-regex:
+                      metavariable: $M
+                      regex: ^(Query|QueryRow|Exec|Prepare|QueryContext|QueryRowContext|ExecContext|PrepareContext|Queryx|QueryRowx|QueryxContext|QueryRowxContext|MustExec|NamedExec|NamedQuery|Raw|Select|Get|SelectContext|GetContext)$
+              # built in a variable first: the finding is where the text is built
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          $V := $Q
+                          ...
+                          $DB.$M($V, ...)
+                      - pattern-inside: |
+                          $V := $Q
+                          ...
+                          $DB.$M($CTX, $V, ...)
+                      - pattern-inside: |
+                          $V = $Q
+                          ...
+                          $DB.$M($V, ...)
+                      - pattern-inside: |
+                          $V = $Q
+                          ...
+                          $DB.$M($CTX, $V, ...)
+                  - metavariable-regex:
+                      metavariable: $M
+                      regex: ^(Query|QueryRow|Exec|Prepare|QueryContext|QueryRowContext|ExecContext|PrepareContext|Queryx|QueryRowx|QueryxContext|QueryRowxContext|MustExec|NamedExec|NamedQuery|Raw)$
+                  - pattern-either:
+                      - pattern: $V := $Q
+                      - pattern: $V = $Q
+          - metavariable-pattern:
+              metavariable: $Q
+              patterns:
+                - pattern-either:
+                    - pattern: fmt.Sprintf("$S", ...)
+                    - pattern: '"$S" + $X'
+                # only numbers or placeholders formatted in
+                - pattern-not: fmt.Sprintf("$S", strings.Join(...))
+                - pattern-not: fmt.Sprintf("$S", strings.Repeat(...))
+                - pattern-not: fmt.Sprintf("$S", strings.Repeat(...) + $Y)
+                - pattern-not: '"$S" + strings.Repeat(...)'
+                - pattern-not: '"$S" + strings.Join(...)'
+                - pattern-not: '"$S" + strconv.Itoa(...)'
+                # a part built by a call (a condition builder, an identifier quoter) is not a plain value
+                - pattern-not: '"$S" + $F(...)'
+                - pattern-not: '"$S" + $F(...) + "$T"'
+          # the text starts like a query
+          - metavariable-regex:
+              metavariable: $Q
+              regex: (?is)^(fmt\.Sprintf\()?\s*["`]\s*(select|insert|update|delete|replace|merge|with)\s
+          # a value named like a column, table or sort order is usually the app's own identifier (the taint rule still
+          # reports one that comes from a request)
+          - metavariable-regex:
+              metavariable: $Q
+              regex: (?is)^(?!.*([+,]\s*[\w.]*(column|table|order|sort|field|cols|limit|offset)\w*\s*([+,)]|$)))
+          - focus-metavariable: $Q
+    # >>> shared Go sanitizers (rules/go/README.md); edit in gen.py, not here
+    pattern-sanitizers:
+      # numbers, booleans, ids, addresses and lengths can't carry an attack string
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(strconv\.(Atoi|ParseInt|ParseUint|ParseFloat|ParseBool)|uuid\.(Parse|MustParse|FromString)|len|net\.ParseIP|netip\.ParseAddr|time\.Parse\w*)$
+      # a call named like a check or an escaper (html.EscapeString, url.QueryEscape, ldap.EscapeFilter,
+      # isValidName, sanitizePath); not filepath.Clean, which keeps leading ../
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^(?!.*unescape)([\w.]*\.)?\w*(sanitiz|valid|escape|quote|allowed|allowlist|whitelist)\w*$
+    # <<< shared Go sanitizers
+    pattern-sinks:
+      - requires: PATTERN and not __SOURCE__
+        patterns:
+          - pattern-either:
+              # built inline in the call (the query first, or after a context)
+              - patterns:
+                  - pattern-either:
+                      - pattern: $DB.$M($Q, ...)
+                      - pattern: $DB.$M($CTX, $Q, ...)
+                  - metavariable-regex:
+                      metavariable: $M
+                      regex: ^(Query|QueryRow|Exec|Prepare|QueryContext|QueryRowContext|ExecContext|PrepareContext|Queryx|QueryRowx|QueryxContext|QueryRowxContext|MustExec|NamedExec|NamedQuery|Raw|Select|Get|SelectContext|GetContext)$
+              # built in a variable first: the finding is where the text is built
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          $V := $Q
+                          ...
+                          $DB.$M($V, ...)
+                      - pattern-inside: |
+                          $V := $Q
+                          ...
+                          $DB.$M($CTX, $V, ...)
+                      - pattern-inside: |
+                          $V = $Q
+                          ...
+                          $DB.$M($V, ...)
+                      - pattern-inside: |
+                          $V = $Q
+                          ...
+                          $DB.$M($CTX, $V, ...)
+                  - metavariable-regex:
+                      metavariable: $M
+                      regex: ^(Query|QueryRow|Exec|Prepare|QueryContext|QueryRowContext|ExecContext|PrepareContext|Queryx|QueryRowx|QueryxContext|QueryRowxContext|MustExec|NamedExec|NamedQuery|Raw)$
+                  - pattern-either:
+                      - pattern: $V := $Q
+                      - pattern: $V = $Q
+          - metavariable-pattern:
+              metavariable: $Q
+              patterns:
+                - pattern-either:
+                    - pattern: fmt.Sprintf("$S", ...)
+                    - pattern: '"$S" + $X'
+                # only numbers or placeholders formatted in
+                - pattern-not: fmt.Sprintf("$S", strings.Join(...))
+                - pattern-not: fmt.Sprintf("$S", strings.Repeat(...))
+                - pattern-not: fmt.Sprintf("$S", strings.Repeat(...) + $Y)
+                - pattern-not: '"$S" + strings.Repeat(...)'
+                - pattern-not: '"$S" + strings.Join(...)'
+                - pattern-not: '"$S" + strconv.Itoa(...)'
+                # a part built by a call (a condition builder, an identifier quoter) is not a plain value
+                - pattern-not: '"$S" + $F(...)'
+                - pattern-not: '"$S" + $F(...) + "$T"'
+          # the text starts like a query
+          - metavariable-regex:
+              metavariable: $Q
+              regex: (?is)^(fmt\.Sprintf\()?\s*["`]\s*(select|insert|update|delete|replace|merge|with)\s
+          # a value named like a column, table or sort order is usually the app's own identifier (the taint rule still
+          # reports one that comes from a request)
+          - metavariable-regex:
+              metavariable: $Q
+              regex: (?is)^(?!.*([+,]\s*[\w.]*(column|table|order|sort|field|cols|limit|offset)\w*\s*([+,)]|$)))
+          - focus-metavariable: $Q

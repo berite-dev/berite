@@ -31,3 +31,13 @@ app.get('/search', (req, res) => {
   // ok: berite.js.sql-string-built
   db.query(`SELECT * FROM products WHERE name LIKE '%${criteria}%'`)
 })
+
+// request data is sql-injection's finding; a value from elsewhere in the same handler is still this rule's
+export async function GET(request) {
+  const q = request.nextUrl.searchParams.get('q')
+  const owner = settings.defaultOwner
+  // ok: berite.js.sql-string-built
+  await client.query(`SELECT * FROM items WHERE title LIKE '%${q}%'`)
+  // ruleid: berite.js.sql-string-built
+  return client.query(`SELECT * FROM items WHERE owner = '${owner}'`)
+}

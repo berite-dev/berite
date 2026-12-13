@@ -16,3 +16,15 @@ class SessionCache
     [state, conf, obj, copy, safe, data]
   end
 end
+
+# request data is unsafe-deserialization's finding; a value from elsewhere in the same action is still this rule's
+class PrefsController < ApplicationController
+  def restore
+    cached = Rails.cache.read("prefs")
+    # ok: berite.ruby.unsafe-deserializer
+    prefs = Marshal.load(Base64.decode64(params[:blob]))
+    # ruleid: berite.ruby.unsafe-deserializer
+    saved = Marshal.load(Base64.decode64(cached))
+    render json: [prefs, saved]
+  end
+end

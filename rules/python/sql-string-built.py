@@ -32,3 +32,14 @@ def find2(session, order, term):
     session.execute(text("SELECT * FROM item ORDER BY {}".format(order)))
     # ok: berite.python.sql-string-built
     session.execute(text("SELECT * FROM item WHERE id = :id"), {"id": order})
+
+
+# request data is sql-injection's finding; a value from elsewhere in the same view is still this rule's
+@app.route("/orders")
+def orders():
+    cur = db.cursor()
+    owner = load_default_owner()
+    # ok: berite.python.sql-string-built
+    cur.execute("SELECT * FROM orders WHERE name = '" + request.args["name"] + "'")
+    # ruleid: berite.python.sql-string-built
+    cur.execute("SELECT * FROM orders WHERE owner = '" + owner + "'")

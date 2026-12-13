@@ -13,21 +13,107 @@ rules:
       category: security
       fix_hint: >-
         Print the text through a fixed format: printf("%s", msg), fputs(msg, stdout), syslog(LOG_ERR, "%s", msg).
-    patterns:
+    mode: taint
+    # >>> shared C input sources (rules/c/README.md); edit in gen.py, not here
+    pattern-sources:
+      # the command line: main's argv
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $T main(int $C, char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, char *$V[], ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char *$V[], ...) { ... }
+          - pattern: $V
+      # the environment; a CGI program gets the query string, the form fields' length and the headers there
       - pattern-either:
-          - pattern: printf($X)
-          - pattern: std::printf($X)
-          - pattern: fprintf($F, $X)
-          - pattern: std::fprintf($F, $X)
-          - pattern: dprintf($F, $X)
-          - pattern: sprintf($D, $X)
-          - pattern: snprintf($D, $N, $X)
-          - pattern: syslog($P, $X)
-          - pattern: err($E, $X)
-          - pattern: errx($E, $X)
-          - pattern: warn($X)
-          - pattern: warnx($X)
-      # a literal, a translated literal (_("..."), gettext) or an upper-case constant is the author's text
-      - metavariable-regex:
-          metavariable: $X
-          regex: ^(?!(L|u8|u|U)?"|_\(|N_\(|gettext\(|dgettext\(|[A-Z][A-Z0-9_]*$)
+          - pattern: getenv(...)
+          - pattern: secure_getenv(...)
+          - pattern: std::getenv(...)
+      # bytes read from a socket, a file, a pipe or stdin into the buffer passed in
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, $B, ...)
+              - pattern: recvfrom($FD, $B, ...)
+              - pattern: read($FD, $B, ...)
+              - pattern: fread($B, ...)
+              - pattern: fgets($B, ...)
+              - pattern: gets($B)
+              - pattern: scanf($F, ..., $B, ...)
+              - pattern: fscanf($S, $F, ..., $B, ...)
+          - focus-metavariable: $B
+      # the same into a variable or struct passed by address: read(fd, &len, sizeof len)
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, &$B, ...)
+              - pattern: recvfrom($FD, &$B, ...)
+              - pattern: read($FD, &$B, ...)
+              - pattern: fread(&$B, ...)
+              - pattern: scanf($F, ..., &$B, ...)
+              - pattern: fscanf($S, $F, ..., &$B, ...)
+          - focus-metavariable: $B
+      # this rule's own pattern, reported only where no request data reaches it (that is the taint rule's
+      # finding; unlabelled sources get the label __SOURCE__). exact: its parts don't carry the label alone
+      - label: PATTERN
+        exact: true
+        patterns:
+          - pattern-either:
+              - pattern: printf($X)
+              - pattern: std::printf($X)
+              - pattern: fprintf($F, $X)
+              - pattern: std::fprintf($F, $X)
+              - pattern: dprintf($F, $X)
+              - pattern: sprintf($D, $X)
+              - pattern: snprintf($D, $N, $X)
+              - pattern: syslog($P, $X)
+              - pattern: err($E, $X)
+              - pattern: errx($E, $X)
+              - pattern: warn($X)
+              - pattern: warnx($X)
+          # a literal, a translated literal (_("..."), gettext) or an upper-case constant is the author's text
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?!(L|u8|u|U)?"|_\(|N_\(|gettext\(|dgettext\(|[A-Z][A-Z0-9_]*$)
+          # the format, the part the taint rule checks: a destination that already holds input is not it
+          - focus-metavariable: $X
+    # copies carry the input into their destination buffer
+    pattern-propagators:
+      - {pattern: "strcpy($D, $S)", from: $S, to: $D}
+      - {pattern: "strncpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strcat($D, $S)", from: $S, to: $D}
+      - {pattern: "strncat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memmove($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "sprintf($D, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "snprintf($D, $N, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "sscanf($S, $F, ..., $D, ...)", from: $S, to: $D}
+    # <<< shared C input sources
+    pattern-sinks:
+      - requires: PATTERN and not __SOURCE__
+        patterns:
+          - pattern-either:
+              - pattern: printf($X)
+              - pattern: std::printf($X)
+              - pattern: fprintf($F, $X)
+              - pattern: std::fprintf($F, $X)
+              - pattern: dprintf($F, $X)
+              - pattern: sprintf($D, $X)
+              - pattern: snprintf($D, $N, $X)
+              - pattern: syslog($P, $X)
+              - pattern: err($E, $X)
+              - pattern: errx($E, $X)
+              - pattern: warn($X)
+              - pattern: warnx($X)
+          # a literal, a translated literal (_("..."), gettext) or an upper-case constant is the author's text
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^(?!(L|u8|u|U)?"|_\(|N_\(|gettext\(|dgettext\(|[A-Z][A-Z0-9_]*$)
+          # the format, the part the taint rule checks: a destination that already holds input is not it
+          - focus-metavariable: $X

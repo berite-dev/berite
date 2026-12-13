@@ -41,3 +41,22 @@ Public Class CustomerStore
         ' the owner comes from the deployment settings
     End Sub
 End Class
+
+' request data is sql-injection's finding; a value from elsewhere in the same action is still this rule's
+Public Class OwnerController
+    Inherits Controller
+
+    Public Function Find(owner As String) As ActionResult
+        Dim fallback As String = Settings.DefaultOwner
+        ' ok: berite.vb.sql-string-built
+        Dim mine As New SqlCommand("SELECT * FROM orders WHERE owner = '" & owner & "'", conn)
+        ' ruleid: berite.vb.sql-string-built
+        Dim theirs As New SqlCommand("SELECT * FROM orders WHERE owner = '" & fallback & "'", conn)
+        Dim cmd = conn.CreateCommand()
+        ' ok: berite.vb.sql-string-built
+        cmd.CommandText = $"DELETE FROM orders WHERE owner = '{owner}'"
+        ' ruleid: berite.vb.sql-string-built
+        cmd.CommandText = $"DELETE FROM orders WHERE owner = '{fallback}'"
+        Return View()
+    End Function
+End Class

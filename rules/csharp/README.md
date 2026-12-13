@@ -25,7 +25,7 @@ Each rule `<name>.yaml` has a test file next to it: `<name>.cs`, `<name>.cshtml`
 - A pattern rule flags risky code even when no request data is involved.
 
 sql-string-built is the pattern twin of sql-injection: it follows any non-constant value joined into SQL text, so it
-finds more and is less sure.
+finds more and is less sure. It skips what sql-injection reports, so one bug gives one finding.
 
 ### Taint rules: request data reaches a dangerous call
 

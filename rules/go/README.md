@@ -30,7 +30,7 @@ marked `ok:` must not. Every test file starts with `//go:build ignore`, so `go b
 - A pattern rule flags risky code even when no request data is involved.
 
 `sql-injection` and `command-injection` have a pattern twin. The taint rule is more precise; the pattern rule finds
-more cases, also across files.
+more cases, also across files, and skips what its taint rule reports, so one bug gives one finding.
 
 ### Taint rules: request data reaches a dangerous call
 

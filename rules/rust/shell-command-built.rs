@@ -19,3 +19,12 @@ fn windows(name: &str) {
     // ok: berite.rust.shell-command-built
     c.arg("/C").arg(format!("dir"));
 }
+
+// request data is command-injection's finding; a value from elsewhere in the same handler is still this rule's
+async fn axum_backup(Query(p): Query<Backup>, State(cfg): State<Config>) -> String {
+    // ok: berite.rust.shell-command-built
+    Command::new("sh").arg("-c").arg(format!("tar czf /tmp/b.tgz {}", p.dir)).status().unwrap();
+    // ruleid: berite.rust.shell-command-built
+    Command::new("sh").arg("-c").arg(format!("tar czf /tmp/b.tgz {}", cfg.dir)).status().unwrap();
+    String::new()
+}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/http"
 	"strings"
 )
 
@@ -37,3 +38,13 @@ func find(db *sql.DB, name, table string, ids []int) {
 
 func buildCondition() string   { return "id = $1" }
 func quoteIdentifier(s string) string { return `"` + s + `"` }
+
+// request data is sql-injection's finding; a value from elsewhere in the same handler is still this rule's
+func byOwner(db *sql.DB, w http.ResponseWriter, r *http.Request) {
+	name := r.FormValue("name")
+	owner := defaultOwner()
+	// ok: berite.go.sql-string-built
+	db.Query("SELECT * FROM orders WHERE name = '" + name + "'")
+	// ruleid: berite.go.sql-string-built
+	db.Query("SELECT * FROM orders WHERE owner = '" + owner + "'")
+}

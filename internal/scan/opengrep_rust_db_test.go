@@ -10,10 +10,10 @@ import (
 	"testing"
 )
 
-// TestOpengrepRustScanE2E: a Rust-only tree runs Opengrep with the Rust pack. The handler's SQL injection is
-// found by the taint rule and its search twin; a file the pinned parser reads only in part (unstable `builtin #`
-// syntax; async closures parse since 2.1.0) is a blind Rust code gap; target/ and vendor/ next to Cargo.toml are left
-// out on purpose: no finding, no gap. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the image.
+// TestOpengrepRustScanE2E: a Rust-only tree runs Opengrep with the Rust pack. The handler's SQL injection is one
+// finding, from the taint rule (its search twin skips it); a file the pinned parser reads only in part (unstable
+// `builtin #` syntax; async closures parse since 2.1.0) is a blind Rust code gap; target/ and vendor/ next to
+// Cargo.toml are left out on purpose: no finding, no gap. Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker and the image.
 func TestOpengrepRustScanE2E(t *testing.T) {
 	root := t.TempDir()
 	s, ctx := e2eService(t, root)
@@ -59,7 +59,7 @@ func TestOpengrepRustScanE2E(t *testing.T) {
 			code = append(code, fmt.Sprintf("%s %s %v %v", g.File, g.Ecosystem, strings.HasSuffix(g.Reason, "stay open"), g.Examples))
 		}
 	}
-	if sc.Status != "done" || fmt.Sprint(got) != "[berite.rust.sql-injection src/main.rs berite.rust.sql-string-built src/main.rs]" ||
+	if sc.Status != "done" || fmt.Sprint(got) != "[berite.rust.sql-injection src/main.rs]" ||
 		fmt.Sprint(code) != "[. Rust true [-x/target target vendor] src/tx.rs Rust true [PartialParsing: 2: `builtin #` was unexpected]]" {
 		t.Fatalf("scan %+v: findings %v, code gaps %v (%s)", sc, got, code, sc.CoverageGaps)
 	}
@@ -97,7 +97,7 @@ func TestRustSkipKeepsOpenE2E(t *testing.T) {
 		slices.Sort(got)
 		return got
 	}
-	want := "[target/g.rs open target/g.rs open vendor/lib/legacy.js open]" // sql-injection + sql-string-built, eval-dynamic
+	want := "[target/g.rs open vendor/lib/legacy.js open]" // sql-injection (its pattern twin skips it), eval-dynamic
 	if sc := runScan(t, ctx, s, app, true); sc.Status != "done" || fmt.Sprint(open()) != want {
 		t.Fatalf("first scan %+v: %v", sc, open())
 	}

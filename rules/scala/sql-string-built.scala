@@ -28,3 +28,16 @@ class OrderDao(db: Database) {
       WHERE id = $limit"""
   }
 }
+
+// request data is sql-injection's finding; a value from elsewhere in the same action is still this rule's
+class OwnerController @Inject()(cc: ControllerComponents) extends AbstractController(cc) {
+  def search() = Action { implicit request =>
+    val q = request.getQueryString("q").getOrElse("")
+    val owner = settings.defaultOwner
+    // ok: berite.scala.sql-string-built
+    val mine = SQL(s"SELECT * FROM orders WHERE owner = '$q'")
+    // ruleid: berite.scala.sql-string-built
+    val theirs = SQL(s"SELECT * FROM orders WHERE owner = '$owner'")
+    Ok("x")
+  }
+}

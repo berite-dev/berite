@@ -14,46 +14,171 @@ rules:
       fix_hint: >-
         Copy with a bound: snprintf(buf, sizeof buf, "%s", s) (check the result for truncation), strlcpy, or check
         strlen(s) < sizeof buf first.
-    patterns:
-      # the destination is an array declared in this function with a fixed size
+    mode: taint
+    # >>> shared C input sources (rules/c/README.md); edit in gen.py, not here
+    pattern-sources:
+      # the command line: main's argv
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $T main(int $C, char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, char *$V[], ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char **$V, ...) { ... }
+              - pattern-inside: |
+                  $T main(int $C, const char *$V[], ...) { ... }
+          - pattern: $V
+      # the environment; a CGI program gets the query string, the form fields' length and the headers there
       - pattern-either:
-          - pattern-inside: |
-              $T $D[$N];
+          - pattern: getenv(...)
+          - pattern: secure_getenv(...)
+          - pattern: std::getenv(...)
+      # bytes read from a socket, a file, a pipe or stdin into the buffer passed in
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, $B, ...)
+              - pattern: recvfrom($FD, $B, ...)
+              - pattern: read($FD, $B, ...)
+              - pattern: fread($B, ...)
+              - pattern: fgets($B, ...)
+              - pattern: gets($B)
+              - pattern: scanf($F, ..., $B, ...)
+              - pattern: fscanf($S, $F, ..., $B, ...)
+          - focus-metavariable: $B
+      # the same into a variable or struct passed by address: read(fd, &len, sizeof len)
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: recv($FD, &$B, ...)
+              - pattern: recvfrom($FD, &$B, ...)
+              - pattern: read($FD, &$B, ...)
+              - pattern: fread(&$B, ...)
+              - pattern: scanf($F, ..., &$B, ...)
+              - pattern: fscanf($S, $F, ..., &$B, ...)
+          - focus-metavariable: $B
+      # this rule's own pattern, reported only where no request data reaches it (that is the taint rule's
+      # finding; unlabelled sources get the label __SOURCE__). exact: its parts don't carry the label alone
+      - label: PATTERN
+        exact: true
+        patterns:
+          # the destination is an array declared in this function with a fixed size
+          - pattern-either:
+              - pattern-inside: |
+                  $T $D[$N];
+                  ...
+              - pattern-inside: |
+                  $T $D[$N] = $I;
+                  ...
+          - pattern-either:
+              - pattern: strcpy($D, $S)
+              - pattern: strcat($D, $S)
+              - pattern: wcscpy($D, $S)
+              - pattern: wcscat($D, $S)
+              - pattern: vsprintf($D, $S, ...)
+              - patterns:
+                  - pattern: sprintf($D, $F, ..., $S, ...)
+                  # a %s without a precision (%.20s) copies the whole string; a width (%10s) is only a minimum
+                  - metavariable-regex:
+                      metavariable: $F
+                      regex: ^"(.*[^%])?(%%)*%-?[0-9]*s
+          # a string literal or an upper-case constant has a length the author can see
+          - pattern-not: strcpy($D, "...")
+          - pattern-not: strcat($D, "...")
+          - pattern-not: sprintf($D, $F, "...")
+          - metavariable-regex:
+              metavariable: $S
+              regex: ^(?![A-Z][A-Z0-9_]*$)
+          # the source's length was checked against something before the copy
+          - pattern-not-inside: |
+              if (<... strlen($S) ...>)
+                $STMT;
               ...
-          - pattern-inside: |
-              $T $D[$N] = $I;
+          - pattern-not-inside: |
+              if (<... strlen($S) ...>) { ... }
               ...
-      - pattern-either:
-          - pattern: strcpy($D, $S)
-          - pattern: strcat($D, $S)
-          - pattern: wcscpy($D, $S)
-          - pattern: wcscat($D, $S)
-          - pattern: vsprintf($D, $S, ...)
-          - patterns:
-              - pattern: sprintf($D, $F, ..., $S, ...)
-              # a %s without a precision (%.20s) copies the whole string; a width (%10s) is only a minimum
-              - metavariable-regex:
-                  metavariable: $F
-                  regex: ^"(.*[^%])?(%%)*%-?[0-9]*s
-      # a string literal or an upper-case constant has a length the author can see
-      - pattern-not: strcpy($D, "...")
-      - pattern-not: strcat($D, "...")
-      - pattern-not: sprintf($D, $F, "...")
-      - metavariable-regex:
-          metavariable: $S
-          regex: ^(?![A-Z][A-Z0-9_]*$)
-      # the source's length was checked against something before the copy
-      - pattern-not-inside: |
-          if (<... strlen($S) ...>)
-            $STMT;
-          ...
-      - pattern-not-inside: |
-          if (<... strlen($S) ...>) { ... }
-          ...
-      - pattern-not-inside: |
-          if (<... strlen($S) ...>) { ... }
-      - pattern-not-inside: |
-          if (<... strlen($S) ...>) $STMT;
-      - pattern-not-inside: |
-          $L = strlen($S);
-          ...
+          - pattern-not-inside: |
+              if (<... strlen($S) ...>) { ... }
+          - pattern-not-inside: |
+              if (<... strlen($S) ...>) $STMT;
+          - pattern-not-inside: |
+              $L = strlen($S);
+              ...
+          # the copied string, the part the taint rule checks: a destination that already holds input is not it
+          - focus-metavariable: $S
+    # copies carry the input into their destination buffer
+    pattern-propagators:
+      - {pattern: "strcpy($D, $S)", from: $S, to: $D}
+      - {pattern: "strncpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strcat($D, $S)", from: $S, to: $D}
+      - {pattern: "strncat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "strlcat($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memcpy($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "memmove($D, $S, ...)", from: $S, to: $D}
+      - {pattern: "sprintf($D, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "snprintf($D, $N, ..., $S, ...)", from: $S, to: $D}
+      - {pattern: "sscanf($S, $F, ..., $D, ...)", from: $S, to: $D}
+    # <<< shared C input sources
+    pattern-sanitizers:
+      # a length check on the source (if (strlen(s) >= sizeof buf) return) counts from then on
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: strlen($X) < $Y
+              - pattern: strlen($X) > $Y
+              - pattern: strlen($X) <= $Y
+              - pattern: strlen($X) >= $Y
+              - pattern: $Y < strlen($X)
+              - pattern: $Y > strlen($X)
+              - pattern: $Y <= strlen($X)
+              - pattern: $Y >= strlen($X)
+          - focus-metavariable: $X
+    pattern-sinks:
+      - requires: PATTERN and not __SOURCE__
+        patterns:
+          # the destination is an array declared in this function with a fixed size
+          - pattern-either:
+              - pattern-inside: |
+                  $T $D[$N];
+                  ...
+              - pattern-inside: |
+                  $T $D[$N] = $I;
+                  ...
+          - pattern-either:
+              - pattern: strcpy($D, $S)
+              - pattern: strcat($D, $S)
+              - pattern: wcscpy($D, $S)
+              - pattern: wcscat($D, $S)
+              - pattern: vsprintf($D, $S, ...)
+              - patterns:
+                  - pattern: sprintf($D, $F, ..., $S, ...)
+                  # a %s without a precision (%.20s) copies the whole string; a width (%10s) is only a minimum
+                  - metavariable-regex:
+                      metavariable: $F
+                      regex: ^"(.*[^%])?(%%)*%-?[0-9]*s
+          # a string literal or an upper-case constant has a length the author can see
+          - pattern-not: strcpy($D, "...")
+          - pattern-not: strcat($D, "...")
+          - pattern-not: sprintf($D, $F, "...")
+          - metavariable-regex:
+              metavariable: $S
+              regex: ^(?![A-Z][A-Z0-9_]*$)
+          # the source's length was checked against something before the copy
+          - pattern-not-inside: |
+              if (<... strlen($S) ...>)
+                $STMT;
+              ...
+          - pattern-not-inside: |
+              if (<... strlen($S) ...>) { ... }
+              ...
+          - pattern-not-inside: |
+              if (<... strlen($S) ...>) { ... }
+          - pattern-not-inside: |
+              if (<... strlen($S) ...>) $STMT;
+          - pattern-not-inside: |
+              $L = strlen($S);
+              ...
+          # the copied string, the part the taint rule checks: a destination that already holds input is not it
+          - focus-metavariable: $S

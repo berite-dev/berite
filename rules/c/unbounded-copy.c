@@ -61,3 +61,13 @@ void heap(char *dst, const char *src) {
   // ok: berite.c.unbounded-copy
   strcpy(dst, src);
 }
+
+// request data is buffer-copy-input's finding; a value from elsewhere in the same function is still this rule's
+void tag(const char *given) {
+  char buf[64];
+  const char *user = getenv("USER");
+  // ok: berite.c.unbounded-copy
+  strcpy(buf, user);
+  // ruleid: berite.c.unbounded-copy
+  strcat(buf, given);
+}

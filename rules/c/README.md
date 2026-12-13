@@ -25,7 +25,8 @@ flagged, and a line marked `ok:` must not.
   dangerous call.
 - A pattern rule flags risky code even when no input is involved.
 
-Several taint rules have a pattern twin. The taint rule is more precise; the pattern rule finds more cases.
+Several taint rules have a pattern twin. The taint rule is more precise; the pattern rule finds more cases. It skips
+what its taint rule reports, so one bug gives one finding.
 
 ### Taint rules: input reaches a dangerous call
 

@@ -25,3 +25,14 @@ function backup($dir, $host, array $opts)
     // ok: berite.php.shell-command-built
     exec($command);
 }
+
+// request data is command-injection's finding; a value from elsewhere in the same function is still this rule's
+function ping_hosts()
+{
+    $host = $_GET['host'];
+    $gateway = gateway_address();
+    // ok: berite.php.shell-command-built
+    $out = shell_exec("ping -c 1 $host");
+    // ruleid: berite.php.shell-command-built
+    $gw = shell_exec("ping -c 1 $gateway");
+}

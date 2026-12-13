@@ -14,60 +14,242 @@ rules:
       fix_hint: >-
         Run the program with execFile/spawn and pass each value as its own argument (no shell), or validate the
         value against a strict allow-list first.
-    patterns:
+    mode: taint
+    pattern-sources:
+      # --- shared framework sources: the same block in every taint rule ---
+      # plain Node http: the request URL (also parsed: new URL(req.url, base), url.parse(req.url, true).query)
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.url
+              - pattern: $REQ.originalUrl
+              - pattern: $REQ.path
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|context|context\.request)$
+      # NestJS: a handler parameter bound with @Query() / @Body() / @Param() / @Headers() / @Cookies()
+      - patterns:
+          - pattern-inside: |
+              function $M(..., @$D(...) $P: $T, ...) { ... }
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $D
+              regex: ^(Query|Body|Param|Headers|Cookies)$
+      # Next.js route handler: the dynamic segments, GET(request, { params })
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $F($R, {..., $P, ...}: $T, ...) { ... }
+              - pattern-inside: |
+                  function $F($R, {..., $P, ...}, ...) { ... }
+              - pattern-inside: |
+                  ($R, {..., $P, ...}: $T, ...) => { ... }
+              - pattern-inside: |
+                  ($R, {..., $P, ...}, ...) => { ... }
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^_?(req|request)$
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^params$
+      # Next.js page: Page({ searchParams })
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $F({..., $P, ...}: $T, ...) { ... }
+              - pattern-inside: |
+                  function $F({..., $P, ...}, ...) { ... }
+              - pattern-inside: |
+                  ({..., $P, ...}: $T, ...) => { ... }
+              - pattern-inside: |
+                  ({..., $P, ...}, ...) => { ... }
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^searchParams$
+      # Next.js Server Action: formData.get('field')
       - pattern-either:
-          - patterns:
-              - pattern-either:
-                  - pattern-inside: |
-                      $CP = require("$MOD");
-                      ...
-                  - pattern-inside: |
-                      import * as $CP from "$MOD";
-                      ...
-                  - pattern-inside: |
-                      import $CP from "$MOD";
-                      ...
-              - pattern: $CP.$EXEC($C, ...)
-          - patterns:
-              - pattern-either:
-                  - pattern-inside: |
-                      const { ..., $EXEC, ... } = require("$MOD");
-                      ...
-                  - pattern-inside: |
-                      let { ..., $EXEC, ... } = require("$MOD");
-                      ...
-                  - pattern-inside: |
-                      import { ..., $EXEC, ... } from "$MOD";
-                      ...
-              - pattern: $EXEC($C, ...)
-          - pattern: require("$MOD").$EXEC($C, ...)
-      - metavariable-regex:
-          metavariable: $MOD
-          regex: ^(node:)?child_process$
-      - metavariable-regex:
-          metavariable: $EXEC
-          regex: ^(exec|execSync)$
-      - metavariable-pattern:
-          metavariable: $C
-          patterns:
-            - pattern-either:
-                - pattern: '"..." + $X'
-                - pattern: $X + "..."
-                - pattern: '`...${$X}...`'
-                - pattern: $X.join(...)
-            - pattern-not: '"..." + "..."'
-      - focus-metavariable: $C
-      # inside a request handler the taint rule berite.js.command-injection decides (it knows what came from the request);
-      # this rule covers the code around handlers: helpers, repositories, jobs
-      - pattern-not-inside: |
-          (req, res, ...) => { ... }
-      - pattern-not-inside: |
-          (request, response, ...) => { ... }
-      - pattern-not-inside: |
-          (req, reply, ...) => { ... }
-      - pattern-not-inside: |
-          function $H(req, res, ...) { ... }
-      - pattern-not-inside: |
-          (ctx, ...) => { ... }
-      - pattern-not-inside: |
-          ({...}: Request, res, ...) => { ... }
+          - pattern: formData.get(...)
+          - pattern: formData.getAll(...)
+      # --- end of the shared block ---
+      # destructured handler parameters: ({ query, body }: Request, res) => ..., ({ params }, res) => ...
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          ({..., $P, ...}: $T, ...) => { ... }
+                      - pattern-inside: |
+                          function $F({..., $P, ...}: $T, ...) { ... }
+                  - metavariable-regex:
+                      metavariable: $T
+                      regex: ^(.*Request.*|Req)$
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          ({..., $P, ...}, $RES, ...) => { ... }
+                      - pattern-inside: |
+                          function $F({..., $P, ...}, $RES, ...) { ... }
+                  - metavariable-regex:
+                      metavariable: $RES
+                      regex: ^(res|response|resp|reply)$
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^(query|body|params|cookies|headers)$
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+              - pattern: $REQ.params
+              - pattern: $REQ.cookies
+              - pattern: $REQ.headers
+              - pattern: $REQ.nextUrl
+              - pattern: $REQ.json()
+              - pattern: $REQ.formData()
+              - pattern: $REQ.file
+              - pattern: $REQ.files
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|context|context\.request)$
+      # a header read, req.get('Host') / ctx.request.header('X-Url'): only on a handler's request parameter, and only
+      # the result (exact), so an HTTP client called request (Playwright's request.get(path)) is not a source
+      - patterns:
+          - pattern-either:
+              - pattern-inside: function $F(..., $R, ...) { ... }
+              - pattern-inside: (..., $R, ...) => { ... }
+          - pattern-either:
+              - pattern: $R.get(...)
+              - pattern: $R.header(...)
+              - pattern: $R.request.get(...)
+              - pattern: $R.request.header(...)
+          - metavariable-regex:
+              metavariable: $R
+              regex: ^(req|request|ctx|context)$
+        exact: true
+      # this rule's own pattern, reported only where no request data reaches it (that is the taint rule's
+      # finding; unlabelled sources get the label __SOURCE__). exact: its parts don't carry the label alone
+      - label: PATTERN
+        exact: true
+        patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          $CP = require("$MOD");
+                          ...
+                      - pattern-inside: |
+                          import * as $CP from "$MOD";
+                          ...
+                      - pattern-inside: |
+                          import $CP from "$MOD";
+                          ...
+                  - pattern: $CP.$EXEC($C, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          const { ..., $EXEC, ... } = require("$MOD");
+                          ...
+                      - pattern-inside: |
+                          let { ..., $EXEC, ... } = require("$MOD");
+                          ...
+                      - pattern-inside: |
+                          import { ..., $EXEC, ... } from "$MOD";
+                          ...
+                  - pattern: $EXEC($C, ...)
+              - pattern: require("$MOD").$EXEC($C, ...)
+          - metavariable-regex:
+              metavariable: $MOD
+              regex: ^(node:)?child_process$
+          - metavariable-regex:
+              metavariable: $EXEC
+              regex: ^(exec|execSync)$
+          - metavariable-pattern:
+              metavariable: $C
+              patterns:
+                - pattern-either:
+                    - pattern: '"..." + $X'
+                    - pattern: $X + "..."
+                    - pattern: '`...${$X}...`'
+                    - pattern: $X.join(...)
+                - pattern-not: '"..." + "..."'
+          - focus-metavariable: $C
+          # inside a request handler the taint rule berite.js.command-injection decides (it knows what came from the request);
+          # this rule covers the code around handlers: helpers, repositories, jobs
+          - pattern-not-inside: |
+              (req, res, ...) => { ... }
+          - pattern-not-inside: |
+              (request, response, ...) => { ... }
+          - pattern-not-inside: |
+              (req, reply, ...) => { ... }
+          - pattern-not-inside: |
+              function $H(req, res, ...) { ... }
+          - pattern-not-inside: |
+              (ctx, ...) => { ... }
+          - pattern-not-inside: |
+              ({...}: Request, res, ...) => { ... }
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: parseInt(...)
+          - pattern: Number(...)
+          - pattern: shellescape(...)
+          - pattern: $Q.quote(...)
+    pattern-sinks:
+      - requires: PATTERN and not __SOURCE__
+        patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          $CP = require("$MOD");
+                          ...
+                      - pattern-inside: |
+                          import * as $CP from "$MOD";
+                          ...
+                      - pattern-inside: |
+                          import $CP from "$MOD";
+                          ...
+                  - pattern: $CP.$EXEC($C, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          const { ..., $EXEC, ... } = require("$MOD");
+                          ...
+                      - pattern-inside: |
+                          let { ..., $EXEC, ... } = require("$MOD");
+                          ...
+                      - pattern-inside: |
+                          import { ..., $EXEC, ... } from "$MOD";
+                          ...
+                  - pattern: $EXEC($C, ...)
+              - pattern: require("$MOD").$EXEC($C, ...)
+          - metavariable-regex:
+              metavariable: $MOD
+              regex: ^(node:)?child_process$
+          - metavariable-regex:
+              metavariable: $EXEC
+              regex: ^(exec|execSync)$
+          - metavariable-pattern:
+              metavariable: $C
+              patterns:
+                - pattern-either:
+                    - pattern: '"..." + $X'
+                    - pattern: $X + "..."
+                    - pattern: '`...${$X}...`'
+                    - pattern: $X.join(...)
+                - pattern-not: '"..." + "..."'
+          - focus-metavariable: $C
+          # inside a request handler the taint rule berite.js.command-injection decides (it knows what came from the request);
+          # this rule covers the code around handlers: helpers, repositories, jobs
+          - pattern-not-inside: |
+              (req, res, ...) => { ... }
+          - pattern-not-inside: |
+              (request, response, ...) => { ... }
+          - pattern-not-inside: |
+              (req, reply, ...) => { ... }
+          - pattern-not-inside: |
+              function $H(req, res, ...) { ... }
+          - pattern-not-inside: |
+              (ctx, ...) => { ... }
+          - pattern-not-inside: |
+              ({...}: Request, res, ...) => { ... }

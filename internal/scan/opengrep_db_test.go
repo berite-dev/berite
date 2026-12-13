@@ -129,7 +129,7 @@ func TestOpengrepRubyScanE2E(t *testing.T) {
 			code = append(code, fmt.Sprintf("%s %s %d %v %v", g.File, g.Ecosystem, g.Count, g.Reason == erbGapReason, strings.HasSuffix(g.Reason, "stay open")))
 		}
 	}
-	if sc.Status != "done" || fmt.Sprint(got) != "[berite.ruby.command-injection tools.rb berite.ruby.erb-unescaped-output views/show.html.erb berite.ruby.shell-command-built tools.rb]" ||
+	if sc.Status != "done" || fmt.Sprint(got) != "[berite.ruby.command-injection tools.rb berite.ruby.erb-unescaped-output views/show.html.erb]" ||
 		fmt.Sprint(code) != "[views Ruby 1 true false bin Ruby 1 false true]" {
 		t.Fatalf("scan %+v: findings %v, code gaps %v (%s)", sc, got, code, sc.CoverageGaps)
 	}
@@ -145,7 +145,7 @@ func TestOpengrepRubyScanE2E(t *testing.T) {
 		return b
 	}
 	// A Latin-1 byte in each file silences the regex-backed rules there (the ERB rule, shell-command-built):
-	// a blind gap per file, so all 3 findings stay open
+	// a blind gap per file, so both findings stay open
 	for _, f := range []string{"tools.rb", "views/show.html.erb"} {
 		b, _ := os.ReadFile(filepath.Join(app, f))
 		os.WriteFile(filepath.Join(app, f), append(b, "# caf\xe9\n"...), 0o600) // a Ruby comment, plain text in ERB

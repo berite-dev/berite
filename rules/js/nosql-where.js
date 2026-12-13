@@ -34,3 +34,12 @@ function mixed(coll, req, on) {
   // ruleid: berite.js.nosql-where
   return coll.find({ $where: 'this.product == ' + id })
 }
+
+// request data is nosql-injection's finding; a value from elsewhere in the same handler is still this rule's
+app.get('/reviews', (req, res) => {
+  const productId = store.current
+  // ok: berite.js.nosql-where
+  db.reviews.find({ $where: 'this.product == ' + req.query.id })
+  // ruleid: berite.js.nosql-where
+  db.reviews.find({ $where: 'this.product == ' + productId })
+})

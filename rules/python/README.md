@@ -32,7 +32,7 @@ Each rule `<name>.yaml` has a test file next to it: `<name>.py`, or `<name>.html
 - A pattern rule flags risky code even when no request data is involved.
 
 Several taint rules have a pattern twin. The taint rule is more precise; the pattern rule finds more cases, also
-across files.
+across files, and skips what its taint rule reports, so one bug gives one finding.
 
 ### Taint rules: request data reaches a dangerous call
 

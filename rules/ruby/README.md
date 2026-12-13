@@ -21,7 +21,8 @@ Each rule `<name>.yaml` has a test file next to it: `<name>.rb`, or `<name>.erb`
 - A taint rule follows request data (params, cookies, headers) to a dangerous call.
 - A pattern rule flags risky code even when no request data is involved.
 
-Several taint rules have a pattern twin. The taint rule is more precise; the pattern rule finds more cases.
+Several taint rules have a pattern twin. The taint rule is more precise; the pattern rule finds more cases. It skips
+what its taint rule reports, so one bug gives one finding.
 
 ### Taint rules: request data reaches a dangerous call
 

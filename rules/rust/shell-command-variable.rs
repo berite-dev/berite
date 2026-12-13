@@ -19,3 +19,12 @@ fn hook(cmd_line: String) {
     // ok: berite.rust.shell-command-variable
     Command::new(&cmd_line).status().unwrap();
 }
+
+// request data is command-injection's finding; a value from elsewhere in the same handler is still this rule's
+async fn axum_hook(Query(p): Query<Hook>, State(cfg): State<Config>) -> String {
+    // ok: berite.rust.shell-command-variable
+    Command::new("/bin/sh").arg("-c").arg(&p.command).status().unwrap();
+    // ruleid: berite.rust.shell-command-variable
+    Command::new("/bin/sh").arg("-c").arg(&cfg.post_command).status().unwrap();
+    String::new()
+}
