@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.6.3](https://github.com/berite-dev/berite/compare/v0.6.2...v0.6.3) (2026-12-13)
+
+
+### Bug Fixes
+
+* **app:** poll only new and live scans, page the Scans list ([#148](https://github.com/berite-dev/berite/issues/148)) ([b20ff91](https://github.com/berite-dev/berite/commit/b20ff91bf441a7e993c8cc26461f0a269744d2cd))
+* **dast:** match IPv6 targets in the DAST network check ([#153](https://github.com/berite-dev/berite/issues/153)) ([96f4046](https://github.com/berite-dev/berite/commit/96f404641e2ca7d63c54ffd3280253e9257a85e8))
+* **docker:** remove the container of a scan canceled during create ([#154](https://github.com/berite-dev/berite/issues/154)) ([b3d62be](https://github.com/berite-dev/berite/commit/b3d62be1fce059a139df0a275e28937144260c40))
+* **guard:** give dbupdate its own docker-guard socket ([#151](https://github.com/berite-dev/berite/issues/151)) ([7992baa](https://github.com/berite-dev/berite/commit/7992baa975ea504bfae58557edd0a4e8405d2ab5))
+* **queue:** fail a panicking job instead of crashing the worker ([#159](https://github.com/berite-dev/berite/issues/159)) ([63b4c93](https://github.com/berite-dev/berite/commit/63b4c93fc6749ae854adc1356c5160b92d4da177))
+* **rules:** stop three C rules flagging read counts, masks and checks ([#150](https://github.com/berite-dev/berite/issues/150)) ([51d92d9](https://github.com/berite-dev/berite/commit/51d92d9a9ffed78635e0950aa8436a9ade9f507e))
+* **sbom:** write CycloneDX licences the 1.6 schema accepts ([#146](https://github.com/berite-dev/berite/issues/146)) ([ea645b3](https://github.com/berite-dev/berite/commit/ea645b3ad0f700abe1e8ccd63cc7cf23ecb5916a))
+* **scan:** don't retry or rescan a git layout Berite can't read ([#158](https://github.com/berite-dev/berite/issues/158)) ([00af2da](https://github.com/berite-dev/berite/commit/00af2daee580a7b4885af766ce69b6b3e2e69e3c))
+* **scan:** never keep half of a failed save, never cancel a saving scan ([#157](https://github.com/berite-dev/berite/issues/157)) ([9cebbbe](https://github.com/berite-dev/berite/commit/9cebbbe2e1435d8a686589bb28e6a34ed7634214))
+* **scan:** never run a scan again once it is done or failed ([#149](https://github.com/berite-dev/berite/issues/149)) ([445fe1a](https://github.com/berite-dev/berite/commit/445fe1a6aef219dd035b5e0c7ce317bd3fa50957))
+* **scan:** show the next rescan time the rescan job really uses ([#152](https://github.com/berite-dev/berite/issues/152)) ([2456ac8](https://github.com/berite-dev/berite/commit/2456ac8f567aaad41da709ca21aa91f5c156abb5))
+
 ## [0.6.2](https://github.com/berite-dev/berite/compare/v0.6.1...v0.6.2) (2026-12-13)
 
 
