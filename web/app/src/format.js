@@ -144,6 +144,14 @@ export function blocks(text) {
   return out.map((b) => (b.items ? b : { text: b.text.trim() })).filter((b) => b.items || b.text)
 }
 
+/**
+ * A model's answer in blocks: ``` fenced code as {code}, the rest as paragraphs of {parts}, where odd parts were
+ * `quoted` (shown as code). Rendered as text, never HTML, so a link or a tag in it stays inert text.
+ */
+export const aiBlocks = (t) => t.split(/^[ \t]*```.*$\n?/m).flatMap((s, i) => (i % 2 ? (s.trim() ? [{ code: dedent(s) }] : [])
+  : s.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/^#{1,6}\s+/gm, '').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).map((p) => ({ parts: p.split('`') }))))
+export const VERDICTS = { true_positive: 'Likely a real issue', false_positive: 'Likely a false positive', unsure: 'Not sure' }
+
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`
 
 // triage reasons, as the UI says them; ignore_file and vex are set by a file or a VEX statement, never by the Ignore form

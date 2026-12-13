@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/berite-dev/berite/internal/db"
 )
@@ -135,5 +136,87 @@ func TestLeaseOutlivesHandler(t *testing.T) {
 	}
 	if margin := leased.Sub(deadline); margin < 30*time.Second {
 		t.Errorf("job leased until %s after the handler's timeout, want at least 30s", margin.Round(time.Millisecond))
+	}
+}
+
+// A worker claims only the kinds it has handlers for, so the AI worker never takes a scan job and the other way round.
+func TestWorkerKinds(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec(context.Background(), "DELETE FROM job WHERE kind = 'test.other'")
+	if _, err := pool.Exec(ctx, `INSERT INTO job (kind, payload, run_at) VALUES ('test.other', '{}', now() - interval '1 year')`); err != nil {
+		t.Fatal(err)
+	}
+	w := &Worker{Pool: pool, Lease: time.Second, Handlers: map[string]Handler{"test.mine": func(context.Context, []byte) error { return nil }}}
+	if ran, err := w.runOne(ctx); ran || err != nil {
+		t.Fatalf("runOne took another kind's job: ran %v, %v", ran, err)
+	}
+	if wait, err := w.nextWake(ctx); err != nil || wait != -1 {
+		t.Errorf("nextWake = %s, %v; want -1: another kind's due job must not wake it", wait, err)
+	}
+}
+
+// Each Worker holds a pool connection for LISTEN, so n workers sharing a pool need n+1 connections: the worker's
+// two (scans, AI calls) hang on its first job with pool_max_conns=2 and run it with 3, the floor cmd/berite checks.
+func TestWorkersPoolSize(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	owner, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	if err := db.Migrate(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	purge := func() { owner.Exec(context.Background(), "DELETE FROM job WHERE kind LIKE 'test.pool.%'") }
+	defer purge()
+	for _, conns := range []int32{2, 3} {
+		purge()
+		cfg, err := pgxpool.ParseConfig(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.MaxConns = conns
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ran := make(chan string, 2)
+		wctx, stop := context.WithCancel(ctx)
+		for _, kind := range []string{"test.pool.scan", "test.pool.ai"} {
+			w := &Worker{Pool: pool, Lease: time.Minute, Handlers: map[string]Handler{kind: func(context.Context, []byte) error { ran <- kind; return nil }}}
+			go w.Run(wctx)
+		}
+		time.Sleep(300 * time.Millisecond) // both LISTEN and go idle; the job below must wake them via NOTIFY
+		if err := pgx.BeginFunc(ctx, owner, func(tx pgx.Tx) error { return Enqueue(ctx, tx, "test.pool.scan", struct{}{}) }); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		select {
+		case got = <-ran:
+		case <-time.After(2 * time.Second):
+		}
+		stop()
+		pool.Close() // waits for both workers to release their connections
+		if want := conns >= 3; (got != "") != want {
+			t.Errorf("pool_max_conns=%d: due job ran %v (%q), want %v", conns, got != "", got, want)
+		}
 	}
 }

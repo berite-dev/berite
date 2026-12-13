@@ -16,27 +16,29 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// shippedWorker is the worker's pool as shipped (pool_max_conns=2, berite_worker) with LISTEN holding one connection,
-// so progress writes compete with the scan for the one left.
+// shippedWorker is the worker's pool as shipped (pool_max_conns=3, berite_worker) with its two queue workers' LISTEN
+// holding two connections, so progress writes compete with the scan for the one left.
 func shippedWorker(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	t.Helper()
 	cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.ConnConfig.RuntimeParams["role"], cfg.MaxConns = "berite_worker", 2
+	cfg.ConnConfig.RuntimeParams["role"], cfg.MaxConns = "berite_worker", 3
 	worker, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(worker.Close)
-	listen, err := worker.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(listen.Release)
-	if _, err := listen.Exec(ctx, "LISTEN berite_test_d71"); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		listen, err := worker.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(listen.Release)
+		if _, err := listen.Exec(ctx, "LISTEN berite_test_d71"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return worker
 }

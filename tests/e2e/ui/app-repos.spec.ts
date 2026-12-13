@@ -2,7 +2,7 @@ import { test, expect, type Page, type Locator, type Route } from '@playwright/t
 import AxeBuilder from '@axe-core/playwright';
 import { TOKEN, signIn } from './app-helpers';
 
-// Git repositories + the AI assist placeholder in the app UI. Isolated stack only: it adds and removes one throwaway
+// Git repositories + the AI assist buttons while AI is off, in the app UI. Isolated stack only: it adds and removes one throwaway
 // repo (https://github.com/qa-e2e/repos-<time>) and, only with BERITE_E2E_REPO_START=<repo_id>, starts one real repo
 // scan of it at its default branch. Works with provider tokens set (fakes) or unset: texts are checked against the API.
 // Env: BERITE_API_TOKEN, optional BERITE_E2E_REPO_START, BERITE_E2E_OUT (screenshots).
@@ -181,22 +181,22 @@ test('scans list + detail name a repo scan as owner/repo@ref with the commit; St
   if (OUT) await page.screenshot({ path: `${OUT}/repos-scan-detail-1280.png`, fullPage: true });
 });
 
-test('AI assist: Planned, 3 actions announced unavailable, readable, look inactive, click/Enter/Space do nothing and send no request', async ({ page }) => {
+test('AI assist off: 3 actions announced unavailable, readable, look inactive, click/Enter/Space do nothing and send no request', async ({ page }) => {
+  await page.route(/\/v1\/meta$/, (r: Route) => r.fulfill({ json: { ai: { enabled: false, model: null } } })); // off, whatever this stack runs
   await signIn(page, '#/findings?status=all');
   await ready(page);
   const first = page.locator('tbody .rowbtn').first();
   test.skip(!(await first.count()), 'no findings');
   await first.click();
-  const ai = page.getByRole('region', { name: /AI assist/ });
-  await expect(ai.getByRole('heading', { level: 3 })).toHaveText(/AI assist\s*Planned/);
-  await expect(ai).toContainText('Off by default');
-  await expect(ai).toContainText('OpenAI-compatible endpoint');
+  const ai = page.getByRole('region', { name: 'AI assist' });
+  await expect(ai.getByRole('heading', { level: 3 })).toHaveText('AI assist');
+  await expect(ai).toContainText('Off. Set BERITE_AI_BASE_URL and BERITE_AI_MODEL to turn it on.');
   const btns = ai.getByRole('button');
   await expect(btns).toHaveText(['Explain', 'Suggest a fix', 'Triage hint']);
   const ignore = page.locator('#ignore-btn');
   for (const b of await btns.all()) {
     await expect(b).toHaveAttribute('aria-disabled', 'true'); // announced as unavailable ("dimmed") by screen readers
-    await expect(b).toHaveAccessibleDescription(/Off by default/);
+    await expect(b).toHaveAccessibleDescription(/^Off\./);
   }
   const html0 = await page.locator('aside.detail').innerHTML();
   const reqs: string[] = [];

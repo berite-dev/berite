@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-09
+revision_date: 2026-12-13
 ---
 
 # Findings
@@ -123,3 +123,73 @@ To restore it, send `{"status":"open"}`. It goes back to open, or to fixed if no
 |---|---|
 | `400 {"error":"reason must be false_positive or accepted_risk"}` | Ignored without a valid reason |
 | `404 {"error":"not found"}` | No such finding |
+
+## AI assist
+
+When [AI assist](../run/configuration.md#ai-assist) is on, a model you run or choose can explain a finding, suggest a fix or give a triage hint. Berite sends one request per action to your OpenAI-compatible endpoint, with secrets masked first. The answer is a suggestion only: it never changes the finding's status or triage.
+
+### Ask
+
+`POST /v1/findings/{id}/ai/{action}`, where `action` is `explain`, `fix` or `triage`, takes no body. The worker asks the model in the background, one request at a time.
+
+```sh
+curl -s -X POST -H "$auth" http://127.0.0.1:8080/v1/findings/38/ai/triage
+```
+
+```json
+{"id":117,"finding_id":38,"action":"triage","status":"pending","model":"gemma4:e4b","scan_id":6,"created_at":"2026-12-13T11:02:50.544094+03:00","finished_at":null,"duration_ms":null,"tokens":null,"output":null,"triage":null,"error":null,"message":null}
+```
+
+| Answer | Why |
+|---|---|
+| `202` + the request | Asked; `status` is `pending` until the model answers. A request already pending for this finding and action is returned as it is |
+| `200` + the answer | The latest answer for this action is for the finding as last scanned and the current model. Add `?again=1` to ask again |
+| `400 {"error":"id must be a positive integer"}` | The id is not a whole number from 1 up |
+| `400 {"error":"again must be 1"}` | `again` has another value |
+| `404 {"error":"not found"}` | No such finding, or an action other than the three |
+| `409 {"error":"AI assist is off: set BERITE_AI_BASE_URL and BERITE_AI_MODEL to turn it on"}` | AI assist is off |
+
+### Answers
+
+`GET /v1/findings/{id}/ai` returns `{"results":[…]}`: the latest request for each action, in the order `explain`, `fix`, `triage`. It is empty while AI assist is off. Poll it while a request is `pending`.
+
+```json
+{
+  "id": 117,
+  "finding_id": 38,
+  "action": "triage",
+  "status": "done",
+  "model": "gemma4:e4b",
+  "scan_id": 6,
+  "created_at": "2026-12-13T11:02:50.544094+03:00",
+  "finished_at": "2026-12-13T11:03:02.220554+03:00",
+  "duration_ms": 11655,
+  "tokens": 1251,
+  "output": "{\"verdict\":\"true_positive\",\"reason\":\"The 'host' variable is derived from user input and concatenated into a shell command executed with shell=True, creating a clear command injection vulnerability.\"}",
+  "triage": {"verdict": "true_positive", "reason": "The 'host' variable is derived from user input and concatenated into a shell command executed with shell=True, creating a clear command injection vulnerability."},
+  "error": null,
+  "message": null
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `status` | `pending`, `done` or `failed` |
+| `scan_id` | The finding's `last_seen_scan_id` when it was asked. If the finding's is newer, a later scan may have changed the code |
+| `tokens` | Prompt and answer tokens, as the endpoint counts them (characters / 4 when it reports none). A request that failed after it was sent counts its prompt's characters / 4 + 4096; one that never reached the endpoint counts 0. `null` until the request ends |
+| `output` | `explain` and `fix`: plain text, which may hold code in fenced blocks. Show it as text, never as HTML. `triage`: the verdict as JSON |
+| `triage` | For a done `triage`: `verdict` (`true_positive`, `false_positive` or `unsure`) and `reason` |
+| `error`, `message` | For a failed request: a short class and the same in plain words |
+
+| `error` | Means |
+|---|---|
+| `timeout` | No answer within `BERITE_AI_TIMEOUT` |
+| `unreachable` | Berite couldn't connect to the endpoint |
+| `endpoint_error` | The endpoint answered with an error, or not as an OpenAI-compatible API |
+| `invalid_answer` | The answer didn't follow the format. A triage answer must be the JSON object above; it isn't asked again |
+| `cap_reached` | This month's tokens (UTC) reached `BERITE_AI_MONTHLY_TOKENS` |
+| `off` | The worker has AI assist off |
+| `interrupted` | The worker stopped before the model answered |
+| `internal_error` | Berite failed before sending the request; the worker's log says why |
+
+A failed request isn't retried: ask again with `?again=1`.

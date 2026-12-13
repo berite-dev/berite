@@ -149,7 +149,9 @@ Gitleaks 8.30.1
   Licence:   MIT
              https://github.com/gitleaks/gitleaks/blob/v8.30.1/LICENSE
   URL:       https://github.com/gitleaks/gitleaks
-  Used for:  finding secrets; we build it from source into our own image
+  Used for:  finding secrets; we build it from source into our own image.
+             Its default rules are also compiled into Berite, to mask
+             secrets before AI assist sends a finding to your model
 
 Syft 1.57.2
   Copyright: Anchore, Inc.

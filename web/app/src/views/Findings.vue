@@ -1,8 +1,9 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, all, triage, getRepos } from '../api.js'
-import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal } from '../format.js'
+import { api, all, triage, getRepos, usePoll } from '../api.js'
+import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal, VERDICTS } from '../format.js'
+import AiAnswer from '../components/AiAnswer.vue'
 
 // the severity cards: DAST's info findings get one too, so the cards add up to the list
 const LEDGER = [...SEVERITIES, 'info']
@@ -182,6 +183,53 @@ function submitIgnore() {
   if (!form.value.reason) { triageError.value = 'Choose a reason: false positive or accepted risk.'; focusId('reason-fp'); return }
   setStatus({ status: 'ignored', reason: form.value.reason, note: form.value.note.trim() })
 }
+
+// AI assist: on when /v1/meta says so. Each action keeps its latest answer; one request runs at a time, so a
+// pending answer is polled until it lands. An answer never changes the finding.
+const ai = ref(null) // /v1/meta's {enabled, model}; null = not known
+fetch('/v1/meta').then((r) => r.json()).then((m) => { ai.value = m.ai ?? { enabled: false } }).catch(() => {})
+const AI_LABELS = { explain: 'Explanation', fix: 'Suggested fix', triage: 'Triage hint' }
+const aiRes = ref({}) // action → record
+const aiError = ref('')
+const aiSaid = ref('') // the polite live region
+const aiNow = ref(Date.now())
+let aiSeq = 0 // asks so far: a list read before the latest ask is stale
+const aiPending = computed(() => Object.values(aiRes.value).some((r) => r.status === 'pending'))
+const aiText = (r) => (r.status === 'failed' ? `${AI_LABELS[r.action]}: no answer. ${r.message ?? ''}`
+  : r.triage ? `Triage hint: ${VERDICTS[r.triage.verdict] ?? r.triage.verdict}.`
+    : `${AI_LABELS[r.action]} ready.`)
+async function aiLoad() {
+  const id = selected.value?.id, seq = aiSeq
+  if (!ai.value?.enabled || id == null) return
+  const { results } = await (await api(`/v1/findings/${id}/ai`)).json()
+  if (selected.value?.id !== id || seq !== aiSeq) return // another finding is open now, or this read predates a new ask
+  for (const r of results) if (aiRes.value[r.action]?.status === 'pending' && r.status !== 'pending') aiSaid.value = aiText(r)
+  aiRes.value = Object.fromEntries(results.map((r) => [r.action, r]))
+}
+const aiKick = usePoll(aiLoad, () => aiPending.value, 2000)
+watch([() => selected.value?.id, () => ai.value?.enabled], () => {
+  aiRes.value = {}; aiError.value = ''; aiSaid.value = ''
+  aiLoad().then(aiKick, (e) => { if (e.status !== 401) aiError.value = `Couldn’t load the AI answers: ${e.message}.` })
+}, { immediate: true })
+async function aiAsk(action, again = false) {
+  const id = selected.value.id
+  if (aiRes.value[action]?.status === 'pending') return // its button is aria-disabled, not disabled, so focus stays
+  aiError.value = ''
+  try {
+    const r = await (await api(`/v1/findings/${id}/ai/${action}${again ? '?again=1' : ''}`, { method: 'POST' })).json()
+    if (selected.value?.id !== id) return
+    aiSeq++
+    aiRes.value = { ...aiRes.value, [action]: r }
+    aiSaid.value = r.status === 'pending' ? `Asked ${r.model}. The answer is announced when it arrives.` : aiText(r)
+    aiKick()
+  } catch (e) {
+    if (e.status !== 401) aiError.value = e.status === 409 ? `${e.message}.` : `Couldn’t ask the model: ${e.message}.`
+  }
+}
+// the waiting time ticks once a second, outside the live region
+let aiTimer = 0
+watch(aiPending, (on) => { clearInterval(aiTimer); aiNow.value = Date.now(); if (on) aiTimer = setInterval(() => { aiNow.value = Date.now() }, 1000) })
+onUnmounted(() => clearInterval(aiTimer))
 
 // WCAG 2.4.3: focus moves into the detail at every width; on wide screens the detail sits after the whole table
 async function pick(f) {
@@ -513,6 +561,8 @@ async function back() {
             </form>
             <p id="triage-error" class="field-error" role="alert">{{ triageError }}</p>
             <p class="hint" aria-live="polite">{{ triageDone }}</p>
+            <!-- the model's triage hint sits by the controls it may inform; it never sets them -->
+            <AiAnswer v-if="aiRes.triage" :r="aiRes.triage" :label="AI_LABELS.triage" :now="aiNow" :last-scan="selected.last_seen_scan_id" @again="aiAsk('triage', true)" />
           </div>
           <h3>{{ selected.sources.length > 1 ? `Merged from ${selected.sources.length} sources` : 'Source' }}</h3>
           <ul class="sources">
@@ -520,13 +570,20 @@ async function back() {
               <span class="mono">{{ s.scanner }}</span><span class="mono muted">{{ s.rule_id }}</span>
             </li>
           </ul>
-          <!-- a placeholder only. No requests, no settings, no output; aria-disabled keeps the buttons readable and announced -->
+          <!-- off: the buttons stay, aria-disabled, so they are still read and announced; nothing is sent -->
           <section class="ai" aria-labelledby="ai-h">
-            <h3 id="ai-h">AI assist&nbsp;<span class="tag">Planned</span></h3>
-            <p id="ai-what" class="hint">Off by default. You’ll bring your own model through an OpenAI-compatible endpoint; secrets are removed before anything leaves.</p>
+            <h3 id="ai-h">AI assist</h3>
+            <p v-if="ai?.enabled" id="ai-what" class="hint">Asks <span class="mono">{{ ai.model }}</span>. Each request sends this finding and up to 20 lines of code around it, with secrets masked.</p>
+            <p v-else-if="ai" id="ai-what" class="hint">Off. Set <code>BERITE_AI_BASE_URL</code> and <code>BERITE_AI_MODEL</code> to turn it on. <a href="/docs/run/configuration/#ai-assist">AI assist settings</a></p>
             <div class="actions">
-              <button v-for="a in ['Explain', 'Suggest a fix', 'Triage hint']" :key="a" class="btn" type="button" aria-disabled="true" aria-describedby="ai-what">{{ a }}</button>
+              <button v-for="[a, name] in [['explain', 'Explain'], ['fix', 'Suggest a fix'], ['triage', 'Triage hint']]" :key="a" class="btn" type="button"
+                :aria-disabled="!ai?.enabled || aiRes[a]?.status === 'pending'" :aria-describedby="ai ? 'ai-what' : null" @click="ai?.enabled && aiAsk(a)">{{ name }}</button>
             </div>
+            <p class="field-error" role="alert">{{ aiError }}</p>
+            <p class="sr-only" aria-live="polite">{{ aiSaid }}</p>
+            <template v-for="a in ['explain', 'fix']" :key="a">
+              <AiAnswer v-if="aiRes[a]" :r="aiRes[a]" :label="AI_LABELS[a]" :now="aiNow" :last-scan="selected.last_seen_scan_id" @again="aiAsk(a, true)" />
+            </template>
           </section>
         </aside>
       </div>

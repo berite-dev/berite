@@ -341,11 +341,23 @@ textarea.input { display: block; width: 100%; height: auto; padding: 8px 10px; f
 .bullets { padding-left: 18px; list-style: disc; }
 .bullets li + li { margin-top: 2px; }
 
-/* ---------- AI assist: planned; aria-disabled buttons look off but keep readable text ---------- */
+/* ---------- AI assist: aria-disabled buttons look off but keep readable text ---------- */
 .ai { margin-top: 20px; }
 .ai h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
-.ai .hint { font-size: var(--fs-small); line-height: 18px; }
+.ai .hint { font-size: var(--fs-small); line-height: 18px; overflow-wrap: anywhere; } /* a model name runs to 200 characters */
 .ai .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.ai .field-error { margin-top: 8px; }
+/* an answer: the model's words in a panel like the Ignore form, so they never pass for the scanner's facts */
+.ai-answer { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; }
+.ai-head { font-size: var(--fs-small); }
+.ai-label { display: inline-flex; align-items: center; gap: 8px; margin-right: 8px; font-size: var(--fs-body); }
+.ai-answer .again { min-height: 24px; } /* 24 px target (WCAG 2.5.8) */
+.ai-answer .again[aria-disabled="true"] { color: var(--muted); cursor: not-allowed; }
+.ai-answer .para { white-space: pre-line; } /* the model's single line breaks (lists, steps) stay */
+.ai-answer .para code { font-size: var(--fs-small); }
+.ai-answer .no { color: var(--danger); }
+.ai-answer .hint { font-size: var(--fs-small); line-height: 18px; }
+.ai-answer .skel:nth-of-type(2) { width: 86%; }
 /* the AI buttons and a busy button that keeps focus: dashed and unfilled, so they read as off without a hover; the label stays --muted (≥ 6.8:1) */
 .btn[aria-disabled="true"] { cursor: not-allowed; border-style: dashed; border-color: var(--control); background: transparent; color: var(--muted); transform: none; }
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders Tinyproxy's config into /tmp (the rootfs is read-only) from BERITE_PROXY_ROLE and runs it in the foreground.
-# One instance per role, so each side gets only the hosts it needs, all as CONNECT:
+# One instance per role, so each side gets only the hosts it needs, all as CONNECT (but ai with an http:// URL):
 #   clone    = git's repo hosts:  github.com:443     + <GitLab host>:<port> (BERITE_GITLAB_URL) [+ <Gitea host>:<port>]
 #   feedback = the provider APIs: api.github.com:443 + <GitLab host>:<port> [+ <Gitea host>:<port>] (GitLab and Gitea
 #              serve git and API on one host; Gitea only when BERITE_GITEA_URL is set)
@@ -14,19 +14,53 @@
 #              gcp   <1 label>.googleapis.com: oauth2, www (API discovery), <service>
 #              oci   <service>.<region>.[oci.|ocp.]oraclecloud.com for the oci SDK clients Prowler 5.50.0 creates,
 #                    <vault>-management.kms.<region> (a vault's keys), idcs-<32 hex>.identity (identity domains)
-# Matching is case-insensitive on the whole request target, so plain-HTTP requests ("http://…"), other names, IPs,
-# ports or a trailing-dot name never match and get 403 before Tinyproxy connects anywhere.
+#   ai       = the worker's AI calls: only BERITE_AI_BASE_URL's host:port, as plain-HTTP requests for an http:// URL or
+#              as CONNECT for an https:// one (never both). Empty = deny everything. It never gets the API key.
+# Matching is case-insensitive on the whole request target, so plain-HTTP requests ("http://…", except ai's own rule),
+# other names, IPs, ports or a trailing-dot name never match and get 403 before Tinyproxy connects anywhere.
 set -eu
 esc() { printf %s "$1" | sed 's/\./\\./g'; }
 role=${BERITE_PROXY_ROLE:-}
 ports=443
+timeout=120
 case "$role" in
   clone) gh=github.com ;;
   feedback) gh=api.github.com ;;
-  cloud) ;;
-  *) echo "git-proxy: BERITE_PROXY_ROLE must be clone, feedback or cloud" >&2; exit 1 ;;
+  cloud | ai) ;;
+  *) echo "git-proxy: BERITE_PROXY_ROLE must be clone, feedback, cloud or ai" >&2; exit 1 ;;
 esac
-if [ "$role" = cloud ]; then
+if [ "$role" = ai ]; then
+  # A local model can be silent for minutes before it answers: the worker's BERITE_AI_TIMEOUT must end a call, not
+  # Tinyproxy's idle timeout. shortcut: fixed 1 h, so BERITE_AI_TIMEOUT above 1h gets cut here; pass it in if needed.
+  timeout=3600
+  u=${BERITE_AI_BASE_URL:-}
+  : > /tmp/filter
+  if [ -n "$u" ]; then
+    case "$u" in
+      http://*) scheme=http p=80 ;;
+      https://*) scheme=https p=443 ;;
+      *) echo "git-proxy: BERITE_AI_BASE_URL must start with http:// or https://" >&2; exit 1 ;;
+    esac
+    hp=${u#*://}
+    hp=${hp%%/*}
+    host=${hp%:*}
+    case "$hp" in *:*) p=${hp##*:} ;; esac
+    case "$host" in "" | *[!A-Za-z0-9.-]* | .* | *.) echo "git-proxy: bad host in BERITE_AI_BASE_URL" >&2; exit 1 ;; esac
+    case "$p" in "" | *[!0-9]*) echo "git-proxy: bad port in BERITE_AI_BASE_URL" >&2; exit 1 ;; esac
+    [ "$p" -ge 1 ] && [ "$p" -le 65535 ] || { echo "git-proxy: bad port in BERITE_AI_BASE_URL" >&2; exit 1; }
+    ports=$p
+    if [ "$scheme" = https ]; then
+      echo "^$(esc "$host"):$p\$" > /tmp/filter
+      allow="CONNECT $host:$p"
+    else
+      # Clients leave out :80, so then both forms; the "/" or end after the port stops "host:80@other" or "host:801".
+      dp=":$p"
+      [ "$p" = 80 ] && dp="(:80)?"
+      echo "^http://$(esc "$host")$dp(/|\$)" > /tmp/filter
+      allow="plain HTTP to $host:$p"
+    fi
+  fi
+elif [ "$role" = cloud ]; then
   l='[a-z0-9-]+' # one DNS label
   r='[a-z]{2}(-[a-z]+)+-[0-9]+' # an AWS region
   # Regenerate on a Prowler bump with awshosts.py (next to this file). One filter line each (Tinyproxy's line cap).
@@ -81,7 +115,7 @@ else
 fi
 {
   echo 'Port 3128'
-  echo 'Timeout 120'
+  echo "Timeout $timeout"
   echo 'MaxClients 32'
   # Connect = one line per request with method + host:port (never headers, so never a token).
   echo 'LogLevel Connect'
@@ -93,5 +127,8 @@ fi
   # Only this instance's ports; the name filter above still has to match the exact host:port.
   for p in $ports; do echo "ConnectPort $p"; done
 } > /tmp/tinyproxy.conf
-echo "git-proxy ($role): allow CONNECT ${allow:-nothing (no cloud provider configured)}, nothing else" >&2
+case "$role" in
+  ai) echo "git-proxy (ai): allow ${allow:-nothing (BERITE_AI_BASE_URL is empty)}, nothing else" >&2 ;;
+  *) echo "git-proxy ($role): allow CONNECT ${allow:-nothing (no cloud provider configured)}, nothing else" >&2 ;;
+esac
 exec tinyproxy -d -c /tmp/tinyproxy.conf
