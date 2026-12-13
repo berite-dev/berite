@@ -243,7 +243,8 @@ type scanRow struct {
 	StartedAt     *time.Time      `json:"started_at"`
 	FinishedAt    *time.Time      `json:"finished_at"`
 	// When BERITE_RESCAN_INTERVAL is set, the time the worker rescans this scan's asset (its last finished scan
-	// + the interval, picked up within a minute); null when off, or when a newer scan of the asset exists.
+	// + the interval, picked up within a minute); null when off, when a newer scan of the asset exists, or when Rescan
+	// skips it (a DAST target no longer allowed).
 	NextRescanAt *time.Time `json:"next_rescan_at"`
 }
 
@@ -251,14 +252,26 @@ const scanCols = `id, CASE WHEN target IS NULL AND ref IS NULL AND image IS NULL
 	image, image_digest, cloud, cloud_accounts, cloud_results, scanner, type, sbom, include_untracked, status, error, findings, findings_by_kind, new_findings, fixed_findings, reopened_findings, raw_findings,
 	round(raw_findings::numeric / NULLIF(COALESCE(reported_findings, findings), 0), 2)::float8, unchecked_dependencies, coverage_gaps, sast_not_reported, ignore_file, vex, crypto, progress, created_at, started_at, finished_at,
 	CASE WHEN type <> 'import' AND pr IS NULL AND (ref IS NULL OR repo_id IS NOT NULL) AND (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (` + permanentFailures + `))
-		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type <> 'import' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled') THEN finished_at END`
+		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type <> 'import' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled')
+		-- Rescan's other units: a repo's HEAD and push shas are one asset, so are an image ID's names (see Rescan)
+		AND NOT (repo_id IS NOT NULL AND (ref = 'HEAD' OR ref ~ '^([0-9a-f]{40}|[0-9a-f]{64})$') AND EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = scan.repo_id
+			AND (n.ref = 'HEAD' OR n.ref ~ '^([0-9a-f]{40}|[0-9a-f]{64})$') AND n.type <> 'import' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled'))
+		AND NOT (image IS NOT NULL AND EXISTS (SELECT 1 FROM scan n WHERE n.id > scan.id AND n.status <> 'canceled'
+			AND n.image_digest = coalesce(scan.image_digest, (SELECT p.image_digest FROM scan p WHERE p.path = scan.path AND p.image_digest IS NOT NULL ORDER BY p.id DESC LIMIT 1))
+			-- n's name still points at this image: its newest scan saw no other ID
+			AND NOT EXISTS (SELECT 1 FROM scan m WHERE m.path = n.path AND m.id > n.id AND m.status <> 'canceled' AND m.image_digest <> n.image_digest))) THEN finished_at END`
 
-// scan reads one row of scanCols; interval is BERITE_RESCAN_INTERVAL (0 = off).
-func (sc *scanRow) scan(row pgx.Row, root string, interval time.Duration) error {
+// scan reads one row of scanCols; interval is BERITE_RESCAN_INTERVAL (0 = off), targets BERITE_DAST_TARGETS.
+func (sc *scanRow) scan(row pgx.Row, root string, interval time.Duration, targets []string) error {
 	var last *time.Time // finished_at of the asset's last scan, if this is it
 	err := row.Scan(&sc.ID, &sc.Path, &sc.Target, &sc.Repo, &sc.RepoID, &sc.Ref, &sc.Commit, &sc.PR, &sc.Image, &sc.ImageDigest, &sc.Cloud, &sc.CloudAccounts, &sc.CloudResults, &sc.Scanner, &sc.Type, &sc.SBOM, &sc.Untracked, &sc.Status, &sc.Error,
 		&sc.Findings, &sc.ByKind, &sc.NewFindings, &sc.FixedFindings,
 		&sc.Reopened, &sc.RawFindings, &sc.DupRatio, &sc.Unchecked, &sc.CoverageGaps, &sc.NotReported, &sc.IgnoreFile, &sc.VEX, &sc.Crypto, &sc.Progress, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt, &last)
+	if sc.Target != nil && last != nil { // Rescan skips a target dropped from BERITE_DAST_TARGETS
+		if _, cerr := CheckTarget(targets, *sc.Target); cerr != nil {
+			last = nil
+		}
+	}
 	if sc.NextRescanAt = nil; last != nil && interval > 0 {
 		sc.NextRescanAt = new(last.Add(interval))
 	}
@@ -289,7 +302,7 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var sc scanRow
-	err = sc.scan(s.Pool.QueryRow(r.Context(), `SELECT `+scanCols+` FROM scan WHERE id = $1`, id), s.realRoot(), s.RescanInterval)
+	err = sc.scan(s.Pool.QueryRow(r.Context(), `SELECT `+scanCols+` FROM scan WHERE id = $1`, id), s.realRoot(), s.RescanInterval, s.DASTTargets)
 	if errors.Is(err, pgx.ErrNoRows) {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
@@ -316,7 +329,7 @@ func (s *Service) Cancel(w http.ResponseWriter, r *http.Request) {
 		status = CASE WHEN status = 'queued' THEN 'canceled' ELSE status END,
 		error = CASE WHEN status = 'queued' THEN 'canceled' ELSE error END,
 		finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
-		WHERE id = $1 AND status IN ('queued', 'running') AND saving_at IS NULL RETURNING `+scanCols, id), s.realRoot(), s.RescanInterval)
+		WHERE id = $1 AND status IN ('queued', 'running') AND saving_at IS NULL RETURNING `+scanCols, id), s.realRoot(), s.RescanInterval, s.DASTTargets)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var found bool
 		if err = s.Pool.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM scan WHERE id = $1)`, id).Scan(&found); err == nil && !found {
@@ -405,7 +418,7 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 	}
 	root := s.realRoot()
 	var sc scanRow
-	stream(w, rows, "scans", func() (any, error) { return &sc, sc.scan(rows, root, s.RescanInterval) })
+	stream(w, rows, "scans", func() (any, error) { return &sc, sc.scan(rows, root, s.RescanInterval, s.DASTTargets) })
 }
 
 // findingRow is a finding as the API returns it (GET /v1/findings items, GET and PATCH /v1/findings/{id}).
