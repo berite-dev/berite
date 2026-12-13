@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.14](https://github.com/berite-dev/berite/compare/v0.5.13...v0.5.14) (2026-12-13)
+
+
+### Bug Fixes
+
+* **scan:** fail folder scans over BERITE_REPO_MAX_FILES tracked files ([#137](https://github.com/berite-dev/berite/issues/137)) ([243659c](https://github.com/berite-dev/berite/commit/243659c2d8e7bccbc9a10cb78aef66004cd6b72f))
+
 ## [0.5.13](https://github.com/berite-dev/berite/compare/v0.5.12...v0.5.13) (2026-12-13)
 
 
