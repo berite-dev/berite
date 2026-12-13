@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.7](https://github.com/berite-dev/berite/compare/v0.5.6...v0.5.7) (2026-12-13)
+
+
+### Bug Fixes
+
+* **api:** refuse a short commit sha instead of failing the scan ([#120](https://github.com/berite-dev/berite/issues/120)) ([f526325](https://github.com/berite-dev/berite/commit/f52632556d40ca2c7f275e29d82aa56bca13d285))
+
 ## [0.5.6](https://github.com/berite-dev/berite/compare/v0.5.5...v0.5.6) (2026-12-13)
 
 
