@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/berite-dev/berite/compare/v0.6.0...v0.6.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **scan:** a VEX statement for one version no longer hides the others ([#142](https://github.com/berite-dev/berite/issues/142)) ([41b1136](https://github.com/berite-dev/berite/commit/41b1136a3191bc62d08fea66d6d7a655207e5ff6))
+
 ## [0.6.0](https://github.com/berite-dev/berite/compare/v0.5.15...v0.6.0) (2026-12-13)
 
 
