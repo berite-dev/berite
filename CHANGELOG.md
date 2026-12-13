@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.13](https://github.com/berite-dev/berite/compare/v0.5.12...v0.5.13) (2026-12-13)
+
+
+### Bug Fixes
+
+* **scan:** run scanners with gid 65534 when the folder's group is 0 ([#134](https://github.com/berite-dev/berite/issues/134)) ([7de1798](https://github.com/berite-dev/berite/commit/7de1798e1c68d2e79378e4b566a9fdc54fdcfeb8))
+
 ## [0.5.12](https://github.com/berite-dev/berite/compare/v0.5.11...v0.5.12) (2026-12-13)
 
 
