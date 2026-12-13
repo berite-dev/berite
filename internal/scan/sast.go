@@ -392,7 +392,8 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 // HAML/Slim, non-executable ruby scripts, Scala .sc/.sbt, PHP in .inc/.php5-style files, C# scripts, .ashx/.asmx
 // handlers, C++ in .H/.h++/.ino, Lua inside nginx configs: not read at all) and the code or IaC files that are not
 // valid UTF-8 (Opengrep's regex-backed rules silently skip those). .git is skipped. skip lists the Rust build output,
-// vendored crates and vendored Go modules Opengrep leaves out on purpose (rustSkipDir, goVendorDir), each safe to pass
+// vendored crates, vendored Go modules and CocoaPods dirs Opengrep leaves out on purpose (rustSkipDir, goVendorDir,
+// podsDir), each safe to pass
 // as an --exclude pattern. scripts maps the executable extension-less Ruby, JavaScript, PHP, Python, Elixir, Lua, Hack and
 // shell scripts to their ecosystem; Opengrep reads them only if it knows their #! line (unreadScripts).
 func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []string, scripts map[string]string) {
@@ -406,7 +407,7 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 			case d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules"):
 				return fs.SkipDir
 			case skipping && p != dir && rustSkipNames[d.Name()]:
-				if d.IsDir() && (rustSkipDir(root, p) || goVendorDir(root, p)) {
+				if d.IsDir() && (rustSkipDir(root, p) || goVendorDir(root, p) || podsDir(root, p)) {
 					skip = append(skip, p)
 					return fs.SkipDir
 				}
@@ -459,8 +460,9 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 	return py, gomod, og, unparsed, invalid, kept, scripts
 }
 
-// rustSkipNames are the directory names rustSkipDir may skip; maxRustSkips bounds the --exclude flags of one run.
-var rustSkipNames = map[string]bool{"target": true, "vendor": true, ".cargo": true}
+// rustSkipNames are the directory names rustSkipDir, goVendorDir and podsDir may skip; maxRustSkips bounds the
+// --exclude flags of one run.
+var rustSkipNames = map[string]bool{"target": true, "vendor": true, ".cargo": true, "Pods": true}
 
 const maxRustSkips = 200
 
@@ -485,20 +487,34 @@ func goVendorDir(root *os.Root, p string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
-// skipGaps: one non-blind code gap for the skipped Rust dirs and one for the vendored Go modules (none for none).
+// podsDir: CocoaPods puts the third-party pods in Pods/ next to the Podfile; skipped on purpose like vendor/, not a
+// gap. Opengrep reads their Objective-C headers as C and fails on most of them.
+func podsDir(root *os.Root, p string) bool {
+	if path.Base(p) != "Pods" {
+		return false
+	}
+	fi, err := root.Stat(path.Join(path.Dir(p), "Podfile"))
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// skipGaps: one non-blind code gap for the skipped Rust dirs, one for the vendored Go modules and one for the
+// CocoaPods dirs (none for none).
 func skipGaps(root *os.Root, skip []string) (gaps []coverageGap) {
-	var rs, gs []string
+	var rs, gs, ps []string
 	for _, d := range skip {
-		if goVendorDir(root, d) {
+		switch {
+		case goVendorDir(root, d):
 			gs = append(gs, d)
-		} else {
+		case podsDir(root, d):
+			ps = append(ps, d)
+		default:
 			rs = append(rs, d)
 		}
 	}
 	for _, k := range []struct {
 		eco, reason string
 		dirs        []string
-	}{{"Rust", rustSkipGapReason, rs}, {"Go", goVendorGapReason, gs}} {
+	}{{"Rust", rustSkipGapReason, rs}, {"Go", goVendorGapReason, gs}, {"CocoaPods", podsGapReason, ps}} {
 		if len(k.dirs) > 0 {
 			gaps = append(gaps, coverageGap{File: ".", Check: "code", Ecosystem: k.eco, Count: len(k.dirs),
 				Examples: k.dirs[:min(len(k.dirs), maxGapExamples)], Reason: k.reason})
@@ -773,6 +789,28 @@ func unparsedGaps(files []string) []coverageGap {
 	})
 }
 
+// objcHeaderGaps: Opengrep reads every .h as C, so an iOS or macOS app's Objective-C headers fail to parse one by
+// one and their gaps would crowd out every other gap (capGaps). A .h gap in a folder with .m or .mm files becomes one
+// Objective-C gap per folder; headers lists those files, which stay blind. Other gaps (a C project's .h) are kept.
+func objcHeaderGaps(root *os.Root, ogGaps []coverageGap) (gaps []coverageGap, headers []string) {
+	objc := map[string]bool{} // folder → has .m or .mm files
+	for _, g := range ogGaps {
+		d := path.Dir(g.File)
+		if _, ok := objc[d]; !ok && path.Ext(g.File) == ".h" {
+			es, _ := fs.ReadDir(root.FS(), d)
+			objc[d] = slices.ContainsFunc(es, func(e fs.DirEntry) bool {
+				return e.Type().IsRegular() && (path.Ext(e.Name()) == ".m" || path.Ext(e.Name()) == ".mm")
+			})
+		}
+		if path.Ext(g.File) == ".h" && objc[d] {
+			headers = append(headers, g.File)
+		} else {
+			gaps = append(gaps, g)
+		}
+	}
+	return append(gaps, dirGaps(headers, func(string) (string, string) { return "Objective-C", objcHeaderGapReason })...), headers
+}
+
 // dirGaps groups files into one code gap per directory and the ecosystem and reason what gives each, with the first
 // maxGapExamples names, sorted by directory, ecosystem and reason; nil for no files.
 func dirGaps(files []string, what func(f string) (ecosystem, reason string)) (gaps []coverageGap) {
@@ -802,6 +840,8 @@ const (
 	opengrepUnfinished    = "Opengrep did not finish (%s), so no file was checked by it and earlier findings stay open"
 	rustSkipGapReason     = "Rust build output and vendored crates (target/ or vendor/ next to a Cargo.toml, .cargo) are left out of the code check on purpose, so their earlier findings stay open"
 	goVendorGapReason     = "Vendored Go modules (vendor/ next to a go.mod) are third-party code, left out of the Opengrep check on purpose, so their earlier findings stay open"
+	podsGapReason         = "CocoaPods dependencies (Pods/ next to a Podfile) are third-party code, left out of the Opengrep check on purpose, so their earlier findings stay open"
+	objcHeaderGapReason   = "Opengrep has no Objective-C parser and reads these headers (.h next to .m or .mm files) as C, so it checked them only in part or not at all, and their earlier findings stay open"
 	unreadScriptReason    = "Opengrep did not check these extension-less scripts (a #! line it does not recognise, or not executable), so their earlier findings stay open"
 	notUTF8GapReason      = "Not valid UTF-8: some rules can't run on this file, so its earlier findings stay open"
 	erbGapReason          = "Opengrep has no ERB parser: only Berite's template rules (unescaped <%== output, raw, html_safe) ran on these files; the Ruby code inside <% %> was not checked"
@@ -1255,8 +1295,8 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 	m := sastMerger{seed: maphash.MakeSeed(), at: map[sastSpot][]string{}, trivy: trivy}
 	blind = map[string][]string{}
 	nr = &sastNotReported{ByTool: map[string]*int{"bandit": new(int), "gosec": new(int), "opengrep": new(int)}, Min: s.sastMin()}
-	// Rust build output, vendored crates and vendored Go modules are left out on purpose (rustSkipDir,
-	// goVendorDir): unseen, so their earlier findings stay open, and one non-blind gap per language shows the skip.
+	// Rust build output, vendored crates, vendored Go modules and CocoaPods dirs are left out on purpose (rustSkipDir,
+	// goVendorDir, podsDir): unseen, so their earlier findings stay open, and one non-blind gap per kind shows the skip.
 	// "=" so a dir named -x is no option.
 	ogs := opengrep
 	for _, d := range rustSkip {
@@ -1424,6 +1464,10 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 			// missing, as with drop, so a PR/MR gets error
 			lose()
 		default:
+			ogGaps, headers := objcHeaderGaps(droot, ogGaps)
+			if len(headers) > 0 {
+				blind[t.sc.name] = append(blind[t.sc.name], headers...)
+			}
 			for _, g := range ogGaps {
 				addGap(g)
 			}
