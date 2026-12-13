@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.10](https://github.com/berite-dev/berite/compare/v0.5.9...v0.5.10) (2026-12-13)
+
+
+### Bug Fixes
+
+* **rules:** stop pattern rules doubling their taint rule's finding ([#126](https://github.com/berite-dev/berite/issues/126)) ([75d0e2a](https://github.com/berite-dev/berite/commit/75d0e2abd46429ecc353cc59433396e2f6699f43))
+
 ## [0.5.9](https://github.com/berite-dev/berite/compare/v0.5.8...v0.5.9) (2026-12-13)
 
 
