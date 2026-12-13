@@ -178,6 +178,15 @@ func TestSASTFingerprint(t *testing.T) {
 	}
 }
 
+// TestSeverity: every SARIF level maps the same way for imported reports and the built-in scanners.
+func TestSeverity(t *testing.T) {
+	for level, want := range map[string]string{"error": "high", "warning": "medium", "note": "low", "none": "info", "": "info", "ERROR": "info"} {
+		if got := severity(level, "info"); got != want {
+			t.Errorf("severity(%q) = %q, want %q", level, got, want)
+		}
+	}
+}
+
 // TestImportPath: an artifactLocation.uri becomes a path inside the asset or nothing (no file access from URIs).
 func TestImportPath(t *testing.T) {
 	for uri, want := range map[string]string{

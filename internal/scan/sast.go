@@ -1794,8 +1794,7 @@ func importReport(rule *sarif.Rule, f *sarif.Finding) sastReport {
 	case tagSev != "":
 		rep.severity = tagSev
 	default:
-		rep.severity = map[string]string{"error": "high", "warning": "medium", "note": "low"}[level]
-		rep.severity = cmp.Or(rep.severity, "info")
+		rep.severity = severity(level, "info")
 	}
 	for _, r := range rule.Relationships { // gosec: CWE as a relationship to the CWE taxonomy
 		if strings.EqualFold(r.Target.ToolComponent.Name, "CWE") {
