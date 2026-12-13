@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.8](https://github.com/berite-dev/berite/compare/v0.5.7...v0.5.8) (2026-12-13)
+
+
+### Bug Fixes
+
+* **scan:** keep iOS headers and Pods from flooding the gap list ([#121](https://github.com/berite-dev/berite/issues/121)) ([435aa5c](https://github.com/berite-dev/berite/commit/435aa5c189f2fea701b11b2dbb20b95cdd3d68c3))
+
 ## [0.5.7](https://github.com/berite-dev/berite/compare/v0.5.6...v0.5.7) (2026-12-13)
 
 
