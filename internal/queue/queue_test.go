@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,6 +91,54 @@ func TestWorker(t *testing.T) {
 		t.Errorf("ErrNoRetry job: %d attempts left, want 0", finalLeft)
 	}
 	pool.Exec(ctx, "DELETE FROM job WHERE kind LIKE 'test.%'")
+}
+
+// A handler that panics fails its job for good (the same input panics again) and frees its lease; the worker lives
+// on and runs the next job.
+func TestWorkerPanic(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec(context.Background(), "DELETE FROM job WHERE kind LIKE 'test.panic%'")
+	ran := make(chan struct{}, 1)
+	w := &Worker{Pool: pool, Lease: time.Minute, Handlers: map[string]Handler{
+		"test.panic":      func(context.Context, []byte) error { var m map[string]int; m["x"] = 1; return nil },
+		"test.panic.next": func(context.Context, []byte) error { ran <- struct{}{}; return nil },
+	}}
+	// run_at in the past: the panicking job is claimed first
+	if _, err := pool.Exec(ctx, `INSERT INTO job (kind, payload, run_at) VALUES ('test.panic', '{}', now() - interval '1 year'),
+		('test.panic.next', '{}', now() - interval '1 day')`); err != nil {
+		t.Fatal(err)
+	}
+	wctx, stop := context.WithCancel(ctx)
+	defer stop()
+	go w.Run(wctx)
+	select {
+	case <-ran:
+	case <-ctx.Done():
+		t.Fatal("the job after the panic never ran")
+	}
+	var left int
+	var leased bool
+	var lastErr string
+	if err := pool.QueryRow(ctx, "SELECT max_attempts - attempts, locked_until IS NOT NULL, last_error FROM job WHERE kind = 'test.panic'").
+		Scan(&left, &leased, &lastErr); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 || leased || !strings.Contains(lastErr, "panic: assignment to entry in nil map") {
+		t.Errorf("panicked job: %d attempts left, leased %v, last_error %q; want 0, false, the panic", left, leased, lastErr)
+	}
 }
 
 // The retry wait stays between 30 s and about 4 h for any attempts value a row could hold.

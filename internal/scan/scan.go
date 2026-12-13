@@ -775,27 +775,31 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	}, time.Now, tick.C)
 	ctx = context.WithValue(actx, trackerKey{}, tr)
 	job := context.WithoutCancel(ctx) // feedback and the final status after a cancel
-	switch {
-	case typ == "import":
-		err = s.runImport(ctx, p.ScanID, importAsset(path, ref), p.Tools)
-	case typ == "sbom":
-		err = s.runSBOM(ctx, p.ScanID, path, p.From)
-	case cloud != nil:
-		err = s.runCloud(ctx, p.ScanID, *cloud)
-	case image != nil:
-		err = s.runImage(ctx, p.ScanID, *image)
-	case target != nil:
-		err = s.runDAST(ctx, p.ScanID, *target, names)
-	case ref != nil:
-		err = s.runRepo(ctx, p.ScanID, path, repoID, *ref, pr, p.Base)
-	default:
-		// Re-check: the directory could have been swapped for a symlink since the API accepted it.
-		if real, rerr := Resolve(s.Root, path); rerr != nil || real != path {
-			err = &classErr{"path_rejected", fmt.Errorf("path rejected: %v", rerr)}
-		} else {
-			err = s.run(ctx, p.ScanID, path, path, untracked, "", nil, nil)
+	err = func() (err error) {
+		defer queue.Recover(&err) // a bug (e.g. in a report parser) fails this scan below like any other error
+		switch {
+		case typ == "import":
+			err = s.runImport(ctx, p.ScanID, importAsset(path, ref), p.Tools)
+		case typ == "sbom":
+			err = s.runSBOM(ctx, p.ScanID, path, p.From)
+		case cloud != nil:
+			err = s.runCloud(ctx, p.ScanID, *cloud)
+		case image != nil:
+			err = s.runImage(ctx, p.ScanID, *image)
+		case target != nil:
+			err = s.runDAST(ctx, p.ScanID, *target, names)
+		case ref != nil:
+			err = s.runRepo(ctx, p.ScanID, path, repoID, *ref, pr, p.Base)
+		default:
+			// Re-check: the directory could have been swapped for a symlink since the API accepted it.
+			if real, rerr := Resolve(s.Root, path); rerr != nil || real != path {
+				err = &classErr{"path_rejected", fmt.Errorf("path rejected: %v", rerr)}
+			} else {
+				err = s.run(ctx, p.ScanID, path, path, untracked, "", nil, nil)
+			}
 		}
-	}
+		return err
+	}()
 	tr.close()
 	tick.Stop()
 	if err != nil {

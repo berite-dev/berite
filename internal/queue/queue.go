@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +25,15 @@ type Handler func(ctx context.Context, payload []byte) error
 
 // ErrNoRetry in a handler error's chain dead-letters the job at once: a deterministic failure a retry cannot fix.
 var ErrNoRetry = errors.New("not retried")
+
+// Recover, deferred with the deferring function's named error, turns a panic into an ErrNoRetry error (the same
+// input panics again) and logs its stack once. runOne defers it for every handler, so a bug never kills the worker.
+func Recover(err *error) {
+	if r := recover(); r != nil {
+		slog.Error("job panicked", "panic", r, "stack", string(debug.Stack()))
+		*err = fmt.Errorf("%w: panic: %v", ErrNoRetry, r)
+	}
+}
 
 type lastAttemptKey struct{}
 
@@ -156,7 +166,10 @@ func (w *Worker) runOne(ctx context.Context) (ran bool, err error) {
 		err = fmt.Errorf("no handler for job kind %q", kind)
 	} else {
 		hctx, cancel := context.WithTimeout(context.WithValue(ctx, lastAttemptKey{}, attempts >= maxTries), w.Lease)
-		err = h(hctx, payload)
+		err = func() (err error) {
+			defer Recover(&err)
+			return h(hctx, payload)
+		}()
 		cancel()
 	}
 	// Record the outcome even if ctx is being cancelled, so the lease is not left dangling.
