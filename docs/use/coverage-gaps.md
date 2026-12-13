@@ -56,6 +56,8 @@ For Python and Go, Opengrep reads `.py`, `.pyi` and `.go` files and executable s
 
 C, C++, Swift and Dart files get such gaps more often: Opengrep reads C and C++ without running the preprocessor, so a file that uses its own macros in odd places (a format macro next to a string, a calling-convention macro) is parsed only in part. Swift macros such as `#expect` and some newer Swift and Dart syntax do the same.
 
+Opengrep has no Objective-C parser and reads `.h` files as C. The headers it can parse only in part in a folder with `.m` or `.mm` files get one Objective-C `code` gap per folder, and their earlier findings stay open. Berite leaves CocoaPods dependencies (`Pods/` next to a `Podfile`) out of the code check: one CocoaPods `code` gap names these folders, and findings already in them stay open.
+
 Elixir, Solidity and Lua files get them too: Opengrep parses some newer Solidity only in part (named mapping parameters, `assembly ("memory-safe")`), and it doesn't parse a `.lua` file that starts with a `#!` line at all. Each is a `code` gap for that file.
 
 Clojure, Crystal, Julia, OCaml and R files get them too: Opengrep parses a Crystal named argument called `as` (`db.query_one(sql, as: String)`) and the short block form `&.[key]` only in part, and Dream templates (`.eml.ml`) mix HTML into OCaml: each such file is a `code` gap. Opengrep doesn't read executable scripts that start with `#!/usr/bin/env Rscript`, `julia` or `bb`: they are a `code` gap too.

@@ -720,6 +720,65 @@ func TestSASTTargetsRust(t *testing.T) {
 	}
 }
 
+// TestObjCHeaderGaps: on a tree with an iOS app, Opengrep reads every Objective-C .h as C and fails on most of them.
+// Pods/ next to a Podfile is left out like vendor/ (one CocoaPods gap), the app's headers next to .m files give one
+// gap per folder, so a Lua file's gap is still listed under the cap, and a C project's .h stays scanned and its own gap.
+func TestObjCHeaderGaps(t *testing.T) {
+	dir := t.TempDir()
+	put := func(p, s string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), []byte(s), 0o600)
+	}
+	objc := "@interface ViewController : UIViewController\n@property (nonatomic) NSString *name;\n@end\n"
+	put("ios/Podfile", "platform :ios, '12.0'\n")
+	put("ios/Pods/Realm/include/RLMRealm.h", objc)
+	put("ios/App/ViewController.m", "#import \"ViewController.h\"\n@implementation ViewController\n@end\n")
+	put("ios/App/ViewController.h", objc)
+	put("docs/Pods/a.h", "int a(void);\n") // no Podfile next to it: scanned
+	put("c/include/a.h", "int a(void);\n")
+	put("c/src/a.c", "int a(void) { return 1; }\n")
+	put("lua/x.lua", "#!/usr/bin/env lua\nprint(1)\n")
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	_, _, og, _, _, skip, _ := sastTargets(r)
+	sg := skipGaps(r, skip)
+	if !og || fmt.Sprint(skip) != "[ios/Pods]" || len(sg) != 1 || sg[0].Ecosystem != "CocoaPods" || sg[0].Reason != podsGapReason ||
+		fmt.Sprint(sg[0].Examples) != "[ios/Pods]" || sg[0].blind || codeEcosystem("c/include/a.h") != "C" {
+		t.Fatalf("og %v skip %v gaps %+v", og, skip, sg)
+	}
+	// Opengrep's gaps as parseOpengrep gives them (sorted by file): the C header, 2,000 app headers, the Lua file
+	partial := func(f string) coverageGap {
+		return coverageGap{File: f, Check: "code", Ecosystem: codeEcosystem(f), Count: 1, blind: true,
+			Examples: []string{"PartialParsing: " + f}, Reason: fmt.Sprintf(opengrepPartial, "PartialParsing: "+f)}
+	}
+	ogGaps := []coverageGap{partial("c/include/a.h"), partial("ios/App/ViewController.h")}
+	for i := range 2000 {
+		ogGaps = append(ogGaps, partial(fmt.Sprintf("ios/App/H%04d.h", i)))
+	}
+	ogGaps = append(ogGaps, partial("lua/x.lua"))
+	listed := func(gs []coverageGap) (files []string) {
+		for _, g := range gs {
+			files = append(files, g.File)
+		}
+		return files
+	}
+	if slices.Contains(listed(capGaps(slices.Clone(ogGaps))), "lua/x.lua") {
+		t.Fatal("the fixture must overflow the cap without the fold")
+	}
+	gaps, headers := objcHeaderGaps(r, ogGaps)
+	capped := capGaps(gaps)
+	if len(headers) != 2001 || fmt.Sprint(listed(capped)) != "[c/include/a.h lua/x.lua ios/App]" {
+		t.Fatalf("headers %d gaps %v", len(headers), listed(capped))
+	}
+	if g := capped[2]; g.Ecosystem != "Objective-C" || g.Count != 2001 || g.Reason != objcHeaderGapReason || g.blind ||
+		len(g.Examples) != maxGapExamples || capped[0].Ecosystem != "C" || !capped[0].blind || capped[1].Ecosystem != "Lua" {
+		t.Errorf("gaps %+v", capped)
+	}
+}
+
 // TestSASTTargetsPHP: .php and .phtml run Opengrep (ecosystem PHP). Blade templates are read only in part, and PHP
 // in extensions Opengrep skips (.php5, a .inc starting with <?php) is not read: one non-blind PHP gap per directory
 // and kind. A .inc or .theme without a PHP tag is no PHP; an executable php script is a script.

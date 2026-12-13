@@ -366,3 +366,54 @@ func TestOpengrepJSScriptE2E(t *testing.T) {
 		t.Errorf("removed: %+v open %d gaps %v", sc5, n5, gaps)
 	}
 }
+
+// TestObjCHeadersE2E: an iOS app next to a C library. Opengrep reads the app's Objective-C headers as C and fails on
+// them: one Objective-C gap for their folder. Pods/ next to the Podfile is left out (one CocoaPods gap, no finding
+// there), and the C library's header is still checked (its finding). Needs DATABASE_URL, BERITE_VULNDB_DIR, Docker
+// and the image.
+func TestObjCHeadersE2E(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := e2eService(t, root)
+	s.Images["opengrep"] = os.Getenv("BERITE_OPENGREP_IMAGE")
+	s.OpengrepRules, _ = filepath.Abs("../../rules")
+	app := filepath.Join(root, "app")
+	copyName := "#include <string.h>\nstatic inline void set_name(const char *name) {\n  char buf[64];\n  strcpy(buf, name);\n}\n"
+	objc := "#import <UIKit/UIKit.h>\n@interface %s : UIViewController\n@property (nonatomic, strong) NSString *name;\n- (void)load:(NSString *)name;\n@end\n"
+	for p, body := range map[string]string{
+		"ios/Podfile":              "platform :ios, '12.0'\n",
+		"ios/Pods/Lib/Lib.h":       copyName + fmt.Sprintf(objc, "Lib"),
+		"ios/App/ViewController.m": "#import \"ViewController.h\"\n@implementation ViewController\n@end\n",
+		"ios/App/ViewController.h": fmt.Sprintf(objc, "ViewController"),
+		"ios/App/Login.h":          fmt.Sprintf(objc, "Login"),
+		"lib/name.h":               copyName,
+	} {
+		os.MkdirAll(filepath.Dir(filepath.Join(app, p)), 0o700)
+		os.WriteFile(filepath.Join(app, p), []byte(body), 0o600)
+	}
+	sc := runScan(t, ctx, s, app, true)
+	var out struct {
+		Findings []struct {
+			Asset, Scanner, File string
+			RuleID               string `json:"rule_id"`
+		}
+	}
+	json.Unmarshal(call(t, s.Findings, "/v1/findings?limit=1000&kind=sast&status=all").Body.Bytes(), &out)
+	got := []string{}
+	for _, f := range out.Findings {
+		if f.Asset == app && f.Scanner == "opengrep" {
+			got = append(got, f.RuleID+" "+f.File)
+		}
+	}
+	var gaps []coverageGap
+	json.Unmarshal(sc.CoverageGaps, &gaps)
+	var code []string
+	for _, g := range gaps {
+		if g.Check == "code" {
+			code = append(code, fmt.Sprintf("%s %s %d %v", g.File, g.Ecosystem, g.Count, g.Examples))
+		}
+	}
+	if sc.Status != "done" || fmt.Sprint(got) != "[berite.c.unbounded-copy lib/name.h]" ||
+		fmt.Sprint(code) != "[. CocoaPods 1 [ios/Pods] ios/App Objective-C 2 [Login.h ViewController.h]]" {
+		t.Fatalf("scan %+v: findings %v, code gaps %v (%s)", sc, got, code, sc.CoverageGaps)
+	}
+}
