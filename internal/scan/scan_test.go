@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -339,6 +340,18 @@ func TestServeBlobErrors(t *testing.T) {
 		s.SARIF(w, r)
 		if w.Code != c.want || strings.Contains(w.Body.String(), s.BlobDir) {
 			t.Errorf("mode %o: %d %s, want %d", c.mode, w.Code, w.Body, c.want)
+		}
+	}
+}
+
+// A dir chowned to a user but left in group 0 must still scan: docker-guard refuses gid 0 (A2).
+func TestRunAsGidZero(t *testing.T) {
+	for _, c := range []struct {
+		uid, gid uint32
+		want     string
+	}{{1000, 0, "1000:65534"}, {1000, 1000, "1000:1000"}, {1000, 5, "1000:5"}} {
+		if got := runAs(&syscall.Stat_t{Uid: c.uid, Gid: c.gid}); got != c.want {
+			t.Errorf("runAs(%d:%d) = %q, want %q", c.uid, c.gid, got, c.want)
 		}
 	}
 }
