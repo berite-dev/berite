@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.6](https://github.com/berite-dev/berite/compare/v0.5.5...v0.5.6) (2026-12-13)
+
+
+### Bug Fixes
+
+* **deploy:** let up --wait pass with the artemis profile ([#118](https://github.com/berite-dev/berite/issues/118)) ([7962be8](https://github.com/berite-dev/berite/commit/7962be81ff07757feec6afa8e50017bb08762368))
+
 ## [0.5.5](https://github.com/berite-dev/berite/compare/v0.5.4...v0.5.5) (2026-12-11)
 
 > [!WARNING]
