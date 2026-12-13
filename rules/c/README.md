@@ -57,7 +57,7 @@ what its taint rule reports, so one bug gives one finding.
 | weak-cipher | DES, 3DES, RC4, RC2, Blowfish, CAST5, IDEA, SEED or ECB mode, in OpenSSL or mbed TLS | Medium | High |
 | hardcoded-secret | a literal password, API key, private key or token in a variable, a struct initializer or a `#define`; the finding's code snippet hides string literals | Medium | Medium |
 | strncat-sizeof | `strncat` given the whole size of the destination | Medium | High |
-| world-writable-chmod | `chmod` / `fchmod` with a mode that lets every user write (`0666`, `0777`, `S_IWOTH`) | Medium | High |
+| world-writable-chmod | `chmod` / `fchmod` with a mode that lets every user write (`0666`, `0777`, `S_IWOTH`); a mask (`st.st_mode & 07777`) is not flagged | Medium | High |
 
 Rule notes:
 
@@ -74,14 +74,16 @@ The taint rules share one block of sources and propagators. `gen.py` writes it i
 - `argv` of `main`;
 - `getenv` and `secure_getenv` (a CGI program gets the query string and the headers there);
 - the buffer that `recv`, `recvfrom`, `read`, `fread`, `fgets`, `gets`, `scanf` or `fscanf` fill, also a variable or
-  struct passed by address (`read(fd, &len, sizeof len)`).
+  struct passed by address (`read(fd, &len, sizeof len)`). What the call returns (a byte count, an item count,
+  `fgets`'s pointer) is not input: the program chose its bound. memcpy-input-length is the exception: there the byte
+  count is a length the sender chooses, and it overflows a destination smaller than the read buffer.
 
 Copies carry the input on: `strcpy`, `strncpy`, `strcat`, `strncat`, `strlcpy`, `strlcat`, `memcpy`, `memmove`,
 `sprintf`, `snprintf` and `sscanf` taint their destination.
 
 What counts as checked depends on the rule: a comparison of the value with a bound (`if (n > sizeof buf) return;`),
 `MIN` / `std::min`, a number parsed with `atoi` or `strtol` for the shell and SQL rules, `strlen(s) < sizeof buf`
-for the copy rules.
+for the copy rules, also in a sum (`strlen(buf) + strlen(s) + 1 > sizeof buf`).
 
 ### Change the sources
 
@@ -99,6 +101,8 @@ for the copy rules.
   no input source.
 - Types are not known: array-index-input can't tell a 256-entry table indexed by a byte from a smaller one unless
   the byte is cast to `unsigned char`.
+- A write at a computed index (`b[n] = 0` after a `read`) makes Opengrep forget the input in the whole buffer, so
+  later uses of `b` are not followed.
 
 ## Licence
 

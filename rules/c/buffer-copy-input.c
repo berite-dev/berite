@@ -53,5 +53,19 @@ int main(int argc, char **argv) {
   sprintf(tag, "%d", atoi(argv[1]));
   // ok: berite.c.buffer-copy-input
   strcpy(tag, "fixed");
+
+  char joined[128] = "";
+  for (int i = 2; i < argc; i++) {
+    if (strlen(joined) + strlen(argv[i]) + 2 > sizeof joined)
+      return 2;
+    strcat(joined, " ");
+    // ok: berite.c.buffer-copy-input
+    strcat(joined, argv[i]);
+  }
+  char last[16] = "";
+  if (strlen(last) + 2 > sizeof last)
+    return 2;
+  // ruleid: berite.c.buffer-copy-input
+  strcat(last, argv[1]);
   return 0;
 }

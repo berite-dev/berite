@@ -21,6 +21,14 @@ static void handle_checked(int fd) {
   read(fd, body, len);
 }
 
+static void echo_line(int fd) {
+  char line[256];
+  ssize_t n = read(fd, line, sizeof line);
+  // ok: berite.c.alloca-input
+  char *copy = alloca(n + 1);
+  memcpy(copy, line, n);
+}
+
 int main(int argc, char **argv) {
   // ruleid: berite.c.alloca-input
   char *copy = alloca(strlen(argv[1]) + 1);

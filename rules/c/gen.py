@@ -5,25 +5,26 @@ import glob, re, sys
 
 SOURCES = '''    # >>> shared C input sources (rules/c/README.md); edit in gen.py, not here
     pattern-sources:
-      # the command line: main's argv
+      # the command line: main's argv, as the parameter, so a check on argv[i] later sanitizes it
       - patterns:
           - pattern-either:
-              - pattern-inside: |
+              - pattern: |
                   $T main(int $C, char **$V, ...) { ... }
-              - pattern-inside: |
+              - pattern: |
                   $T main(int $C, char *$V[], ...) { ... }
-              - pattern-inside: |
+              - pattern: |
                   $T main(int $C, const char **$V, ...) { ... }
-              - pattern-inside: |
+              - pattern: |
                   $T main(int $C, const char *$V[], ...) { ... }
-          - pattern: $V
+          - focus-metavariable: $V
       # the environment; a CGI program gets the query string, the form fields' length and the headers there
       - pattern-either:
           - pattern: getenv(...)
           - pattern: secure_getenv(...)
           - pattern: std::getenv(...)
-      # bytes read from a socket, a file, a pipe or stdin into the buffer passed in
-      - by-side-effect: true
+      # bytes read from a socket, a file, a pipe or stdin into the buffer passed in. only: the buffer is input after
+      # the call, but the call's result (a byte count, an item count, the buffer's pointer) is not
+      - by-side-effect: only
         patterns:
           - pattern-either:
               - pattern: recv($FD, $B, ...)
@@ -36,7 +37,7 @@ SOURCES = '''    # >>> shared C input sources (rules/c/README.md); edit in gen.p
               - pattern: fscanf($S, $F, ..., $B, ...)
           - focus-metavariable: $B
       # the same into a variable or struct passed by address: read(fd, &len, sizeof len)
-      - by-side-effect: true
+      - by-side-effect: only
         patterns:
           - pattern-either:
               - pattern: recv($FD, &$B, ...)
