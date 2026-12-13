@@ -504,6 +504,7 @@ func TestReposAndHooks(t *testing.T) {
 	}
 	// Files of a killed attempt are removed before the repo lookup fails. Worker side.
 	s.Pool = ownerPool
+	s.Pool.Exec(ctx, `UPDATE scan SET status = 'queued' WHERE id = $1`, orphan) // all of them were marked done above
 	s.CloneDir = t.TempDir()
 	n := strconv.FormatInt(orphan, 10)
 	left := []string{filepath.Join(s.CloneDir, n, "big"), filepath.Join(s.CloneDir, n+".token"), filepath.Join(s.BlobDir, "scans", n, "src", "big")}
