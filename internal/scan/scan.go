@@ -129,6 +129,11 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 			web.JSON(w, http.StatusBadRequest, map[string]string{"error": "ref must be a branch name, a commit sha or HEAD"})
 			return
 		}
+		if shortSHARe.MatchString(*ref) {
+			web.JSON(w, http.StatusBadRequest, map[string]string{"error": "ref looks like a short commit sha: use the full 40-character sha " +
+				"(for a branch or tag with this name: refs/heads/<name> or refs/tags/<name>)"})
+			return
+		}
 		err = s.Pool.QueryRow(r.Context(), "SELECT url FROM repo WHERE id = $1", *in.RepoID).Scan(&path)
 		if errors.Is(err, pgx.ErrNoRows) {
 			web.JSON(w, http.StatusBadRequest, map[string]string{"error": "unknown repo_id"})

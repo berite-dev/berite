@@ -390,6 +390,21 @@ func TestValidRef(t *testing.T) {
 	}
 }
 
+// A short sha is refused when the scan is created (git can't fetch it), before the repo lookup; no database needed.
+func TestCreateShortSHA(t *testing.T) {
+	for _, ref := range []string{"20fdeeb", "20fdeeb1a2b3c4d5e6f7", strings.Repeat("a", 39)} {
+		code, b := req((&Service{}).Create, "POST", "/v1/scans", `{"repo_id":1,"ref":"`+ref+`"}`, nil)
+		if code != 400 || !strings.Contains(string(b), "full 40-character sha") || !strings.Contains(string(b), "refs/heads/") {
+			t.Errorf("%s: %d %s", ref, code, b)
+		}
+	}
+	for _, ref := range []string{strings.Repeat("a", 40), strings.Repeat("a", 64), "refs/heads/20fdeeb", "refs/tags/20fdeeb", "20fdeeg", "beef", "v20fdeeb"} {
+		if shortSHARe.MatchString(ref) {
+			t.Errorf("%s taken for a short sha", ref)
+		}
+	}
+}
+
 func TestMDText(t *testing.T) {
 	got := mdText("<img src=x> @alice #1 | [x](http://e)\n`a`\u202egpj.exe\u0085", 200)
 	if want := "`<img src=x> @alice #1 \\| [x](http://e) 'a' gpj.exe `"; got != want {
