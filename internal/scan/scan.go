@@ -721,10 +721,14 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	var pr *int
 	var untracked bool
 	err := s.Pool.QueryRow(ctx, `UPDATE scan SET status = 'running', started_at = now(), finished_at = NULL, error = NULL, saving_at = NULL
-		WHERE id = $1 AND status <> 'canceled' RETURNING path, include_untracked, target, ref, repo_id, pr, type, image, cloud, scanner`, p.ScanID).Scan(&path, &untracked, &target, &ref, &repoID, &pr, &typ, &image, &cloud, &names)
-	if errors.Is(err, pgx.ErrNoRows) { // canceled while queued; its job ends here, never run
+		WHERE id = $1 AND status IN ('queued', 'running') RETURNING path, include_untracked, target, ref, repo_id, pr, type, image, cloud, scanner`, p.ScanID).Scan(&path, &untracked, &target, &ref, &repoID, &pr, &typ, &image, &cloud, &names)
+	// canceled while queued, or a job delivered again after its scan ended: it ends here, never run
+	if errors.Is(err, pgx.ErrNoRows) {
 		var isPR bool
-		if s.Pool.QueryRow(ctx, `SELECT pr IS NOT NULL FROM scan WHERE id = $1 AND status = 'canceled'`, p.ScanID).Scan(&isPR) == nil {
+		if err = s.Pool.QueryRow(ctx, `SELECT pr IS NOT NULL FROM scan WHERE id = $1 AND status = 'canceled'`, p.ScanID).Scan(&isPR); errors.Is(err, pgx.ErrNoRows) {
+			slog.Info("scan already ended", "id", p.ScanID)
+			return nil
+		} else if err == nil {
 			slog.Info("scan canceled before it ran", "id", p.ScanID)
 			// a retry pending after a failed attempt (worker restart) may have left files and staged rows
 			os.RemoveAll(filepath.Join(s.BlobDir, "scans", strconv.FormatInt(p.ScanID, 10)))

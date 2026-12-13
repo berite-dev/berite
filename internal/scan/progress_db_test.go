@@ -142,12 +142,16 @@ func TestProgressE2E(t *testing.T) {
 		t.Fatal("scan with a broken Trivy passed")
 	}
 	checkPolls(t, "failed scan", polls, "failed", Progress{Total: 10, Done: 5, Running: []string{"Trivy"}})
-	// Its retry starts again at 0 (here it fails before the first check: no vuln DB).
+	// Its retry starts again at 0 (here it fails before the first check: no vuln DB). Both failures are final, so
+	// the scan is put back to queued as a retryable failure leaves it.
 	vulndb := s.VulnDB
 	s.VulnDB = t.TempDir()
+	requeue := func() { s.Pool.Exec(ctx, "UPDATE scan SET status = 'queued' WHERE id = $1", id) }
+	requeue()
 	polls, _ = runWatched(t, ctx, s, worker, id, job(id))
 	s.VulnDB = vulndb
 	checkPolls(t, "retry", polls, "failed", Progress{Total: 10, Done: 0, Running: []string{}})
+	requeue()
 	polls, err = runWatched(t, ctx, s, worker, id, job(id))
 	if err != nil {
 		t.Fatalf("second retry: %v", err)
