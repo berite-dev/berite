@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.15](https://github.com/berite-dev/berite/compare/v0.5.14...v0.5.15) (2026-12-13)
+
+
+### Bug Fixes
+
+* **sarif:** percent-encode file paths in the SARIF export ([#138](https://github.com/berite-dev/berite/issues/138)) ([eee1d10](https://github.com/berite-dev/berite/commit/eee1d104be9bc080052a627903d38ea937db2326))
+
 ## [0.5.14](https://github.com/berite-dev/berite/compare/v0.5.13...v0.5.14) (2026-12-13)
 
 
