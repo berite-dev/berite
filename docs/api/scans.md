@@ -12,7 +12,7 @@ revision_date: 2026-12-08
 |---|---|---|
 | `path` | A folder under the scan root, relative or absolute | `{"path":"myrepo"}` |
 | `include_untracked` | With `path`: also files Git doesn't track (default `false`) | `{"path":"myrepo","include_untracked":true}` |
-| `repo_id`, `ref` | A [registered repository](repos.md) at a branch, tag or commit; no `ref` means the default branch | `{"repo_id":1,"ref":"main"}` |
+| `repo_id`, `ref` | A [registered repository](repos.md) at a branch, tag or commit (the full 40-character sha); no `ref` means the default branch | `{"repo_id":1,"ref":"main"}` |
 | `image` | An image in the server's Docker | `{"image":"alpine:3.20.3"}` |
 | `target` | An allow-listed web app | `{"target":"http://app:8080/"}` |
 | `cloud` | A cloud account: `aws`, `azure`, `gcp` or `oci` | `{"cloud":"aws"}` |

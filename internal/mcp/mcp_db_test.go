@@ -321,9 +321,9 @@ func TestToolsVsREST(t *testing.T) {
 		t.Errorf("start_scan: %v %q; REST %d %v %q", got, p1s, code, rest, p2s)
 	}
 	for _, body := range []string{`{"path":"../etc"}`, `{"path":"/etc"}`, `{"path":"missing"}`, `{"path":""}`, `{"target":"http://evil.example"}`,
-		`{"cloud":"aws","path":"app"}`, `{"repo_id":999999999}`, `{"path":"app","target":"http://x"}`, `{"path":7}`} {
+		`{"cloud":"aws","path":"app"}`, `{"repo_id":999999999}`, `{"path":"app","target":"http://x"}`, `{"path":7}`, `{"repo_id":1,"ref":"20fdeeb"}`} {
 		_, rest := twin(svc.Create, "POST", "/v1/scans", body)
-		if _, e := mcpCall(t, s, "start_scan", body); e == "" || e != restErr(rest) {
+		if _, e := mcpCall(t, s, "start_scan", body); e == "" || e != restErr(rest) || strings.Contains(body, "20fdeeb") && !strings.Contains(e, "full 40-character sha") {
 			t.Errorf("start_scan %s: %q, REST %q", body, e, restErr(rest))
 		}
 	}

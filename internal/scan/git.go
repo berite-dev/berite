@@ -216,6 +216,8 @@ var gitlabReserved = map[string]bool{"admin": true, "api": true, "assets": true,
 var (
 	refRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}$`)
 	shaRe = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+	// git fetches a commit only by its full sha; resolving a short one would need the repo's whole history.
+	shortSHARe = regexp.MustCompile(`^[0-9a-f]{7,39}$`)
 )
 
 // validRef accepts what `git fetch <url> <ref>` should get: a branch or tag name, a full commit sha, HEAD. No

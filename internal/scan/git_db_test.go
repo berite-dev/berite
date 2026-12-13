@@ -260,14 +260,18 @@ func TestReposAndHooks(t *testing.T) {
 	// POST /v1/scans with repo_id
 	id := strconv.FormatInt(gh.ID, 10)
 	for body, want := range map[string]int{
-		`{"repo_id":` + id + `,"ref":"main"}`:              202,
-		`{"repo_id":` + id + `}`:                           202, // HEAD
-		`{"repo_id":999999999,"ref":"main"}`:               400,
-		`{"repo_id":` + id + `,"ref":"-x"}`:                400,
-		`{"repo_id":` + id + `,"ref":"a:b"}`:               400,
-		`{"ref":"main"}`:                                   400,
-		`{"repo_id":` + id + `,"path":"x"}`:                400,
-		`{"repo_id":` + id + `,"target":"http://a.test/"}`: 400,
+		`{"repo_id":` + id + `,"ref":"main"}`:                202,
+		`{"repo_id":` + id + `}`:                             202, // HEAD
+		`{"repo_id":999999999,"ref":"main"}`:                 400,
+		`{"repo_id":` + id + `,"ref":"-x"}`:                  400,
+		`{"repo_id":` + id + `,"ref":"a:b"}`:                 400,
+		`{"repo_id":` + id + `,"ref":"20fdeeb"}`:             400, // a short sha
+		`{"repo_id":` + id + `,"ref":"` + randHex(20) + `"}`: 202, // a full one
+		`{"repo_id":` + id + `,"ref":"v1.2.3"}`:              202, // a tag
+		`{"repo_id":` + id + `,"ref":"refs/heads/20fdeeb"}`:  202, // a branch named like a short sha
+		`{"ref":"main"}`:                                     400,
+		`{"repo_id":` + id + `,"path":"x"}`:                  400,
+		`{"repo_id":` + id + `,"target":"http://a.test/"}`:   400,
 	} {
 		code, b := req(s.Create, "POST", "/v1/scans", body, nil)
 		if code != want {
@@ -279,8 +283,14 @@ func TestReposAndHooks(t *testing.T) {
 			var sc scanRow
 			json.Unmarshal(call(t, s.Get, "/v1/scans/x", "id", strconv.FormatInt(out.ID, 10)).Body.Bytes(), &sc)
 			if sc.Repo == nil || *sc.Repo != gh.URL || sc.Path != nil || sc.Target != nil || sc.RepoID == nil || *sc.RepoID != gh.ID ||
-				sc.Ref == nil || (*sc.Ref != "main" && *sc.Ref != "HEAD") || sc.PR != nil || sc.Status != "queued" {
+				sc.Ref == nil || (!strings.Contains(body, `"ref":"`+*sc.Ref+`"`) && *sc.Ref != "HEAD") || sc.PR != nil || sc.Status != "queued" {
 				t.Errorf("repo scan row: %+v", sc)
+			}
+			if *sc.Ref != "main" && *sc.Ref != "HEAD" { // the webhook checks below count this repo's queued scans
+				sid := strconv.FormatInt(out.ID, 10)
+				if code, b := req(s.Cancel, "POST", "/v1/scans/"+sid+"/cancel", "", nil, "id", sid); code != 202 {
+					t.Errorf("cancel %s: %d %s", sid, code, b)
+				}
 			}
 		}
 	}

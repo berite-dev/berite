@@ -28,7 +28,7 @@ const startScanIn = `{"type":"object","properties":{` +
 	`"path":{"type":"string","description":"a directory under BERITE_SCAN_ROOT, relative to it or absolute"},` +
 	`"include_untracked":{"type":"boolean","description":"path in a git work tree: also scan files git does not track"},` +
 	`"repo_id":{"type":"integer","description":"a registered repo (list_repos)"},` +
-	`"ref":{"type":"string","description":"with repo_id: a branch, a commit sha or HEAD (default)"},` +
+	`"ref":{"type":"string","description":"with repo_id: a branch, a tag, a full 40-character commit sha or HEAD (default)"},` +
 	`"image":{"type":"string","description":"an image already in the host's Docker, name:tag or ID; never pulled"},` +
 	`"target":{"type":"string","description":"a DAST target URL whose origin is on BERITE_DAST_TARGETS"},` +
 	`"cloud":{"type":"string","enum":["aws","azure","gcp","oci"]}},"additionalProperties":false}`

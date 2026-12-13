@@ -304,6 +304,17 @@ func TestRepoScanE2E(t *testing.T) {
 	os.RemoveAll(dir)
 	git(bare, "tag", "-d", "main")
 
+	// A branch and a tag named like a short sha (the API refuses the bare name): by their full ref names.
+	git(work, "tag", "-a", "-m", "t", "c0ffee1", "main")
+	git(work, "push", "-q", bare, "feature:refs/heads/c0ffee1", "refs/tags/c0ffee1")
+	for ref, want := range map[string]string{"refs/heads/c0ffee1": prSHA, "refs/tags/c0ffee1": mainSHA} {
+		dir, commit, _, _, err := s.clone(ctx, 1<<40+9, &s.GitHub, repoURL, ref)
+		if err != nil || commit != want {
+			t.Errorf("%s: commit %s, want %s, %v", ref, commit, want, err)
+		}
+		os.RemoveAll(dir)
+	}
+
 	// Refusals. A tree over the cap: nothing checked out; no retry for it, a missing ref or a refused token.
 	s.RepoMaxBytes = 100 // main's three files are ~400 bytes
 	dir, _, _, _, err = s.clone(ctx, 1<<40+3, &s.GitHub, repoURL, "main")
@@ -362,8 +373,8 @@ func TestRepoScanE2E(t *testing.T) {
 			}
 		}
 	}
-	if gitCreates != 16 { // 7 scans, 2 PR clones, the kept clone, the linked clone, the tag clone, too large (bytes, files), missing ref, the wrong token (a non-internal network is refused before Docker)
-		t.Errorf("%d git containers created, want 16", gitCreates)
+	if gitCreates != 18 { // 7 scans, 2 PR clones, the kept clone, the linked clone, the tag clone, the short-sha-named branch and tag, too large (bytes, files), missing ref, the wrong token (a non-internal network is refused before Docker)
+		t.Errorf("%d git containers created, want 18", gitCreates)
 	}
 	if strings.Contains(logs.String(), token) {
 		t.Error("token in the log")
