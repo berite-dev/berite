@@ -199,7 +199,7 @@ func TestGitLabE2E(t *testing.T) {
 	remote := "https://" + owner + ":" + ownerPW + "@" + hostPort + "/" + owner + "/app.git"
 	mainSHA := pushMain(git, work, remote)
 	sc1 := f.run(f.next("Push Hook", ""), "push to main")
-	if sc1.Status != "done" || *sc1.Ref != "HEAD" || *sc1.Commit != mainSHA || sc1.PR != nil || byKind(sc1)["dependency"] < 1 {
+	if _, ign := f.left(repoURL); sc1.Status != "done" || *sc1.Ref != "HEAD" || *sc1.Commit != mainSHA || sc1.PR != nil || ign < 1 {
 		t.Fatalf("main scan: %+v %s", sc1, sc1.ByKind)
 	}
 	f.noCA(h, repoID, apiProxyURL)
@@ -258,7 +258,14 @@ func TestGitLabE2E(t *testing.T) {
 		t.Errorf("after update: scan %+v, statuses %q, notes %+v", sc3, states, notes2)
 	}
 
-	// Merged: Berite answers 204 and fixes the MR's findings; the merge's push to main scans main and posts nothing.
+	// Merged: Berite answers 204 and fixes the MR's findings, also those .beriteignore ignores; the merge's push to
+	// main scans main and posts nothing.
+	mrAsset := repoURL + "#pr/" + strconv.Itoa(mr.IID)
+	open0, ign0 := f.left(mrAsset)
+	t.Logf("before the merge: %d open, %d ignored (ignore_file) on %s", open0, ign0, mrAsset)
+	if ign0 == 0 {
+		t.Errorf("before the merge: no finding of %s ignored by .beriteignore", mrAsset)
+	}
 	for deadline := time.Now().Add(time.Minute); ; time.Sleep(2 * time.Second) { // 405/422 while GitLab checks mergeability
 		c := api("PUT", p+"/merge_requests/"+strconv.Itoa(mr.IID)+"/merge", rootToken, owner, nil, nil)
 		if c == 200 {
@@ -271,7 +278,11 @@ func TestGitLabE2E(t *testing.T) {
 	if a := f.next("Merge Request Hook", "merge"); a.code != 204 {
 		t.Errorf("merged: %d %s", a.code, a.body)
 	}
-	f.noneOpen(repoURL + "#pr/" + strconv.Itoa(mr.IID))
+	open, ign := f.left(mrAsset)
+	t.Logf("after the merge: %d open, %d ignored (ignore_file)", open, ign)
+	if open+ign != 0 {
+		t.Errorf("after the merge: %d open and %d ignored findings of %s, want none", open, ign, mrAsset)
+	}
 	sc4 := f.run(f.next("Push Hook", ""), "the merge's push to main")
 	if sc4.Status != "done" || *sc4.Ref != "HEAD" || sc4.PR != nil || *sc4.Commit == mainSHA {
 		t.Errorf("main after the merge: %+v", sc4)
