@@ -78,7 +78,8 @@ between the `>>> shared Go` and `<<< shared Go` comments; edit them in `gen.py`,
   `json.NewDecoder(r.Body).Decode(&v)`.
 
 Values are matched by their declared type (`r *http.Request`, `c *gin.Context`, `c echo.Context`), so a handler must
-declare its parameters with those types.
+declare its parameters with those types. Only what a getter returns is request data, not its arguments: `c.Query("id")`
+is a source, and the `db.Query` sink doesn't report the getter itself.
 
 The shared sanitizers: `strconv.Atoi` and the other number and boolean parsers, `uuid.Parse`, `net.ParseIP`, `len`,
 and calls named like a check or an escaper (`html.EscapeString`, `url.QueryEscape`, `ldap.EscapeFilter`,

@@ -20,12 +20,14 @@ SOURCES = '''    # >>> shared Julia request sources (rules/julia/README.md); edi
       - pattern: HTTP.queryparams(...)
       - pattern: HTTP.header($R, ...)
       - pattern: HTTP.payload($R, ...)
-      # Genie route parameters and payload; Oxygen's request helpers
+      # Genie route parameters and payload; Oxygen's request helpers. Exact: the key and default in query(:id, "")
+      # are not request data, and query is also an SQL sink's name
       - patterns:
           - pattern: $F(...)
           - metavariable-regex:
               metavariable: $F
               regex: ^((Genie\\.)?(Requests\\.)?(params|payload|getpayload|postpayload|jsonpayload|rawpayload|filespayload|query)|(Oxygen\\.)?queryparams|(Oxygen\\.)?formdata)$
+        exact: true
       - patterns:
           - pattern: $F($R)
           - metavariable-regex:

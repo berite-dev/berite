@@ -24,3 +24,13 @@ function count_rows(db, table)
     # ok: berite.julia.sql-injection
     DBInterface.execute(db, "SELECT count(*) FROM $table")
 end
+
+# Genie's query(:id, default) reads the query string; it doesn't run SQL
+function item()
+    # ok: berite.julia.sql-injection
+    id = query(:id, "")
+    # ok: berite.julia.sql-injection
+    LibPQ.execute(conn, "SELECT * FROM items WHERE id = \$1", [id])
+    # ruleid: berite.julia.sql-injection
+    LibPQ.execute(conn, "SELECT * FROM items WHERE id = '$id'")
+end

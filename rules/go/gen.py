@@ -25,12 +25,15 @@ SOURCES = '''    # >>> shared Go request sources (rules/go/README.md); edit in g
     paths:
       exclude: ["*_test.go", "testdata/", "vendor/", "*test/", "examples/", "example/"]
     pattern-sources:
+      # every getter is exact: its arguments (the "id" in c.Query("id")) are not request data, so a sink that shares
+      # the getter's name (db.Query) never reports the getter itself
       # net/http: what the client sets on an *http.Request (form and query values, body, headers, cookies, URL)
       - patterns:
           - pattern: "($R : *http.Request).$M(...)"
           - metavariable-regex:
               metavariable: $M
               regex: %s
+        exact: true
       - patterns:
           - pattern: "($R : *http.Request).$F"
           - metavariable-regex:
@@ -44,6 +47,7 @@ SOURCES = '''    # >>> shared Go request sources (rules/go/README.md); edit in g
           - metavariable-regex:
               metavariable: $M
               regex: %s
+        exact: true
       - patterns:
           - pattern: "($C : *gin.Context).Request.$F"
           - metavariable-regex:
@@ -57,6 +61,7 @@ SOURCES = '''    # >>> shared Go request sources (rules/go/README.md); edit in g
           - metavariable-regex:
               metavariable: $M
               regex: %s
+        exact: true
       - patterns:
           - pattern: "($C : echo.Context).Request().$F"
           - metavariable-regex:
@@ -68,11 +73,16 @@ SOURCES = '''    # >>> shared Go request sources (rules/go/README.md); edit in g
           - metavariable-regex:
               metavariable: $M
               regex: %s
+        exact: true
       # chi, gorilla/mux and httprouter path parameters
       - pattern: chi.URLParam(...)
+        exact: true
       - pattern: chi.URLParamFromCtx(...)
+        exact: true
       - pattern: mux.Vars(...)
+        exact: true
       - pattern: "($P : httprouter.Params).ByName(...)"
+        exact: true
       # a struct the framework fills from the body, query or path (c.ShouldBindJSON(&req))
       - by-side-effect: true
         patterns:

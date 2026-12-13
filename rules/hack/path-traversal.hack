@@ -24,3 +24,11 @@ function from_config(string $path): void {
   // ok: berite.hack.path-traversal
   readfile($path);
 }
+
+// reading the request body is not opening a path the client chose
+function upload_body(): void {
+  // ok: berite.hack.path-traversal
+  $body = file_get_contents('php://input');
+  // ruleid: berite.hack.path-traversal
+  file_put_contents('/srv/uploads/'.$body, 'x');
+}
