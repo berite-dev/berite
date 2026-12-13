@@ -315,6 +315,14 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request) {
 	web.JSON(w, http.StatusOK, sc)
 }
 
+// cancelScans cancels the scans picked by the condition appended to it (API cancel, webhook auto-cancel): a queued
+// scan ends at once, a running one at its next progress write, and one that has started saving is never canceled.
+const cancelScans = `UPDATE scan SET cancel_requested_at = now(),
+	status = CASE WHEN status = 'queued' THEN 'canceled' ELSE status END,
+	error = CASE WHEN status = 'queued' THEN 'canceled' ELSE error END,
+	finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
+	WHERE status IN ('queued', 'running') AND saving_at IS NULL AND `
+
 // Cancel handles POST /v1/scans/{id}/cancel: 202 + the scan for a queued scan (canceled at once; the worker
 // drops its job) or a running one (cancel_requested_at: the worker stops it within its next progress write); 409 once
 // it has ended or is saving its results; 404 unknown id. No body: the bearer token already forces a CORS preflight.
@@ -325,11 +333,7 @@ func (s *Service) Cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var sc scanRow
-	err = sc.scan(s.Pool.QueryRow(r.Context(), `UPDATE scan SET cancel_requested_at = now(),
-		status = CASE WHEN status = 'queued' THEN 'canceled' ELSE status END,
-		error = CASE WHEN status = 'queued' THEN 'canceled' ELSE error END,
-		finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
-		WHERE id = $1 AND status IN ('queued', 'running') AND saving_at IS NULL RETURNING `+scanCols, id), s.realRoot(), s.RescanInterval, s.DASTTargets)
+	err = sc.scan(s.Pool.QueryRow(r.Context(), cancelScans+`id = $1 RETURNING `+scanCols, id), s.realRoot(), s.RescanInterval, s.DASTTargets)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var found bool
 		if err = s.Pool.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM scan WHERE id = $1)`, id).Scan(&found); err == nil && !found {
@@ -733,7 +737,8 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	var repoID *int64
 	var pr *int
 	var untracked bool
-	err := s.Pool.QueryRow(ctx, `UPDATE scan SET status = 'running', started_at = now(), finished_at = NULL, error = NULL, saving_at = NULL
+	// saving_at stays set from an earlier attempt: a scan that wrote anything is never canceled
+	err := s.Pool.QueryRow(ctx, `UPDATE scan SET status = 'running', started_at = now(), finished_at = NULL, error = NULL
 		WHERE id = $1 AND status IN ('queued', 'running') RETURNING path, include_untracked, target, ref, repo_id, pr, type, image, cloud, scanner`, p.ScanID).Scan(&path, &untracked, &target, &ref, &repoID, &pr, &typ, &image, &cloud, &names)
 	// canceled while queued, or a job delivered again after its scan ended: it ends here, never run
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -811,7 +816,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 			status = "failed"
 		}
 		var final string
-		if uerr := s.Pool.QueryRow(context.Background(), `UPDATE scan SET saving_at = NULL,
+		if uerr := s.Pool.QueryRow(context.Background(), `UPDATE scan SET
 			status = CASE WHEN cancel_requested_at IS NOT NULL THEN 'canceled' ELSE $3 END,
 			error = CASE WHEN cancel_requested_at IS NOT NULL THEN 'canceled' ELSE $2 END,
 			finished_at = CASE WHEN cancel_requested_at IS NOT NULL OR $3 = 'failed' THEN now() END
@@ -1364,9 +1369,10 @@ func (s *Service) licenseUp(asset, purl string, l licHit) up {
 		ruleID: l.rule, title: title, file: l.file, severity: l.severity, purl: purl, license: lic}
 }
 
-// upserter queues finding upserts of scan scanID on asset (keys get suffix); flush sends them, 1,000 per batch. Nothing
-// is sent before flush, which runs after saving (so a canceled scan wrote no finding). The queue waits in an unlinked
-// file under BlobDir, not in memory: 20,000 findings under ~3 KB paths alone are over the worker's 64 MiB.
+// upserter queues finding upserts of scan scanID on asset (keys get suffix); flush sends them, 1,000 per batch, in one
+// transaction. Nothing is sent before flush, which runs after saving (so a canceled scan wrote no finding). The queue
+// waits in an unlinked file under BlobDir, not in memory: 20,000 findings under ~3 KB paths alone are over the
+// worker's 64 MiB.
 func (s *Service) upserter(ctx context.Context, scanID int64, suffix, asset string) (queue func(up) error, flush func() error) {
 	var f *os.File
 	var w *bufio.Writer
@@ -1384,21 +1390,25 @@ func (s *Service) upserter(ctx context.Context, scanID int64, suffix, asset stri
 			return err
 		}
 		dec := gob.NewDecoder(bufio.NewReader(f))
-		batch := &pgx.Batch{}
-		for i := range n {
-			var args []any
-			if err := dec.Decode(&args); err != nil {
-				return err
-			}
-			batch.Queue(upsertFinding, args...)
-			if batch.Len() == 1000 || i == n-1 {
-				if err := s.Pool.SendBatch(ctx, batch).Close(); err != nil { // implicit transaction per batch; upserts are idempotent
+		// One transaction: a save that fails partway keeps none of the scan's findings, never half of them.
+		// shortcut: VEX, .beriteignore and finish commit on their own after it; give the whole save one transaction to close that.
+		return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+			batch := &pgx.Batch{}
+			for i := range n {
+				var args []any
+				if err := dec.Decode(&args); err != nil {
 					return err
 				}
-				batch = &pgx.Batch{}
+				batch.Queue(upsertFinding, args...)
+				if batch.Len() == 1000 || i == n-1 {
+					if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+						return err
+					}
+					batch = &pgx.Batch{}
+				}
 			}
-		}
-		return nil
+			return nil
+		})
 	}
 	queue = func(u up) error {
 		if f == nil {
