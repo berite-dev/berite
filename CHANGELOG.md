@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/berite-dev/berite/compare/v0.5.15...v0.6.0) (2026-12-13)
+
+
+### Features
+
+* **ai:** add AI assist for findings with any OpenAI-compatible model ([#140](https://github.com/berite-dev/berite/issues/140)) ([82dfa3e](https://github.com/berite-dev/berite/commit/82dfa3e07f179db88e4fc367cea7ba83ba458d61))
+
 ## [0.5.15](https://github.com/berite-dev/berite/compare/v0.5.14...v0.5.15) (2026-12-13)
 
 
