@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-09
+revision_date: 2026-12-13
 ---
 
 # API
@@ -57,6 +57,8 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 | [`GET /v1/findings`](findings.md#list-findings) | List findings |
 | [`GET /v1/findings/{id}`](findings.md#get-a-finding) | One finding |
 | [`PATCH /v1/findings/{id}`](findings.md#ignore-or-restore-a-finding) | Ignore or restore a finding |
+| [`POST /v1/findings/{id}/ai/{action}`](findings.md#ask) | Ask the model to explain, suggest a fix or give a triage hint |
+| [`GET /v1/findings/{id}/ai`](findings.md#answers) | The model's latest answers for a finding |
 | [`POST /v1/imports`](imports.md) | Import a SARIF file or an SBOM |
 | [`POST /v1/vex`](vex.md#upload-a-document) | Upload a VEX document |
 | [`GET /v1/vex`](vex.md#list-documents) | List an asset's VEX documents |

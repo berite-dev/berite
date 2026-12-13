@@ -76,5 +76,9 @@ func (s *Service) Outbound(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	web.JSON(w, http.StatusOK, map[string]any{"destinations": outbound(tokens, []GitHost{s.GitHub, s.GitLab, s.Gitea}, clouds, s.DASTTargets)})
+	dests := outbound(tokens, []GitHost{s.GitHub, s.GitLab, s.Gitea}, clouds, s.DASTTargets)
+	if u, err := url.Parse(s.AI.BaseURL); err == nil && s.AI.Enabled() {
+		dests = append(dests, destination{Host: u.Host, Feature: "AI assist (BERITE_AI_BASE_URL)"})
+	}
+	web.JSON(w, http.StatusOK, map[string]any{"destinations": dests})
 }

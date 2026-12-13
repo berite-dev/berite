@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-05
+revision_date: 2026-12-13
 ---
 
 # Meta and outbound
@@ -10,10 +10,12 @@ revision_date: 2026-11-05
 
 ```console
 $ curl -s http://127.0.0.1:8080/v1/meta
-{"license":"AGPL-3.0","name":"berite","source":"https://github.com/berite-dev/berite","version":"0.1.0"}
+{"ai":{"enabled":true,"model":"gemma4:e4b"},"license":"AGPL-3.0","name":"berite","source":"https://github.com/berite-dev/berite","version":"dev"}
 ```
 
 If you run a modified Berite, set `BERITE_SOURCE_URL` to where your version's source is.
+
+`ai` says whether [AI assist](findings.md#ai-assist) is on and which model it asks; `model` is `null` while it is off. The endpoint and its key are never shown.
 
 ## Outbound
 

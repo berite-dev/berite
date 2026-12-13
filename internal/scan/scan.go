@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/berite-dev/berite/internal/ai"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/queue"
 	"github.com/berite-dev/berite/internal/sarif"
@@ -84,6 +85,8 @@ type Service struct {
 	CloudNetwork, CloudProxy string
 	// BERITE_CLOUD_MIN_INTERVAL (api): no new cloud scan of a provider within this long after its last done one.
 	CloudMinInterval time.Duration
+	// AI assist (ai.go), both roles: the api answers 409 while it is off and records the model; the worker calls it.
+	AI ai.Config
 }
 
 // Create handles POST /v1/scans {"path": "...", "include_untracked": false}, {"target": "http(s)://…"},

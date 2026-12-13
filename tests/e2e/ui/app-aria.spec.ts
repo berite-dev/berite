@@ -195,7 +195,8 @@ test('Findings list: the severity filter with its pressed state, the filters in 
   `);
 });
 
-test('finding detail: the facts, the Ignore… button and the disabled AI actions', async ({ page }) => {
+test('finding detail: the facts, the Ignore… button and the AI actions while AI is off', async ({ page }) => {
+  await page.route(/\/v1\/meta$/, (r) => r.fulfill({ json: { ai: { enabled: false, model: null } } })); // off, whatever this stack runs
   await signIn(page, '#/findings?repo=demo');
   await page.getByRole('button', { name: /^SQL built from user input,/ }).click();
   await expect(page.getByRole('complementary')).toMatchAriaSnapshot(`
@@ -220,8 +221,10 @@ test('finding detail: the facts, the Ignore… button and the disabled AI action
         - button "Copy fingerprint"
       - button "Ignore…"
       - heading "Source" [level=3]
-      - region "AI assist Planned":
-        - heading "AI assist Planned" [level=3]
+      - region "AI assist":
+        - heading "AI assist" [level=3]
+        - paragraph:
+          - link "AI assist settings"
         - button "Explain" [disabled]
         - button "Suggest a fix" [disabled]
         - button "Triage hint" [disabled]

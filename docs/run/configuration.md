@@ -32,7 +32,7 @@ You set these once during the [install](install.md).
 | `SCAN_UID`, `SCAN_GID` | The user and group the `worker`, `dbupdate` and `docker-guard` run as: the owner of `BERITE_SCAN_ROOT`. Never root. |
 | `DOCKER_GID` | The group that owns the Docker socket (`stat -c %g /var/run/docker.sock`). Only `docker-guard` and `docker-proxy` get it. |
 | `DOCKER_SOCKET` | Host path of the Docker socket. Default `/var/run/docker.sock`; for rootless Docker, `$XDG_RUNTIME_DIR/docker.sock`. |
-| `COMPOSE_PROFILES` | Turns on optional proxies: `git` for [repository scans](../use/repositories.md), `cloud` for [cloud accounts](../use/cloud-accounts.md), `git,cloud` for both. |
+| `COMPOSE_PROFILES` | Turns on optional proxies: `git` for [repository scans](../use/repositories.md), `cloud` for [cloud accounts](../use/cloud-accounts.md), `ai` for [AI assist](#ai-assist), comma-separated for more than one (`git,cloud,ai`). |
 
 ## Server
 
@@ -118,6 +118,23 @@ Off until you set credentials. Read [Cloud accounts](../use/cloud-accounts.md) f
 
 An endpoint setting is only a scheme, a host and a port from 1 to 65535 (or none): no path, query, user or fragment. It is for an emulator container on `BERITE_CLOUD_NETWORK`: that provider's scans reach it directly, never through `cloud-proxy`. Nothing outside that network can be reached, so a real cloud endpoint or a store on your LAN fails the scan with `cloud_unreachable`. Every container attached to that network can be reached by those scans. The worker refuses to start when an endpoint setting has the wrong form or lacks its credentials, when `BERITE_AZURE_CA_FILE` or `BERITE_OCI_CA_FILE` is set without its endpoint setting or holds no PEM certificate, when the GCP key file is not a service account key or its `token_uri` is neither Google's (`https://oauth2.googleapis.com/token`) nor, with `BERITE_GCP_ENDPOINT_URL`, under that endpoint, or when only some OCI settings are set, an OCID or the region has the wrong form, or the OCI key file is not an unencrypted PEM RSA private key. The messages are in [Troubleshooting](troubleshooting.md#the-worker-or-api-doesnt-start).
 
+## AI assist
+
+Off until you set `BERITE_AI_BASE_URL` and `BERITE_AI_MODEL`. Then the **Explain**, **Suggest a fix** and **Triage hint** buttons of a finding ask a model you choose, through any OpenAI-compatible API: a local Ollama, a model server on your network or a hosted one ([which servers work](../use/ai-assist.md#which-servers-work), with an Ollama example). The answers are suggestions only: they never change a finding.
+
+The worker reaches the model only through `ai-proxy`, which lets through the host and port of `BERITE_AI_BASE_URL` and nothing else. Turn it on with `ai` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,ai` (a second line replaces the first).
+
+| Setting | Service | Default | What it does |
+|---|---|---|---|
+| `BERITE_AI_BASE_URL` | api, worker, ai-proxy | empty (off) | Base URL of an OpenAI-compatible API, ending in `/v1`, for example `http://<ollama-host>:11434/v1`. Its host must be a name or an IPv4 address. |
+| `BERITE_AI_MODEL` | api, worker | empty | The model the endpoint serves, for example `gemma4:e4b`. Required with `BERITE_AI_BASE_URL`. |
+| `BERITE_AI_API_KEY` | worker | empty | Sent as a bearer token, for endpoints that need one. Only the worker gets it; it is never logged or returned by the API. |
+| `BERITE_AI_MONTHLY_TOKENS` | api, worker | `1000000` | Most prompt and completion tokens per calendar month (UTC). Once reached, the buttons refuse until the 1st. |
+| `BERITE_AI_TIMEOUT` | api, worker | `180s` | Longest wait for one answer, a Go duration. Local models on a CPU are slow. Keep it under `1h`: `ai-proxy` closes a connection that is silent for longer. |
+| `BERITE_AI_PROXY` | worker | `http://ai-proxy:3128` | The proxy the worker's AI calls go through. Not passed by Compose. |
+
+**What leaves your machine:** for each button you press, one request to that endpoint with the finding's facts (kind, title, severity, rule, CWE, file and line, package and versions) and up to 20 lines of code above and below it, with secrets masked. Never whole files, other findings, settings or tokens. Over `http://` the request and the key travel unencrypted, so use `https://` for any endpoint that isn't on this machine or your own network. The endpoint is listed in [What leaves your network](outbound.md).
+
 ## Scanner images
 
 The worker starts these images for each scan, and `docker-guard` starts no others. Compose builds them and sets each variable for both, so you only change them when you build your own image. Each must match the image of the Compose service with the same scanner name. The worker never pulls an image: a missing one fails the scan with `sandbox_error`.
@@ -146,4 +163,4 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 
 `DATABASE_URL` is the PostgreSQL connection string. Compose builds one per service from the passwords above, so you don't set it yourself in a Compose install.
 
-Compose also sets `BERITE_PROXY_ROLE` and `BERITE_CLOUD_PROVIDERS` on the proxy containers itself. Leave them alone.
+Compose also sets `BERITE_PROXY_ROLE` and `BERITE_CLOUD_PROVIDERS` on the proxy containers itself, and gives `ai-proxy` only `BERITE_AI_BASE_URL`. Leave them alone.

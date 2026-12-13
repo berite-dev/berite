@@ -40,6 +40,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/berite-dev/berite/internal/ai"
 	"github.com/berite-dev/berite/internal/db"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/dockerguard"
@@ -142,6 +143,10 @@ func run(ctx context.Context, role string) error {
 	if svc.CloudMinInterval, err = time.ParseDuration(env("BERITE_CLOUD_MIN_INTERVAL", "1h")); err != nil || svc.CloudMinInterval < 0 {
 		return errors.New("BERITE_CLOUD_MIN_INTERVAL: want a Go duration >= 0 (default 1h; 0 = no minimum)")
 	}
+	// The api role answers 409 while AI assist is off and records the model; the worker calls it.
+	if svc.AI, err = ai.ParseConfig(os.Getenv); err != nil {
+		return err
+	}
 	// The api looks image refs up in the host's Docker (read-only inspect); the worker also runs the sandboxes.
 	svc.Docker = docker.New(env("BERITE_DOCKER_SOCKET", "/var/run/docker.sock"))
 
@@ -239,6 +244,7 @@ func run(ctx context.Context, role string) error {
 		} else if n > 0 {
 			slog.Warn("stale scans marked failed", "n", n)
 		}
+		failStaleAI(ctx, svc)
 		// sandboxes an earlier run of this worker left when it died mid-scan (no job of this run has started yet)
 		if n, err := svc.Docker.RemoveLeftovers(ctx); err != nil {
 			slog.Warn("sandboxes left by an earlier run not removed", "err", err)
@@ -251,8 +257,15 @@ func run(ctx context.Context, role string) error {
 		if err := svc.ReportClouds(ctx); err != nil {
 			return fmt.Errorf("report cloud providers: %w", err)
 		}
+		// one LISTEN connection per queue worker (scans, AI) plus one for the jobs: a smaller pool hangs the first job
+		if n := pool.Config().MaxConns; n < 3 {
+			return fmt.Errorf("worker: the database pool needs at least 3 connections, DATABASE_URL has pool_max_conns=%d", n)
+		}
 		w := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.JobKind: svc.RunJob}, Lease: timeout}
 		wg.Go(func() { w.Run(ctx) })
+		// AI calls on their own worker: one at a time, never behind a scan. Off, it fails each request at once.
+		aiw := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.AIJobKind: svc.RunAI}, Lease: svc.AI.Timeout + time.Minute}
+		wg.Go(func() { aiw.Run(ctx) })
 		wg.Go(func() { svc.RunRescans(ctx) }) // returns at once when BERITE_RESCAN_INTERVAL is empty
 		// a worker killed on a job's last attempt leaves its scan and files until the lease ends: sweep them
 		wg.Go(func() {
@@ -265,10 +278,12 @@ func run(ctx context.Context, role string) error {
 					if _, err := svc.FailStale(ctx); err != nil && ctx.Err() == nil {
 						slog.Error("fail stale scans", "err", err)
 					}
+					failStaleAI(ctx, svc)
 				}
 			}
 		})
-		slog.Info("worker started", "scan_root", svc.Root, "blob_dir", svc.BlobDir, "vulndb", svc.VulnDB, "rescan_interval", svc.RescanInterval)
+		slog.Info("worker started", "scan_root", svc.Root, "blob_dir", svc.BlobDir, "vulndb", svc.VulnDB, "rescan_interval", svc.RescanInterval,
+			"ai_model", svc.AI.Model)
 	}
 	if role == "api" || role == "all" {
 		svc.GitHubSecret, svc.GitLabSecret, svc.GiteaSecret = os.Getenv("BERITE_GITHUB_WEBHOOK_SECRET"), os.Getenv("BERITE_GITLAB_WEBHOOK_SECRET"), os.Getenv("BERITE_GITEA_WEBHOOK_SECRET")
@@ -285,6 +300,15 @@ func run(ctx context.Context, role string) error {
 	}
 	wg.Wait()
 	return err
+}
+
+// failStaleAI logs FailStaleAI's outcome; the worker runs it at start and with the stale-scan sweep.
+func failStaleAI(ctx context.Context, svc *scan.Service) {
+	if n, err := svc.FailStaleAI(ctx); err != nil && ctx.Err() == nil {
+		slog.Error("fail stale AI requests", "err", err)
+	} else if n > 0 {
+		slog.Warn("AI requests a dead worker left pending marked failed", "n", n)
+	}
 }
 
 // skippedUpgrade stops migrate on an empty database (no schema_migrations yet) while PostgreSQL 18's volume
@@ -330,7 +354,13 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 		return err
 	}
 	v1 := func(h http.HandlerFunc) http.HandlerFunc { return web.RequireHost(hosts, web.RequireToken(token, h)) }
-	meta := map[string]string{"name": "berite", "version": version, "license": "AGPL-3.0", "source": svc.Tool.InformationURI}
+	// ai: whether AI assist is on and its model, never the endpoint or the key
+	aiModel := (*string)(nil)
+	if svc.AI.Enabled() {
+		aiModel = &svc.AI.Model
+	}
+	meta := map[string]any{"name": "berite", "version": version, "license": "AGPL-3.0", "source": svc.Tool.InformationURI,
+		"ai": map[string]any{"enabled": svc.AI.Enabled(), "model": aiModel}}
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /", static)
@@ -390,6 +420,8 @@ func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) ht
 	mux.HandleFunc("GET /v1/findings", v1(svc.Findings))
 	mux.HandleFunc("GET /v1/findings/{id}", v1(svc.Finding))
 	mux.HandleFunc("PATCH /v1/findings/{id}", v1(svc.Triage))
+	mux.HandleFunc("POST /v1/findings/{id}/ai/{action}", v1(svc.AIAsk))
+	mux.HandleFunc("GET /v1/findings/{id}/ai", v1(svc.AIResults))
 	mux.HandleFunc("POST /v1/imports", v1(svc.Import))
 	mux.HandleFunc("POST /v1/repos", v1(svc.CreateRepo))
 	mux.HandleFunc("GET /v1/repos", v1(svc.ListRepos))

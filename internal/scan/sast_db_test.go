@@ -286,26 +286,7 @@ func TestImportLimits(t *testing.T) {
 		return id
 	}
 
-	// The worker's pool as shipped (pool_max_conns=2, berite_worker) with LISTEN on one connection.
-	cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.ConnConfig.RuntimeParams["role"], cfg.MaxConns = "berite_worker", 2
-	worker, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer worker.Close()
-	listen, err := worker.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listen.Release()
-	if _, err := listen.Exec(ctx, "LISTEN berite_test_d41"); err != nil {
-		t.Fatal(err)
-	}
-	s.Pool = worker
+	s.Pool = shippedWorker(t, ctx)
 	for _, n := range []int{501, 5000} {
 		id := stage(n)
 		jctx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -318,7 +299,7 @@ func TestImportLimits(t *testing.T) {
 		if err != nil || status != "done" || findings != n || staged(id) != 0 {
 			t.Fatalf("%d staged results: %v, %s, %d findings, %d staged left", n, err, status, findings, staged(id))
 		}
-		t.Logf("%d results imported in %s on a 2-connection pool", n, time.Since(start).Round(time.Millisecond))
+		t.Logf("%d results imported in %s on the shipped worker pool (one free connection)", n, time.Since(start).Round(time.Millisecond))
 	}
 	s.Pool = owner
 

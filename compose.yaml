@@ -249,15 +249,15 @@ services:
   # The only ways out for Git providers: CONNECT proxies (Tinyproxy), one per side. git-proxy, for clone
   # sandboxes on `git`, lets through exactly github.com:443 + BERITE_GITLAB_URL's host (+ BERITE_GITEA_URL's, if set);
   # git-api-proxy, for the worker's PR/MR feedback on `git-feedback`, exactly api.github.com:443 + those hosts (on 443
-  # + those URLs' ports). Any other name, IP or port gets 403 before it connects. Only these, cloud-proxy and dbupdate
-  # are on `egress`. Off unless the
+  # + those URLs' ports). Any other name, IP or port gets 403 before it connects. Only these, cloud-proxy, ai-proxy and
+  # dbupdate are on `egress`. Off unless the
   # `git` profile is on (COMPOSE_PROFILES=git in .env): without it repo scans fail clone_failed. README "What leaves
   # your network". Log: one line per request, method + host:port (never headers).
   git-proxy: &git-proxy
     <<: *hardening
     build: deploy/git-proxy
     # Tinyproxy version + -b<n>, bumped on every entrypoint.sh change: `up` without --build then can't reuse an old image.
-    image: berite-git-proxy:1.11.3-b6
+    image: berite-git-proxy:1.11.3-b7
     profiles: [git]
     environment:
       BERITE_PROXY_ROLE: clone
@@ -285,6 +285,16 @@ services:
       BERITE_PROXY_ROLE: cloud
       BERITE_CLOUD_PROVIDERS: "${BERITE_AWS_ACCESS_KEY_ID:+aws} ${BERITE_AZURE_CLIENT_ID:+azure} ${BERITE_GCP_CREDENTIALS_FILE:+gcp} ${BERITE_OCI_TENANCY_ID:+oci}"
     networks: [cloud, egress]
+  # The worker's AI calls' only way out (same image, role `ai`): exactly BERITE_AI_BASE_URL's host:port, plain HTTP for
+  # an http:// URL, CONNECT for https://. It gets only that URL, never BERITE_AI_API_KEY. Off unless the `ai` profile
+  # is on (COMPOSE_PROFILES=ai).
+  ai-proxy:
+    <<: *git-proxy
+    profiles: [ai]
+    environment:
+      BERITE_PROXY_ROLE: ai
+      BERITE_AI_BASE_URL: ${BERITE_AI_BASE_URL:-}
+    networks: [ai, egress]
 
   # The api's only Docker access, a filter on the host socket: GET /images/{ref}/json (image-scan lookup), every
   # other call 403 (deploy/docker-proxy/haproxy.cfg). It serves a unix socket in the docker-proxy volume, which only
@@ -415,6 +425,11 @@ services:
       BERITE_GITLAB_WEBHOOK_SECRET: ${BERITE_GITLAB_WEBHOOK_SECRET:-}
       BERITE_GITEA_WEBHOOK_SECRET: ${BERITE_GITEA_WEBHOOK_SECRET:-}
       BERITE_RESCAN_INTERVAL: ${BERITE_RESCAN_INTERVAL:-} # same value on worker; the api shows next_rescan_at
+      # AI assist: same values as the worker, minus the key (the api never calls the model).
+      BERITE_AI_BASE_URL: ${BERITE_AI_BASE_URL:-}
+      BERITE_AI_MODEL: ${BERITE_AI_MODEL:-}
+      BERITE_AI_MONTHLY_TOKENS: ${BERITE_AI_MONTHLY_TOKENS:-1000000}
+      BERITE_AI_TIMEOUT: ${BERITE_AI_TIMEOUT:-180s}
       BERITE_DOCKER_SOCKET: /run/docker-proxy/docker.sock # image-scan lookup, through docker-proxy only
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -454,6 +469,7 @@ services:
       prowler: { condition: service_completed_successfully }
       # required false: skipped without the artemis profile. With it, `up --wait` still fails on a failed check.
       artemis: { condition: service_completed_successfully, required: false }
+      ai-proxy: { condition: service_started, required: false } # only with the ai profile
       docker-guard: { condition: service_healthy }
     # Runs as the owner of BERITE_SCAN_ROOT so it can read the secret span of 0600 files for the fingerprint.
     # No Docker socket and no DOCKER_GID: Docker only through docker-guard.
@@ -461,7 +477,8 @@ services:
     environment:
       <<: *images
       BERITE_DOCKER_SOCKET: /run/docker-guard/docker.sock
-      DATABASE_URL: postgres://berite_worker:${POSTGRES_WORKER_PASSWORD}@db:5432/berite?sslmode=disable&pool_max_conns=2
+      # 3: one LISTEN connection per queue worker (scans, AI calls) and one shared for their work
+      DATABASE_URL: postgres://berite_worker:${POSTGRES_WORKER_PASSWORD}@db:5432/berite?sslmode=disable&pool_max_conns=3
       GOMEMLIMIT: 48MiB
       BERITE_SCAN_ROOT: ${BERITE_SCAN_ROOT}
       BERITE_SCAN_TIMEOUT: ${BERITE_SCAN_TIMEOUT:-15m}
@@ -527,7 +544,14 @@ services:
       BERITE_CLOUD_NETWORK: ${BERITE_CLOUD_NETWORK:-berite_cloud} # = networks.cloud below (refused unless internal)
       # Prowler's only way out to a real cloud. A provider with an endpoint override (BERITE_*_ENDPOINT_URL) skips it.
       BERITE_CLOUD_PROXY: ${BERITE_CLOUD_PROXY-http://cloud-proxy:3128}
-    networks: [default, git-feedback] # git-feedback: only the worker and git-api-proxy
+      # AI assist (off while the base URL is empty; the calls go through ai-proxy, the `ai` profile). The key lives
+      # only here: the api and ai-proxy never get it.
+      BERITE_AI_BASE_URL: ${BERITE_AI_BASE_URL:-}
+      BERITE_AI_MODEL: ${BERITE_AI_MODEL:-}
+      BERITE_AI_API_KEY: ${BERITE_AI_API_KEY:-}
+      BERITE_AI_MONTHLY_TOKENS: ${BERITE_AI_MONTHLY_TOKENS:-1000000}
+      BERITE_AI_TIMEOUT: ${BERITE_AI_TIMEOUT:-180s}
+    networks: [default, git-feedback, ai] # git-feedback, ai: only the worker and git-api-proxy / ai-proxy
     volumes:
       # Same absolute path as on the host: the host daemon resolves the scanner's bind-mount source.
       - { type: bind, source: "${BERITE_SCAN_ROOT}", target: "${BERITE_SCAN_ROOT}", read_only: true, bind: { create_host_path: false } }
@@ -552,7 +576,7 @@ networks:
   front:
     driver_opts:
       com.docker.network.bridge.enable_ip_masquerade: "false" # port publishing works, outbound NAT doesn't
-  egress: {} # dbupdate + git-proxy + git-api-proxy + cloud-proxy only
+  egress: {} # dbupdate + git-proxy + git-api-proxy + cloud-proxy + ai-proxy only
   # DAST scanners <-> allow-listed targets, nothing else. internal = no route off the bridge (no internet, LAN,
   # docker0 or outside DNS); inhibit_ipv4 = the bridge gateway has no address, so the host and its ports are
   # unreachable too. Targets join it from their own compose project (README "DAST: only scan what you own").
@@ -569,6 +593,10 @@ networks:
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
   git-feedback: # worker <-> git-api-proxy only
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+  ai: # worker <-> ai-proxy only
     internal: true
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"

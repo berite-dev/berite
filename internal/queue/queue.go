@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,13 +56,16 @@ func insert(ctx context.Context, tx pgx.Tx, sql, kind string, payload any) error
 	return err
 }
 
-// Worker claims and runs jobs one at a time.
+// Worker claims and runs jobs one at a time, only of the kinds it has a handler for: two workers with disjoint
+// handlers (scans and AI calls) share the table without waiting for each other.
 // shortcut: one job at a time and one worker per database (docs/run/prerequisites.md), until scans must run in parallel.
 type Worker struct {
 	Pool     *pgxpool.Pool
 	Handlers map[string]Handler
 	Lease    time.Duration // the handler's timeout; its job stays invisible to other workers a minute longer
 }
+
+func (w *Worker) kinds() []string { return slices.Collect(maps.Keys(w.Handlers)) }
 
 // Run blocks until ctx is cancelled.
 func (w *Worker) Run(ctx context.Context) {
@@ -120,7 +125,7 @@ func (w *Worker) listen(ctx context.Context) error {
 func (w *Worker) nextWake(ctx context.Context) (time.Duration, error) {
 	var secs *float64
 	err := w.Pool.QueryRow(ctx, `SELECT EXTRACT(EPOCH FROM min(greatest(run_at, coalesce(locked_until, run_at))) - now())
-		FROM job WHERE attempts < max_attempts`).Scan(&secs)
+		FROM job WHERE attempts < max_attempts AND kind = ANY($1)`, w.kinds()).Scan(&secs)
 	if err != nil || secs == nil {
 		return -1, err
 	}
@@ -137,9 +142,9 @@ func (w *Worker) runOne(ctx context.Context) (ran bool, err error) {
 	)
 	err = w.Pool.QueryRow(ctx, `UPDATE job SET attempts = attempts + 1, locked_until = now() + make_interval(secs => $1)
 		WHERE id = (SELECT id FROM job
-			WHERE attempts < max_attempts AND run_at <= now() AND (locked_until IS NULL OR locked_until < now())
+			WHERE attempts < max_attempts AND run_at <= now() AND (locked_until IS NULL OR locked_until < now()) AND kind = ANY($2)
 			ORDER BY run_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
-		RETURNING id, kind, payload, attempts, max_attempts`, (w.Lease+time.Minute).Seconds()).Scan(&id, &kind, &payload, &attempts, &maxTries)
+		RETURNING id, kind, payload, attempts, max_attempts`, (w.Lease+time.Minute).Seconds(), w.kinds()).Scan(&id, &kind, &payload, &attempts, &maxTries)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
