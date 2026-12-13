@@ -41,6 +41,14 @@ static void parse(int fd) {
   memcpy(name, m.data, MIN(len, sizeof name));
 }
 
+static void relay(int fd) {
+  char buf[512];
+  char small[64];
+  ssize_t n = read(fd, buf, sizeof buf);
+  // ruleid: berite.c.memcpy-input-length
+  memcpy(small, buf, n);
+}
+
 int main(int argc, char **argv) {
   char out[64];
   // ok: berite.c.memcpy-input-length

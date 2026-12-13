@@ -18,3 +18,16 @@ void setup(const char *sock, int fd) {
   // ok: berite.c.world-writable-chmod
   chmod(sock, 01775);
 }
+
+void copy_mode(int to, const char *name, int dir, struct stat st) {
+  // ok: berite.c.world-writable-chmod
+  fchmod(to, st.st_mode & 07777);
+  // ok: berite.c.world-writable-chmod
+  fchmodat(dir, name, st.st_mode & 07777, 0);
+  // ok: berite.c.world-writable-chmod
+  chmod(name, st.st_mode & ~S_IWOTH);
+  // ruleid: berite.c.world-writable-chmod
+  fchmodat(dir, name, 0666, 0);
+  // ruleid: berite.c.world-writable-chmod
+  fchmod(to, (st.st_mode & 0770) | S_IWOTH);
+}

@@ -20,12 +20,15 @@ rules:
           - pattern: fchmodat($D, $P, $M, ...)
       - metavariable-pattern:
           metavariable: $M
-          pattern-either:
-            # an octal mode whose last digit gives others write access (2, 3, 6, 7)
-            - patterns:
-                - pattern: $O
-                - metavariable-regex:
-                    metavariable: $O
-                    regex: ^0[0-7]*[2367]$
-            - pattern: S_IWOTH
-            - pattern: S_IRWXO
+          patterns:
+            - pattern-either:
+                # an octal mode whose last digit gives others write access (2, 3, 6, 7)
+                - patterns:
+                    - pattern: $O
+                    - metavariable-regex:
+                        metavariable: $O
+                        regex: ^0[0-7]*[2367]$
+                - pattern: S_IWOTH
+                - pattern: S_IRWXO
+            # a mask (st.st_mode & 07777) only keeps bits the mode already has
+            - pattern-not-inside: $X & $Y

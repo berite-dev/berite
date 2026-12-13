@@ -34,6 +34,26 @@ void load(FILE *fp) {
   row[h.width] = 'y';
 }
 
+static int classify(int fd) {
+  char b[64];
+  int table[16];
+  ssize_t n = recv(fd, b, sizeof b, 0);
+  // ok: berite.c.array-index-input
+  if (!n || b[n - 1] != '\n')
+    return -1;
+  int idx = b[0];
+  // ruleid: berite.c.array-index-input
+  return table[idx];
+}
+
+static long stat_field(FILE *fp) {
+  char b[1024];
+  size_t n = fread(b, 1, sizeof b - 1, fp);
+  // ok: berite.c.array-index-input
+  b[n] = 0;
+  return strtol(b, NULL, 10);
+}
+
 int main(int argc, char **argv) {
   int slot = atoi(argv[1]);
   int table[8];

@@ -32,6 +32,13 @@ static struct item *load_calloc(int fd) {
   return calloc(count, sizeof(struct item));
 }
 
+static char **split(int fd) {
+  char buf[4096];
+  ssize_t got = read(fd, buf, sizeof buf);
+  // ok: berite.c.malloc-size-overflow
+  return malloc(got * sizeof(char *));
+}
+
 int main(int argc, char **argv) {
   int n = atoi(argv[1]);
   // ruleid: berite.c.malloc-size-overflow

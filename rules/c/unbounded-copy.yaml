@@ -17,25 +17,26 @@ rules:
     mode: taint
     # >>> shared C input sources (rules/c/README.md); edit in gen.py, not here
     pattern-sources:
-      # the command line: main's argv
+      # the command line: main's argv, as the parameter, so a check on argv[i] later sanitizes it
       - patterns:
           - pattern-either:
-              - pattern-inside: |
+              - pattern: |
                   $T main(int $C, char **$V, ...) { ... }
-              - pattern-inside: |
+              - pattern: |
                   $T main(int $C, char *$V[], ...) { ... }
-              - pattern-inside: |
+              - pattern: |
                   $T main(int $C, const char **$V, ...) { ... }
-              - pattern-inside: |
+              - pattern: |
                   $T main(int $C, const char *$V[], ...) { ... }
-          - pattern: $V
+          - focus-metavariable: $V
       # the environment; a CGI program gets the query string, the form fields' length and the headers there
       - pattern-either:
           - pattern: getenv(...)
           - pattern: secure_getenv(...)
           - pattern: std::getenv(...)
-      # bytes read from a socket, a file, a pipe or stdin into the buffer passed in
-      - by-side-effect: true
+      # bytes read from a socket, a file, a pipe or stdin into the buffer passed in. only: the buffer is input after
+      # the call, but the call's result (a byte count, an item count, the buffer's pointer) is not
+      - by-side-effect: only
         patterns:
           - pattern-either:
               - pattern: recv($FD, $B, ...)
@@ -48,7 +49,7 @@ rules:
               - pattern: fscanf($S, $F, ..., $B, ...)
           - focus-metavariable: $B
       # the same into a variable or struct passed by address: read(fd, &len, sizeof len)
-      - by-side-effect: true
+      - by-side-effect: only
         patterns:
           - pattern-either:
               - pattern: recv($FD, &$B, ...)
@@ -122,18 +123,19 @@ rules:
       - {pattern: "sscanf($S, $F, ..., $D, ...)", from: $S, to: $D}
     # <<< shared C input sources
     pattern-sanitizers:
-      # a length check on the source (if (strlen(s) >= sizeof buf) return) counts from then on
+      # a length check on the source counts from then on, also on a sum of lengths:
+      # if (strlen(s) >= sizeof buf) return; if (strlen(buf) + strlen(s) + 1 > sizeof buf) return;
       - by-side-effect: true
         patterns:
           - pattern-either:
-              - pattern: strlen($X) < $Y
-              - pattern: strlen($X) > $Y
-              - pattern: strlen($X) <= $Y
-              - pattern: strlen($X) >= $Y
-              - pattern: $Y < strlen($X)
-              - pattern: $Y > strlen($X)
-              - pattern: $Y <= strlen($X)
-              - pattern: $Y >= strlen($X)
+              - pattern: <... strlen($X) ...> < $Y
+              - pattern: <... strlen($X) ...> > $Y
+              - pattern: <... strlen($X) ...> <= $Y
+              - pattern: <... strlen($X) ...> >= $Y
+              - pattern: $Y < <... strlen($X) ...>
+              - pattern: $Y > <... strlen($X) ...>
+              - pattern: $Y <= <... strlen($X) ...>
+              - pattern: $Y >= <... strlen($X) ...>
           - focus-metavariable: $X
     pattern-sinks:
       - requires: PATTERN and not __SOURCE__
