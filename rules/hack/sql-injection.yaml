@@ -40,7 +40,9 @@ rules:
           - metavariable-regex:
               metavariable: $G
               regex: ^["']_(GET|POST|REQUEST|COOKIE|FILES)["']$
+      # exact: the "php://input" text itself is not request data, so the file_get_contents sink can't report it
       - pattern: file_get_contents("php://input")
+        exact: true
       # a request object by name and its getters that return client text (PSR-7 style request interfaces)
       - patterns:
           - pattern: $R->$M(...)
