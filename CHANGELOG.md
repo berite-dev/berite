@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.9](https://github.com/berite-dev/berite/compare/v0.5.8...v0.5.9) (2026-12-13)
+
+
+### Bug Fixes
+
+* **deploy:** stop when PostgreSQL 18 data was not moved to 19 ([#124](https://github.com/berite-dev/berite/issues/124)) ([c9de5d5](https://github.com/berite-dev/berite/commit/c9de5d5afebed096b2451009ebeaf66a3813ca78))
+
 ## [0.5.8](https://github.com/berite-dev/berite/compare/v0.5.7...v0.5.8) (2026-12-13)
 
 
