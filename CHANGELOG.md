@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.11](https://github.com/berite-dev/berite/compare/v0.5.10...v0.5.11) (2026-12-13)
+
+
+### Bug Fixes
+
+* **rules:** stop request getters counting as their own sql sink ([#128](https://github.com/berite-dev/berite/issues/128)) ([20dd826](https://github.com/berite-dev/berite/commit/20dd82687408062821efe3e2680837a61f64983c))
+
 ## [0.5.10](https://github.com/berite-dev/berite/compare/v0.5.9...v0.5.10) (2026-12-13)
 
 
