@@ -83,7 +83,7 @@ func setup(t *testing.T) (*Guard, *fakeDocker, string, string, string) {
 		return w.Result(), nil
 	})
 	g := New(up, []string{"berite-gitleaks:8.30.1-b1"}, []string{"berite_dast", "berite_open"}, []string{root, gomod, "/dev/null"},
-		Vol{blob, "p_blobs"}, Vol{vdb, "p_vulndb"}, []string{vdb + "/grype.new", vdb + "/evil.new"})
+		Vol{blob, "p_blobs"}, Vol{vdb, "p_vulndb"}, []string{vdb + "/grype.new", vdb + "/evil.new"}, "1")
 	g.deny = []int{975} // the guard's docker group in compose
 	return g, f, root, blob, out
 }
@@ -283,7 +283,7 @@ func TestBusy(t *testing.T) {
 // left out, so a bind under it is refused even once it exists.
 func TestMissingRoot(t *testing.T) {
 	gomod := filepath.Join(t.TempDir(), "gomod")
-	g := New(nil, nil, nil, []string{gomod}, Vol{}, Vol{}, nil)
+	g := New(nil, nil, nil, []string{gomod}, Vol{}, Vol{}, nil, "1")
 	os.MkdirAll(gomod+"/example.test/lib@v1.0.0", 0o700)
 	m := mount{Mount: docker.Mount{Type: "bind", Source: gomod + "/example.test/lib@v1.0.0", Target: "/gomodcache", ReadOnly: true}}
 	if err := g.mount(&m); len(g.ro) != 0 || err == nil {
@@ -293,7 +293,7 @@ func TestMissingRoot(t *testing.T) {
 
 // TestDeny: the guard's supplementary groups, not its primary gid, are refused as a sandbox gid.
 func TestDeny(t *testing.T) {
-	g := New(nil, nil, nil, nil, Vol{}, Vol{}, nil)
+	g := New(nil, nil, nil, nil, Vol{}, Vol{}, nil, "1")
 	groups, _ := os.Getgroups()
 	for _, gid := range groups {
 		if slices.Contains(g.deny, gid) == (gid == os.Getgid()) {

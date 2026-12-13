@@ -4,8 +4,9 @@
 //	berite worker       runs queued scan jobs in Docker sandboxes
 //	berite all          api + worker in one process (single-node dev)
 //	berite docker-guard the only process with the Docker socket: serves the calls internal/docker makes on
-//	                    BERITE_GUARD_SOCKET and checks every container-create body. In compose, worker and dbupdate
-//	                    reach Docker only through it; pointing them at the real socket is for local dev only.
+//	                    BERITE_GUARD_SOCKET (worker) and BERITE_GUARD_DBUPDATE_SOCKET (dbupdate) and checks every
+//	                    container-create body. In compose, worker and dbupdate reach Docker only through it;
+//	                    pointing them at the real socket is for local dev only.
 //	berite healthcheck  exits 0 if the local /healthz answers 200 (for distroless HEALTHCHECK; with
 //	                    BERITE_GUARD_SOCKET set, the docker-guard's)
 //	berite migrate      applies the embedded migrations, then exits; run it as the owner role
@@ -472,8 +473,6 @@ func images() map[string]string {
 // dockerGuard is the docker-guard role: the only process with the Docker socket (BERITE_DOCKER_SOCKET here is
 // the real one). It reads the worker's image, network and dir settings, so give it the same values.
 func dockerGuard(ctx context.Context) error {
-	// The vuln DB is read-only for every sandbox but dbupdate's Grype import into <vulndb>/grype.new (vulndb.go):
-	// a worker that could write it could hide vulnerabilities.
 	vulndb := absEnv("BERITE_VULNDB_DIR", "/var/lib/berite/vulndb")
 	up := docker.Transport(env("BERITE_DOCKER_SOCKET", "/var/run/docker.sock"))
 	// Blobs (clones included) and vulndb reach sandboxes only as subpaths of the guard's own named volumes.
@@ -485,13 +484,39 @@ func dockerGuard(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	g := dockerguard.New(up, scan.SandboxImages(images()),
-		[]string{env("BERITE_DAST_NETWORK", "berite_dast"), env("BERITE_GIT_NETWORK", "berite_git"), env("BERITE_CLOUD_NETWORK", "berite_cloud")},
-		append([]string{os.Getenv("BERITE_SCAN_ROOT"), os.Getenv("BERITE_OPENGREP_RULES"), modcache, "/dev/null"},
-			fileRoots(os.Getenv("BERITE_GCP_CREDENTIALS_FILE"), os.Getenv("BERITE_AZURE_CA_FILE"), os.Getenv("BERITE_OCI_KEY_FILE"),
-				os.Getenv("BERITE_OCI_CA_FILE"), os.Getenv("BERITE_GIT_CA_FILE"))...),
-		vols[0], vols[1], []string{filepath.Join(vulndb, "grype.new")})
-	return dockerguard.Serve(ctx, env("BERITE_GUARD_SOCKET", "/run/docker-guard/docker.sock"), g)
+	return serveGuards(ctx, func(own string, exact ...string) *dockerguard.Guard {
+		return dockerguard.New(up, scan.SandboxImages(images()),
+			[]string{env("BERITE_DAST_NETWORK", "berite_dast"), env("BERITE_GIT_NETWORK", "berite_git"), env("BERITE_CLOUD_NETWORK", "berite_cloud")},
+			append([]string{os.Getenv("BERITE_SCAN_ROOT"), os.Getenv("BERITE_OPENGREP_RULES"), modcache, "/dev/null"},
+				fileRoots(os.Getenv("BERITE_GCP_CREDENTIALS_FILE"), os.Getenv("BERITE_AZURE_CA_FILE"), os.Getenv("BERITE_OCI_KEY_FILE"),
+					os.Getenv("BERITE_OCI_CA_FILE"), os.Getenv("BERITE_GIT_CA_FILE"))...),
+			vols[0], vols[1], exact, own)
+	}, vulndb)
+}
+
+// serveGuards serves the worker's guard on BERITE_GUARD_SOCKET and dbupdate's on BERITE_GUARD_DBUPDATE_SOCKET until
+// ctx ends or one fails. Only dbupdate's may mount <vulndb>/grype.new writable, for its Grype import (vulndb.go): a
+// worker that could write it could hide vulnerabilities. Compose mounts each socket's folder into one client only.
+// Each guard labels its containers with its own value, so neither socket controls the other's sandboxes.
+func serveGuards(ctx context.Context, guard func(own string, exact ...string) *dockerguard.Guard, vulndb string) error {
+	ws, ds := env("BERITE_GUARD_SOCKET", "/run/docker-guard/docker.sock"), env("BERITE_GUARD_DBUPDATE_SOCKET", "/run/docker-guard-dbupdate/docker.sock")
+	wd, _ := filepath.Abs(filepath.Dir(ws))
+	dd, _ := filepath.Abs(filepath.Dir(ds))
+	in := func(root, p string) bool {
+		rel, _ := filepath.Rel(root, p)
+		return rel != ".." && !strings.HasPrefix(rel, "../")
+	}
+	if in(wd, dd) || in(dd, wd) { // a mount of one folder would then hold both sockets
+		return errors.New("docker-guard: BERITE_GUARD_SOCKET and BERITE_GUARD_DBUPDATE_SOCKET must be in separate folders, neither inside the other")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errc := make(chan error, 2)
+	// The worker's keeps label value "1", so sandboxes left by an older version stay removable.
+	for sock, g := range map[string]*dockerguard.Guard{ws: guard("1"), ds: guard("dbupdate", filepath.Join(vulndb, "grype.new"))} {
+		go func() { errc <- dockerguard.Serve(ctx, sock, g); cancel() }()
+	}
+	return errors.Join(<-errc, <-errc)
 }
 
 // fileRoots are the CA and key settings the guard may bind: only regular files. A folder there would make every

@@ -34,7 +34,7 @@ The worker checks that each of these networks exists and is `internal` before it
 
 Whoever controls the Docker socket controls the machine. In Berite, only one small service holds it: `docker-guard`. It has no network, a read-only root file system and no capabilities, and it runs as `SCAN_UID`.
 
-- The `worker` and `dbupdate` reach Docker only through the guard. It passes only the calls they need: create, start, wait for, read the logs of and remove a scanner container, and look up or export an image. Start, logs and remove work only on containers the guard created itself.
+- The `worker` and `dbupdate` reach Docker only through the guard, each on its own socket. It passes only the calls they need: create, start, wait for, read the logs of and remove a scanner container, and look up or export an image. Start, logs and remove work only on containers created through the same socket.
 - The `api` reaches Docker only through `docker-proxy`. For image scans it asks whether an image exists: the proxy passes `GET /images/{name}/json` and answers `403` to everything else.
 - The `migrate` job gets its own `docker-proxy` socket. On an empty database it asks whether the project's PostgreSQL 18 volume exists: the proxy passes exactly `GET /volumes/<project>_pg18` and answers `403` to everything else.
 
@@ -44,6 +44,7 @@ The guard checks every container before Docker creates it. It refuses a containe
 - runs as root, or asks for more rights: capabilities, privileged mode, host namespaces, devices, a writable root file system or privilege escalation;
 - joins any network except none or one of Berite's three internal networks;
 - mounts anything outside the scan root, the vulnerability data and the scan results, or mounts the scan root writable;
+- mounts the vulnerability data writable. Only `dbupdate`'s socket allows one folder, where it imports a new database, and the worker never sees that socket;
 - has no memory, process or CPU limit, or one above the caps (4 GiB, 1024 processes, 2 CPUs).
 
 It refuses every other Docker call too, such as exec, attach, pulling or building an image, and listing your containers. A refused call gets `403` and a line in the guard's log; see [Troubleshooting](troubleshooting.md#a-scan-fails-with-docker-guard).
