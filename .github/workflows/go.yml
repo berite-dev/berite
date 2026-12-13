@@ -1,5 +1,5 @@
-# Go checks on every PR and every push to main: gofmt, go vet, the tests with the race detector (the database tests
-# against a PostgreSQL service), and Gitleaks on the PR's commits.
+# Go checks on every PR and every push to main: gofmt, go vet, the rule tests in the Opengrep image, the tests with the
+# race detector (the database tests against a PostgreSQL service), and Gitleaks on the PR's commits.
 name: Go
 
 on:
@@ -40,10 +40,16 @@ jobs:
           unformatted=$(gofmt -l cmd internal)
           if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
       - run: go vet ./...
+      # Built as the Dockerfile header says (compose needs a .env); about a minute, most of it the release download.
+      - name: Build the Opengrep image
+        run: docker build --build-context rules=rules -t berite-opengrep:2.1.0-b1 deploy/opengrep
+      # Every rule's ruleid:/ok: lines; a missing image fails here too (docker run can't pull it), never skips.
+      - name: Rule tests
+        run: sh rules/test.sh
       # The database tests use the service above. -p 1 runs one package at a time, as they share the database and some
-      # act on every row (FailStale, the queue test's worker). Tests that need the vulnerability data or a locally
-      # built scanner image still skip themselves: CI has neither. -timeout 15m: the scan package alone takes about 7 min
-      # with -race, close to go test's 10 min default.
+      # act on every row (FailStale, the queue test's worker). With the Opengrep image above, TestOpengrepRules runs;
+      # tests that need the vulnerability data or another locally built scanner image still skip themselves: CI has
+      # neither. -timeout 15m: the scan package alone takes about 7 min with -race, close to go test's 10 min default.
       - name: go test -race
         env:
           DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/postgres?sslmode=disable
