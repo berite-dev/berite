@@ -274,7 +274,8 @@ func TestReachabilityE2E(t *testing.T) {
 // target, SBOM import: an sbom scan re-matching the last one's stored SBOM) and nothing for an asset scanned recently,
 // one with a queued scan, a deleted repo, a DAST target no longer allowed, an SBOM whose stored copy is gone, PR scans
 // or SARIF imports; a second call enqueues nothing (the copies are queued). next_rescan_at is the last
-// finished scan + the interval, only on an asset's newest scan. Needs DATABASE_URL.
+// finished scan + the interval, only on an asset's newest scan as Rescan groups them (a repo's HEAD and shas, an image
+// ID's names), and null for a target no longer allowed: never a past time once the due assets are queued. Needs DATABASE_URL.
 func TestRescanDB(t *testing.T) {
 	root := t.TempDir()
 	s, ctx := dbService(t, root)
@@ -290,25 +291,28 @@ func TestRescanDB(t *testing.T) {
 	// A repo with push shas, one with a queued webhook scan, an image under two names, a second
 	// path on the DAST origin (each target is rescanned: only its own scans can fix what it saw), an image that is
 	// gone, a dir whose last scan timed out
-	var pushRepo, busyRepo int64
-	pushURL, busyURL := repoURL+"-push", repoURL+"-busy"
-	for u, id := range map[string]*int64{pushURL: &pushRepo, busyURL: &busyRepo} {
+	var pushRepo, busyRepo, headRepo int64
+	pushURL, busyURL, headURL := repoURL+"-push", repoURL+"-busy", repoURL+"-head"
+	for u, id := range map[string]*int64{pushURL: &pushRepo, busyURL: &busyRepo, headURL: &headRepo} {
 		if err := s.Pool.QueryRow(ctx, "INSERT INTO repo (provider, url) VALUES ('github', $1) RETURNING id", u).Scan(id); err != nil {
 			t.Fatal(err)
 		}
 	}
 	alias, admin := "sha256:"+strings.Repeat(strings.ToLower(randHex(4)), 16)[:64], "http://shop.test:3000/admin"
 	imgGone := "berite-img-rescan/" + strings.ToLower(randHex(4)) + ":gone"
+	imgFresh, imgMoved := "berite-img-rescan/"+strings.ToLower(randHex(4))+":fresh", "berite-img-rescan/"+strings.ToLower(randHex(4))+":moved"
 	// SBOM imports: one due (re-matched from its stored SBOM), one whose stored SBOM is gone
 	sbomP, sbomGone := "sbom://berite-rescan-"+randHex(4), "sbom://berite-rescan-gone-"+randHex(4)
-	paths := []any{repoURL, img, "http://shop.test:3000/", gone, pushURL, busyURL, alias, admin, imgGone, sbomP, sbomGone}
+	paths := []any{repoURL, img, "http://shop.test:3000/", gone, pushURL, busyURL, headURL, alias, admin, imgGone, imgFresh, imgMoved, sbomP, sbomGone}
 	t.Cleanup(func() {
 		c := context.Background()
 		s.Pool.Exec(c, "DELETE FROM job WHERE payload->>'scan_id' IN (SELECT id::text FROM scan WHERE path LIKE $1 OR path = ANY($2))", root+"/%", paths)
 		s.Pool.Exec(c, "DELETE FROM scan WHERE path = ANY($1)", paths)
-		s.Pool.Exec(c, "DELETE FROM repo WHERE id IN ($1, $2, $3)", repoID, pushRepo, busyRepo)
+		s.Pool.Exec(c, "DELETE FROM repo WHERE id IN ($1, $2, $3, $4)", repoID, pushRepo, busyRepo, headRepo)
 	})
 	old, recent := time.Now().Add(-3*time.Hour), time.Now().Add(-10*time.Minute)
+	var first int64 // this test's scans are the ones after it
+	s.Pool.QueryRow(ctx, "SELECT coalesce(max(id), 0) FROM scan").Scan(&first)
 	ins := func(path string, finished time.Time, status string, extra string, args ...any) int64 {
 		var id int64
 		q := `INSERT INTO scan (path, scanner, status, finished_at, target, repo_id, ref, pr, image, type, include_untracked)
@@ -339,10 +343,17 @@ func TestRescanDB(t *testing.T) {
 	}
 	ins(busyURL, old, "done", repo(busyRepo, strings.Repeat("a", 40)))
 	ins(busyURL, old, "queued", repo(busyRepo, strings.Repeat("b", 40))) // a webhook scan waits: no rescan on top
+	ins(headURL, old, "done", repo(headRepo, strings.Repeat("c", 40)))   // a push sha, then HEAD by hand: not due
+	ins(headURL, recent, "done", repo(headRepo, "HEAD"))
 	imgCols := `NULL::text target, NULL::bigint repo_id, NULL::text ref, NULL::int pr, $1 image, NULL::text type, NULL::bool untracked`
 	digest := "sha256:" + strings.Repeat("d", 64)
 	s.Pool.Exec(ctx, "UPDATE scan SET image_digest = $2 WHERE id = $1", ins(img, old.Add(-time.Hour), "done", imgCols), digest)
 	s.Pool.Exec(ctx, "UPDATE scan SET image_digest = $2 WHERE id = $1", ins(alias, old, "done", imgCols), digest) // same image, other name
+	// imgFresh at one image ID, then imgMoved at it too and rebuilt: imgFresh is that ID's newest name again, keeps its time
+	f := "sha256:" + strings.Repeat("f", 64)
+	s.Pool.Exec(ctx, "UPDATE scan SET image_digest = $2 WHERE id = $1", ins(imgFresh, recent, "done", imgCols), f)
+	s.Pool.Exec(ctx, "UPDATE scan SET image_digest = $2 WHERE id = $1", ins(imgMoved, recent, "done", imgCols), f)
+	s.Pool.Exec(ctx, "UPDATE scan SET image_digest = $2 WHERE id = $1", ins(imgMoved, recent, "done", imgCols), "sha256:"+strings.Repeat("e", 64))
 	ins(admin, old, "done", `$1 target, NULL::bigint repo_id, NULL::text ref, NULL::int pr, NULL::text image, NULL::text type, NULL::bool untracked`)
 	s.Pool.Exec(ctx, "UPDATE scan SET error = 'image_missing' WHERE id = $1", ins(imgGone, old, "failed", imgCols))
 	s.Pool.Exec(ctx, "UPDATE scan SET error = 'timeout' WHERE id = $1", ins(p("slow"), old, "failed", none))
@@ -399,15 +410,20 @@ func TestRescanDB(t *testing.T) {
 	json.Unmarshal(call(t, s.List, "/v1/scans?limit=1000").Body.Bytes(), &list)
 	for _, sc := range list.Scans {
 		switch {
-		case sc.Path != nil && *sc.Path == "fresh":
+		case sc.Path != nil && *sc.Path == "fresh", sc.Repo != nil && *sc.Repo == headURL && *sc.Ref == "HEAD", sc.Image != nil && *sc.Image == imgFresh:
 			if sc.NextRescanAt == nil || sc.NextRescanAt.Sub(*sc.FinishedAt) != time.Hour {
-				t.Errorf("fresh: next %v", sc.NextRescanAt)
+				t.Errorf("%d: next %v", sc.ID, sc.NextRescanAt)
 			}
 		case sc.Path != nil && *sc.Path == "dir", sc.Path != nil && *sc.Path == "imported", sc.Image != nil && *sc.Image == imgGone,
 			sc.Path != nil && *sc.Path == sbomGone:
 			if sc.NextRescanAt != nil {
 				t.Errorf("%s %d (%s): next %v", *cmp.Or(sc.Path, sc.Image), sc.ID, sc.Status, sc.NextRescanAt)
 			}
+		}
+		// every due asset was just rescanned, so a past time is one Rescan skips: an older sha of a repo, an image's
+		// other name, a target no longer allowed
+		if sc.ID > first && sc.NextRescanAt != nil && sc.NextRescanAt.Before(time.Now()) {
+			t.Errorf("%s %d (%s): next %v is in the past", *cmp.Or(sc.Path, sc.Repo, sc.Image, sc.Target), sc.ID, *cmp.Or(sc.Ref, new("-")), sc.NextRescanAt)
 		}
 	}
 	s.RescanInterval = 0
