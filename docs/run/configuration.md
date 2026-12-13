@@ -120,7 +120,7 @@ An endpoint setting is only a scheme, a host and a port from 1 to 65535 (or none
 
 ## AI assist
 
-Off until you set `BERITE_AI_BASE_URL` and `BERITE_AI_MODEL`. Then the **Explain**, **Suggest a fix** and **Triage hint** buttons of a finding ask a model you choose, through any OpenAI-compatible API: a local Ollama, a model server on your network or a hosted one. The answers are suggestions only: they never change a finding.
+Off until you set `BERITE_AI_BASE_URL` and `BERITE_AI_MODEL`. Then the **Explain**, **Suggest a fix** and **Triage hint** buttons of a finding ask a model you choose, through any OpenAI-compatible API: a local Ollama, a model server on your network or a hosted one ([which servers work](../use/ai-assist.md#which-servers-work), with an Ollama example). The answers are suggestions only: they never change a finding.
 
 The worker reaches the model only through `ai-proxy`, which lets through the host and port of `BERITE_AI_BASE_URL` and nothing else. Turn it on with `ai` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,ai` (a second line replaces the first).
 

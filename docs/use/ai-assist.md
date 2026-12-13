@@ -52,24 +52,66 @@ AI assist works with any endpoint that speaks the OpenAI Chat Completions API: a
 
 The settings, their defaults and the timeout are in [Configuration → AI assist](../run/configuration.md#ai-assist).
 
-### A local model with Ollama
+### Which servers work
 
-For [Ollama](https://ollama.com) on a machine Berite's containers can reach:
+Berite talks to any server or service with an OpenAI-compatible Chat Completions API. It sends `POST <base URL>/chat/completions`, adds `Authorization: Bearer <key>` when `BERITE_AI_API_KEY` is set, and asks for JSON output (`response_format`) for the triage hint. The token counts in the answer are used for the [monthly cap](#the-monthly-cap) when the server sends them.
 
-```sh
-COMPOSE_PROFILES=ai
-BERITE_AI_BASE_URL=http://<ollama-host>:11434/v1
-BERITE_AI_MODEL=gemma4:e4b
-```
+| Server | `BERITE_AI_BASE_URL` | Key | Tested by us |
+|---|---|---|---|
+| [Ollama](https://ollama.com) | `http://<host>:11434/v1` | none | yes, with `gemma4:e4b` |
+| [LM Studio](https://lmstudio.ai) (its local server) | `http://<host>:1234/v1` | none | no |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server` | `http://<host>:8080/v1` | only if started with `--api-key` | no |
+| [vLLM](https://docs.vllm.ai) | `http://<host>:8000/v1` | only if started with `--api-key` | no |
+| [LocalAI](https://localai.io) | `http://<host>:8080/v1` | only if you set one | no |
+| A hosted service: OpenAI, or another provider with an OpenAI-compatible API | its `https://` URL, for OpenAI `https://api.openai.com/v1` | yes | no |
 
-`<ollama-host>` is that machine's name or IPv4 address, not `localhost`: inside a container, `localhost` is the container itself. The model must already be on that machine. Ollama needs no key. Over `http://`, the request travels unencrypted, so keep a plain-HTTP endpoint on this machine or your own network.
+The ports are each server's default. `<host>` is the machine's name or IPv4 address, never `localhost`: inside a container, `localhost` is the container itself. If a server ignores the JSON request, a small model may answer the triage hint in the wrong form, and Berite shows "The model's answer wasn't valid."
+
+### Example: Ollama
+
+1. [Install Ollama](https://ollama.com/download) and get a model. `gemma4:e4b` is small enough for a machine without a GPU:
+
+    ```sh
+    ollama pull gemma4:e4b
+    ```
+
+2. Let Berite's containers reach it. Ollama listens only on `127.0.0.1` by default, so containers can't reach it, even on the same machine. Set `OLLAMA_HOST=0.0.0.0:11434` in Ollama's environment. On Linux, where Ollama runs as a systemd service:
+
+    ```sh
+    sudo systemctl edit ollama.service
+    # add these two lines, then save:
+    # [Service]
+    # Environment="OLLAMA_HOST=0.0.0.0:11434"
+    sudo systemctl daemon-reload
+    sudo systemctl restart ollama
+    ```
+
+    On macOS and Windows, see Ollama's [FAQ](https://docs.ollama.com/faq#how-do-i-configure-ollama-server). If a firewall is on, allow port 11434 only from Berite's machine, or, when Ollama runs on Berite's own machine, from its Docker networks. Ollama has no login, so never open it to the internet.
+
+3. Give the model enough room. Ollama's default context window is 4,096 tokens. A finding with a long description, its code and the answer can need more, and the answer then stops mid-sentence. Set `OLLAMA_CONTEXT_LENGTH=8192` the same way as `OLLAMA_HOST`, and restart Ollama.
+
+4. Check from Berite's machine that the model is listed:
+
+    ```sh
+    curl http://<ollama-host>:11434/v1/models
+    ```
+
+5. In `.env` (with `ai` in your `COMPOSE_PROFILES` line, see step 1 above):
+
+    ```sh
+    BERITE_AI_BASE_URL=http://<ollama-host>:11434/v1
+    BERITE_AI_MODEL=gemma4:e4b
+    ```
+
+    `<ollama-host>` is that machine's name or IPv4 address; when Ollama runs on Berite's own machine, use its LAN address. Ollama needs no key. Over `http://`, the request travels unencrypted, so keep a plain-HTTP endpoint on this machine or your own network.
+
+6. Run `docker compose up -d --build`, open a finding and select **Explain**. The first answer takes longer while Ollama loads the model.
 
 ### A hosted model
 
-For a hosted service with an OpenAI-compatible API, use its `https://` URL, one of its models and your key:
+For OpenAI, or another provider with an OpenAI-compatible API, use its `https://` URL, one of its models and your key:
 
 ```sh
-COMPOSE_PROFILES=ai
 BERITE_AI_BASE_URL=https://api.openai.com/v1
 BERITE_AI_MODEL=<model>
 BERITE_AI_API_KEY=<your key>
@@ -78,7 +120,7 @@ BERITE_AI_API_KEY=<your key>
 Only the worker gets the key, and Berite never logs it or shows it. A hosted model costs money per token: set a [monthly cap](#the-monthly-cap) that fits your budget.
 
 !!! warning "Not verified yet"
-    We tested AI assist with a local Ollama only. The `https://` path through `ai-proxy` was tested against a local stand-in, not a hosted service.
+    We tested AI assist with a local Ollama only. The other servers in the table use the same API but weren't tried, and the `https://` path through `ai-proxy` was tested against a local stand-in, not a hosted service.
 
 ## Turn it off
 
