@@ -303,6 +303,46 @@ func TestWriteSARIFMode(t *testing.T) { // the api reads it through the group bi
 	}
 }
 
+// TestWriteSARIFURI: the export percent-encodes a file's path and writes a dast finding's URL as it is.
+func TestWriteSARIFURI(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	ns := time.Now().UnixNano()
+	asset := "/test-uri-" + strconv.FormatInt(ns, 10)
+	t.Cleanup(func() { deleteTestRows(t, pool, "/test-uri-", ns, ns) })
+	var scanID int64
+	if err := pool.QueryRow(ctx, "INSERT INTO scan (path, scanner) VALUES ($1, 'x') RETURNING id", asset).Scan(&scanID); err != nil {
+		t.Fatal(err)
+	}
+	target := "http://app.test:8080/a b/?q=1"
+	for _, u := range []up{{key: key("x", asset, "1"), kind: "secret", scanner: "gitleaks", ruleID: "r", title: "t", file: "C#/a b.cs", line: 1, severity: "high"},
+		{key: key("x", asset, "2"), kind: "dast", scanner: "zap", ruleID: "r", title: "t", url: target, severity: "high"}} {
+		if _, err := pool.Exec(ctx, upsertFinding, upArgs(u, asset, scanID)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dst := filepath.Join(t.TempDir(), "findings.sarif")
+	if err := (&Service{Pool: pool}).writeSARIF(ctx, scanID, dst); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(dst)
+	if !bytes.Contains(raw, []byte(`"uri":"C%23/a%20b.cs"`)) || !bytes.Contains(raw, []byte(`"uri":"`+target+`"`)) {
+		t.Errorf("want the file encoded and the dast URL as it is:\n%s", raw)
+	}
+}
+
 // TestRescans: a fixed finding that comes back is reopened; a tracked-only scan fixes only what it could see.
 // Scans are simulated: the upserts a scanner would trigger, then finish with that scan's tracked set.
 func TestRescans(t *testing.T) {
