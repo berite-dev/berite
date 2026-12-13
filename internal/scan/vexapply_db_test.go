@@ -891,3 +891,101 @@ func TestVEXVersionRange(t *testing.T) {
 		}
 	}
 }
+
+// One finding for a package installed at several versions (merged): a statement ignores it only if it covers every
+// installed version, alone or with others, so a statement for one copy never hides another. A row stored before the
+// versions were kept (NULL) still matches its purl's version, until its next scan stores them.
+func TestVEXMultiVersion(t *testing.T) {
+	asset := "/test-vexmulti-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	s, ctx := vexDB(t, asset)
+	scan := func(versions []string, doc string) string {
+		t.Helper()
+		var id int64
+		if err := s.Pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, status) VALUES ($1, 'grype', 'running') RETURNING id", asset).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		var rs []report
+		for _, v := range versions {
+			rs = append(rs, report{scanner: "grype", id: "CVE-2021-23337", aliases: []string{"GHSA-35jh-r3h4-6jhm"}, purl: "pkg:npm/lodash@" + v,
+				file: "package-lock.json", severity: "high", title: "lodash"})
+		}
+		queue, flush := s.upserter(ctx, id, "", asset)
+		if err := s.queueDeps(asset, merge(rs), queue, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := flush(); err != nil {
+			t.Fatal(err)
+		}
+		var files []vexFile
+		if doc != "" {
+			files = []vexFile{{name: vexFileName, data: doc}}
+		}
+		if _, err := s.scanVEX(ctx, id, asset, asset, [][]vexFile{files}); err != nil {
+			t.Fatal(err)
+		}
+		return vexState(t, s, ctx, asset)
+	}
+	ov := func(stmts ...string) string {
+		return openVEXDoc("https://example.com/vex/app", 1, "2026-11-01T00:00:00Z", stmts...)
+	}
+	st := func(purl, status string) string {
+		return ovStmt("GHSA-35jh-r3h4-6jhm", purl, status, `,"justification":"vulnerable_code_not_in_execute_path"`)
+	}
+	cdx := func(versions string) string {
+		return `{"bomFormat":"CycloneDX","serialNumber":"urn:uuid:1","vulnerabilities":[{"id":"CVE-2021-23337","analysis":{"state":"not_affected"},
+		  "affects":[{"ref":"pkg:npm/lodash","versions":[` + versions + `]}]}]}`
+	}
+	two, three := []string{"4.17.11", "4.17.20"}, []string{"4.17.20", "4.17.11", "4.17.15"}
+	const open, ignored = "lodash=open", "lodash=ignored:vex vex=not_affected@.openvex.json"
+	for _, c := range []struct {
+		name     string
+		versions []string
+		doc      string
+		want     string
+	}{
+		{"one version named", two, ov(st("pkg:npm/lodash@4.17.11", "not_affected")), open},
+		{"every version", two, ov(st("pkg:npm/lodash", "not_affected")), ignored},
+		{"each version by its own statement", two, ov(st("pkg:npm/lodash@4.17.11", "not_affected"), st("pkg:npm/lodash@4.17.20", "fixed")),
+			"lodash=ignored:vex vex=not_affected@.openvex.json"},
+		{"one version affected", two, ov(st("pkg:npm/lodash@4.17.11", "not_affected"), st("pkg:npm/lodash@4.17.20", "affected")),
+			"lodash=open vex=affected@.openvex.json"},
+		{"a range over both", two, cdx(`{"range":"vers:npm/>=4.17.0|<4.17.21"}`), ignored},
+		{"a range over one", two, cdx(`{"range":"vers:npm/<4.17.12"}`), open},
+		{"three versions, a range over two", three, cdx(`{"range":"vers:npm/<4.17.16"}`), open},
+		{"three versions, a range over two and the third by version", three, cdx(`{"range":"vers:npm/<4.17.16"},{"version":"4.17.20"}`), ignored},
+		{"a later scan dropped the other version", []string{"4.17.11"}, ov(st("pkg:npm/lodash@4.17.11", "not_affected")), ignored},
+		{"the other version is back", two, ov(st("pkg:npm/lodash@4.17.11", "not_affected")), open},
+		// a version holding @ (%40 in the purl) is not the version after it
+		{"an @ in a version", []string{"4.17.11", "9.9.9%404.17.11"}, ov(st("pkg:npm/lodash@4.17.11", "not_affected")), open},
+		{"an @ in a statement's version", two, cdx(`{"version":"9.9.9@4.17.11"},{"version":"4.17.20"}`), open},
+		{"an @ version named", []string{"9.9.9%404.17.11"}, ov(st("pkg:npm/lodash@9.9.9%404.17.11", "not_affected")), ignored},
+		{"an @ version by its own statement", []string{"9.9.9%404.17.11"}, cdx(`{"version":"9.9.9@4.17.11"}`), ignored},
+		{"an @ version in a range", []string{"9.9.9%404.17.11"}, cdx(`{"range":"vers:npm/=9.9.9%404.17.11"}`), ignored},
+	} {
+		if got := scan(c.versions, c.doc); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+
+	// The api applies an upload with the versions the last scan stored.
+	scan(two, "")
+	upload := func(version int) {
+		t.Helper()
+		doc := openVEXDoc("https://vendor.example/vex/lodash", version, "2026-12-01T00:00:00Z", st("pkg:npm/lodash@4.17.11", "not_affected"))
+		if code, b := req(s.PostVEX, "POST", "/v1/vex?asset="+url.QueryEscape(asset), doc, map[string]string{"Content-Type": "application/openvex+json"}); code != 201 {
+			t.Fatalf("upload: %d %s", code, b)
+		}
+	}
+	upload(1)
+	if got := vexState(t, s, ctx, asset); got != open {
+		t.Errorf("upload for one version: %s, want %s", got, open)
+	}
+	// A row from before the versions were stored: its purl's version (4.17.11, the first reported) is all it knows.
+	if _, err := s.Pool.Exec(ctx, "UPDATE finding SET versions = NULL WHERE asset = $1", asset); err != nil {
+		t.Fatal(err)
+	}
+	upload(2)
+	if got := vexState(t, s, ctx, asset); got != "lodash=ignored:vex vex=not_affected@upload" {
+		t.Errorf("upload on a row without versions: %s, want today's match on its purl", got)
+	}
+}

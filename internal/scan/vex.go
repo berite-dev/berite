@@ -405,7 +405,7 @@ func (d *vexDoc) add(st vexStatement, purl, version, rng string) error {
 	if version != "" || rng != "" {
 		st.PURL, _ = cutVersion(st.PURL)
 		if version != "" {
-			st.PURL += "@" + version
+			st.PURL += "@" + vexVersion.Replace(version)
 		}
 	}
 	d.Statements = append(d.Statements, st)
@@ -441,19 +441,22 @@ func vexTime(at, s string) (time.Time, error) {
 	return t, nil
 }
 
-// vexPURL normalises a package URL like versionless and keeps its version, percent-decoded.
+// vexPURL normalises a package URL like versionless and keeps its version, percent-decoded then re-encoded by vexVersion.
 func vexPURL(purl string) string {
 	p, _, _ := strings.Cut(purl, "#")
 	p, _, _ = strings.Cut(p, "?")
 	_, v := cutVersion(p)
 	if u, err := url.PathUnescape(v); err == nil {
-		v = u
+		v = vexVersion.Replace(u)
 	}
 	if v == "" {
 		return versionless(purl)
 	}
 	return versionless(purl) + "@" + v
 }
+
+// vexVersion encodes what cutVersion would split a version at, and % so that decoding stays exact.
+var vexVersion = strings.NewReplacer("%", "%25", "@", "%40", "/", "%2F")
 
 // cutVersion splits a purl without qualifiers or subpath into the part before its version and the version.
 func cutVersion(p string) (base, version string) {
@@ -474,6 +477,9 @@ func (s *vexStatement) matches(base, version string, ids []string) bool {
 	if s.Range != "" {
 		rt, _, _ := strings.Cut(strings.TrimPrefix(s.Range, "vers:"), "/")
 		pt, _, _ := strings.Cut(strings.TrimPrefix(base, "pkg:"), "/")
+		if u, err := url.PathUnescape(version); err == nil { // vers ranges hold decoded versions
+			version = u
+		}
 		return version != "" && strings.EqualFold(rt, pt) && inVers(s.Range, version)
 	}
 	return sv == "" || sv == version
