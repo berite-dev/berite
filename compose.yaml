@@ -167,8 +167,8 @@ services:
     image: berite-zap:2.17.1-b1 # 856 MB: JRE 17 + /zap + Python
     command: [sh, -c, "java -version && python3 -c 'import zapv2, yaml' && test -x /zap/zap-baseline.py"]
     mem_limit: 128m # this check only starts `java -version`
-  # Opt-in third DAST scanner (BERITE_DAST_ARTEMIS), built only with COMPOSE_PROFILES=artemis. The worker does not
-  # wait for it; a scan that needs the missing image fails with sandbox_error.
+  # Opt-in third DAST scanner (BERITE_DAST_ARTEMIS), built only with COMPOSE_PROFILES=artemis. The worker waits for
+  # it only with that profile; without it, a scan that needs the missing image fails with sandbox_error.
   artemis:
     <<: *scanner
     profiles: [artemis]
@@ -442,6 +442,8 @@ services:
       opengrep: { condition: service_completed_successfully }
       git: { condition: service_completed_successfully }
       prowler: { condition: service_completed_successfully }
+      # required false: skipped without the artemis profile. With it, `up --wait` still fails on a failed check.
+      artemis: { condition: service_completed_successfully, required: false }
       docker-guard: { condition: service_healthy }
     # Runs as the owner of BERITE_SCAN_ROOT so it can read the secret span of 0600 files for the fingerprint.
     # No Docker socket and no DOCKER_GID: Docker only through docker-guard.
