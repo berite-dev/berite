@@ -337,11 +337,7 @@ func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, 
 		}
 		if err == nil && pr != nil {
 			// As POST /v1/scans/{id}/cancel: a running scan stops at its next progress write or failure, never retried.
-			_, err = tx.Exec(r.Context(), `UPDATE scan SET cancel_requested_at = now(),
-				status = CASE WHEN status = 'queued' THEN 'canceled' ELSE status END,
-				error = CASE WHEN status = 'queued' THEN 'canceled' ELSE error END,
-				finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
-				WHERE repo_id = $1 AND pr = $2 AND status IN ('queued', 'running') AND saving_at IS NULL AND (ref <> $3 OR $4)`, repoID, *pr, sha, retarget)
+			_, err = tx.Exec(r.Context(), cancelScans+`repo_id = $1 AND pr = $2 AND (ref <> $3 OR $4)`, repoID, *pr, sha, retarget)
 		}
 		if err == nil {
 			err = tx.QueryRow(r.Context(), `SELECT coalesce(min(id) FILTER (WHERE ref = $2 AND pr IS NOT DISTINCT FROM $3 AND NOT $4
