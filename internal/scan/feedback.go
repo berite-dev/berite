@@ -12,12 +12,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/berite-dev/berite/internal/ai"
 )
 
 // summaryMarker starts Berite's PR/MR comment, so the next scan of that PR/MR edits it instead of adding one.
@@ -31,15 +34,46 @@ var gitHTTP = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.
 
 // feedback posts a PR/MR scan's result if the provider's token is set: one commit status on the scanned commit and
 // one summary comment on the PR/MR, edited by later scans of it. A failure is logged and never fails the scan.
-func (s *Service) feedback(ctx context.Context, scanID int64) {
+func (s *Service) feedback(ctx context.Context, scanID int64) { s.sendFeedback(ctx, scanID, false) }
+
+// sendFeedback is feedback; hints = only edit the comment, now that the scan's AI hints are in.
+func (s *Service) sendFeedback(ctx context.Context, scanID int64, hints bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	if err := s.postFeedback(ctx, scanID); err != nil {
-		slog.Warn("PR/MR feedback not posted", "scan", scanID, "err", err)
+	if err := s.postFeedback(ctx, scanID, hints); err != nil {
+		slog.Warn("PR/MR feedback not posted", "scan", scanID, "hints", hints, "err", err)
 	}
 }
 
-func (s *Service) postFeedback(ctx context.Context, scanID int64) error {
+// hintsIn edits the PR/MR comment once the triage requests of the scan behind AI request id are all answered. When
+// a newer scan of the PR/MR saw the finding while the request was pending (that scan reused the pending request), the
+// answer is for older code: that scan asks again.
+func (s *Service) hintsIn(ctx context.Context, id int64) {
+	var scanID int64
+	var stale bool
+	err := s.Pool.QueryRow(ctx, `SELECT s.id, r.scan_id <> s.id FROM ai_result r JOIN finding f ON f.id = r.finding_id JOIN scan s ON s.id = f.last_seen_scan_id
+		WHERE r.id = $1 AND s.pr IS NOT NULL AND s.status = 'done'
+		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = s.repo_id AND n.pr = s.pr AND n.id > s.id)
+		AND (r.scan_id <> s.id OR NOT EXISTS (SELECT 1 FROM ai_result p WHERE p.scan_id = s.id AND p.action = 'triage' AND p.status = 'pending'))`,
+		id).Scan(&scanID, &stale)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		slog.Warn("PR/MR AI hints not posted", "ai", id, "err", err)
+	case stale:
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if err := s.askHints(ctx, scanID); err != nil {
+			slog.Warn("PR/MR AI hints not asked", "scan", scanID, "err", err)
+		}
+	default:
+		s.sendFeedback(ctx, scanID, true)
+	}
+}
+
+// postFeedback with hints set never posts a status, and drops the edit once the PR/MR has a newer scan: its comment
+// is the newer one's.
+func (s *Service) postFeedback(ctx context.Context, scanID int64, hints bool) error {
 	var provider, repoURL, status string
 	var errClass, sha *string
 	var pr int
@@ -48,7 +82,7 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64) error {
 		EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = s.repo_id AND n.pr = s.pr AND n.id > s.id),
 		EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = s.repo_id AND n.pr = s.pr AND n.id > s.id AND coalesce(n.commit_sha, n.ref) = coalesce(s.commit_sha, s.ref))
 		FROM scan s JOIN repo r ON r.id = s.repo_id WHERE s.id = $1 AND s.pr IS NOT NULL`, scanID).Scan(&provider, &repoURL, &status, &errClass, &sha, &pr, &newer, &sameNewer)
-	if errors.Is(err, pgx.ErrNoRows) || sameNewer { // not a PR/MR scan, the repo was deleted, or a newer scan of this commit owns its status
+	if errors.Is(err, pgx.ErrNoRows) || sameNewer || hints && (newer || status != "done") { // not a PR/MR scan, the repo was deleted, or a newer scan of this commit owns its status
 		return nil
 	}
 	if err != nil {
@@ -90,8 +124,10 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64) error {
 		createPath = p + "/merge_requests/" + n + "/notes"
 		listPath, editPath, editMethod = createPath+"?per_page=100&sort=asc", createPath+"/", http.MethodPut
 	}
-	if err := s.gitAPI(ctx, h, http.MethodPost, statusPath, st, nil); err != nil || newer {
-		return err // the comment belongs to the PR/MR's newest scan: an older one ending late must not overwrite it
+	if !hints {
+		if err := s.gitAPI(ctx, h, http.MethodPost, statusPath, st, nil); err != nil || newer {
+			return err // the comment belongs to the PR/MR's newest scan: an older one ending late must not overwrite it
+		}
 	}
 	// Our comment = the token owner's comment that starts with the marker; anyone can paste the marker.
 	var me struct{ Login, Username string }
@@ -125,9 +161,81 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64) error {
 	}
 	msg := map[string]string{"body": body}
 	if own != 0 {
-		return s.gitAPI(ctx, h, editMethod, editPath+strconv.FormatInt(own, 10), msg, nil)
+		err = s.gitAPI(ctx, h, editMethod, editPath+strconv.FormatInt(own, 10), msg, nil)
+	} else {
+		err = s.gitAPI(ctx, h, http.MethodPost, createPath, msg, nil)
 	}
-	return s.gitAPI(ctx, h, http.MethodPost, createPath, msg, nil)
+	if err != nil || hints || !s.AI.PRNotes || status != "done" {
+		return err
+	}
+	// asked only now, so a fast answer's edit can't come before the comment exists
+	return s.askHints(ctx, scanID)
+}
+
+// askHints asks for a triage of each of the scan's top 5 new open findings (AIAsk's request: a stored answer is
+// reused). When none was queued, no job will edit the comment, so it is edited now.
+func (s *Service) askHints(ctx context.Context, scanID int64) error {
+	rows, err := s.Pool.Query(ctx, `SELECT id FROM (`+topNew+`) t`, scanID, severities, "open")
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	queued := false
+	for _, id := range ids {
+		var rec aiRecord
+		q, err := s.requestAI(ctx, id, "triage", false, &rec)
+		if err != nil {
+			return err
+		}
+		queued = queued || q
+	}
+	if !queued {
+		return s.postFeedback(ctx, scanID, true)
+	}
+	return nil
+}
+
+// topNew (SQL; $1 scan, $2 severities, $3 status) is the scan's top 5 new findings of a status, open ones or those
+// .beriteignore ignored, by severity.
+const topNew = `SELECT f.id, severity, kind, title, CASE WHEN kind = 'dast' THEN coalesce(url, '') ELSE file END,
+	coalesce(line, 0), coalesce(purl, '') FROM finding f
+	WHERE last_seen_scan_id = $1 AND status = $3 AND (status = 'open' OR ignored_reason = 'ignore_file') AND ` + notOnBase + `
+	ORDER BY array_position($2::text[], severity), id LIMIT 5`
+
+// verdicts are a triage verdict's words in a PR/MR comment.
+var verdicts = map[string]string{"true_positive": "likely a real issue", "false_positive": "likely a false positive", "unsure": "unsure"}
+
+// prHints are the AI hint cells of the findings ids, from their latest triage by this model of their last scan
+// (pending ones have none yet), and the footer under them; "" when none is in.
+func (s *Service) prHints(ctx context.Context, ids []int64) (map[int64]string, string, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT ON (r.finding_id) r.finding_id, r.status, coalesce(r.output, ''), coalesce(r.error, '')
+		FROM ai_result r JOIN finding f ON f.id = r.finding_id
+		WHERE r.finding_id = ANY($1) AND r.action = 'triage' AND r.model = $2 AND r.scan_id = f.last_seen_scan_id AND r.status <> 'pending'
+		ORDER BY r.finding_id, r.id DESC`, ids, s.AI.Model)
+	if err != nil {
+		return nil, "", err
+	}
+	out, paused, model := map[int64]string{}, false, mdSafe(s.AI.Model, 60)
+	var id int64
+	var status, output, class string
+	if _, err := pgx.ForEachRow(rows, []any{&id, &status, &output, &class}, func() error {
+		var t ai.Triage
+		if json.Unmarshal([]byte(output), &t); status == "done" && verdicts[t.Verdict] != "" {
+			out[id] = "AI (" + model + "): " + verdicts[t.Verdict] + ". " + mdSafe(t.Reason, 120)
+		} else {
+			out[id], paused = "AI hint unavailable", paused || class == "cap_reached"
+		}
+		return nil
+	}); err != nil || len(out) == 0 {
+		return nil, "", err
+	}
+	if paused {
+		return out, "AI hints are paused this month: the AI token cap is reached. They don't change the check.", nil
+	}
+	return out, "AI hints are suggestions from " + model + "; they don't change the check.", nil
 }
 
 // summary is the status (success; failure when the PR/MR brings a new critical or high finding; error when the scan
@@ -292,27 +400,56 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 		if l.n == 0 {
 			continue
 		}
-		rows, err := s.Pool.Query(ctx, `SELECT severity, kind, title, CASE WHEN kind = 'dast' THEN coalesce(url, '') ELSE file END,
-			coalesce(line, 0), coalesce(purl, '') FROM finding f
-			WHERE last_seen_scan_id = $1 AND status = $3 AND (status = 'open' OR ignored_reason = 'ignore_file') AND `+notOnBase+`
-			ORDER BY array_position($2::text[], severity), id LIMIT 5`, scanID, severities, l.status)
+		rows, err := s.Pool.Query(ctx, topNew, scanID, severities, l.status)
 		if err != nil {
 			return "", "", "", err
 		}
-		fmt.Fprintf(&b, "\n**%s** (top %d of %d)\n\n| Severity | Kind | Finding | Where |\n|---|---|---|---|\n", l.heading, min(5, l.n), l.n)
-		var title, where, purl string
+		type top struct {
+			id                      int64
+			sev, kind, title, where string
+		}
+		var list []top
+		var t top
+		var purl string
 		var line int
-		if _, err := pgx.ForEachRow(rows, []any{&sev, &kind, &title, &where, &line, &purl}, func() error {
+		if _, err := pgx.ForEachRow(rows, []any{&t.id, &t.sev, &t.kind, &t.title, &t.where, &line, &purl}, func() error {
 			if purl != "" {
-				title += " (" + purl + ")"
+				t.title += " (" + purl + ")"
 			}
 			if line > 0 {
-				where += ":" + strconv.Itoa(line)
+				t.where += ":" + strconv.Itoa(line)
 			}
-			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", sev, kind, mdText(title, 120), mdText(where, 80))
+			list = append(list, t)
 			return nil
 		}); err != nil {
 			return "", "", "", err
+		}
+		var hints map[int64]string
+		var footer string
+		if l.status == "open" && s.AI.PRNotes {
+			ids := make([]int64, len(list))
+			for i, t := range list {
+				ids[i] = t.id
+			}
+			if hints, footer, err = s.prHints(ctx, ids); err != nil {
+				return "", "", "", err
+			}
+		}
+		fmt.Fprintf(&b, "\n**%s** (top %d of %d)\n\n| Severity | Kind | Finding | Where |", l.heading, min(5, l.n), l.n)
+		if hints != nil {
+			b.WriteString(" AI hint |\n|---|---|---|---|---|\n")
+		} else {
+			b.WriteString("\n|---|---|---|---|\n")
+		}
+		for _, t := range list {
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |", t.sev, t.kind, mdText(t.title, 120), mdText(t.where, 80))
+			if hints != nil {
+				b.WriteString(" " + hints[t.id] + " |")
+			}
+			b.WriteString("\n")
+		}
+		if footer != "" {
+			b.WriteString("\n" + footer + "\n")
 		}
 	}
 	if link != "" {
@@ -343,6 +480,45 @@ func mdText(s string, n int) string {
 }
 
 var mdEscape = strings.NewReplacer("`", "'", "|", `\|`, "\n", " ", "\t", " ")
+
+// mdSafe makes model text (an AI hint, which the scanned code can steer) plain text in the Markdown of GitHub, GitLab,
+// Gitea and Forgejo: hidden characters go and control characters turn into spaces; links and images keep only their
+// text; HTML tags, URLs, @mentions and the sigils of #12 and !12 references (and GitLab's &, %, $, ~, ^ ones) go;
+// at most n runes; then every ASCII punctuation mark is backslash-escaped (CommonMark), so no formatting is left.
+func mdSafe(s string, n int) string {
+	s = strings.Map(func(r rune) rune {
+		if hidden(r) {
+			return -1
+		}
+		if unicode.IsControl(r) || unicode.IsSpace(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, s)
+	s = mdLink.ReplaceAllString(s, "$1")
+	// sigils first, so removing one can't complete a www. link; no brackets, so no [[wiki]] link or image (Gitea, Forgejo)
+	s = mdRef.ReplaceAllString(strings.NewReplacer("[", " ", "]", " ").Replace(s), "$1")
+	for _, re := range []*regexp.Regexp{mdHTML, mdURL, mdMention} {
+		s = re.ReplaceAllString(s, " ")
+	}
+	s = Inert(strings.Join(strings.Fields(s), " "), n)
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x80 && (unicode.IsPunct(r) || unicode.IsSymbol(r)) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+var (
+	mdLink    = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)?`)
+	mdHTML    = regexp.MustCompile(`<[^<>]*>`)
+	mdURL     = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://\S*|\bwww\.\S*`)
+	mdMention = regexp.MustCompile(`@[\w.\-/]*`)
+	mdRef     = regexp.MustCompile(`[#!&%$~^]+([\w"])`)
+)
 
 // Inert makes scanned text safe to hand on as data (PR comments via mdText, MCP results): control characters
 // other than newline and tab, U+2028/2029 and the hidden runes become spaces (no spoofed names, no hidden text for an

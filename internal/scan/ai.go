@@ -105,6 +105,26 @@ func (s *Service) AIAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, code := r.Context(), http.StatusAccepted
 	var rec aiRecord
+	_, err = s.requestAI(ctx, id, action, again == "1", &rec)
+	if err == nil && rec.Status == "done" {
+		code = http.StatusOK
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	if err != nil {
+		slog.Error("ai ask", "id", id, "err", err)
+		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return
+	}
+	web.JSON(w, code, &rec)
+}
+
+// requestAI is one request for action on finding id, as AIAsk answers it: the stored answer when the latest one is
+// done for the finding as last scanned and the same model (again asks anew), the one already pending, or a new
+// pending one with its job (queued true). pgx.ErrNoRows: no such finding.
+func (s *Service) requestAI(ctx context.Context, id int64, action string, again bool, rec *aiRecord) (queued bool, err error) {
 	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var seen int64
 		if err := tx.QueryRow(ctx, `SELECT last_seen_scan_id FROM finding WHERE id = $1`, id).Scan(&seen); err != nil {
@@ -114,10 +134,7 @@ func (s *Service) AIAsk(w http.ResponseWriter, r *http.Request) {
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err == nil && (rec.Status == "pending" || rec.Status == "done" && again == "" && rec.Model == s.AI.Model && rec.ScanID == seen) {
-			if rec.Status == "done" {
-				code = http.StatusOK
-			}
+		if err == nil && (rec.Status == "pending" || rec.Status == "done" && !again && rec.Model == s.AI.Model && rec.ScanID == seen) {
 			return nil
 		}
 		// a concurrent request for the same pair may have inserted its pending row first: that one is the answer
@@ -129,18 +146,10 @@ func (s *Service) AIAsk(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		queued = true
 		return queue.EnqueueOnce(ctx, tx, AIJobKind, map[string]int64{"id": rec.ID}) // a retry would call the model twice
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
-		return
-	}
-	if err != nil {
-		slog.Error("ai ask", "id", id, "err", err)
-		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-	web.JSON(w, code, &rec)
+	return queued && err == nil, err
 }
 
 // AIResults handles GET /v1/findings/{id}/ai: {"results": [...]}, the latest request per action (explain, fix,
@@ -210,6 +219,9 @@ func (s *Service) RunAI(ctx context.Context, payload []byte) error {
 		output = NULLIF($3, ''), prompt_tokens = $4, completion_tokens = $5, duration_ms = $6, prompt_sha256 = NULLIF($7, ''),
 		model = coalesce(NULLIF($8, ''), model), finished_at = now() WHERE id = $1 AND status = 'pending'`,
 		p.ID, class, out, a.PromptTokens, a.Completion, ms, sum, s.AI.Model)
+	if err == nil && action == "triage" && s.AI.PRNotes {
+		s.hintsIn(octx, p.ID)
+	}
 	return err
 }
 
@@ -228,7 +240,17 @@ func (s *Service) askAI(ctx context.Context, id int64, action string, f *finding
 	if used >= s.AI.MonthlyTokens {
 		return "", "cap_reached", a, ""
 	}
-	system, user := ai.Prompt(action, s.aiFacts(f))
+	facts := s.aiFacts(f)
+	// only the stored snippet (no file to read: a repository or PR/MR scan): a secret the scan found, in this file or
+	// another, can repeat in it without its key, which no rule masks, so send no code then
+	if f.Snippet != nil && facts.Code == *f.Snippet && facts.Code != "" {
+		var secret bool
+		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM finding WHERE last_seen_scan_id = $1 AND kind = 'secret')`,
+			f.LastScanID).Scan(&secret); err != nil || secret {
+			facts.Code = ""
+		}
+	}
+	system, user := ai.Prompt(action, facts)
 	user = ai.Mask(user) // last pass over everything that leaves: titles and descriptions quote scanned text too
 	h := sha256.Sum256([]byte(system + "\x00" + user))
 	sum = hex.EncodeToString(h[:])

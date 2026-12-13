@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-11
+revision_date: 2026-12-13
 ---
 
 # Configuration
@@ -133,6 +133,7 @@ The worker reaches the model only through `ai-proxy`, which lets through the hos
 | `BERITE_AI_MONTHLY_TOKENS` | api, worker | `1000000` | Most prompt and completion tokens per calendar month (UTC). Once reached, the buttons refuse until the 1st. |
 | `BERITE_AI_TIMEOUT` | api, worker | `180s` | Longest wait for one answer, a Go duration. Local models on a CPU are slow. Keep it under `1h`: `ai-proxy` closes a connection that is silent for longer. |
 | `BERITE_AI_PROXY` | worker | `http://ai-proxy:3128` | The proxy the worker's AI calls go through. Not passed by Compose. |
+| `BERITE_AI_PR_NOTES` | worker | `off` | `on`: each of the top 5 new findings in a pull or merge request comment gets a triage hint ([AI hints in the comment](../use/repositories.md#ai-hints-in-the-comment)). It sends the new findings of every pull request without a click, so it has its own switch. Needs AI assist on: with `on` and no `BERITE_AI_BASE_URL`, the worker doesn't start. |
 
 **What leaves your machine:** for each button you press, one request to that endpoint with the finding's facts (kind, title, severity, rule, CWE, file and line, package and versions) and up to 20 lines of code above and below it, with secrets masked. Never whole files, other findings, settings or tokens. Over `http://` the request and the key travel unencrypted, so use `https://` for any endpoint that isn't on this machine or your own network. The endpoint is listed in [What leaves your network](outbound.md).
 

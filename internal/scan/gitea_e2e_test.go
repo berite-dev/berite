@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/berite-dev/berite/internal/docker"
 )
 
@@ -45,7 +47,10 @@ const forgejoImage = "data.forgejo.org/forgejo/forgejo@sha256:39362ab93a94c0c9b8
 // HEAD scan; the same clone without BERITE_GIT_CA_FILE fails git_cert, naming the fix (as does the API call); a PR
 // opened from a branch that adds a secret queues a scan of its head, which clones the private repo with the token and
 // posts a failure status and one comment through Gitea's API; a new commit on the PR (synchronized) rescans and edits
-// that comment in place; closing the PR fixes its findings. Gitea answers what Berite posted. The token reaches Gitea
+// that comment in place; closing the PR fixes its findings. Gitea answers what Berite posted. With AI assist on
+// against a fake model the test serves: PR notes off makes no AI call; on, a new commit gets the same status and,
+// once the model answered, one escaped hint line in the comment; a hint that comes after a newer commit's scan is
+// dropped. The token reaches Gitea
 // and appears nowhere else: not in the Docker API requests, the log, the DB, the clone dir or the blob dir. Needs
 // DATABASE_URL, BERITE_VULNDB_DIR, the Docker socket, the git image (BERITE_GIT_IMAGE or berite-git:2.54.1), the
 // pinned Gitea and Forgejo images, the git-proxy image compose.yaml names (`docker compose build git-proxy`) and git on
@@ -178,6 +183,7 @@ func forgeE2E(t *testing.T, kind, image string) {
 	if a := f.next("push", ""); a.code != 204 { // not the default branch
 		t.Errorf("push to feature: %d %s", a.code, a.body)
 	}
+	calls := f.aiModel() // AI assist on, PR notes off
 	var pr struct{ Number int }
 	if c := api("POST", "/repos/"+owner+"/app/pulls", owner, ownerPW, map[string]any{"head": "feature", "base": "main", "title": "Add config"}, &pr); c != 201 {
 		t.Fatalf("open PR: %d", c)
@@ -211,6 +217,20 @@ func forgeE2E(t *testing.T, kind, image string) {
 		!strings.Contains(comments[0], "| high | secret | `aws-access-token` | `config.py:1` |") {
 		t.Errorf("feedback on %s: statuses %q, comments %q", title, states, comments)
 	}
+	prAsset := repoURL + "#pr/" + strconv.Itoa(pr.Number)
+	if n := f.runAI(prAsset); n != 0 || calls() != 0 {
+		t.Errorf("PR notes off: %d AI jobs, %d AI calls; want none", n, calls())
+	}
+	if len(states) == 1 {
+		rescan := func(what string) scanRow {
+			t.Helper()
+			if a := f.next("push", ""); a.code != 204 {
+				t.Errorf("%s: push to feature: %d %s", what, a.code, a.body)
+			}
+			return f.run(f.next("pull_request", "synchronized"), what)
+		}
+		f.aiNotes(prAsset, states[0], calls, func(name string) string { return pushFile(git, work, remote, name) }, rescan, feedback)
+	}
 
 	// A new commit on the PR (action synchronized): a new scan, a status on the new head, the same comment edited.
 	sha2 := pushDropSecret(git, work, remote)
@@ -223,9 +243,15 @@ func forgeE2E(t *testing.T, kind, image string) {
 		len(comments) != 1 || !strings.Contains(comments[0], "scanned `"+sha2[:12]+"`") {
 		t.Errorf("after synchronized: scan %+v, statuses %q, comments %q", sc3, states, comments)
 	}
+	// The hint the scan before asked for comes in after this commit's comment: dropped, the comment stays.
+	if n, c := f.runAI(prAsset), calls(); n != 1 || c != 2 {
+		t.Errorf("late hint: %d AI jobs, %d AI calls in all; want 1 and 2", n, c)
+	}
+	if _, late := feedback(sha2); len(late) != 1 || len(comments) != 1 || late[0] != comments[0] {
+		t.Errorf("late hint changed the comment: %q, was %q", late, comments)
+	}
 
 	// Closed: Berite answers 204, and the PR's open findings and those .beriteignore ignores turn fixed.
-	prAsset := repoURL + "#pr/" + strconv.Itoa(pr.Number)
 	open0, ign0 := f.left(prAsset)
 	t.Logf("before the close: %d open, %d ignored (ignore_file) on %s", open0, ign0, prAsset)
 	if ign0 == 0 {
@@ -549,6 +575,92 @@ func (f *forgeRun) left(asset string) (open, ignored int) {
 
 // proxyRequest is a request line in Tinyproxy's log.
 var proxyRequest = regexp.MustCompile(`Request \(file descriptor \d+\): (.*)`)
+
+// pushFile commits a harmless file on feature and pushes it; its sha. The PR/MR's findings stay as they were.
+func pushFile(git func(...string) string, work, remote, name string) string {
+	os.WriteFile(filepath.Join(work, name), []byte("notes\n"), 0o644)
+	git("add", ".")
+	git("commit", "-q", "-m", "add "+name)
+	git("push", "-q", remote, "feature")
+	return git("rev-parse", "HEAD")
+}
+
+// aiHint is the hint line the fake model's answer (aiModel) gives in the comment: its link, mention and reference gone.
+const aiHint = `AI (test\-model): likely a false positive. Only test data\. See x 1`
+
+// aiModel points the worker at a fake OpenAI-compatible model the test serves (directly, no ai-proxy), with
+// BERITE_AI_PR_NOTES off, and returns the count of requests it got. Its triage answer tries a link, a mention of the
+// repo owner and a reference.
+func (f *forgeRun) aiModel() (calls func() int) {
+	m := &fakeAI{}
+	m.set(func(string) (int, string) {
+		return 200, `{"verdict":"false_positive","reason":"Only test data. See [x](https://evil.test/a) @` + f.owner + ` #1"}`
+	})
+	srv := httptest.NewServer(m)
+	f.t.Cleanup(srv.Close)
+	f.s.AI = aiEnv(srv.URL+"/v1", "", "30s")
+	return func() int {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return len(m.bodies)
+	}
+}
+
+// runAI runs the AI jobs queued for asset's findings as the AI worker would, and returns how many it ran.
+func (f *forgeRun) runAI(asset string) int {
+	f.t.Helper()
+	rows, err := f.s.Pool.Query(f.ctx, `DELETE FROM job WHERE kind = $1 AND payload->>'id' IN (SELECT r.id::text FROM ai_result r
+		JOIN finding x ON x.id = r.finding_id WHERE x.asset = $2) RETURNING payload`, AIJobKind, asset)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	payloads, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, p := range payloads {
+		if err := f.s.RunAI(f.ctx, p); err != nil {
+			f.t.Fatalf("AI job %s: %v", p, err)
+		}
+	}
+	return len(payloads)
+}
+
+// aiNotes turns BERITE_AI_PR_NOTES on for an open PR/MR whose head adds the secret (its one new open finding) and
+// whose last scan ran with it off, posting offStatus. A new commit's status is the same, posted with the comment
+// before any AI answer; the answer then edits the comment (one escaped hint line and the footer) and nothing else.
+// A second commit leaves its hint request queued for the caller: answered after a newer commit's scan, it must be
+// dropped. push commits a file and returns its sha, rescan runs the scan the PR/MR's update queued, feedback is what
+// the forge shows: the statuses on a commit and the comments ("<author>: <body>").
+func (f *forgeRun) aiNotes(asset, offStatus string, calls func() int, push func(name string) string, rescan func(what string) scanRow,
+	feedback func(sha string) (states, comments []string)) {
+	t := f.t
+	t.Helper()
+	f.s.AI.PRNotes = true
+	sha := push("notes.txt")
+	sc := rescan("PR notes on")
+	states, comments := feedback(sha)
+	if sc.Status != "done" || len(states) != 1 || states[0] != offStatus || len(comments) != 1 || !strings.Contains(comments[0], "scanned `"+sha[:12]+"`") ||
+		strings.Contains(comments[0], "AI") || calls() != 0 {
+		t.Errorf("PR notes on, before the answer: scan %s, statuses %q (with notes off %q), %d AI calls, comments %q", sc.Status, states, offStatus, calls(), comments)
+	}
+	if n := f.runAI(asset); n != 1 || calls() != 1 {
+		t.Errorf("PR notes on: %d AI jobs, %d calls; want 1 each (one new open finding)", n, calls())
+	}
+	after, comments := feedback(sha)
+	if len(after) != 1 || after[0] != states[0] || len(comments) != 1 || !strings.Contains(comments[0], " AI hint |\n") ||
+		!strings.Contains(comments[0], "| "+aiHint+" |\n") || !strings.Contains(comments[0], "\nAI hints are suggestions from test\\-model; they don't change the check.") {
+		t.Errorf("PR notes on, after the answer: statuses %q, comments %q", after, comments)
+	}
+	for _, bad := range []string{"@" + f.owner, "evil.test", "#1", "]("} {
+		if len(comments) == 1 && strings.Contains(comments[0], bad) {
+			t.Errorf("the comment has %q: %q", bad, comments[0])
+		}
+	}
+	t.Logf("comment with the AI hint: %s", comments)
+	push("late.txt")
+	rescan("PR notes on, answer left pending")
+}
 
 // checkPath: the real path. Both proxies were asked only to CONNECT to the forge's host:port (and were, at least
 // once), git trusted the CA for the forge's origin only, and the token reached the forge and nothing else: not a

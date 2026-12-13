@@ -24,6 +24,7 @@ type Config struct {
 	Model         string        // sent as is and shown in /v1/meta
 	MonthlyTokens int64         // prompt + completion tokens per calendar month (UTC)
 	Timeout       time.Duration // per call
+	PRNotes       bool          // BERITE_AI_PR_NOTES: a triage hint per top new finding in PR/MR comments
 	apiKey        string        // unexported: never in a %v of the config, never in JSON
 	hc            *http.Client
 }
@@ -41,7 +42,18 @@ const DefaultProxy = "http://ai-proxy:3128"
 // compose) is the proxy of every AI call; the worker's HTTPS_PROXY doesn't apply to them.
 func ParseConfig(getenv func(string) string) (Config, error) {
 	c := Config{BaseURL: strings.TrimSuffix(getenv("BERITE_AI_BASE_URL"), "/"), Model: getenv("BERITE_AI_MODEL"), apiKey: getenv("BERITE_AI_API_KEY")}
+	// its own opt-in: it sends code from every pull request, not one finding a user picked
+	switch getenv("BERITE_AI_PR_NOTES") {
+	case "", "off":
+	case "on":
+		c.PRNotes = true
+	default:
+		return Config{}, errors.New("BERITE_AI_PR_NOTES: want on or off (default off)")
+	}
 	if c.BaseURL == "" {
+		if c.PRNotes {
+			return Config{}, errors.New("BERITE_AI_PR_NOTES: on needs AI assist on: set BERITE_AI_BASE_URL and BERITE_AI_MODEL, or set BERITE_AI_PR_NOTES=off")
+		}
 		return Config{}, nil
 	}
 	u, err := url.Parse(c.BaseURL)

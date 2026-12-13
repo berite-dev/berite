@@ -555,6 +555,7 @@ services:
       BERITE_AI_API_KEY: ${BERITE_AI_API_KEY:-}
       BERITE_AI_MONTHLY_TOKENS: ${BERITE_AI_MONTHLY_TOKENS:-1000000}
       BERITE_AI_TIMEOUT: ${BERITE_AI_TIMEOUT:-180s}
+      BERITE_AI_PR_NOTES: ${BERITE_AI_PR_NOTES:-off} # on: AI hints in PR/MR comments; needs AI assist on
     networks: [default, git-feedback, ai] # git-feedback, ai: only the worker and git-api-proxy / ai-proxy
     volumes:
       # Same absolute path as on the host: the host daemon resolves the scanner's bind-mount source.

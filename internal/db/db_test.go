@@ -47,7 +47,7 @@ func TestRuntimeGrants(t *testing.T) {
 		"berite_api repo DELETE", "berite_api repo INSERT", "berite_api repo SELECT", "berite_api scan INSERT", "berite_api scan SELECT",
 		"berite_api schema_migrations SELECT", "berite_api vex_document DELETE", "berite_api vex_document INSERT", "berite_api vex_document SELECT",
 		"berite_api vex_statement DELETE", "berite_api vex_statement INSERT", "berite_api vex_statement SELECT",
-		"berite_worker ai_result SELECT", "berite_worker ai_result UPDATE",
+		"berite_worker ai_result INSERT", "berite_worker ai_result SELECT", "berite_worker ai_result UPDATE",
 		"berite_worker cloud_provider INSERT", "berite_worker cloud_provider SELECT", "berite_worker cloud_provider UPDATE",
 		"berite_worker finding DELETE", "berite_worker finding INSERT", "berite_worker finding SELECT", "berite_worker finding UPDATE",
 		"berite_worker finding_source INSERT", "berite_worker finding_source SELECT", "berite_worker finding_source UPDATE",

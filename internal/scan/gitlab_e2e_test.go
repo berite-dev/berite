@@ -73,7 +73,8 @@ ApplicationSetting.current.update!(version_check_enabled: false, usage_ping_enab
 // deliveries: a push to main queues a HEAD scan; without the CA the clone fails git_cert; a merge request opened from
 // a branch that adds a secret is scanned and gets a failed commit status and one note by the token's bot; a new
 // commit (update) rescans, a success status on the new head and the same note edited; the merge fixes its findings and
-// posts nothing (its push to main scans main, no status). The token appears nowhere but on its way to GitLab. Needs
+// posts nothing (its push to main scans main, no status). The AI hints part runs as in TestGiteaE2E. The token
+// appears nowhere but on its way to GitLab. Needs
 // what TestGiteaE2E needs, with the pinned GitLab image instead of Gitea's; GitLab takes about 5 minutes to start.
 func TestGitLabE2E(t *testing.T) {
 	f := newForgeRun(t, "gitlab", "GitLab", gitlabImage)
@@ -208,6 +209,7 @@ func TestGitLabE2E(t *testing.T) {
 	if a := f.next("Push Hook", ""); a.code != 204 { // not the default branch
 		t.Errorf("push to feature: %d %s", a.code, a.body)
 	}
+	calls := f.aiModel() // AI assist on, PR notes off
 	var mr struct{ IID int }
 	if c := api("POST", p+"/merge_requests", rootToken, owner, map[string]any{"source_branch": "feature", "target_branch": "main", "title": "Add config"}, &mr); c != 201 {
 		t.Fatalf("open MR: %d", c)
@@ -245,6 +247,27 @@ func TestGitLabE2E(t *testing.T) {
 		!strings.Contains(notes[0].Body, "| high | secret | `aws-access-token` | `config.py:1` |") {
 		t.Errorf("feedback: statuses %q, notes %+v", states, notes)
 	}
+	mrAsset := repoURL + "#pr/" + strconv.Itoa(mr.IID)
+	if n := f.runAI(mrAsset); n != 0 || calls() != 0 {
+		t.Errorf("PR notes off: %d AI jobs, %d AI calls; want none", n, calls())
+	}
+	bodies := func(sha string) (states, comments []string) { // the notes as "<author>: <body>"
+		states, ns := feedback(sha)
+		for _, n := range ns {
+			comments = append(comments, n.Author.Username+": "+n.Body)
+		}
+		return states, comments
+	}
+	if len(states) == 1 {
+		rescan := func(what string) scanRow {
+			t.Helper()
+			if a := f.next("Push Hook", ""); a.code != 204 {
+				t.Errorf("%s: push to feature: %d %s", what, a.code, a.body)
+			}
+			return f.run(f.next("Merge Request Hook", "update+commits"), what)
+		}
+		f.aiNotes(mrAsset, states[0], calls, func(name string) string { return pushFile(git, work, remote, name) }, rescan, bodies)
+	}
 
 	// A new commit on the MR (update with oldrev): a new scan, a status on the new head, the same note edited.
 	sha2 := pushDropSecret(git, work, remote)
@@ -257,10 +280,16 @@ func TestGitLabE2E(t *testing.T) {
 		len(notes2) != 1 || len(notes) != 1 || notes2[0].ID != notes[0].ID || !strings.Contains(notes2[0].Body, "scanned `"+sha2[:12]+"`") {
 		t.Errorf("after update: scan %+v, statuses %q, notes %+v", sc3, states, notes2)
 	}
+	// The hint the scan before asked for comes in after this commit's note: dropped, the note stays.
+	if n, c := f.runAI(mrAsset), calls(); n != 1 || c != 2 {
+		t.Errorf("late hint: %d AI jobs, %d AI calls in all; want 1 and 2", n, c)
+	}
+	if _, late := feedback(sha2); len(late) != 1 || len(notes2) != 1 || late[0].Body != notes2[0].Body {
+		t.Errorf("late hint changed the note: %+v, was %+v", late, notes2)
+	}
 
 	// Merged: Berite answers 204 and fixes the MR's findings, also those .beriteignore ignores; the merge's push to
 	// main scans main and posts nothing.
-	mrAsset := repoURL + "#pr/" + strconv.Itoa(mr.IID)
 	open0, ign0 := f.left(mrAsset)
 	t.Logf("before the merge: %d open, %d ignored (ignore_file) on %s", open0, ign0, mrAsset)
 	if ign0 == 0 {

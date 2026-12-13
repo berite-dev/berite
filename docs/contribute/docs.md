@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-11
+revision_date: 2026-12-13
 ---
 
 # These docs
@@ -68,6 +68,8 @@ GITEA_KIND=gitlab GITEA_URL=https://gitlab.berite.test:8443 GITEA_HOST_RULES='MA
 ```
 
 The Gitea and Forgejo deliveries shot opens the newest delivery on its **Response** tab, so make the last event one that queues a scan.
+
+The `gitea-pr-ai`, `forgejo-pr-ai` and `gitlab-mr-ai` shots show Berite's comment alone with its AI hints, so the demo Berite needs `BERITE_AI_PR_NOTES=on` and the hints must be in before you take them.
 
 The diagrams on [Architecture](architecture.md) are hand-written SVG in `docs/assets/diagrams/`, with real text and a `<title>` and `<desc>`. Colours are attributes (`fill="#111a2e"`), not a `<style>` block: the CSP blocks inline styles when someone opens the SVG on its own. Edit only the `-dark.svg` file, then write the light one from it:
 
