@@ -162,7 +162,10 @@ func (c *Client) Members(ctx context.Context, network string) ([]Member, error) 
 // Run starts the container, streams its stdout into stdout() and returns the exit code.
 // The container is always removed, also on timeout or error.
 func (c *Client) Run(ctx context.Context, s Spec, stdout func(io.Reader) error) (exit int, stderr string, err error) {
-	id, err := c.create(ctx, s)
+	// Not tied to ctx: a create cut off after Docker made the container leaves no id to remove; start(ctx) stops it.
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	id, err := c.create(cctx, s)
+	cancel()
 	if err != nil {
 		return 0, "", err
 	}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func frame(stream byte, s string) []byte {
@@ -167,5 +168,40 @@ func TestRemoveLeftovers(t *testing.T) {
 		"DELETE /v1.45/containers/" + strings.Repeat("a", 64) + "?force=1", "DELETE /v1.45/containers/" + strings.Repeat("b", 64) + "?force=1"}
 	if n != 2 || err != nil || !slices.Equal(calls, want) {
 		t.Fatalf("%d %v: %q", n, err, calls)
+	}
+}
+
+// A scan canceled while Docker creates its sandbox still removes it, and never starts it.
+func TestRunCanceledDuringCreate(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	id := strings.Repeat("c", 64)
+	var mu sync.Mutex
+	var calls []string
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		if r.URL.Path == "/v1.45/containers/create" {
+			cancel() // the container exists now, its id is not sent yet
+			time.Sleep(100 * time.Millisecond)
+			w.Write([]byte(`{"Id":"` + id + `"}`))
+		}
+	})}
+	go srv.Serve(ln)
+	defer srv.Close()
+	_, _, err = New(sock).Run(ctx, Spec{Image: "berite-x:0"}, func(io.Reader) error { return nil })
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want canceled", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"POST /v1.45/containers/create", "DELETE /v1.45/containers/" + id}; !slices.Equal(calls, want) {
+		t.Fatalf("calls = %q, want %q", calls, want)
 	}
 }
