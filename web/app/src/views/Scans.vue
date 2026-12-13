@@ -1,7 +1,7 @@
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import { all, api, getRepos, startScan, importFile, isLive, stateWord, usePoll } from '../api.js'
+import { page, newScans, api, getRepos, startScan, importFile, isLive, stateWord, usePoll } from '../api.js'
 import { when, whenShort, duration, plural, errorText, unchecked, scanLabel, providerName, tokenText, twin, importText, bytes, shortDigest, CLOUDS, cloudName, sbomType } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 
@@ -59,17 +59,37 @@ function patch(n) {
   kick()
 }
 
+// the newest 100 first; older pages only when asked, as nothing ever deletes a scan
+const older = ref(false) // a full last page: the API may have older scans
+const loadingOlder = ref(false)
+const olderError = ref('')
 async function load() {
   error.value = ''
-  try { scans.value = await all('/v1/scans', 'scans'); kick() } catch (e) {
+  try {
+    scans.value = await page('/v1/scans', 'scans', 100)
+    older.value = scans.value.length === 100
+    kick()
+  } catch (e) {
     if (e.status !== 401) error.value = `Couldn't load scans: ${e.message}.`
   }
 }
-// the poll reads new pages down to the newest row it has (a burst can pass 100), and keeps the older rows as they were
+async function loadOlder() {
+  if (loadingOlder.value) return
+  loadingOlder.value = true
+  olderError.value = ''
+  try {
+    const p = await page('/v1/scans', 'scans', 100, scans.value.at(-1).id)
+    scans.value = [...scans.value, ...p]
+    older.value = p.length === 100
+    if (!older.value) focusLast()
+  } catch (e) {
+    if (e.status !== 401) olderError.value = `Couldn't load older scans: ${e.message}.`
+  } finally { loadingOlder.value = false }
+}
+// the button is gone with the last page: focus stays at the end of the list
+const focusLast = () => nextTick(() => document.getElementById(`scan-link-${scans.value.at(-1)?.id}`)?.focus())
 async function refresh() {
-  const page = await all('/v1/scans', 'scans', 100, scans.value?.[0]?.id ?? Infinity)
-  const min = page.at(-1)?.id ?? Infinity
-  scans.value = [...page, ...(scans.value ?? []).filter((s) => s.id < min)]
+  await newScans(scans)
   const m = scans.value.find((s) => s.id === mine.value)
   if (m) live.value = line(m)
 }
@@ -294,6 +314,10 @@ const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
           </tr>
         </tbody>
       </table>
+      <div v-if="older" class="more">
+        <button class="btn" type="button" :aria-disabled="loadingOlder" aria-describedby="scans-older-error" @click="loadOlder">{{ loadingOlder ? 'Loading…' : 'Load older scans' }}</button>
+        <p id="scans-older-error" class="field-error" role="alert">{{ olderError }}</p>
+      </div>
     </div>
   </div>
 </template>

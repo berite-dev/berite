@@ -42,17 +42,30 @@ export async function api(path, init = {}) {
   return res
 }
 
-/** Every row of a paged /v1 list (newest first, `before` = last id), or only down to the page that reaches id `until`. */
+/** One page of a paged /v1 list, newest first: `size` rows below id `before` (0 = from the newest). */
+export async function page(path, field, size, before = 0) {
+  const res = await api(`${path}${path.includes('?') ? '&' : '?'}limit=${size}${before ? `&before=${before}` : ''}`)
+  // a database error mid-list ends the 200 body early: an error, never a shorter list
+  return (await res.json().catch(() => { throw new ApiError(res.status, 'the list arrived cut off') }))[field]
+}
+
+/** Every row of a paged /v1 list, or only down to the page that reaches id `until`. */
 export async function all(path, field, size = 1000, until = 0) {
   const out = []
-  for (let before = ''; ;) {
-    const res = await api(`${path}${path.includes('?') ? '&' : '?'}limit=${size}${before}`)
-    // a database error mid-list ends the 200 body early: an error, never a shorter list
-    const page = (await res.json().catch(() => { throw new ApiError(res.status, 'the list arrived cut off') }))[field]
-    out.push(...page)
-    if (page.length < size || page.at(-1).id <= until) return out
-    before = `&before=${page.at(-1).id}`
+  for (let before = 0; ;) {
+    const p = await page(path, field, size, before)
+    out.push(...p)
+    if (p.length < size || p.at(-1).id <= until) return out
+    before = p.at(-1).id
   }
+}
+
+/** Reads the scans in the ref `scans` that may have changed: the new ones and every live one (pages of 20), and keeps its older rows as they were. */
+export async function newScans(scans) {
+  const rows = scans.value ?? []
+  const p = await all('/v1/scans', 'scans', 20, Math.min(rows[0]?.id ?? Infinity, ...rows.filter((s) => isLive(s)).map((s) => s.id)))
+  const min = p.at(-1)?.id ?? Infinity
+  scans.value = [...p, ...(scans.value ?? []).filter((s) => s.id < min)]
 }
 
 /** POST /v1/scans with `{path}`, `{target}` (DAST) or `{repo_id, ref}`; never two of them. */

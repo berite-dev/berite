@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, all, getRepos, download, isLive, stateWord, usePoll } from '../api.js'
+import { api, all, page, getRepos, download, isLive, stateWord, usePoll } from '../api.js'
 import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText, cryptoText, reveal, repoProvider, prTag } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 import VexPanel from '../components/VexPanel.vue'
@@ -20,7 +20,8 @@ async function fetchScan() {
 async function load() {
   error.value = ''
   scan.value = null
-  all('/v1/scans', 'scans').then((s) => { scans.value = s }, () => {}) // without them the name lacks the provider only
+  // shortcut: twins are told apart among the newest 1,000 scans only; name them from GET /v1/repos if older ones matter
+  page('/v1/scans', 'scans', 1000).then((s) => { scans.value = s }, () => {}) // without them the name lacks the provider only
   getRepos().catch(() => {}) // without it a self-hosted host reads as GitLab
   try { await fetchScan(); kick() } catch (e) {
     if (e.status === 404) error.value = `There is no scan ${route.params.id}.`
