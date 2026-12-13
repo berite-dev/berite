@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-11
+revision_date: 2026-12-13
 ---
 
 # Repositories and pull requests
@@ -37,6 +37,42 @@ To set this up, your administrator publishes the webhook routes, sets a webhook 
 
 !!! warning "Not verified yet"
     For GitHub, the commit status and the comment need a real repository with a token and a public webhook URL. We haven't run that end to end for these docs. For GitLab, Gitea and Forgejo we ran it against a local GitLab, Gitea and Forgejo; see [On a GitLab merge request](#on-a-gitlab-merge-request), [On a Gitea pull request](#on-a-gitea-pull-request) and [On a Forgejo pull request](#on-a-forgejo-pull-request).
+
+### AI hints in the comment
+
+With `BERITE_AI_PR_NOTES=on` (off by default, see [Configuration](../run/configuration.md#ai-assist)), each of the top 5 new findings in the comment gets an **AI hint**: the [triage hint](ai-assist.md#the-three-buttons) of the model your administrator set up for AI assist. It is a column of the **New findings** table, for example `AI (gemma4:e4b): likely a false positive. Only test data.`, and the line under the table says `AI hints are suggestions from gemma4:e4b; they don't change the check.`
+
+- The status and the comment are posted first, as without hints. The worker then asks the model about each finding, one at a time, and edits the comment once the last answer is in.
+- The hints never change the status: it depends on the findings only.
+- A newer commit's scan replaces the comment as usual. Hints that arrive for an older commit are dropped.
+- An answer the model already gave for the same finding, as last scanned, and the same model is reused without asking again.
+- A failed or invalid answer shows `AI hint unavailable`. Once the [monthly cap](ai-assist.md#the-monthly-cap) is reached, the line under the table says the hints are paused this month.
+
+Here a pull request adds a route with 6 new code findings to a repository in which the scan also found secrets, so no code went to the model and each of the 5 hints is "unsure":
+
+=== "Gitea"
+
+    <a href="../assets/screens/gitea-pr-ai-light.webp"><img src="../assets/screens/gitea-pr-ai-light.webp#only-light" alt="Berite's comment on a Gitea pull request: 392 open findings, 6 new. The New findings table, top 5 of 6, lists 4 high and 1 medium code findings in app/routes/tools.js with an AI hint column. Each hint starts with AI (gemma4:e4b): unsure, and says the code from that line wasn't provided. Under the table: AI hints are suggestions from gemma4:e4b; they don't change the check."></a>
+    <a href="../assets/screens/gitea-pr-ai-dark.webp"><img src="../assets/screens/gitea-pr-ai-dark.webp#only-dark" alt="Berite's comment on a Gitea pull request: 392 open findings, 6 new. The New findings table, top 5 of 6, lists 4 high and 1 medium code findings in app/routes/tools.js with an AI hint column. Each hint starts with AI (gemma4:e4b): unsure, and says the code from that line wasn't provided. Under the table: AI hints are suggestions from gemma4:e4b; they don't change the check."></a>
+
+=== "Forgejo"
+
+    <a href="../assets/screens/forgejo-pr-ai-light.webp"><img src="../assets/screens/forgejo-pr-ai-light.webp#only-light" alt="Berite's comment on a Forgejo pull request: 392 open findings, 6 new. The New findings table, top 5 of 6, lists 4 high and 1 medium code findings in app/routes/tools.js with an AI hint column. Each hint starts with AI (gemma4:e4b): unsure, and says the code from that line wasn't provided. Under the table: AI hints are suggestions from gemma4:e4b; they don't change the check."></a>
+    <a href="../assets/screens/forgejo-pr-ai-dark.webp"><img src="../assets/screens/forgejo-pr-ai-dark.webp#only-dark" alt="Berite's comment on a Forgejo pull request: 392 open findings, 6 new. The New findings table, top 5 of 6, lists 4 high and 1 medium code findings in app/routes/tools.js with an AI hint column. Each hint starts with AI (gemma4:e4b): unsure, and says the code from that line wasn't provided. Under the table: AI hints are suggestions from gemma4:e4b; they don't change the check."></a>
+
+=== "GitLab"
+
+    <a href="../assets/screens/gitlab-mr-ai-light.webp"><img src="../assets/screens/gitlab-mr-ai-light.webp#only-light" alt="Berite's note on a GitLab merge request: 392 open findings, 6 new. The New findings table, top 5 of 6, lists 4 high and 1 medium code findings in app/routes/tools.js with an AI hint column. Each hint starts with AI (gemma4:e4b): unsure, and says the code from that line wasn't provided. Under the table: AI hints are suggestions from gemma4:e4b; they don't change the check."></a>
+    <a href="../assets/screens/gitlab-mr-ai-dark.webp"><img src="../assets/screens/gitlab-mr-ai-dark.webp#only-dark" alt="Berite's note on a GitLab merge request: 392 open findings, 6 new. The New findings table, top 5 of 6, lists 4 high and 1 medium code findings in app/routes/tools.js with an AI hint column. Each hint starts with AI (gemma4:e4b): unsure, and says the code from that line wasn't provided. Under the table: AI hints are suggestions from gemma4:e4b; they don't change the check."></a>
+
+Each hint is plain text of about 120 characters at most. Berite removes links, images, HTML, `@` mentions and `#` and `!` references from it and escapes the rest, so a pull request whose code steers the model can't make the comment ping anyone, link anywhere or break its layout. It can still make the model say the wrong thing: read the code before you trust a hint, see [Answers are suggestions](ai-assist.md#answers-are-suggestions).
+
+What leaves is what the **Triage hint** button sends, for up to 5 findings of every scanned pull or merge request, without anyone selecting a button. That is why it has its own switch. See [What leaves your machine](ai-assist.md#what-leaves-your-machine).
+
+A pull request scan keeps no files, so the model gets the finding's facts and, for a code finding, its stored snippet, which was redacted when it was stored. If the scan also found a secret, no code is sent at all: the snippet could repeat the secret's value where no masking rule recognises it. A secret or IaC finding sends no code, so its hint is often "unsure".
+
+!!! warning "Not verified yet"
+    For GitHub we ran this against a fake GitHub API and a fake model only. For GitLab, Gitea and Forgejo we ran it on a local GitLab, Gitea and Forgejo with a fake model, and on Forgejo with a local model.
 
 
 ## Tokens

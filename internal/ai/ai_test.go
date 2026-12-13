@@ -82,8 +82,14 @@ func TestParseConfig(t *testing.T) {
 		t.Fatalf("no settings: %v, enabled %v", err, c.Enabled())
 	}
 	c, err = ParseConfig(env(map[string]string{"BERITE_AI_BASE_URL": "http://localhost:11434/v1/", "BERITE_AI_MODEL": "m", "BERITE_AI_API_KEY": key}))
-	if err != nil || !c.Enabled() || c.BaseURL != "http://localhost:11434/v1" || c.MonthlyTokens != 1_000_000 || c.Timeout != 180*time.Second {
+	if err != nil || !c.Enabled() || c.BaseURL != "http://localhost:11434/v1" || c.MonthlyTokens != 1_000_000 || c.Timeout != 180*time.Second || c.PRNotes {
 		t.Fatalf("defaults: %+v, %v", c, err)
+	}
+	if c, err := ParseConfig(env(map[string]string{"BERITE_AI_BASE_URL": "http://h/v1", "BERITE_AI_MODEL": "m", "BERITE_AI_PR_NOTES": "on"})); err != nil || !c.PRNotes {
+		t.Errorf("PR notes on: %+v, %v", c, err)
+	}
+	if _, err := ParseConfig(env(map[string]string{"BERITE_AI_PR_NOTES": "off"})); err != nil {
+		t.Errorf("PR notes off, AI off: %v", err)
 	}
 	if s := c.String(); strings.Contains(s, key) {
 		t.Errorf("String() shows the key: %s", s)
@@ -97,6 +103,8 @@ func TestParseConfig(t *testing.T) {
 		"BERITE_AI_MONTHLY_TOKENS": {"BERITE_AI_BASE_URL": "http://h/v1", "BERITE_AI_MODEL": "m", "BERITE_AI_MONTHLY_TOKENS": "0"},
 		"BERITE_AI_TIMEOUT":        {"BERITE_AI_BASE_URL": "http://h/v1", "BERITE_AI_MODEL": "m", "BERITE_AI_TIMEOUT": "90"},
 		"BERITE_AI_PROXY":          {"BERITE_AI_BASE_URL": "http://h/v1", "BERITE_AI_MODEL": "m", "BERITE_AI_PROXY": "https://p:3128"},
+		"BERITE_AI_PR_NOTES":       {"BERITE_AI_PR_NOTES": "on"}, // AI assist off
+		"BERITE_AI_PR_NOTES ":      {"BERITE_AI_BASE_URL": "http://h/v1", "BERITE_AI_MODEL": "m", "BERITE_AI_PR_NOTES": "yes"},
 	} {
 		_, err := ParseConfig(env(m))
 		if err == nil || !strings.HasPrefix(err.Error(), strings.TrimSpace(name)+":") || strings.Contains(err.Error(), key) {

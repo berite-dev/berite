@@ -8,7 +8,8 @@
 // test host name to 127.0.0.1. Certificate errors are ignored: a demo Gitea has a throwaway certificate.
 // GITEA_KIND=forgejo takes the same shots from a demo Forgejo, as forgejo-*.webp. GITEA_KIND=gitlab takes GitLab's
 // (project token form, project webhook form, its Recent events, merge request !1) from a demo GitLab, as gitlab-*.webp;
-// GITEA_ADMIN is then a maintainer of demo/NodeGoat, and GITEA_BOT isn't used.
+// GITEA_ADMIN is then a maintainer of demo/NodeGoat, and GITEA_BOT isn't used. The *-pr-ai and gitlab-mr-ai shots
+// need Berite's comment with its AI hints in (BERITE_AI_PR_NOTES=on).
 import { createRequire } from 'node:module'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 
@@ -20,6 +21,7 @@ const password = readFileSync(process.env.GITEA_PASSWORD_FILE ?? '', 'utf8').tri
 const out = new URL('docs/assets/screens/', root)
 const MAX = 150_000 // bytes per image (docs/contribute/docs.md)
 const deliveries = 'h4:has-text("Recent Deliveries")' // :has-text ignores case: Forgejo's "Recent deliveries" too
+const aiNote = (item) => `${item}:has-text("AI hints are")` // Berite's comment once its AI hints are in
 
 // Forgejo is a Gitea fork: the same pages under other paths and labels, and a <select> per token scope
 const kind = process.env.GITEA_KIND ?? 'gitea'
@@ -40,7 +42,7 @@ const UI = {
   gitlab: { login: ['/users/sign_in', '#user_login', '#user_password'] },
 }[kind] ?? fail('GITEA_KIND must be gitea, forgejo or gitlab')
 
-// name: [user, path, crop (the union of the first match of each selector), prepare]
+// name: [user, path, crop (the union of the first match of each selector), prepare, window width (default 1104)]
 const SHOTS = kind === 'gitlab' ? {
   'gitlab-token': [process.env.GITEA_ADMIN, '/demo/NodeGoat/-/settings/access_tokens', ['form:has(#resource_access_token_name)'], async (p) => {
     await p.getByRole('button', { name: 'Add new token' }).click()
@@ -61,6 +63,9 @@ const SHOTS = kind === 'gitlab' ? {
   'gitlab-mr': [process.env.GITEA_ADMIN, '/demo/NodeGoat/-/merge_requests/1', ['h1', '.note:has-text("Berite scanned")'], async (p) => {
     await p.locator('[data-testid="pipeline-mini-graph"] button').first().click()
   }],
+  // Berite's note alone, with its AI hint column and footer (BERITE_AI_PR_NOTES=on); 1280 pixels wide, where GitLab
+  // folds its right sidebar: at 1104 the sidebar stays and clips the table's last column
+  'gitlab-mr-ai': [process.env.GITEA_ADMIN, '/demo/NodeGoat/-/merge_requests/1', [aiNote('.note')], null, 1280],
 } : {
   [`${kind}-token`]: [process.env.GITEA_BOT, '/user/settings/applications', ['form:has(#name)'], async (p) => {
     if (!(await p.getByLabel(UI.tokenName).isVisible())) await p.getByText(UI.newToken).click()
@@ -81,6 +86,7 @@ const SHOTS = kind === 'gitlab' ? {
   }],
   // the title down to the merge box, with Berite's comment and its commit status in between
   [`${kind}-pr`]: [process.env.GITEA_ADMIN, '/demo/NodeGoat/pulls/1', ['.issue-title-header', UI.merge]],
+  [`${kind}-pr-ai`]: [process.env.GITEA_ADMIN, '/demo/NodeGoat/pulls/1', [aiNote('.timeline-item.comment')]],
 }
 
 const only = process.argv.slice(2)
@@ -89,11 +95,14 @@ const browser = await chromium.launch({ args: process.env.GITEA_HOST_RULES ? [`-
 const enc = await (await browser.newContext()).newPage() // a blank page to encode WebP
 for (const scheme of ['dark', 'light']) for (const name of Object.keys(SHOTS)) {
   if (only.length && !only.includes(name)) continue
-  const [user, path, crop, prepare] = SHOTS[name]
+  const [user, path, crop, prepare, width = 1104] = SHOTS[name]
   if (!user) fail(`${name}: set GITEA_ADMIN and GITEA_BOT`)
   // Gitea's, Forgejo's and GitLab's default themes follow the browser's colour scheme
   // tall, so nothing scrolls and the boxes are page coordinates
-  const ctx = await browser.newContext({ viewport: { width: 1104, height: 3000 }, colorScheme: scheme, reducedMotion: 'reduce', ignoreHTTPSErrors: true })
+  const ctx = await browser.newContext({ viewport: { width, height: 3000 }, colorScheme: scheme, reducedMotion: 'reduce', ignoreHTTPSErrors: true })
+  // Gitea's user-events shared worker keeps a request open, so the page would never go network-idle; without it,
+  // Gitea polls instead
+  await ctx.addInitScript(() => { delete window.SharedWorker })
   const page = await ctx.newPage()
   const [loginPath, userField, passwordField] = UI.login
   await page.goto(base + loginPath)

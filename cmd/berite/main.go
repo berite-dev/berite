@@ -284,7 +284,7 @@ func run(ctx context.Context, role string) error {
 			}
 		})
 		slog.Info("worker started", "scan_root", svc.Root, "blob_dir", svc.BlobDir, "vulndb", svc.VulnDB, "rescan_interval", svc.RescanInterval,
-			"ai_model", svc.AI.Model)
+			"ai_model", svc.AI.Model, "ai_pr_notes", svc.AI.PRNotes)
 	}
 	if role == "api" || role == "all" {
 		svc.GitHubSecret, svc.GitLabSecret, svc.GiteaSecret = os.Getenv("BERITE_GITHUB_WEBHOOK_SECRET"), os.Getenv("BERITE_GITLAB_WEBHOOK_SECRET"), os.Getenv("BERITE_GITEA_WEBHOOK_SECRET")
