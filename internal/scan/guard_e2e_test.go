@@ -43,7 +43,7 @@ func guardSock(t *testing.T, ctx context.Context, images []string, root, blobs, 
 	}
 	sock := filepath.Join(t.TempDir(), "g.sock")
 	g := dockerguard.New(docker.Transport("/var/run/docker.sock"), images, []string{"berite_dast"},
-		[]string{root, "/dev/null"}, vol(blobs), vol(vulndb), []string{filepath.Join(vulndb, "grype.new")})
+		[]string{root, "/dev/null"}, vol(blobs), vol(vulndb), []string{filepath.Join(vulndb, "grype.new")}, "1")
 	gctx, stop := context.WithCancel(ctx)
 	t.Cleanup(stop)
 	go dockerguard.Serve(gctx, sock, g)

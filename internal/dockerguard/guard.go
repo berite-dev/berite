@@ -1,5 +1,5 @@
 // Package dockerguard is the docker-guard role: the only process with the Docker socket. It serves
-// the Docker Engine API on its own unix socket to the worker and dbupdate, but only the calls internal/docker makes.
+// the Docker Engine API on a unix socket each to the worker and dbupdate, but only the calls internal/docker makes.
 // Every container-create body is checked against the allow-list A1–A13 (see check) and forwarded re-encoded from the
 // checked struct. Container calls work only on containers the guard created (its label). Anything else gets 403.
 // Files under the blobs and vulndb dirs (writable by worker or dbupdate) reach a sandbox only as a subpath of their
@@ -96,14 +96,16 @@ type Guard struct {
 	vols                        []vol
 	deny                        []int // the guard's supplementary groups (docker): never a sandbox's gid
 	sem                         chan struct{}
+	own                         string // this guard's Label value: a socket can use only the containers it created
 	up                          *http.Client
 	proxy                       *httputil.ReverseProxy
 }
 
 // New builds a guard that forwards to upstream (the real Docker socket). Roots are resolved here (Abs +
 // EvalSymlinks); one that doesn't exist is left out, so mounts under it are refused. An exact path need not exist
-// yet: only its parent is resolved, and a source matches it only if the path itself is no symlink.
-func New(upstream http.RoundTripper, images, networks, ro []string, blobs, vulndb Vol, exact []string) *Guard {
+// yet: only its parent is resolved, and a source matches it only if the path itself is no symlink. own is the Label
+// value the guard sets and accepts: one per socket, so a client controls only the containers it created.
+func New(upstream http.RoundTripper, images, networks, ro []string, blobs, vulndb Vol, exact []string, own string) *Guard {
 	resolve := func(roots []string) (out []string) {
 		for _, r := range roots {
 			if r == "" {
@@ -121,7 +123,7 @@ func New(upstream http.RoundTripper, images, networks, ro []string, blobs, vulnd
 		}
 		return out
 	}
-	g := &Guard{images: images, networks: networks, ro: resolve(ro), sem: make(chan struct{}, maxCreates), up: &http.Client{Transport: upstream}}
+	g := &Guard{images: images, networks: networks, ro: resolve(ro), sem: make(chan struct{}, maxCreates), own: own, up: &http.Client{Transport: upstream}}
 	for _, v := range []Vol{blobs, vulndb} {
 		for _, r := range resolve([]string{v.Dir}) {
 			g.vols = append(g.vols, vol{r, v.Name, v == blobs})
@@ -334,7 +336,7 @@ func (g *Guard) container(w http.ResponseWriter, r *http.Request, id, rest strin
 	if err := json.Unmarshal(raw, &ct); err != nil || !fullID.MatchString(ct.Id) {
 		return fmt.Errorf("inspect: bad reply (%v)", err)
 	}
-	own := ct.Config.Labels[Label] == "1"
+	own := ct.Config.Labels[Label] == g.own
 	if rest == "/json" {
 		if !own {
 			for k := range ct.NetworkSettings.Networks {
@@ -356,7 +358,7 @@ func (g *Guard) container(w http.ResponseWriter, r *http.Request, id, rest strin
 		return nil
 	}
 	if !own {
-		return errors.New("container was not created by docker-guard")
+		return errors.New("container was not created through this docker-guard socket")
 	}
 	r.URL.Path = api + "containers/" + ct.Id + rest // by full ID: a name or prefix can't switch targets
 	g.proxy.ServeHTTP(w, r)
@@ -374,7 +376,7 @@ func (g *Guard) list(w http.ResponseWriter, r *http.Request) error {
 		!strings.HasPrefix(f["label"][1], "io.berite.worker=") || !idRe.MatchString(strings.TrimPrefix(f["label"][1], "io.berite.worker=")) {
 		return errors.New(`container list takes only all=1&filters={"label":["io.berite.sandbox=1","io.berite.worker=<id>"]}`)
 	}
-	f["label"] = append(f["label"], Label+"=1")
+	f["label"] = append(f["label"], Label+"="+g.own)
 	fb, _ := json.Marshal(f)
 	resp, err := g.up.Get("http://docker" + api + "containers/json?all=1&filters=" + url.QueryEscape(string(fb)))
 	if err != nil {
@@ -417,7 +419,7 @@ func (g *Guard) create(w http.ResponseWriter, r *http.Request) error {
 	if err := g.check(r.Context(), &b); err != nil {
 		return err
 	}
-	b.Labels[Label] = "1"
+	b.Labels[Label] = g.own
 	body, err := json.Marshal(&b) // never the raw bytes: case-folded or duplicate keys can't reach Docker
 	if err != nil {
 		return err

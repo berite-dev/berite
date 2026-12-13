@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,11 +13,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/berite-dev/berite/internal/db"
 	"github.com/berite-dev/berite/internal/docker"
+	"github.com/berite-dev/berite/internal/dockerguard"
 	"github.com/berite-dev/berite/internal/mcp"
 	"github.com/berite-dev/berite/internal/scan"
 	"github.com/berite-dev/berite/internal/web"
@@ -349,6 +353,127 @@ func TestFileRoots(t *testing.T) {
 	got := fileRoots("", dir, filepath.Join(dir, "nope.pem"), "/dev/null", ca, filepath.Join(dir, "link.pem"))
 	if want := []string{ca, filepath.Join(dir, "link.pem")}; !slices.Equal(got, want) {
 		t.Errorf("fileRoots: %q, want %q", got, want)
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestGuardSockets: a sandbox with <vulndb>/grype.new writable is created only through dbupdate's guard socket; the
+// worker's refuses it. Each socket controls only the sandboxes it created: the worker can't start or remove
+// dbupdate's import, dbupdate can't read a worker sandbox's Env. Sockets in one folder, or one folder inside the
+// other, are refused, as a compose mount of the worker's folder would then hold dbupdate's socket.
+func TestGuardSockets(t *testing.T) {
+	dir := t.TempDir()
+	vdb, ws, ds := filepath.Join(dir, "vdb"), filepath.Join(dir, "w", "s"), filepath.Join(dir, "d", "s")
+	for _, d := range []string{vdb + "/grype.new", dir + "/blob", dir + "/w", dir + "/d", dir + "/g/d"} {
+		os.MkdirAll(d, 0o700)
+	}
+	var mu sync.Mutex
+	created := map[string][]byte{} // container ID -> the create body Docker got
+	up := roundTrip(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		w := httptest.NewRecorder()
+		id, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1.45/containers/"), "/")
+		switch {
+		case id == "create":
+			id = fmt.Sprintf("%064x", len(created)+1)
+			created[id], _ = io.ReadAll(r.Body)
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprintf(w, `{"Id":%q}`, id)
+		case rest == "json" && created[id] != nil:
+			var b struct {
+				Labels     map[string]string
+				HostConfig json.RawMessage
+			}
+			json.Unmarshal(created[id], &b)
+			json.NewEncoder(w).Encode(map[string]any{"Id": id, "Name": "/s", "Config": map[string]any{"Labels": b.Labels}, "HostConfig": b.HostConfig})
+		case rest == "json":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+		return w.Result(), nil
+	})
+	img := scan.SandboxImages(nil)[0]
+	guard := func(own string, exact ...string) *dockerguard.Guard {
+		return dockerguard.New(up, []string{img}, nil, nil, dockerguard.Vol{Dir: dir + "/blob", Name: "p_blobs"}, dockerguard.Vol{Dir: vdb, Name: "p_vulndb"}, exact, own)
+	}
+	ended, end := context.WithCancel(context.Background())
+	end() // without the check, both would serve and stop at once
+	for _, bad := range [][2]string{{ws, dir + "/w/other"}, {dir + "/g/s", dir + "/g/d/s"}, {dir + "/g/d/s", dir + "/g/s"}} {
+		t.Setenv("BERITE_GUARD_SOCKET", bad[0])
+		t.Setenv("BERITE_GUARD_DBUPDATE_SOCKET", bad[1])
+		if err := serveGuards(ended, guard, vdb); err == nil {
+			t.Errorf("sockets %q: no error", bad)
+		}
+	}
+	t.Setenv("BERITE_GUARD_SOCKET", ws)
+	t.Setenv("BERITE_GUARD_DBUPDATE_SOCKET", ds)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serveGuards(ctx, guard, vdb) }()
+	client := map[string]*http.Client{ws: {Transport: docker.Transport(ws), Timeout: 5 * time.Second}, ds: {Transport: docker.Transport(ds), Timeout: 5 * time.Second}}
+	call := func(sock, method, path, body string) (int, string) {
+		var resp *http.Response
+		var err error
+		for range 100 { // the listeners come up in the background
+			req, _ := http.NewRequest(method, "http://docker/v1.45/containers/"+path, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			if resp, err = client[sock].Do(req); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", sock, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	body := func(ro bool) string {
+		return `{"Image":"` + img + `","User":"65534:65534","NetworkDisabled":true,"HostConfig":{"NetworkMode":"none",` +
+			`"ReadonlyRootfs":true,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"],"Memory":1073741824,"MemorySwap":1073741824,` +
+			`"NanoCpus":1000000000,"PidsLimit":256,"LogConfig":{"Type":"json-file"},` +
+			`"Mounts":[{"Type":"bind","Source":"` + vdb + `/grype.new","Target":"/out","ReadOnly":` + strconv.FormatBool(ro) + `}]},"Labels":{"io.berite.sandbox":"1"}}`
+	}
+	ids := map[string]string{} // socket -> the container created through it
+	for _, c := range []struct {
+		sock string
+		ro   bool
+		want int
+	}{{ws, false, http.StatusForbidden}, {ds, false, http.StatusCreated}, {ws, true, http.StatusCreated}} {
+		code, out := call(c.sock, "POST", "create", body(c.ro))
+		if code != c.want {
+			t.Errorf("%s: grype.new read-only=%v got %d %s, want %d", c.sock, c.ro, code, out, c.want)
+		}
+		var ct struct{ Id string }
+		if json.Unmarshal([]byte(out), &ct) == nil && ct.Id != "" {
+			ids[c.sock] = ct.Id
+		}
+	}
+	for sock, owner := range map[string]string{ws: ds, ds: ws} {
+		id := ids[owner]
+		// inspect of another container stays open for the DAST network check, but only names, labels and networks
+		if code, out := call(sock, "GET", id+"/json", ""); code != http.StatusOK || strings.Contains(out, "HostConfig") {
+			t.Errorf("%s: inspect of %s's container: %d %s, want 200 without HostConfig", sock, owner, code, out)
+		}
+		for _, op := range []string{"POST /start", "POST /wait", "GET /logs?follow=1&stdout=1&stderr=1", "DELETE ?force=1"} {
+			m, p, _ := strings.Cut(op, " ")
+			if code, _ := call(sock, m, id+p, ""); code != http.StatusForbidden {
+				t.Errorf("%s: %s on %s's container got %d, want 403", sock, op, owner, code)
+			}
+		}
+		if code, _ := call(owner, "DELETE", id+"?force=1", ""); code != http.StatusNoContent {
+			t.Errorf("%s: DELETE of its own container got %d, want 204", owner, code)
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 

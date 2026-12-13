@@ -316,11 +316,13 @@ services:
       - docker-proxy:/run/docker-proxy
       - docker-proxy-migrate:/run/docker-proxy-migrate
 
-  # The only service with the Docker socket. worker and dbupdate reach Docker only through its unix socket in the
-  # docker-guard volume: just the calls they make, every container-create body checked (the images above, non-root,
-  # read-only root, CapDrop ALL, no host namespaces, network none or the internal dast/git/cloud networks, mounts only
-  # under the scan root, vulndb and blobs), and only on containers it created. It reads the same image, network and
-  # dir settings as the worker, and sees those dirs read-only at the same paths to resolve symlinks in bind sources.
+  # The only service with the Docker socket. worker and dbupdate reach Docker only through its unix sockets, each in
+  # its own volume (docker-guard, docker-guard-dbupdate) mounted into that one client: just the calls they make,
+  # every container-create body checked (the images above, non-root, read-only root, CapDrop ALL, no host namespaces,
+  # network none or the internal dast/git/cloud networks, mounts only under the scan root, vulndb and blobs; vulndb
+  # read-only but for dbupdate's grype.new, on dbupdate's socket only), and only on containers it created. It reads
+  # the same image, network and dir settings as the worker, and sees those dirs read-only at the same paths to
+  # resolve symlinks in bind sources.
   # Files under vulndb and blobs (which worker/dbupdate can write) go to sandboxes only as subpaths of the vulndb/blobs
   # volumes it finds mounted in itself (it won't start without them), so clones must stay under blobs. No network at
   # all. Details: `berite docker-guard` (cmd/berite/main.go).
@@ -338,6 +340,7 @@ services:
       <<: *images
       GOMEMLIMIT: 24MiB
       BERITE_GUARD_SOCKET: /run/docker-guard/docker.sock # also makes `berite healthcheck` probe the guard
+      BERITE_GUARD_DBUPDATE_SOCKET: /run/docker-guard-dbupdate/docker.sock # the only one that may write vulndb
       BERITE_SCAN_ROOT: ${BERITE_SCAN_ROOT}
       BERITE_VULNDB_DIR: ${BERITE_VULNDB_DIR}
       BERITE_BLOB_DIR: ${BERITE_BLOB_DIR}
@@ -353,6 +356,7 @@ services:
     volumes:
       - { type: bind, source: "${DOCKER_SOCKET:-/var/run/docker.sock}", target: /var/run/docker.sock, bind: { create_host_path: false } }
       - docker-guard:/run/docker-guard
+      - docker-guard-dbupdate:/run/docker-guard-dbupdate
       - { type: bind, source: "${BERITE_SCAN_ROOT}", target: "${BERITE_SCAN_ROOT}", read_only: true, bind: { create_host_path: false } }
       - vulndb:${BERITE_VULNDB_DIR}:ro
       - blobs:${BERITE_BLOB_DIR}:ro
@@ -395,10 +399,10 @@ services:
     environment:
       BERITE_VULNDB_DIR: ${BERITE_VULNDB_DIR}
       BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-berite-grype:0.122.1}
-      BERITE_DOCKER_SOCKET: /run/docker-guard/docker.sock # Docker only through docker-guard
+      BERITE_DOCKER_SOCKET: /run/docker-guard-dbupdate/docker.sock # Docker only through docker-guard, its own socket
     volumes:
       - vulndb:${BERITE_VULNDB_DIR}
-      - docker-guard:/run/docker-guard:ro
+      - docker-guard-dbupdate:/run/docker-guard-dbupdate:ro
     healthcheck:
       disable: true
 
@@ -620,7 +624,10 @@ volumes:
     driver_opts: { type: none, o: bind, device: "${BERITE_BLOB_DIR:?set BERITE_BLOB_DIR in .env}" }
   docker-proxy: # just the filtered unix socket (docker-proxy writes, api reads)
   docker-proxy-migrate: # the same for migrate's one call
-  # docker-guard's unix socket (guard writes, worker + dbupdate connect), on tmpfs owned by SCAN_UID: the guard
-  # runs as SCAN_UID, not root, so it can't create the socket in a root-owned volume dir.
+  # docker-guard's unix sockets (guard writes, worker or dbupdate connects), on tmpfs owned by SCAN_UID: the guard
+  # runs as SCAN_UID, not root, so it can't create the socket in a root-owned volume dir. One volume per client, so
+  # the worker never sees dbupdate's socket, the only one that may mount vulndb writable.
   docker-guard:
+    driver_opts: { type: tmpfs, device: tmpfs, o: "uid=${SCAN_UID},gid=${SCAN_GID},mode=0700,size=64k" }
+  docker-guard-dbupdate:
     driver_opts: { type: tmpfs, device: tmpfs, o: "uid=${SCAN_UID},gid=${SCAN_GID},mode=0700,size=64k" }
