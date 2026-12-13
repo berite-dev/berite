@@ -14,6 +14,15 @@ import (
 	"time"
 )
 
+// merge runs reports through a merger in one call.
+func merge(reports []report) []depFinding {
+	var m merger
+	for _, r := range reports {
+		m.add(r) // small slices (tests): never past maxMatchHeld
+	}
+	return m.findings()
+}
+
 func TestMerge(t *testing.T) {
 	g := func(id, purl string, aliases ...string) report {
 		return report{scanner: "grype", id: id, aliases: aliases, purl: purl, file: "package-lock.json", severity: "high", title: "long description of " + id}

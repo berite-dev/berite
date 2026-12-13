@@ -73,17 +73,6 @@ type depFinding struct {
 	exploit               exploit  // the max over its reports
 }
 
-// merge dedupes reports: two reports are the same finding when their versionless purls are equal and their
-// id sets ({id} ∪ aliases) overlap, directly or through a third report (union-find). This is what turns the same
-// vuln from Grype (GHSA id, CVE related) and OSV-Scanner (GHSA id, CVE alias) into one finding with two sources.
-func merge(reports []report) []depFinding {
-	var m merger
-	for _, r := range reports {
-		m.add(r) // small slices (tests): never past maxMatchHeld
-	}
-	return m.findings()
-}
-
 // maxMatchHeld caps the bytes a merger holds (its estimate; 8,300 kernel findings with their long descriptions are
 // ~15 MiB). Past it the worker would near its 64 MiB limit: the scan fails scanner_oom, like a matcher killed at its
 // own limit, instead of the worker being OOM-killed and the scan retried.
@@ -92,7 +81,10 @@ const maxMatchHeld = 24 << 20
 // errMatchHeld is merger.add's error past maxMatchHeld.
 var errMatchHeld = &classErr{"scanner_oom", fmt.Errorf("the vulnerability matches were over %d MiB: split the SBOM or the image", maxMatchHeld>>20)}
 
-// merger merges reports as they arrive (see merge), holding one depFinding per finding instead of every report: 40,000
+// merger dedupes reports: two reports are the same finding when their versionless purls are equal and their
+// id sets ({id} ∪ aliases) overlap, directly or through a third report (union-find). This is what turns the same
+// vuln from Grype (GHSA id, CVE related) and OSV-Scanner (GHSA id, CVE alias) into one finding with two sources.
+// It merges reports as they arrive, holding one depFinding per finding instead of every report: 40,000
 // matches of 5 versions of one kernel package are ~8,300 findings. Past maxMatchHeld, add only counts.
 type merger struct {
 	out  []depFinding
