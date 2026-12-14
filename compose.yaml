@@ -105,12 +105,8 @@ services:
       WORKER_PASSWORD: ${POSTGRES_WORKER_PASSWORD:?set POSTGRES_WORKER_PASSWORD in .env}
     volumes:
       - ./deploy/postgres/app-role.sql:/app-role.sql:ro
-    command:
-      - sh
-      - -c
-      - >-
-        exec psql -X -q -v ON_ERROR_STOP=1 -v app_password="$$APP_PASSWORD"
-        -v api_password="$$API_PASSWORD" -v worker_password="$$WORKER_PASSWORD" -f /app-role.sql
+    # app-role.sql reads the passwords with \getenv: in argv any local user could read them from /proc
+    command: [psql, -X, -q, -v, ON_ERROR_STOP=1, -f, /app-role.sql]
 
   # One-shot: the only DDL path. Applies the embedded migrations (incl. the runtime grants) as the owner berite_app;
   # api/worker refuse to start on an old schema. On an empty database it first asks docker-proxy whether this
