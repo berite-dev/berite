@@ -241,12 +241,12 @@ func (s *Service) askAI(ctx context.Context, id int64, action string, f *finding
 		return "", "cap_reached", a, ""
 	}
 	facts := s.aiFacts(f)
-	// only the stored snippet (no file to read: a repository or PR/MR scan): a secret the scan found, in this file or
-	// another, can repeat in it without its key, which no rule masks, so send no code then
+	// only the stored snippet (no file to read: a repository or PR/MR scan): a secret on the asset, from any scan and in
+	// any file or status, can repeat in it without its key, which no rule masks, so send no code then
 	if f.Snippet != nil && facts.Code == *f.Snippet && facts.Code != "" {
 		var secret bool
-		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM finding WHERE last_seen_scan_id = $1 AND kind = 'secret')`,
-			f.LastScanID).Scan(&secret); err != nil || secret {
+		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM finding WHERE asset = $1 AND kind = 'secret')`,
+			f.Asset).Scan(&secret); err != nil || secret {
 			facts.Code = ""
 		}
 	}

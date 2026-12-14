@@ -202,8 +202,8 @@ func TestFeedbackAIHints(t *testing.T) {
 }
 
 // TestAISnippetSecret: a repository or PR/MR scan keeps no files, so a code finding's prompt can only carry its stored
-// snippet. When the scan also found a secret, here in another file, the snippet can repeat the secret's value without
-// the key a masking rule needs, so no code is sent.
+// snippet. When the asset has a secret, here in another file and later seen by a newer scan, the snippet can repeat
+// the secret's value without the key a masking rule needs, so no code is sent.
 func TestAISnippetSecret(t *testing.T) {
 	s, ctx, owner := gitDBService(t)
 	model := &fakeAI{}
@@ -251,8 +251,18 @@ func TestAISnippetSecret(t *testing.T) {
 	if p := prompt(); !strings.Contains(p, "subprocess.call") {
 		t.Fatalf("no secret in the scan: the stored snippet was not sent: %q", p)
 	}
-	add(up{key: "sec-" + randHex(4), kind: "secret", scanner: "gitleaks", ruleID: "generic-api-key", title: "generic-api-key", file: "app/settings.py", line: 15, severity: "high"})
+	secret := up{key: "sec-" + randHex(4), kind: "secret", scanner: "gitleaks", ruleID: "generic-api-key", title: "generic-api-key", file: "app/settings.py", line: 15, severity: "high"}
+	add(secret)
 	if p := prompt(); strings.Contains(p, pw) || strings.Contains(p, "subprocess.call") {
 		t.Errorf("a secret in the scan: the snippet still went to the model (value in it: %v)", strings.Contains(p, pw))
+	}
+	// A newer scan sees the secret again (its last scan moves on), the code finding keeps the older scan.
+	if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, repo_id, ref, commit_sha, pr, status) VALUES ($1, $2, $3, 'y', 'y', 3, 'done') RETURNING id`,
+		repoURL, scanners, repoID).Scan(&scanID); err != nil {
+		t.Fatal(err)
+	}
+	add(secret)
+	if p := prompt(); strings.Contains(p, pw) || strings.Contains(p, "subprocess.call") {
+		t.Errorf("a secret seen again by a newer scan: the older finding's snippet went to the model (value in it: %v)", strings.Contains(p, pw))
 	}
 }
