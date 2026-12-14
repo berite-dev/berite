@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.1](https://github.com/berite-dev/berite/compare/v0.7.0...v0.7.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **ai:** block stored snippets when the asset has any secret ([#164](https://github.com/berite-dev/berite/issues/164)) ([36dc3d9](https://github.com/berite-dev/berite/commit/36dc3d9ae5e1bc8f9276d2ce6a90b7e648c2bf7b))
+* **app:** keep a started scan started when the list refresh fails ([#168](https://github.com/berite-dev/berite/issues/168)) ([b9e50a2](https://github.com/berite-dev/berite/commit/b9e50a2530770febbc5fda11c961e61635d60e22))
+* **compose:** keep database passwords off psql's command line ([#162](https://github.com/berite-dev/berite/issues/162)) ([359aba3](https://github.com/berite-dev/berite/commit/359aba3d297e462cc153cef8807a469ac3c9024f))
+* **sbom:** write CycloneDX licences as names, not SPDX ids ([#165](https://github.com/berite-dev/berite/issues/165)) ([0feb34d](https://github.com/berite-dev/berite/commit/0feb34d587a4ff0203c1f49eb74bcff4f90acf2b))
+* **scan:** keep PR comments right after merge, restart and AI sweep ([#167](https://github.com/berite-dev/berite/issues/167)) ([b50cb1a](https://github.com/berite-dev/berite/commit/b50cb1ac2c07dcc8947d9a0791462b5f2ddd4558))
+
 ## [0.7.0](https://github.com/berite-dev/berite/compare/v0.6.3...v0.7.0) (2026-12-13)
 
 
