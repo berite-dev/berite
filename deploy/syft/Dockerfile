@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's Syft image: upstream anchore/syft:v1.55.0 was built with Go 1.26.8 (grype: 2 critical + 8 high, all
 # stdlib). This is the same Apache-2.0 release built with our Go toolchain into distroless static.
 # Build: docker compose build syft (or: docker build -t berite-syft:1.57.2-b1 deploy/syft)

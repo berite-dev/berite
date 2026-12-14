@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's Nuclei image: upstream projectdiscovery/nuclei:v3.11.1 is Alpine + Chromium for headless templates we
 # never run (1.3 GB; grype: 246 critical + 885 high, 1,101 of them OS packages, the rest Go 1.26.5 stdlib and old
 # x/net, x/crypto, kin-openapi, go-git, grpc). This is the same MIT release built from its own module (so its go.mod

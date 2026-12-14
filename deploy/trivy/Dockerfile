@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's Trivy image: upstream aquasec/trivy:0.77.0 is Alpine with a shell, curl and OpenSSL (grype: 6 high, all
 # OpenSSL, which Trivy never calls). Its static Go binary is clean, so we copy that binary (same Apache-2.0
 # release, pinned by digest: Trivy's 2026 release-tag compromise is why a tag alone isn't trusted) onto distroless static.

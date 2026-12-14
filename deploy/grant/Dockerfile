@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's Grant image: upstream anchore/grant:v0.6.8 was built with Go 1.26.5 and old modules (grype: 2 critical +
 # 25 high: stdlib, x/net, x/crypto, x/text, grpc, go-git, containerd). This is the same Apache-2.0 release built with
 # our Go toolchain into distroless static.

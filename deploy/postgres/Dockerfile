@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's database: the official postgres:19.0-alpine3.24 plus Alpine's newest fixes. The 18 image needed pinned
 # libcurl, brotli, zlib, krb5 and libxslt fixes; the 19.0 base already ships them. Alpine 3.24, not 3.25: 3.25's
 # BusyBox 1.38.0 has High CVEs with no fix yet (ash, awk), while 3.24's 1.37.0-r32 has its fix. Go back to the plain

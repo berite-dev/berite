@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's Prowler image: Python + Prowler and the SDKs its AWS, Azure, GCP and OCI providers need (requirements.in
 # lists what is left out). Upstream prowlercloud/prowler:5.54.0 (Debian + PowerShell + Trivy + zizmor + the dev deps
 # in its venv) is 4.5 GB; this one is Alpine, no compiler.

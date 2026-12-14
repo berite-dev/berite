@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's govulncheck image: Go reachability, source mode, offline against dbupdate's Go vuln DB (-db file:///db).
 # govulncheck loads the module through go/packages (`go list -deps`) and type-checks std + deps from source: it needs
 # the go command, the std sources and, for the tool IDs `go list` computes, compile, asm and link (each one missing
