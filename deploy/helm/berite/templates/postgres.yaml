@@ -1,0 +1,110 @@
+{{- if include "berite.bundledDB" . -}}
+{{- /* The bundled database (compose's db): same image, PostgreSQL's own uid, read-only root, claim named for the major. */ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: berite-postgres
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "postgres") | nindent 4 }}
+spec:
+  selector:
+    {{- include "berite.selector" (dict "root" . "component" "postgres") | nindent 4 }}
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: berite-postgres
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "postgres") | nindent 4 }}
+spec:
+  serviceName: berite-postgres
+  replicas: 1
+  # uninstall and scale-down keep the claim, like `docker compose down` keeps the volume
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      {{- include "berite.selector" (dict "root" . "component" "postgres") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "berite.labels" (dict "root" . "component" "postgres") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.postgres.uid }}
+        runAsGroup: {{ .Values.postgres.uid }}
+        fsGroup: {{ .Values.postgres.uid }}
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: {{ include "berite.image" (dict "root" . "key" "postgres") }}
+          env:
+            - name: POSTGRES_USER
+              value: berite
+            - name: POSTGRES_DB
+              value: berite
+            # C collation sorts by bytes, so the data dir doesn't depend on musl/glibc locale tables
+            - name: POSTGRES_INITDB_ARGS
+              value: --encoding=UTF8 --locale=C
+            {{- include "berite.secretEnv" (dict "name" "POSTGRES_PASSWORD") | nindent 12 }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            # over TCP: on first start the entrypoint's temporary init server answers on the socket only
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, berite, -d, berite]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          securityContext:
+            {{- include "berite.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          volumeMounts:
+            - {name: pg19, mountPath: /var/lib/postgresql}
+            - {name: run, mountPath: /var/run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: run
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}
+  volumeClaimTemplates:
+    - metadata:
+        name: pg19
+        labels:
+          {{- include "berite.labels" (dict "root" . "component" "postgres") | nindent 10 }}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.postgres.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgres.storage }}
+---
+# db-init's role script, the same file compose mounts (files/app-role.sql links to deploy/postgres/app-role.sql)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: berite-app-role
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "postgres") | nindent 4 }}
+data:
+  app-role.sql: |-
+    {{- .Files.Get "files/app-role.sql" | nindent 4 }}
+{{- end }}

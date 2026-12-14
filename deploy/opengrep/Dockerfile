@@ -12,6 +12,58 @@
 ARG OPENGREP_VERSION=2.2.0
 ARG RELEASE=https://github.com/opengrep/opengrep/releases/download/v${OPENGREP_VERSION}
 
+# berite-exec, the entrypoint's first word: on Kubernetes it sends stdout and stderr to files (a copy of
+# cmd/berite-exec/main.go, kept equal by its test). Standard library only, so the build needs no download.
+FROM golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001 AS berite-exec
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+COPY <<'EOF' /src/main.go
+// Command berite-exec is the first word of every scanner image's ENTRYPOINT: it runs its arguments in its own place
+// (execve, so the tool keeps its PID, exit code and OOM kill). With BERITE_STDOUT and BERITE_STDERR set, as in a
+// Kubernetes sandbox, it first points fd 1 and 2 at those new files, so the worker gets stdout whole and apart from
+// stderr (pod logs merge both and rotate). Without them it changes nothing, as on Docker.
+// Each deploy/*/Dockerfile embeds this file; TestDockerfiles keeps the copies equal.
+package main
+
+import (
+	"os"
+	"os/exec"
+	"syscall"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		os.Stderr.WriteString("usage: berite-exec <command> [args...]\n")
+		os.Exit(127)
+	}
+	for fd, key := range []string{1: "BERITE_STDOUT", 2: "BERITE_STDERR"} {
+		p := os.Getenv(key)
+		if p == "" {
+			continue
+		}
+		// New files only, never through a link: the out dir is shared with the worker. 0644 so it can read them.
+		f, err := syscall.Open(p, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o644)
+		if err == nil {
+			if err = syscall.Fchmod(f, 0o644); err == nil { // whatever the umask
+				err = syscall.Dup3(f, fd, 0) // the copy has no O_CLOEXEC: the tool inherits it
+			}
+			syscall.Close(f)
+		}
+		if err != nil {
+			os.Stderr.WriteString("berite-exec: " + key + ": " + err.Error() + "\n")
+			os.Exit(127)
+		}
+		os.Unsetenv(key)
+	}
+	path, err := exec.LookPath(os.Args[1])
+	if err == nil {
+		err = syscall.Exec(path, os.Args[1:], os.Environ())
+	}
+	os.Stderr.WriteString("berite-exec: " + os.Args[1] + ": " + err.Error() + "\n")
+	os.Exit(127)
+}
+EOF
+RUN go telemetry off && go build -trimpath -ldflags="-s -w" -o /berite-exec /src/main.go
+
 # One fetch stage per CPU architecture, each with its own pins; BuildKit builds only the one the target platform names.
 FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS fetch-amd64
 ARG RELEASE
@@ -53,6 +105,7 @@ COPY --from=verify --chmod=0755 /dl/opengrep /opt/opengrep/opengrep
 ENV HOME=/tmp TMPDIR=/tmp
 # as the other scanners: never a home-dir cwd the sandbox uid can't read
 WORKDIR /
+COPY --from=berite-exec /berite-exec /berite-exec
 USER 65534:65534
-ENTRYPOINT ["/opt/opengrep/opengrep"]
+ENTRYPOINT ["/berite-exec", "/opt/opengrep/opengrep"]
 COPY --from=rules . /rules

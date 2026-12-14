@@ -1,6 +1,7 @@
 # Go checks on every PR and every push to main or dev: gofmt, go vet, the rule tests in the Opengrep image, the tests
-# race detector (the database tests against a PostgreSQL service), and Gitleaks on the PR's commits. A second job
-# builds the Opengrep image and runs the rule tests and the Go tests on an ARM64 runner.
+# with the race detector (the database tests against a PostgreSQL service), and Gitleaks on the PR's commits. Job
+# "ARM64" builds the Opengrep image and runs the rule tests and the Go tests on an ARM64 runner. Job "Helm chart":
+# deploy/helm/check.sh, no cluster.
 name: Go
 
 on:
@@ -88,3 +89,26 @@ jobs:
       - run: go vet ./...
       - name: go test
         run: go test -timeout 15m ./...
+
+  # The Helm chart without a cluster: lint, schema validation for Kubernetes 1.35 and 1.37, no secret in a pod spec,
+  # every Pod field classified for the sandbox policy. Installing on a cluster (helm test) stays a local step.
+  helm:
+    name: Helm chart
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Helm and kubeconform
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          curl -fsSLO https://get.helm.sh/helm-v4.2.0-linux-amd64.tar.gz
+          echo "97dbeb971be4ac4b27e3839976d9564c0fb35c6f3b1da89dd1e292d236af4096  helm-v4.2.0-linux-amd64.tar.gz" | sha256sum -c
+          tar -xzf helm-v4.2.0-linux-amd64.tar.gz -C bin --strip-components=1 linux-amd64/helm
+          curl -fsSLO https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          echo "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  kubeconform-linux-amd64.tar.gz" | sha256sum -c
+          tar -xzf kubeconform-linux-amd64.tar.gz -C bin kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Chart checks
+        run: sh deploy/helm/check.sh

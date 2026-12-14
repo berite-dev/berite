@@ -1,0 +1,25 @@
+Berite {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+
+1. Check it:
+     kubectl -n {{ .Release.Namespace }} get pods
+     helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+2. Download the vulnerability data once now (then daily at "{{ .Values.dbupdate.schedule }}"):
+     kubectl -n {{ .Release.Namespace }} create job --from=cronjob/berite-dbupdate dbupdate-first
+
+3. Open the app from this machine only:
+     kubectl -n {{ .Release.Namespace }} port-forward --address 127.0.0.1 svc/berite-api 8080:8080
+   then http://127.0.0.1:8080. For anything else, put your own Ingress with TLS in front of Service berite-api:8080
+   and name its host in api.allowedHosts.
+
+Known gaps against compose (accepted):
+  - A sandbox can reach its own node: NetworkPolicy never blocks pod-to-own-node traffic. Sandboxes have no
+    ServiceAccount token; keep unauthenticated services off the Berite node (any address family), or give Berite
+    a dedicated node. IPv6 link-local reaches the node even on an IPv4 cluster: the chart's README shows how to
+    close it on the node and how to check.
+  - The worker uses cluster DNS (it resolves the names it pins into sandboxes); sandboxes have none, except the
+    worker's start-up network check.
+  - Process limits are per node (kubelet podPidsLimit, needs >= 1024), not per sandbox.
+
+Uninstalling keeps berite-blobs, berite-vulndb and pg19-berite-postgres-0. To delete the data too:
+  kubectl -n {{ .Release.Namespace }} delete pvc berite-blobs berite-vulndb pg19-berite-postgres-0

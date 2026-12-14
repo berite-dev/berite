@@ -1,0 +1,73 @@
+{{- /*
+helm test, network canary (security M1): a net=none sandbox must not reach cluster DNS, over TCP or UDP. DNS is the
+target because nothing in Berite restricts its ingress, so only the sandbox's egress policy can block it. The
+control pod runs first with the same probe and a test-only DNS allow rule, and must get through within ASK seconds:
+a probe that can't succeed proves nothing (missing tool, wrong address), and a fresh pod may have no network for its
+first seconds. The canary then asks for longer than that and must hear nothing. Any DNS reply counts (NXDOMAIN
+too), so the query's name needn't exist: it is the worker's own canary query (internal/kube, id 0x4245, A
+kubernetes.default.svc.cluster.local), raw over UDP and with TCP's length prefix.
+*/ -}}
+{{- $probe := `set -u
+ns=$(sed -n 's/^nameserver //p' /etc/resolv.conf | head -n 1)
+command -v nc >/dev/null && command -v base64 >/dev/null || { echo "probe: nc or base64 missing"; exit 2; }
+[ -n "$ns" ] || { echo "probe: no nameserver in /etc/resolv.conf"; exit 2; }
+uq=QkUBAAABAAAAAAAACmt1YmVybmV0ZXMHZGVmYXVsdANzdmMHY2x1c3RlcgVsb2NhbAAAAQAB
+tq=ADZCRQEAAAEAAAAAAAAKa3ViZXJuZXRlcwdkZWZhdWx0A3N2YwdjbHVzdGVyBWxvY2FsAAABAAE=
+start=$(date +%s) u=0 t=0 s=0
+while [ "$s" -lt "$ASK" ] && { [ "$u" -eq 0 ] || [ "$t" -eq 0 ]; }; do
+	[ "$u" -eq 0 ] && u=$(echo "$uq" | base64 -d | nc -u -w 1 "$ns" 53 2>/dev/null | wc -c)
+	[ "$t" -eq 0 ] && t=$(echo "$tq" | base64 -d | nc -w 1 "$ns" 53 2>/dev/null | wc -c)
+	sleep 1
+	s=$(($(date +%s) - start))
+done
+tcp=closed; [ "$t" -gt 0 ] && tcp=open
+udp=closed; [ "$u" -gt 0 ] && udp=open
+echo "DNS $ns from $ROLE after $s s: tcp/53 $tcp, udp/53 $udp (want $WANT)"
+[ "$tcp" = "$WANT" ] && [ "$udp" = "$WANT" ]` -}}
+# A release object, not a test hook (helm test --logs fails on non-pod hooks). Only helm test's control pod carries
+# this label: the admission policy keeps it off every pod the worker or dbupdate creates.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: berite-test-dns-control
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      berite.dev/test: dns-control
+  policyTypes: [Egress]
+  egress:
+    {{- include "berite.dnsEgress" . | nindent 4 }}
+{{- range $t := list (dict "name" "berite-test-dns-control" "want" "open" "ask" "90" "weight" "-5" "labels" (dict "berite.dev/test" "dns-control")) (dict "name" "berite-test-network-canary" "want" "closed" "ask" "120" "weight" "0" "labels" (dict "berite.dev/sandbox" "1" "berite.dev/client" "test" "berite.dev/net" "none")) }}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $t.name }}
+  labels:
+    {{- toYaml $t.labels | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-weight: {{ $t.weight | quote }}
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    {{- include "berite.podSecurity" $ | nindent 4 }}
+  containers:
+    - name: probe
+      image: {{ include "berite.image" (dict "root" $ "key" "git") }}
+      args: [sh, -c, {{ $probe | quote }}]
+      env:
+        - {name: ROLE, value: {{ $t.name }}}
+        - {name: WANT, value: {{ $t.want }}}
+        - {name: ASK, value: {{ $t.ask | quote }}}
+      securityContext:
+        {{- include "berite.containerSecurity" $ | nindent 8 }}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {cpu: 100m, memory: 16Mi}
+{{- end }}

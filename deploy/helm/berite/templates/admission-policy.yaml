@@ -1,0 +1,287 @@
+{{- /*
+docker-guard's rules as two ValidatingAdmissionPolicies (ADR-0003 plus security's M2, M5, L2, L3, L4). They match by
+requester, so every pod and Secret the worker or dbupdate ServiceAccount creates or deletes is checked, whatever it
+carries. A deny-list over named fields: deploy/helm/pod-fields.txt classifies every PodSpec field, and CI fails on a
+field nobody classified. Every message keeps the key phrase the worker's start-up self-check matches; don't reword
+those phrases. Every field a valid sandbox may leave out is behind has(): with failurePolicy Fail a CEL error denies.
+*/ -}}
+{{- $ns := .Release.Namespace -}}
+{{- $images := list -}}
+{{- range $key, $_ := include "berite.scanners" . | fromYaml -}}
+{{- $images = append $images (include "berite.image" (dict "root" $ "key" $key)) -}}
+{{- end -}}
+{{- $grype := include "berite.image" (dict "root" . "key" "grype") -}}
+{{- $root := .Values.scanRoot.existingClaim -}}
+{{- $claims := list "berite-blobs" "berite-vulndb" -}}
+{{- if $root }}{{ $claims = append $claims $root }}{{ end -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: berite-sandbox-pods.{{ $ns }}
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "sandbox-policy") | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["pods", "pods/*"]
+  matchConditions:
+    - name: berite-clients
+      expression: >-
+        request.userInfo.username in ['system:serviceaccount:{{ $ns }}:berite-worker',
+        'system:serviceaccount:{{ $ns }}:berite-dbupdate']
+  variables:
+    - name: client
+      expression: "request.userInfo.username.endsWith(':berite-dbupdate') ? 'dbupdate' : 'worker'"
+    - name: prefix
+      expression: "variables.client == 'dbupdate' ? 'berite-sbx-d-' : 'berite-sbx-w-'"
+    - name: o
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: pod
+      expression: "request.operation == 'CREATE' && (!has(request.subResource) || request.subResource == '')"
+    - name: images
+      expression: >-
+        variables.client == 'dbupdate' ? {{ list $grype | toJson | replace "\"" "'" }} :
+        {{ $images | toJson | replace "\"" "'" }}
+    - name: pvcVols
+      expression: >-
+        variables.pod && has(object.spec.volumes) ?
+        object.spec.volumes.filter(v, has(v.persistentVolumeClaim)).map(v, v.name) : []
+    - name: blobsVols
+      expression: >-
+        variables.pod && has(object.spec.volumes) ? object.spec.volumes.filter(v, has(v.persistentVolumeClaim) &&
+        v.persistentVolumeClaim.claimName == 'berite-blobs').map(v, v.name) : []
+    - name: vulndbVols
+      expression: >-
+        variables.pod && has(object.spec.volumes) ? object.spec.volumes.filter(v, has(v.persistentVolumeClaim) &&
+        v.persistentVolumeClaim.claimName == 'berite-vulndb').map(v, v.name) : []
+    - name: rootVols
+      expression: >-
+        variables.pod && has(object.spec.volumes) ? object.spec.volumes.filter(v, has(v.persistentVolumeClaim) &&
+        v.persistentVolumeClaim.claimName == '{{ $root | default "-" }}').map(v, v.name) : []
+  validations:
+    - expression: "request.operation != 'UPDATE' && (!has(request.subResource) || request.subResource == '')"
+      message: "sandboxes are never modified"
+    - expression: >-
+        variables.o.metadata.name.startsWith(variables.prefix) && has(variables.o.metadata.labels) &&
+        variables.o.metadata.labels.all(k, k in ['berite.dev/sandbox', 'berite.dev/client', 'berite.dev/net']) &&
+        'berite.dev/sandbox' in variables.o.metadata.labels && variables.o.metadata.labels['berite.dev/sandbox'] == '1' &&
+        'berite.dev/client' in variables.o.metadata.labels &&
+        variables.o.metadata.labels['berite.dev/client'] == variables.client
+      message: "not a sandbox of this client: name berite-sbx-w-* (worker) or berite-sbx-d-* (dbupdate), labels berite.dev/sandbox, client and net only"
+    - expression: >-
+        request.operation == 'DELETE' || (!has(object.metadata.annotations) && !has(object.metadata.finalizers) &&
+        !has(object.metadata.ownerReferences))
+      message: "no annotations, finalizers or owner references"
+    - expression: >-
+        !variables.pod || (has(namespaceObject.metadata.labels) &&
+        'pod-security.kubernetes.io/enforce' in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted' &&
+        (!('pod-security.kubernetes.io/enforce-version' in namespaceObject.metadata.labels) ||
+        namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce-version'] == 'latest'))
+      message: "the namespace must enforce Pod Security restricted, version latest"
+    - expression: >-
+        !variables.pod || (size(object.spec.containers) == 1 && !has(object.spec.initContainers) &&
+        !has(object.spec.ephemeralContainers) && !has(object.spec.nodeName) &&
+        object.spec.containers.all(c, c.image in variables.images))
+      message: "one container, from a pinned Berite scanner image (dbupdate: Grype only)"
+    - expression: "!variables.pod || object.spec.containers.all(c, !has(c.command))"
+      message: "no command: the image's entrypoint with args only"
+    - expression: >-
+        !variables.pod || (has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'berite-sandbox' &&
+        has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false &&
+        has(object.spec.enableServiceLinks) && object.spec.enableServiceLinks == false &&
+        object.spec.restartPolicy == 'Never' && has(object.spec.activeDeadlineSeconds) &&
+        object.spec.activeDeadlineSeconds <= {{ .Values.sandbox.maxDeadlineSeconds }} &&
+        has(object.spec.terminationGracePeriodSeconds) && object.spec.terminationGracePeriodSeconds <= 30)
+      message: "sandbox account without token, no service links, no restarts, a deadline of at most {{ .Values.sandbox.maxDeadlineSeconds }} s and a grace period of at most 30 s"
+    - expression: >-
+        !variables.pod || (has(object.metadata.labels) && 'berite.dev/net' in object.metadata.labels &&
+        object.metadata.labels['berite.dev/net'] in (variables.client == 'dbupdate' ? ['none'] : ['none', 'dast', 'git', 'cloud', 'dns']) &&
+        object.spec.dnsPolicy == 'None' && has(object.spec.dnsConfig) && has(object.spec.dnsConfig.nameservers) &&
+        object.spec.dnsConfig.nameservers == ['127.0.0.1'] &&
+        (!has(object.spec.hostAliases) || object.metadata.labels['berite.dev/net'] != 'none') &&
+        !(has(object.spec.hostNetwork) && object.spec.hostNetwork) &&
+        !(has(object.spec.hostPID) && object.spec.hostPID) && !(has(object.spec.hostIPC) && object.spec.hostIPC))
+      message: "network only through the net label (dbupdate: none), no DNS, no host namespaces"
+    # net=dns is the network canary's control only: a code bug that routes a scanner there is denied
+    - expression: >-
+        !variables.pod || !has(object.metadata.labels) || !('berite.dev/net' in object.metadata.labels) ||
+        object.metadata.labels['berite.dev/net'] != 'dns' ||
+        object.spec.containers.all(c, c.image == '{{ include "berite.image" (dict "root" . "key" "git") }}')
+      message: "net=dns runs the git image only (the network canary's control)"
+    - expression: >-
+        !variables.pod || (!has(object.spec.nodeSelector) && !has(object.spec.topologySpreadConstraints) &&
+        (!has(object.spec.affinity) || (!has(object.spec.affinity.podAffinity) &&
+        !has(object.spec.affinity.podAntiAffinity) && (!has(object.spec.affinity.nodeAffinity) ||
+        (!has(object.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution) &&
+        has(object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution) &&
+        object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms.all(t,
+        !has(t.matchExpressions) && has(t.matchFields) && size(t.matchFields) == 1 &&
+        t.matchFields[0].key == 'metadata.name' && t.matchFields[0].operator == 'In'))))))
+      message: "the worker's node only: no nodeSelector or spread constraints, node affinity only by matchFields metadata.name"
+    - expression: >-
+        !variables.pod || !has(object.spec.tolerations) || object.spec.tolerations.all(t, has(t.key) &&
+        t.key in ['node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable'] &&
+        has(t.operator) && t.operator == 'Exists' && has(t.effect) && t.effect == 'NoExecute' &&
+        has(t.tolerationSeconds) && t.tolerationSeconds <= 300)
+      message: "default tolerations only: not-ready and unreachable, NoExecute, at most 300 s"
+    - expression: >-
+        !variables.pod || (!has(object.spec.priorityClassName) &&
+        (!has(object.spec.schedulerName) || object.spec.schedulerName == 'default-scheduler') &&
+        !has(object.spec.schedulingGates) && !has(object.spec.imagePullSecrets) && !has(object.spec.resourceClaims) &&
+        !has(object.spec.resources) && !has(object.spec.readinessGates) && !has(object.spec.workloadRef) &&
+        !has(object.spec.hostname) && !has(object.spec.subdomain) && !has(object.spec.hostnameOverride) &&
+        !(has(object.spec.setHostnameAsFQDN) && object.spec.setHostnameAsFQDN) && !has(object.spec.runtimeClassName) &&
+        !has(object.spec.schedulingGroup) && !has(object.spec.evictionResponders))
+      message: "no priority class, other scheduler, scheduling gates, pull secrets, resource claims, pod resources, readiness gates, workload, host name, runtime class, scheduling group or eviction responders"
+    - expression: >-
+        !variables.pod || (object.spec.containers.all(c, has(c.securityContext) &&
+        has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem &&
+        has(c.securityContext.allowPrivilegeEscalation) && !c.securityContext.allowPrivilegeEscalation &&
+        has(c.securityContext.runAsNonRoot) && c.securityContext.runAsNonRoot &&
+        has(c.securityContext.runAsUser) && c.securityContext.runAsUser > 0 &&
+        has(c.securityContext.runAsGroup) && c.securityContext.runAsGroup > 0 &&
+        has(c.securityContext.capabilities) && has(c.securityContext.capabilities.drop) &&
+        c.securityContext.capabilities.drop == ['ALL'] && !has(c.securityContext.capabilities.add) &&
+        !(has(c.securityContext.privileged) && c.securityContext.privileged) &&
+        (!has(c.securityContext.procMount) || c.securityContext.procMount == 'Default')) &&
+        (!has(object.spec.securityContext) || (!has(object.spec.securityContext.supplementalGroups) &&
+        !has(object.spec.securityContext.fsGroup))))
+      message: "non-root, read-only root, no capabilities, no escalation, no extra groups"
+    - expression: >-
+        !variables.pod || ((!has(object.spec.securityContext) ||
+        ((!has(object.spec.securityContext.seccompProfile) || object.spec.securityContext.seccompProfile.type == 'RuntimeDefault') &&
+        (!has(object.spec.securityContext.appArmorProfile) || object.spec.securityContext.appArmorProfile.type == 'RuntimeDefault') &&
+        !has(object.spec.securityContext.seLinuxOptions) && !has(object.spec.securityContext.sysctls) &&
+        !has(object.spec.securityContext.windowsOptions))) &&
+        object.spec.containers.all(c, has(c.securityContext) &&
+        (has(c.securityContext.seccompProfile) ? c.securityContext.seccompProfile.type == 'RuntimeDefault' :
+        (has(object.spec.securityContext) && has(object.spec.securityContext.seccompProfile))) &&
+        (!has(c.securityContext.appArmorProfile) || c.securityContext.appArmorProfile.type == 'RuntimeDefault') &&
+        !has(c.securityContext.seLinuxOptions) && !has(c.securityContext.windowsOptions))
+        {{- if .Values.sandbox.userNamespaces }} &&
+        has(object.spec.hostUsers) && object.spec.hostUsers == false
+        {{- end }})
+      message: "seccomp RuntimeDefault, AppArmor absent or RuntimeDefault, no SELinux options, sysctls or Windows options{{ if .Values.sandbox.userNamespaces }}, hostUsers false{{ end }}"
+    - expression: >-
+        !variables.pod || object.spec.containers.all(c,
+        (!has(c.terminationMessagePolicy) || c.terminationMessagePolicy == 'File') &&
+        !has(c.livenessProbe) && !has(c.readinessProbe) && !has(c.startupProbe) && !has(c.lifecycle) &&
+        !has(c.ports) && !has(c.restartPolicy) && !has(c.restartPolicyRules) && !has(c.volumeDevices) &&
+        !(has(c.stdin) && c.stdin) && !(has(c.stdinOnce) && c.stdinOnce) && !(has(c.tty) && c.tty))
+      message: "terminationMessagePolicy File; no probes, lifecycle hooks, ports, restart rules, devices, stdin or tty"
+    - expression: >-
+        !variables.pod || object.spec.containers.all(c, has(c.resources) && has(c.resources.limits) &&
+        has(c.resources.requests) && 'memory' in c.resources.limits && 'cpu' in c.resources.limits &&
+        'memory' in c.resources.requests &&
+        quantity(c.resources.limits['memory']).compareTo(quantity('4Gi')) <= 0 &&
+        quantity(c.resources.limits['cpu']).compareTo(quantity('2')) <= 0 &&
+        quantity(c.resources.requests['memory']).compareTo(quantity(c.resources.limits['memory'])) == 0)
+      message: "memory <= 4Gi (request = limit), cpu <= 2"
+    - expression: >-
+        !variables.pod || object.spec.containers.all(c, !has(c.envFrom) && (!has(c.env) || c.env.all(e,
+        !has(e.value) && has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && !has(e.valueFrom.configMapKeyRef) &&
+        !has(e.valueFrom.fieldRef) && !has(e.valueFrom.resourceFieldRef) && !has(e.valueFrom.fileKeyRef) &&
+        e.valueFrom.secretKeyRef.name == object.metadata.name)))
+      message: "env only from the sandbox's own Secret: one secretKeyRef per key, no value, no envFrom"
+    - expression: >-
+        !variables.pod || (has(object.spec.volumes) && object.spec.volumes.all(v,
+        (has(v.emptyDir) && has(v.emptyDir.medium) && v.emptyDir.medium == 'Memory' && has(v.emptyDir.sizeLimit)) ||
+        (has(v.secret) && has(v.secret.secretName) && v.secret.secretName == object.metadata.name) ||
+        (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName in {{ $claims | toJson | replace "\"" "'" }})))
+      message: "volumes: memory emptyDir, own Secret, Berite data claims"
+    - expression: >-
+        !variables.pod || object.spec.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m,
+        (!has(m.mountPropagation) || m.mountPropagation == 'None') && !has(m.subPathExpr) &&
+        (!(m.name in variables.pvcVols) ||
+        (has(m.subPath) && m.subPath.matches('^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$') &&
+        (!(m.name in variables.vulndbVols) || (has(m.readOnly) && m.readOnly) ||
+        (variables.client == 'dbupdate' && m.subPath == 'grype.new')) &&
+        (!(m.name in variables.rootVols) || (has(m.readOnly) && m.readOnly))) ||
+        (!has(m.subPath) && m.name in variables.rootVols && has(m.readOnly) && m.readOnly))))
+      message: "data claims only by a plain relative subPath (the scan root also whole); vulndb read-only (dbupdate may write grype.new); scan root read-only"
+    - expression: >-
+        !variables.pod || object.spec.containers.all(c, has(c.volumeMounts) && c.volumeMounts.exists(m,
+        m.mountPath == '/run/out' && m.name in variables.blobsVols && has(m.subPath) &&
+        m.subPath == 'sandbox/' + variables.client + '/' + object.metadata.name && !(has(m.readOnly) && m.readOnly)))
+      message: "berite-blobs read-write at /run/out with subPath sandbox/<client>/<pod name>, which keeps the sandbox on the worker's node"
+    - expression: >-
+        !variables.pod || variables.client != 'dbupdate' || object.spec.containers.all(c, !has(c.volumeMounts) ||
+        c.volumeMounts.all(m, !(m.name in variables.pvcVols) || m.name in variables.vulndbVols ||
+        m.mountPath == '/run/out'))
+      message: "dbupdate sandboxes mount berite-vulndb only, besides their out dir"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: berite-sandbox-pods.{{ $ns }}
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "sandbox-policy") | nindent 4 }}
+spec:
+  policyName: berite-sandbox-pods.{{ $ns }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: berite-sandbox-secrets.{{ $ns }}
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "sandbox-policy") | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["secrets"]
+  matchConditions:
+    - name: berite-clients
+      expression: >-
+        request.userInfo.username in ['system:serviceaccount:{{ $ns }}:berite-worker',
+        'system:serviceaccount:{{ $ns }}:berite-dbupdate']
+  variables:
+    - name: client
+      expression: "request.userInfo.username.endsWith(':berite-dbupdate') ? 'dbupdate' : 'worker'"
+    - name: prefix
+      expression: "variables.client == 'dbupdate' ? 'berite-sbx-d-' : 'berite-sbx-w-'"
+    - name: o
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+  validations:
+    - expression: "request.operation != 'UPDATE'"
+      message: "sandbox Secrets are never modified"
+    - expression: >-
+        variables.o.metadata.name.startsWith(variables.prefix) && has(variables.o.metadata.labels) &&
+        variables.o.metadata.labels.all(k, k in ['berite.dev/sandbox', 'berite.dev/client', 'berite.dev/net']) &&
+        'berite.dev/sandbox' in variables.o.metadata.labels && variables.o.metadata.labels['berite.dev/sandbox'] == '1' &&
+        'berite.dev/client' in variables.o.metadata.labels &&
+        variables.o.metadata.labels['berite.dev/client'] == variables.client
+      message: "not a sandbox of this client: name berite-sbx-w-* (worker) or berite-sbx-d-* (dbupdate), labels berite.dev/sandbox, client and net only"
+    - expression: >-
+        request.operation == 'DELETE' || (!has(object.metadata.annotations) && !has(object.metadata.finalizers) &&
+        !has(object.metadata.ownerReferences))
+      message: "no annotations, finalizers or owner references"
+    - expression: "request.operation == 'DELETE' || object.type == 'Opaque'"
+      message: "sandbox Secrets are Opaque"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: berite-sandbox-secrets.{{ $ns }}
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "sandbox-policy") | nindent 4 }}
+spec:
+  policyName: berite-sandbox-secrets.{{ $ns }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}

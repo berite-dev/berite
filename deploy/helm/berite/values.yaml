@@ -1,0 +1,141 @@
+# Berite on Kubernetes. Secrets never go here: they come from Secret berite-env, made from the same .env as compose:
+#   kubectl -n berite create secret generic berite-env --from-env-file=.env
+# Every key here is checked by values.schema.json.
+
+# Image digests: deploy/helm/push-images.sh builds every image, pushes it to your registry and writes this block.
+# Each entry is {repository, digest}; the chart only ever uses repository@digest. artemis is needed only when
+# dast.artemis is not off.
+images: {}
+
+# uid/gid of every Berite pod but PostgreSQL (compose's SCAN_UID/SCAN_GID)
+podSecurity:
+  runAsUser: 65532
+  runAsGroup: 65532
+
+# Bundled PostgreSQL 19 (StatefulSet berite-postgres). Its claim pg19-berite-postgres-0 outlives `helm uninstall`.
+postgres:
+  storage: 5Gi
+  storageClassName: ""
+  # The image's postgres user (Alpine)
+  uid: 70
+
+# Your own PostgreSQL instead of the bundled one: create the three roles with deploy/postgres/app-role.sql as your
+# admin and put their passwords in berite-env. Berite then never sees a superuser.
+externalDatabase:
+  host: ""
+  port: 5432
+  database: berite
+  sslmode: require
+  # Where the database is, for the api's and worker's egress rules (CIDRs); required with host
+  cidrs: []
+
+# The two data claims; both keep their data on `helm uninstall` (helm.sh/resource-policy: keep).
+storage:
+  storageClassName: ""
+  blobs: 20Gi
+  vulndb: 10Gi
+
+# A claim you fill with code for path scans, mounted read-only. Empty = path scans off.
+scanRoot:
+  existingClaim: ""
+
+# The API server's addresses for the worker's and dbupdate's egress. Filled by a lookup of the default/kubernetes
+# EndpointSlice at install; set them for `helm template` or when that lookup isn't allowed.
+kubeAPI:
+  cidrs: []
+  ports: []
+
+# Cluster DNS pods, for the egress of the worker, dbupdate and the proxies (sandboxes never get DNS)
+clusterDNS:
+  namespace: kube-system
+  podSelector:
+    k8s-app: kube-dns
+
+api:
+  # Peers (NetworkPolicy `from` entries) allowed to reach the api on 8080; empty = anywhere. Set it to your ingress
+  # controller's namespace.
+  ingressFrom: []
+  allowedHosts: localhost,127.0.0.1,::1
+  mcp: "off"
+  sourceURL: https://github.com/berite-dev/berite
+
+worker:
+  scanTimeout: 15m
+  rescanInterval: ""
+  sastMinSeverity: medium
+  licenseDeny: ""
+  vulndbMaxAge: 48h
+  repoMaxBytes: "2147483648"
+  repoMaxFiles: "300000"
+  publicURL: ""
+
+sandbox:
+  # Upper bound the admission policy puts on a sandbox's activeDeadlineSeconds: at least worker.scanTimeout + 60 s
+  # and dbupdate's Grype import (3660 s)
+  maxDeadlineSeconds: 3660
+  # Require user namespaces (hostUsers: false) for every sandbox: needs containerd 2.0+, Linux 6.3+, idmap mounts
+  userNamespaces: false
+
+# Git hosts (compose profile `git`): git-proxy for clones, git-api-proxy for PR/MR feedback
+git:
+  enabled: false
+  gitlabURL: ""
+  giteaURL: ""
+
+# Send to OpenProject (compose profile `openproject`): git-api-proxy, also without git. url = https://<host>[:port],
+# required when enabled; the token is BERITE_OPENPROJECT_TOKEN in berite-env (the worker gets it only when enabled),
+# its CA files.openprojectCA.
+openproject:
+  enabled: false
+  url: ""
+
+# Cloud scans (compose profile `cloud`): cloud-proxy. providers = the ones whose keys are in berite-env.
+cloud:
+  enabled: false
+  providers: []
+  awsEndpointURL: ""
+  azureEndpointURL: ""
+  gcpEndpointURL: ""
+  ociEndpointURL: ""
+  ociRegion: ""
+  # Pods an AWS/Azure/GCP/OCI-compatible test API runs in: [{namespace, podSelector, port}], port = the pod's port
+  emulators: []
+
+# AI assist (compose profile `ai`): ai-proxy
+ai:
+  enabled: false
+  baseURL: ""
+  model: ""
+  monthlyTokens: "1000000"
+  timeout: 180s
+  prNotes: "off"
+
+dast:
+  # Each target renders BERITE_DAST_TARGETS and the net=dast egress rule: {url, namespace, podSelector, port}.
+  # Targets must be pods in another namespace; use the target Service's own selector. port is the pod's port (the
+  # Service's targetPort): NetworkPolicy sees the traffic after the Service is resolved to the pod.
+  targets: []
+  artemis: "off"
+  rate: "50"
+  maxRequests: "30000"
+
+# Keys of Secret berite-files (you create it with --from-file), mounted at /etc/berite/files in the worker
+files:
+  gitCA: false # git-ca.pem
+  openprojectCA: false # openproject-ca.pem
+  azureCA: false # azure-ca.pem
+  ociKey: false # oci-key.pem
+  ociCA: false # oci-ca.pem
+  gcpCredentials: false # gcp-credentials.json
+
+dbupdate:
+  schedule: "17 3 * * *"
+
+# ResourceQuota berite: bounds what a compromised worker can create
+quota:
+  pods: 12
+  secrets: 30
+  # 9 at most: api .5 + worker .5 + postgres 1 + 4 proxies x .5 + dbupdate 1 + a scan sandbox 2 + dbupdate's Grype
+  # import sandbox 2
+  limitsCPU: "10"
+  limitsMemory: 8Gi

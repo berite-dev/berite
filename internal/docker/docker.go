@@ -99,6 +99,9 @@ type Spec struct {
 	Network string
 	Memory  int64 // the sandbox's memory cap in bytes; 0 = 1 GiB
 	Pids    int64 // the sandbox's process/thread cap; 0 = 256 (Prowler's thread pools need more)
+	// Hosts are the names a networked sandbox must resolve (its proxy or DAST target). Docker's network DNS does
+	// that; a Kubernetes sandbox has no DNS, so the worker resolves them into its /etc/hosts.
+	Hosts []string
 }
 
 // Internal reports whether the named network is `internal` (no route off its bridge), the precondition for

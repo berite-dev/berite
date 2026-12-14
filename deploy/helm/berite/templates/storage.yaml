@@ -1,0 +1,34 @@
+{{- /* The two data claims. keep: like `docker compose down`, uninstalling never deletes scan data or vulnerability data. */ -}}
+{{- range $name, $size := dict "berite-blobs" .Values.storage.blobs "berite-vulndb" .Values.storage.vulndb }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "berite.labels" (dict "root" $ "component" "data") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $.Values.storage.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $size }}
+{{- end }}
+---
+# Bounds what a compromised worker can create: pods and Secrets in number, CPU and memory in sum.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: berite
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "quota") | nindent 4 }}
+spec:
+  hard:
+    pods: {{ .Values.quota.pods | quote }}
+    count/secrets: {{ .Values.quota.secrets | quote }}
+    limits.cpu: {{ .Values.quota.limitsCPU | quote }}
+    limits.memory: {{ .Values.quota.limitsMemory | quote }}

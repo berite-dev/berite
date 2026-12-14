@@ -1,0 +1,50 @@
+# Builds every image the Helm chart runs with deploy/helm/push-images.sh, pushes them to ghcr.io/berite-dev and uploads
+# the digests file to the release as berite-images.yaml (helm install ... -f berite-images.yaml). Called by release.yml
+# when a release is created; run it by hand to republish a tag. Repository variable IMAGE_REGISTRY sends the images
+# elsewhere (a fork, a local test registry) and then skips the upload.
+name: Images
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build, e.g. v0.7.1
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    name: Build and push images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write # uploads berite-images.yaml to the release
+      packages: write # pushes to ghcr.io
+    env:
+      REGISTRY: ${{ vars.IMAGE_REGISTRY || 'ghcr.io/berite-dev' }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }} # a release tag only, never a branch
+          persist-credentials: false
+      - name: Log in to ghcr.io
+        if: startsWith(env.REGISTRY, 'ghcr.io/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf %s "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build and push
+        run: sh deploy/helm/push-images.sh berite-images.yaml && cat berite-images.yaml
+      - name: Upload berite-images.yaml to the release
+        if: vars.IMAGE_REGISTRY == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" berite-images.yaml --clobber --repo "$GITHUB_REPOSITORY"

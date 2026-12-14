@@ -254,6 +254,7 @@ const ERRORS = {
   scanner_incomplete: 'A web app scanner didn’t finish all its checks, so nothing was marked fixed. The worker log has the details; scan again.',
   scanner_oom: 'A scanner ran out of memory in its sandbox. The worker log names it; scan a smaller folder or repository.',
   sandbox_error: 'A scanner sandbox could not start, or the worker stopped during the scan. Check that Docker is running, then scan again.',
+  sandbox_denied: 'The Kubernetes cluster refused the scanner’s pod, so nothing was scanned. The worker log has the cluster’s reason; check that the chart’s admission policies match this Berite version.',
   timeout: 'The scan ran past its time limit (BERITE_SCAN_TIMEOUT). Raise the limit or scan a smaller folder.',
   interrupted: 'The worker stopped before the scan finished, for example on a restart. Scan again.',
   internal_error: 'Berite hit an internal error. The worker log has the details; scan again.',

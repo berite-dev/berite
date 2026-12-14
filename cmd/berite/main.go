@@ -8,7 +8,8 @@
 //	                    container-create body. In compose, worker and dbupdate reach Docker only through it;
 //	                    pointing them at the real socket is for local dev only.
 //	berite healthcheck  exits 0 if the local /healthz answers 200 (for distroless HEALTHCHECK; with
-//	                    BERITE_GUARD_SOCKET set, the docker-guard's)
+//	                    BERITE_GUARD_SOCKET set, the docker-guard's); `healthcheck ready`: 0 once a worker on
+//	                    Kubernetes has passed its sandbox self-checks (/run/berite/ready exists)
 //	berite migrate      applies the embedded migrations, then exits; run it as the owner role
 //	berite dbupdate     downloads the vulnerability DBs, the Trivy checks bundle and the DAST data (Nuclei templates, a
 //	                    ZAP add-on) into BERITE_VULNDB_DIR, then exits; the only step with network
@@ -45,6 +46,7 @@ import (
 	"github.com/berite-dev/berite/internal/db"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/dockerguard"
+	"github.com/berite-dev/berite/internal/kube"
 	"github.com/berite-dev/berite/internal/mcp"
 	"github.com/berite-dev/berite/internal/queue"
 	"github.com/berite-dev/berite/internal/sarif"
@@ -77,6 +79,9 @@ func main() {
 		role = os.Args[1]
 	}
 	if role == "healthcheck" {
+		if len(os.Args) > 2 && os.Args[2] == "ready" {
+			os.Exit(ready())
+		}
 		os.Exit(healthcheck())
 	}
 	if !slices.Contains([]string{"api", "worker", "all", "migrate", "dbupdate", "docker-guard"}, role) {
@@ -89,8 +94,7 @@ func main() {
 	if role == "docker-guard" {
 		err = dockerGuard(ctx)
 	} else if role == "dbupdate" {
-		err = scan.UpdateVulnDB(ctx, docker.New(env("BERITE_DOCKER_SOCKET", "/var/run/docker.sock")),
-			absEnv("BERITE_VULNDB_DIR", "/var/lib/berite/vulndb"), os.Getenv("BERITE_GRYPE_IMAGE"))
+		err = dbUpdate(ctx)
 	} else {
 		err = run(ctx, role)
 	}
@@ -114,8 +118,12 @@ func run(ctx context.Context, role string) error {
 		}
 		return db.Migrate(ctx, pool)
 	}
-	if err := db.Check(ctx, pool); err != nil {
+	if err := db.Wait(ctx, pool, 2*time.Second); err != nil {
 		return err
+	}
+	sandbox := env("BERITE_SANDBOX", "docker")
+	if sandbox != "docker" && sandbox != "kubernetes" {
+		return errors.New("BERITE_SANDBOX: want docker or kubernetes (default docker)")
 	}
 	svc := &scan.Service{Pool: pool, Root: os.Getenv("BERITE_SCAN_ROOT"), BlobDir: absEnv("BERITE_BLOB_DIR", "/var/lib/berite/blobs"),
 		Tool: sarif.Tool{Name: "Berite", Version: version, InformationURI: env("BERITE_SOURCE_URL", "https://github.com/berite-dev/berite")}}
@@ -152,8 +160,11 @@ func run(ctx context.Context, role string) error {
 	if svc.AI, err = ai.ParseConfig(os.Getenv); err != nil {
 		return err
 	}
-	// The api looks image refs up in the host's Docker (read-only inspect); the worker also runs the sandboxes.
-	svc.Docker = docker.New(env("BERITE_DOCKER_SOCKET", "/var/run/docker.sock"))
+	// The api looks image refs up in the host's Docker (read-only inspect); the worker also runs the sandboxes there.
+	// Kubernetes has no host Docker: image scans are refused (v1) and the worker runs sandboxes as pods.
+	if svc.NoImages = sandbox == "kubernetes"; !svc.NoImages {
+		svc.Docker = docker.New(env("BERITE_DOCKER_SOCKET", "/var/run/docker.sock"))
+	}
 
 	var wg sync.WaitGroup
 	errc := make(chan error, 1)
@@ -254,11 +265,27 @@ func run(ctx context.Context, role string) error {
 			slog.Warn("stale scans marked failed", "n", n)
 		}
 		failStaleRequests(ctx, svc)
+		svc.Sandbox = svc.Docker
+		if sandbox == "kubernetes" {
+			if svc.GoModCache != "" || svc.OpengrepRules != "" {
+				return errors.New("BERITE_GO_MODCACHE and BERITE_OPENGREP_RULES are host dirs: not supported with BERITE_SANDBOX=kubernetes")
+			}
+			kc, err := kubeClient("worker", svc.BlobDir, svc.VulnDB, svc.Root)
+			if err != nil {
+				return err
+			}
+			svc.Sandbox = kc
+		}
 		// sandboxes an earlier run of this worker left when it died mid-scan (no job of this run has started yet)
-		if n, err := svc.Docker.RemoveLeftovers(ctx); err != nil {
+		if n, err := svc.Sandbox.RemoveLeftovers(ctx); err != nil {
 			slog.Warn("sandboxes left by an earlier run not removed", "err", err)
 		} else if n > 0 {
 			slog.Warn("removed sandboxes left by an earlier run of this worker", "n", n)
+		}
+		if kc, ok := svc.Sandbox.(*kube.Client); ok {
+			if err := markReady(readyFile, func() error { return sandboxChecks(ctx, kc, scan.SandboxImages(images())) }); err != nil {
+				return err
+			}
 		}
 		if err := svc.ReportProviders(ctx); err != nil {
 			return fmt.Errorf("report git providers: %w", err)
@@ -295,6 +322,13 @@ func run(ctx context.Context, role string) error {
 						slog.Error("fail stale scans", "err", err)
 					}
 					failStaleRequests(ctx, svc)
+					// Docker's sweep runs at start only: it would take this run's own sandboxes; Kubernetes' skips them
+					if kc, ok := svc.Sandbox.(*kube.Client); ok {
+						if err := kubeTick(ctx, kc, scan.SandboxImages(images())); err != nil {
+							errc <- err
+							return
+						}
+					}
 				}
 			}
 		})
@@ -331,6 +365,103 @@ func failStaleRequests(ctx context.Context, svc *scan.Service) {
 	} else if n > 0 {
 		slog.Warn("OpenProject sends a dead worker left pending marked failed", "n", n)
 	}
+}
+
+// kubeClient is the BERITE_SANDBOX=kubernetes runner for role (worker or dbupdate), from the chart's env.
+func kubeClient(role, blobs, vulndb, root string) (*kube.Client, error) {
+	if c := os.Getenv("BERITE_SANDBOX_CLIENT"); c != "" && c != role {
+		return nil, fmt.Errorf("BERITE_SANDBOX_CLIENT is %q on the %s role", c, role)
+	}
+	return kube.New(kube.Config{Namespace: os.Getenv("BERITE_SANDBOX_NAMESPACE"), Node: os.Getenv("BERITE_NODE_NAME"), Client: role,
+		BlobDir: blobs, VulnDB: vulndb, ScanRoot: root, ScanRootClaim: os.Getenv("BERITE_SCAN_ROOT_CLAIM"),
+		UserNS: os.Getenv("BERITE_SANDBOX_USERNS") == "true"})
+}
+
+// sandboxChecks stops the worker unless Berite's admission policies and the sandbox network policy are in force
+// (images: the sandbox images, the git image first; the policy allows it and it has nc).
+func sandboxChecks(ctx context.Context, kc *kube.Client, images []string) error {
+	if err := kc.CheckPolicy(ctx, images); err != nil {
+		return err
+	}
+	v6, err := kc.Canary(ctx, images[0], "/etc/resolv.conf")
+	if err != nil {
+		return err
+	}
+	if v6 {
+		slog.Warn("sandboxes reach their own node over IPv6 link-local: a documented gap, keep the node's services authenticated")
+	}
+	slog.Info("sandbox self-checks passed: admission policies and network policy in force")
+	return nil
+}
+
+// readyFile is the worker's readiness signal on Kubernetes (an emptyDir in the chart); `berite healthcheck ready`
+// reads it.
+var readyFile = "/run/berite/ready"
+
+// kubeTick is the worker's 5-minute Kubernetes upkeep: sweep leftover sandboxes, then rerun the policy self-check.
+// A failed self-check drops readiness and returns the error, which stops the worker: no scan under a deleted policy.
+func kubeTick(ctx context.Context, kc interface {
+	RemoveLeftovers(context.Context) (int, error)
+	CheckPolicy(context.Context, []string) error
+}, images []string) error {
+	if n, err := kc.RemoveLeftovers(ctx); err != nil && ctx.Err() == nil {
+		slog.Error("remove leftover sandboxes", "err", err)
+	} else if n > 0 {
+		slog.Warn("removed leftover sandboxes", "n", n)
+	}
+	if err := kc.CheckPolicy(ctx, images); err != nil && ctx.Err() == nil {
+		if kube.Transient(err) { // an API hiccup must not restart a worker with scans in flight
+			slog.Warn("policy self-check failed, trying again at the next tick", "err", err)
+			return nil
+		}
+		os.Remove(readyFile)
+		return err
+	}
+	return nil
+}
+
+// markReady creates path once checks pass. It removes it first: an emptyDir outlives a container restart, so a file
+// from the last run would report a worker ready whose checks haven't passed.
+func markReady(path string, checks func() error) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := checks(); err != nil {
+		return err
+	}
+	return os.WriteFile(path, nil, 0o644)
+}
+
+// ready is `berite healthcheck ready`: 0 once the worker's self-checks passed (readyFile exists).
+func ready() int {
+	if _, err := os.Stat(readyFile); err != nil {
+		return 1
+	}
+	return 0
+}
+
+// dbUpdate is the dbupdate role: its Grype import runs in a Docker or Kubernetes sandbox like the worker's.
+func dbUpdate(ctx context.Context) error {
+	vulndb := absEnv("BERITE_VULNDB_DIR", "/var/lib/berite/vulndb")
+	var sb scan.Sandbox
+	switch env("BERITE_SANDBOX", "docker") {
+	case "docker":
+		sb = docker.New(env("BERITE_DOCKER_SOCKET", "/var/run/docker.sock"))
+	case "kubernetes":
+		kc, err := kubeClient("dbupdate", absEnv("BERITE_BLOB_DIR", "/var/lib/berite/blobs"), vulndb, "")
+		if err != nil {
+			return err
+		}
+		if n, err := kc.RemoveLeftovers(ctx); err != nil {
+			slog.Warn("sandboxes an earlier dbupdate left not all removed", "n", n, "err", err) // the next run tries again
+		} else if n > 0 {
+			slog.Warn("removed sandboxes an earlier dbupdate left", "n", n)
+		}
+		sb = kc
+	default:
+		return errors.New("BERITE_SANDBOX: want docker or kubernetes (default docker)")
+	}
+	return scan.UpdateVulnDB(ctx, sb, vulndb, os.Getenv("BERITE_GRYPE_IMAGE"))
 }
 
 // skippedUpgrade stops migrate on an empty database (no schema_migrations yet) while PostgreSQL 18's volume

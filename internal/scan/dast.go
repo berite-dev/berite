@@ -1131,12 +1131,12 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 		return err
 	}
 	// The only egress control a sandbox has: without an internal network, ZAP and Nuclei could reach any host.
-	if internal, err := s.Docker.Internal(ctx, s.DASTNetwork); err != nil || !internal {
+	if internal, err := s.sandbox().Internal(ctx, s.DASTNetwork); err != nil || !internal {
 		return &classErr{"dast_network", fmt.Errorf("BERITE_DAST_NETWORK %q must exist and be internal (%v)", s.DASTNetwork, err)}
 	}
 	// A scan reaches every container on the network, so only allow-listed targets may be on it (besides
 	// Berite's own sandboxes). shortcut: checked once before the scan; a container that joins during it is not seen.
-	members, err := s.Docker.Members(ctx, s.DASTNetwork)
+	members, err := s.sandbox().Members(ctx, s.DASTNetwork)
 	if err != nil {
 		return &classErr{"dast_network", fmt.Errorf("BERITE_DAST_NETWORK %q: %w", s.DASTNetwork, err)}
 	}
@@ -1159,7 +1159,7 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 	zp := zap
 	origin, _ := originOf(target)
 	zp.cmd = append(slices.Clip(zap.cmd), target, "1", origin) // spider 1 minute
-	spec := docker.Spec{User: user, Network: s.DASTNetwork, Mounts: []docker.Mount{
+	spec := docker.Spec{User: user, Network: s.DASTNetwork, Hosts: hostOf(target), Mounts: []docker.Mount{
 		{Type: "bind", Source: filepath.Join(dast, "zap-addons"), Target: "/addons", ReadOnly: true}, docker.Tmp,
 		{Type: "tmpfs", Target: "/home/zap", TmpfsOptions: &docker.Tmpfs{Mode: 0o1777}},
 		{Type: "tmpfs", Target: "/zap/wrk", TmpfsOptions: &docker.Tmpfs{Mode: 0o1777}}}}
@@ -1188,7 +1188,7 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 	}
 	nu := nuclei
 	nu.cmd = append(slices.Clip(nuclei.cmd), "-rl", strconv.Itoa(s.DASTRate), "-u", target)
-	spec = docker.Spec{User: user, Network: s.DASTNetwork, Mounts: []docker.Mount{
+	spec = docker.Spec{User: user, Network: s.DASTNetwork, Hosts: hostOf(target), Mounts: []docker.Mount{
 		{Type: "bind", Source: filepath.Join(dast, "nuclei-templates"), Target: "/templates", ReadOnly: true}, docker.Tmp}}
 	if err := windowed(&nu, spec, parseNuclei); err != nil {
 		return err
@@ -1198,7 +1198,7 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 	for _, sc := range runs {
 		run := *sc
 		run.cmd = append(slices.Clip(sc.cmd), origin+"/", strconv.Itoa(s.DASTRate))
-		spec = docker.Spec{User: artemisUser, Network: s.DASTNetwork, Pids: 1024, Mounts: []docker.Mount{docker.Tmp}}
+		spec = docker.Spec{User: artemisUser, Network: s.DASTNetwork, Hosts: hostOf(target), Pids: 1024, Mounts: []docker.Mount{docker.Tmp}}
 		if err := windowed(&run, spec, parseArtemis(run.name)); err != nil {
 			return err
 		}

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -40,6 +41,27 @@ func Check(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
+// Wait returns once Check passes, retrying every `every` until ctx ends: on Kubernetes the api and worker can start
+// before PostgreSQL is up or the migrate init container is done. Compose orders them, so there it passes at once.
+func Wait(ctx context.Context, pool *pgxpool.Pool, every time.Duration) error {
+	var logged time.Time
+	for {
+		err := Check(ctx, pool)
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		if time.Since(logged) >= time.Minute {
+			slog.Warn("waiting for the database schema", "err", err)
+			logged = time.Now()
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w (last: %w)", ctx.Err(), err)
+		case <-time.After(every):
+		}
+	}
+}
+
 // Migrate applies every migrations/*.up.sql not yet in schema_migrations, one transaction per file.
 // An advisory lock serialises concurrent api/worker starts.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
@@ -62,6 +84,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
+	var applied []string
 	for _, name := range names {
 		version := strings.TrimSuffix(name, ".up.sql")
 		var done bool
@@ -90,7 +113,13 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		if err := tx.Commit(ctx); err != nil {
 			return err
 		}
-		slog.Info("migration applied", "version", version)
+		applied = append(applied, version)
+	}
+	// one line either way: on Kubernetes it is the only sign in `kubectl logs` that migrate ran
+	if len(applied) == 0 {
+		slog.Info("migrations: nothing to apply", "schema", strings.TrimSuffix(names[len(names)-1], ".up.sql"))
+	} else {
+		slog.Info("migrations applied", "versions", strings.Join(applied, ","))
 	}
 	return nil
 }

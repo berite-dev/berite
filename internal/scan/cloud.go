@@ -881,7 +881,7 @@ func (s *Service) runCloud(ctx context.Context, scanID int64, provider string) e
 	if c == nil {
 		return &classErr{"cloud_not_configured", fmt.Errorf("cloud scanning for %s is not configured on this worker (%s)", provider, cloudVars[provider])}
 	}
-	if internal, err := s.Docker.Internal(ctx, s.CloudNetwork); err != nil || !internal {
+	if internal, err := s.sandbox().Internal(ctx, s.CloudNetwork); err != nil || !internal {
 		return &classErr{"cloud_network", fmt.Errorf("BERITE_CLOUD_NETWORK %q must exist and be internal (%v)", s.CloudNetwork, err)}
 	}
 	blob := filepath.Join(s.BlobDir, "scans", strconv.FormatInt(scanID, 10))
@@ -912,8 +912,11 @@ func (s *Service) runCloud(ctx context.Context, scanID int64, provider string) e
 	if s.CloudProxy != "" && !c.Direct {
 		pr.env = append(pr.env, "HTTPS_PROXY="+s.CloudProxy, "HTTP_PROXY="+s.CloudProxy, "https_proxy="+s.CloudProxy, "http_proxy="+s.CloudProxy)
 	}
-	spec := docker.Spec{User: user, Network: s.CloudNetwork, Pids: prowlerPids,
+	spec := docker.Spec{User: user, Network: s.CloudNetwork, Pids: prowlerPids, Hosts: hostOf(s.CloudProxy),
 		Mounts: slices.Concat([]docker.Mount{{Type: "bind", Source: out, Target: "/out"}, docker.Tmp}, c.Mounts)}
+	if c.Direct {
+		spec.Hosts = c.Hosts // an emulator's endpoint (tests)
+	}
 	steps(ctx).start(pr.title)
 	err := s.sandboxed(ctx, &pr, spec, func(r io.Reader) error { _, err := io.Copy(io.Discard, r); return err })
 	clear(pr.env)

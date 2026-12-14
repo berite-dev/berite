@@ -1,0 +1,50 @@
+{{- /* ADR-0003 RBAC, nothing cluster-wide. Never grant get/list/watch on Secrets: a list returns every Secret's data. */ -}}
+{{- include "berite.validate" . }}
+{{- range $sa := list "berite-api" "berite-sandbox" "berite-worker" "berite-dbupdate" }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa }}
+  labels:
+    {{- include "berite.labels" (dict "root" $ "component" (trimPrefix "berite-" $sa)) | nindent 4 }}
+# worker and dbupdate get a 1-hour projected token in their pod spec instead
+automountServiceAccountToken: false
+{{- end }}
+{{- range $sa := list "berite-worker" "berite-dbupdate" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $sa }}
+  labels:
+    {{- include "berite.labels" (dict "root" $ "component" (trimPrefix "berite-" $sa)) | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, get, list, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, delete]
+  {{- if eq $sa "berite-worker" }}
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    resourceNames: [berite-default-deny, berite-sbx-dast, berite-sbx-git, berite-sbx-cloud]
+    verbs: [get]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $sa }}
+  labels:
+    {{- include "berite.labels" (dict "root" $ "component" (trimPrefix "berite-" $sa)) | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $sa }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}

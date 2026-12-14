@@ -1,0 +1,57 @@
+{{- /*
+helm test: each scanner image starts and answers its version check (compose's one-shot `command`s; Opengrep runs its
+rule pack's own tests), offline, under the default-deny like every pod here.
+*/ -}}
+{{- $checks := dict
+  "gitleaks" (list "version")
+  "betterleaks" (list "version")
+  "syft" (list "version")
+  "grype" (list "version")
+  "osvScanner" (list "--version")
+  "trivy" (list "--version")
+  "grant" (list "version")
+  "zap" (list "sh" "-c" "java -version && python3 -c 'import zapv2, yaml' && test -x /zap/zap-baseline.py")
+  "nuclei" (list "-duc" "-version")
+  "bandit" (list "--version")
+  "gosec" (list "-version")
+  "govulncheck" (list "-version")
+  "opengrep" (list "scan" "--test" "--strict" "/rules")
+  "git" (list "git" "--version")
+  "prowler" (list "--help")
+  "artemis" (list "--check")
+-}}
+{{- $memory := dict "zap" "128Mi" "artemis" "256Mi" "opengrep" "512Mi" "prowler" "256Mi" -}}
+{{- range $key, $_ := include "berite.scanners" . | fromYaml }}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: berite-test-{{ kebabcase $key }}
+  labels:
+    berite.dev/test: version
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    {{- include "berite.podSecurity" $ | nindent 4 }}
+  containers:
+    - name: check
+      image: {{ include "berite.image" (dict "root" $ "key" $key) }}
+      args: {{ get $checks $key | toJson }}
+      env:
+        - {name: HOME, value: /tmp}
+      securityContext:
+        {{- include "berite.containerSecurity" $ | nindent 8 }}
+      resources:
+        requests: {cpu: 100m, memory: {{ get $memory $key | default "64Mi" }}}
+        limits: {cpu: "1", memory: {{ get $memory $key | default "64Mi" }}}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    - name: tmp
+      emptyDir: {medium: Memory, sizeLimit: 64Mi}
+{{- end }}

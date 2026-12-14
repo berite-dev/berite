@@ -136,11 +136,16 @@ func regoFiles(dir string) (int, error) {
 }
 
 // owner returns "uid:gid" of dir. Grype writes its DB dirs 0700, so the DB is read and written as its owner;
-// root is refused because no scanner may run as root.
+// root is refused because no scanner may run as root. On Kubernetes it is this process's own: a hostPath-backed claim
+// stays root's (fsGroup isn't applied), and the chart runs dbupdate and the worker as the uid that owns what dbupdate
+// writes.
 func owner(dir string) (string, error) {
 	fi, err := os.Stat(dir)
 	if err != nil {
 		return "", err
+	}
+	if os.Getenv("BERITE_SANDBOX") == "kubernetes" {
+		return fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), nil
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok || st.Uid == 0 {
@@ -163,7 +168,7 @@ func runAs(st *syscall.Stat_t) string {
 // that uses the network, and only to vulnDBHosts. The Grype archive is checksum-verified, then imported by the
 // pinned Grype image (grypeImage, "" = the default) in a sandbox without network; each OSV zip is checked to be
 // a readable zip. Run it daily (BERITE_VULNDB_MAX_AGE defaults to 48 h).
-func UpdateVulnDB(ctx context.Context, d *docker.Client, dir, grypeImage string) error {
+func UpdateVulnDB(ctx context.Context, d Sandbox, dir, grypeImage string) error {
 	user, err := owner(dir)
 	if err != nil {
 		return err

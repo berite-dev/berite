@@ -1,0 +1,103 @@
+{{- $v := .Values -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: berite-api
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "api") | nindent 4 }}
+spec:
+  selector:
+    {{- include "berite.selector" (dict "root" . "component" "api") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: berite-api
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "api") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "berite.selector" (dict "root" . "component" "api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "berite.labels" (dict "root" . "component" "api") | nindent 8 }}
+    spec:
+      serviceAccountName: berite-api
+      automountServiceAccountToken: false
+      {{- if include "berite.bundledDB" . }}
+      # compose's dns: 127.0.0.1: no DNS channel out; the database address comes from the Service variables
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: [127.0.0.1]
+      {{- end }}
+      securityContext:
+        {{- include "berite.podSecurity" . | nindent 8 }}
+      affinity:
+        {{- include "berite.withWorker" . | nindent 8 }}
+      containers:
+        - name: api
+          image: {{ include "berite.image" (dict "root" . "key" "berite") }}
+          args: [api]
+          env:
+            {{- include "berite.secretEnv" (dict "name" "POSTGRES_API_PASSWORD") | nindent 12 }}
+            - name: DATABASE_URL
+              value: {{ include "berite.dbURL" (dict "root" . "role" "berite_api" "passwordVar" "POSTGRES_API_PASSWORD" "pool" 4) | quote }}
+            - {name: GOMEMLIMIT, value: 48MiB}
+            - {name: BERITE_HTTP_ADDR, value: "0.0.0.0:8080"}
+            - {name: BERITE_SANDBOX, value: kubernetes}
+            {{- include "berite.secretEnv" (dict "name" "BERITE_API_TOKEN") | nindent 12 }}
+            - {name: BERITE_ALLOWED_HOSTS, value: {{ $v.api.allowedHosts | quote }}}
+            - {name: BERITE_MCP, value: {{ $v.api.mcp | quote }}}
+            - {name: BERITE_SOURCE_URL, value: {{ $v.api.sourceURL | quote }}}
+            - {name: BERITE_BLOB_DIR, value: /var/lib/berite/blobs}
+            {{- if $v.scanRoot.existingClaim }}
+            - {name: BERITE_SCAN_ROOT, value: /var/lib/berite/scan-root}
+            {{- end }}
+            - name: BERITE_DAST_TARGETS
+              value: {{ include "berite.dastTargets" . | quote }}
+            - {name: BERITE_DAST_ARTEMIS, value: {{ $v.dast.artemis | quote }}}
+            - {name: BERITE_GITLAB_URL, value: {{ $v.git.gitlabURL | quote }}}
+            - {name: BERITE_GITEA_URL, value: {{ $v.git.giteaURL | quote }}}
+            # Send to OpenProject: the api only records and queues; the token is the worker's
+            - {name: BERITE_OPENPROJECT_URL, value: {{ $v.openproject.url | quote }}}
+            {{- range list "BERITE_GITHUB_WEBHOOK_SECRET" "BERITE_GITLAB_WEBHOOK_SECRET" "BERITE_GITEA_WEBHOOK_SECRET" }}
+            {{- include "berite.secretEnv" (dict "name" . "optional" true) | nindent 12 }}
+            {{- end }}
+            - {name: BERITE_RESCAN_INTERVAL, value: {{ $v.worker.rescanInterval | quote }}}
+            - {name: BERITE_AI_BASE_URL, value: {{ $v.ai.baseURL | quote }}}
+            - {name: BERITE_AI_MODEL, value: {{ $v.ai.model | quote }}}
+            - {name: BERITE_AI_MONTHLY_TOKENS, value: {{ $v.ai.monthlyTokens | quote }}}
+            - {name: BERITE_AI_TIMEOUT, value: {{ $v.ai.timeout | quote }}}
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+          securityContext:
+            {{- include "berite.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 64Mi}
+          volumeMounts:
+            - {name: blobs, mountPath: /var/lib/berite/blobs, readOnly: true}
+            {{- if $v.scanRoot.existingClaim }}
+            - {name: scan-root, mountPath: /var/lib/berite/scan-root, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: blobs
+          persistentVolumeClaim: {claimName: berite-blobs, readOnly: true}
+        {{- with $v.scanRoot.existingClaim }}
+        - name: scan-root
+          persistentVolumeClaim: {claimName: {{ . }}, readOnly: true}
+        {{- end }}

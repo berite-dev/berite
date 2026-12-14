@@ -1,0 +1,238 @@
+{{- /*
+ADR-0004: default-deny for the namespace, then one allow-policy per role. Berite components are selected by
+app.kubernetes.io/component, sandboxes by berite.dev/sandbox + berite.dev/net (the admission policy keeps component
+labels off sandboxes). net=none sandboxes get nothing but the default-deny. The worker checks that
+berite-default-deny and berite-sbx-<net> exist before it uses a network.
+*/ -}}
+{{- $v := .Values -}}
+{{- $api := include "berite.kubeAPI" . | fromJson -}}
+{{- $bundled := include "berite.bundledDB" . -}}
+{{- define "berite.peer" -}}
+podSelector:
+  matchLabels:
+    {{- include "berite.selector" . | nindent 4 }}
+{{- end -}}
+{{- define "berite.sandboxPeer" -}}
+podSelector:
+  matchLabels:
+    berite.dev/sandbox: "1"
+    berite.dev/net: {{ . }}
+{{- end -}}
+{{- define "berite.dbEgress" -}}
+{{- if include "berite.bundledDB" . -}}
+- to:
+    - {{- include "berite.peer" (dict "root" . "component" "postgres") | nindent 6 }}
+  ports: [{protocol: TCP, port: 5432}]
+{{- else -}}
+- to:
+    {{- range .Values.externalDatabase.cidrs }}
+    - ipBlock: {cidr: {{ . }}}
+    {{- end }}
+  ports: [{protocol: TCP, port: {{ .Values.externalDatabase.port }}}]
+{{- end -}}
+{{- end -}}
+{{- define "berite.apiServerEgress" -}}
+- to:
+    {{- range .cidrs }}
+    - ipBlock: {cidr: {{ . }}}
+    {{- end }}
+  ports:
+    {{- range .ports }}
+    - {protocol: TCP, port: {{ . }}}
+    {{- end }}
+{{- end -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: berite-default-deny
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "network") | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: berite-postgres
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "berite.selector" (dict "root" . "component" "postgres") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - {{- include "berite.peer" (dict "root" . "component" "api") | nindent 10 }}
+        - {{- include "berite.peer" (dict "root" . "component" "worker") | nindent 10 }}
+      ports: [{protocol: TCP, port: 5432}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: berite-api
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "berite.selector" (dict "root" . "component" "api") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{protocol: TCP, port: 8080}]
+      {{- with $v.api.ingressFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  egress:
+    {{- include "berite.dbEgress" . | nindent 4 }}
+    {{- if not $bundled }}
+    {{- include "berite.dnsEgress" . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: berite-worker
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "berite.selector" (dict "root" . "component" "worker") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "berite.dbEgress" . | nindent 4 }}
+    {{- include "berite.dnsEgress" . | nindent 4 }}
+    {{- include "berite.apiServerEgress" $api | nindent 4 }}
+    - to:
+        - {{- include "berite.peer" (dict "root" . "component" "git-api-proxy") | nindent 10 }}
+        - {{- include "berite.peer" (dict "root" . "component" "ai-proxy") | nindent 10 }}
+      ports: [{protocol: TCP, port: 3128}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: berite-dbupdate
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "berite.selector" (dict "root" . "component" "dbupdate") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "berite.internetEgress" (dict "ports" (list 443)) | nindent 4 }}
+    {{- include "berite.dnsEgress" . | nindent 4 }}
+    {{- include "berite.apiServerEgress" $api | nindent 4 }}
+{{- range $p := list (dict "name" "git-proxy" "from" (include "berite.sandboxPeer" "git")) (dict "name" "git-api-proxy" "from" (include "berite.peer" (dict "root" $ "component" "worker"))) (dict "name" "cloud-proxy" "from" (include "berite.sandboxPeer" "cloud")) (dict "name" "ai-proxy" "from" (include "berite.peer" (dict "root" $ "component" "worker"))) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: berite-{{ $p.name }}
+  labels:
+    {{- include "berite.labels" (dict "root" $ "component" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "berite.selector" (dict "root" $ "component" $p.name) | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - {{- $p.from | nindent 10 }}
+      ports: [{protocol: TCP, port: 3128}]
+  # the proxy's own host allow-list does the rest, as on compose
+  egress:
+    {{- include "berite.internetEgress" (dict) | nindent 4 }}
+    {{- include "berite.dnsEgress" $ | nindent 4 }}
+{{- end }}
+---
+# The worker's start-up network check only (internal/kube Canary): a fresh sandbox that must be heard by cluster DNS,
+# so a net=none sandbox's silence means its policy, not a pod whose network isn't up yet. Scans never run on it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: berite-sbx-dns
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      berite.dev/sandbox: "1"
+      berite.dev/net: dns
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "berite.dnsEgress" . | nindent 4 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: berite-sbx-git
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      berite.dev/sandbox: "1"
+      berite.dev/net: git
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - {{- include "berite.peer" (dict "root" . "component" "git-proxy") | nindent 10 }}
+      ports: [{protocol: TCP, port: 3128}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: berite-sbx-cloud
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      berite.dev/sandbox: "1"
+      berite.dev/net: cloud
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - {{- include "berite.peer" (dict "root" . "component" "cloud-proxy") | nindent 10 }}
+      ports: [{protocol: TCP, port: 3128}]
+    {{- range $v.cloud.emulators }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podSelector | nindent 14 }}
+      ports: [{protocol: TCP, port: {{ .port }}}]
+    {{- end }}
+---
+# DAST: the allow-list is the policy. Each dast.targets entry is one rule: that namespace, those pods, that port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: berite-sbx-dast
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      berite.dev/sandbox: "1"
+      berite.dev/net: dast
+  policyTypes: [Ingress, Egress]
+  {{- with $v.dast.targets }}
+  egress:
+    {{- range . }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podSelector | nindent 14 }}
+      ports: [{protocol: TCP, port: {{ .port }}}]
+    {{- end }}
+  {{- end }}

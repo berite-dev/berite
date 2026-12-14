@@ -4,10 +4,15 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
 var errOutside = errors.New("path is outside BERITE_SCAN_ROOT")
+
+// kubePath is a scan-root subPath Berite's admission policy admits on Kubernetes (the chart's admission-policy.yaml
+// has the same regex); the scan root itself is mounted whole.
+var kubePath = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$`)
 
 // Resolve turns p (absolute, or relative to root) into a symlink-free absolute directory path that is root
 // or lies inside it. Traversal ("..") and symlinks pointing outside root are rejected.
