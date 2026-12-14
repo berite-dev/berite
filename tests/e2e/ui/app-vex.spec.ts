@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { writeFileSync } from 'node:fs';
-import { TOKEN, signIn } from './app-helpers';
+import { TOKEN, signIn, ready, noHScroll } from './app-helpers';
 
 // VEX in the app: the "VEX" chip on findings a VEX statement ignores, the VEX row in the finding detail (status,
 // justification, statement, action, author or file), the scan's VEX line and gaps, and the asset's VEX documents
@@ -66,9 +66,6 @@ const one = (fs: Finding[], rule: string, pkg: string) => {
   return f!;
 };
 
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
-const noHScroll = async (page: Page) =>
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll').toBeLessThanOrEqual(0);
 /** axe 0 (WCAG 2.2 AA) in dark and light at desktop and phone width, no sideways scroll on the phone, a screenshot of each. */
 async function everyLook(page: Page, name: string) {
   for (const width of [1280, 390]) {

@@ -1,7 +1,6 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import AxeBuilder from '@axe-core/playwright';
-import { TOKEN, signIn } from './app-helpers';
+import { TOKEN, signIn, axe0, ready, noHScroll } from './app-helpers';
 
 // DAST in the app UI: URL scan form + errors at the field, DAST rows and detail (evidence as text, never rendered),
 // kind filter + deep links, scan list/detail with the target, keyboard only, axe 0 dark + light. Isolated stack
@@ -36,13 +35,6 @@ async function dastScan(page: Page): Promise<Scan> {
   expect(s, `a done DAST scan of ${TARGET}`).toBeTruthy();
   return s!;
 }
-async function axe0(page: Page, what: string) {
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
-  }
-}
 async function tabTo(page: Page, sel: Locator) {
   for (let i = 0; i < 150; i++) {
     await page.keyboard.press('Tab');
@@ -54,13 +46,10 @@ async function tabTo(page: Page, sel: Locator) {
   }
   throw new Error(`not reachable with Tab: ${sel}`);
 }
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
 const kindBox = (page: Page) => page.getByRole('combobox', { name: /^Kind/ });
 const count = (page: Page) => page.locator('.filters .count');
 const detail = (page: Page) => page.locator('aside.detail');
 const dd = (page: Page, dt: string) => detail(page).locator(`dt:text-is("${dt}") + dd`);
-const noHScroll = async (page: Page) =>
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll').toBeLessThanOrEqual(0);
 
 test('URL scan form: toggle, off-list and malformed URLs → the API 400 text at the field, nothing created', async ({ page }) => {
   const n0 = (await scans(page)).length;

@@ -1,6 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-import { signIn } from './app-helpers';
+import { signIn, axe0 as axeBoth, ready } from './app-helpers';
 
 // Scan progress + cancel in the app: the <progress> on the scan page and in the scans list, its
 // states (queued, running, done, failed, null, stale), isLive from progress.updated_at, and the cancel confirm.
@@ -50,16 +49,9 @@ async function stub(page: Page, scans: Scan[], cancel?: (s: Scan) => [number, ob
 const bar = (page: Page) => page.locator('.title-row').getByRole('progressbar');
 const label = (page: Page, id: number) => page.locator(`#scan-${id}-page-count`).locator('..');
 const liveCount = (page: Page, id: number) => page.locator(`#scan-${id}-page-count[aria-live="polite"]`);
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
 
-async function axe0(page: Page, what: string) {
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
-  }
-  await page.emulateMedia({ colorScheme: 'dark' });
-}
+// back to dark after axe: this spec's later steps run in dark
+const axe0 = async (page: Page, what: string) => { await axeBoth(page, what); await page.emulateMedia({ colorScheme: 'dark' }); };
 
 test('queued: indeterminate bar named "Queued"', async ({ page }) => {
   await stub(page, [scan(1, 'queued')]);

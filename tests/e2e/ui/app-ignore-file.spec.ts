@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { TOKEN, signIn } from './app-helpers';
+import { TOKEN, signIn, ready, noHScroll } from './app-helpers';
 
 // .beriteignore in the app UI: an ignore_file finding's detail (pattern + line, no Restore), the
 // Status filter's Ignored rows with their reason, and the scan's "N ignored by .beriteignore" + its gaps. Read-only.
@@ -25,9 +25,6 @@ const latest = async (page: Page) => (await get<{ scans: Scan[] }>(page, '/v1/sc
 const fileIgnored = async (page: Page, scan: number) => (await get<{ findings: Finding[] }>(page, '/v1/findings?status=ignored&limit=1000')).findings
   .filter((f) => f.ignored_reason === 'ignore_file' && f.last_seen_scan_id === scan);
 
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
-const noHScroll = async (page: Page) =>
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll').toBeLessThanOrEqual(0);
 const WIDTHS = [1280, 360];
 
 /** axe 0 and no horizontal scroll in dark + light at desktop and phone width, with a screenshot of each. */

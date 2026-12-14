@@ -1,9 +1,9 @@
 <script setup>
 // Progress bar and cancel for one queued/running scan: full on the scan page, compact in a scans list row.
 // An ended scan or a running one without `progress` (from an older version) shows no bar: the view's own text stays.
-import { ref, computed, watch, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import { cancelScan, isLive } from '../api.js'
-import { duration, whenShort } from '../format.js'
+import { duration, whenShort, focusId } from '../format.js'
 
 const props = defineProps({ scan: { type: Object, required: true }, compact: Boolean, returnFocus: { type: String, default: '' } })
 const emit = defineEmits(['update', 'refresh'])
@@ -45,7 +45,6 @@ const busy = ref(false)
 const canceling = ref(false) // 202 for a running scan: the worker stops it within 15 s; the views keep polling
 const error = ref('')
 const uid = computed(() => `scan-${s.value.id}-${props.compact ? 'row' : 'page'}`)
-const focusId = async (id) => { await nextTick(); document.getElementById(id)?.focus() }
 function open() { ask.value = true; error.value = ''; focusId(`${uid.value}-no`) }
 function close() { ask.value = false; focusId(`${uid.value}-cancel`) }
 async function yes() {

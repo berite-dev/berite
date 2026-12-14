@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { signIn } from './app-helpers';
+import { signIn, ready } from './app-helpers';
 
 // How the app reads the paged /v1 lists: Findings asks for the statuses its view needs, the Scans poll pages until it
 // reaches rows it has, and a list body cut off mid-way is an error, never a shorter list. Also which ignores the app
@@ -38,7 +38,6 @@ async function scansApi(page: Page, scans: { id: number }[], asked: string[] = [
   });
   await page.route(/\/v1\/repos(\?|$)/, (r: Route) => r.fulfill({ json: { repos: [], providers: [] } }));
 }
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
 const ids = (page: Page) => page.locator('tbody tr[data-id]').evaluateAll((rs) => rs.map((r) => Number(r.getAttribute('data-id'))));
 
 test('Findings loads open and ignored findings first, and fixed ones only once Fixed is picked', async ({ page }) => {

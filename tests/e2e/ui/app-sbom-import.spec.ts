@@ -1,7 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { TOKEN, signIn } from './app-helpers';
+import { TOKEN, signIn, axe0, ready, noHScroll } from './app-helpers';
 
 // SBOM import in the app: the Import SBOM mode of the scan form and the scan page of an SBOM import. Isolated stack
 // only: it imports small CycloneDX and SPDX files under fresh product names, so a vulnerability DB must be in place.
@@ -60,16 +59,6 @@ async function finished(page: Page, id: number) {
   expect(s!.status, `scan ${id}: ${s!.error}`).toBe('done');
   return s!;
 }
-async function axe0(page: Page, what: string) {
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
-  }
-}
-const noHScroll = async (page: Page) =>
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll').toBeLessThanOrEqual(0);
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
 async function sbomMode(page: Page) {
   await signIn(page, '#/scans');
   await ready(page);

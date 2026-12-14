@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { TOKEN, signIn } from './app-helpers';
+import { TOKEN, signIn, ready } from './app-helpers';
 
 // Crypto findings in the app: the scan page's crypto inventory line, the per-kind count and the CBOM export text of an
 // image scan, the Crypto kind filter and chip, the detail rows of a certificate, a key and a key algorithm, and the gap
@@ -35,7 +35,6 @@ const pick = (fs: Finding[], rule: string, file: string) => {
   return f!;
 };
 
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
 const dd = (page: Page, dt: string) => page.locator(`aside.detail dt:text-is("${dt}") + dd`);
 const n = (x: number, one: string) => `${x.toLocaleString('en')} ${x === 1 ? one : `${one}s`}`;
 /** axe 0 (WCAG 2.2 AA) in dark and light at desktop and phone width, no sideways scroll, a screenshot of each. */

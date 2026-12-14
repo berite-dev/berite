@@ -1,6 +1,5 @@
 import { test, expect, type Page, type Locator, type Route } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-import { TOKEN, signIn } from './app-helpers';
+import { TOKEN, signIn, axe0, ready, noHScroll } from './app-helpers';
 
 // Git repositories + the AI assist buttons while AI is off, in the app UI. Isolated stack only: it adds and removes one throwaway
 // repo (https://github.com/qa-e2e/repos-<time>) and, only with BERITE_E2E_REPO_START=<repo_id>, starts one real repo
@@ -20,13 +19,6 @@ test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const repos = async (page: Page) => (await (await page.request.get('/v1/repos', { headers: auth })).json()) as { repos: Repo[]; providers: Provider[] };
 const scans = async (page: Page) => ((await (await page.request.get('/v1/scans?limit=1000', { headers: auth })).json()) as { scans: Scan[] }).scans;
-async function axe0(page: Page, what: string) {
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
-  }
-}
 async function tabTo(page: Page, sel: Locator) {
   for (let i = 0; i < 150; i++) {
     await page.keyboard.press('Tab');
@@ -38,9 +30,6 @@ async function tabTo(page: Page, sel: Locator) {
   }
   throw new Error(`not reachable with Tab: ${sel}`);
 }
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
-const noHScroll = async (page: Page) =>
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll').toBeLessThanOrEqual(0);
 const lum = (rgb: string) => {
   const [r, g, b] = rgb.match(/\d+(\.\d+)?/g)!.slice(0, 3).map(Number).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;

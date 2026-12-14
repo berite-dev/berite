@@ -1,7 +1,7 @@
 <script setup>
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { all, newScans, getRepos, addRepo, removeRepo, startScan, isLive, stateWord, usePoll } from '../api.js'
-import { when, plural, providerName, tokenText, webhookText, refText, twin } from '../format.js'
+import { when, plural, providerName, tokenText, webhookText, refText, twin, focusId } from '../format.js'
 
 // GET /v1/repos: {repos, providers}; scans give each repo its latest scan
 const data = ref(null) // null = loading
@@ -68,7 +68,6 @@ const open = ref(null)
 const refName = ref('')
 const busy = ref(false)
 const rowError = ref('')
-const focusId = async (id) => { await nextTick(); document.getElementById(id)?.focus() }
 function show(r, what) {
   open.value = { id: r.id, what }
   refName.value = ''
@@ -90,7 +89,7 @@ async function scan(r) {
     const { id } = await startScan({ repo_id: r.id, ...(ref_ && { ref: ref_ }) })
     live.value = `Scan ${id} of ${r.full_name}@${ref_ || 'HEAD'}${twin(r.url, urls.value)} is queued.`
     liveScan.value = id
-    await newScans(scans)
+    await newScans(scans).catch(() => {}) // the scan has started: a failed list read must not say it hasn't
     kick()
     close()
   } catch (e) {

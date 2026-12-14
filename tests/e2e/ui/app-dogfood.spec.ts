@@ -4,8 +4,7 @@ import { randomInt } from 'node:crypto';
 import { copyFileSync, mkdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { TOKEN, signIn } from './app-helpers';
-import AxeBuilder from '@axe-core/playwright';
+import { TOKEN, signIn, axe0 } from './app-helpers';
 
 // Dogfood run of the app UI against the real stack: the daily flows, rescans (dedupe, fixed, reopened), real failure
 // states, idle network use (CDP), token hygiene, screen-reader names.
@@ -29,15 +28,6 @@ type Finding = { id: number; asset: string; kind: string; severity: string; stat
 
 test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set'); // run with --workers 1: the scans share one worker and one DB
-
-/** axe WCAG 2.2 AA on the current state, in dark and light (the view states app-a11y.spec.ts does not reach). */
-async function axe0(page: Page, what: string) {
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
-  }
-}
 
 async function apiFindings(page: Page): Promise<Finding[]> {
   const out: Finding[] = [];

@@ -1,6 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-import { signIn } from './app-helpers';
+import { signIn, axe0 } from './app-helpers';
 
 // IaC has two scanners: an IaC finding Opengrep reported (alone or merged with Trivy's) shows its code, CWE,
 // confidence and who reported it, as a code finding does; a Trivy-only one shows none of those rows. Opengrep's iac
@@ -34,13 +33,6 @@ const TRIVY_ONLY = scan(2, [trivyGap]);
 
 const detail = (page: Page) => page.locator('aside.detail');
 const dd = (page: Page, dt: string) => detail(page).locator(`dt:text-is("${dt}") + dd`);
-async function axe0(page: Page, what: string) {
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
-  }
-}
 
 test.beforeEach(async ({ page }) => {
   await page.route(/\/v1\/findings(\?|$)/, (r) => r.fulfill({ json: { findings: [TRIVY, OG, MERGED] } }));
