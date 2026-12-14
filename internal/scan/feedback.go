@@ -52,7 +52,7 @@ func (s *Service) hintsIn(ctx context.Context, id int64) {
 	var scanID int64
 	var stale bool
 	err := s.Pool.QueryRow(ctx, `SELECT s.id, r.scan_id <> s.id FROM ai_result r JOIN finding f ON f.id = r.finding_id JOIN scan s ON s.id = f.last_seen_scan_id
-		WHERE r.id = $1 AND s.pr IS NOT NULL AND s.status = 'done'
+		WHERE r.id = $1 AND r.action = 'triage' AND s.pr IS NOT NULL AND s.status = 'done' AND f.status <> 'fixed'
 		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = s.repo_id AND n.pr = s.pr AND n.id > s.id)
 		AND (r.scan_id <> s.id OR NOT EXISTS (SELECT 1 FROM ai_result p WHERE p.scan_id = s.id AND p.action = 'triage' AND p.status = 'pending'))`,
 		id).Scan(&scanID, &stale)

@@ -745,6 +745,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 		var isPR bool
 		if err = s.Pool.QueryRow(ctx, `SELECT pr IS NOT NULL FROM scan WHERE id = $1 AND status = 'canceled'`, p.ScanID).Scan(&isPR); errors.Is(err, pgx.ErrNoRows) {
 			slog.Info("scan already ended", "id", p.ScanID)
+			s.feedback(ctx, p.ScanID) // the worker may have died before it; a no-op for a scan of no PR/MR
 			return nil
 		} else if err == nil {
 			slog.Info("scan canceled before it ran", "id", p.ScanID)

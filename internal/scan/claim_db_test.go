@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -12,7 +13,8 @@ import (
 
 // TestRunJobFinished: the queue may deliver a job again after its scan ended (the worker died before deleting it).
 // A done or failed scan's job then does nothing: a re-run import would see no staged result and mark every finding
-// of a newer import fixed. A scan still running (its worker crashed) is run again.
+// of a newer import fixed. A scan still running (its worker crashed) is run again. A done PR/MR scan posts its feedback
+// again: the worker may have died before it did.
 func TestRunJobFinished(t *testing.T) {
 	root := t.TempDir()
 	s, ctx := dbService(t, root)
@@ -85,5 +87,36 @@ func TestRunJobFinished(t *testing.T) {
 	owner.QueryRow(ctx, "SELECT error FROM scan WHERE id = $1", newer).Scan(&errText)
 	if st, _ := state(newer); st != "failed" || errText != "scanner_failed" || open() != 3 {
 		t.Errorf("failed scan ran again: %s %q, %d open", st, errText, open())
+	}
+
+	// A done PR scan's job again (its worker died before the feedback): it posts the status and the comment.
+	_, _, gt, err := NewGitHosts(envOf("BERITE_GITEA_URL", "https://gitea.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, token := "bt"+randHex(4)+"/app", "fake-"+randHex(16)
+	f := fakeForge(t, "gitea", token, project, 7)
+	ws.Gitea = gt
+	ws.Gitea.API, ws.Gitea.Token = f.URL+"/api/v1", token
+	var repoID, pr int64
+	if err := owner.QueryRow(ctx, `INSERT INTO repo (provider, url) VALUES ('gitea', $1) RETURNING id`, "https://gitea.test/"+project).Scan(&repoID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		owner.Exec(context.Background(), `DELETE FROM scan WHERE repo_id = $1`, repoID)
+		owner.Exec(context.Background(), `DELETE FROM repo WHERE id = $1`, repoID)
+	})
+	sha := randHex(20)
+	if err := owner.QueryRow(ctx, `INSERT INTO scan (path, scanner, repo_id, ref, commit_sha, pr, status, finished_at) VALUES ($1, $2, $3, $4, $4, 7, 'done', now())
+		RETURNING id`, root+"/pr", scanners, repoID, sha).Scan(&pr); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.RunJob(ctx, []byte(`{"scan_id":`+strconv.FormatInt(pr, 10)+`}`)); err != nil {
+		t.Errorf("done PR scan's job again: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.statuses) != 1 || f.statuses[0]["state"] != "success" || f.creates != 1 {
+		t.Errorf("done PR scan's job again: statuses %v, %d comments", f.statuses, f.creates)
 	}
 }

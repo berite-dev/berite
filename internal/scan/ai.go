@@ -451,8 +451,14 @@ func readLines(scanRoot, asset, file string, from, to int) (lines []string, firs
 // FailStaleAI fails the pending AI requests whose job can no longer run: an AI job gets one attempt, so a worker that
 // died during the call leaves its request pending.
 func (s *Service) FailStaleAI(ctx context.Context) (int64, error) {
-	tag, err := s.Pool.Exec(ctx, `UPDATE ai_result r SET status = 'failed', error = 'interrupted', finished_at = now()
+	rows, _ := s.Pool.Query(ctx, `UPDATE ai_result r SET status = 'failed', error = 'interrupted', finished_at = now()
 		WHERE r.status = 'pending' AND NOT EXISTS (SELECT 1 FROM job j WHERE j.kind = $1 AND j.payload->>'id' = r.id::text
-			AND (j.attempts < j.max_attempts OR j.locked_until > now()))`, AIJobKind)
-	return tag.RowsAffected(), err
+			AND (j.attempts < j.max_attempts OR j.locked_until > now())) RETURNING r.id`, AIJobKind)
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err == nil && s.AI.PRNotes {
+		for _, id := range ids { // a swept triage may be the last one a PR/MR comment waits for
+			s.hintsIn(ctx, id)
+		}
+	}
+	return int64(len(ids)), err
 }
