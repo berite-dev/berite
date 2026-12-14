@@ -1,3 +1,6 @@
+\getenv app_password APP_PASSWORD
+\getenv api_password API_PASSWORD
+\getenv worker_password WORKER_PASSWORD
 -- No app process logs in as the bootstrap superuser `berite`.
 --   berite_app     owns the tables; used only by the one-shot `berite migrate` (the only path that runs DDL)
 --   berite_api     api, DML only
