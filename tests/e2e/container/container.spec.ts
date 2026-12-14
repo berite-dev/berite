@@ -8,18 +8,28 @@ const containers = [app, process.env.BERITE_DB_CONTAINER, worker].filter((c): c 
 
 test.skip(!app, 'set BERITE_CONTAINER to the running app container name');
 
-function inspect(name: string) {
-  if (!/^[\w.-]+$/.test(name)) throw new Error(`bad container name: ${name}`); // goes into a shell below
-  const args = ['inspect', name];
-  let out: string;
+/** `docker <args>`. Callers check every arg, because without access to the socket it goes through a `sg docker` shell. */
+function docker(...args: string[]) {
   try {
-    out = execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (e) {
     if (!String((e as { stderr?: string }).stderr).includes('permission denied')) throw e;
-    // No access to the docker socket: go through `sg docker`. The name check above keeps the shell string safe.
-    out = execFileSync('sg', ['docker', '-c', `docker inspect ${name}`], { encoding: 'utf8' });
+    return execFileSync('sg', ['docker', '-c', ['docker', ...args].join(' ')], { encoding: 'utf8' });
   }
-  return JSON.parse(out)[0];
+}
+
+function inspect(name: string) {
+  if (!/^[\w.-]+$/.test(name)) throw new Error(`bad container name: ${name}`);
+  return JSON.parse(docker('inspect', name))[0];
+}
+
+/** Every running container of the app's compose project (incl. docker-guard, docker-proxy and the egress proxies),
+ * or the named containers when the app runs outside compose. */
+function running(): string[] {
+  const project: string | undefined = inspect(app!).Config.Labels?.['com.docker.compose.project'];
+  if (!project) return containers;
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(project)) throw new Error(`bad compose project: ${project}`);
+  return docker('ps', '-q', '--filter', `label=com.docker.compose.project=${project}`).split('\n').filter(Boolean);
 }
 
 const db = process.env.BERITE_DB_CONTAINER;
@@ -54,8 +64,9 @@ test('TC-51 worker is configured for the berite-gitleaks image, and that image e
 });
 
 test('TC-30 published ports bind 127.0.0.1 only', () => {
-  for (const name of containers) {
-    const ports = inspect(name).NetworkSettings.Ports ?? {};
+  for (const id of running()) {
+    const c = inspect(id), name = c.Name;
+    const ports = c.NetworkSettings.Ports ?? {};
     for (const [port, bindings] of Object.entries(ports)) {
       for (const b of (bindings as { HostIp: string }[] | null) ?? []) {
         expect(b.HostIp, `${name} ${port}`).toBe('127.0.0.1');
@@ -78,8 +89,8 @@ test('TC-32 app container healthcheck is green', async () => {
 
 // Hardening: read-only root fs, no capabilities, no privilege gain.
 test('TC-33 every container: read-only rootfs, cap_drop ALL, no-new-privileges; worker non-root', () => {
-  for (const name of containers) {
-    const h = inspect(name).HostConfig;
+  for (const id of running()) {
+    const c = inspect(id), name = c.Name, h = c.HostConfig;
     expect(h.ReadonlyRootfs, `${name} ReadonlyRootfs`).toBe(true);
     expect(h.CapDrop ?? [], `${name} CapDrop`).toContain('ALL');
     expect(h.CapAdd ?? [], `${name} CapAdd`).toEqual([]);
