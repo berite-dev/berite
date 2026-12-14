@@ -248,8 +248,8 @@ func TestSBOMProduct(t *testing.T) {
 	}
 }
 
-// TestWriteCDX: the worker's copy of an upload holds only type, name, version, purl, CPE and licences (an id, a name
-// or an expression), reads back to the same components, and its inventory has one gap for the components without a
+// TestWriteCDX: the worker's copy of an upload holds only type, name, version, purl, CPE and licences (a name or an
+// expression), reads back to the same components, and its inventory has one gap for the components without a
 // purl (the OS aside) and one per purl type no matcher reads; no licence anywhere is reported as such.
 func TestWriteCDX(t *testing.T) {
 	doc, comps, err := readSBOMString(t, "CycloneDX", cdx(`{"type":"operating-system","name":"alpine","version":"3.12.0"},
@@ -258,6 +258,8 @@ func TestWriteCDX(t *testing.T) {
 		{"type":"library","name":"left-pad","version":"1.3.0","licenses":[{"license":{"id":"MIT"}},{"expression":"MIT OR Apache-2.0"}]},
 		{"type":"library","name":"ref","version":"1","purl":"pkg:npm/ref@1","licenses":[{"license":{"id":"LicenseRef-Foo"}}]},
 		{"type":"library","name":"both","version":"1","purl":"pkg:npm/both@1","licenses":[{"license":{"name":"Acme Licence"}},{"expression":"BSD-2-Clause OR MIT"}]},
+		{"type":"library","name":"app","version":"1","purl":"pkg:npm/app@1","licenses":[{"license":{"name":"UNLICENSED"}}]},
+		{"type":"library","name":"old","version":"1","purl":"pkg:npm/old@1","licenses":[{"license":{"name":"BSD"}}]},
 		{"type":"library","name":"blob","version":"1","cpe":"cpe:2.3:a:acme:blob:1:*:*:*:*:*:*:*","licenses":[{"license":{"name":"Acme Licence"}}]},
 		{"type":"library","name":"tool","version":"2","purl":"pkg:generic/tool@2"},
 		{"type":"library","group":"@types","name":"ws","version":"8.18.2","purl":"pkg:npm/%40types/ws@8.18.2"},
@@ -284,8 +286,9 @@ func TestWriteCDX(t *testing.T) {
 		}
 	}
 	for _, want := range []string{`"specVersion":"1.6"`, `"metadata":{"component":{"name":"acme-gateway","type":"file","version":"2.4.1"}}`,
-		`{"license":{"id":"MIT"}}`, `{"license":{"name":"Acme Licence"}}`,
-		// CycloneDX 1.6: a list of licences or one expression, and an id only from the SPDX list
+		`{"license":{"name":"MIT"}}`, `{"license":{"name":"Acme Licence"}}`,
+		// CycloneDX 1.6: a list of licences or one expression, and an id only from the SPDX list, which these are not
+		`{"license":{"name":"UNLICENSED"}}`, `{"license":{"name":"BSD"}}`,
 		`"licenses":[{"expression":"MIT AND (MIT OR Apache-2.0)"}]`, `"licenses":[{"license":{"name":"LicenseRef-Foo"}}]`,
 		`"licenses":[{"expression":"LicenseRef-Acme-Licence AND (BSD-2-Clause OR MIT)"}]`,
 		// the matchers read a scoped npm package's name, and a Maven groupId, from group
@@ -311,7 +314,7 @@ func TestWriteCDX(t *testing.T) {
 			if (l.Expression != "") == (l.License != nil) || l.Expression != "" && len(c.Licenses) != 1 {
 				t.Errorf("%s: licences %+v, want a list of licences or exactly one expression", c.Name, c.Licenses)
 			}
-			if l.License != nil && strings.HasPrefix(l.License.ID, "LicenseRef-") {
+			if l.License != nil && l.License.ID != "" {
 				t.Errorf("%s: %s as an SPDX id", c.Name, l.License.ID)
 			}
 		}
