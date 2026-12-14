@@ -197,6 +197,47 @@ func TestFeedbackAIHints(t *testing.T) {
 			if all, _ := state(); stored == 0 || len(all) != len(st) {
 				t.Errorf("late hints: %d answers stored, statuses %q then %q", stored, st, all)
 			}
+			nEdits := func() int {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return f.edits
+			}
+
+			// A worker died during one request: the other answer waits for it, the sweep fails it and edits the comment.
+			s.feedback(ctx, scan(secret, dep))
+			rows, _ := ownerPool.Query(ctx, `DELETE `+jobs+` RETURNING payload`, base+project+"#pr/5")
+			var payloads [][]byte
+			for rows.Next() {
+				var p []byte
+				rows.Scan(&p)
+				payloads = append(payloads, p)
+			}
+			rows.Close()
+			e := nEdits()
+			if len(payloads) != 2 {
+				t.Fatalf("swept request: %d jobs, want 2", len(payloads))
+			}
+			if err := s.RunAI(ctx, payloads[0]); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.FailStaleAI(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, body := state(); nEdits() != e+1 || strings.Count(body, hint) != 1 || strings.Count(body, "| AI hint unavailable |") != 1 {
+				t.Errorf("swept request: %d edits (want %d), comment:\n%s", nEdits(), e+1, body)
+			}
+
+			// The PR/MR is merged or closed (its findings fixed) before the answers come in: its comment stays.
+			s.feedback(ctx, scan(secret, dep))
+			_, before = state()
+			e = nEdits()
+			if _, err := ownerPool.Exec(ctx, `UPDATE finding SET status = 'fixed', fixed_at = now() WHERE asset = $1`, base+project+"#pr/5"); err != nil {
+				t.Fatal(err)
+			}
+			runAI()
+			if _, after := state(); nEdits() != e || after != before {
+				t.Errorf("closed PR/MR: %d edits (want %d), comment:\n%s", nEdits(), e, after)
+			}
 		})
 	}
 }
