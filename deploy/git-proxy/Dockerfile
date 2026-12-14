@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's egress allow-lists (Tinyproxy as a CONNECT proxy, one container per role, BERITE_PROXY_ROLE): Git providers:
 # `clone` lets through exactly github.com + BERITE_GITLAB_URL's host, `feedback` exactly api.github.com + that
 # host, on 443 (+ that URL's port); `cloud` (as `cloud-proxy`): the configured cloud providers' API hosts on 443

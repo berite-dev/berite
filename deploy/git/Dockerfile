@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's git clone sandbox: git + busybox `sh`/`cat` + CA certificates, nothing else. The worker starts it as
 # its own uid with `sh -c <cloneScript>` (internal/scan/git.go) on BERITE_GIT_NETWORK, which is internal: the repo host
 # is reachable only through the git-proxy allow-list (compose.yaml). No entrypoint, no shell profile, no ssh client.

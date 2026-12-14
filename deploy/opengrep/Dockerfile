@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's Opengrep image: the upstream static linux release (LGPL-2.1, run only as a separate process) +
 # Berite's own rule pack at /rules, on distroless static: no shell, no package manager. Since 2.0.0 the release is one
 # statically linked binary (no bundled Python, nothing unpacked at run time, no musl loader or zlib needed), so the

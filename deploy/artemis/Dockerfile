@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's Artemis image: CERT Polska's Artemis 4.0.0 (BSD-3-Clause), which upstream runs as 54 root containers, cut
 # down to one non-root sandbox per scan run: the six modules Berite runs, Valkey and PostgreSQL for run.py to start on
 # loopback, and katana for the injection checks' crawl.

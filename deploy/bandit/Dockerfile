@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's Bandit image: Python + Bandit and its six dependencies, nothing else. Bandit parses with the running
 # Python's `ast`, so newer syntax needs a newer Python: keep the base on the newest Python release.
 # Build: docker compose build bandit (or: docker build -t berite-bandit:1.9.4-b1 deploy/bandit)

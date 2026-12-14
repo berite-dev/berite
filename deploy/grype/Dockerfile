@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's Grype image: upstream anchore/grype:v0.121.0 was built with Go 1.26.8 (grype: 2 critical + 9 high,
 # stdlib + docker/docker). This is the same Apache-2.0 release built with our Go toolchain into distroless static.
 # Build: docker compose build grype (or: docker build -t berite-grype:0.122.1 deploy/grype)

@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Build: docker build -t berite . | Roles: api, worker, all (see compose.yaml)
 
 FROM golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001 AS build
@@ -23,7 +22,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM node:26.15.0-alpine3.25@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS app
 WORKDIR /src/web/app
 COPY web/app/package.json web/app/package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no-fund
 COPY web/app/ ./
 RUN npm run build
 

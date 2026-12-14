@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Berite's ZAP image: upstream zaproxy:2.17.1 is Debian 12 + Firefox, Xvfb, webswing, awscli and two copies of
 # most add-ons (3.75 GB; grype: 45 critical + 383 high, 372 of them Debian packages). Berite only runs
 # zap-baseline.py (spider + passive rules, no browser), so this keeps upstream's /zap (same Apache-2.0 release and
