@@ -1025,15 +1025,14 @@ func (s *Service) storeSBOM(ctx context.Context, scanID, from int64, doc *sbomDo
 	return err
 }
 
-// cdxLicense is one CycloneDX licence choice: an SPDX id, a name, or an expression.
+// cdxLicense is one CycloneDX licence choice: a name or an expression.
 type cdxLicense struct {
 	License    *cdxLicenseName `json:"license,omitempty"`
 	Expression string          `json:"expression,omitempty"`
 }
 
 type cdxLicenseName struct {
-	ID   string `json:"id,omitempty"`
-	Name string `json:"name,omitempty"`
+	Name string `json:"name"`
 }
 
 var spdxID = regexp.MustCompile(`^[A-Za-z0-9.+-]+$`)
@@ -1123,12 +1122,8 @@ func writeCDX(w io.Writer, doc *sbomDoc, next func() (*sbomComponent, error)) er
 			}
 			out.Licenses = []cdxLicense{{Expression: strings.Join(parts, " AND ")}}
 		} else {
-			for _, l := range c.licenses {
-				cl := cdxLicense{License: &cdxLicenseName{Name: l}}
-				if spdxID.MatchString(l) && !strings.HasPrefix(l, "LicenseRef-") { // the schema's id is an SPDX list id
-					cl.License = &cdxLicenseName{ID: l}
-				}
-				out.Licenses = append(out.Licenses, cl)
+			for _, l := range c.licenses { // a name: the schema's id takes only SPDX list ids, and the reader keeps no list
+				out.Licenses = append(out.Licenses, cdxLicense{License: &cdxLicenseName{Name: l}})
 			}
 		}
 		if n > 0 {
