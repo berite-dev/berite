@@ -1,6 +1,5 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-import { TOKEN, signIn } from './app-helpers';
+import { TOKEN, signIn, axe0 as axeBoth, ready, noHScroll } from './app-helpers';
 
 // Cloud scanning (Prowler) + the Network panel and landing in the app UI. Isolated stack only. Works in every cloud
 // config: whether AWS is on is read from GET /v1/outbound (the worker reports it), so the same spec runs on a stack
@@ -37,14 +36,8 @@ const lastCloud = async (page: Page) => (await scans(page)).find((s) => s.cloud 
 const outbound = async (page: Page) => (await get<{ destinations: Dest[] }>(page, '/v1/outbound')).destinations;
 const awsOn = async (page: Page) => (await outbound(page)).some((d) => /^AWS cloud/.test(d.feature));
 
-async function axe0(page: Page, what: string) {
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    await page.waitForTimeout(400); // the landing's buttons animate background-color (160 ms): axe mid-transition saw a false contrast fail
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
-  }
-}
+// the landing's buttons animate background-color (160 ms): axe mid-transition saw a false contrast fail
+const axe0 = (page: Page, what: string) => axeBoth(page, what, 400);
 async function tabTo(page: Page, sel: Locator) {
   for (let i = 0; i < 200; i++) {
     await page.keyboard.press('Tab');
@@ -56,10 +49,7 @@ async function tabTo(page: Page, sel: Locator) {
   }
   throw new Error(`not reachable with Tab: ${sel}`);
 }
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
 const dd = (scope: Locator, dt: string) => scope.locator(`dt:text-is("${dt}") + dd`);
-const noHScroll = async (page: Page) =>
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll').toBeLessThanOrEqual(0);
 const n = (x: number) => x.toLocaleString('en');
 
 test('Cloud account mode, keyboard only: an unconfigured provider → the API 400 at the field + restart hint; AWS → queued or the 400', async ({ page }) => {

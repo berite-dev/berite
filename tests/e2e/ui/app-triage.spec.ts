@@ -1,6 +1,5 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-import { TOKEN, signIn } from './app-helpers';
+import { TOKEN, signIn, axe0 } from './app-helpers';
 
 // The app UI: triage keyboard-only + its accessibility tree, fix versions, coverage gaps, row names, deep links.
 // Isolated stack only, whose DB has a done scan of a real repo with 2 secret findings and unpinned Python requirements.
@@ -34,14 +33,6 @@ const mine = async (page: Page, q = '') => (await apiFindings(page, q)).filter((
 async function latestScan(page: Page, path: string): Promise<Scan | undefined> {
   return (await (await page.request.get('/v1/scans?limit=100', { headers: auth })).json()).scans
     .find((s: Scan) => s.path === path && s.status === 'done');
-}
-
-async function axe0(page: Page, what: string) {
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
-  }
 }
 
 /** Tab (or Shift+Tab) until the locator has focus; the focus must be visible. */

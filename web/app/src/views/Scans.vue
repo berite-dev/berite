@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { page, newScans, api, getRepos, startScan, importFile, isLive, stateWord, usePoll } from '../api.js'
-import { when, whenShort, duration, plural, errorText, unchecked, scanLabel, providerName, tokenText, twin, importText, bytes, shortDigest, CLOUDS, cloudName, sbomType } from '../format.js'
+import { when, whenShort, duration, plural, errorText, unchecked, scanLabel, providerName, tokenText, twin, importText, bytes, shortDigest, CLOUDS, cloudName, sbomType, dash } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 
 const router = useRouter()
@@ -115,7 +115,7 @@ async function submit() {
     mine.value = id
     live.value = `Scan ${id} of ${mode.value === 'repo_id' ? `${repo.value.full_name}@${p || 'HEAD'}${twin(repo.value.url, repoData.value.repos.map((x) => x.url))}` : mode.value === 'cloud' ? cloudName(cloud.value) : p} is queued.`
     path.value = ''
-    await refresh()
+    await refresh().catch(() => {}) // the scan has started: a failed list read must not say it hasn't
     kick()
   } catch (e) {
     // the API's own 400 text at the field ("DAST disabled", "target origin … is not in BERITE_DAST_TARGETS",
@@ -135,7 +135,7 @@ async function submitImport(p) {
     const { id, results } = await importFile(r ? { repo_id: r.id } : { path: p }, file.value)
     mine.value = id
     path.value = ''
-    await refresh()
+    await refresh().catch(() => {}) // as in submit(): the import is in
     // after refresh, which says only "is queued"; the next poll says how it went
     live.value = `Import ${id} of ${file.value.name} into ${r ? r.full_name + twin(r.url, repoData.value.repos.map((x) => x.url)) : p}: ${plural(results, 'result')}, queued.`
     kick()
@@ -156,7 +156,7 @@ async function submitSbom(name) {
     const { id, product, components, without_purl: bare } = await importFile(name ? { name } : {}, file.value, type)
     mine.value = id
     path.value = ''
-    await refresh()
+    await refresh().catch(() => {}) // as in submit(): the import is in
     live.value = `Import ${id} of ${file.value.name} as ${product}: ${plural(components, 'component')}${bare ? `, ${bare.toLocaleString('en')} without a package URL` : ''}, queued.`
     kick()
   } catch (e) {
@@ -179,7 +179,6 @@ const summary = computed(() => {
   if (s.status === 'canceled') return `The latest scan, ${s.id} of ${label(s)}, was canceled.`
   return `Scan ${s.id} of ${label(s)} is ${stateWord(s)}.`
 })
-const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
 </script>
 
 <template>

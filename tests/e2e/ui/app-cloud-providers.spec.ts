@@ -1,6 +1,5 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-import { TOKEN, signIn } from './app-helpers';
+import { TOKEN, signIn, axe0 as axeBoth, ready } from './app-helpers';
 
 // Azure and Google Cloud scans in the app UI (same views as AWS, provider words from the app: Subscription or tenant /
 // Resource ID / Location for Azure, Project / Resource / Region for GCP). Isolated stack only, with the provider configured
@@ -32,14 +31,8 @@ const on = async (page: Page, p: P) =>
 const cloudFindings = async (page: Page, p: P) =>
   (await get<{ findings: Finding[] }>(page, '/v1/findings?limit=1000&kind=cloud&status=open')).findings.filter((f) => f.asset === p);
 
-async function axe0(page: Page, what: string) {
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    await page.waitForTimeout(400);
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
-  }
-}
+// 400 ms after each scheme switch, as in app-cloud.spec.ts
+const axe0 = (page: Page, what: string) => axeBoth(page, what, 400);
 async function tabTo(page: Page, sel: Locator) {
   for (let i = 0; i < 200; i++) {
     await page.keyboard.press('Tab');
@@ -47,7 +40,6 @@ async function tabTo(page: Page, sel: Locator) {
   }
   throw new Error(`not reachable with Tab: ${sel}`);
 }
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
 const dd = (scope: Locator, dt: string) => scope.locator(`dt:text-is("${dt}") + dd`);
 const n = (x: number) => x.toLocaleString('en');
 

@@ -1,6 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-import { signIn } from './app-helpers';
+import { signIn, axe0, ready } from './app-helpers';
 
 // "Known exploited" + EPSS in the app: the row badge and EPSS %, the detail's risk with its why, the
 // "Most urgent first" order (sort=risk) and the "Known exploited" filter (kev=true), both kept in the URL hash.
@@ -38,19 +37,10 @@ async function stub(page: Page) {
   await page.route(/\/v1\/findings(\?|$)/, (r: Route) => r.fulfill({ json: { findings: FINDINGS } }));
   await page.route(/\/v1\/scans(\?|$)/, (r: Route) => r.fulfill({ json: { scans: SCANS } }));
 }
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
 const row = (page: Page, id: number) => page.locator(`tr[data-id="${id}"]`);
 const ids = async (page: Page) => (await page.locator('tbody tr[data-id]').evaluateAll((rs) => rs.map((r) => Number(r.getAttribute('data-id')))));
 const risk = (page: Page) => page.locator('aside.detail dt:text-is("Risk") + dd');
 const hash = (page: Page) => new URL(page.url()).hash;
-
-async function axe0(page: Page, what: string) {
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
-  }
-}
 
 test.beforeEach(async ({ page }) => { await stub(page); });
 

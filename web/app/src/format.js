@@ -1,5 +1,10 @@
 // Formatting shared by the views. Values stay in the API's shape; these only render them.
-import { shallowRef } from 'vue'
+import { shallowRef, nextTick } from 'vue'
+
+/** Focuses the element with this id once Vue has rendered it. */
+export const focusId = async (id) => { await nextTick(); document.getElementById(id)?.focus() }
+/** A count in en digits, or a dash for null. */
+export const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
 
 export const SEVERITIES = ['critical', 'high', 'medium', 'low']
 export const sevRank = (s) => { const i = SEVERITIES.indexOf(s); return i < 0 ? SEVERITIES.length : i }

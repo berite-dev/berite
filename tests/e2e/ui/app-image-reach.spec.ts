@@ -1,7 +1,6 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
-import { TOKEN, signIn } from './app-helpers';
+import { TOKEN, signIn, axe0, ready, noHScroll } from './app-helpers';
 
 // Container-image scans, the SPDX export, Go reachability badges + filter + gap group, and the next-rescan line in
 // the app UI. Isolated stack only: the image test starts one image scan. Needs a DB holding:
@@ -40,13 +39,6 @@ const at = (p: string | null, dir: string) => p === dir || p === `${ROOT}/${dir}
 const latestDir = async (page: Page, dir: string) => (await scans(page)).find((s) => at(s.path, dir) && s.status === 'done' && s.type === 'scan');
 const latestImage = async (page: Page, ref: string) => (await scans(page)).find((s) => s.image === ref && s.status === 'done');
 
-async function axe0(page: Page, what: string) {
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
-  }
-}
 async function tabTo(page: Page, sel: Locator) {
   for (let i = 0; i < 200; i++) {
     await page.keyboard.press('Tab');
@@ -58,13 +50,10 @@ async function tabTo(page: Page, sel: Locator) {
   }
   throw new Error(`not reachable with Tab: ${sel}`);
 }
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
 const reachBox = (page: Page) => page.getByRole('combobox', { name: /^Reachability/ });
 const count = (page: Page) => page.locator('.filters .count');
 const detail = (page: Page) => page.locator('aside.detail');
 const dd = (scope: Locator, dt: string) => scope.locator(`dt:text-is("${dt}") + dd`);
-const noHScroll = async (page: Page) =>
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll').toBeLessThanOrEqual(0);
 const n = (x: number) => x.toLocaleString('en');
 
 test('Container image mode, keyboard only: unknown ref → the API 400 at the field; a local ref → queued, list shows ref + 12-hex image ID', async ({ page }) => {

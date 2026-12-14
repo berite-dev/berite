@@ -1,6 +1,5 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-import { TOKEN, signIn } from './app-helpers';
+import { TOKEN, signIn, axe0, ready, noHScroll } from './app-helpers';
 
 // Code scanning (Bandit, gosec, SARIF import) + its severity threshold in the app UI. Isolated stack only: the import
 // test imports two small SARIF files into BERITE_E2E_CODE_PATH. Needs a DB holding:
@@ -41,13 +40,6 @@ const scans = async (page: Page) => (await get<{ scans: Scan[] }>(page, '/v1/sca
 const at = (p: string | null, dir: string) => p === dir || p === `${ROOT}/${dir}`; // the API shows paths under the root relative
 const latest = async (page: Page, dir: string) => (await scans(page)).find((s) => at(s.path, dir) && s.status === 'done' && s.type === 'scan');
 
-async function axe0(page: Page, what: string) {
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
-  }
-}
 async function tabTo(page: Page, sel: Locator) {
   for (let i = 0; i < 150; i++) {
     await page.keyboard.press('Tab');
@@ -59,13 +51,10 @@ async function tabTo(page: Page, sel: Locator) {
   }
   throw new Error(`not reachable with Tab: ${sel}`);
 }
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
 const kindBox = (page: Page) => page.getByRole('combobox', { name: /^Kind/ });
 const count = (page: Page) => page.locator('.filters .count');
 const detail = (page: Page) => page.locator('aside.detail');
 const dd = (page: Page, dt: string) => detail(page).locator(`dt:text-is("${dt}") + dd`);
-const noHScroll = async (page: Page) =>
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll').toBeLessThanOrEqual(0);
 
 test('Code kind filter: ?kind=sast deep link, label "Code", count = API, combinable with severity, rows show file:line', async ({ page }) => {
   const sast = await allFindings(page, 'kind=sast&status=all');

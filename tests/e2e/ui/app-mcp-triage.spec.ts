@@ -1,6 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-import { signIn } from './app-helpers';
+import { signIn, axe0, ready, noHScroll } from './app-helpers';
 
 // Triage over MCP in the app: the "Ignored/Restored via MCP" row badge, the "Triage: Via MCP" filter (via=mcp in
 // the URL hash), the count of MCP ignores on Findings (home) and the scan page, and the restore trace in the detail.
@@ -33,18 +32,9 @@ test.beforeEach(async ({ page }) => {
   await page.route(/\/v1\/scans(\?|$)/, (r: Route) => r.fulfill({ json: { scans: [SCAN] } }));
   await page.route(/\/v1\/scans\/1$/, (r: Route) => r.fulfill({ json: SCAN }));
 });
-const ready = (page: Page) => expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
 const row = (page: Page, id: number) => page.locator(`tr[data-id="${id}"]`);
 const ids = (page: Page) => page.locator('tbody tr[data-id]').evaluateAll((rs) => rs.map((r) => Number(r.getAttribute('data-id'))));
 const dd = (page: Page, dt: string) => page.locator(`aside.detail dt:text-is("${dt}") + dd`);
-const noHScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll').toBeLessThanOrEqual(0);
-async function axe0(page: Page, what: string) {
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
-  }
-}
 
 test('open view: MCP restore badged, REST restore and human ignore plain; the home count links to the MCP ignores', async ({ page }) => {
   await signIn(page, '#/findings');

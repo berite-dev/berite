@@ -1,7 +1,7 @@
 <script setup>
-import { ref, watch, nextTick } from 'vue'
+import { ref, watch } from 'vue'
 import { api, uploadVex, deleteVex } from '../api.js'
-import { when, plural, bytes } from '../format.js'
+import { when, plural, bytes, focusId } from '../format.js'
 
 // The asset's VEX documents (uploads and SBOM-embedded ones), an upload form and a delete with a one-step confirm.
 // tree: the asset has a scanned tree, so its own VEX files apply too; findings: every ignored finding (null = not loaded),
@@ -22,7 +22,6 @@ async function load() {
 watch(() => props.asset, () => { docs.value = null; load() }, { immediate: true })
 
 const name = (d) => d.author || d.doc_id
-const focusId = async (id) => { await nextTick(); document.getElementById(id)?.focus() }
 const live = ref('')
 
 const file = ref(null)

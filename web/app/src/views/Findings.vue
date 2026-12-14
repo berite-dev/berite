@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, all, triage, getRepos, usePoll } from '../api.js'
-import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal, VERDICTS } from '../format.js'
+import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal, VERDICTS, focusId } from '../format.js'
 import AiAnswer from '../components/AiAnswer.vue'
 
 // the severity cards: DAST's info findings get one too, so the cards add up to the list
@@ -160,7 +160,6 @@ const form = ref(null) // null = closed, else { reason, note }
 const busy = ref(false)
 const triageError = ref('')
 const triageDone = ref('') // the outcome, for the live region
-const focusId = async (id) => { await nextTick(); document.getElementById(id)?.focus() }
 function openForm() { form.value = { reason: '', note: '' }; triageError.value = ''; triageDone.value = ''; focusId('reason-fp') }
 function closeForm() { form.value = null; triageError.value = ''; focusId('ignore-btn') }
 async function setStatus(body) {

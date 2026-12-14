@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, all, page, getRepos, download, isLive, stateWord, usePoll } from '../api.js'
-import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText, cryptoText, reveal, repoProvider, prTag } from '../format.js'
+import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText, cryptoText, reveal, repoProvider, prTag, dash } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 import VexPanel from '../components/VexPanel.vue'
 
@@ -77,7 +77,6 @@ const statusLine = computed(() => {
   if (s.status === 'running') return isLive(s) ? `Running since ${when(s.started_at)}.` : `Marked running since ${when(s.started_at)}, with no update since.`
   return isLive(s) ? `Queued at ${when(s.created_at)}; it starts when the worker is free.` : `Queued at ${when(s.created_at)}, with no update since.`
 })
-const dash = (n) => (n == null ? '—' : n.toLocaleString('en'))
 // coverage gaps grouped by what was not checked (`check`; older scans have none, and theirs were all vulnerability gaps)
 const GAP_GROUPS = [
   { check: 'vulnerabilities', id: 'gaps-h', title: 'Vulnerabilities not checked', one: 'dependency', many: 'dependencies' },
