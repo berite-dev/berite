@@ -1,5 +1,6 @@
 # Go checks on every PR and every push to main: gofmt, go vet, the rule tests in the Opengrep image, the tests with the
-# race detector (the database tests against a PostgreSQL service), and Gitleaks on the PR's commits.
+# race detector (the database tests against a PostgreSQL service), and Gitleaks on the PR's commits. A second job
+# builds the Opengrep image and runs the rule tests and the Go tests on an ARM64 runner.
 name: Go
 
 on:
@@ -64,3 +65,26 @@ jobs:
         run: |
           go install github.com/zricethezav/gitleaks/v8@v8.30.1
           "$(go env GOPATH)/bin/gitleaks" git --no-banner --redact --log-opts="$BASE..$HEAD" .
+
+  # ARM64 hosts: the Opengrep image is the one scanner image with a per-architecture download, so build it here and
+  # run the pack in it, then the Go tests that need no database (TestOpengrepRules runs with the image above).
+  arm64:
+    name: ARM64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Build the Opengrep image
+        run: docker build --build-context rules=rules -t berite-opengrep:2.1.0-b1 deploy/opengrep
+      - name: The image is ARM64
+        run: test "$(docker image inspect berite-opengrep:2.1.0-b1 --format '{{.Architecture}}')" = arm64
+      - name: Rule tests
+        run: sh rules/test.sh
+      - run: go vet ./...
+      - name: go test
+        run: go test -timeout 15m ./...
