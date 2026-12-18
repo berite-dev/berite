@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-13
+revision_date: 2026-12-18
 ---
 
 # Configuration
@@ -32,7 +32,7 @@ You set these once during the [install](install.md).
 | `SCAN_UID`, `SCAN_GID` | The user and group the `worker`, `dbupdate` and `docker-guard` run as: the owner of `BERITE_SCAN_ROOT`. Never root. |
 | `DOCKER_GID` | The group that owns the Docker socket (`stat -c %g /var/run/docker.sock`). Only `docker-guard` and `docker-proxy` get it. |
 | `DOCKER_SOCKET` | Host path of the Docker socket. Default `/var/run/docker.sock`; for rootless Docker, `$XDG_RUNTIME_DIR/docker.sock`. |
-| `COMPOSE_PROFILES` | Turns on optional proxies: `git` for [repository scans](../use/repositories.md), `cloud` for [cloud accounts](../use/cloud-accounts.md), `ai` for [AI assist](#ai-assist), comma-separated for more than one (`git,cloud,ai`). |
+| `COMPOSE_PROFILES` | Turns on optional proxies: `git` for [repository scans](../use/repositories.md), `cloud` for [cloud accounts](../use/cloud-accounts.md), `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), comma-separated for more than one (`git,cloud,ai`). |
 
 ## Server
 
@@ -87,7 +87,7 @@ Dormant until you set them. Read [Repositories and pull requests](../use/reposit
 | `BERITE_GITEA_TOKEN` | worker | empty | Access token of Berite's Gitea or Forgejo user, for private clones and pull request feedback. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GITEA_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the Gitea or Forgejo webhook. Empty: `/v1/hooks/gitea` answers `404`. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GIT_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your GitLab's, Gitea's or Forgejo's HTTPS certificate, for example `/etc/berite/git-ca.pem`. Covers both: put both CAs in the file if they differ. Needs `BERITE_GITLAB_URL` or `BERITE_GITEA_URL`. Trusted only for the hosts in those two settings, next to the public CAs; github.com, the vulnerability data update and cloud scans never trust it. For gitlab.com, leave `BERITE_GITLAB_URL` empty, or gitlab.com trusts the CA too. Certificates only: a file that also holds a private key is refused. The path must be plain, without `..` or `.`. Compose mounts it read-only at the same path, and a path that doesn't exist stops `docker compose up`. See [A private certificate authority](../use/repositories.md#a-private-certificate-authority). |
-| `BERITE_PUBLIC_URL` | worker | empty | The URL your team opens Berite at. Pull request statuses and comments link to `<url>/app/#/scans/<id>`. |
+| `BERITE_PUBLIC_URL` | worker | empty | The URL your team opens Berite at. Pull request statuses and comments link to `<url>/app/#/scans/<id>`, and [OpenProject work packages](../use/openproject.md) to `<url>/app/#/findings?f=<id>&status=all`. |
 | `BERITE_REPO_MAX_BYTES` | worker | `2147483648` (2 GiB) | Largest repository tree a scan checks out. Bigger fails with `repo_too_large`. |
 | `BERITE_REPO_MAX_FILES` | worker | `300000` | Most files a scanned repository may have. More fails with `repo_too_large`. |
 | `BERITE_GIT_NETWORK` | worker, docker-guard | `berite_git` | The internal Docker network clone containers join. Compose creates it. |
@@ -137,6 +137,22 @@ The worker reaches the model only through `ai-proxy`, which lets through the hos
 
 **What leaves your machine:** for each button you press, one request to that endpoint with the finding's facts (kind, title, severity, rule, CWE, file and line, package and versions) and up to 20 lines of code above and below it, with secrets masked. Never whole files, other findings, settings or tokens. Over `http://` the request and the key travel unencrypted, so use `https://` for any endpoint that isn't on this machine or your own network. The endpoint is listed in [What leaves your network](outbound.md).
 
+## OpenProject
+
+Off until you set `BERITE_OPENPROJECT_URL`. Then **Send to OpenProject** on a finding creates one work package in an OpenProject project you pick. Read [Send to OpenProject](../use/openproject.md) first: it needs a dedicated OpenProject user with the Member role in those projects, and that user's API token.
+
+The worker reaches OpenProject only through `git-api-proxy`, which lets through the host and port of `BERITE_OPENPROJECT_URL` and nothing else. Turn it on with `openproject` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,openproject`; `git` starts it too.
+
+| Setting | Service | Default | What it does |
+|---|---|---|---|
+| `BERITE_OPENPROJECT_URL` | api, worker, git-api-proxy | empty (off) | Your OpenProject, `https://host[:port]` with no path, for example `https://openproject.example.org`. `http://`, a path (OpenProject under a sub-path), a user name or password, a query and a fragment are refused. |
+| `BERITE_OPENPROJECT_TOKEN` | worker | empty | The API token of Berite's OpenProject user. Needs `BERITE_OPENPROJECT_URL`. Only the worker gets it; it is never logged, stored or returned by the API. |
+| `BERITE_OPENPROJECT_CA_FILE` | worker | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your OpenProject's HTTPS certificate, for example `/etc/berite/openproject-ca.pem`. Trusted only for OpenProject's host, next to the public CAs. Needs `BERITE_OPENPROJECT_URL`; refused for `openproject.com` hosts, whose certificates are public. Certificates only: a file that also holds a private key is refused. Compose mounts it read-only at the same path. |
+
+Send to OpenProject gives the worker a third database connection: a worker `DATABASE_URL` of your own needs `pool_max_conns=4` or more, or the worker doesn't start. The one Compose builds has it.
+
+**What leaves your machine:** for each click, one work package with the finding's severity, kind, title, rule ids, location, fixed-in versions, vulnerability ids, CWE, asset and a link to it in Berite (from `BERITE_PUBLIC_URL`). Never code, evidence, descriptions or secrets. The full list is in [What's sent](../use/openproject.md#whats-sent). The host is listed in [What leaves your network](outbound.md).
+
 ## Scanner images
 
 The worker starts these images for each scan, and `docker-guard` starts no others. Compose builds them and sets each variable for both, so you only change them when you build your own image. Each must match the image of the Compose service with the same scanner name. The worker never pulls an image: a missing one fails the scan with `sandbox_error`.
@@ -165,4 +181,4 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 
 `DATABASE_URL` is the PostgreSQL connection string. Compose builds one per service from the passwords above, so you don't set it yourself in a Compose install.
 
-Compose also sets `BERITE_PROXY_ROLE` and `BERITE_CLOUD_PROVIDERS` on the proxy containers itself, and gives `ai-proxy` only `BERITE_AI_BASE_URL`. Leave them alone.
+Compose also sets `BERITE_PROXY_ROLE` and `BERITE_CLOUD_PROVIDERS` on the proxy containers itself, gives `ai-proxy` only `BERITE_AI_BASE_URL`, and `git-api-proxy` only the Git host URLs and `BERITE_OPENPROJECT_URL`. Leave them alone.

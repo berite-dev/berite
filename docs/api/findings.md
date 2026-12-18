@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-13
+revision_date: 2026-12-18
 ---
 
 # Findings
@@ -193,3 +193,111 @@ curl -s -X POST -H "$auth" http://127.0.0.1:8080/v1/findings/38/ai/triage
 | `internal_error` | Berite failed before sending the request; the worker's log says why |
 
 A failed request isn't retried: ask again with `?again=1`.
+
+## Send to OpenProject
+
+When [OpenProject](../run/configuration.md#openproject) is on, a finding can become one work package in an OpenProject project. The api only records the request; the worker creates the work package in the background, so poll the finding's state for the link. See [Send to OpenProject](../use/openproject.md) for what is sent and how to set it up.
+
+### OpenProject and its projects
+
+`GET /v1/openproject` says whether it is on and lists the projects the worker last read: the active projects where Berite's OpenProject user may add work packages, cut to 500.
+
+```sh
+curl -s -H "$auth" http://127.0.0.1:8080/v1/openproject
+```
+
+```json
+{"enabled":true,"error":null,"host":"openproject.berite.test:8443","message":null,"projects":[{"id":3,"name":"Demo app","identifier":"demo-app"},{"id":4,"name":"Website","identifier":"website"}],"refreshed_at":"2026-12-18T19:08:37.892313Z","token_set":true}
+```
+
+While `BERITE_OPENPROJECT_URL` is unset, the answer is `{"enabled":false}` and nothing else.
+
+| Field | Meaning |
+|---|---|
+| `host` | `BERITE_OPENPROJECT_URL`'s host and port |
+| `token_set` | Whether the worker has `BERITE_OPENPROJECT_TOKEN`. `null` until a worker has started with OpenProject on |
+| `projects` | `id`, `name` and `identifier` of each project, as OpenProject has them. Names are cut to 100 characters. Show them as text, never as HTML |
+| `refreshed_at` | When the worker last read the list successfully |
+| `error`, `message` | Why the last refresh failed, with OpenProject's own message when there is one; `projects` then still holds the last good list. The `error` values are those of a [failed send](#a-findings-work-package) |
+
+### Refresh the project list
+
+`POST /v1/openproject/refresh` takes no body and asks the worker to read the list again, which takes about a second. Poll `GET /v1/openproject` until `refreshed_at` or `error` changes.
+
+```json
+{"status":"queued"}
+```
+
+| Answer | Why |
+|---|---|
+| `202 {"status":"queued"}` | Asked |
+| `409 {"error":"OpenProject is off: set BERITE_OPENPROJECT_URL and BERITE_OPENPROJECT_TOKEN"}` | OpenProject is off |
+
+### Send a finding
+
+`POST /v1/findings/{id}/openproject` with the project's `id` from `GET /v1/openproject`:
+
+```sh
+curl -s -X POST -H "$auth" -H 'Content-Type: application/json' \
+  -d '{"project_id":3}' http://127.0.0.1:8080/v1/findings/3/openproject
+```
+
+```json
+{"status":"pending","project_id":3,"project_name":"Demo app","work_package_id":null,"url":null,"error":null,"message":null,"requested_at":"2026-12-18T19:08:42.683161Z","sent_at":null,"suggested_project_id":3}
+```
+
+A finding is sent once. Before it creates a work package, the worker looks for the one Berite already made for this finding (by its `[Berite <id>]` subject prefix and its author), in any project, so retries never make a second one. When it finds one, the finding links it, and `project_id` and `project_name` say where it is, even if you asked for another project.
+
+| Answer | Why |
+|---|---|
+| `202` + the state | Queued: a first send, or a failed one sent again |
+| `200` + the state | Nothing queued: the finding is already `sent` (the answer has the link) or `pending` |
+| `202` + the state, with `?again=1` | A sent finding checked again. If its work package still exists, the link stays and nothing is created; if it was deleted, the worker creates a new one and replaces the link |
+| `400 {"error":"project_id must be a project from GET /v1/openproject"}` | The project isn't in the last list. Refresh it first if you have since added Berite's user to the project |
+| `400 {"error":"invalid JSON body: want {\"project_id\": N}"}` | The body isn't that JSON |
+| `400 {"error":"again must be 1"}` | `again` has another value |
+| `404 {"error":"not found"}` | No such finding |
+| `409 {"error":"OpenProject is off: set BERITE_OPENPROJECT_URL and BERITE_OPENPROJECT_TOKEN"}` | OpenProject is off |
+| `415 {"error":"Content-Type must be application/json"}` | The body isn't sent as JSON |
+
+### A finding's work package
+
+`GET /v1/findings/{id}/openproject` returns the state the send above returns. Poll it while `status` is `pending`; the worker gives up on a send after 60 seconds.
+
+```json
+{
+  "status": "sent",
+  "project_id": 3,
+  "project_name": "Demo app",
+  "work_package_id": 39,
+  "url": "https://openproject.berite.test:8443/work_packages/39",
+  "error": null,
+  "message": null,
+  "requested_at": "2026-12-18T19:08:42.683161Z",
+  "sent_at": "2026-12-18T19:08:45.748729Z",
+  "suggested_project_id": 3
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `status` | `none` (never sent), `pending`, `sent` or `failed` |
+| `url` | `<BERITE_OPENPROJECT_URL>/work_packages/<work_package_id>`. A failed send may keep the link of an earlier one: use it only when `status` is `sent` |
+| `requested_at`, `sent_at` | The last request; when the work package was first linked. A check that keeps the link keeps `sent_at` |
+| `suggested_project_id` | The project the last finding of the same repository, image or target went to, while it is still in the list; else `null` |
+| `error`, `message` | For a failed send: a class, and OpenProject's own message when there is one |
+
+`400 {"error":"id must be a positive integer"}` and `404 {"error":"not found"}` as above.
+
+| `error` | Means |
+|---|---|
+| `openproject_off` | The worker has no `BERITE_OPENPROJECT_TOKEN` |
+| `openproject_auth` | OpenProject refused the token (401), for example `You did not provide the correct credentials.` |
+| `openproject_forbidden` | Berite's user may not add work packages in that project (403), for example `You are not authorized to access this resource.` |
+| `openproject_invalid` | OpenProject refused the work package (422), for example for a required custom field |
+| `openproject_cert` | OpenProject's certificate isn't trusted: `the OpenProject server's certificate isn't trusted: set BERITE_OPENPROJECT_CA_FILE` |
+| `openproject_unreachable` | No connection: DNS, connect, a 20-second timeout, or the egress proxy, for example `GET /work_packages: proxyconnect tcp: … connect: connection refused` when the proxy isn't running |
+| `openproject_error` | OpenProject failed (5xx) or answered something else |
+| `interrupted` | The worker stopped before the send finished |
+
+A failed send isn't retried: send again with the same `POST`.

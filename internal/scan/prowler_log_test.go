@@ -211,6 +211,23 @@ func TestOutboundProxies(t *testing.T) {
 		}
 	}
 
+	// OpenProject: the feedback role (the worker's own calls) gets exactly BERITE_OPENPROJECT_URL's host:port, the
+	// clone role never; /v1/outbound lists it once
+	opURL := "BERITE_OPENPROJECT_URL=https://op.example.org:8443"
+	op, err := NewOpenProject(envOf("BERITE_OPENPROJECT_URL", strings.TrimPrefix(opURL, "BERITE_OPENPROJECT_URL=")))
+	gh, gl, gt, _ := NewGitHosts(envOf())
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone, feedback := filter("BERITE_PROXY_ROLE=clone", opURL), filter("BERITE_PROXY_ROLE=feedback", opURL)
+	d := append(outbound(map[string]bool{"github": true, "gitlab": true}, []GitHost{gh, gl, gt}, nil, nil), op.outbound()...)
+	same("openproject", slices.Concat(listed(d, "GitHub"), listed(d, "GitLab"), listed(d, "OpenProject")),
+		slices.Compact(slices.Sorted(slices.Values(slices.Concat(clone, feedback)))))
+	if slices.ContainsFunc(clone, func(l string) bool { return strings.Contains(l, "example") }) || len(listed(d, "OpenProject")) != 1 ||
+		!slices.Contains(feedback, `^op\.example\.org:8443$`) {
+		t.Errorf("OpenProject: clone %v, feedback %v, outbound %v", clone, feedback, listed(d, "OpenProject"))
+	}
+
 	key := gcpKeyFile(t, googleKey)
 	ociKey, _ := ociKeyFile(t)
 	vars := map[string]string{"BERITE_AWS_ACCESS_KEY_ID": "a", "BERITE_AWS_SECRET_ACCESS_KEY": "b", "BERITE_AZURE_TENANT_ID": "t",

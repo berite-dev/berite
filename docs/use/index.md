@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-13
+revision_date: 2026-12-18
 ---
 
 # Use Berite
@@ -31,6 +31,7 @@ Everything you can do in the app, you can also do with the [API](../api/index.md
 - [What Berite checks](checks.md): the scanners and what each one looks for.
 - [Findings](findings.md), [Triage](triage.md) and [Coverage gaps](coverage-gaps.md): reading and working through the results.
 - [AI assist](ai-assist.md): ask a model you choose to explain a finding, suggest a fix or give a triage hint.
+- [Send to OpenProject](openproject.md): turn a finding into a work package in an OpenProject project.
 - [Exports](exports.md): SBOM and SARIF files.
 - [Repositories and pull requests](repositories.md), [Web apps](web-apps.md), [Cloud accounts](cloud-accounts.md), [Container images](container-images.md) and [Scheduled rescans](rescans.md).
 - [Import an SBOM](sbom-import.md): check the components of software you can't scan yourself.

@@ -62,37 +62,46 @@ func GitCA(getenv func(string) string, gl, gt *GitHost) error {
 	if set[gl] && slices.Contains([]string{"github.com:443", "api.github.com:443"}, hostPort(gl.Host)) {
 		return errors.New("BERITE_GIT_CA_FILE: BERITE_GITLAB_URL is github.com's, which never trusts a private CA")
 	}
-	roots, err := x509.SystemCertPool()
+	c, err := caClient("BERITE_GIT_CA_FILE", f)
 	if err != nil {
-		roots = x509.NewCertPool()
+		return err
 	}
-	bad := errors.New("BERITE_GIT_CA_FILE: want the absolute path of a PEM CA file the worker can read")
-	var b []byte
-	// never reads a FIFO or device; docker-guard binds only a clean path
-	if regularFile(f) && filepath.Clean(f) == f {
-		b, _ = os.ReadFile(f)
-	}
-	// the file is mounted into every GitLab/Gitea clone: certificates only, never a key (no block is printed)
-	for blk, rest := pem.Decode(b); blk != nil; blk, rest = pem.Decode(rest) {
-		if strings.Contains(blk.Type, "PRIVATE KEY") {
-			return errors.New("BERITE_GIT_CA_FILE: holds a private key; keep only the CA certificate(s)")
-		}
-		if blk.Type != "CERTIFICATE" {
-			return bad
-		}
-	}
-	if !roots.AppendCertsFromPEM(b) {
-		return bad
-	}
-	t := http.DefaultTransport.(*http.Transport).Clone() // keeps HTTPS_PROXY (git-api-proxy)
-	t.TLSClientConfig = &tls.Config{RootCAs: roots}
-	c := &http.Client{Timeout: gitHTTP.Timeout, CheckRedirect: gitHTTP.CheckRedirect, Transport: t}
 	for h, on := range set {
 		if on {
 			h.CA, h.client = f, c
 		}
 	}
 	return nil
+}
+
+// caClient is gitHTTP trusting the system roots plus the PEM CA file f (setting names it in errors): a clean absolute
+// path to a regular file of certificates only, never a key.
+func caClient(setting, f string) (*http.Client, error) {
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		roots = x509.NewCertPool()
+	}
+	bad := errors.New(setting + ": want the absolute path of a PEM CA file the worker can read")
+	var b []byte
+	// never reads a FIFO or device; docker-guard binds only a clean path
+	if regularFile(f) && filepath.Clean(f) == f {
+		b, _ = os.ReadFile(f)
+	}
+	// BERITE_GIT_CA_FILE is mounted into every GitLab/Gitea clone: certificates only, never a key (no block is printed)
+	for blk, rest := pem.Decode(b); blk != nil; blk, rest = pem.Decode(rest) {
+		if strings.Contains(blk.Type, "PRIVATE KEY") {
+			return nil, errors.New(setting + ": holds a private key; keep only the CA certificate(s)")
+		}
+		if blk.Type != "CERTIFICATE" {
+			return nil, bad
+		}
+	}
+	if !roots.AppendCertsFromPEM(b) {
+		return nil, bad
+	}
+	t := http.DefaultTransport.(*http.Transport).Clone() // keeps HTTPS_PROXY (git-api-proxy)
+	t.TLSClientConfig = &tls.Config{RootCAs: roots}
+	return &http.Client{Timeout: gitHTTP.Timeout, CheckRedirect: gitHTTP.CheckRedirect, Transport: t}, nil
 }
 
 // caConfig points git at the system roots plus the CA file (cloneScript's /tmp/ca.pem) for h's origin (h.Web) only.
