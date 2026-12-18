@@ -126,7 +126,7 @@ for (const scheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto('/docs/run/configuration/');
     const button = page.getByRole('button', { name: 'Navigation' });
-    expect(await tabTo(page, (el) => el.matches('label[for="__drawer"]'), 3), 'menu button reached by Tab').toBe(true);
+    expect(await tabTo(page, (el) => el.matches('[data-md-component="drawer"]'), 3), 'menu button reached by Tab').toBe(true);
     await expect(button).toBeFocused();
     await expect(button).toHaveAttribute('aria-expanded', 'false');
     expect(await button.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe('none');
