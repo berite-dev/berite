@@ -318,7 +318,7 @@ func nucleiDone(stderr string) error {
 var artemis = scanner{
 	name:    "artemis",
 	title:   "Artemis",
-	image:   "berite-artemis:4.0.0-b5",
+	image:   "berite-artemis:4.0.0-b6",
 	cmd:     []string{"bruter,vcs,directory_index"},
 	kind:    "dast",
 	version: "4.0.0",
@@ -332,7 +332,7 @@ var artemis = scanner{
 var artemisInject = scanner{
 	name:    "artemis-inject",
 	title:   "Artemis injection checks",
-	image:   "berite-artemis:4.0.0-b5",
+	image:   "berite-artemis:4.0.0-b6",
 	cmd:     []string{"sql_injection_detector,lfi_detector,command_injection_detector"},
 	kind:    "dast",
 	version: "4.0.0",
@@ -848,11 +848,11 @@ func scrub(s string) string {
 //	dast/zap-addons/         *.zap files ZAP loads at start
 //	dast/metadata.json       release, digest and template count (the guard compares against it)
 const (
-	nucleiTemplatesRelease = "v10.5.1"
+	nucleiTemplatesRelease = "v10.5.4"
 	nucleiTemplatesURL     = "https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/" + nucleiTemplatesRelease + ".tar.gz"
-	nucleiTemplatesSHA256  = "30fe1cfaced4635f886e4a2673641bba86998dceec28e468274524e789aa56eb"
-	minTemplates           = 5000      // v10.5.1 has 14104 .yaml files; far fewer is damage
-	maxTemplates           = 256 << 20 // unpacked bytes; v10.5.1 is ~46 MB
+	nucleiTemplatesSHA256  = "403b5f3f23386ff59f044f374206125f75d8f777af844c53af12e498a8dc88e2"
+	minTemplates           = 5000      // v10.5.4 has 14633 .yaml files; far fewer is damage
+	maxTemplates           = 256 << 20 // unpacked bytes; v10.5.4 is ~48 MB
 	zapAddon               = "pscanrulesBeta-beta-50.zap"
 	zapAddonURL            = "https://github.com/zaproxy/zap-extensions/releases/download/pscanrulesBeta-v50/" + zapAddon
 )

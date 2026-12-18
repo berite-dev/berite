@@ -14,16 +14,16 @@ import (
 	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
-// Grant v0.8.0 (Apache-2.0, Anchore) lists the licenses of every package in the scan's own Syft SBOM (no
+// Grant v0.8.1 (Apache-2.0, Anchore) lists the licenses of every package in the scan's own Syft SBOM (no
 // second catalog). Grant's allow-list policy is not used: Berite applies its own deny-list policy (licensePolicy).
 var grant = scanner{
 	name:    "grant",
 	title:   "Grant",
-	image:   "docker.io/anchore/grant:v0.8.0@sha256:b1496c1b94608176e6c515108dbc54851b8e6cda5cf7f97b4a4f2a4792e93714",
+	image:   "docker.io/anchore/grant:v0.8.1@sha256:8d6f61ec8223d65864e5933f73ed46abbe88845463beed01c86f042ad4a9f174",
 	cmd:     []string{"list", "/in/sbom.cdx.json", "-o", "json"}, // no -q: with it Grant prints only a count
 	env:     []string{"TMPDIR=/tmp", "HOME=/tmp"},
 	kind:    "license",
-	version: "0.8.0",
+	version: "0.8.1",
 }
 
 // DefaultLicenseDeny is BERITE_LICENSE_DENY's default: source-available licenses, not open source.
