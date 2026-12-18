@@ -52,7 +52,7 @@ const forgejoImage = "data.forgejo.org/forgejo/forgejo@sha256:39362ab93a94c0c9b8
 // once the model answered, one escaped hint line in the comment; a hint that comes after a newer commit's scan is
 // dropped. The token reaches Gitea
 // and appears nowhere else: not in the Docker API requests, the log, the DB, the clone dir or the blob dir. Needs
-// DATABASE_URL, BERITE_VULNDB_DIR, the Docker socket, the git image (BERITE_GIT_IMAGE or berite-git:2.54.1), the
+// DATABASE_URL, BERITE_VULNDB_DIR, the Docker socket, the git image (BERITE_GIT_IMAGE or berite-git:2.56.1), the
 // pinned Gitea and Forgejo images, the git-proxy image compose.yaml names (`docker compose build git-proxy`) and git on
 // the host. Sends nothing off this host. Forgejo (a Gitea fork) runs the same steps with the Gitea settings and route,
 // its webhook of Forgejo's own type.

@@ -4,8 +4,8 @@
 # add-on set) minus webswing, superseded add-on copies and OAST, plus its Python API client, on Alpine
 # with a headless JRE 17 and Python. Run time: as upstream (`sh -c '<wrapper in dast.go>'`), Java heap capped by the
 # wrapper's -Xmx640m inside the sandbox's 1 GiB.
-# Build: docker compose build zap (or: docker build -t berite-zap:2.17.1-b1 deploy/zap)
-# Gate:  grype docker:berite-zap:2.17.1-b1 --fail-on high -c deploy/zap/grype.yaml (accepted add-on jars, sqlite CLI, busybox 1.38.0; with reasons)
+# Build: docker compose build zap (or: docker build -t berite-zap:2.17.1-b2 deploy/zap)
+# Gate:  grype docker:berite-zap:2.17.1-b2 --fail-on high -c deploy/zap/grype.yaml (accepted add-on jars, with reasons)
 
 FROM ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c AS upstream
 USER root
@@ -25,7 +25,7 @@ RUN sed -i "s/'-host', '0.0.0.0'/'-host', '127.0.0.1', '-config', 'callback.loca
     cp -a zapv2 zaproxy-* requests requests-* urllib3 urllib3-* certifi certifi-* idna idna-* \
       charset_normalizer charset_normalizer-* six.py six-* /opt/zap-py/
 
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # shortcut: apk packages float within Alpine 3.25 (security fixes only); pin versions if a rebuild must be bit-identical.
 # bash: zap.sh; python3 + yaml: zap-baseline.py. Its API client (zapv2) and requests stack are upstream's pure-Python
 # copies (Alpine's py3-urllib3/certifi lag behind: grype high). zlib and openssl: minimums at the gated versions.

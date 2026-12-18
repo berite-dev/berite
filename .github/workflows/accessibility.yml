@@ -29,7 +29,7 @@ jobs:
       report: ${{ steps.test.outputs.report }}
     services:
       postgres:
-        image: postgres:19.0-alpine3.24@sha256:49d9f0e13889c07cc04f112a627f3a8804eaf61a01048f646de94e54eca54a04
+        image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
         env:
           POSTGRES_PASSWORD: ci-only # a throwaway database inside this job
         ports: ['5432:5432']
@@ -54,11 +54,11 @@ jobs:
             .github/workflows/accessibility.yml)
           if [ -n "$files" ]; then ui=run; printf '%s\n' "$files"; else ui=skip; echo 'No UI change: nothing to check.'; fi
           echo "ui=$ui" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.changes.outputs.ui == 'run'
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.changes.outputs.ui == 'run'
         with:
           node-version-file: .nvmrc
