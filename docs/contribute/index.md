@@ -90,6 +90,10 @@ echo "fix(scan): keep a scan running when Syft runs out of memory" | npx commitl
 
 Releases come from these messages. On every push to `main`, [release-please](https://github.com/googleapis/release-please) reads the commits since the last release and keeps one release pull request up to date, with the next version and the changelog. A `fix` makes a patch release (0.1.0 → 0.1.1) and a `feat` a minor release (0.1.0 → 0.2.0). Until 1.0, a breaking change makes a minor release too. Other types don't make a release. Merging the release pull request creates the tag and a GitHub Release with the notes. No images are published.
 
+## Branches
+
+Pull requests from forks go to the `dev` branch: a fork's PR to `main` fails the commit messages check, and changing its base to `dev` runs the checks again. Before a release, the maintainers move `dev` to `main` with every PR's message, so each merged PR keeps its own line in the changelog.
+
 ## Next
 
 - [Architecture](architecture.md): how the pieces fit.

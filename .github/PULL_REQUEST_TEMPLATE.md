@@ -1,4 +1,4 @@
-<!-- The PR title becomes the commit on main: `type(scope): one sentence`, e.g. `fix(scan): keep a scan running when Syft runs out of memory`. -->
+<!-- The PR title becomes the squash commit: `type(scope): one sentence`, e.g. `fix(scan): keep a scan running when Syft runs out of memory`. From a fork, open the PR against the dev branch. -->
 
 ## Description
 

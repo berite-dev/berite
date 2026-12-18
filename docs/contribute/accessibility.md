@@ -117,7 +117,7 @@ docker stop berite-a11y-db
 - act runs jobs on the host network by default. Your own Berite on `127.0.0.1:8080` or PostgreSQL on `:5432` would then answer the job instead of its own. The commands below run the job inside the network of a throwaway PostgreSQL container.
 - act's runner image has no `psql`, which the workflow uses. Add it.
 - act publishes service ports on every interface. Bind them to `127.0.0.1` in a copy of the workflow.
-- The job compares your branch's commits with `main`, like on a PR, so commit your change first. With no UI file in that diff, every step after the first two skips.
+- The job compares your branch's commits with `dev`, the base of a contributor's PR, so commit your change first. With no UI file in that diff, every step after the first two skips.
 
 From the root of the repository:
 
@@ -125,8 +125,8 @@ From the root of the repository:
 A=$(mktemp -d)
 sed -E "s/ports: \['([0-9]+):([0-9]+)'\]/ports: ['127.0.0.1:\1:\2']/" \
   .github/workflows/accessibility.yml > "$A/accessibility.yml"
-printf '{"pull_request":{"number":1,"head":{"ref":"local","sha":"%s"},"base":{"ref":"main","sha":"%s"}}}\n' \
-  "$(git rev-parse HEAD)" "$(git merge-base origin/main HEAD)" > "$A/event.json"
+printf '{"pull_request":{"number":1,"head":{"ref":"local","sha":"%s"},"base":{"ref":"dev","sha":"%s"}}}\n' \
+  "$(git rev-parse HEAD)" "$(git merge-base origin/dev HEAD)" > "$A/event.json"
 printf '%s\n' 'FROM catthehacker/ubuntu:act-24.04' \
   'RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*' \
   | docker build -q -t berite-act-runner:24.04 -

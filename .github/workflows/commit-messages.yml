@@ -1,5 +1,6 @@
-# The PR title becomes the squash commit on main, so it must follow the commit rule in
-# commitlint.config.mjs; so must each commit in the PR. Title edits re-run only this check.
+# The PR title becomes the squash commit, so it must follow the commit rule in commitlint.config.mjs; so must each
+# commit in the PR. A fork's PR must target dev (CONTRIBUTING.md); changing the base re-runs this check, like a title
+# edit.
 name: Commit messages
 
 on:
@@ -19,6 +20,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Base branch
+        if: github.event.pull_request.head.repo.full_name != github.repository && github.base_ref == 'main'
+        run: |
+          echo "::error::Pull requests from forks go to the dev branch. Edit the PR and change its base to dev."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
