@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-09
+revision_date: 2026-12-18
 ---
 
 # Security model
@@ -58,8 +58,9 @@ The guard itself still holds the socket, so an attacker who found a flaw in it w
 - Secrets in findings are redacted. Secret findings never store the secret, and code snippets of credential rules have every string literal masked.
 - Tokens and cloud keys stay in the worker. They are never written to the database, logs, API answers or findings. Git gets the token through a short-lived file that only exists while it runs.
 - **AI assist** (off by default) reaches its model only through `ai-proxy`, which lets through the host and port of `BERITE_AI_BASE_URL` and refuses everything else: plain HTTP for an `http://` URL, a tunnel for `https://`. The proxy never gets `BERITE_AI_API_KEY`, and the worker masks secrets before it sends a finding's code; see [AI assist](configuration.md#ai-assist).
+- **Send to OpenProject** (off by default) reaches OpenProject only through `git-api-proxy`, which lets through the host and port of `BERITE_OPENPROJECT_URL` over HTTPS and nothing else, and never follows a redirect. OpenProject's tokens have no scopes, so give Berite a user of its own that is only a Member of the projects it sends to; see [Send to OpenProject](../use/openproject.md#1-a-user-for-berite-in-openproject). Scanned text can't mention or notify anyone there, and no code, evidence or secret is sent.
 - **Finding fingerprints are keyed** with `BERITE_FINGERPRINT_KEY`, so a database dump doesn't let anyone confirm a guessed secret offline.
-- **Certificates:** Berite trusts the public certificate authorities. Each CA file setting adds a CA for a few hosts only. `BERITE_GIT_CA_FILE` is for your GitLab and Gitea hosts: their clones and pull request feedback trust it next to the public CAs. `BERITE_AZURE_CA_FILE` and `BERITE_OCI_CA_FILE` are for that cloud emulator only, instead of the public CAs. Whoever holds the private key of a CA you add can pose as those hosts to Berite, so add only the CA that signed their certificates.
+- **Certificates:** Berite trusts the public certificate authorities. Each CA file setting adds a CA for a few hosts only. `BERITE_GIT_CA_FILE` is for your GitLab and Gitea hosts: their clones and pull request feedback trust it next to the public CAs. `BERITE_AZURE_CA_FILE` and `BERITE_OCI_CA_FILE` are for that cloud emulator only, instead of the public CAs. `BERITE_OPENPROJECT_CA_FILE` is for your OpenProject's host only, next to the public CAs. Whoever holds the private key of a CA you add can pose as those hosts to Berite, so add only the CA that signed their certificates.
 
 ## Your part
 

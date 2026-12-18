@@ -136,6 +136,10 @@ func run(ctx context.Context, role string) error {
 	if svc.GitHub, svc.GitLab, svc.Gitea, err = scan.NewGitHosts(os.Getenv); err != nil {
 		return err
 	}
+	// Both roles: the api answers 409 while BERITE_OPENPROJECT_URL is unset; the token and CA go to the worker.
+	if svc.OpenProject, err = scan.NewOpenProject(os.Getenv); err != nil {
+		return err
+	}
 	// Both roles read the rescan interval (the worker rescans, the api shows next_rescan_at); "" = off.
 	if svc.RescanInterval, err = rescanInterval(os.Getenv("BERITE_RESCAN_INTERVAL")); err != nil {
 		return err
@@ -185,6 +189,10 @@ func run(ctx context.Context, role string) error {
 		svc.DASTNetwork = env("BERITE_DAST_NETWORK", "berite_dast")
 		svc.GitHub.Token, svc.GitLab.Token, svc.Gitea.Token = os.Getenv("BERITE_GITHUB_TOKEN"), os.Getenv("BERITE_GITLAB_TOKEN"), os.Getenv("BERITE_GITEA_TOKEN")
 		if err := scan.GitCA(os.Getenv, &svc.GitLab, &svc.Gitea); err != nil {
+			return err
+		}
+		svc.OpenProject.Token = os.Getenv("BERITE_OPENPROJECT_TOKEN")
+		if err := scan.OpenProjectCA(os.Getenv, &svc.OpenProject); err != nil {
 			return err
 		}
 		svc.GitNetwork, svc.CloneDir = env("BERITE_GIT_NETWORK", "berite_git"), absEnv("BERITE_CLONE_DIR", "/var/lib/berite/clones")
@@ -245,7 +253,7 @@ func run(ctx context.Context, role string) error {
 		} else if n > 0 {
 			slog.Warn("stale scans marked failed", "n", n)
 		}
-		failStaleAI(ctx, svc)
+		failStaleRequests(ctx, svc)
 		// sandboxes an earlier run of this worker left when it died mid-scan (no job of this run has started yet)
 		if n, err := svc.Docker.RemoveLeftovers(ctx); err != nil {
 			slog.Warn("sandboxes left by an earlier run not removed", "err", err)
@@ -258,15 +266,22 @@ func run(ctx context.Context, role string) error {
 		if err := svc.ReportClouds(ctx); err != nil {
 			return fmt.Errorf("report cloud providers: %w", err)
 		}
-		// one LISTEN connection per queue worker (scans, AI) plus one for the jobs: a smaller pool hangs the first job
-		if n := pool.Config().MaxConns; n < 3 {
-			return fmt.Errorf("worker: the database pool needs at least 3 connections, DATABASE_URL has pool_max_conns=%d", n)
+		if err := svc.ReportOpenProject(ctx); err != nil {
+			return fmt.Errorf("report OpenProject: %w", err)
+		}
+		// one LISTEN connection per queue worker (scans, AI, OpenProject) plus one for the jobs: a smaller pool hangs the first job
+		if n := pool.Config().MaxConns; n < 4 {
+			return fmt.Errorf("worker: the database pool needs at least 4 connections, DATABASE_URL has pool_max_conns=%d", n)
 		}
 		w := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.JobKind: svc.RunJob}, Lease: timeout}
 		wg.Go(func() { w.Run(ctx) })
 		// AI calls on their own worker: one at a time, never behind a scan. Off, it fails each request at once.
 		aiw := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.AIJobKind: svc.RunAI}, Lease: svc.AI.Timeout + time.Minute}
 		wg.Go(func() { aiw.Run(ctx) })
+		// OpenProject sends and project refreshes on their own worker: a click never waits behind a scan or an AI call.
+		opw := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.OpenProjectSendJob: svc.RunOpenProjectSend,
+			scan.OpenProjectProjectsJob: svc.RunOpenProjectProjects}, Lease: 2 * time.Minute}
+		wg.Go(func() { opw.Run(ctx) })
 		wg.Go(func() { svc.RunRescans(ctx) }) // returns at once when BERITE_RESCAN_INTERVAL is empty
 		// a worker killed on a job's last attempt leaves its scan and files until the lease ends: sweep them
 		wg.Go(func() {
@@ -279,7 +294,7 @@ func run(ctx context.Context, role string) error {
 					if _, err := svc.FailStale(ctx); err != nil && ctx.Err() == nil {
 						slog.Error("fail stale scans", "err", err)
 					}
-					failStaleAI(ctx, svc)
+					failStaleRequests(ctx, svc)
 				}
 			}
 		})
@@ -303,12 +318,18 @@ func run(ctx context.Context, role string) error {
 	return err
 }
 
-// failStaleAI logs FailStaleAI's outcome; the worker runs it at start and with the stale-scan sweep.
-func failStaleAI(ctx context.Context, svc *scan.Service) {
+// failStaleRequests logs FailStaleAI's and FailStaleOpenProject's outcomes; the worker runs it at start and with the
+// stale-scan sweep.
+func failStaleRequests(ctx context.Context, svc *scan.Service) {
 	if n, err := svc.FailStaleAI(ctx); err != nil && ctx.Err() == nil {
 		slog.Error("fail stale AI requests", "err", err)
 	} else if n > 0 {
 		slog.Warn("AI requests a dead worker left pending marked failed", "n", n)
+	}
+	if n, err := svc.FailStaleOpenProject(ctx); err != nil && ctx.Err() == nil {
+		slog.Error("fail stale OpenProject sends", "err", err)
+	} else if n > 0 {
+		slog.Warn("OpenProject sends a dead worker left pending marked failed", "n", n)
 	}
 }
 
@@ -423,6 +444,10 @@ func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) ht
 	mux.HandleFunc("PATCH /v1/findings/{id}", v1(svc.Triage))
 	mux.HandleFunc("POST /v1/findings/{id}/ai/{action}", v1(svc.AIAsk))
 	mux.HandleFunc("GET /v1/findings/{id}/ai", v1(svc.AIResults))
+	mux.HandleFunc("GET /v1/findings/{id}/openproject", v1(svc.OpenProjectFinding))
+	mux.HandleFunc("POST /v1/findings/{id}/openproject", v1(svc.OpenProjectSend))
+	mux.HandleFunc("GET /v1/openproject", v1(svc.OpenProjectInfo))
+	mux.HandleFunc("POST /v1/openproject/refresh", v1(svc.OpenProjectRefresh))
 	mux.HandleFunc("POST /v1/imports", v1(svc.Import))
 	mux.HandleFunc("POST /v1/repos", v1(svc.CreateRepo))
 	mux.HandleFunc("GET /v1/repos", v1(svc.ListRepos))

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-09
+revision_date: 2026-12-18
 ---
 
 # What leaves your network
@@ -23,6 +23,7 @@ All of them are HTTPS on port 443 unless a port is named.
 | OCI: `<service>.<region>.oraclecloud.com` for audit, database, iaas, kms, notification, objectstorage and telemetry; `<service>.<region>.oci.oraclecloud.com` for cloudguard-cp-api, events, filestorage, functions, identity, logging and query; `analytics.<region>.ocp.oraclecloud.com`, `integration.<region>.ocp.oraclecloud.com`, `<vault>-management.kms.<region>.oraclecloud.com` and `idcs-<id>.identity.oraclecloud.com` (identity domains) | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and the OCI API key settings | Off |
 | Your web app targets (`BERITE_DAST_TARGETS`) | The web app scanners (ZAP, Nuclei, Artemis) | the allow-list | Off. Targets must be containers on the internal DAST network, so this traffic never leaves the host. |
 | The host and port of `BERITE_AI_BASE_URL`, over HTTP or HTTPS as the URL says | The `worker`'s AI assist calls, through `ai-proxy` | `COMPOSE_PROFILES=ai` and `BERITE_AI_BASE_URL` | Off |
+| The host and port of `BERITE_OPENPROJECT_URL` | The `worker`'s [Send to OpenProject](../use/openproject.md) calls, through `git-api-proxy` | `COMPOSE_PROFILES=openproject` (or `git`), `BERITE_OPENPROJECT_URL` and `BERITE_OPENPROJECT_TOKEN` | Off |
 | The sources the Dockerfiles pin: Docker Hub, `gcr.io`, `ghcr.io`, `pypi.org` and `files.pythonhosted.org`, `dl-cdn.alpinelinux.org`, `proxy.golang.org`, `registry.npmjs.org`, GitHub release downloads and source archives (`codeload.github.com`) | Your Docker daemon and the build steps | `docker compose build` or `up --build` | Only when you build |
 
 An endpoint setting (`BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BERITE_GCP_ENDPOINT_URL` or `BERITE_OCI_ENDPOINT_URL`) is for an emulator container on `BERITE_CLOUD_NETWORK`, for tests. That provider's scans reach it directly, never through `cloud-proxy`. Nothing outside that network can be reached: a real cloud endpoint or an S3-compatible store on your LAN fails the scan with `cloud_unreachable`. But every container attached to that network can be reached by those scans, so attach only the emulators. A host Prowler still has built in fails there instead of going out: Azure scans look up the tenant name on `graph.microsoft.com`, which shows up as a coverage gap on `azure_provider`. `GET /v1/outbound` lists only the endpoint hosts; with the Azure, GCP and OCI emulator settings of the [Configuration](configuration.md#cloud-accounts) examples:
@@ -72,6 +73,12 @@ The API can't see which Compose profiles are on, so it always lists the public c
 {"host":"gitea.berite.test:3000","feature":"Gitea repo scans (clone, API, PR/MR feedback)","internal":false}
 ```
 
+Your OpenProject is listed only while `BERITE_OPENPROJECT_URL` is set; with `BERITE_OPENPROJECT_URL=https://openproject.berite.test:8443` (a test install):
+
+```json
+{"host":"openproject.berite.test:8443","feature":"OpenProject work packages (Send to OpenProject)","internal":false}
+```
+
 ## No internet at all
 
-With no Git or cloud settings, the only outbound traffic is `dbupdate`. You can stop running it and copy the vulnerability data in instead; see [Air-gapped installs](vulnerability-data.md#air-gapped-installs).
+With no Git, cloud, AI or OpenProject settings, the only outbound traffic is `dbupdate`. You can stop running it and copy the vulnerability data in instead; see [Air-gapped installs](vulnerability-data.md#air-gapped-installs).

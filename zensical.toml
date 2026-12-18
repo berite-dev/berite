@@ -35,6 +35,7 @@ nav = [
     "use/findings.md",
     "use/triage.md",
     "use/ai-assist.md",
+    "use/openproject.md",
     "use/coverage-gaps.md",
     "use/exports.md",
     "use/repositories.md",

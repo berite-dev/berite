@@ -80,5 +80,6 @@ func (s *Service) Outbound(w http.ResponseWriter, r *http.Request) {
 	if u, err := url.Parse(s.AI.BaseURL); err == nil && s.AI.Enabled() {
 		dests = append(dests, destination{Host: u.Host, Feature: "AI assist (BERITE_AI_BASE_URL)"})
 	}
+	dests = append(dests, s.OpenProject.outbound()...)
 	web.JSON(w, http.StatusOK, map[string]any{"destinations": dests})
 }

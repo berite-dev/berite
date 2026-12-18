@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-11
+revision_date: 2026-12-18
 ---
 
 # Troubleshooting
@@ -117,6 +117,14 @@ Read it with `docker compose logs worker` (or `api`), fix `.env`, and run `docke
 | `BERITE_GIT_CA_FILE: holds a private key; keep only the CA certificate(s)` | The file has a private key next to the certificate. Write a copy with the `CERTIFICATE` blocks only and point the setting at it. |
 | `BERITE_GIT_CA_FILE needs BERITE_GITLAB_URL or BERITE_GITEA_URL: it is trusted only for those hosts` | Set your GitLab's or Gitea's URL, or empty `BERITE_GIT_CA_FILE`. |
 | `BERITE_GIT_CA_FILE: BERITE_GITLAB_URL is github.com's, which never trusts a private CA` | Set `BERITE_GITLAB_URL` to your GitLab, or empty it. |
+| `BERITE_OPENPROJECT_URL: want https://<host>[:port] (no path, no credentials)` | Use `https://`, your OpenProject's host and a port from 1 to 65535 or none, for example `https://openproject.example.org`. OpenProject under a sub-path, such as `https://example.org/openproject`, isn't supported. |
+| `BERITE_OPENPROJECT_TOKEN and BERITE_OPENPROJECT_CA_FILE need BERITE_OPENPROJECT_URL: …` | Set `BERITE_OPENPROJECT_URL`, or empty all three OpenProject settings. |
+| `BERITE_OPENPROJECT_CA_FILE: BERITE_OPENPROJECT_URL is OpenProject's cloud, which never needs a private CA` | Empty `BERITE_OPENPROJECT_CA_FILE`. |
+| `BERITE_OPENPROJECT_CA_FILE: want the absolute path of a PEM CA file the worker can read` | Give the absolute path of a file that starts with `-----BEGIN CERTIFICATE-----`, not a folder, a relative path or a path with `..` or `.` in it. |
+| `BERITE_OPENPROJECT_CA_FILE: holds a private key; keep only the CA certificate(s)` | Write a copy with the `CERTIFICATE` blocks only and point the setting at it. |
+| `worker: the database pool needs at least 4 connections, DATABASE_URL has pool_max_conns=3` | Your own worker `DATABASE_URL` needs `pool_max_conns=4` or more. |
+
+A send to OpenProject that fails says why in the app; see [Send to OpenProject → Troubleshooting](../use/openproject.md#troubleshooting).
 
 `docker compose up` itself stops early when a required value is missing, with a message such as `set BERITE_API_TOKEN in .env`.
 

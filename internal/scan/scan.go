@@ -87,6 +87,8 @@ type Service struct {
 	CloudMinInterval time.Duration
 	// AI assist (ai.go), both roles: the api answers 409 while it is off and records the model; the worker calls it.
 	AI ai.Config
+	// Send to OpenProject (openproject.go): the URL in both roles ("" = off), the token and CA in the worker only.
+	OpenProject OpenProject
 }
 
 // Create handles POST /v1/scans {"path": "...", "include_untracked": false}, {"target": "http(s)://…"},
