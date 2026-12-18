@@ -4,7 +4,8 @@
 # (no scanner images in CI, so the one test that needs a real scan's SBOM skips itself).
 # A merge gate: it runs on every PR so it can be a required check, and a violation fails it. A PR that changes none of
 # the UI paths skips the steps and passes in seconds. A second job, which runs none of the PR's code, posts the result
-# as one PR comment and updates it on every push.
+# as one PR comment and updates it on every push. A fork's PR gets a read-only token, so it gets no comment; the run's
+# summary has the same report.
 name: Accessibility
 
 on:
@@ -112,7 +113,9 @@ jobs:
           code=0
           npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' --project chromium --retries 1 \
             --reporter=line,json || code=$?
-          { echo 'report<<EOF_A11Y_REPORT'; node a11y-report.mjs "$PLAYWRIGHT_JSON_OUTPUT_NAME" "$RUN_URL"; echo 'EOF_A11Y_REPORT'; } >> "$GITHUB_OUTPUT"
+          report=$(node a11y-report.mjs "$PLAYWRIGHT_JSON_OUTPUT_NAME" "$RUN_URL")
+          printf '%s\n' "$report" >> "$GITHUB_STEP_SUMMARY"
+          { echo 'report<<EOF_A11Y_REPORT'; printf '%s\n' "$report"; echo 'EOF_A11Y_REPORT'; } >> "$GITHUB_OUTPUT"
           exit "$code"
       - name: Server log
         if: failure()
@@ -121,10 +124,10 @@ jobs:
   comment:
     name: Post the accessibility result on the PR
     needs: a11y
-    if: always() && needs.a11y.outputs.ui != 'skip' # a PR without UI changes gets no comment
+    # A PR without UI changes gets no comment. A fork's PR can't get one: its token is read-only.
+    if: always() && needs.a11y.outputs.ui != 'skip' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    continue-on-error: true # a fork's PR gets a read-only token: no comment, still no failure
     permissions:
       pull-requests: write
     steps:
