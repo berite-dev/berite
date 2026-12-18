@@ -16,6 +16,7 @@ export default defineConfig({
     { name: 'health', testMatch: 'setup/*.spec.ts' },
     { name: 'api', testMatch: 'api/*.spec.ts', dependencies: ['health'] },
     { name: 'chromium', testMatch: 'ui/*.spec.ts', use: devices['Desktop Chrome'], dependencies: ['health'] },
+    { name: 'firefox', testMatch: 'ui/*.spec.ts', use: devices['Desktop Firefox'], dependencies: ['health'] },
     // Independent of the health gate: an unhealthy container is exactly what the healthcheck test must report.
     { name: 'container', testMatch: 'container/*.spec.ts' },
     // The live berite.dev and docs.berite.dev (site-check.yml). Only with SITE_CHECK=1, so a plain run never reaches

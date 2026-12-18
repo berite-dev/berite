@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import { TOKEN, signIn, axe0 } from './app-helpers';
+import { TOKEN, signIn, axe0, axNodes } from './app-helpers';
 
 // The app UI: triage keyboard-only + its accessibility tree, fix versions, coverage gaps, row names, deep links.
 // Isolated stack only, whose DB has a done scan of a real repo with 2 secret findings and unpinned Python requirements.
@@ -49,17 +49,6 @@ async function tabTo(page: Page, sel: Locator, key = 'Tab') {
 }
 const focusedId = (page: Page) => page.evaluate(() => document.activeElement?.id ?? '');
 
-/** The unignored accessibility tree (CDP), as role/name/description triples. */
-async function axTree(page: Page) {
-  const cdp = await page.context().newCDPSession(page);
-  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
-  await cdp.detach();
-  return nodes.filter((n: any) => !n.ignored).map((n: any) => ({
-    role: n.role?.value as string, name: String(n.name?.value ?? ''), description: String(n.description?.value ?? ''),
-    checked: n.properties?.find((p: any) => p.name === 'checked')?.value?.value,
-  }));
-}
-
 /** Keyboard only: Scans link → Directory → Enter; waits for the live line. */
 async function keyboardScan(page: Page, path: string) {
   await page.goto('/app/#/findings');
@@ -105,12 +94,12 @@ test('triage, keyboard only: ignore both secrets as false positive → rescan ke
       expect(await focusedId(page)).toBe('ignore-btn');
       await page.keyboard.press('Enter');
       // the form in the accessibility tree
-      const ax = await axTree(page);
+      const ax = await axNodes(page.locator('body'));
       const has = (role: string, name: string) => ax.find((x) => x.role === role && x.name === name);
       expect(has('form', 'Ignore this finding'), 'form named').toBeTruthy();
       expect(has('group', 'Why ignore it?'), 'radio group named by its legend').toBeTruthy();
       expect(has('radio', 'False positive') && has('radio', 'Accepted risk'), 'both reasons are radios').toBeTruthy();
-      expect(has('textbox', 'Note (optional)')?.description).toContain('Up to 500 characters');
+      await expect(page.getByRole('textbox', { name: 'Note (optional)', exact: true })).toHaveAccessibleDescription(/Up to 500 characters/);
       expect(has('button', 'Ignore finding') && has('button', 'Cancel')).toBeTruthy();
       // submit with no reason: the error is announced and focus goes back to the reasons
       await page.keyboard.press('Tab'); // → note
@@ -141,8 +130,8 @@ test('triage, keyboard only: ignore both secrets as false positive → rescan ke
     await expect(detail.locator('[aria-live="polite"]').last()).toHaveText('Ignored as false positive. Later scans keep it ignored.');
     await expect(detail).toContainText('ignored, as false positive');
     await expect(detail.locator('dt:text-is("Note") + dd')).toHaveText(note);
-    const restore = (await axTree(page)).find((x) => x.role === 'button' && x.name === 'Restore');
-    expect(restore?.description, 'Restore says what it does').toBe('Makes it open again, so it counts in scans.');
+    await expect(page.getByRole('button', { name: 'Restore', exact: true }).first(), 'Restore says what it does')
+      .toHaveAccessibleDescription('Makes it open again, so it counts in scans.');
     if (n === 0) await axe0(page, 'ignored finding detail (Restore)');
   }
   const ignored = (await mine(page, '&status=ignored'));
@@ -261,7 +250,7 @@ test('every finding row has a distinct screen-reader name, Any status', async ({
   await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
   while (await page.getByRole('button', { name: /^Show \d+ more$/ }).count()) await page.getByRole('button', { name: /^Show \d+ more$/ }).click();
   const rows = await page.locator('tbody .rowbtn').count();
-  const names = (await axTree(page)).filter((x) => x.role === 'button').map((x) => x.name);
+  const names = (await axNodes(page.locator('body'))).filter((x) => x.role === 'button').map((x) => x.name);
   const rowNames = await page.locator('tbody .rowbtn').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? e.textContent));
   expect(rowNames.length).toBe(rows);
   expect(new Set(rowNames).size, 'distinct row names').toBe(rows);

@@ -212,6 +212,8 @@ test('Network panel lists exactly GET /v1/outbound (per feature, "your network" 
 });
 
 test('landing: the self-hosted promise replaced "sealed and offline"; axe 0 dark + light', async ({ page }) => {
+  // reduced motion: axe scrolls sections into view, and a 700 ms fade-in caught mid-way fails contrast at random
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
   await expect(page.locator('.promise')).toHaveText('Self-hosted: your code, findings and credentials stay on your servers.');
   const text = await page.locator('body').innerText();

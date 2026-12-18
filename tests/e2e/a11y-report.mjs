@@ -6,21 +6,32 @@ const [file, runUrl] = process.argv.slice(2)
 const report = JSON.parse(readFileSync(file, 'utf8'))
 const failed = []
 const flakyTitles = [] // failed, then passed on the retry: listed, but not as a failure
+const perBrowser = {} // project → { status: count }; the health gate runs once, for no browser
 const walk = (suite) => {
   for (const s of suite.suites ?? []) walk(s)
   for (const spec of suite.specs ?? []) for (const t of spec.tests ?? []) {
-    if (t.status === 'flaky') flakyTitles.push(spec.title)
+    const p = t.projectName
+    if (p !== 'health') (perBrowser[p] ??= {})[t.status] = (perBrowser[p][t.status] ?? 0) + 1
+    const title = `${p} › ${spec.title}`
+    if (t.status === 'flaky') flakyTitles.push(title)
     if (t.status !== 'unexpected') continue
     // axe failures print the expected-empty list as a diff: each `+   "rule: target"` line is one violation
     const msg = (t.results?.at(-1)?.error?.message ?? '').replace(/\x1b\[[0-9;]*m/g, '')
     const rules = msg.split('\n').map((l) => /^\s*\+\s+"(.+)",?$/.exec(l)?.[1]?.replace(/\\"/g, '"')).filter(Boolean)
-    failed.push({ title: spec.title, detail: rules.length ? rules : [msg.split('\n').find((l) => l.trim())?.trim() ?? 'see the run log'] })
+    failed.push({ title, detail: rules.length ? rules : [msg.split('\n').find((l) => l.trim())?.trim() ?? 'see the run log'] })
   }
 }
 walk(report)
-const { expected = 0, unexpected = 0, flaky = 0, skipped = 0 } = report.stats ?? {}
+const counts = ({ expected = 0, unexpected = 0, flaky = 0, skipped = 0 }) =>
+  `${unexpected ? `**${unexpected} failed** · ` : ''}${expected} passed · ${skipped} skipped${flaky ? ` · ${flaky} flaky` : ''}`
 const md = ['<!-- berite-a11y -->', '### Accessibility check (WCAG 2.2 AA)', '']
-md.push(unexpected ? `⚠️ **${unexpected} failed** · ${expected} passed · ${skipped} skipped${flaky ? ` · ${flaky} flaky` : ''}` : `✅ ${expected} passed · ${skipped} skipped${flaky ? ` · ${flaky} flaky` : ''}`)
+md.push(`${report.stats?.unexpected ? '⚠️' : '✅'} ${counts(report.stats ?? {})}`)
+const browsers = Object.entries(perBrowser).map(([b, c]) => [b, counts(c)])
+if (browsers.length > 1) {
+  md.push('')
+  if (new Set(browsers.map(([, c]) => c)).size === 1) md.push(`Each of ${browsers.map(([b]) => b).join(', ')}: ${browsers[0][1]}`)
+  else for (const [b, c] of browsers) md.push(`- ${b}: ${c}`)
+}
 if (failed.length) {
   md.push('', '| Check | What axe or the test found |', '|---|---|')
   const cell = (s) => s.replace(/\|/g, '\\|').replace(/`/g, "'").slice(0, 300)
