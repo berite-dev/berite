@@ -160,20 +160,20 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | Setting | Compose default |
 |---|---|
 | `BERITE_GITLEAKS_IMAGE` | `berite-gitleaks:8.30.1-b1` |
-| `BERITE_SYFT_IMAGE` | `berite-syft:1.57.2-b1` |
-| `BERITE_GRYPE_IMAGE` | `berite-grype:0.122.1` (also used by `dbupdate`) |
-| `BERITE_OSV_IMAGE` | `berite-osv-scanner:2.7.1-b1` |
+| `BERITE_SYFT_IMAGE` | `berite-syft:1.58.0-b1` |
+| `BERITE_GRYPE_IMAGE` | `berite-grype:0.124.0-b1` (also used by `dbupdate`) |
+| `BERITE_OSV_IMAGE` | `berite-osv-scanner:2.8.0-b1` |
 | `BERITE_TRIVY_IMAGE` | `berite-trivy:0.77.0` |
-| `BERITE_GRANT_IMAGE` | `berite-grant:0.8.0-b1` |
+| `BERITE_GRANT_IMAGE` | `berite-grant:0.8.1-b1` |
 | `BERITE_BANDIT_IMAGE` | `berite-bandit:1.9.4-b2` |
 | `BERITE_GOSEC_IMAGE` | `berite-gosec:2.30.0-b1` |
-| `BERITE_OPENGREP_IMAGE` | `berite-opengrep:2.1.0-b1` |
+| `BERITE_OPENGREP_IMAGE` | `berite-opengrep:2.2.0-b1` |
 | `BERITE_GOVULNCHECK_IMAGE` | `berite-govulncheck:1.11.0` |
 | `BERITE_ZAP_IMAGE` | `berite-zap:2.17.1-b2` |
 | `BERITE_NUCLEI_IMAGE` | `berite-nuclei:3.11.1-b1` |
-| `BERITE_ARTEMIS_IMAGE` | `berite-artemis:4.0.0-b5` (built only with `artemis` in `COMPOSE_PROFILES`) |
+| `BERITE_ARTEMIS_IMAGE` | `berite-artemis:4.0.0-b6` (built only with `artemis` in `COMPOSE_PROFILES`) |
 | `BERITE_GIT_IMAGE` | `berite-git:2.56.1` |
-| `BERITE_PROWLER_IMAGE` | `berite-prowler:5.54.0-b2` |
+| `BERITE_PROWLER_IMAGE` | `berite-prowler:5.55.0-b1` |
 
 `BERITE_OPENGREP_RULES` (worker, not passed by Compose) mounts a folder of code rules over the image's own, for rule development; see [Adding a code rule](../contribute/rules.md).
 

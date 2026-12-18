@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,10 +47,10 @@ var (
 	syft = scanner{
 		name:    "syft",
 		title:   "Syft",
-		image:   "docker.io/anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a",
+		image:   "docker.io/anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03",
 		cmd:     []string{"scan", "dir:/src", "-o", "cyclonedx-json", "-q"},
 		env:     []string{"SYFT_CHECK_FOR_APP_UPDATE=false", "TMPDIR=/tmp"},
-		version: "1.57.2",
+		version: "1.58.0",
 	}
 	// GRYPE_DB_VALIDATE_AGE=false: BERITE_VULNDB_MAX_AGE (vulndb_stale) is the only age rule; Grype's own 120h
 	// build-age check would fail every scan, silently under -q, once an install raises it past 5 days.
@@ -57,21 +58,21 @@ var (
 	grype = scanner{
 		name:    "grype",
 		title:   "Grype",
-		image:   "docker.io/anchore/grype:v0.122.1@sha256:661583704a253c0448ed63998b5ea2cd9d5a76ee71eedc4aed439b8ce3e93a1c",
+		image:   "docker.io/anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77",
 		cmd:     []string{"sbom:/in/sbom.cdx.json", "-o", "json", "-q"},
 		env:     []string{"GRYPE_DB_CACHE_DIR=/db", "GRYPE_DB_AUTO_UPDATE=false", "GRYPE_DB_VALIDATE_AGE=false", "GRYPE_CHECK_FOR_APP_UPDATE=false", "TMPDIR=/tmp", "GOMEMLIMIT=900MiB"},
 		kind:    "dependency",
-		version: "0.122.1",
+		version: "0.124.0",
 	}
 	// Exit 1 = vulns found, 128 = no packages in the SBOM; both are successful scans.
 	osv = scanner{
 		name:    "osv-scanner",
 		title:   "OSV-Scanner",
-		image:   "ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde",
+		image:   "ghcr.io/google/osv-scanner:v2.8.0@sha256:ac5adadd5ad1bedcb2b09b68f7955084237754dbcc2cb77220fdb05d3d71cb7e",
 		cmd:     []string{"scan", "source", "--offline", "--verbosity", "error", "--format", "json", "-L", "/in/sbom.cdx.json"},
 		env:     []string{"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/db", "TMPDIR=/tmp"},
 		kind:    "dependency",
-		version: "2.7.1",
+		version: "2.8.0",
 		exits:   []int{1, 128},
 	}
 )
@@ -79,28 +80,44 @@ var (
 // stdlibFix rewrites the Go stdlib component's CycloneDX version from Syft's "go1.27.3" to "1.27.3" (its purl's
 // version) while the SBOM streams to disk. OSV-Scanner matches on the component version, and "go1.27.3" is no
 // Go semver, so it would match every stdlib advisory; Grype and SBOM consumers get the purl form too.
+// A toolchain built with a GOEXPERIMENT stamps "go1.27.5-X:nodwarf5" (purl "1.27.5-X%3Anodwarf5"): as a semver
+// prerelease Grype matched no advisory and OSV-Scanner every one fixed in 1.27.5, so the suffix is cut everywhere.
 // shortcut: a byte match on Syft's compact encoder output ("name" right before "version"; stdlib has no group);
 // TestStdlibSBOM runs the pinned Syft to catch a format change. Upgrade to a token rewrite if Syft's output varies.
 type stdlibFix struct {
 	w    io.Writer
-	tail []byte // last len(stdlibFrom)-1 bytes, which may start a match split across writes
+	tail []byte // the last stdlibHold bytes, which may start a match split across writes
 }
 
-var stdlibFrom, stdlibTo = []byte(`"name":"stdlib","version":"go`), []byte(`"name":"stdlib","version":"`)
+// stdlibRe's matches are at most stdlibHold bytes long; ${1}${2}${3}${4} is the fixed text of either alternative.
+var stdlibRe = regexp.MustCompile(`("name":"stdlib","version":")go([^"]{1,64}?)(?:-X:[^"]{1,64})?(")|` +
+	`(pkg:golang/stdlib@[^"?@]{1,64}?)-X%3A[^"?&]{1,64}`)
+
+const stdlibHold = 256
 
 func (f *stdlibFix) Write(p []byte) (int, error) {
-	buf := bytes.ReplaceAll(append(f.tail, p...), stdlibFrom, stdlibTo) // always a fresh copy
-	keep := min(len(buf), len(stdlibFrom)-1)
-	if _, err := f.w.Write(buf[:len(buf)-keep]); err != nil {
+	buf := append(f.tail, p...)
+	cut := len(buf) - stdlibHold // a match starting before cut is complete in buf
+	out := make([]byte, 0, len(buf))
+	pos := 0
+	for _, m := range stdlibRe.FindAllSubmatchIndex(buf, -1) {
+		if m[0] >= cut {
+			break
+		}
+		out = stdlibRe.Expand(append(out, buf[pos:m[0]]...), []byte("${1}${2}${3}${4}"), buf, m)
+		pos = m[1]
+	}
+	end := max(pos, cut)
+	if _, err := f.w.Write(append(out, buf[pos:end]...)); err != nil {
 		return 0, err
 	}
-	f.tail = append(f.tail[:0], buf[len(buf)-keep:]...)
+	f.tail = append([]byte{}, buf[end:]...)
 	return len(p), nil
 }
 
 // flush writes the held-back tail; call once after the last Write.
 func (f *stdlibFix) flush() error {
-	_, err := f.w.Write(f.tail)
+	_, err := f.w.Write(stdlibRe.ReplaceAll(f.tail, []byte("${1}${2}${3}${4}")))
 	return err
 }
 

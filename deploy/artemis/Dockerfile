@@ -1,15 +1,16 @@
 # Berite's Artemis image: CERT Polska's Artemis 4.0.0 (BSD-3-Clause), which upstream runs as 54 root containers, cut
 # down to one non-root sandbox per scan run: the six modules Berite runs, Valkey and PostgreSQL for run.py to start on
 # loopback, and katana for the injection checks' crawl.
-# Build: COMPOSE_PROFILES=artemis docker compose build artemis (or: docker build -t berite-artemis:4.0.0-b5 deploy/artemis)
-# Gate:  grype docker:berite-artemis:4.0.0-b5 --fail-on high
+# Build: COMPOSE_PROFILES=artemis docker compose build artemis (or: docker build -t berite-artemis:4.0.0-b6 deploy/artemis)
+# Gate:  grype docker:berite-artemis:4.0.0-b6 --fail-on high
 # Pins: base images by digest; apk packages by version; Artemis by sha256; its Python packages (requirements.txt) and
 #   the build tools for its two sdist-only ones (build.txt) by version and sha256, regenerated as requirements.in and
 #   build.in say; katana by version, verified by the go command against go.sum / sum.golang.org.
 
 FROM golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001 AS katana
 # Artemis 4.0.0 pins katana v1.7.0 (MIT) in its docker/go.mod; 1.9.0 keeps every flag crawling.py passes and already
-# requires the fixed brotli, compress, x/net and pgx that 1.7.0 needed a `go get` for.
+# requires the fixed brotli, compress, x/net and pgx that 1.7.0 needed a `go get` for. x/net 0.64.0 fixes
+# GO-2026-7051 (idna); drop the `go get` once katana requires it.
 ARG KATANA_VERSION=v1.9.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
@@ -17,6 +18,7 @@ RUN go telemetry off
 RUN \
     dir=$(go mod download -json github.com/projectdiscovery/katana@${KATANA_VERSION} | sed -n 's/^\t"Dir": "\(.*\)",$/\1/p') && \
     cp -r "$dir" /src && chmod -R u+w /src && cd /src && \
+    go get golang.org/x/net@v0.64.0 && \
     go build -trimpath -o /out/katana -ldflags="-s -w" ./cmd/katana
 
 FROM python:3.13.18-alpine3.25@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e

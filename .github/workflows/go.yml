@@ -43,7 +43,7 @@ jobs:
       - run: go vet ./...
       # Built as the Dockerfile header says (compose needs a .env); about a minute, most of it the release download.
       - name: Build the Opengrep image
-        run: docker build --build-context rules=rules -t berite-opengrep:2.1.0-b1 deploy/opengrep
+        run: docker build --build-context rules=rules -t berite-opengrep:2.2.0-b1 deploy/opengrep
       # Every rule's ruleid:/ok: lines; a missing image fails here too (docker run can't pull it), never skips.
       - name: Rule tests
         run: sh rules/test.sh
@@ -80,9 +80,9 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Build the Opengrep image
-        run: docker build --build-context rules=rules -t berite-opengrep:2.1.0-b1 deploy/opengrep
+        run: docker build --build-context rules=rules -t berite-opengrep:2.2.0-b1 deploy/opengrep
       - name: The image is ARM64
-        run: test "$(docker image inspect berite-opengrep:2.1.0-b1 --format '{{.Architecture}}')" = arm64
+        run: test "$(docker image inspect berite-opengrep:2.2.0-b1 --format '{{.Architecture}}')" = arm64
       - name: Rule tests
         run: sh rules/test.sh
       - run: go vet ./...

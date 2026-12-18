@@ -489,6 +489,34 @@ func TestCheckVulnDB(t *testing.T) {
 	}
 }
 
+// TestStdlibFix: Syft's stdlib component loses its "go" prefix, and a GOEXPERIMENT suffix ("-X:nodwarf5", in the
+// purl and bom-ref "-X%3Anodwarf5") is cut so matchers see the plain Go version; nothing else changes, at every
+// split of the stream across writes.
+func TestStdlibFix(t *testing.T) {
+	pad := strings.Repeat(`{"name":"x","version":"go1"},`, 40) // longer than the held-back tail
+	for _, c := range []struct{ in, want string }{
+		{`"name":"stdlib","version":"go1.27.3","purl":"pkg:golang/stdlib@1.27.3"`, `"name":"stdlib","version":"1.27.3","purl":"pkg:golang/stdlib@1.27.3"`},
+		{`{"bom-ref":"pkg:golang/stdlib@1.27.5-X%3Anodwarf5?package-id=1","name":"stdlib","version":"go1.27.5-X:nodwarf5",` +
+			`"purl":"pkg:golang/stdlib@1.27.5-X%3Anodwarf5"}`,
+			`{"bom-ref":"pkg:golang/stdlib@1.27.5?package-id=1","name":"stdlib","version":"1.27.5","purl":"pkg:golang/stdlib@1.27.5"}`},
+		{`"name":"stdlib","version":"go1.28rc1"`, `"name":"stdlib","version":"1.28rc1"`},
+		{`"version":"go1.26.0","name":"stdlib"`, `"version":"go1.26.0","name":"stdlib"`},                   // other key order: left as is
+		{`"purl":"pkg:golang/example.com/x@1.0.0-X%3Aa"`, `"purl":"pkg:golang/example.com/x@1.0.0-X%3Aa"`}, // not stdlib
+	} {
+		in, want := pad+c.in+pad, pad+c.want+pad
+		for _, size := range []int{1, 7, len(in)} {
+			var b strings.Builder
+			f := &stdlibFix{w: &b}
+			for s := range slices.Chunk([]byte(in), size) {
+				f.Write(s)
+			}
+			if f.flush(); b.String() != want {
+				t.Errorf("%d-byte writes of %s:\n got %s", size, c.in, strings.TrimSuffix(strings.TrimPrefix(b.String(), pad), pad))
+			}
+		}
+	}
+}
+
 // fakeBundle replaces dir/trivy with a checks bundle of n .rego files (plus a non-.rego file) whose metadata.json
 // records count (0 = no RegoFiles, as older dbupdate versions wrote it).
 func fakeBundle(t *testing.T, dir string, n, count int) {

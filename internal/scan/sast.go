@@ -72,14 +72,14 @@ var (
 	opengrep = scanner{
 		name:  "opengrep",
 		title: "Opengrep",
-		image: "berite-opengrep:2.1.0-b1",
+		image: "berite-opengrep:2.2.0-b1",
 		cmd: []string{"scan", "--config", "/rules", "--json", "--verbose", "--no-rewrite-rule-ids",
 			"--disable-nosem", "--x-ignore-semgrepignore-files", "--no-git-ignore", "--taint-intrafile",
 			"--exclude", "node_modules", "--exclude", ".git", "--exclude-minified-files",
 			"--jobs", "2", "--timeout", "10", "--max-memory", "700", "/src"},
 		env:     []string{"HOME=/tmp", "TMPDIR=/tmp"},
 		kind:    "sast",
-		version: "2.1.0",
+		version: "2.2.0",
 	}
 )
 

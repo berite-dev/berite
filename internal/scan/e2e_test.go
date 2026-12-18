@@ -256,14 +256,17 @@ func TestStdlibMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	comp := func(v string) string { // as Syft v1.55.0 writes a stdlib found in a Go binary
+	comp := func(v, x string) string { // as Syft v1.58.0 writes a stdlib found in a Go binary; x: a GOEXPERIMENT suffix
+		p := v + strings.ReplaceAll(x, ":", "%3A")
 		return fmt.Sprintf(`{"bom-ref":"pkg:golang/stdlib@%s?package-id=%s","type":"library","name":"stdlib","version":"go%s",`+
 			`"cpe":"cpe:2.3:a:golang:go:%s:-:*:*:*:*:*:*","purl":"pkg:golang/stdlib@%s","properties":[`+
 			`{"name":"syft:package:foundBy","value":"go-module-binary-cataloger"},{"name":"syft:package:language","value":"go"},`+
-			`{"name":"syft:package:type","value":"go-module"},{"name":"syft:location:0:path","value":"/bin/app%s"}]}`, v, v, v, v, v, v)
+			`{"name":"syft:package:type","value":"go-module"},{"name":"syft:location:0:path","value":"/bin/app%s"}]}`, p, v, v+x, v, p, v)
 	}
 	unfixed := `{"bom-ref":"ctl","type":"library","version":"go1.26.0","name":"stdlib","purl":"pkg:golang/stdlib@1.26.0"}`
-	bom := `{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[` + comp("1.14.6") + "," + comp("1.27.3") + "," + unfixed + "]}"
+	// 1.14.5/1.14.7 built with an experiment: still affected / fixed, like the plain versions.
+	bom := `{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[` + comp("1.14.6", "") + "," + comp("1.27.3", "") + "," +
+		comp("1.14.5", "-X:nodwarf5") + "," + comp("1.14.7", "-X:nodwarf5") + "," + unfixed + "]}"
 	sbom := filepath.Join(t.TempDir(), "sbom.cdx.json")
 	if err := writeFile(sbom, func(w io.Writer) error {
 		fix := &stdlibFix{w: w}
@@ -279,25 +282,33 @@ func TestStdlibMatch(t *testing.T) {
 	if strings.Count(string(got), `"version":"go`) != 1 {
 		t.Fatalf("stdlibFix: %s", got)
 	}
+	if strings.Contains(string(got), "nodwarf5") {
+		t.Errorf("stdlibFix left an experiment suffix: %s", got)
+	}
 	s := &Service{Docker: docker.New("/var/run/docker.sock"), VulnDB: vulndb}
 	var reports []report
 	gaps, _, err := s.match(ctx, sbom, dbUser, func(r report) error { reports = append(reports, r); return nil })
 	if err != nil || gaps != nil { // gaps: OSV-Scanner failed
 		t.Fatal(err, gaps)
 	}
-	hit := map[string][]string{} // purl version → scanners reporting GO-2021-0142
+	hit := map[string][]string{} // purl version (without an experiment suffix) → scanners reporting GO-2021-0142
 	for _, r := range reports {
 		if slices.ContainsFunc(append([]string{r.id}, r.aliases...), func(id string) bool { return slices.Contains(stdlibVuln, id) }) {
 			_, v, _ := strings.Cut(r.purl, "@")
+			v, _, _ = strings.Cut(v, "-")
 			hit[v] = append(hit[v], r.scanner)
 		}
 	}
 	t.Logf("GO-2021-0142 reported by: %v (%d reports)", hit, len(reports))
-	if !slices.Contains(hit["1.14.6"], "grype") || !slices.Contains(hit["1.14.6"], "osv-scanner") {
-		t.Errorf("positive control: stdlib 1.14.6 must be matched by both scanners, got %v", hit["1.14.6"])
+	for _, v := range []string{"1.14.6", "1.14.5"} {
+		if !slices.Contains(hit[v], "grype") || !slices.Contains(hit[v], "osv-scanner") {
+			t.Errorf("positive control: stdlib %s must be matched by both scanners, got %v", v, hit[v])
+		}
 	}
-	if len(hit["1.27.3"]) != 0 {
-		t.Errorf("stdlib 1.27.3 reported GO-2021-0142 by %v", hit["1.27.3"])
+	for _, v := range []string{"1.27.3", "1.14.7"} {
+		if len(hit[v]) != 0 {
+			t.Errorf("stdlib %s reported GO-2021-0142 by %v", v, hit[v])
+		}
 	}
 	if !slices.Contains(hit["1.26.0"], "osv-scanner") {
 		t.Errorf("root-cause control: OSV-Scanner no longer matches a go-prefixed version; stdlibFix may be obsolete")
@@ -329,7 +340,7 @@ func TestStdlibScanE2E(t *testing.T) {
 		Components []struct{ Name, Version, PURL string }
 	}
 	json.Unmarshal(call(t, s.SBOM, "/v1/scans/"+id+"/sbom", "id", id).Body.Bytes(), &bom)
-	want := strings.TrimPrefix(runtime.Version(), "go")
+	want, _, _ := strings.Cut(strings.TrimPrefix(runtime.Version(), "go"), "-X:") // a toolchain built with a GOEXPERIMENT
 	i := slices.IndexFunc(bom.Components, func(c struct{ Name, Version, PURL string }) bool { return c.Name == "stdlib" })
 	if i < 0 || bom.Components[i].Version != want || bom.Components[i].PURL != "pkg:golang/stdlib@"+want {
 		t.Fatalf("stdlib component: %+v, want version %s", bom.Components[max(i, 0):min(i+1, len(bom.Components))], want)

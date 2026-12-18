@@ -3,32 +3,32 @@
 # release is one statically linked binary (no bundled Python, nothing unpacked at run time, no musl loader or zlib
 # needed), so the image is just that file. Rules are the last layer: a rules/ change rebuilds in seconds.
 # Build: docker compose build opengrep
-#   (or: docker build --build-context rules=rules -t berite-opengrep:2.1.0-b1 deploy/opengrep)
-# Gate:  grype docker:berite-opengrep:2.1.0-b1 --fail-on high
+#   (or: docker build --build-context rules=rules -t berite-opengrep:2.2.0-b1 deploy/opengrep)
+# Gate:  grype docker:berite-opengrep:2.2.0-b1 --fail-on high
 # Pins: base images by digest; each architecture's release binary, its sigstore signature and certificate by sha256
 #   (ADD --checksum, from the release's asset digests), and the signature is checked by cosign against the release
 #   workflow's identity.
 
-ARG OPENGREP_VERSION=2.1.0
+ARG OPENGREP_VERSION=2.2.0
 ARG RELEASE=https://github.com/opengrep/opengrep/releases/download/v${OPENGREP_VERSION}
 
 # One fetch stage per CPU architecture, each with its own pins; BuildKit builds only the one the target platform names.
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS fetch-amd64
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS fetch-amd64
 ARG RELEASE
-ADD --checksum=sha256:d6a68a84c01a3d8ee933f60847decf1b4d0fd7791a26833b32b95922baf28974 \
+ADD --checksum=sha256:c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74 \
     ${RELEASE}/opengrep_linux_x86 /dl/opengrep
-ADD --checksum=sha256:762eb7481a63cee1b545ac960892e34ee7e09295d8234dff9a290df161c2acda \
+ADD --checksum=sha256:cde66dcf1840eb1718155f726dee61b3d012fedc9aaead74f4c20878807cf6fa \
     ${RELEASE}/opengrep_linux_x86.sig /dl/opengrep.sig
-ADD --checksum=sha256:79521096561c52bb71c911fc0ed3533a9cea3a98f2ca2cc4c5c15f9708611b56 \
+ADD --checksum=sha256:04b9c573ec8313da16029345b4e2fc666e29b95e54044a376fb412b97fd84f6e \
     ${RELEASE}/opengrep_linux_x86.cert /dl/opengrep.cert
 
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS fetch-arm64
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS fetch-arm64
 ARG RELEASE
-ADD --checksum=sha256:3abfc87d66f208efd143a1b408d489af934cea7d9968ab1f37dca001f9886092 \
+ADD --checksum=sha256:135a399a546e555f386dec49fd66ccd4a569245d0e304b0109974c98d97470ca \
     ${RELEASE}/opengrep_linux_aarch64 /dl/opengrep
-ADD --checksum=sha256:7d7188d32fcc16a2631477ab0ebe3f2e82e3b4c22143e26f2e1dd1fbd9786169 \
+ADD --checksum=sha256:f708704fbed6f93f46555fa2e3b624e1b3b1040d65a46aac3a0283c6a5d7575d \
     ${RELEASE}/opengrep_linux_aarch64.sig /dl/opengrep.sig
-ADD --checksum=sha256:dc796cc000eb47e71c7e7408e8602fab9b46e0a01a79579d52dd58fc5ed23c11 \
+ADD --checksum=sha256:f7f1874a07d11a07e6dcd717851998504b5023345f16d881326650f77b8a95c1 \
     ${RELEASE}/opengrep_linux_aarch64.cert /dl/opengrep.cert
 
 # An architecture without a stage above fails here, never with another architecture's binary.
@@ -37,13 +37,13 @@ FROM fetch-${TARGETARCH} AS fetch
 # Keyless sigstore check (Fulcio cert + Rekor entry, needs network at build time): signed by opengrep's release workflow.
 # Since 2.0.0 it signs from refs/heads/main (1.x: a release-v<version> branch), so the workflow sha pins the build:
 # it is the v<OPENGREP_VERSION> tag commit. Bump it with the version.
-FROM ghcr.io/sigstore/cosign/cosign:v3.1.6@sha256:7d08ec40d6f6fd9ced81a498c367ee6d4dd90d73218f58a791f78661bdbef769 AS verify
+FROM ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d AS verify
 # ADD wrote them root 0600 and cosign runs as 65532 (the dir needs x too)
 COPY --from=fetch --chmod=0755 /dl /dl
 RUN ["cosign", "verify-blob", "--certificate", "/dl/opengrep.cert", "--signature", "/dl/opengrep.sig", \
      "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", \
      "--certificate-identity", "https://github.com/opengrep/opengrep/.github/workflows/rolling-release.yml@refs/heads/main", \
-     "--certificate-github-workflow-sha", "68a00d2db5c33efc871c59524053887280f2cd7c", \
+     "--certificate-github-workflow-sha", "9978e7fc9109cad51f34b7ee1aa6e856e5e9f348", \
      "/dl/opengrep"]
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
