@@ -1,7 +1,7 @@
-# Accessibility review for PRs that change the landing page, the docs or the app: WCAG 2.2 AA with axe in dark and
-# light, at desktop and phone width, reflow at 320 px, the app's keyboard flow and CSP, and the docs' links. Runs the
-# Playwright specs against Berite built from the PR, with a PostgreSQL service and one imported SARIF as demo data
-# (no scanner images in CI, so the one test that needs a real scan's SBOM skips itself).
+# Accessibility review for PRs that change the landing page, the docs or the app, in Chromium and Firefox: WCAG 2.2
+# AA with axe in dark and light, at desktop and phone width, reflow at 320 px, the app's keyboard flow and CSP, and
+# the docs' links. Runs the Playwright specs against Berite built from the PR, with a PostgreSQL service and one
+# imported SARIF as demo data (no scanner images in CI, so the one test that needs a real scan's SBOM skips itself).
 # A merge gate: it runs on every PR so it can be a required check, and a violation fails it. A PR that changes none of
 # the UI paths skips the steps and passes in seconds. A second job, which runs none of the PR's code, posts the result
 # as one PR comment and updates it on every push. A fork's PR gets a read-only token, so it gets no comment; the run's
@@ -108,11 +108,11 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/a11y.json
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium firefox
           # One retry: a test that passes on it is reported as flaky, not failed. The report is written either way.
           code=0
-          npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' --project chromium --retries 1 \
-            --reporter=line,json || code=$?
+          npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' --project chromium --project firefox \
+            --retries 1 --reporter=line,json || code=$?
           report=$(node a11y-report.mjs "$PLAYWRIGHT_JSON_OUTPUT_NAME" "$RUN_URL")
           printf '%s\n' "$report" >> "$GITHUB_STEP_SUMMARY"
           { echo 'report<<EOF_A11Y_REPORT'; printf '%s\n' "$report"; echo 'EOF_A11Y_REPORT'; } >> "$GITHUB_OUTPUT"

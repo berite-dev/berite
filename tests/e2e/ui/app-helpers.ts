@@ -1,7 +1,14 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
 export const TOKEN = process.env.BERITE_API_TOKEN ?? '';
+
+/** Role and name of every node under `root` in Playwright's ARIA snapshot: the same accessibility tree in every browser. */
+export async function axNodes(root: Locator) {
+  // a line is `- role "name"`, YAML single-quoted ('' for ') when needed; the name is JSON and absent when empty
+  return [...(await root.ariaSnapshot()).matchAll(/^\s*- ('?)(\w+)(?: ("(?:[^"\\]|\\.)*"))?/gm)].map(([, q, role, name]) =>
+    ({ role, name: name ? (JSON.parse(q ? name.replace(/''/g, "'") : name) as string) : '' }));
+}
 
 /** Opens the app at a hash route and signs in through the token prompt, like a person would. */
 export async function signIn(page: Page, path = '#/findings') {

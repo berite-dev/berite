@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-11
+revision_date: 2026-12-18
 ---
 
 # Contribute
@@ -57,10 +57,12 @@ The Playwright tests in `tests/e2e/` run against a stack on `127.0.0.1:8080`:
 
 ```sh
 docker compose up -d --build --wait
-cd tests/e2e && npm ci && npx playwright install chromium
+cd tests/e2e && npm ci && npx playwright install chromium firefox
 set -a; . ../../.env; set +a   # BERITE_API_TOKEN and BERITE_SCAN_ROOT; without the token the API tests get 401
 BERITE_CONTAINER=berite-api-1 npx playwright test
 ```
+
+The UI tests run in Chromium and in Firefox. Add `--project chromium` or `--project firefox` to run one browser.
 
 ## Commit messages and releases
 

@@ -1,13 +1,13 @@
-import { test, expect, type Page, type CDPSession } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { randomInt } from 'node:crypto';
 import { copyFileSync, mkdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { TOKEN, signIn, axe0 } from './app-helpers';
+import { TOKEN, signIn, axe0, axNodes } from './app-helpers';
 
 // Dogfood run of the app UI against the real stack: the daily flows, rescans (dedupe, fixed, reopened), real failure
-// states, idle network use (CDP), token hygiene, screen-reader names.
+// states, idle network use, token hygiene, screen-reader names.
 // Env: BERITE_API_TOKEN, BERITE_SCAN_ROOT (host path of the server's root, e.g. ~/berite-scan),
 //   BERITE_E2E_SCAN_PATH (a real repo under it, e.g. `berite`), BERITE_E2E_MERGED_PATH (a repo whose findings have
 //   2 sources, e.g. `lodash`), BERITE_E2E_OUT (where downloads + AX names are written).
@@ -39,12 +39,10 @@ async function apiFindings(page: Page): Promise<Finding[]> {
   }
 }
 
-/** Every request the page sends, seen through the DevTools protocol (Network domain). */
+/** Every request the page sends. */
 async function netLog(page: Page) {
-  const cdp: CDPSession = await page.context().newCDPSession(page);
-  await cdp.send('Network.enable');
   const urls: string[] = [];
-  cdp.on('Network.requestWillBeSent', (e) => urls.push(e.request.url));
+  page.on('request', (r) => urls.push(r.url()));
   return urls;
 }
 
@@ -131,9 +129,10 @@ test('DF-02 filters: kind × status × severity counts in the UI equal the API�
   }
 });
 
-test('DF-03 a merged finding: 2 sources, fingerprint from /v1/findings (not SARIF), copy gives the full value', async ({ page, context }) => {
+test('DF-03 a merged finding: 2 sources, fingerprint from /v1/findings (not SARIF), copy gives the full value', async ({ page, context, browserName }) => {
   test.skip(!MERGED, 'BERITE_E2E_MERGED_PATH not set');
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  // Firefox refuses these permission names and already lets the page read what it wrote
+  if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const f = (await apiFindings(page)).find((x) => x.asset === `${ROOT}/${MERGED}` && x.sources.length === 2)!;
   expect(f, `a 2-source finding in ${MERGED}`).toBeTruthy();
   const urls = await netLog(page);
@@ -300,12 +299,13 @@ test('DF-09 DB stopped: the banner says so, lists fail with Retry, starting a sc
 
 // --- 5. green -------------------------------------------------------------------------------------------------------
 
-test('DF-10 idle: 0 requests for 20 s on every view (CDP Network)', async ({ page }) => {
+test('DF-10 idle: 0 requests for 20 s on every view', async ({ page }) => {
   test.setTimeout(3 * 60_000);
   const urls = await netLog(page);
   const doneId = (await (await page.request.get('/v1/scans?limit=100', { headers: auth })).json())
     .scans.find((s: { status: string; path: string | null }) => s.status === 'done' && !!s.path && !s.path.startsWith('/') /* a DAST scan has path null */).id;
   await signIn(page);
+  expect(urls.filter((u) => u.includes('/v1/')), "positive control: the log sees the app's API calls").not.toEqual([]);
   for (const route of ['#/findings', '#/findings?status=all&f=', '#/scans', `#/scans/${doneId}`]) {
     await page.goto(`/app/${route}`);
     await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
@@ -384,7 +384,7 @@ test('DF-13 CSP on every view, 0 violations; no inline script/style; the token i
 
 // --- 4. screen-reader names ---------------------------------------------------------------------------------------
 
-test('DF-14 every control has a screen-reader name (CDP accessibility tree), 1280 + 375 px', async ({ page }) => {
+test('DF-14 every control has a screen-reader name (accessibility tree), 1280 + 375 px', async ({ page }) => {
   test.skip(!OUT, 'BERITE_E2E_OUT not set');
   const doneId = (await (await page.request.get('/v1/scans?limit=100', { headers: auth })).json())
     .scans.find((s: { status: string; path: string | null }) => s.status === 'done' && !!s.path && !s.path.startsWith('/') /* a DAST scan has path null */).id;
@@ -404,12 +404,9 @@ test('DF-14 every control has a screen-reader name (CDP accessibility tree), 128
     for (const [name, open] of views) {
       await open();
       await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
-      const cdp = await page.context().newCDPSession(page);
-      const { nodes } = await cdp.send('Accessibility.getFullAXTree');
-      await cdp.detach();
-      const controls = nodes.filter((n: any) => !n.ignored && ROLES.has(n.role?.value));
-      report[`${name} @${width}`] = [...new Set(controls.map((n: any) => `${n.role.value}: ${n.name?.value ?? ''}`))];
-      for (const n of controls) if (!String(n.name?.value ?? '').trim()) unnamed.push(`${name} @${width}: ${n.role.value}`);
+      const controls = (await axNodes(page.locator('body'))).filter((c) => ROLES.has(c.role));
+      report[`${name} @${width}`] = [...new Set(controls.map((c) => `${c.role}: ${c.name}`))];
+      for (const c of controls) if (!c.name.trim()) unnamed.push(`${name} @${width}: ${c.role}`);
     }
     await page.evaluate(() => sessionStorage.clear());
   }

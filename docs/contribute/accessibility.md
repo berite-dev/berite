@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-11
+revision_date: 2026-12-18
 ---
 
 # Accessibility
@@ -8,7 +8,7 @@ The app, the landing page and these docs aim for [WCAG 2.2](https://www.w3.org/W
 
 ## The check on your pull request
 
-Every PR runs the **Accessibility** workflow (`.github/workflows/accessibility.yml`). When the PR changes `web/landing/`, `web/app/`, `docs/`, `zensical.toml`, `tests/e2e/` or the workflow itself, the workflow builds Berite from your branch, starts it with a throwaway PostgreSQL and one imported SARIF file as demo findings, then runs three Playwright specs against it:
+Every PR runs the **Accessibility** workflow (`.github/workflows/accessibility.yml`). When the PR changes `web/landing/`, `web/app/`, `docs/`, `zensical.toml`, `tests/e2e/` or the workflow itself, the workflow builds Berite from your branch, starts it with a throwaway PostgreSQL and one imported SARIF file as demo findings, then runs three Playwright specs against it, in Chromium and in Firefox:
 
 | Spec | What it tests |
 |---|---|
@@ -18,15 +18,15 @@ Every PR runs the **Accessibility** workflow (`.github/workflows/accessibility.y
 
 axe runs with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`: its level A and AA rules for WCAG 2.0, 2.1 and 2.2.
 
-The check must pass before your PR can be merged. When the PR changes none of the paths above, it skips its steps and passes in seconds. A failing test gets one retry. A test that fails and then passes on the retry counts as flaky, not failed: the check still passes and the PR comment names it on its own line. If a failure looks flaky to you, re-run the job once and say so in the PR. One test always skips there, the keyboard flow that needs a real scan's SBOM, because CI has no scanner images.
+The check must pass before your PR can be merged. When the PR changes none of the paths above, it skips its steps and passes in seconds. A failing test gets one retry. A test that fails and then passes on the retry counts as flaky, not failed: the check still passes and the PR comment names it on its own line. If a failure looks flaky to you, re-run the job once and say so in the PR. One test always skips there in each browser, the keyboard flow that needs a real scan's SBOM, because CI has no scanner images.
 
 ### Read the PR comment
 
 The workflow posts one comment and updates it on every push. A PR that changes none of the paths above gets no comment.
 
-- ✅ 64 passed · 1 skipped: nothing found.
+- ✅ 141 passed · 2 skipped, then `Each of chromium, firefox: 69 passed · 1 skipped`: nothing found. When the two browsers' counts differ, the second line becomes one line per browser.
 - `Flaky (failed once, passed on the retry):` then the test names. These don't fail the check, but tell us in the PR if one comes back.
-- ⚠️ **N failed** · N passed · N skipped, then a table with one row per failed test. For an axe test, each line in the row is one violation: `rule-id: CSS selector of the element`. For other tests, the row shows the first line of the error.
+- ⚠️ **N failed** · N passed · N skipped, then a table with one row per failed test, starting with its browser (`chromium ›` or `firefox ›`). For an axe test, each line in the row is one violation: `rule-id: CSS selector of the element`. For other tests, the row shows the first line of the error.
 - ⚠️ The check could not run: open the run log from the link.
 
 A PR from a fork gets no comment, because its token can't write one. Open the run log of the **Accessibility (WCAG 2.2 AA)** job instead: the "Accessibility tests" step prints the same results.
@@ -83,22 +83,22 @@ This is the workflow's setup, on port 8090 so it doesn't clash with a Berite alr
 5. Run the three specs, with the filter the workflow uses:
 
     ```sh
-    cd tests/e2e && npm ci && npx playwright install chromium
-    npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' --project chromium
+    cd tests/e2e && npm ci && npx playwright install chromium firefox
+    npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' --project chromium --project firefox
     ```
 
     ```text
-      1 skipped
-      64 passed (43.2s)
+      2 skipped
+      141 passed (56.9s)
     ```
 
-    The count includes the three health checks that run first. Add `--grep docs` (or any part of a test title) to run fewer tests while you fix something.
+    The count includes the three health checks that run first. Add `--project firefox` alone to run one browser. Add `--grep docs` (or any part of a test title) to run fewer tests while you fix something.
 
 To see the PR comment as the workflow writes it, run the specs as the workflow does, with one retry and the JSON reporter, and turn the report into Markdown:
 
 ```sh
 PLAYWRIGHT_JSON_OUTPUT_NAME=$A11Y/a11y.json npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' \
-  --project chromium --retries 1 --reporter=line,json
+  --project chromium --project firefox --retries 1 --reporter=line,json
 node a11y-report.mjs "$A11Y/a11y.json" local
 ```
 
@@ -142,21 +142,23 @@ act pull_request -W "$A/accessibility.yml" -j a11y -e "$A/event.json" \
 The job fails when a test fails, as on GitHub. The counts are near the end of the output:
 
 ```text
-[Accessibility/Accessibility (WCAG 2.2 AA)]   |   1 skipped
-[Accessibility/Accessibility (WCAG 2.2 AA)]   |   64 passed (1.0m)
-[Accessibility/Accessibility (WCAG 2.2 AA)]   ✅  Success - Main Accessibility tests [4m56.92917263s]
-✅ 64 passed · 1 skipped
+[Accessibility/Accessibility (WCAG 2.2 AA)]   |   2 skipped
+[Accessibility/Accessibility (WCAG 2.2 AA)]   |   141 passed (53.4s)
+[Accessibility/Accessibility (WCAG 2.2 AA)]   ✅  Success - Main Accessibility tests [3m29.941138329s]
+✅ 141 passed · 2 skipped
+Each of chromium, firefox: 69 passed · 1 skipped
 [Accessibility/Accessibility (WCAG 2.2 AA)] 🏁  Job succeeded
 ```
 
 With a violation, here a logo image without `alt` text:
 
 ```text
-[Accessibility/Accessibility (WCAG 2.2 AA)]   |   2 failed
-[Accessibility/Accessibility (WCAG 2.2 AA)]   |   1 skipped
-[Accessibility/Accessibility (WCAG 2.2 AA)]   |   62 passed (39.7s)
-[Accessibility/Accessibility (WCAG 2.2 AA)]   ❌  Failure - Main Accessibility tests [4m8.865890223s]
-⚠️ **2 failed** · 62 passed · 1 skipped
+[Accessibility/Accessibility (WCAG 2.2 AA)]   |   4 failed
+[Accessibility/Accessibility (WCAG 2.2 AA)]   |   2 skipped
+[Accessibility/Accessibility (WCAG 2.2 AA)]   |   137 passed (53.4s)
+[Accessibility/Accessibility (WCAG 2.2 AA)]   ❌  Failure - Main Accessibility tests [3m34.316439332s]
+⚠️ **4 failed** · 137 passed · 2 skipped
+Each of chromium, firefox: **2 failed** · 67 passed · 1 skipped
 [Accessibility/Accessibility (WCAG 2.2 AA)] 🏁  Job failed
 Error: Job 'Accessibility (WCAG 2.2 AA)' failed
 ```
