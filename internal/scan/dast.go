@@ -188,8 +188,8 @@ func originOf(raw string) (origin, path string) {
 var zap = scanner{
 	name:  "zap",
 	title: "ZAP",
-	image: "berite-zap:2.17.1-b1",
-	// bash, not BusyBox ash: the API-supplied target passes through this script (deploy/zap/grype.yaml).
+	image: "berite-zap:2.17.1-b2",
+	// bash, not BusyBox ash: the API-supplied target passes through this script.
 	cmd: []string{"bash", "-c", `set -e
 mkdir -p /home/zap/.ZAP/plugin
 cp /addons/*.zap /home/zap/.ZAP/plugin/
@@ -318,7 +318,7 @@ func nucleiDone(stderr string) error {
 var artemis = scanner{
 	name:    "artemis",
 	title:   "Artemis",
-	image:   "berite-artemis:4.0.0-b4",
+	image:   "berite-artemis:4.0.0-b5",
 	cmd:     []string{"bruter,vcs,directory_index"},
 	kind:    "dast",
 	version: "4.0.0",
@@ -332,7 +332,7 @@ var artemis = scanner{
 var artemisInject = scanner{
 	name:    "artemis-inject",
 	title:   "Artemis injection checks",
-	image:   "berite-artemis:4.0.0-b4",
+	image:   "berite-artemis:4.0.0-b5",
 	cmd:     []string{"sql_injection_detector,lfi_detector,command_injection_detector"},
 	kind:    "dast",
 	version: "4.0.0",

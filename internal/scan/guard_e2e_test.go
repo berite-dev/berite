@@ -157,9 +157,9 @@ func TestGuardSwapE2E(t *testing.T) {
 
 // TestDASTNetworkIPv6E2E: a target allow-listed by its IPv6 address (any spelling) answers to it on the DAST
 // network as the worker sees it through docker-guard, while a container on the next address stays a stranger.
-// Needs only Docker and berite-git:2.54.1; set BERITE_TEST_SUBNET when Docker's IPv4 pools are full.
+// Needs only Docker and berite-git:2.56.1; set BERITE_TEST_SUBNET when Docker's IPv4 pools are full.
 func TestDASTNetworkIPv6E2E(t *testing.T) {
-	needImage(t, "berite-git:2.54.1")
+	needImage(t, "berite-git:2.56.1")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	prefix := fmt.Sprintf("fd00:b:%x:", os.Getpid()&0xffff) // its own /64, so parallel runs don't overlap
@@ -181,7 +181,7 @@ func TestDASTNetworkIPv6E2E(t *testing.T) {
 	target, stray := fmt.Sprintf("berite-dast-v6-target-%d", os.Getpid()), fmt.Sprintf("berite-dast-v6-stray-%d", os.Getpid())
 	for name, ip := range map[string]string{target: prefix + ":10", stray: prefix + ":11"} {
 		var c struct{ Id string }
-		dockerAPI(t, ctx, "POST", "/containers/create?name="+name, map[string]any{"Image": "berite-git:2.54.1", "Cmd": []string{"sleep", "300"},
+		dockerAPI(t, ctx, "POST", "/containers/create?name="+name, map[string]any{"Image": "berite-git:2.56.1", "Cmd": []string{"sleep", "300"},
 			"HostConfig":       map[string]any{"NetworkMode": network},
 			"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{network: map[string]any{"IPAMConfig": map[string]string{"IPv6Address": ip}}}}}, &c)
 		t.Cleanup(func() { dockerAPI(t, context.Background(), "DELETE", "/containers/"+c.Id+"?force=true", nil, nil) })

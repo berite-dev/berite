@@ -1,11 +1,11 @@
 # Berite's Bandit image: Python + Bandit and its six dependencies, nothing else. Bandit parses with the running
 # Python's `ast`, so newer syntax needs a newer Python: keep the base on the newest Python release.
-# Build: docker compose build bandit (or: docker build -t berite-bandit:1.9.4-b1 deploy/bandit)
-# Gate:  grype -c deploy/bandit/grype.yaml docker:berite-bandit:1.9.4-b1 --fail-on high (ignores: sqlite CLI, busybox 1.38.0; no Alpine fix)
+# Build: docker compose build bandit (or: docker build -t berite-bandit:1.9.4-b2 deploy/bandit)
+# Gate:  grype docker:berite-bandit:1.9.4-b2 --fail-on high
 # Pins: base image by digest; Bandit + deps by version and sha256 (requirements.txt, from
 #   `uv pip compile bandit.in --generate-hashes --python-version 3.14`; regenerate on a bump).
 
-FROM python:3.14.11-alpine3.25@sha256:7007885d2bc011d23525c64a6215967566b740c187a0a4e40acbee8d988ad624
+FROM python:3.14.11-alpine3.25@sha256:9d944bbbe74e157fd2489f44c5217fdf29c5edde90a11f1a99626570ae0ce193
 # zlib and OpenSSL: minimums at the gated versions.
 # Alpine: upgrade to the branch's newest fixes, then add packages at a minimum version (Alpine drops old versions,
 # so an exact pin breaks a fresh build).

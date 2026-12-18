@@ -43,7 +43,7 @@ var (
 	bandit = scanner{
 		name:    "bandit",
 		title:   "Bandit",
-		image:   "berite-bandit:1.9.4-b1",
+		image:   "berite-bandit:1.9.4-b2",
 		cmd:     []string{"--recursive", "/src", "--format", "json", "--quiet", "--exit-zero", "--ini", "/dev/null", "--ignore-nosec"},
 		env:     []string{"HOME=/tmp", "TMPDIR=/tmp", "PYTHONDONTWRITEBYTECODE=1"},
 		kind:    "sast",

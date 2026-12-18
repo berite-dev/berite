@@ -1,15 +1,15 @@
 # Berite's Prowler image: Python + Prowler and the SDKs its AWS, Azure, GCP and OCI providers need (requirements.in
 # lists what is left out). Upstream prowlercloud/prowler:5.54.0 (Debian + PowerShell + Trivy + zizmor + the dev deps
 # in its venv) is 4.5 GB; this one is Alpine, no compiler.
-# Build: docker compose build prowler (or: docker build -t berite-prowler:5.54.0-b1 deploy/prowler)
-# Gate:  grype -c deploy/prowler/grype.yaml docker:berite-prowler:5.54.0-b1 --fail-on high (ignores: sqlite CLI, busybox 1.38.0; no Alpine fix)
+# Build: docker compose build prowler (or: docker build -t berite-prowler:5.54.0-b2 deploy/prowler)
+# Gate:  grype docker:berite-prowler:5.54.0-b2 --fail-on high
 # Pins: base image by digest; apk packages by version; Prowler (prowler.txt), its deps (requirements.txt), the two C
 #   sdists (native.txt) and the build tools (build.txt) by version and sha256. Regenerate: the command in
 #   requirements.in; `uv pip compile prowler.in --no-deps --generate-hashes` and
 #   `uv pip compile build.in -c constraints.txt --generate-hashes --only-binary :all:` (same --python-version/-platform).
 # The worker runs it as the vuln-DB uid on a read-only root with HOME=/tmp and the report dir bound at /out.
 
-FROM python:3.12.16-alpine3.25@sha256:5d6f524024bca435ef0e1202bdc601fa883718491fc0a53bd139d08aeef2d419 AS base
+FROM python:3.12.16-alpine3.25@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc AS base
 # zlib, krb5-libs and OpenSSL: minimums at the gated versions.
 # Alpine: upgrade to the branch's newest fixes, then add packages at a minimum version (Alpine drops old versions,
 # so an exact pin breaks a fresh build).
