@@ -19,9 +19,9 @@ new MutationObserver(later).observe(document.body, { childList: true, subtree: t
 addEventListener("resize", later)
 later()
 
-// 3. On narrow screens the menu and "On this page" buttons are <label>s for hidden checkboxes, which a keyboard can't
-//    reach. Make them buttons; Escape closes the panel and focus returns to its button.
-function panelButton(label, panel, focusIn) {
+// 3. On narrow screens the "On this page" button is a <label> for a hidden checkbox, which a keyboard can't reach.
+//    Make it a button; Escape closes the panel and focus returns to its button.
+function panelButton(label, panel) {
   const box = document.getElementById(label.htmlFor)
   const nav = panel?.querySelector("nav[aria-label]")
   if (!box || !nav) return
@@ -35,8 +35,6 @@ function panelButton(label, panel, focusIn) {
     e.preventDefault()
     e.stopPropagation() // the theme clicks a focused label on Enter too, which would toggle it twice
     label.click()
-    // the drawer slides over its own button, so focus moves to the drawer's first link
-    if (box.checked && focusIn) panel.querySelector("a[href]").focus()
   })
   box.addEventListener("change", () => {
     sync()
@@ -50,9 +48,20 @@ function panelButton(label, panel, focusIn) {
     if (box.checked && e.relatedTarget && e.relatedTarget !== label && !panel.contains(e.relatedTarget)) box.click()
   })
 }
-panelButton(document.querySelector(".md-header__button[for='__drawer']"), document.querySelector(".md-sidebar--primary"), true)
 const toc = document.querySelector(".md-sidebar-button[for='__toc']")
-if (toc) panelButton(toc, toc.closest(".md-sidebar--secondary"), false)
+if (toc) panelButton(toc, toc.closest(".md-sidebar--secondary"))
+
+// The theme's own menu button opens the nav drawer over itself. From the keyboard, focus moves to the drawer's first
+// link, and tabbing out of the open drawer closes it, so focus never lands on the page beneath it.
+const menu = document.querySelector("[data-md-component='drawer']")
+const drawer = document.getElementById("__drawer")
+const nav = document.querySelector(".md-sidebar--primary")
+if (menu && drawer && nav) {
+  menu.addEventListener("click", (e) => { if (e.detail === 0 && drawer.checked) nav.querySelector("a[href]").focus() })
+  nav.addEventListener("focusout", (e) => {
+    if (drawer.checked && e.relatedTarget && e.relatedTarget !== menu && !nav.contains(e.relatedTarget)) drawer.click()
+  })
+}
 
 // 4. The theme names each palette radio after the other scheme (its tooltip text). Name it for the scheme it selects,
 //    which is the tooltip of the button that points at it.
