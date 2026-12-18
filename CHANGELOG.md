@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.0](https://github.com/berite-dev/berite/compare/v0.7.1...v0.8.0) (2026-12-18)
+
+
+### Features
+
+* support ARM64 (aarch64) hosts ([#170](https://github.com/berite-dev/berite/issues/170)) ([f0c86f1](https://github.com/berite-dev/berite/commit/f0c86f1a5e807c95f107c21290b233c919b9627e))
+
+
+### Bug Fixes
+
+* **deps:** bump Vue, Vite, ESLint, Playwright and Zensical ([#173](https://github.com/berite-dev/berite/issues/173)) ([904ad14](https://github.com/berite-dev/berite/commit/904ad14532f6799c2a30166c821de47c30ffa20a))
+
 ## [0.7.1](https://github.com/berite-dev/berite/compare/v0.7.0...v0.7.1) (2026-12-14)
 
 
