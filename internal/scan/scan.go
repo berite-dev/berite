@@ -95,6 +95,9 @@ type Service struct {
 	AI ai.Config
 	// Send to OpenProject (openproject.go): the URL in both roles ("" = off), the token and CA in the worker only.
 	OpenProject OpenProject
+	// ChatOps (chat.go): the server and URL in both roles (BERITE_CHAT; "" = off), the alert token in the worker only
+	// (finish queues alerts while it is set), the command token and allow-lists in the api only.
+	Chat Chat
 }
 
 // Create handles POST /v1/scans {"path": "...", "include_untracked": false}, {"target": "http(s)://…"},
@@ -1640,7 +1643,16 @@ func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int
 				count(*) -- open + ignored: the dup_ratio divisor, so triage alone never looks like a merge
 				FROM finding WHERE last_seen_scan_id = $1)
 			WHERE id = $1`, scanID, raw, tag.RowsAffected(), unchecked, gaps)
-		return err
+		if err != nil || s.Chat.AlertToken == "" {
+			return err
+		}
+		// one chat alert per done scan with new critical or high findings, queued only if it ends done (an outbox); a
+		// PR/MR's scans have its comment instead
+		var alert bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 `+chatAlertSQL+`) AND (SELECT pr IS NULL FROM scan WHERE id = $1)`, scanID).Scan(&alert); err != nil || !alert {
+			return err
+		}
+		return queue.Enqueue(ctx, tx, ChatAlertJob, map[string]int64{"scan_id": scanID})
 	})
 }
 

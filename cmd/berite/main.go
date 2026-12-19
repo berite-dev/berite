@@ -148,6 +148,21 @@ func run(ctx context.Context, role string) error {
 	if svc.OpenProject, err = scan.NewOpenProject(os.Getenv); err != nil {
 		return err
 	}
+	// Both roles: BERITE_CHAT and its URL. Each role keeps only its own token: alerts are the worker's, commands the api's.
+	if svc.Chat, err = scan.NewChat(os.Getenv); err != nil {
+		return err
+	}
+	if role == "api" {
+		svc.Chat.AlertToken = ""
+	} else if role == "worker" {
+		svc.Chat.CommandToken = ""
+	}
+	// Both roles: the app's links in PR/MR comments, OpenProject work packages and chat messages.
+	if svc.PublicURL = strings.TrimSuffix(os.Getenv("BERITE_PUBLIC_URL"), "/"); svc.PublicURL != "" {
+		if u, err := url.Parse(svc.PublicURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+			return errors.New("BERITE_PUBLIC_URL: want the app's public http(s) URL, e.g. https://berite.example.com")
+		}
+	}
 	// Both roles read the rescan interval (the worker rescans, the api shows next_rescan_at); "" = off.
 	if svc.RescanInterval, err = rescanInterval(os.Getenv("BERITE_RESCAN_INTERVAL")); err != nil {
 		return err
@@ -206,6 +221,9 @@ func run(ctx context.Context, role string) error {
 		if err := scan.OpenProjectCA(os.Getenv, &svc.OpenProject); err != nil {
 			return err
 		}
+		if err := scan.ChatCA(os.Getenv, &svc.Chat); err != nil {
+			return err
+		}
 		svc.GitNetwork, svc.CloneDir = env("BERITE_GIT_NETWORK", "berite_git"), absEnv("BERITE_CLONE_DIR", "/var/lib/berite/clones")
 		if svc.RepoMaxBytes, err = strconv.ParseInt(env("BERITE_REPO_MAX_BYTES", "2147483648"), 10, 64); err != nil || svc.RepoMaxBytes < 1 {
 			return errors.New("BERITE_REPO_MAX_BYTES: want the largest repo tree to scan in bytes, an integer >= 1 (default 2147483648 = 2 GiB)")
@@ -222,11 +240,6 @@ func run(ctx context.Context, role string) error {
 		if svc.GitProxy = os.Getenv("BERITE_GIT_PROXY"); svc.GitProxy != "" {
 			if u, err := url.Parse(svc.GitProxy); err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" {
 				return errors.New("BERITE_GIT_PROXY: want http://<host>:<port> (a CONNECT proxy on BERITE_GIT_NETWORK)")
-			}
-		}
-		if svc.PublicURL = strings.TrimSuffix(os.Getenv("BERITE_PUBLIC_URL"), "/"); svc.PublicURL != "" {
-			if u, err := url.Parse(svc.PublicURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
-				return errors.New("BERITE_PUBLIC_URL: want the app's public http(s) URL, e.g. https://berite.example.com")
 			}
 		}
 		if root, err := filepath.EvalSymlinks(svc.Root); svc.Root != "" && err == nil {
@@ -296,7 +309,10 @@ func run(ctx context.Context, role string) error {
 		if err := svc.ReportOpenProject(ctx); err != nil {
 			return fmt.Errorf("report OpenProject: %w", err)
 		}
-		// one LISTEN connection per queue worker (scans, AI, OpenProject) plus one for the jobs: a smaller pool hangs the first job
+		if err := svc.ReportChat(ctx); err != nil {
+			return fmt.Errorf("report chat: %w", err)
+		}
+		// one LISTEN connection per queue worker (scans, AI, integrations) plus one for the jobs: a smaller pool hangs the first job
 		if n := pool.Config().MaxConns; n < 4 {
 			return fmt.Errorf("worker: the database pool needs at least 4 connections, DATABASE_URL has pool_max_conns=%d", n)
 		}
@@ -305,9 +321,10 @@ func run(ctx context.Context, role string) error {
 		// AI calls on their own worker: one at a time, never behind a scan. Off, it fails each request at once.
 		aiw := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.AIJobKind: svc.RunAI}, Lease: svc.AI.Timeout + time.Minute}
 		wg.Go(func() { aiw.Run(ctx) })
-		// OpenProject sends and project refreshes on their own worker: a click never waits behind a scan or an AI call.
+		// Integrations (OpenProject sends and project refreshes, chat alerts) on their own worker: a click or an alert
+		// never waits behind a scan or an AI call.
 		opw := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.OpenProjectSendJob: svc.RunOpenProjectSend,
-			scan.OpenProjectProjectsJob: svc.RunOpenProjectProjects}, Lease: 2 * time.Minute}
+			scan.OpenProjectProjectsJob: svc.RunOpenProjectProjects, scan.ChatAlertJob: svc.RunChatAlert}, Lease: 2 * time.Minute}
 		wg.Go(func() { opw.Run(ctx) })
 		wg.Go(func() { svc.RunRescans(ctx) }) // returns at once when BERITE_RESCAN_INTERVAL is empty
 		// a worker killed on a job's last attempt leaves its scan and files until the lease ends: sweep them
@@ -541,6 +558,8 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 	mux.HandleFunc("POST /v1/hooks/github", web.RequireHost(hosts, svc.GitHubHook))
 	mux.HandleFunc("POST /v1/hooks/gitlab", web.RequireHost(hosts, svc.GitLabHook))
 	mux.HandleFunc("POST /v1/hooks/gitea", web.RequireHost(hosts, svc.GiteaHook))
+	mux.HandleFunc("POST /v1/hooks/mattermost", web.RequireHost(hosts, svc.MattermostHook))
+	mux.HandleFunc("POST /v1/hooks/zulip", web.RequireHost(hosts, svc.ZulipHook))
 
 	srv := &http.Server{
 		Addr:              addr,
@@ -586,6 +605,7 @@ func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) ht
 	mux.HandleFunc("POST /v1/findings/{id}/openproject", v1(svc.OpenProjectSend))
 	mux.HandleFunc("GET /v1/openproject", v1(svc.OpenProjectInfo))
 	mux.HandleFunc("POST /v1/openproject/refresh", v1(svc.OpenProjectRefresh))
+	mux.HandleFunc("GET /v1/chat", v1(svc.ChatInfo))
 	mux.HandleFunc("POST /v1/imports", v1(svc.Import))
 	mux.HandleFunc("POST /v1/repos", v1(svc.CreateRepo))
 	mux.HandleFunc("GET /v1/repos", v1(svc.ListRepos))

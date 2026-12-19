@@ -420,6 +420,9 @@ textarea.input { display: block; width: 100%; height: auto; padding: 8px 10px; f
 .unreported { margin-bottom: var(--gap); padding: 12px 16px; color: var(--muted); overflow-wrap: anywhere; }
 @media (max-width: 700px) { .file::file-selector-button { height: 44px; } }
 .network tbody tr:last-child th { border-bottom: 0; }
+/* the Chat panel under the destinations (ChatPanel.vue); .facts dd wraps the host and the chat server's message anywhere */
+.chat { margin-top: var(--gap); }
+.chat .no { color: var(--danger); }
 
 /* ---------- scan progress + cancel (ScanProgress.vue): the scan page under the title, compact in a scans row ---------- */
 /* the track's edge is --control (3:1+ on the ground) and the fill is --text, so done vs left reads at 3:1+ in both themes */

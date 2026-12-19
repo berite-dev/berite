@@ -4,7 +4,8 @@
 #   clone    = git's repo hosts:  github.com:443     + <GitLab host>:<port> (BERITE_GITLAB_URL) [+ <Gitea host>:<port>]
 #   feedback = the provider APIs: api.github.com:443 + <GitLab host>:<port> [+ <Gitea host>:<port>] (GitLab and Gitea
 #              serve git and API on one host; Gitea only when BERITE_GITEA_URL is set) [+ <OpenProject host>:<port>]
-#              (the worker's Send to OpenProject; only when BERITE_OPENPROJECT_URL is set)
+#              (the worker's Send to OpenProject; only when BERITE_OPENPROJECT_URL is set) [+ <chat host>:<port>]
+#              (the worker's chat alerts; only when BERITE_CHAT_URL is set)
 #   cloud    = Prowler's cloud APIs, on 443, for each provider in BERITE_CLOUD_PROVIDERS (compose derives it from
 #              which provider's credentials are set; the proxy never sees the credentials). None = deny everything.
 #              aws   <svc>[.<region>].amazonaws.com for the API hosts Prowler 5.50.0's AWS services use (aws_svc below,
@@ -113,8 +114,9 @@ else
   allow="$gh:443"
   forge BERITE_GITLAB_URL "${BERITE_GITLAB_URL:-https://gitlab.com}"
   [ -z "${BERITE_GITEA_URL:-}" ] || forge BERITE_GITEA_URL "$BERITE_GITEA_URL" # off unless set: no public default
-  if [ "$role" = feedback ]; then # the worker's own calls only: a clone sandbox never reaches OpenProject
+  if [ "$role" = feedback ]; then # the worker's own calls only: a clone sandbox never reaches OpenProject or chat
     [ -z "${BERITE_OPENPROJECT_URL:-}" ] || forge BERITE_OPENPROJECT_URL "$BERITE_OPENPROJECT_URL"
+    [ -z "${BERITE_CHAT_URL:-}" ] || forge BERITE_CHAT_URL "$BERITE_CHAT_URL"
   fi
 fi
 {

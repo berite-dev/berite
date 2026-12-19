@@ -43,6 +43,7 @@ A CA certificate or key file goes into Secret `berite-files` under a fixed key, 
 |---|---|---|
 | `git-ca.pem` | `files.gitCA` | `BERITE_GIT_CA_FILE` |
 | `openproject-ca.pem` | `files.openprojectCA` | `BERITE_OPENPROJECT_CA_FILE` |
+| `chat-ca.pem` | `files.chatCA` | `BERITE_CHAT_CA_FILE` |
 | `azure-ca.pem` | `files.azureCA` | `BERITE_AZURE_CA_FILE` |
 | `oci-key.pem` | `files.ociKey` | `BERITE_OCI_KEY_FILE` |
 | `oci-ca.pem` | `files.ociCA` | `BERITE_OCI_CA_FILE` |
@@ -71,6 +72,7 @@ Compose turns features on with `COMPOSE_PROFILES`; the chart does it with values
 |---|---|---|
 | [Repositories and pull requests](../../use/repositories/index.md) | `git` | `git.enabled: true`, and `git.gitlabURL` or `git.giteaURL` for your own GitLab or Gitea |
 | [Send to OpenProject](#send-to-openproject) | `openproject` | `openproject.enabled: true`, `openproject.url` |
+| [Chat alerts and commands](#chat-alerts-and-commands) | `chat` | `chat.server`, `chat.url` |
 | [Cloud accounts](../../use/cloud-accounts.md) | `cloud` | `cloud.enabled: true`, `cloud.providers` (the ones whose keys are in `berite-env`: `aws`, `azure`, `gcp`, `oci`) |
 | [AI assist](../configuration.md#ai-assist) | `ai` | `ai.enabled: true`, `ai.baseURL`, `ai.model` |
 | [Web apps](../../use/web-apps.md) | `artemis` for Artemis | `dast.targets`, and `dast.artemis` for Artemis |
@@ -113,3 +115,24 @@ Read [Send to OpenProject](../../use/openproject.md) first: it needs an OpenProj
 An OpenProject on a private address works like a self-hosted GitLab or Gitea. The proxies may connect to any IPv4 address except link-local `169.254.0.0/16`, on any port; their own host allow-list does the rest. The proxy looks the host name up in cluster DNS, which passes names outside the cluster to the node's resolvers. So use a name the node can resolve, or, for an OpenProject in the cluster, its Service name (`https://openproject.<namespace>.svc.cluster.local:<port>`). The certificate must be valid for that name.
 
 To turn it off, upgrade with `openproject.enabled: false`, `url: ""` and `files.openprojectCA: false`. The token may stay in `berite-env`: the worker gets it only while `openproject.enabled` is on.
+
+## Chat alerts and commands
+
+Read [Chat alerts and commands](../../use/chatops.md) first: it sets up the bots, tokens and ids in Mattermost or Zulip. Add the tokens to `.env` and replace `berite-env`, as in [Change a secret](#change-a-secret), and a private CA as `chat-ca.pem`, as in [Add a file](#add-a-file). Then write a values file, here `chat.yaml` (Mattermost), and upgrade with it and every values file you installed with, as for OpenProject:
+
+```yaml
+chat:
+  server: mattermost # or zulip
+  url: https://chat.example.com # https://<host>[:port], no path
+  signingKey: "MFkwEwYH…" # Mattermost: AsymmetricSigningPublicKey from <url>/api/v4/config/client?format=old
+  channels: [<channel id>] # where commands may come from (Zulip: stream ids)
+  users: [<user id>] # who may start scans
+  alertBot: "" # Zulip: the incoming-webhook bot's email
+  alertChannel: "" # Zulip: the stream alerts go to
+files:
+  chatCA: true # only if its certificate is from your own CA (key chat-ca.pem in berite-files)
+```
+
+- The alert token is `BERITE_CHAT_ALERT_TOKEN` in `berite-env`: only the worker gets it. The command token is `BERITE_CHAT_COMMAND_TOKEN`: only the api gets it. Each is read only while `chat.server` is set.
+- `chat.url` starts `git-api-proxy`, also with `git.enabled: false`. The worker reaches the chat server only through it, and it allows only the URL's host and port.
+- Commands come in through your Ingress: route `/v1/hooks/mattermost` or `/v1/hooks/zulip` to Service `berite-api`, and add the host the chat server calls to `api.allowedHosts`. Zulip signs nothing, so a source IP allow-list on `/v1/hooks/zulip` in your Ingress controller, for the Zulip server's outgoing address only, is required (and recommended on `/v1/hooks/mattermost`). It works only if the controller sees client addresses (`externalTrafficPolicy: Local` on its Service, or the PROXY protocol); otherwise it sees a node's address.

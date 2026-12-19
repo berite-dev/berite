@@ -26,6 +26,7 @@ kubeAPI:
 # every optional object on, so the checks see all of them
 git: {enabled: true, gitlabURL: "https://gitlab.example.test", giteaURL: ""}
 openproject: {enabled: true, url: "https://openproject.example.test"}
+chat: {server: mattermost, url: "https://chat.example.test", alertBot: "", alertChannel: "", signingKey: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEexample", channels: [aaaaaaaaaaaaaaaaaaaaaaaaaa], users: [bbbbbbbbbbbbbbbbbbbbbbbbbb]}
 cloud: {enabled: true, providers: [aws], emulators: [{namespace: cloud-lab, podSelector: {app: emulator}, port: 4566}]}
 ai: {enabled: true, baseURL: "http://ai.example.test:11434/v1", model: example-model}
 dast:
@@ -33,4 +34,4 @@ dast:
   targets:
     - {url: "http://shop.dast-lab.svc.cluster.local:3000", namespace: dast-lab, podSelector: {app: shop}, port: 3000}
 scanRoot: {existingClaim: berite-scan-root}
-files: {gitCA: true, openprojectCA: true, gcpCredentials: true}
+files: {gitCA: true, openprojectCA: true, chatCA: true, gcpCredentials: true}

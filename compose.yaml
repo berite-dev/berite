@@ -259,7 +259,7 @@ services:
     <<: *hardening
     build: deploy/git-proxy
     # Tinyproxy version + -b<n>, bumped on every entrypoint.sh change: `up` without --build then can't reuse an old image.
-    image: berite-git-proxy:1.11.3-b9
+    image: berite-git-proxy:1.11.3-b10
     profiles: [git]
     environment:
       BERITE_PROXY_ROLE: clone
@@ -272,13 +272,14 @@ services:
     networks: [git, egress]
   git-api-proxy:
     <<: *git-proxy
-    # also on with the openproject profile alone: Send to OpenProject needs no repo scans
-    profiles: [git, openproject]
+    # also on with the openproject or chat profile alone: Send to OpenProject and chat alerts need no repo scans
+    profiles: [git, openproject, chat]
     environment:
       BERITE_PROXY_ROLE: feedback
       BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-}
       BERITE_GITEA_URL: ${BERITE_GITEA_URL:-}
       BERITE_OPENPROJECT_URL: ${BERITE_OPENPROJECT_URL:-} # + exactly its host:port, for the worker's Send to OpenProject
+      BERITE_CHAT_URL: ${BERITE_CHAT_URL:-} # + exactly its host:port, for the worker's chat alerts
     networks: [git-feedback, egress]
   # Prowler's only way out (same image, role `cloud`): CONNECT on 443 to the API hosts of the providers whose
   # credentials are set (list in deploy/git-proxy/entrypoint.sh). It gets only the provider names, never a credential.
@@ -441,6 +442,15 @@ services:
       BERITE_AI_TIMEOUT: ${BERITE_AI_TIMEOUT:-180s}
       # Send to OpenProject: same URL as the worker; the api only records and queues (409 while empty), no token.
       BERITE_OPENPROJECT_URL: ${BERITE_OPENPROJECT_URL:-}
+      # Chat commands (/v1/hooks/mattermost or /v1/hooks/zulip; 404 while the command token is empty): the command
+      # token lives only here, the alert token only in the worker. BERITE_CHAT and its URL: same values as the worker.
+      BERITE_CHAT: ${BERITE_CHAT:-} # mattermost | zulip | empty = off
+      BERITE_CHAT_URL: ${BERITE_CHAT_URL:-}
+      BERITE_CHAT_COMMAND_TOKEN: ${BERITE_CHAT_COMMAND_TOKEN:-}
+      BERITE_CHAT_SIGNING_KEY: ${BERITE_CHAT_SIGNING_KEY:-} # Mattermost: its public key, checks who sent a command
+      BERITE_CHAT_CHANNELS: ${BERITE_CHAT_CHANNELS:-} # channel (Zulip: stream) ids commands may come from
+      BERITE_CHAT_USERS: ${BERITE_CHAT_USERS:-} # user ids that may start scans
+      BERITE_PUBLIC_URL: ${BERITE_PUBLIC_URL:-} # links in chat replies; same value on worker
       BERITE_DOCKER_SOCKET: /run/docker-proxy/docker.sock # image-scan lookup, through docker-proxy only
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -569,6 +579,15 @@ services:
       BERITE_OPENPROJECT_URL: ${BERITE_OPENPROJECT_URL:-}
       BERITE_OPENPROJECT_TOKEN: ${BERITE_OPENPROJECT_TOKEN:-}
       BERITE_OPENPROJECT_CA_FILE: ${BERITE_OPENPROJECT_CA_FILE:-} # its CA (host path, mounted below); trusted only for that host
+      # Chat alerts (off while the alert token is empty; COMPOSE_PROFILES=chat or git starts git-api-proxy, which allows
+      # exactly BERITE_CHAT_URL's host:port). The alert token (Mattermost: the incoming webhook's key; Zulip: the
+      # incoming-webhook bot's API key) lives only here.
+      BERITE_CHAT: ${BERITE_CHAT:-}
+      BERITE_CHAT_URL: ${BERITE_CHAT_URL:-}
+      BERITE_CHAT_ALERT_TOKEN: ${BERITE_CHAT_ALERT_TOKEN:-}
+      BERITE_CHAT_ALERT_BOT: ${BERITE_CHAT_ALERT_BOT:-} # Zulip: the bot's email
+      BERITE_CHAT_ALERT_CHANNEL: ${BERITE_CHAT_ALERT_CHANNEL:-} # Zulip: the stream
+      BERITE_CHAT_CA_FILE: ${BERITE_CHAT_CA_FILE:-} # its CA (host path, mounted below); trusted only for that host
     networks: [default, git-feedback, ai] # git-feedback, ai: only the worker and git-api-proxy / ai-proxy
     volumes:
       # Same absolute path as on the host: the host daemon resolves the scanner's bind-mount source.
@@ -586,6 +605,7 @@ services:
       - { type: bind, source: "${BERITE_OCI_CA_FILE:-/dev/null}", target: "${BERITE_OCI_CA_FILE:-/run/berite-no-oci-ca}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_GIT_CA_FILE:-/dev/null}", target: "${BERITE_GIT_CA_FILE:-/run/berite-no-git-ca}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_OPENPROJECT_CA_FILE:-/dev/null}", target: "${BERITE_OPENPROJECT_CA_FILE:-/run/berite-no-openproject-ca}", read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${BERITE_CHAT_CA_FILE:-/dev/null}", target: "${BERITE_CHAT_CA_FILE:-/run/berite-no-chat-ca}", read_only: true, bind: { create_host_path: false } }
     healthcheck:
       disable: true # no HTTP listener in the worker role; "berite healthcheck" only probes /healthz
 

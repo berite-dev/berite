@@ -227,6 +227,20 @@ func TestOutboundProxies(t *testing.T) {
 		!slices.Contains(feedback, `^op\.example\.org:8443$`) {
 		t.Errorf("OpenProject: clone %v, feedback %v, outbound %v", clone, feedback, listed(d, "OpenProject"))
 	}
+	// Chat alerts: the same for BERITE_CHAT_URL, listed only while the worker has the alert token
+	chatURL := "BERITE_CHAT_URL=https://chat.example.org:8065"
+	chat, err := NewChat(envOf("BERITE_CHAT", "zulip", "BERITE_CHAT_URL", strings.TrimPrefix(chatURL, "BERITE_CHAT_URL=")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone, feedback = filter("BERITE_PROXY_ROLE=clone", chatURL), filter("BERITE_PROXY_ROLE=feedback", chatURL)
+	d = append(outbound(map[string]bool{"github": true, "gitlab": true}, []GitHost{gh, gl, gt}, nil, nil), chat.outbound(true)...)
+	same("chat", slices.Concat(listed(d, "GitHub"), listed(d, "GitLab"), listed(d, "Chat alerts (Zulip)")),
+		slices.Compact(slices.Sorted(slices.Values(slices.Concat(clone, feedback)))))
+	if slices.ContainsFunc(clone, func(l string) bool { return strings.Contains(l, "example") }) || len(listed(d, "Chat alerts")) != 1 ||
+		!slices.Contains(feedback, `^chat\.example\.org:8065$`) || len(chat.outbound(false)) != 0 {
+		t.Errorf("chat: clone %v, feedback %v, outbound %v", clone, feedback, listed(d, "Chat alerts"))
+	}
 
 	key := gcpKeyFile(t, googleKey)
 	ociKey, _ := ociKeyFile(t)

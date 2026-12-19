@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -60,23 +61,7 @@ func (s *Service) signedHook(w http.ResponseWriter, r *http.Request, provider, s
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
-	// The body is read before the signature can be checked, so anyone can send one: a few at a time, each with a
-	// short deadline, keeps a flood of slow forged bodies from filling memory. A delivery waits for a slot as long as
-	// one read may take (blocked senders get the channel in arrival order), so a few stalled bodies can't refuse it.
-	wait := time.NewTimer(hookReadTimeout)
-	defer wait.Stop()
-	select {
-	case hookSlots <- struct{}{}:
-	case <-r.Context().Done():
-		return
-	case <-wait.C:
-		w.Header().Set("Retry-After", "5")
-		web.JSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many requests"})
-		return
-	}
-	http.NewResponseController(w).SetReadDeadline(time.Now().Add(hookReadTimeout)) // unsupported writers (tests) keep the server's
-	body, ok := hookBody(w, r)
-	<-hookSlots
+	body, ok := slotBody(w, r)
 	if !ok {
 		return
 	}
@@ -198,6 +183,28 @@ func (s *Service) GitLabHook(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// slotBody is hookBody for a body read before its sender can be checked (a signature or token inside it), so anyone
+// can send one: a few at a time, each with a short deadline, keeps a flood of slow forged bodies from filling memory.
+// A delivery waits for a slot as long as one read may take (blocked senders get the channel in arrival order), so a
+// few stalled bodies can't refuse it. false = the reply (429/413/400) is written.
+func slotBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	wait := time.NewTimer(hookReadTimeout)
+	defer wait.Stop()
+	select {
+	case hookSlots <- struct{}{}:
+	case <-r.Context().Done():
+		return nil, false
+	case <-wait.C:
+		w.Header().Set("Retry-After", "5")
+		web.JSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many requests"})
+		return nil, false
+	}
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(hookReadTimeout)) // unsupported writers (tests) keep the server's
+	body, ok := hookBody(w, r)
+	<-hookSlots
+	return body, ok
+}
+
 // hookBody reads the capped body; false = the reply (413/400) is written.
 func hookBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxHook))
@@ -311,60 +318,17 @@ func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, 
 		ref = "HEAD"
 	}
 	delivery, sum := hookKey(r, provider, body)
-	var repoID, id int64
-	var queued int
-	var url string
-	errFull, errSeen := errors.New("full"), errors.New("seen")
-	err = pgx.BeginFunc(r.Context(), s.Pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(r.Context(), `SELECT id, url FROM repo WHERE lower(url) = lower($1) AND provider = $2`, canon, provider).Scan(&repoID, &url)
-		if err == nil {
-			// Concurrent deliveries for one repo take turns, so a replay always sees the scan it repeats. An advisory lock,
-			// not FOR UPDATE: berite_api has no UPDATE on repo. 39 = this lock's key space; hashint8 never overflows.
-			_, err = tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(39, hashint8($1))`, repoID)
-		}
-		if err == nil {
-			_, err = tx.Exec(r.Context(), `DELETE FROM hook_delivery WHERE received_at < now() - $1::interval`, hookWindow)
-		}
-		if err == nil {
-			err = tx.QueryRow(r.Context(), `SELECT scan_id FROM hook_delivery WHERE provider = $1 AND (delivery = $2 OR body_sha256 = $3)
-				AND scan_id IS NOT NULL ORDER BY received_at LIMIT 1`, provider, delivery, sum[:]).Scan(&id) // NULL: a close's
-			if err == nil {
-				return errSeen
-			}
-			if errors.Is(err, pgx.ErrNoRows) {
-				err = nil
-			}
-		}
-		if err == nil && pr != nil {
-			// As POST /v1/scans/{id}/cancel: a running scan stops at its next progress write or failure, never retried.
-			_, err = tx.Exec(r.Context(), cancelScans+`repo_id = $1 AND pr = $2 AND (ref <> $3 OR $4)`, repoID, *pr, sha, retarget)
-		}
-		if err == nil {
-			err = tx.QueryRow(r.Context(), `SELECT coalesce(min(id) FILTER (WHERE ref = $2 AND pr IS NOT DISTINCT FROM $3 AND NOT $4
-				AND (pr IS NOT NULL OR status = 'queued')), 0), count(*) FILTER (WHERE status = 'queued')
-				FROM scan WHERE repo_id = $1 AND status IN ('queued', 'running')`, repoID, ref, pr, retarget).Scan(&id, &queued)
-		}
-		if err == nil && id == 0 {
-			if queued >= maxQueuedHooks {
-				return errFull
-			}
-			id, err = s.enqueue(r.Context(), tx, url, scanners, false, nil, &repoID, &ref, pr, nil, nil, base)
-		}
-		if err == nil { // another repo's delivery with the same id or body (can't happen with real providers): not recorded
-			_, err = tx.Exec(r.Context(), `INSERT INTO hook_delivery (provider, delivery, body_sha256, scan_id) VALUES ($1, $2, $3, $4)
-				ON CONFLICT DO NOTHING`, provider, delivery, sum[:], id)
-		}
-		return err
-	})
+	repoID, id, _, err := s.hookQueue(r.Context(), provider, delivery, sum, ref, pr, base, retarget,
+		`SELECT id, url FROM repo WHERE lower(url) = lower($1) AND provider = $2`, canon, provider)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		w.WriteHeader(http.StatusNoContent)
 		return
-	case errors.Is(err, errSeen):
+	case errors.Is(err, errHookSeen):
 		slog.Info("webhook delivery already seen", "provider", provider, "repo", repoID, "scan", id)
 		web.JSON(w, http.StatusAccepted, map[string]any{"id": id, "status": "duplicate"})
 		return
-	case errors.Is(err, errFull):
+	case errors.Is(err, errHookFull):
 		web.JSON(w, http.StatusTooManyRequests, map[string]string{"error": "this repo has " + strconv.Itoa(maxQueuedHooks) + " queued scans; try again later"})
 		return
 	case err != nil:
@@ -374,4 +338,58 @@ func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, 
 	}
 	slog.Info("webhook scan queued", "provider", provider, "repo", repoID, "scan", id, "pr", pr != nil)
 	web.JSON(w, http.StatusAccepted, map[string]any{"id": id, "status": "queued"})
+}
+
+var errHookFull, errHookSeen = errors.New("full"), errors.New("seen")
+
+// hookQueue is hookScan's transaction, shared with chat commands: the repo lookup (id, url; pgx.ErrNoRows = none)
+// with args, the delivery seen before (errHookSeen + the scan it got then), the PR/MR's stale scans canceled, a queued
+// or running scan to reuse, or a new one at ref (errHookFull at maxQueuedHooks). fresh: the scan is new.
+func (s *Service) hookQueue(ctx context.Context, provider string, delivery *string, sum [32]byte, ref string, pr *int, base string, retarget bool,
+	lookup string, args ...any) (repoID, id int64, fresh bool, err error) {
+	var queued int
+	var url string
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, lookup, args...).Scan(&repoID, &url)
+		if err == nil {
+			// Concurrent deliveries for one repo take turns, so a replay always sees the scan it repeats. An advisory lock,
+			// not FOR UPDATE: berite_api has no UPDATE on repo. 39 = this lock's key space; hashint8 never overflows.
+			_, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(39, hashint8($1))`, repoID)
+		}
+		if err == nil {
+			_, err = tx.Exec(ctx, `DELETE FROM hook_delivery WHERE received_at < now() - $1::interval`, hookWindow)
+		}
+		if err == nil {
+			err = tx.QueryRow(ctx, `SELECT scan_id FROM hook_delivery WHERE provider = $1 AND (delivery = $2 OR body_sha256 = $3)
+				AND scan_id IS NOT NULL ORDER BY received_at LIMIT 1`, provider, delivery, sum[:]).Scan(&id) // NULL: a close's
+			if err == nil {
+				return errHookSeen
+			}
+			if errors.Is(err, pgx.ErrNoRows) {
+				err = nil
+			}
+		}
+		if err == nil && pr != nil {
+			// As POST /v1/scans/{id}/cancel: a running scan stops at its next progress write or failure, never retried.
+			_, err = tx.Exec(ctx, cancelScans+`repo_id = $1 AND pr = $2 AND (ref <> $3 OR $4)`, repoID, *pr, ref, retarget)
+		}
+		if err == nil {
+			err = tx.QueryRow(ctx, `SELECT coalesce(min(id) FILTER (WHERE ref = $2 AND pr IS NOT DISTINCT FROM $3 AND NOT $4
+				AND (pr IS NOT NULL OR status = 'queued')), 0), count(*) FILTER (WHERE status = 'queued')
+				FROM scan WHERE repo_id = $1 AND status IN ('queued', 'running')`, repoID, ref, pr, retarget).Scan(&id, &queued)
+		}
+		if err == nil && id == 0 {
+			if queued >= maxQueuedHooks {
+				return errHookFull
+			}
+			fresh = true
+			id, err = s.enqueue(ctx, tx, url, scanners, false, nil, &repoID, &ref, pr, nil, nil, base)
+		}
+		if err == nil { // another repo's delivery with the same id or body (can't happen with real providers): not recorded
+			_, err = tx.Exec(ctx, `INSERT INTO hook_delivery (provider, delivery, body_sha256, scan_id) VALUES ($1, $2, $3, $4)
+				ON CONFLICT DO NOTHING`, provider, delivery, sum[:], id)
+		}
+		return err
+	})
+	return repoID, id, fresh && err == nil, err
 }

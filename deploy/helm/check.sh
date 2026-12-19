@@ -40,7 +40,8 @@ done
 c5() {
 	awk '
 	function check(name, value,   v) {
-		if (name !~ /PASSWORD|TOKEN|KEY|SECRET|DATABASE_URL/ || name ~ /(_FILE|_TOKENS)$/) return
+		# _SIGNING_KEY: the public key Mattermost serves to anyone
+		if (name !~ /PASSWORD|TOKEN|KEY|SECRET|DATABASE_URL/ || name ~ /(_FILE|_TOKENS|_SIGNING_KEY)$/) return
 		v = value
 		gsub(/^["'\'']|["'\'']$/, "", v)
 		if (name ~ /DATABASE_URL/) {
