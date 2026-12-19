@@ -165,6 +165,27 @@ $ curl -s -H "$auth" 'http://127.0.0.1:8080/v1/scans?limit=0'
 {"error":"limit must be an integer 1-1000"}
 ```
 
+## Cancel a scan
+
+`POST /v1/scans/{id}/cancel`, with no body, cancels a queued or running scan and answers `202 Accepted` with the scan in the shape above:
+
+- A queued scan ends at once: its `status` and `error` are `canceled`, and the worker never runs it.
+- A running scan is still `running` in the answer. The worker stops it at its next progress write, within 15 seconds, and it ends `canceled` with nothing saved.
+- Once a scan has started saving its results, it can't be canceled, so a scan is never half saved.
+
+```console
+$ curl -s -X POST -H "$auth" http://127.0.0.1:8080/v1/scans/2/cancel | jq -c '{id, status, error, finished_at}'
+{"id":2,"status":"canceled","error":"canceled","finished_at":"2026-12-19T12:58:21.28871+03:00"}
+```
+
+| Answer | Why |
+|---|---|
+| `404 {"error":"not found"}` | No scan has that id |
+| `409 {"error":"the scan has ended or is saving its results"}` | The scan is `done`, `failed` or `canceled`, or is saving its results |
+
+!!! warning "Not verified yet"
+    The answers above were run against an api without a worker; the running scan was set to `running` in the database. A worker stopping a running scan wasn't run for these docs.
+
 ## Exports
 
 | Route | Content type | Format |

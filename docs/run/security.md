@@ -27,7 +27,7 @@ Betterleaks can check whether a key it found still works by sending the key to i
 | Scanner | Network | What it can reach |
 |---|---|---|
 | Web app scanners (ZAP, Nuclei, Artemis) | `berite_dast`: internal, and its gateway has no address | Only containers on that network. Before each scan, the worker checks that every other container there is an allow-listed target and refuses to scan if not. The host and its ports are unreachable. Artemis sends every request through a proxy in its own sandbox that refuses any origin but the target's, and its database and queue listen only inside that sandbox. |
-| Repository clone (git) | `berite_git`: internal, gateway without an address | Only `git-proxy`, which lets through `github.com`, your GitLab host and your Gitea host. git reads your provider token from a read-only file in this sandbox. On GitHub, the proxy refuses `api.github.com`, so the token can't reach the API from there. On GitLab and Gitea, the API is on the clone host, so it can. With `BERITE_GIT_CA_FILE`, git trusts that CA for your GitLab and Gitea hosts only; for github.com it keeps the public CAs alone. Give the token only the scopes in [Tokens](../use/repositories.md#tokens): read-only for cloning, plus the check scopes only if you want pull and merge request checks. |
+| Repository clone (git) | `berite_git`: internal, gateway without an address | Only `git-proxy`, which lets through `github.com`, your GitLab host and your Gitea host. git reads your provider token from a read-only file in this sandbox. On GitHub, the proxy refuses `api.github.com`, so the token can't reach the API from there. On GitLab and Gitea, the API is on the clone host, so it can. With `BERITE_GIT_CA_FILE`, git trusts that CA for your GitLab and Gitea hosts only; for github.com it keeps the public CAs alone. Give the token only the scopes in [Tokens](../use/repositories/index.md#tokens): read-only for cloning, plus the check scopes only if you want pull and merge request checks. |
 | Cloud scanner (Prowler) | `berite_cloud`: internal, gateway without an address | Only `cloud-proxy`, which lets through the cloud provider's API hosts for the providers you configured. No cloud metadata endpoint. Some of those hosts serve every customer of the provider: S3 on AWS, and Object Storage, vault management and identity domains on OCI. A tricked cloud scanner could still send data to someone else's bucket there. |
 
 The worker checks that each of these networks exists and is `internal` before it uses it. If not, the scan fails (`dast_network`, `git_network` or `cloud_network`).
@@ -53,6 +53,20 @@ It refuses every other Docker call too, such as exec, attach, pulling or buildin
 
 The guard itself still holds the socket, so an attacker who found a flaw in it would control Docker. That's why we still recommend [rootless Docker](prerequisites.md#rootless-docker). There, a scanner's user maps to an unprivileged user on the host. A container that got past a flaw in the guard and mounted `/` would see your files only as `nobody`, and couldn't open the Docker socket.
 
+## On Kubernetes
+
+The Helm chart keeps the same sandbox rules, with Kubernetes' own tools instead of Docker's. There is no Docker socket anywhere.
+
+- **Each scanner runs in its own pod**, created by the worker (or `dbupdate`) and deleted when it ends. It has the same limits as on Docker: not root, read-only root file system, no capabilities, no privilege escalation, memory and CPU limits, read-only input. Process limits are per node (`podPidsLimit`), not per pod.
+- **RBAC instead of the socket.** The worker and `dbupdate` may create, read and delete pods and create and delete Secrets in Berite's namespace, and nothing cluster-wide. Their ServiceAccount tokens last one hour. Scanner pods run as a ServiceAccount without a token.
+- **Pod Security `restricted`** on the namespace refuses root, host namespaces and privileged pods. The chart refuses to install without it.
+- **Two admission policies instead of `docker-guard`.** `berite-sandbox-pods.<namespace>` and `berite-sandbox-secrets.<namespace>` check every pod and Secret the worker and `dbupdate` create or delete, whatever it carries. A pod must be a scanner pod by name and labels, run one pinned Berite scanner image with its own entrypoint, stay on the worker's node, get no DNS and no network except through its `net` label, stay within the limits (4 GiB, 2 CPUs, a deadline), and mount only its own Secret, memory and Berite's data claims: the scan root and the vulnerability data read-only. `dbupdate` may start the Grype image only.
+- **NetworkPolicies instead of Docker networks.** `berite-default-deny` blocks all traffic in the namespace, and one policy per part allows what it needs. A scanner pod without a network gets nothing. A clone pod may reach only `git-proxy`, a cloud scan only `cloud-proxy` and its emulators, a web app scan only its targets' pods. Only `dbupdate` (port 443) and the proxies may reach outside the cluster, never the link-local `169.254.0.0/16` range.
+- **A ResourceQuota** bounds how many pods and Secrets the namespace may hold, and their CPU and memory.
+- **The worker checks the cluster** at every start: it asks for scanner pods that break the rules, which must be refused, and starts a pod without a network that must get no answer from cluster DNS. Until both checks pass, it takes no scans: see [The worker isn't Ready](helm/troubleshooting.md#the-worker-isnt-ready).
+
+NetworkPolicy can't block a pod from its own node, so a scanner pod can reach the node's services. [Known gaps](helm/index.md#known-gaps) lists this and the other accepted limits, and how to close IPv6 to the node.
+
 ## The rest of the install
 
 - **The database** has no published port. The `api` and `worker` connect as roles that can read and write rows but not change the schema; only the `migrate` job can.
@@ -71,7 +85,7 @@ The guard itself still holds the socket, so an attacker who found a flaw in it w
 - Prefer rootless Docker or Podman.
 - Scan only web apps you own or have written permission to test.
 - With `BERITE_DAST_ARTEMIS=inject`, Artemis sends SQL, path traversal and shell command payloads that can change or delete data: use it only on a disposable test copy of an app you own.
-- Give repository and cloud tokens the least access that works; see [Repositories](../use/repositories.md#tokens) and [Cloud accounts](../use/cloud-accounts.md).
+- Give repository and cloud tokens the least access that works; see [Repositories](../use/repositories/index.md#tokens) and [Cloud accounts](../use/cloud-accounts.md).
 
 ## Reverse proxy
 

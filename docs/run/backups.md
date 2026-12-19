@@ -4,6 +4,8 @@ revision_date: 2026-12-11
 
 # Backups and restore
 
+This page is for Docker Compose. On Kubernetes, see [Backups with Helm](helm/backups.md).
+
 Back up three things:
 
 | What | Where | Why |

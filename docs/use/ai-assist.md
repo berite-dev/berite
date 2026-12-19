@@ -28,7 +28,7 @@ Each answer starts with an **AI** tag, the model that answered and when. While y
 
 With the API, see [Findings → AI assist](../api/findings.md#ai-assist).
 
-Your administrator can also have each pull or merge request comment show the triage hint of its top 5 new findings: see [AI hints in the comment](repositories.md#ai-hints-in-the-comment).
+Your administrator can also have each pull or merge request comment show the triage hint of its top 5 new findings: see [AI hints in the comment](repositories/index.md#ai-hints-in-the-comment).
 
 ## Answers are suggestions
 
@@ -132,7 +132,7 @@ Only the worker gets the key, and Berite never logs it or shows it. A hosted mod
 
 ## What leaves your machine
 
-Nothing, until someone selects a button, or, with [AI hints in the comment](repositories.md#ai-hints-in-the-comment) on, until a pull or merge request is scanned. Then the worker sends one request to `BERITE_AI_BASE_URL` with:
+Nothing, until someone selects a button, or, with [AI hints in the comment](repositories/index.md#ai-hints-in-the-comment) on, until a pull or merge request is scanned. Then the worker sends one request to `BERITE_AI_BASE_URL` with:
 
 - the finding's facts: kind, title, severity, the scanners and their rule ids, CWE, file and line, the package with its versions and the versions that fix it, the resource or URL, and the scanner's description and fix hint;
 - for a code, IaC or secret finding from a directory scan, up to 20 lines of code above and below it, if the file is still under the scan root. Repository and image scans keep no files, so a code finding from one sends its stored snippet, which was redacted when it was stored, unless the scan also found a secret, and other findings send no code;

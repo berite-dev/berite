@@ -38,6 +38,16 @@ The proxies refuse everything not on their list with `403` before they connect a
 
 The worker never pulls an image from a registry. Every scanner image must already be on the host; a missing one fails the scan with `sandbox_error` and makes no network call.
 
+## On Kubernetes
+
+The destinations are the same, with values in place of Compose profiles: `git.enabled` for `git`, `cloud.enabled` for `cloud`, `ai.enabled` for `ai` and `openproject.enabled` for `openproject` (see [Configuration → On Kubernetes](configuration.md#on-kubernetes)). The `dbupdate` CronJob runs every day by itself.
+
+NetworkPolicies take the place of Docker's internal networks. Only the `dbupdate` pods (on port 443) and the proxies may connect outside the cluster, to any IPv4 address except the link-local range `169.254.0.0/16`; the proxies' own allow-lists do the rest. The `api`, the worker and every scanner pod can't. The worker, `dbupdate` and the proxies use cluster DNS, which passes names outside the cluster to the node's resolvers.
+
+Nothing is built. Your nodes pull Berite's images from `ghcr.io` (or your own registry), by digest, when a pod first needs them.
+
+Web app targets are pods in another namespace of the cluster, so that traffic never leaves it.
+
 ## Ask your install
 
 In the app, open **Network**. It lists the hosts your running configuration can reach and the feature that needs each one. Some lines are summaries: OCI shows as `*.oraclecloud.com`, and `cloud-proxy` lets through only the patterns in the table above.

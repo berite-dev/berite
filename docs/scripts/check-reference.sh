@@ -4,8 +4,8 @@
 # and every HTTP route registered in cmd/berite/main.go is in api/*.md. Run from the repo root: sh docs/scripts/check-reference.sh
 set -eu
 fail=0
-# BERITE_AWS_REGION and BERITE_IMAGE_MAX only appear in code comments, not as settings.
-for v in $(grep -rhoE 'BERITE_[A-Z0-9_]+' cmd internal | sort -u | grep -vxE 'BERITE_AWS_REGION|BERITE_IMAGE_MAX'); do
+# BERITE_AWS_REGION and BERITE_IMAGE_MAX only appear in code comments, not as settings. Tests' own variables aren't settings.
+for v in $(grep -rhoE --exclude='*_test.go' 'BERITE_[A-Z0-9_]+' cmd internal | sort -u | grep -vxE 'BERITE_AWS_REGION|BERITE_IMAGE_MAX'); do
   grep -q "\`$v\`" docs/run/configuration.md || { echo "missing setting: $v"; fail=1; }
 done
 # And the other way: no setting in the docs that the code no longer reads.
@@ -19,5 +19,5 @@ while IFS= read -r r; do
 done <<EOF
 $routes
 EOF
-[ "$fail" = 0 ] && echo "reference OK: $(grep -rhoE 'BERITE_[A-Z0-9_]+' cmd internal | sort -u | wc -l) names, $(grep -cE 'mux\.Handle(Func)?\("(GET|POST|PATCH|DELETE) /v1/' cmd/berite/main.go) routes"
+[ "$fail" = 0 ] && echo "reference OK: $(grep -rhoE --exclude='*_test.go' 'BERITE_[A-Z0-9_]+' cmd internal | sort -u | wc -l) names, $(grep -cE 'mux\.Handle(Func)?\("(GET|POST|PATCH|DELETE) /v1/' cmd/berite/main.go) routes"
 exit "$fail"

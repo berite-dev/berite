@@ -4,7 +4,7 @@ revision_date: 2026-12-19
 
 # Configuration
 
-Berite takes all its settings from environment variables. With Docker Compose you set them in `.env` next to `compose.yaml`, then run `docker compose up -d` so the services pick up the change.
+Berite takes all its settings from environment variables. With Docker Compose you set them in `.env` next to `compose.yaml`, then run `docker compose up -d` so the services pick up the change. With Helm, the chart sets them from your values and two Secrets: see [On Kubernetes](#on-kubernetes).
 
 Compose passes each setting only to the services that use it. The **Service** column says which one reads it. A few settings are not passed through by `compose.yaml` yet; they are marked "not passed by Compose" and keep their default in a Compose install.
 
@@ -32,7 +32,7 @@ You set these once during the [install](install.md).
 | `SCAN_UID`, `SCAN_GID` | The user and group the `worker`, `dbupdate` and `docker-guard` run as: the owner of `BERITE_SCAN_ROOT`. Never root. |
 | `DOCKER_GID` | The group that owns the Docker socket (`stat -c %g /var/run/docker.sock`). Only `docker-guard` and `docker-proxy` get it. |
 | `DOCKER_SOCKET` | Host path of the Docker socket. Default `/var/run/docker.sock`; for rootless Docker, `$XDG_RUNTIME_DIR/docker.sock`. |
-| `COMPOSE_PROFILES` | Turns on optional proxies: `git` for [repository scans](../use/repositories.md), `cloud` for [cloud accounts](../use/cloud-accounts.md), `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), comma-separated for more than one (`git,cloud,ai`). |
+| `COMPOSE_PROFILES` | Turns on optional proxies: `git` for [repository scans](../use/repositories/index.md), `cloud` for [cloud accounts](../use/cloud-accounts.md), `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), comma-separated for more than one (`git,cloud,ai`). |
 
 ## Server
 
@@ -47,6 +47,7 @@ You set these once during the [install](install.md).
 | `BERITE_DOCKER_SOCKET` | api, worker, dbupdate, docker-guard, migrate | `/var/run/docker.sock` | Docker Engine API socket. Compose gives the real socket only to `docker-guard`. It points the worker and `dbupdate` each at their own guard socket, and the api at the `docker-proxy` socket, so the api can only look up images. `migrate` gets a second `docker-proxy` socket that only answers whether the PostgreSQL 18 volume exists. |
 | `BERITE_GUARD_SOCKET` | docker-guard | `/run/docker-guard/docker.sock` | Where `docker-guard` serves its filtered Docker API to the worker. Compose sets it. |
 | `BERITE_GUARD_DBUPDATE_SOCKET` | docker-guard | `/run/docker-guard-dbupdate/docker.sock` | Where `docker-guard` serves `dbupdate`, the only client that may write the vulnerability data. Must be in another folder than `BERITE_GUARD_SOCKET`, neither folder inside the other. Compose sets it. |
+| `BERITE_PG18_VOLUME` | migrate, docker-proxy | `<project>_pg18` in Compose | The PostgreSQL 18 volume `migrate` looks for on an empty database: if it exists, `migrate` stops instead of starting Berite on an empty database. Empty: `migrate` doesn't check. Compose sets it. |
 
 ## Scans
 
@@ -75,7 +76,7 @@ Off by default. Read [Web apps](../use/web-apps.md) before you turn it on.
 
 ## Repositories and pull requests
 
-Dormant until you set them. Read [Repositories and pull requests](../use/repositories.md) first.
+Dormant until you set them. Read [Repositories and pull requests](../use/repositories/index.md) first.
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
@@ -87,7 +88,7 @@ Dormant until you set them. Read [Repositories and pull requests](../use/reposit
 | `BERITE_GITEA_URL` | api, worker, proxies | empty (Gitea off) | Your Gitea or Forgejo, `https://host[:port]` with no path, on a host other than github.com and your GitLab's. Set alone, public repositories clone. A certificate from your own CA, or a self-signed one, also needs `BERITE_GIT_CA_FILE`. |
 | `BERITE_GITEA_TOKEN` | worker | empty | Access token of Berite's Gitea or Forgejo user, for private clones and pull request feedback. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GITEA_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the Gitea or Forgejo webhook. Empty: `/v1/hooks/gitea` answers `404`. Needs `BERITE_GITEA_URL`. |
-| `BERITE_GIT_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your GitLab's, Gitea's or Forgejo's HTTPS certificate, for example `/etc/berite/git-ca.pem`. Covers both: put both CAs in the file if they differ. Needs `BERITE_GITLAB_URL` or `BERITE_GITEA_URL`. Trusted only for the hosts in those two settings, next to the public CAs; github.com, the vulnerability data update and cloud scans never trust it. For gitlab.com, leave `BERITE_GITLAB_URL` empty, or gitlab.com trusts the CA too. Certificates only: a file that also holds a private key is refused. The path must be plain, without `..` or `.`. Compose mounts it read-only at the same path, and a path that doesn't exist stops `docker compose up`. See [A private certificate authority](../use/repositories.md#a-private-certificate-authority). |
+| `BERITE_GIT_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your GitLab's, Gitea's or Forgejo's HTTPS certificate, for example `/etc/berite/git-ca.pem`. Covers both: put both CAs in the file if they differ. Needs `BERITE_GITLAB_URL` or `BERITE_GITEA_URL`. Trusted only for the hosts in those two settings, next to the public CAs; github.com, the vulnerability data update and cloud scans never trust it. For gitlab.com, leave `BERITE_GITLAB_URL` empty, or gitlab.com trusts the CA too. Certificates only: a file that also holds a private key is refused. The path must be plain, without `..` or `.`. Compose mounts it read-only at the same path, and a path that doesn't exist stops `docker compose up`. See [A private certificate authority](../use/repositories/index.md#a-private-certificate-authority). |
 | `BERITE_PUBLIC_URL` | worker | empty | The URL your team opens Berite at. Pull request statuses and comments link to `<url>/app/#/scans/<id>`, and [OpenProject work packages](../use/openproject.md) to `<url>/app/#/findings?f=<id>&status=all`. |
 | `BERITE_REPO_MAX_BYTES` | worker | `2147483648` (2 GiB) | Largest repository tree a scan checks out. Bigger fails with `repo_too_large`. |
 | `BERITE_REPO_MAX_FILES` | worker | `300000` | Most files a scanned repository may have. More fails with `repo_too_large`. |
@@ -134,7 +135,7 @@ The worker reaches the model only through `ai-proxy`, which lets through the hos
 | `BERITE_AI_MONTHLY_TOKENS` | api, worker | `1000000` | Most prompt and completion tokens per calendar month (UTC). Once reached, the buttons refuse until the 1st. |
 | `BERITE_AI_TIMEOUT` | api, worker | `180s` | Longest wait for one answer, a Go duration. Local models on a CPU are slow. Keep it under `1h`: `ai-proxy` closes a connection that is silent for longer. |
 | `BERITE_AI_PROXY` | worker | `http://ai-proxy:3128` | The proxy the worker's AI calls go through. Not passed by Compose. |
-| `BERITE_AI_PR_NOTES` | worker | `off` | `on`: each of the top 5 new findings in a pull or merge request comment gets a triage hint ([AI hints in the comment](../use/repositories.md#ai-hints-in-the-comment)). It sends the new findings of every pull request without a click, so it has its own switch. Needs AI assist on: with `on` and no `BERITE_AI_BASE_URL`, the worker doesn't start. |
+| `BERITE_AI_PR_NOTES` | worker | `off` | `on`: each of the top 5 new findings in a pull or merge request comment gets a triage hint ([AI hints in the comment](../use/repositories/index.md#ai-hints-in-the-comment)). It sends the new findings of every pull request without a click, so it has its own switch. Needs AI assist on: with `on` and no `BERITE_AI_BASE_URL`, the worker doesn't start. |
 
 **What leaves your machine:** for each button you press, one request to that endpoint with the finding's facts (kind, title, severity, rule, CWE, file and line, package and versions) and up to 20 lines of code above and below it, with secrets masked. Never whole files, other findings, settings or tokens. Over `http://` the request and the key travel unencrypted, so use `https://` for any endpoint that isn't on this machine or your own network. The endpoint is listed in [What leaves your network](outbound.md).
 
@@ -184,3 +185,62 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 `DATABASE_URL` is the PostgreSQL connection string. Compose builds one per service from the passwords above, so you don't set it yourself in a Compose install.
 
 Compose also sets `BERITE_PROXY_ROLE` and `BERITE_CLOUD_PROVIDERS` on the proxy containers itself, gives `ai-proxy` only `BERITE_AI_BASE_URL`, and `git-api-proxy` only the Git host URLs and `BERITE_OPENPROJECT_URL`. Leave them alone.
+
+## On Kubernetes
+
+The Helm chart sets each service's environment from three places: your values files, Secret `berite-env` and Secret `berite-files`. [Change settings](helm/settings.md) shows how to change each one.
+
+### Values
+
+Every value is checked by the chart's `values.schema.json`; the defaults are in `deploy/helm/berite/values.yaml`.
+
+| Value | Sets |
+|---|---|
+| `api.allowedHosts` | `BERITE_ALLOWED_HOSTS` |
+| `api.mcp` | `BERITE_MCP` |
+| `api.sourceURL` | `BERITE_SOURCE_URL` |
+| `api.ingressFrom` | Who may reach the api on port 8080, as NetworkPolicy `from` entries. Empty: any pod. |
+| `worker.scanTimeout` | `BERITE_SCAN_TIMEOUT` |
+| `worker.rescanInterval` | `BERITE_RESCAN_INTERVAL` (api and worker) |
+| `worker.sastMinSeverity` | `BERITE_SAST_MIN_SEVERITY` |
+| `worker.licenseDeny` | `BERITE_LICENSE_DENY` |
+| `worker.vulndbMaxAge` | `BERITE_VULNDB_MAX_AGE` |
+| `worker.repoMaxBytes`, `worker.repoMaxFiles` | `BERITE_REPO_MAX_BYTES`, `BERITE_REPO_MAX_FILES` |
+| `worker.publicURL` | `BERITE_PUBLIC_URL` |
+| `scanRoot.existingClaim` | `BERITE_SCAN_ROOT`: the claim, mounted read-only. Empty: folder scans are off. |
+| `git.enabled` | Starts `git-proxy` and `git-api-proxy`, like the Compose profile `git`. |
+| `git.gitlabURL`, `git.giteaURL` | `BERITE_GITLAB_URL`, `BERITE_GITEA_URL` |
+| `openproject.enabled` | Starts `git-api-proxy` and gives the worker `BERITE_OPENPROJECT_TOKEN`, like the Compose profile `openproject`. |
+| `openproject.url` | `BERITE_OPENPROJECT_URL` |
+| `cloud.enabled`, `cloud.providers` | Starts `cloud-proxy` for those providers, like the Compose profile `cloud`. |
+| `cloud.awsEndpointURL`, `cloud.azureEndpointURL`, `cloud.gcpEndpointURL`, `cloud.ociEndpointURL` | `BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BERITE_GCP_ENDPOINT_URL`, `BERITE_OCI_ENDPOINT_URL` |
+| `cloud.ociRegion` | `BERITE_OCI_REGION` |
+| `cloud.emulators` | The pods an emulator runs in, which cloud scans may reach. |
+| `ai.enabled` | Starts `ai-proxy`, like the Compose profile `ai`. |
+| `ai.baseURL`, `ai.model`, `ai.monthlyTokens`, `ai.timeout`, `ai.prNotes` | `BERITE_AI_BASE_URL`, `BERITE_AI_MODEL`, `BERITE_AI_MONTHLY_TOKENS`, `BERITE_AI_TIMEOUT`, `BERITE_AI_PR_NOTES` |
+| `dast.targets` | `BERITE_DAST_TARGETS`, and the pods web app scans may reach. |
+| `dast.artemis`, `dast.rate`, `dast.maxRequests` | `BERITE_DAST_ARTEMIS`, `BERITE_DAST_RATE`, `BERITE_DAST_MAX_REQUESTS` |
+| `files.*` | The `BERITE_*_FILE` settings, from Secret `berite-files`: see [Add a file](helm/settings.md#add-a-file). |
+| `images.*` | The `BERITE_*_IMAGE` settings, as `repository@digest`. |
+| `sandbox.userNamespaces` | `BERITE_SANDBOX_USERNS`: every scanner pod runs in its own user namespace (`hostUsers: false`). Needs containerd 2.0 or later, Linux 6.3 or later and idmap mounts. |
+| `dbupdate.schedule` | When the daily vulnerability data update runs. |
+
+The rest are for the chart itself: `storage` and `postgres` size the claims, `externalDatabase` points Berite at your own PostgreSQL, `quota` sizes the ResourceQuota, `sandbox.maxDeadlineSeconds` caps how long a scanner pod may run, and `podSecurity`, `kubeAPI` and `clusterDNS` describe the cluster.
+
+### Secret `berite-env`
+
+The chart reads these keys from `berite-env`, and passes each one only to the pods that need it:
+
+- `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD`, `POSTGRES_API_PASSWORD`, `POSTGRES_WORKER_PASSWORD`;
+- `BERITE_API_TOKEN` and `BERITE_FINGERPRINT_KEY`;
+- `BERITE_GITHUB_TOKEN`, `BERITE_GITLAB_TOKEN`, `BERITE_GITEA_TOKEN` and the three `*_WEBHOOK_SECRET` keys;
+- `BERITE_AWS_ACCESS_KEY_ID`, `BERITE_AWS_SECRET_ACCESS_KEY`, `BERITE_AWS_SESSION_TOKEN`, `BERITE_AWS_ROLE_ARN`, `BERITE_AZURE_TENANT_ID`, `BERITE_AZURE_CLIENT_ID`, `BERITE_AZURE_CLIENT_SECRET`, `BERITE_OCI_TENANCY_ID`, `BERITE_OCI_USER_ID`;
+- `BERITE_AI_API_KEY` and `BERITE_OPENPROJECT_TOKEN`.
+
+The first six are required; with your own PostgreSQL, `POSTGRES_PASSWORD` isn't used. Other keys in the Secret are ignored.
+
+### Set by the chart
+
+The chart sets these itself; leave them alone. `BERITE_SANDBOX` set to `kubernetes` makes the worker and `dbupdate` start scanners as pods, with `BERITE_SANDBOX_CLIENT`, `BERITE_SANDBOX_NAMESPACE`, `BERITE_NODE_NAME` and `BERITE_SCAN_ROOT_CLAIM` to say who and where. The worker sets `BERITE_STDOUT` and `BERITE_STDERR` in each scanner pod. `BERITE_SITE=off` makes the api serve the app only. The data folders, the proxies and the networks (`git`, `cloud` and `dast`, which are NetworkPolicies here) are fixed.
+
+Not available on Kubernetes: `BERITE_GO_MODCACHE` and `BERITE_OPENGREP_RULES` (the worker refuses to start with them), the image scan settings, and `BERITE_CLOUD_MIN_INTERVAL`, which keeps its default.
