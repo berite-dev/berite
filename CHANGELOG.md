@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.0](https://github.com/berite-dev/berite/compare/v0.9.0...v0.10.0) (2026-12-19)
+
+
+### Features
+
+* **helm:** run Berite on Kubernetes with a Helm chart ([#181](https://github.com/berite-dev/berite/issues/181)) ([2ae3d35](https://github.com/berite-dev/berite/commit/2ae3d35925da0b2e6857ce610d9db16eb5c29155))
+* **helm:** serve the app only, without the landing page and docs ([#182](https://github.com/berite-dev/berite/issues/182)) ([b62bb98](https://github.com/berite-dev/berite/commit/b62bb98459ce750324075313ff6dd7bc5c0eca15))
+
 ## [0.9.0](https://github.com/berite-dev/berite/compare/v0.8.0...v0.9.0) (2026-12-19)
 
 
