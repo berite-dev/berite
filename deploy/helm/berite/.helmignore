@@ -1,0 +1,13 @@
+# Helm stores the whole chart directory in the cluster (each release's Secret) and in `helm package`.
+# Keep out what may land here next to the chart: secrets, keys, the image list, editor and VCS files.
+.env
+.env.*
+*.pem
+*.key
+*.crt
+gcp-credentials.json
+berite-images*.yaml
+*.tgz
+.git/
+*.swp
+*~
