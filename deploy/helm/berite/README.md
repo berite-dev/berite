@@ -129,7 +129,7 @@ may stay in `berite-env`: the worker gets it only while `openproject.enabled` is
 
 | Object | Name |
 |---|---|
-| api Deployment + Service (8080, no Ingress: bring your own) | `berite-api` |
+| api Deployment + Service (8080, no Ingress: bring your own). It serves the app only (`BERITE_SITE=off`): `/` goes to `/app/`, docs links to docs.berite.dev, and there's no landing page | `berite-api` |
 | worker Deployment (1 replica, `Recreate`), init containers `db-init`, `migrate` | `berite-worker` |
 | PostgreSQL StatefulSet + Service, claim `pg19` | `berite-postgres` |
 | Proxies: Deployment `berite-<name>` + Service `<name>` | `git-proxy`, `git-api-proxy`, `cloud-proxy`, `ai-proxy` |

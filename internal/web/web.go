@@ -142,6 +142,31 @@ func Static(dir string) (http.Handler, error) {
 	}), nil
 }
 
+// appFiles are the root files the app loads besides /app/ (its icons and font).
+var appFiles = map[string]bool{"/favicon.ico": true, "/favicon.svg": true, "/apple-touch-icon.png": true, "/mono.woff2": true}
+
+// AppOnly serves the app without the public site (landing page, blog, docs; BERITE_SITE=off): / goes to /app/,
+// /docs/... to the same page of the public docs, and only /app/ and appFiles reach static. The rest is 404.
+func AppOnly(static http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := path.Clean("/" + r.URL.Path)
+		switch {
+		case p == "/":
+			http.Redirect(w, r, "/app/", http.StatusFound)
+		case p == "/docs" || strings.HasPrefix(p, "/docs/"):
+			rest := strings.TrimPrefix(p, "/docs")
+			if strings.HasSuffix(r.URL.Path, "/") && rest != "" {
+				rest += "/" // Clean drops it; the docs' pages are folders
+			}
+			http.Redirect(w, r, "https://docs.berite.dev"+rest, http.StatusFound)
+		case p == "/app" || strings.HasPrefix(p, "/app/") || appFiles[p]:
+			static.ServeHTTP(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
 func notFound(w http.ResponseWriter, fsys fs.FS) {
 	b, err := fs.ReadFile(fsys, "404.html")
 	if err != nil {

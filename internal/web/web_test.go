@@ -120,3 +120,39 @@ func TestRequireHost(t *testing.T) {
 		}
 	}
 }
+
+func TestAppOnly(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"index.html", "privacy.html", "favicon.svg", "mono.woff2", "app/index.html",
+		"app/assets/x.js", "blog/index.html", "docs/index.html", ".well-known/security.txt"} {
+		os.MkdirAll(filepath.Join(dir, filepath.Dir(f)), 0o700)
+		os.WriteFile(filepath.Join(dir, f), []byte(f), 0o600)
+	}
+	static, err := Static(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := AppOnly(static)
+	for path, want := range map[string]struct {
+		code int
+		got  string // body for 200, Location for 302
+	}{
+		"/": {302, "/app/"}, "/index.html": {404, ""},
+		"/docs/": {302, "https://docs.berite.dev"}, "/docs": {302, "https://docs.berite.dev"},
+		"/docs/run/configuration/": {302, "https://docs.berite.dev/run/configuration/"}, "/docs/@evil.example": {302, "https://docs.berite.dev/@evil.example"},
+		"/docs/../app/": {200, "app/index.html"}, "/app/": {200, "app/index.html"}, "/app/assets/x.js": {200, "app/assets/x.js"},
+		"/favicon.svg": {200, "favicon.svg"}, "/mono.woff2": {200, "mono.woff2"},
+		"/privacy.html": {404, ""}, "/blog/": {404, ""}, "/.well-known/security.txt": {404, ""},
+		"/application": {404, ""}, "/docsx": {404, ""},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		got := w.Body.String()
+		if w.Code == 302 {
+			got = w.Header().Get("Location")
+		}
+		if w.Code != want.code || (want.got != "" && got != want.got) {
+			t.Errorf("%s: %d %q, want %d %q", path, w.Code, got, want.code, want.got)
+		}
+	}
+}
