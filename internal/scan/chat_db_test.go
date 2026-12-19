@@ -23,7 +23,7 @@ func chatCleanup(t *testing.T, s *Service) {
 		c := context.Background()
 		s.Pool.Exec(c, `DELETE FROM job WHERE kind = $1`, ChatAlertJob)
 		s.Pool.Exec(c, `DELETE FROM chat_state`)
-		s.Pool.Exec(c, `DELETE FROM hook_delivery WHERE provider IN ('mattermost', 'zulip')`)
+		s.Pool.Exec(c, `DELETE FROM hook_delivery WHERE provider IN ('mattermost', 'zulip', 'matrix')`)
 	})
 	chatLimit.users = map[string]*chatUse{}
 }
