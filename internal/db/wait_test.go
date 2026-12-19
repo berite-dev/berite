@@ -28,6 +28,20 @@ func TestWaitRetries(t *testing.T) {
 	}
 }
 
+// A deadline that lands during a check still reports the last error: the ARM64 runner hit it in TestWaitRetries.
+func TestWaitEndedMidCheck(t *testing.T) {
+	pool, err := Open(context.Background(), "postgres://nobody@127.0.0.1:1/none?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := Wait(ctx, pool, time.Hour); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "last:") {
+		t.Fatalf("Wait = %v, want the cancel and the last error", err)
+	}
+}
+
 // On a migrated database Wait returns at once, as compose's api and worker expect.
 func TestWaitMigrated(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
