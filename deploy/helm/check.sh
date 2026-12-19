@@ -5,6 +5,7 @@
 #   C5 no secret value in any rendered pod spec, and the chart renders no Secret
 #   D1 dbupdate mounts only its own sandboxes' out dirs of berite-blobs
 #   M5 every Pod field in those schemas is classified in pod-fields.txt
+#   V1 Chart.yaml's version and appVersion are the release in .release-please-manifest.json
 # Needs helm, kubeconform, jq, curl. Usage: sh deploy/helm/check.sh
 set -eu
 
@@ -16,6 +17,14 @@ versions="1.35.0 1.36.0 1.37.0"
 # the schemas at a fixed commit: a moving branch could loosen C2 or M5
 schemas=https://raw.githubusercontent.com/yannh/kubernetes-json-schema/8f3a9bddccbbf525cf0ec3580f752659011e1fa8
 trap 'rm -r "$tmp"' EXIT
+
+echo "== V1 chart version = release"
+# NOTES print appVersion; a .yaml string in extra-files would bump only `version` (and drop the markers)
+release=$(jq -r '."."' "$here/../../.release-please-manifest.json")
+for key in version appVersion; do
+	got=$(sed -n "s/^$key: \"\{0,1\}\([^\" ]*\)\"\{0,1\} *# x-release-please-version\$/\1/p" "$chart/Chart.yaml")
+	[ "$got" = "$release" ] || { echo "V1: Chart.yaml $key is '$got' (without its marker?), release is $release" >&2; exit 1; }
+done
 
 echo "== C1 helm lint --strict"
 helm lint --strict "$chart" -f "$values"
