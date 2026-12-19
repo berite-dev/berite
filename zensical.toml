@@ -78,6 +78,15 @@ nav = [
     "api/webhooks.md",
     "api/meta.md",
   ] },
+  { "Berite vs. Others" = [
+    "compare/index.md",
+    "compare/aikido.md",
+    "compare/checkmarx.md",
+    "compare/semgrep.md",
+    "compare/snyk.md",
+    "compare/sonarqube.md",
+    "compare/wiz.md",
+  ] },
   { "Contribute" = [
     "contribute/index.md",
     "contribute/architecture.md",

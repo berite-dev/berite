@@ -36,7 +36,7 @@ Setup and the e2e environment: `docs/contribute/index.md`.
 ## Rules
 
 - **Scanners stay sandboxed.** Code scanners get no network. Images pin every download by version and checksum and run as non-root. The worker never pulls images. Read `docs/contribute/scanners.md` before adding a scanner: only OSI-licensed tools, plus a notice in `web/landing/lawyers.txt`.
-- **No third-party requests** from the app, the landing page or the docs: no CDNs, web fonts, analytics or inline scripts (CSP is `default-src 'self'`). Pages describe what Berite does without naming third-party tools; the names live in `lawyers.txt`.
+- **No third-party requests** from the app, the landing page or the docs: no CDNs, web fonts, analytics or inline scripts (CSP is `default-src 'self'`). Pages describe what Berite does without naming third-party tools; the names live in `lawyers.txt`. The one exception is the comparison pages in `docs/compare/`, which name other products and link every claim about them to that vendor's public page.
 - **Dependencies:** use the Go standard library first. Add a module only when it saves real code, and say why in the PR.
 - **Migrations:** add a new numbered file. Never edit or rename one that has shipped: the file name is the schema version, and migrations only add.
 - **Secrets:** never commit or print one. Tests build fake secrets at runtime. `.env` is gitignored.
