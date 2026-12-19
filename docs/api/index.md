@@ -63,6 +63,10 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 | [`GET /v1/findings/{id}/openproject`](findings.md#a-findings-work-package) | A finding's work package and send state |
 | [`GET /v1/openproject`](findings.md#openproject-and-its-projects) | Whether OpenProject is on, and the projects Berite may send to |
 | [`POST /v1/openproject/refresh`](findings.md#refresh-the-project-list) | Read the project list from OpenProject again |
+| [`POST /v1/findings/{id}/taiga`](findings.md#send-a-finding-to-taiga) | Send a finding to Taiga as an issue |
+| [`GET /v1/findings/{id}/taiga`](findings.md#a-findings-taiga-issue) | A finding's Taiga issue and send state |
+| [`GET /v1/taiga`](findings.md#taiga-and-its-projects) | Whether Taiga is on, and the projects Berite may send to |
+| [`POST /v1/taiga/refresh`](findings.md#refresh-taigas-project-list) | Read the project list from Taiga again |
 | [`POST /v1/imports`](imports.md) | Import a SARIF file or an SBOM |
 | [`POST /v1/vex`](vex.md#upload-a-document) | Upload a VEX document |
 | [`GET /v1/vex`](vex.md#list-documents) | List an asset's VEX documents |

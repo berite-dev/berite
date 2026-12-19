@@ -16,7 +16,7 @@ Every Berite install has the same parts:
 | `worker` | Takes scans from the queue and runs the scanners, each in its own sandbox. |
 | Database | PostgreSQL 19. Holds scans, findings and the job queue. |
 | `dbupdate` | Downloads vulnerability data. Scans refuse data older than 48 hours by default. |
-| Proxies | `git-proxy`, `git-api-proxy`, `cloud-proxy` and `ai-proxy`: allow-list proxies for repository, OpenProject, cloud and AI traffic. Off until you turn those features on. |
+| Proxies | `git-proxy`, `git-api-proxy`, `cloud-proxy` and `ai-proxy`: allow-list proxies for repository, OpenProject, Taiga, cloud and AI traffic. Off until you turn those features on. |
 
 It also needs disk for the vulnerability data (3.6 GB, up to 7 GB during an update), the scan results and the database, and internet access once a day for the vulnerability data.
 

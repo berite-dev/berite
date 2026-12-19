@@ -80,6 +80,7 @@ spec:
             # only when on: the api refuses to start with a token and no BERITE_CHAT
             {{- include "berite.secretEnv" (dict "name" "BERITE_CHAT_COMMAND_TOKEN" "optional" true) | nindent 12 }}
             {{- end }}
+            - {name: BERITE_TAIGA_URL, value: {{ $v.taiga.url | quote }}}
             {{- range list "BERITE_GITHUB_WEBHOOK_SECRET" "BERITE_GITLAB_WEBHOOK_SECRET" "BERITE_GITEA_WEBHOOK_SECRET" }}
             {{- include "berite.secretEnv" (dict "name" . "optional" true) | nindent 12 }}
             {{- end }}

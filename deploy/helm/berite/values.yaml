@@ -102,6 +102,13 @@ chat:
   channels: [] # ids commands may come from: Mattermost channel ids, Zulip stream ids
   users: [] # ids that may start scans: Mattermost or Zulip user ids
 
+# Send to Taiga (compose profile `taiga`): the same shape. url = https://<host>[:port], required when enabled; the
+# token is BERITE_TAIGA_TOKEN in berite-env (a Taiga application token; the worker gets it only when enabled), its CA
+# files.taigaCA.
+taiga:
+  enabled: false
+  url: ""
+
 # Cloud scans (compose profile `cloud`): cloud-proxy. providers = the ones whose keys are in berite-env.
 cloud:
   enabled: false
@@ -137,6 +144,7 @@ files:
   gitCA: false # git-ca.pem
   openprojectCA: false # openproject-ca.pem
   chatCA: false # chat-ca.pem
+  taigaCA: false # taiga-ca.pem
   azureCA: false # azure-ca.pem
   ociKey: false # oci-key.pem
   ociCA: false # oci-ca.pem

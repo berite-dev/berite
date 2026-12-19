@@ -241,6 +241,20 @@ func TestOutboundProxies(t *testing.T) {
 		!slices.Contains(feedback, `^chat\.example\.org:8065$`) || len(chat.outbound(false)) != 0 {
 		t.Errorf("chat: clone %v, feedback %v, outbound %v", clone, feedback, listed(d, "Chat alerts"))
 	}
+	// Taiga: the same, with OpenProject on too (both may be): the feedback role gets each URL's host:port once
+	tgURL := "BERITE_TAIGA_URL=https://taiga.example.org:8443"
+	tg, err := NewTaiga(envOf("BERITE_TAIGA_URL", strings.TrimPrefix(tgURL, "BERITE_TAIGA_URL=")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone, feedback = filter("BERITE_PROXY_ROLE=clone", opURL, tgURL), filter("BERITE_PROXY_ROLE=feedback", opURL, tgURL)
+	d = slices.Concat(outbound(map[string]bool{"github": true, "gitlab": true}, []GitHost{gh, gl, gt}, nil, nil), op.outbound(), tg.outbound())
+	same("taiga", slices.Concat(listed(d, "GitHub"), listed(d, "GitLab"), listed(d, "OpenProject"), listed(d, "Taiga")),
+		slices.Compact(slices.Sorted(slices.Values(slices.Concat(clone, feedback)))))
+	if slices.ContainsFunc(clone, func(l string) bool { return strings.Contains(l, "example") }) || len(listed(d, "Taiga")) != 1 ||
+		!slices.Contains(feedback, `^taiga\.example\.org:8443$`) || d[len(d)-1].Feature != "Taiga issues (Send to Taiga)" {
+		t.Errorf("Taiga: clone %v, feedback %v, outbound %v", clone, feedback, listed(d, "Taiga"))
+	}
 
 	key := gcpKeyFile(t, googleKey)
 	ociKey, _ := ociKeyFile(t)

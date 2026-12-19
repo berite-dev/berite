@@ -49,7 +49,7 @@ EOF
 kubectl -n berite create secret generic berite-env --from-env-file=.env
 ```
 
-Back up `.env`, above all `BERITE_FINGERPRINT_KEY`: a new key makes every finding look new. Tokens for Git hosts, cloud accounts, AI assist and OpenProject go into the same file later; [Configuration → On Kubernetes](../configuration.md#on-kubernetes) lists them. A Compose `.env` works too: the chart reads only the keys it needs.
+Back up `.env`, above all `BERITE_FINGERPRINT_KEY`: a new key makes every finding look new. Tokens for Git hosts, cloud accounts, AI assist, OpenProject and Taiga go into the same file later; [Configuration → On Kubernetes](../configuration.md#on-kubernetes) lists them. A Compose `.env` works too: the chart reads only the keys it needs.
 
 ## 4. Create a claim for folder scans
 
@@ -171,7 +171,7 @@ worker:
   publicURL: https://berite.example.org
 ```
 
-`allowedHosts` must name the Ingress's host, or the API answers `421`. `ingressFrom` lets only your ingress controller's namespace reach the api; empty means any pod in the cluster. `publicURL` is the link pull request comments and OpenProject work packages use. Apply them with an upgrade, as in [Change settings](settings.md). The rest of [Reverse proxy](../security.md#reverse-proxy) applies to your Ingress too, such as the 20 MiB request bodies for SARIF uploads.
+`allowedHosts` must name the Ingress's host, or the API answers `421`. `ingressFrom` lets only your ingress controller's namespace reach the api; empty means any pod in the cluster. `publicURL` is the link pull request comments, OpenProject work packages and Taiga issues use. Apply them with an upgrade, as in [Change settings](settings.md). The rest of [Reverse proxy](../security.md#reverse-proxy) applies to your Ingress too, such as the 20 MiB request bodies for SARIF uploads.
 
 ## 9. Run a first scan
 

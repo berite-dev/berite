@@ -1,5 +1,5 @@
 {{- $v := .Values -}}
-{{- $files := dict "gitCA" (list "BERITE_GIT_CA_FILE" "git-ca.pem") "azureCA" (list "BERITE_AZURE_CA_FILE" "azure-ca.pem") "ociKey" (list "BERITE_OCI_KEY_FILE" "oci-key.pem") "ociCA" (list "BERITE_OCI_CA_FILE" "oci-ca.pem") "gcpCredentials" (list "BERITE_GCP_CREDENTIALS_FILE" "gcp-credentials.json") "openprojectCA" (list "BERITE_OPENPROJECT_CA_FILE" "openproject-ca.pem") "chatCA" (list "BERITE_CHAT_CA_FILE" "chat-ca.pem") -}}
+{{- $files := dict "gitCA" (list "BERITE_GIT_CA_FILE" "git-ca.pem") "azureCA" (list "BERITE_AZURE_CA_FILE" "azure-ca.pem") "ociKey" (list "BERITE_OCI_KEY_FILE" "oci-key.pem") "ociCA" (list "BERITE_OCI_CA_FILE" "oci-ca.pem") "gcpCredentials" (list "BERITE_GCP_CREDENTIALS_FILE" "gcp-credentials.json") "openprojectCA" (list "BERITE_OPENPROJECT_CA_FILE" "openproject-ca.pem") "chatCA" (list "BERITE_CHAT_CA_FILE" "chat-ca.pem") "taigaCA" (list "BERITE_TAIGA_CA_FILE" "taiga-ca.pem") -}}
 {{- $anyFile := false -}}
 {{- range $k, $_ := $files }}{{ if get $v.files $k }}{{ $anyFile = true }}{{ end }}{{ end -}}
 {{- /*
@@ -125,9 +125,13 @@ spec:
             # only when on: the worker refuses to start with a token and no BERITE_CHAT
             {{- include "berite.secretEnv" (dict "name" "BERITE_CHAT_ALERT_TOKEN" "optional" true) | nindent 12 }}
             {{- end }}
+            - {name: BERITE_TAIGA_URL, value: {{ $v.taiga.url | quote }}}
+            {{- if $v.taiga.enabled }}
+            {{- include "berite.secretEnv" (dict "name" "BERITE_TAIGA_TOKEN" "optional" true) | nindent 12 }}
+            {{- end }}
             - {name: BERITE_GIT_NETWORK, value: git}
             - {name: BERITE_GIT_PROXY, value: "http://git-proxy:3128"}
-            # the worker's own HTTPS is PR/MR feedback, OpenProject and chat alerts only; its Kubernetes client ignores proxies
+            # the worker's own HTTPS is PR/MR feedback, OpenProject, Taiga and chat alerts only; its Kubernetes client ignores proxies
             - {name: HTTPS_PROXY, value: "http://git-api-proxy:3128"}
             - {name: NO_PROXY, value: "berite-postgres,$(KUBERNETES_SERVICE_HOST)"}
             - {name: BERITE_REPO_MAX_BYTES, value: {{ $v.worker.repoMaxBytes | quote }}}

@@ -43,6 +43,7 @@ A CA certificate or key file goes into Secret `berite-files` under a fixed key, 
 |---|---|---|
 | `git-ca.pem` | `files.gitCA` | `BERITE_GIT_CA_FILE` |
 | `openproject-ca.pem` | `files.openprojectCA` | `BERITE_OPENPROJECT_CA_FILE` |
+| `taiga-ca.pem` | `files.taigaCA` | `BERITE_TAIGA_CA_FILE` |
 | `chat-ca.pem` | `files.chatCA` | `BERITE_CHAT_CA_FILE` |
 | `azure-ca.pem` | `files.azureCA` | `BERITE_AZURE_CA_FILE` |
 | `oci-key.pem` | `files.ociKey` | `BERITE_OCI_KEY_FILE` |
@@ -72,6 +73,7 @@ Compose turns features on with `COMPOSE_PROFILES`; the chart does it with values
 |---|---|---|
 | [Repositories and pull requests](../../use/repositories/index.md) | `git` | `git.enabled: true`, and `git.gitlabURL` or `git.giteaURL` for your own GitLab or Gitea |
 | [Send to OpenProject](#send-to-openproject) | `openproject` | `openproject.enabled: true`, `openproject.url` |
+| [Send to Taiga](#send-to-taiga) | `taiga` | `taiga.enabled: true`, `taiga.url` |
 | [Chat alerts and commands](#chat-alerts-and-commands) | `chat` | `chat.server`, `chat.url` |
 | [Cloud accounts](../../use/cloud-accounts.md) | `cloud` | `cloud.enabled: true`, `cloud.providers` (the ones whose keys are in `berite-env`: `aws`, `azure`, `gcp`, `oci`) |
 | [AI assist](../configuration.md#ai-assist) | `ai` | `ai.enabled: true`, `ai.baseURL`, `ai.model` |
@@ -115,6 +117,32 @@ Read [Send to OpenProject](../../use/openproject.md) first: it needs an OpenProj
 An OpenProject on a private address works like a self-hosted GitLab or Gitea. The proxies may connect to any IPv4 address except link-local `169.254.0.0/16`, on any port; their own host allow-list does the rest. The proxy looks the host name up in cluster DNS, which passes names outside the cluster to the node's resolvers. So use a name the node can resolve, or, for an OpenProject in the cluster, its Service name (`https://openproject.<namespace>.svc.cluster.local:<port>`). The certificate must be valid for that name.
 
 To turn it off, upgrade with `openproject.enabled: false`, `url: ""` and `files.openprojectCA: false`. The token may stay in `berite-env`: the worker gets it only while `openproject.enabled` is on.
+
+## Send to Taiga
+
+Read [Send to Taiga](../../use/taiga.md) first: it needs a Taiga user for Berite with the `Berite` role, and its application token. OpenProject and Taiga may both be on.
+
+1. Add the token to `.env` as `BERITE_TAIGA_TOKEN` and replace `berite-env`, as in [Change a secret](#change-a-secret). Only the worker gets it, and only while `taiga.enabled` is on; the api gets the URL only.
+2. If Taiga's certificate comes from your own CA, add it to `berite-files` as `taiga-ca.pem`, as in [Add a file](#add-a-file). The worker trusts it for that host only.
+3. Write a values file, here `taiga.yaml`:
+
+    ```yaml
+    taiga:
+      enabled: true
+      url: https://taiga.example.com # https://<host>[:port], no path (no TAIGA_SUBPATH)
+    files:
+      taigaCA: true # only if its certificate is from your own CA
+    ```
+
+4. Upgrade with it and every values file you installed with. The worker is recreated and reads the new Secret:
+
+    ```sh
+    helm upgrade berite deploy/helm/berite -n berite -f berite-images.yaml -f berite-values.yaml -f taiga.yaml --wait
+    ```
+
+`taiga.enabled` starts `git-api-proxy`, also with `git.enabled: false`. The worker reaches Taiga only through it, and it allows only the URL's host and port. A Taiga on a private address or in the cluster works as for [OpenProject](#send-to-openproject), with its Service name (`https://taiga.<namespace>.svc.cluster.local:<port>`).
+
+To turn it off, upgrade with `taiga.enabled: false`, `url: ""` and `files.taigaCA: false`. The token may stay in `berite-env`: the worker gets it only while `taiga.enabled` is on.
 
 ## Chat alerts and commands
 

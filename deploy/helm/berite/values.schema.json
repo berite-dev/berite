@@ -177,6 +177,17 @@
         "channels": {"maxItems": 0}, "users": {"maxItems": 0}}},
       "else": {"required": ["url"], "properties": {"url": {"pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$"}}}
     },
+    "taiga": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "url": {"type": "string"}
+      },
+      "if": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]},
+      "then": {"required": ["url"], "properties": {"url": {"pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$"}}},
+      "else": {"properties": {"url": {"const": ""}}}
+    },
     "cloud": {
       "type": "object",
       "additionalProperties": false,
@@ -247,6 +258,7 @@
         "gitCA": {"type": "boolean"},
         "openprojectCA": {"type": "boolean"},
         "chatCA": {"type": "boolean"},
+        "taigaCA": {"type": "boolean"},
         "azureCA": {"type": "boolean"},
         "ociKey": {"type": "boolean"},
         "ociCA": {"type": "boolean"},

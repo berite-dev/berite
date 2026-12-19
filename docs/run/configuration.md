@@ -32,7 +32,7 @@ You set these once during the [install](install.md).
 | `SCAN_UID`, `SCAN_GID` | The user and group the `worker`, `dbupdate` and `docker-guard` run as: the owner of `BERITE_SCAN_ROOT`. Never root. |
 | `DOCKER_GID` | The group that owns the Docker socket (`stat -c %g /var/run/docker.sock`). Only `docker-guard` and `docker-proxy` get it. |
 | `DOCKER_SOCKET` | Host path of the Docker socket. Default `/var/run/docker.sock`; for rootless Docker, `$XDG_RUNTIME_DIR/docker.sock`. |
-| `COMPOSE_PROFILES` | Turns on optional proxies: `git` for [repository scans](../use/repositories/index.md), `cloud` for [cloud accounts](../use/cloud-accounts.md), `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), `chat` for [chat alerts](#chat), comma-separated for more than one (`git,cloud,ai`). |
+| `COMPOSE_PROFILES` | Turns on optional proxies: `git` for [repository scans](../use/repositories/index.md), `cloud` for [cloud accounts](../use/cloud-accounts.md), `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), `taiga` for [Send to Taiga](#taiga), `chat` for [chat alerts](#chat), comma-separated for more than one (`git,cloud,ai`). |
 
 ## Server
 
@@ -89,7 +89,7 @@ Dormant until you set them. Read [Repositories and pull requests](../use/reposit
 | `BERITE_GITEA_TOKEN` | worker | empty | Access token of Berite's Gitea or Forgejo user, for private clones and pull request feedback. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GITEA_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the Gitea or Forgejo webhook. Empty: `/v1/hooks/gitea` answers `404`. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GIT_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your GitLab's, Gitea's or Forgejo's HTTPS certificate, for example `/etc/berite/git-ca.pem`. Covers both: put both CAs in the file if they differ. Needs `BERITE_GITLAB_URL` or `BERITE_GITEA_URL`. Trusted only for the hosts in those two settings, next to the public CAs; github.com, the vulnerability data update and cloud scans never trust it. For gitlab.com, leave `BERITE_GITLAB_URL` empty, or gitlab.com trusts the CA too. Certificates only: a file that also holds a private key is refused. The path must be plain, without `..` or `.`. Compose mounts it read-only at the same path, and a path that doesn't exist stops `docker compose up`. See [A private certificate authority](../use/repositories/index.md#a-private-certificate-authority). |
-| `BERITE_PUBLIC_URL` | api, worker | empty | The URL your team opens Berite at. Pull request statuses and comments, and [chat alerts and replies](../use/chatops.md), link to `<url>/app/#/scans/<id>`, and [OpenProject work packages](../use/openproject.md) to `<url>/app/#/findings?f=<id>&status=all`. |
+| `BERITE_PUBLIC_URL` | api, worker | empty | The URL your team opens Berite at. Pull request statuses and comments, and [chat alerts and replies](../use/chatops.md), link to `<url>/app/#/scans/<id>`, and [OpenProject work packages](../use/openproject.md) and [Taiga issues](../use/taiga.md) to `<url>/app/#/findings?f=<id>&status=all`. |
 | `BERITE_REPO_MAX_BYTES` | worker | `2147483648` (2 GiB) | Largest repository tree a scan checks out. Bigger fails with `repo_too_large`. |
 | `BERITE_REPO_MAX_FILES` | worker | `300000` | Most files a scanned repository may have. More fails with `repo_too_large`. |
 | `BERITE_GIT_NETWORK` | worker, docker-guard | `berite_git` | The internal Docker network clone containers join. Compose creates it. |
@@ -155,6 +155,22 @@ Send to OpenProject gives the worker a third database connection: a worker `DATA
 
 **What leaves your machine:** for each click, one work package with the finding's severity, kind, title, rule ids, location, fixed-in versions, vulnerability ids, CWE, asset and a link to it in Berite (from `BERITE_PUBLIC_URL`). Never code, evidence, descriptions or secrets. The full list is in [What's sent](../use/openproject.md#whats-sent). The host is listed in [What leaves your network](outbound.md).
 
+## Taiga
+
+Off until you set `BERITE_TAIGA_URL`. Then **Send to Taiga** on a finding creates one issue in a Taiga project you pick. Read [Send to Taiga](../use/taiga.md) first: it needs a dedicated Taiga user with a `Berite` role in those projects, and an application token of that user. OpenProject and Taiga may both be on.
+
+The worker reaches Taiga only through `git-api-proxy`, which lets through the host and port of `BERITE_TAIGA_URL` and nothing else. Turn it on with `taiga` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,taiga`; `git` or `openproject` starts it too.
+
+| Setting | Service | Default | What it does |
+|---|---|---|---|
+| `BERITE_TAIGA_URL` | api, worker, git-api-proxy | empty (off) | Your Taiga, `https://host[:port]` with no path, for example `https://taiga.example.org`. `http://`, a path (Taiga under a sub-path, `TAIGA_SUBPATH`), a user name or password, a query and a fragment are refused. |
+| `BERITE_TAIGA_TOKEN` | worker | empty | The application token of Berite's Taiga user. Needs `BERITE_TAIGA_URL`. Only the worker gets it; it is never logged, stored or returned by the API. |
+| `BERITE_TAIGA_CA_FILE` | worker | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your Taiga's HTTPS certificate, for example `/etc/berite/taiga-ca.pem`. Trusted only for Taiga's host, next to the public CAs. Needs `BERITE_TAIGA_URL`; refused for `taiga.io` hosts, whose certificates are public. Certificates only: a file that also holds a private key is refused. Compose mounts it read-only at the same path. |
+
+Send to Taiga uses the same worker connection as Send to OpenProject: a worker `DATABASE_URL` of your own needs `pool_max_conns=4` or more.
+
+**What leaves your machine:** for each click, one issue with the finding's severity, kind, title, rule ids, location, fixed-in versions, vulnerability ids, CWE, asset and a link to it in Berite (from `BERITE_PUBLIC_URL`), plus the tag `berite-<finding id>`. Never code, evidence, descriptions or secrets. The full list is in [What's sent](../use/taiga.md#whats-sent). The host is listed in [What leaves your network](outbound.md).
+
 ## Chat
 
 Off until you set `BERITE_CHAT`. Then Berite posts an alert to one Mattermost or Zulip channel when a scan finds new critical or high findings, and answers `status` and `scan` commands from the channels you list. Read [Chat alerts and commands](../use/chatops.md) first: it needs a webhook and a slash command (Mattermost) or two bots (Zulip), and, for Zulip, a reverse proxy rule.
@@ -209,7 +225,8 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 
 `DATABASE_URL` is the PostgreSQL connection string. Compose builds one per service from the passwords above, so you don't set it yourself in a Compose install.
 
-Compose also sets `BERITE_PROXY_ROLE` and `BERITE_CLOUD_PROVIDERS` on the proxy containers itself, gives `ai-proxy` only `BERITE_AI_BASE_URL`, and `git-api-proxy` only the Git host URLs, `BERITE_OPENPROJECT_URL` and `BERITE_CHAT_URL`. Leave them alone.
+Compose also sets `BERITE_PROXY_ROLE` and `BERITE_CLOUD_PROVIDERS` on the proxy containers itself, gives `ai-proxy` only `BERITE_AI_BASE_URL`, and `git-api-proxy` only the Git host URLs, `BERITE_OPENPROJECT_URL`, `BERITE_TAIGA_URL` and `BERITE_CHAT_URL`. Leave them alone.
+
 ## On Kubernetes
 
 The Helm chart sets each service's environment from three places: your values files, Secret `berite-env` and Secret `berite-files`. [Change settings](helm/settings.md) shows how to change each one.
@@ -236,6 +253,8 @@ Every value is checked by the chart's `values.schema.json`; the defaults are in 
 | `git.gitlabURL`, `git.giteaURL` | `BERITE_GITLAB_URL`, `BERITE_GITEA_URL` |
 | `openproject.enabled` | Starts `git-api-proxy` and gives the worker `BERITE_OPENPROJECT_TOKEN`, like the Compose profile `openproject`. |
 | `openproject.url` | `BERITE_OPENPROJECT_URL` |
+| `taiga.enabled` | Starts `git-api-proxy` and gives the worker `BERITE_TAIGA_TOKEN`, like the Compose profile `taiga`. |
+| `taiga.url` | `BERITE_TAIGA_URL` |
 | `cloud.enabled`, `cloud.providers` | Starts `cloud-proxy` for those providers, like the Compose profile `cloud`. |
 | `cloud.awsEndpointURL`, `cloud.azureEndpointURL`, `cloud.gcpEndpointURL`, `cloud.ociEndpointURL` | `BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BERITE_GCP_ENDPOINT_URL`, `BERITE_OCI_ENDPOINT_URL` |
 | `cloud.ociRegion` | `BERITE_OCI_REGION` |
@@ -259,7 +278,7 @@ The chart reads these keys from `berite-env`, and passes each one only to the po
 - `BERITE_API_TOKEN` and `BERITE_FINGERPRINT_KEY`;
 - `BERITE_GITHUB_TOKEN`, `BERITE_GITLAB_TOKEN`, `BERITE_GITEA_TOKEN` and the three `*_WEBHOOK_SECRET` keys;
 - `BERITE_AWS_ACCESS_KEY_ID`, `BERITE_AWS_SECRET_ACCESS_KEY`, `BERITE_AWS_SESSION_TOKEN`, `BERITE_AWS_ROLE_ARN`, `BERITE_AZURE_TENANT_ID`, `BERITE_AZURE_CLIENT_ID`, `BERITE_AZURE_CLIENT_SECRET`, `BERITE_OCI_TENANCY_ID`, `BERITE_OCI_USER_ID`;
-- `BERITE_AI_API_KEY` and `BERITE_OPENPROJECT_TOKEN`.
+- `BERITE_AI_API_KEY`, `BERITE_OPENPROJECT_TOKEN` and `BERITE_TAIGA_TOKEN`.
 
 The first six are required; with your own PostgreSQL, `POSTGRES_PASSWORD` isn't used. Other keys in the Secret are ignored.
 

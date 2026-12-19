@@ -118,9 +118,12 @@ func opSubject(f *findingRow) string {
 	return cut(strings.Join(strings.Fields(opBreak(opMarker(f.ID)+f.Severity+": "+t)), " "), 255)
 }
 
-// opDescription is the work package's description: a two-column table of what Berite knows, every scanned value
-// through opText; never the snippet, evidence, description, resolution, references, notes or fingerprint.
-func (s *Service) opDescription(f *findingRow) string {
+// opDescription is the work package's description: findingTable with every scanned value through opText.
+func (s *Service) opDescription(f *findingRow) string { return s.findingTable(f, opText) }
+
+// findingTable is a tracker's description: a two-column table of what Berite knows, every scanned value through
+// cell; never the snippet, evidence, description, resolution, references, notes or fingerprint.
+func (s *Service) findingTable(f *findingRow, cell func(string, int) string) string {
 	var b strings.Builder
 	b.WriteString("| | |\n|---|---|\n")
 	row := func(label, v string) {
@@ -134,7 +137,7 @@ func (s *Service) opDescription(f *findingRow) string {
 	if f.PURL != nil && *f.PURL != "" {
 		title += " (" + *f.PURL + ")"
 	}
-	row("Title", opText(title, 300))
+	row("Title", cell(title, 300))
 	var srcs []struct {
 		Scanner string `json:"scanner"`
 		RuleID  string `json:"rule_id"`
@@ -144,12 +147,12 @@ func (s *Service) opDescription(f *findingRow) string {
 	for i, x := range srcs {
 		rules[i] = x.Scanner + " " + x.RuleID
 	}
-	row("Rule", opText(strings.Join(rules, ", "), 300))
-	row("Location", opText(opLocation(f), 300))
-	row("Fixed in", opText(strings.Join(f.FixedIn, ", "), 300))
-	row("Vulnerability ids", opText(strings.Join(f.Aliases[:min(len(f.Aliases), 10)], ", "), 300))
-	row("CWE", opText(strings.Join(f.CWE, ", "), 300))
-	row("Asset", opText(f.Asset, 300))
+	row("Rule", cell(strings.Join(rules, ", "), 300))
+	row("Location", cell(opLocation(f), 300))
+	row("Fixed in", cell(strings.Join(f.FixedIn, ", "), 300))
+	row("Vulnerability ids", cell(strings.Join(f.Aliases[:min(len(f.Aliases), 10)], ", "), 300))
+	row("CWE", cell(strings.Join(f.CWE, ", "), 300))
+	row("Asset", cell(f.Asset, 300))
 	link := "Finding " + strconv.FormatInt(f.ID, 10) + " in Berite"
 	if s.PublicURL != "" { // the only link: the operator's own setting
 		link = "[" + link + "](" + s.PublicURL + "/app/#/findings?f=" + strconv.FormatInt(f.ID, 10) + "&status=all)"

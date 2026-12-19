@@ -51,15 +51,15 @@ async function open(page: Page) {
   await expect(page.locator('#detail-title')).toHaveText(finding.title);
   return page.getByRole('region', { name: 'OpenProject' });
 }
-const live = (page: Page) => page.locator('.op [aria-live="polite"]');
+const live = (page: Page) => page.getByRole('region', { name: 'OpenProject' }).locator('[aria-live="polite"]');
 const sendBtn = (page: Page) => page.locator('#op-send');
-// the box sits after Source and before AI assist
+// the box sits after Source, then Taiga, then AI assist
 const order = (page: Page) => page.locator('.detail h3').allTextContents();
 
 test('off: how to turn it on with a docs link; Send announced unavailable, nothing sent', async ({ page }) => {
   const s = await stub(page, { enabled: false });
   const box = await open(page);
-  expect((await order(page)).slice(-2)).toEqual(['OpenProject', 'AI assist']);
+  expect((await order(page)).slice(-3)).toEqual(['OpenProject', 'Taiga', 'AI assist']);
   await expect(box.locator('#op-what')).toHaveText('Off. Set BERITE_OPENPROJECT_URL and BERITE_OPENPROJECT_TOKEN to turn it on. OpenProject settings');
   await expect(box.getByRole('link', { name: 'OpenProject settings' })).toHaveAttribute('href', '/docs/run/configuration/#openproject');
   await expect(box.getByRole('button')).toHaveText(['Send to OpenProject']);

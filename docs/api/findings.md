@@ -301,3 +301,109 @@ A finding is sent once. Before it creates a work package, the worker looks for t
 | `interrupted` | The worker stopped before the send finished |
 
 A failed send isn't retried: send again with the same `POST`.
+
+## Send to Taiga
+
+When [Taiga](../run/configuration.md#taiga) is on, a finding can become one issue in a Taiga project. It works like [Send to OpenProject](#send-to-openproject), and both may be on: the api only records the request, and the worker creates the issue in the background. See [Send to Taiga](../use/taiga.md) for what is sent and how to set it up.
+
+### Taiga and its projects
+
+`GET /v1/taiga` says whether it is on and lists the projects the worker last read: the projects where Berite's Taiga user may add issues, with Issues turned on and not blocked, cut to 500.
+
+```sh
+curl -s -H "$auth" http://127.0.0.1:8080/v1/taiga
+```
+
+```json
+{"enabled":true,"error":null,"host":"taiga.berite.test:8443","message":null,"projects":[{"id":5,"name":"Demo app","slug":"demo-app"},{"id":6,"name":"Website","slug":"website"}],"refreshed_at":"2026-12-19T12:13:57.535321Z","token_set":true}
+```
+
+While `BERITE_TAIGA_URL` is unset, the answer is `{"enabled":false}` and nothing else.
+
+| Field | Meaning |
+|---|---|
+| `host` | `BERITE_TAIGA_URL`'s host and port |
+| `token_set` | Whether the worker has `BERITE_TAIGA_TOKEN`. `null` until a worker has started with Taiga on |
+| `projects` | `id`, `name` and `slug` of each project, as Taiga has them. Names are cut to 100 characters. Show them as text, never as HTML |
+| `refreshed_at` | When the worker last read the list successfully |
+| `error`, `message` | Why the last refresh failed, with Taiga's own message when there is one, for example `taiga_auth` and `Invalid token`; `projects` then still holds the last good list. The `error` values are those of a [failed send](#a-findings-taiga-issue) |
+
+### Refresh Taiga's project list
+
+`POST /v1/taiga/refresh` takes no body and asks the worker to read the list again. Poll `GET /v1/taiga` until `refreshed_at` or `error` changes.
+
+| Answer | Why |
+|---|---|
+| `202 {"status":"queued"}` | Asked |
+| `409 {"error":"Taiga is off: set BERITE_TAIGA_URL and BERITE_TAIGA_TOKEN"}` | Taiga is off |
+
+### Send a finding to Taiga
+
+`POST /v1/findings/{id}/taiga` with the project's `id` from `GET /v1/taiga`:
+
+```sh
+curl -s -X POST -H "$auth" -H 'Content-Type: application/json' \
+  -d '{"project_id":5}' http://127.0.0.1:8080/v1/findings/2/taiga
+```
+
+```json
+{"status":"pending","project_id":5,"project_name":"Demo app","issue_id":null,"issue_ref":null,"url":null,"error":null,"message":null,"requested_at":"2026-12-19T12:14:14.466983Z","sent_at":null,"suggested_project_id":5}
+```
+
+A finding is sent once. Before it creates an issue, the worker looks for the one Berite already made for this finding (by its tag `berite-<id>` and its owner, Berite's user), in any project, so retries never make a second one. When it finds one, the finding links it, and `project_id` and `project_name` say where it is, even if you asked for another project.
+
+| Answer | Why |
+|---|---|
+| `202` + the state | Queued: a first send, or a failed one sent again |
+| `200` + the state | Nothing queued: the finding is already `sent` (the answer has the link) or `pending` |
+| `202` + the state, with `?again=1` | A sent finding checked again. If its issue still exists, the link stays and nothing is created; if it was deleted, the worker creates a new one and replaces the link. If Berite's user can no longer see it, the send fails with `taiga_forbidden` and nothing is created |
+| `400 {"error":"project_id must be a project from GET /v1/taiga"}` | The project isn't in the last list. Refresh it first if you have since added Berite's user to the project |
+| `400 {"error":"invalid JSON body: want {\"project_id\": N}"}` | The body isn't that JSON |
+| `400 {"error":"again must be 1"}` | `again` has another value |
+| `404 {"error":"not found"}` | No such finding |
+| `409 {"error":"Taiga is off: set BERITE_TAIGA_URL and BERITE_TAIGA_TOKEN"}` | Taiga is off |
+| `415 {"error":"Content-Type must be application/json"}` | The body isn't sent as JSON |
+
+### A finding's Taiga issue
+
+`GET /v1/findings/{id}/taiga` returns the state the send above returns. Poll it while `status` is `pending`; the worker gives up on a send after 60 seconds.
+
+```json
+{
+  "status": "sent",
+  "project_id": 5,
+  "project_name": "Demo app",
+  "issue_id": 28,
+  "issue_ref": 2,
+  "url": "https://taiga.berite.test:8443/project/demo-app/issue/2",
+  "error": null,
+  "message": null,
+  "requested_at": "2026-12-19T12:14:14.466983Z",
+  "sent_at": "2026-12-19T12:14:16.005555Z",
+  "suggested_project_id": 5
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `status` | `none` (never sent), `pending`, `sent` or `failed` |
+| `issue_id`, `issue_ref` | Taiga's id of the issue, and its number in the project, the `#2` Taiga shows |
+| `url` | `<BERITE_TAIGA_URL>/project/<slug>/issue/<issue_ref>`. A failed send may keep the link of an earlier one: use it only when `status` is `sent` |
+| `requested_at`, `sent_at` | The last request; when the issue was first linked. A check that keeps the link keeps `sent_at` |
+| `suggested_project_id` | The project the last finding of the same repository, image or target went to, while it is still in the list; else `null` |
+| `error`, `message` | For a failed send: a class, and Taiga's own message when there is one |
+
+`400 {"error":"id must be a positive integer"}` and `404 {"error":"not found"}` as above.
+
+| `error` | Means |
+|---|---|
+| `taiga_off` | The worker has no `BERITE_TAIGA_TOKEN` |
+| `taiga_auth` | Taiga refused the token (401): `Invalid token` |
+| `taiga_forbidden` | Berite's user may not add issues in that project (403), for example `You do not have permission to perform this action.`; or Berite's check before it creates refused the project: `the Taiga project has its Issues module turned off`, `Berite's Taiga user may not add issues in this project: give it the Berite role` or `the Taiga project is blocked` |
+| `taiga_invalid` | Taiga refused the issue (400); the message is `<field>: <error>` |
+| `taiga_cert` | Taiga's certificate isn't trusted: `the Taiga server's certificate isn't trusted: set BERITE_TAIGA_CA_FILE` |
+| `taiga_unreachable` | No connection: DNS, connect, a 20-second timeout, or the egress proxy, for example `GET /users/me: proxyconnect tcp: … connect: connection refused` when the proxy isn't running |
+| `taiga_error` | Taiga failed (5xx) or answered something else |
+| `interrupted` | The worker stopped before the send finished |
+
+A failed send isn't retried: send again with the same `POST`.
