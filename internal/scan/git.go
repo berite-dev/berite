@@ -630,7 +630,7 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 		ignoreRefs, soft = []string{"HEAD"}, "1"
 	}
 	dir = filepath.Join(s.CloneDir, strconv.FormatInt(scanID, 10))
-	if internal, err := s.Docker.Internal(ctx, s.GitNetwork); err != nil || !internal {
+	if internal, err := s.sandbox().Internal(ctx, s.GitNetwork); err != nil || !internal {
 		return dir, "", false, nil, &classErr{"git_network", fmt.Errorf("BERITE_GIT_NETWORK %q must exist and be internal (%v)", s.GitNetwork, err)}
 	}
 	tok := dir + ".token"
@@ -677,10 +677,10 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 	var out []byte
 	cctx, cancel := context.WithTimeout(ctx, cloneTimeout)
 	defer cancel()
-	exit, stderr, err := s.Docker.Run(cctx, docker.Spec{Image: cmp.Or(s.Images["git"], gitImage),
+	exit, stderr, err := s.sandbox().Run(cctx, docker.Spec{Image: cmp.Or(s.Images["git"], gitImage),
 		Cmd: []string{"sh", "-c", cloneScript, "sh", cloneURL, ref, strconv.FormatInt(s.RepoMaxBytes, 10), strconv.FormatInt(s.RepoMaxFiles, 10),
 			strings.Join(ignoreRefs, " "), strconv.Itoa(maxIgnoreBytes + 1), name, soft},
-		Env: env, User: fmt.Sprintf("%d:%d", uid, gid), Network: s.GitNetwork, Mounts: mounts}, func(r io.Reader) error {
+		Env: env, User: fmt.Sprintf("%d:%d", uid, gid), Network: s.GitNetwork, Mounts: mounts, Hosts: hostOf(cmp.Or(s.GitProxy, cloneURL))}, func(r io.Reader) error {
 		var err error
 		// the head's lines, then per branch: its section's lines, ≤ maxShareFiles quoted paths, ≤ maxIgnoreBytes+1 bytes,
 		// its VEX lines (a git path is ≤ 4096 bytes) and ≤ maxVEXTree plus one file's bytes

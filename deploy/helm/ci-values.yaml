@@ -1,0 +1,36 @@
+# Made-up values for helm lint, helm template and kubeconform in CI (deploy/helm/check.sh). The registry and the
+# digests don't exist; nothing pulls them.
+images:
+  berite: {repository: registry.example.test/berite/berite, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000001"}
+  postgres: {repository: registry.example.test/berite/berite-postgres, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000002"}
+  gitProxy: {repository: registry.example.test/berite/berite-git-proxy, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000003"}
+  gitleaks: {repository: registry.example.test/berite/berite-gitleaks, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000004"}
+  syft: {repository: registry.example.test/berite/berite-syft, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000005"}
+  grype: {repository: registry.example.test/berite/berite-grype, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000006"}
+  osvScanner: {repository: registry.example.test/berite/berite-osv-scanner, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000007"}
+  trivy: {repository: registry.example.test/berite/berite-trivy, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000008"}
+  grant: {repository: registry.example.test/berite/berite-grant, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000009"}
+  zap: {repository: registry.example.test/berite/berite-zap, digest: "sha256:000000000000000000000000000000000000000000000000000000000000000a"}
+  nuclei: {repository: registry.example.test/berite/berite-nuclei, digest: "sha256:000000000000000000000000000000000000000000000000000000000000000b"}
+  artemis: {repository: registry.example.test/berite/berite-artemis, digest: "sha256:000000000000000000000000000000000000000000000000000000000000000c"}
+  bandit: {repository: registry.example.test/berite/berite-bandit, digest: "sha256:000000000000000000000000000000000000000000000000000000000000000d"}
+  gosec: {repository: registry.example.test/berite/berite-gosec, digest: "sha256:000000000000000000000000000000000000000000000000000000000000000e"}
+  govulncheck: {repository: registry.example.test/berite/berite-govulncheck, digest: "sha256:000000000000000000000000000000000000000000000000000000000000000f"}
+  opengrep: {repository: registry.example.test/berite/berite-opengrep, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000010"}
+  git: {repository: registry.example.test/berite/berite-git, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000011"}
+  prowler: {repository: registry.example.test/berite/berite-prowler, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000012"}
+  betterleaks: {repository: registry.example.test/berite/berite-betterleaks, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000013"}
+kubeAPI:
+  cidrs: [192.0.2.10/32]
+  ports: [6443]
+# every optional object on, so the checks see all of them
+git: {enabled: true, gitlabURL: "https://gitlab.example.test", giteaURL: ""}
+openproject: {enabled: true, url: "https://openproject.example.test"}
+cloud: {enabled: true, providers: [aws], emulators: [{namespace: cloud-lab, podSelector: {app: emulator}, port: 4566}]}
+ai: {enabled: true, baseURL: "http://ai.example.test:11434/v1", model: example-model}
+dast:
+  artemis: detect
+  targets:
+    - {url: "http://shop.dast-lab.svc.cluster.local:3000", namespace: dast-lab, podSelector: {app: shop}, port: 3000}
+scanRoot: {existingClaim: berite-scan-root}
+files: {gitCA: true, openprojectCA: true, gcpCredentials: true}

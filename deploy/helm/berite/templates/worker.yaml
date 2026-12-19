@@ -1,0 +1,187 @@
+{{- $v := .Values -}}
+{{- $files := dict "gitCA" (list "BERITE_GIT_CA_FILE" "git-ca.pem") "azureCA" (list "BERITE_AZURE_CA_FILE" "azure-ca.pem") "ociKey" (list "BERITE_OCI_KEY_FILE" "oci-key.pem") "ociCA" (list "BERITE_OCI_CA_FILE" "oci-ca.pem") "gcpCredentials" (list "BERITE_GCP_CREDENTIALS_FILE" "gcp-credentials.json") "openprojectCA" (list "BERITE_OPENPROJECT_CA_FILE" "openproject-ca.pem") -}}
+{{- $anyFile := false -}}
+{{- range $k, $_ := $files }}{{ if get $v.files $k }}{{ $anyFile = true }}{{ end }}{{ end -}}
+{{- /*
+One worker, as on compose: two workers could both mark a finding fixed. Recreate, so no two ever overlap. Init
+containers do what compose's db-init and migrate one-shots do, on every start, before the worker runs.
+*/ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: berite-worker
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "worker") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "berite.selector" (dict "root" . "component" "worker") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "berite.labels" (dict "root" . "component" "worker") | nindent 8 }}
+    spec:
+      serviceAccountName: berite-worker
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "berite.podSecurity" . | nindent 8 }}
+        # a fresh claim becomes writable without a recursive chown of 3.5 GB on every start
+        fsGroup: {{ $v.podSecurity.runAsGroup }}
+        fsGroupChangePolicy: OnRootMismatch
+      initContainers:
+        {{- if include "berite.bundledDB" . }}
+        # creates or updates berite_app, berite_api, berite_worker (idempotent); bundled database only
+        - name: db-init
+          image: {{ include "berite.image" (dict "root" . "key" "postgres") }}
+          # the script reads the passwords from the env with \getenv: none on the command line, which /proc shows
+          command: [psql, -X, -q, -v, ON_ERROR_STOP=1, -f, /app-role.sql]
+          env:
+            - {name: PGHOST, value: "$(BERITE_POSTGRES_SERVICE_HOST)"}
+            - {name: PGPORT, value: "$(BERITE_POSTGRES_SERVICE_PORT)"}
+            - {name: PGUSER, value: berite}
+            - {name: PGDATABASE, value: berite}
+            {{- include "berite.secretEnv" (dict "name" "PGPASSWORD" "key" "POSTGRES_PASSWORD") | nindent 12 }}
+            {{- include "berite.secretEnv" (dict "name" "APP_PASSWORD" "key" "POSTGRES_APP_PASSWORD") | nindent 12 }}
+            {{- include "berite.secretEnv" (dict "name" "API_PASSWORD" "key" "POSTGRES_API_PASSWORD") | nindent 12 }}
+            {{- include "berite.secretEnv" (dict "name" "WORKER_PASSWORD" "key" "POSTGRES_WORKER_PASSWORD") | nindent 12 }}
+          securityContext:
+            {{- include "berite.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 64Mi}
+          volumeMounts:
+            - {name: app-role, mountPath: /app-role.sql, subPath: app-role.sql, readOnly: true}
+        {{- end }}
+        # the only DDL path, as the owner role; a failed migration keeps the worker in Init with the error in this log
+        - name: migrate
+          image: {{ include "berite.image" (dict "root" . "key" "berite") }}
+          args: [migrate]
+          env:
+            {{- include "berite.secretEnv" (dict "name" "POSTGRES_APP_PASSWORD") | nindent 12 }}
+            - name: DATABASE_URL
+              value: {{ include "berite.dbURL" (dict "root" . "role" "berite_app" "passwordVar" "POSTGRES_APP_PASSWORD" "pool" 1) | quote }}
+          securityContext:
+            {{- include "berite.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 64Mi}
+      containers:
+        - name: worker
+          image: {{ include "berite.image" (dict "root" . "key" "berite") }}
+          args: [worker]
+          env:
+            {{- range $key, $name := include "berite.scanners" . | fromYaml }}
+            - {name: {{ $name }}, value: {{ include "berite.image" (dict "root" $ "key" $key) | quote }}}
+            {{- end }}
+            {{- include "berite.secretEnv" (dict "name" "POSTGRES_WORKER_PASSWORD") | nindent 12 }}
+            # 4: one LISTEN connection per queue worker (scans, AI, OpenProject) and one shared for their work
+            - name: DATABASE_URL
+              value: {{ include "berite.dbURL" (dict "root" . "role" "berite_worker" "passwordVar" "POSTGRES_WORKER_PASSWORD" "pool" 4) | quote }}
+            - {name: GOMEMLIMIT, value: 48MiB}
+            - {name: BERITE_SANDBOX, value: kubernetes}
+            - {name: BERITE_SANDBOX_CLIENT, value: worker}
+            - name: BERITE_SANDBOX_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - name: BERITE_NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - {name: BERITE_SANDBOX_USERNS, value: {{ $v.sandbox.userNamespaces | quote }}}
+            {{- with $v.scanRoot.existingClaim }}
+            - {name: BERITE_SCAN_ROOT, value: /var/lib/berite/scan-root}
+            - {name: BERITE_SCAN_ROOT_CLAIM, value: {{ . | quote }}}
+            {{- end }}
+            - {name: BERITE_SCAN_TIMEOUT, value: {{ $v.worker.scanTimeout | quote }}}
+            {{- include "berite.secretEnv" (dict "name" "BERITE_FINGERPRINT_KEY") | nindent 12 }}
+            - {name: BERITE_RESCAN_INTERVAL, value: {{ $v.worker.rescanInterval | quote }}}
+            - {name: BERITE_SAST_MIN_SEVERITY, value: {{ $v.worker.sastMinSeverity | quote }}}
+            - {name: BERITE_DAST_TARGETS, value: {{ include "berite.dastTargets" . | quote }}}
+            - {name: BERITE_DAST_ARTEMIS, value: {{ $v.dast.artemis | quote }}}
+            - {name: BERITE_DAST_NETWORK, value: dast}
+            - {name: BERITE_DAST_RATE, value: {{ $v.dast.rate | quote }}}
+            - {name: BERITE_DAST_MAX_REQUESTS, value: {{ $v.dast.maxRequests | quote }}}
+            - {name: BERITE_LICENSE_DENY, value: {{ $v.worker.licenseDeny | quote }}}
+            - {name: BERITE_VULNDB_DIR, value: /var/lib/berite/vulndb}
+            - {name: BERITE_VULNDB_MAX_AGE, value: {{ $v.worker.vulndbMaxAge | quote }}}
+            - {name: BERITE_BLOB_DIR, value: /var/lib/berite/blobs}
+            - {name: BERITE_CLONE_DIR, value: /var/lib/berite/blobs/clones}
+            {{- range list "BERITE_GITHUB_TOKEN" "BERITE_GITLAB_TOKEN" "BERITE_GITEA_TOKEN" }}
+            {{- include "berite.secretEnv" (dict "name" . "optional" true) | nindent 12 }}
+            {{- end }}
+            - {name: BERITE_GITLAB_URL, value: {{ $v.git.gitlabURL | quote }}}
+            - {name: BERITE_GITEA_URL, value: {{ $v.git.giteaURL | quote }}}
+            - {name: BERITE_PUBLIC_URL, value: {{ $v.worker.publicURL | quote }}}
+            - {name: BERITE_OPENPROJECT_URL, value: {{ $v.openproject.url | quote }}}
+            {{- if $v.openproject.enabled }}
+            # only when on: the worker refuses to start with a token and no URL
+            {{- include "berite.secretEnv" (dict "name" "BERITE_OPENPROJECT_TOKEN" "optional" true) | nindent 12 }}
+            {{- end }}
+            - {name: BERITE_GIT_NETWORK, value: git}
+            - {name: BERITE_GIT_PROXY, value: "http://git-proxy:3128"}
+            # the worker's own HTTPS is PR/MR feedback and OpenProject only; its Kubernetes client ignores proxies
+            - {name: HTTPS_PROXY, value: "http://git-api-proxy:3128"}
+            - {name: NO_PROXY, value: "berite-postgres,$(KUBERNETES_SERVICE_HOST)"}
+            - {name: BERITE_REPO_MAX_BYTES, value: {{ $v.worker.repoMaxBytes | quote }}}
+            - {name: BERITE_REPO_MAX_FILES, value: {{ $v.worker.repoMaxFiles | quote }}}
+            {{- range list "BERITE_AWS_ACCESS_KEY_ID" "BERITE_AWS_SECRET_ACCESS_KEY" "BERITE_AWS_SESSION_TOKEN" "BERITE_AWS_ROLE_ARN" "BERITE_AZURE_TENANT_ID" "BERITE_AZURE_CLIENT_ID" "BERITE_AZURE_CLIENT_SECRET" "BERITE_OCI_TENANCY_ID" "BERITE_OCI_USER_ID" "BERITE_AI_API_KEY" }}
+            {{- include "berite.secretEnv" (dict "name" . "optional" true) | nindent 12 }}
+            {{- end }}
+            - {name: BERITE_AWS_ENDPOINT_URL, value: {{ $v.cloud.awsEndpointURL | quote }}}
+            - {name: BERITE_AZURE_ENDPOINT_URL, value: {{ $v.cloud.azureEndpointURL | quote }}}
+            - {name: BERITE_GCP_ENDPOINT_URL, value: {{ $v.cloud.gcpEndpointURL | quote }}}
+            - {name: BERITE_OCI_ENDPOINT_URL, value: {{ $v.cloud.ociEndpointURL | quote }}}
+            - {name: BERITE_OCI_REGION, value: {{ $v.cloud.ociRegion | quote }}}
+            {{- range $k, $f := $files }}
+            {{- if get $v.files $k }}
+            - {name: {{ index $f 0 }}, value: /etc/berite/files/{{ index $f 1 }}}
+            {{- end }}
+            {{- end }}
+            - {name: BERITE_CLOUD_NETWORK, value: cloud}
+            - {name: BERITE_CLOUD_PROXY, value: "http://cloud-proxy:3128"}
+            - {name: BERITE_AI_BASE_URL, value: {{ $v.ai.baseURL | quote }}}
+            - {name: BERITE_AI_MODEL, value: {{ $v.ai.model | quote }}}
+            - {name: BERITE_AI_MONTHLY_TOKENS, value: {{ $v.ai.monthlyTokens | quote }}}
+            - {name: BERITE_AI_TIMEOUT, value: {{ $v.ai.timeout | quote }}}
+            - {name: BERITE_AI_PR_NOTES, value: {{ $v.ai.prNotes | quote }}}
+          securityContext:
+            {{- include "berite.containerSecurity" . | nindent 12 }}
+          # Ready once the sandbox self-checks passed (the worker then writes /run/berite/ready), so helm --wait waits
+          readinessProbe:
+            exec:
+              command: [/berite, healthcheck, ready]
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 64Mi}
+          volumeMounts:
+            {{- include "berite.tokenMount" . | nindent 12 }}
+            - {name: run, mountPath: /run/berite}
+            - {name: blobs, mountPath: /var/lib/berite/blobs}
+            - {name: vulndb, mountPath: /var/lib/berite/vulndb, readOnly: true}
+            {{- if $v.scanRoot.existingClaim }}
+            - {name: scan-root, mountPath: /var/lib/berite/scan-root, readOnly: true}
+            {{- end }}
+            {{- if $anyFile }}
+            - {name: files, mountPath: /etc/berite/files, readOnly: true}
+            {{- end }}
+      volumes:
+        {{- include "berite.tokenVolume" . | nindent 8 }}
+        - name: run
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: blobs
+          persistentVolumeClaim: {claimName: berite-blobs}
+        - name: vulndb
+          persistentVolumeClaim: {claimName: berite-vulndb, readOnly: true}
+        {{- with $v.scanRoot.existingClaim }}
+        - name: scan-root
+          persistentVolumeClaim: {claimName: {{ . }}, readOnly: true}
+        {{- end }}
+        {{- if $anyFile }}
+        - name: files
+          secret: {secretName: berite-files, defaultMode: 0440}
+        {{- end }}
+        {{- if include "berite.bundledDB" . }}
+        - name: app-role
+          configMap: {name: berite-app-role}
+        {{- end }}

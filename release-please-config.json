@@ -4,7 +4,7 @@
   "bump-minor-pre-major": true,
   "packages": {
     ".": {
-      "extra-files": ["Dockerfile", "README.md", "docs/index.md", "web/landing/index.html"]
+      "extra-files": ["Dockerfile", "README.md", "docs/index.md", "web/landing/index.html", "deploy/helm/berite/Chart.yaml"]
     }
   }
 }

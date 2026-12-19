@@ -1,0 +1,68 @@
+{{- /*
+dbupdate (compose's one-shot, profile update), daily. It starts the Grype import sandbox as client dbupdate: the
+only pod the policy lets write vulndb/grype.new. The last finished Job is kept an hour for its logs (a hand-made
+`kubectl create job --from=cronjob/...` too); its pod's 1-hour token expires within that hour anyway.
+First run after install: kubectl -n <ns> create job --from=cronjob/berite-dbupdate dbupdate-first
+*/ -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: berite-dbupdate
+  labels:
+    {{- include "berite.labels" (dict "root" . "component" "dbupdate") | nindent 4 }}
+spec:
+  schedule: {{ .Values.dbupdate.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            {{- include "berite.labels" (dict "root" . "component" "dbupdate") | nindent 12 }}
+        spec:
+          serviceAccountName: berite-dbupdate
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            {{- include "berite.podSecurity" . | nindent 12 }}
+            fsGroup: {{ .Values.podSecurity.runAsGroup }}
+            fsGroupChangePolicy: OnRootMismatch
+          affinity:
+            {{- include "berite.withWorker" . | nindent 12 }}
+          containers:
+            - name: dbupdate
+              image: {{ include "berite.image" (dict "root" . "key" "berite") }}
+              args: [dbupdate]
+              env:
+                - {name: BERITE_VULNDB_DIR, value: /var/lib/berite/vulndb}
+                - {name: BERITE_BLOB_DIR, value: /var/lib/berite/blobs}
+                - {name: BERITE_GRYPE_IMAGE, value: {{ include "berite.image" (dict "root" . "key" "grype") | quote }}}
+                - {name: BERITE_SANDBOX, value: kubernetes}
+                - {name: BERITE_SANDBOX_CLIENT, value: dbupdate}
+                - name: BERITE_SANDBOX_NAMESPACE
+                  valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+                - name: BERITE_NODE_NAME
+                  valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+                - {name: BERITE_SANDBOX_USERNS, value: {{ .Values.sandbox.userNamespaces | quote }}}
+              securityContext:
+                {{- include "berite.containerSecurity" . | nindent 16 }}
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {cpu: "1", memory: 256Mi}
+              volumeMounts:
+                {{- include "berite.tokenMount" . | nindent 16 }}
+                - {name: vulndb, mountPath: /var/lib/berite/vulndb}
+                # only its own sandboxes' out dirs: the rest of the claim holds the worker's clone tokens and clones
+                - {name: blobs, mountPath: /var/lib/berite/blobs/sandbox/dbupdate, subPath: sandbox/dbupdate}
+          volumes:
+            {{- include "berite.tokenVolume" . | nindent 12 }}
+            - name: vulndb
+              persistentVolumeClaim: {claimName: berite-vulndb}
+            - name: blobs
+              persistentVolumeClaim: {claimName: berite-blobs}

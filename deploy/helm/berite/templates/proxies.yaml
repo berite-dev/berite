@@ -1,0 +1,77 @@
+{{- /*
+The egress allow-list proxies (compose's git-proxy, git-api-proxy, cloud-proxy, ai-proxy): one image, one role each.
+Service names stay as on compose, so the worker's settings don't change.
+*/ -}}
+{{- $v := .Values -}}
+{{- $proxies := list -}}
+{{- if $v.git.enabled }}
+{{- $proxies = append $proxies (dict "name" "git-proxy" "role" "clone" "env" (dict "BERITE_GITLAB_URL" $v.git.gitlabURL "BERITE_GITEA_URL" $v.git.giteaURL)) }}
+{{- end }}
+{{- /* also with openproject alone: Send to OpenProject needs no repo scans */ -}}
+{{- if or $v.git.enabled $v.openproject.enabled }}
+{{- $proxies = append $proxies (dict "name" "git-api-proxy" "role" "feedback" "env" (dict "BERITE_GITLAB_URL" $v.git.gitlabURL "BERITE_GITEA_URL" $v.git.giteaURL "BERITE_OPENPROJECT_URL" $v.openproject.url)) }}
+{{- end }}
+{{- if $v.cloud.enabled }}
+{{- $proxies = append $proxies (dict "name" "cloud-proxy" "role" "cloud" "env" (dict "BERITE_CLOUD_PROVIDERS" (join " " $v.cloud.providers))) }}
+{{- end }}
+{{- if $v.ai.enabled }}
+{{- $proxies = append $proxies (dict "name" "ai-proxy" "role" "ai" "env" (dict "BERITE_AI_BASE_URL" $v.ai.baseURL)) }}
+{{- end }}
+{{- range $p := $proxies }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $p.name }}
+  labels:
+    {{- include "berite.labels" (dict "root" $ "component" $p.name) | nindent 4 }}
+spec:
+  selector:
+    {{- include "berite.selector" (dict "root" $ "component" $p.name) | nindent 4 }}
+  ports:
+    - name: proxy
+      port: 3128
+      targetPort: proxy
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: berite-{{ $p.name }}
+  labels:
+    {{- include "berite.labels" (dict "root" $ "component" $p.name) | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "berite.selector" (dict "root" $ "component" $p.name) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "berite.labels" (dict "root" $ "component" $p.name) | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "berite.podSecurity" $ | nindent 8 }}
+      containers:
+        - name: proxy
+          image: {{ include "berite.image" (dict "root" $ "key" "gitProxy") }}
+          env:
+            - {name: BERITE_PROXY_ROLE, value: {{ $p.role }}}
+            {{- range $k, $val := $p.env }}
+            - {name: {{ $k }}, value: {{ $val | quote }}}
+            {{- end }}
+          ports:
+            - name: proxy
+              containerPort: 3128
+          securityContext:
+            {{- include "berite.containerSecurity" $ | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 32Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 8Mi}
+{{- end }}

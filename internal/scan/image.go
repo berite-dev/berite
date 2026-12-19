@@ -72,6 +72,10 @@ func (s *Service) createImage(w http.ResponseWriter, r *http.Request, raw string
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "image must be an image reference (name[:tag][@sha256:…]) or an image ID (sha256:…)"})
 		return
 	}
+	if s.NoImages {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": errNoImages.Error()})
+		return
+	}
 	var err error = errors.New("no Docker client")
 	if s.Docker != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -97,12 +101,18 @@ func (s *Service) createImage(w http.ResponseWriter, r *http.Request, raw string
 	web.JSON(w, http.StatusAccepted, map[string]any{"id": id, "status": "queued"})
 }
 
+// errNoImages: on Kubernetes there is no host Docker to export an image from (v1).
+var errNoImages = errors.New("image scans are not available with BERITE_SANDBOX=kubernetes: Berite on Kubernetes has no host Docker to read images from")
+
 // runImage scans the local image ref: exported by its ID (the digest stored on the scan, so the tarball is the image
 // that was recorded), SBOM by Syft from the tarball, matched by Grype + OSV-Scanner. Asset = ref, so a rescan of a
 // rebuilt image fixes and reopens like any asset. Secrets (Gitleaks), image config checks and the crypto inventory
 // (Trivy) run on the tarball too; the crypto assets are appended to the CycloneDX export. No licence or code checks
 // on images yet.
 func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error {
+	if s.NoImages { // a scan queued before the switch, or a rescan of an image asset
+		return &classErr{"sandbox_error", fmt.Errorf("%w: %w", queue.ErrNoRetry, errNoImages)}
+	}
 	if err := CheckVulnDB(s.VulnDB, s.VulnDBMaxAge, time.Now()); err != nil {
 		return err
 	}

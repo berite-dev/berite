@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "digest"],
+      "properties": {
+        "repository": {"type": "string", "pattern": "^[a-z0-9.:-]+(/[a-z0-9._-]+)+$"},
+        "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+      }
+    },
+    "labels": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {"type": "string", "minLength": 1}
+    },
+    "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "quantity": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(m|Ki|Mi|Gi|Ti|k|M|G|T)?$"},
+    "duration": {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"},
+    "url": {"type": "string", "pattern": "^(https?://[^\\s]+)?$"}
+  },
+  "properties": {
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "berite": {"$ref": "#/definitions/image"},
+        "postgres": {"$ref": "#/definitions/image"},
+        "gitProxy": {"$ref": "#/definitions/image"},
+        "gitleaks": {"$ref": "#/definitions/image"},
+        "betterleaks": {"$ref": "#/definitions/image"},
+        "syft": {"$ref": "#/definitions/image"},
+        "grype": {"$ref": "#/definitions/image"},
+        "osvScanner": {"$ref": "#/definitions/image"},
+        "trivy": {"$ref": "#/definitions/image"},
+        "grant": {"$ref": "#/definitions/image"},
+        "zap": {"$ref": "#/definitions/image"},
+        "nuclei": {"$ref": "#/definitions/image"},
+        "artemis": {"$ref": "#/definitions/image"},
+        "bandit": {"$ref": "#/definitions/image"},
+        "gosec": {"$ref": "#/definitions/image"},
+        "govulncheck": {"$ref": "#/definitions/image"},
+        "opengrep": {"$ref": "#/definitions/image"},
+        "git": {"$ref": "#/definitions/image"},
+        "prowler": {"$ref": "#/definitions/image"}
+      }
+    },
+    "podSecurity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "runAsUser": {"type": "integer", "minimum": 1},
+        "runAsGroup": {"type": "integer", "minimum": 1}
+      }
+    },
+    "postgres": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "storage": {"$ref": "#/definitions/quantity"},
+        "storageClassName": {"type": "string"},
+        "uid": {"type": "integer", "minimum": 1}
+      }
+    },
+    "externalDatabase": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": {"type": "string", "pattern": "^[A-Za-z0-9.:-]*$"},
+        "port": {"$ref": "#/definitions/port"},
+        "database": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+        "sslmode": {"enum": ["disable", "require", "verify-ca", "verify-full"]},
+        "cidrs": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "storageClassName": {"type": "string"},
+        "blobs": {"$ref": "#/definitions/quantity"},
+        "vulndb": {"$ref": "#/definitions/quantity"}
+      }
+    },
+    "scanRoot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingClaim": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$", "not": {"enum": ["berite-blobs", "berite-vulndb"]}}
+      }
+    },
+    "kubeAPI": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cidrs": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "ports": {"type": "array", "items": {"$ref": "#/definitions/port"}}
+      }
+    },
+    "clusterDNS": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {"type": "string", "minLength": 1},
+        "podSelector": {"$ref": "#/definitions/labels"}
+      }
+    },
+    "api": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ingressFrom": {"type": "array", "items": {"type": "object"}},
+        "allowedHosts": {"type": "string"},
+        "mcp": {"enum": ["off", "read", "on"]},
+        "sourceURL": {"$ref": "#/definitions/url"}
+      }
+    },
+    "worker": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scanTimeout": {"$ref": "#/definitions/duration"},
+        "rescanInterval": {"anyOf": [{"const": ""}, {"$ref": "#/definitions/duration"}]},
+        "sastMinSeverity": {"enum": ["low", "medium", "high"]},
+        "licenseDeny": {"type": "string"},
+        "vulndbMaxAge": {"$ref": "#/definitions/duration"},
+        "repoMaxBytes": {"type": "string", "pattern": "^[0-9]+$"},
+        "repoMaxFiles": {"type": "string", "pattern": "^[0-9]+$"},
+        "publicURL": {"$ref": "#/definitions/url"}
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxDeadlineSeconds": {"type": "integer", "minimum": 3660},
+        "userNamespaces": {"type": "boolean"}
+      }
+    },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "gitlabURL": {"$ref": "#/definitions/url"},
+        "giteaURL": {"$ref": "#/definitions/url"}
+      }
+    },
+    "openproject": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "url": {"type": "string"}
+      },
+      "if": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]},
+      "then": {"required": ["url"], "properties": {"url": {"pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$"}}},
+      "else": {"properties": {"url": {"const": ""}}}
+    },
+    "cloud": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "providers": {"type": "array", "uniqueItems": true, "items": {"enum": ["aws", "azure", "gcp", "oci"]}},
+        "awsEndpointURL": {"$ref": "#/definitions/url"},
+        "azureEndpointURL": {"$ref": "#/definitions/url"},
+        "gcpEndpointURL": {"$ref": "#/definitions/url"},
+        "ociEndpointURL": {"$ref": "#/definitions/url"},
+        "ociRegion": {"type": "string"},
+        "emulators": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["namespace", "podSelector", "port"],
+            "properties": {
+              "namespace": {"type": "string", "minLength": 1},
+              "podSelector": {"$ref": "#/definitions/labels"},
+              "port": {"$ref": "#/definitions/port"}
+            }
+          }
+        }
+      }
+    },
+    "ai": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "baseURL": {"$ref": "#/definitions/url"},
+        "model": {"type": "string"},
+        "monthlyTokens": {"type": "string", "pattern": "^[0-9]+$"},
+        "timeout": {"$ref": "#/definitions/duration"},
+        "prNotes": {"enum": ["off", "on"]}
+      },
+      "if": {"required": ["baseURL"], "properties": {"baseURL": {"minLength": 1}}},
+      "then": {"required": ["model"], "properties": {"model": {"minLength": 1}}}
+    },
+    "dast": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["url", "namespace", "podSelector", "port"],
+            "properties": {
+              "url": {"type": "string", "pattern": "^https?://[^\\s,]+$"},
+              "namespace": {"type": "string", "minLength": 1},
+              "podSelector": {"$ref": "#/definitions/labels"},
+              "port": {"$ref": "#/definitions/port"}
+            }
+          }
+        },
+        "artemis": {"enum": ["off", "detect", "inject"]},
+        "rate": {"type": "string", "pattern": "^[0-9]+$"},
+        "maxRequests": {"type": "string", "pattern": "^[0-9]+$"}
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gitCA": {"type": "boolean"},
+        "openprojectCA": {"type": "boolean"},
+        "azureCA": {"type": "boolean"},
+        "ociKey": {"type": "boolean"},
+        "ociCA": {"type": "boolean"},
+        "gcpCredentials": {"type": "boolean"}
+      }
+    },
+    "dbupdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schedule": {"type": "string", "minLength": 9}
+      }
+    },
+    "quota": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pods": {"type": "integer", "minimum": 10},
+        "secrets": {"type": "integer", "minimum": 16},
+        "limitsCPU": {"$ref": "#/definitions/quantity"},
+        "limitsMemory": {"$ref": "#/definitions/quantity"}
+      }
+    }
+  }
+}

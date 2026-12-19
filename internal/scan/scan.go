@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/berite-dev/berite/internal/ai"
 	"github.com/berite-dev/berite/internal/docker"
+	"github.com/berite-dev/berite/internal/kube"
 	"github.com/berite-dev/berite/internal/queue"
 	"github.com/berite-dev/berite/internal/sarif"
 	"github.com/berite-dev/berite/internal/web"
@@ -44,10 +46,14 @@ const scanners = "gitleaks,betterleaks,syft,grype,osv-scanner,trivy,grant,bandit
 var Kinds = []string{"secret", "dependency", "iac", "license", "dast", "sast", "cloud", "crypto"}
 
 type Service struct {
-	Pool         *pgxpool.Pool
-	Root         string            // BERITE_SCAN_ROOT
-	BlobDir      string            // BERITE_BLOB_DIR (absolute): scans/<id>/sbom.cdx.json + findings.sarif
-	Docker       *docker.Client    // nil in the api role
+	Pool    *pgxpool.Pool
+	Root    string         // BERITE_SCAN_ROOT
+	BlobDir string         // BERITE_BLOB_DIR (absolute): scans/<id>/sbom.cdx.json + findings.sarif
+	Docker  *docker.Client // nil in the api role and on Kubernetes; image scans only
+	// Sandbox runs the scanner sandboxes (worker); nil = Docker. NoImages: BERITE_SANDBOX=kubernetes, where there is
+	// no host Docker to read images from, so image scans are refused (v1).
+	Sandbox      Sandbox
+	NoImages     bool
 	FPKey        []byte            // BERITE_FINGERPRINT_KEY (worker); nil = legacy unkeyed fingerprints
 	Images       map[string]string // scanner name → image (BERITE_<NAME>_IMAGE, worker); missing = the pinned default
 	VulnDB       string            // BERITE_VULNDB_DIR (absolute, worker)
@@ -168,6 +174,10 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 		names, target = s.dastNames(), &path // the target is also the scan's asset (path)
 	} else if path, err = Resolve(s.Root, in.Path); err != nil {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	} else if rel, _ := filepath.Rel(s.realRoot(), path); s.NoImages && rel != "." && !kubePath.MatchString(rel) {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("path %q can't be scanned with BERITE_SANDBOX=kubernetes: "+
+			"each folder name must start with a letter, digit or _ and hold only letters, digits, '.', '_' and '-'", rel)})
 		return
 	}
 	id, err := s.enqueue(r.Context(), s.Pool, path, names, in.IncludeUntracked, target, nil, nil, nil, nil, nil, "")
@@ -715,6 +725,8 @@ func errClass(ctx context.Context, err error) string {
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return "timeout"
+	case errors.Is(err, kube.ErrDenied): // under any call site's classErr (clone_failed, sandbox_error)
+		return "sandbox_denied"
 	case errors.As(err, &ce):
 		return ce.class
 	}
@@ -815,7 +827,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 			status = "failed"
 		} else if strings.HasPrefix(class, "vulndb_") || slices.Contains([]string{"path_rejected", "target_rejected", "dast_network", "dast_artemis", "request_cap",
 			"scanner_oom", "scanner_incomplete", "scanner_failed", "repo_deleted", "repo_rejected", "git_network", "git_unsupported", "image_missing", "image_too_large", "image_unsupported", "sbom_missing",
-			"cloud_not_configured", "cloud_network", "cloud_auth", "cloud_unreachable"}, class) ||
+			"cloud_not_configured", "cloud_network", "cloud_auth", "cloud_unreachable", "sandbox_denied"}, class) ||
 			class == "timeout" && target != nil { // a dast retry repeats its requests (and active checks) and hits the same limit
 			err = fmt.Errorf("%w: %w", queue.ErrNoRetry, err)
 			status = "failed"
@@ -1036,10 +1048,34 @@ const maxSBOM = 512 << 20
 
 const syftOOMReason = "The dependency catalog (Syft) ran out of memory, so no dependency or license was checked and earlier findings stay open"
 
+// Sandbox runs one scanner sandbox at a time: *docker.Client (compose) and *kube.Client (BERITE_SANDBOX=kubernetes).
+type Sandbox interface {
+	Run(ctx context.Context, s docker.Spec, stdout func(io.Reader) error) (exit int, stderr string, err error)
+	Internal(ctx context.Context, network string) (bool, error)
+	Members(ctx context.Context, network string) ([]docker.Member, error)
+	RemoveLeftovers(ctx context.Context) (int, error)
+}
+
+// sandbox is the Sandbox the worker runs scanners in: Docker unless one is set.
+func (s *Service) sandbox() Sandbox {
+	if s.Sandbox != nil {
+		return s.Sandbox
+	}
+	return s.Docker
+}
+
+// hostOf is the host name of a proxy or target URL, for docker.Spec.Hosts; none for "" or an unparsable URL.
+func hostOf(raw string) []string {
+	if u, err := url.Parse(raw); err == nil && u.Hostname() != "" {
+		return []string{u.Hostname()}
+	}
+	return nil
+}
+
 // sandboxed runs one scanner image with spec, streams its stdout into parse and checks its exit code.
 func (s *Service) sandboxed(ctx context.Context, sc *scanner, spec docker.Spec, parse func(io.Reader) error) error {
 	spec.Image, spec.Cmd, spec.Env, spec.Memory = cmp.Or(s.Images[sc.name], sc.image), sc.cmd, sc.env, sc.memory
-	exit, stderr, err := s.Docker.Run(ctx, spec, parse)
+	exit, stderr, err := s.sandbox().Run(ctx, spec, parse)
 	// stderr can quote the target's responses (cookies, tokens) into the worker log.
 	msg := redact(stderr)
 	if errors.Is(err, docker.ErrOOMKilled) { // the sandbox's memory cap: a retry would hit it again

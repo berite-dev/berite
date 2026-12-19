@@ -1,0 +1,122 @@
+#!/bin/sh
+# The chart's checks without a cluster (CI job "Helm chart"; run locally the same way):
+#   C1 helm lint --strict against values.schema.json
+#   C2 kubeconform against the Kubernetes 1.35 (floor), 1.36 and 1.37 schemas
+#   C5 no secret value in any rendered pod spec, and the chart renders no Secret
+#   D1 dbupdate mounts only its own sandboxes' out dirs of berite-blobs
+#   M5 every Pod field in those schemas is classified in pod-fields.txt
+# Needs helm, kubeconform, jq, curl. Usage: sh deploy/helm/check.sh
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+chart=$here/berite
+values=$here/ci-values.yaml
+tmp=$(mktemp -d)
+versions="1.35.0 1.36.0 1.37.0"
+# the schemas at a fixed commit: a moving branch could loosen C2 or M5
+schemas=https://raw.githubusercontent.com/yannh/kubernetes-json-schema/8f3a9bddccbbf525cf0ec3580f752659011e1fa8
+trap 'rm -r "$tmp"' EXIT
+
+echo "== C1 helm lint --strict"
+helm lint --strict "$chart" -f "$values"
+
+echo "== C2 kubeconform"
+helm template berite "$chart" -n berite -f "$values" >"$tmp/out.yaml"
+for v in $versions; do
+	kubeconform -strict -summary -schema-location "$schemas" -kubernetes-version "$v" "$tmp/out.yaml"
+done
+
+# c5 <rendered yaml>: every env entry whose name looks secret must come from valueFrom, or be only $(VAR) references;
+# DATABASE_URL may hold literal parts, but its password must be a $(VAR) reference.
+c5() {
+	awk '
+	function check(name, value,   v) {
+		if (name !~ /PASSWORD|TOKEN|KEY|SECRET|DATABASE_URL/ || name ~ /(_FILE|_TOKENS)$/) return
+		v = value
+		gsub(/^["'\'']|["'\'']$/, "", v)
+		if (name ~ /DATABASE_URL/) {
+			if (v !~ /^postgres:\/\/[^:@\/]+:\$\([A-Z_]+\)@/) { print "C5: " name " has no $(VAR) password: " FILENAME ":" FNR; bad = 1 }
+			return
+		}
+		gsub(/\$\([A-Z_]+\)/, "", v)
+		if (v != "") { print "C5: literal value for " name ": " FILENAME ":" FNR; bad = 1 }
+	}
+	/^ *- \{name: [A-Za-z0-9_]+, value: / {
+		line = $0
+		sub(/^ *- \{name: /, "", line); name = line; sub(/,.*/, "", name)
+		sub(/^[A-Za-z0-9_]+, value: /, "", line); sub(/\}$/, "", line)
+		check(name, line); next
+	}
+	/^ *- name: / { name = $3; pending = 1; next }
+	pending && /^ *value: / { line = $0; sub(/^ *value: /, "", line); check(name, line) }
+	{ pending = 0 }
+	END { exit bad }
+	' "$1"
+}
+
+echo "== C5 no secret value in a pod spec"
+# self-check first: the check must catch a literal password and a DATABASE_URL with one (made-up values)
+printf '%s\n' '        - {name: POSTGRES_PASSWORD, value: "not-a-real-password"}' >"$tmp/bad1.yaml"
+printf '%s\n' '        - name: DATABASE_URL' '          value: "postgres://u:not-real@db:5432/x"' >"$tmp/bad2.yaml"
+for f in "$tmp/bad1.yaml" "$tmp/bad2.yaml"; do
+	if c5 "$f" >/dev/null; then echo "C5 self-check: $f passed but must fail" && exit 1; fi
+done
+c5 "$tmp/out.yaml"
+if grep -q '^kind: Secret$' "$tmp/out.yaml"; then echo "C5: the chart renders a Secret" && exit 1; fi
+# a $(VAR) password anywhere but a DATABASE_URL value ends up on a command line, which /proc/<pid>/cmdline shows
+if grep -n '\$([A-Z_]*PASSWORD)' "$tmp/out.yaml" | grep -v ' value: "postgres://'; then
+	echo "C5: a password reference outside DATABASE_URL (command line?)" && exit 1
+fi
+echo "C5: $(grep -cE 'name: [A-Z_]*(PASSWORD|TOKEN|KEY|SECRET|DATABASE_URL)' "$tmp/out.yaml") secret-looking env entries, none with a literal value; no Secret object"
+
+echo "== D1 dbupdate sees only its own out dirs"
+# the rest of berite-blobs holds the worker's clone tokens and clones, and dbupdate has internet egress
+helm template berite "$chart" -n berite -f "$values" --show-only templates/dbupdate.yaml >"$tmp/dbupdate.yaml"
+grep -q '{name: blobs, mountPath: /var/lib/berite/blobs/sandbox/dbupdate, subPath: sandbox/dbupdate}' "$tmp/dbupdate.yaml" &&
+	[ "$(grep -c 'name: blobs' "$tmp/dbupdate.yaml")" -eq 2 ] ||
+	{ echo "D1: dbupdate must mount berite-blobs once, only by subPath sandbox/dbupdate" && exit 1; }
+echo "D1: one blobs mount, subPath sandbox/dbupdate"
+
+echo "== M5 Pod fields classified"
+# the union over every version C2 checks: the policy is a deny-list, so a newer field must be classified too
+for v in $versions; do
+	curl -fsSL -o "$tmp/pod.json" "$schemas/v$v-standalone-strict/pod-v1.json"
+	jq -r -f "$here/pod-fields.jq" "$tmp/pod.json"
+done | LC_ALL=C sort -u >"$tmp/schema.txt"
+grep -v '^#' "$here/pod-fields.txt" | cut -d' ' -f1 | LC_ALL=C sort >"$tmp/listed.txt"
+if ! diff -u "$tmp/listed.txt" "$tmp/schema.txt"; then
+	echo "M5: pod-fields.txt and the $versions Pod schemas differ (+ = a field nobody classified): decide on it" && exit 1
+fi
+# each checked or forbidden field must appear in the policy by its CEL path (c = a container, m = a volume mount,
+# v = a volume), not just by its last word, which other fields share
+grep -E ' (checked|forbidden)$' "$here/pod-fields.txt" | while read -r path class; do
+	case $path in
+	spec.containers.volumeMounts.*) pre=m f=${path#spec.containers.volumeMounts.} ;;
+	spec.containers.*) pre=c f=${path#spec.containers.} ;;
+	spec.volumes.*) pre=v f=${path#spec.volumes.} ;;
+	spec.*) pre='object\.spec' f=${path#spec.} ;;
+	metadata.*) pre='(object|o)\.metadata' f=${path#metadata.} ;;
+	esac
+	grep -qE "(^|[^A-Za-z0-9_.])$pre\.$(printf %s "$f" | sed 's/\./\\./g')([^A-Za-z0-9_]|$)" "$chart/templates/admission-policy.yaml" ||
+		{ echo "M5: $path is $class but the policy never names it by its CEL path" && exit 1; }
+done
+echo "M5: $(wc -l <"$tmp/schema.txt") fields, all classified"
+
+# L4 needs an API server with the chart installed, so CI (no cluster) skips it: BERITE_CHECK_CONTEXT=<kube context>.
+# Reviewed allow-list: the type checker can't see into quantity maps, so 'limits', 'requests' and 'sizeLimit' on Pod
+# come back undefined although they work at run time (the memory/cpu and emptyDir cases are denied as they should be).
+# 'schedulingGroup' and 'evictionResponders' are Pod fields from 1.36 and 1.37: an older cluster's checker doesn't
+# know them, and has() on them is false there at run time. 'workloadRef' is the reverse: 1.35's alpha field, which 1.36
+# replaced with schedulingGroup, so a 1.36+ checker doesn't know it (still denied, for 1.35).
+if [ -n "${BERITE_CHECK_CONTEXT:-}" ]; then
+	echo "== L4 policy type checking ($BERITE_CHECK_CONTEXT)"
+	# to a file first: in a pipe a kubectl error would give jq no input and "0 warnings"
+	kubectl --context "$BERITE_CHECK_CONTEXT" get validatingadmissionpolicy -l app.kubernetes.io/name=berite -o json >"$tmp/vap.json"
+	n=$(jq '[.items[] | select(.status.typeChecking)] | length' "$tmp/vap.json")
+	[ "$n" -eq 2 ] || { echo "L4: want 2 type-checked policies, got $n" && exit 1; }
+	jq -r '.items[] | .metadata.name as $n | (.status.typeChecking.expressionWarnings // [])[] | "\($n) \(.fieldRef) \(.warning)"' "$tmp/vap.json" >"$tmp/warn.txt"
+	if grep 'ERROR' "$tmp/warn.txt" | grep -vE "undefined field '(limits|requests|sizeLimit|schedulingGroup|evictionResponders|workloadRef)'$"; then
+		echo "L4: type-checking warnings outside the reviewed allow-list" && exit 1
+	fi
+	echo "L4: $(grep -c 'ERROR' "$tmp/warn.txt" || true) warnings, all in the allow-list (limits, requests, sizeLimit, schedulingGroup, evictionResponders, workloadRef)"
+fi
