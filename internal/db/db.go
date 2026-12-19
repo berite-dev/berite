@@ -47,8 +47,8 @@ func Wait(ctx context.Context, pool *pgxpool.Pool, every time.Duration) error {
 	var logged time.Time
 	for {
 		err := Check(ctx, pool)
-		if err == nil || ctx.Err() != nil {
-			return err
+		if err == nil {
+			return nil
 		}
 		if time.Since(logged) >= time.Minute {
 			slog.Warn("waiting for the database schema", "err", err)
