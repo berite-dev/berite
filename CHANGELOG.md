@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.9.0](https://github.com/berite-dev/berite/compare/v0.8.0...v0.9.0) (2026-12-19)
+
+
+### Features
+
+* **openproject:** send a finding to OpenProject as a work package ([#178](https://github.com/berite-dev/berite/issues/178)) ([c382cef](https://github.com/berite-dev/berite/commit/c382cef8fd349fef46692b7e6911c3b376c177ed))
+* **scan:** run Betterleaks next to Gitleaks, one finding per secret ([#180](https://github.com/berite-dev/berite/issues/180)) ([333f9b7](https://github.com/berite-dev/berite/commit/333f9b71d1de77b484d36f7cd06b2e1d230833b1))
+
+
+### Bug Fixes
+
+* **deps:** bump bases to Alpine 3.25.1, git 2.56.1, Node and CI actions ([#175](https://github.com/berite-dev/berite/issues/175)) ([9560030](https://github.com/berite-dev/berite/commit/95600304850397f6cce4b4a9b73600d1fd4b2dbb))
+* **deps:** bump Opengrep 2.2.0, Grype, Syft, Grant, OSV-Scanner, Prowler ([#179](https://github.com/berite-dev/berite/issues/179)) ([060f1b1](https://github.com/berite-dev/berite/commit/060f1b122bec12eb679796376e59700082569dc6))
+
 ## [0.8.0](https://github.com/berite-dev/berite/compare/v0.7.1...v0.8.0) (2026-12-18)
 
 
