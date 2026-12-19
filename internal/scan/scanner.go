@@ -6,8 +6,10 @@ import (
 	"cmp"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,7 +20,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/berite-dev/berite/internal/ai"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/sarif"
 )
@@ -122,7 +126,7 @@ func (f *stdlibFix) flush() error {
 }
 
 // sarifTools is every scanner that produces findings, in the order of a SARIF result's properties.sources.
-var sarifTools = []*scanner{&gitleaks, &grype, &osv, &trivy, &grant, &zap, &nuclei, &artemis, &artemisInject, &bandit, &gosec, &opengrep, &prowler}
+var sarifTools = []*scanner{&gitleaks, &betterleaks, &grype, &osv, &trivy, &grant, &zap, &nuclei, &artemis, &artemisInject, &bandit, &gosec, &opengrep, &prowler}
 
 // SandboxImages is every image a sandbox can run: per scanner name the override in images (BERITE_*_IMAGE, as the
 // worker and dbupdate read them) or else the default. docker-guard creates containers from these only.
@@ -174,53 +178,223 @@ func gitleaksMount(blob string, spec *docker.Spec) (string, error) {
 	return p, os.Chmod(p, 0o644)
 }
 
-const gitleaksOOMReason = "Gitleaks ran out of memory, so no file was checked for secrets and earlier secret findings stay open"
+// Betterleaks v2.0.3 (MIT), our own build (deploy/betterleaks), the second secrets scanner on the same dir. Like
+// Gitleaks: --redact, --exit-code 0, allow markers off, and the repo's .betterleaks.toml and .betterleaksignore are
+// never loaded (only --config and its env vars load one). In v2 -v means --validate: validation and analysis would
+// send found secrets to their providers, so both are off with =false (BETTERLEAKS_ANALYZE beats --validate=false
+// alone). The report is JSONL, one line per finding and the scan's state last; exit 1 is an incomplete scan.
+var betterleaks = scanner{
+	name:  "betterleaks",
+	title: "Betterleaks",
+	image: "berite-betterleaks:2.0.3-b1",
+	cmd: []string{"fs", "/src", "--no-banner", "--no-color", "--redact", "--exit-code", "0", "--log-level", "warn",
+		"--validate=false", "--analyze=false", "--no-allow-signatures", "--jsonl", "-o", "-"},
+	kind:     "secret",
+	severity: "low", // a confidence it doesn't name
+	version:  "2.0.3",
+	exits:    []int{1},
+}
 
-// runGitleaks runs Gitleaks with spec and hands each result to each once it has ended. Its report goes to an unlinked
-// file first: killed at its memory limit (one huge file of tokens; a rerun would die the same way) it may have printed
-// part of it, so nothing of that run counts and the scan goes on with a blind secrets gap; the caller keeps Gitleaks'
-// open findings open. check (nil: none) runs as the report starts.
-func (s *Service) runGitleaks(ctx context.Context, blob string, spec docker.Spec, check func() error, each func(*sarif.Result) error) ([]coverageGap, error) {
-	sc := gitleaks
-	tmpl, err := gitleaksMount(blob, &spec)
-	defer os.Remove(tmpl)
-	if err != nil {
-		return nil, err
-	}
-	f, err := os.CreateTemp(blob, ".gitleaks-*")
-	if err != nil {
-		return nil, err
-	}
-	os.Remove(f.Name())
-	defer f.Close()
-	steps(ctx).start(sc.title)
-	err = s.sandboxed(ctx, &sc, spec, func(r io.Reader) error {
-		if check != nil {
-			if err := check(); err != nil {
-				return err
+// betterleaksTimeout bounds one Betterleaks run (it opens nested archives with no size cap in fs mode, so a zip bomb
+// would hold the worker until the lease ends); a var for the test.
+var betterleaksTimeout = 5 * time.Minute
+
+// betterleaksRun is betterleaks with a fresh --hmac-key, never stored: its report's match.fingerprint is then an HMAC
+// under a key nobody keeps, not a plain SHA-256 of the secret left in the container's log.
+func betterleaksRun() scanner {
+	k := make([]byte, 32)
+	rand.Read(k) // never fails: crypto/rand crashes the program instead
+	sc := betterleaks
+	sc.cmd = append(slices.Clip(sc.cmd), "--hmac-key", hex.EncodeToString(k))
+	return sc
+}
+
+const secretsOOMReason = " ran out of memory, so it checked no file for secrets and its earlier secret findings stay open"
+
+// runSecrets runs Gitleaks, then Betterleaks, with spec (its /src is root) and hands each result to each, with the
+// scanner that reported it, once that run has ended. Each report goes to an unlinked file first: a scanner killed at its
+// memory limit (one huge file of tokens; a rerun would die the same way) may have printed part of it, so nothing of
+// that run counts. That, or a Betterleaks scan that says it is incomplete or was cut at betterleaksTimeout, leaves a
+// secrets gap naming the scanner, and the scan goes on; the caller keeps that scanner's open findings open. check
+// (nil: none) runs as each report starts.
+func (s *Service) runSecrets(ctx context.Context, blob string, spec docker.Spec, root *os.Root, check func() error, each func(*scanner, *sarif.Result) error) ([]coverageGap, error) {
+	var gaps []coverageGap
+	for _, sc := range []scanner{gitleaks, betterleaksRun()} {
+		spec := spec
+		if sc.name == gitleaks.name {
+			tmpl, err := gitleaksMount(blob, &spec)
+			defer os.Remove(tmpl)
+			if err != nil {
+				return nil, err
 			}
 		}
-		_, err := io.Copy(&syncWriter{f: f}, r)
-		return err
-	})
-	if errClass(ctx, err) == "scanner_oom" {
-		steps(ctx).end(sc.title)
-		return []coverageGap{{File: ".", Check: "secrets", Count: 1, Examples: []string{"killed at its memory limit"}, Reason: gitleaksOOMReason}}, nil
-	} else if err != nil {
-		return nil, err
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil, err
-	}
-	if err := sarif.Each(bufio.NewReader(f), each); err != nil {
-		if ce := (*classErr)(nil); !errors.As(err, &ce) {
-			err = &classErr{"sandbox_error", fmt.Errorf("%s: %w", sc.name, err)}
+		f, err := os.CreateTemp(blob, ".secrets-*")
+		if err != nil {
+			return nil, err
 		}
-		return nil, err
+		os.Remove(f.Name())
+		defer f.Close()
+		steps(ctx).start(sc.title)
+		sctx, cancel := ctx, context.CancelFunc(func() {})
+		if sc.name == betterleaks.name {
+			sctx, cancel = context.WithTimeout(ctx, betterleaksTimeout)
+		}
+		err = s.sandboxed(sctx, &sc, spec, func(r io.Reader) error {
+			if check != nil {
+				if err := check(); err != nil {
+					return err
+				}
+			}
+			_, err := io.Copy(&syncWriter{f: f}, r)
+			return err
+		})
+		cut := err != nil && sctx.Err() != nil && ctx.Err() == nil
+		cancel()
+		gap := coverageGap{File: ".", Check: "secrets", Scanner: sc.name, Count: 1, Examples: []string{"killed at its memory limit"},
+			Reason: sc.title + secretsOOMReason}
+		if errClass(ctx, err) == "scanner_oom" {
+			steps(ctx).end(sc.title)
+			gaps = append(gaps, gap)
+			continue
+		} else if err != nil && !cut {
+			return nil, err
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return nil, err
+		}
+		one := func(res *sarif.Result) error { return each(&sc, res) }
+		complete := !cut
+		if cut {
+			err = nil // cut at its deadline: its partial report counts for nothing
+		} else if sc.name == gitleaks.name {
+			err = sarif.Each(bufio.NewReader(f), one)
+		} else {
+			complete, err = eachBetterleaks(bufio.NewReader(f), root, one)
+		}
+		if err != nil {
+			if ce := (*classErr)(nil); !errors.As(err, &ce) {
+				err = &classErr{"sandbox_error", fmt.Errorf("%s: %w", sc.name, err)}
+			}
+			return nil, err
+		}
+		if !complete {
+			gap.Examples = []string{"scan incomplete"}
+			gap.Reason = sc.title + " did not finish its scan, so it did not check every file for secrets and its earlier secret findings stay open"
+			gaps = append(gaps, gap)
+		}
+		steps(ctx).end(sc.title)
 	}
-	steps(ctx).end(sc.title)
-	return nil, nil
+	return gaps, nil
 }
+
+// confidenceLevel is the SARIF level of a Betterleaks confidence, as severity() reads it back.
+var confidenceLevel = map[string]string{"high": "error", "medium": "warning", "low": "note"}
+
+// eachBetterleaks hands each finding of Betterleaks' JSONL report r to each as a SARIF result like Gitleaks': the rule
+// id from its rule hash (--redact turns the secret into "REDACTED" wherever it appears, rule_id and path included),
+// the path resolved against root (blPath), the columns counted as Gitleaks does (see spanCols) and the level from its
+// confidence. No match field is read: they hold the (redacted) secret and an unkeyed SHA-256 of it. complete: the
+// report ended with a scan that says it is complete.
+func eachBetterleaks(r io.Reader, root *os.Root, each func(*sarif.Result) error) (complete bool, err error) {
+	dec := json.NewDecoder(r)
+	for {
+		var line struct {
+			Finding *struct {
+				RuleID     string `json:"rule_id"`
+				RuleHash   string `json:"rule_hash"`
+				Confidence string `json:"confidence"`
+				Location   struct {
+					Path        string `json:"path"`
+					StartLine   int    `json:"start_line"`
+					EndLine     int    `json:"end_line"`
+					StartColumn int    `json:"start_column"`
+					EndColumn   int    `json:"end_column"`
+				} `json:"location"`
+			} `json:"finding"`
+			Scan *struct {
+				State string `json:"state"`
+			} `json:"scan"`
+		}
+		if err := dec.Decode(&line); err == io.EOF {
+			return complete, nil
+		} else if err != nil {
+			return false, err
+		}
+		if line.Scan != nil {
+			complete = line.Scan.State == "complete"
+		}
+		if f := line.Finding; f != nil {
+			l := f.Location
+			reg := sarif.Region{StartLine: l.StartLine, StartColumn: l.StartColumn, EndLine: l.EndLine, EndColumn: l.EndColumn}
+			if reg.StartLine > 1 {
+				reg.StartColumn++
+			}
+			if reg.EndLine > 1 {
+				reg.EndColumn++
+			}
+			file, member := blPath(root, strings.TrimPrefix(l.Path, "/src/"), reg)
+			if member != "" {
+				reg = sarif.Region{StartLine: l.StartLine} // the member's line: no span to read in the archive
+			}
+			res := &sarif.Result{RuleID: cmp.Or(ai.BetterleaksRule(f.RuleHash), f.RuleID), Level: confidenceLevel[f.Confidence],
+				Locations: make([]sarif.Location, 1)}
+			res.Message.Text = member
+			res.Locations[0].PhysicalLocation.ArtifactLocation.URI = "/src/" + file
+			res.Locations[0].PhysicalLocation.Region = reg
+			if err := each(res); err != nil {
+				return false, err
+			}
+		}
+	}
+}
+
+// blPath maps Betterleaks' path p (relative to root) to the file under root it names, and the archive member when p is
+// "<archive>!<member>" (Betterleaks opens archives; the member's path is not a file). A p with "REDACTED" that is no
+// file had the secret in it: it is the one file whose name fits p with one value v for every "REDACTED" and whose
+// span reg (Gitleaks' columns) holds v. Unresolved: p itself, so the finding keeps its line key there.
+func blPath(root *os.Root, p string, reg sarif.Region) (file, member string) {
+	if _, err := root.Stat(p); err == nil {
+		return p, ""
+	}
+	for i, c := range p {
+		if c != '!' {
+			continue
+		}
+		if fi, err := root.Stat(p[:i]); err == nil && fi.Mode().IsRegular() {
+			return p[:i], p[i+1:]
+		}
+	}
+	parts := strings.Split(p, "REDACTED")
+	if len(parts) < 2 {
+		return p, ""
+	}
+	pat := make([]string, len(parts))
+	for i, s := range parts {
+		pat[i] = globMeta.ReplaceAllString(s, `\$0`)
+	}
+	names, _ := fs.Glob(root.FS(), strings.Join(pat, "*"))
+	fixed := len(strings.Join(parts, ""))
+	found := ""
+	for _, name := range names {
+		n := (len(name) - fixed) / (len(parts) - 1)
+		if n < 1 || len(name) < len(parts[0])+n {
+			continue
+		}
+		v := name[len(parts[0]) : len(parts[0])+n]
+		span := readSpan(root, name, reg)
+		ok := strings.Join(parts, v) == name && bytes.Contains(span, []byte(v))
+		clear(span)
+		if ok {
+			if found != "" {
+				return p, "" // two files fit: neither is sure
+			}
+			found = name
+		}
+	}
+	return cmp.Or(found, p), ""
+}
+
+var globMeta = regexp.MustCompile(`[*?[\\]`)
 
 // sandbox is the container spec for one scan of path (root = path opened with os.OpenRoot). A masked file that is
 // not a regular file fails the scan: the runtime would mount over a symlink's target and hide that file instead.
@@ -254,6 +428,11 @@ func normalize(sc *scanner, asset string, root *os.Root, r *sarif.Result) findin
 	uri, reg := r.Location()
 	file := strings.TrimPrefix(uri, "/src/")
 	f := finding{ruleID: r.RuleID, title: r.RuleID, file: file, line: reg.StartLine, severity: severity(r.Level, sc.severity)}
+	if m := r.Message.Text; m != "" { // Betterleaks: archive member m of file, at the member's line (Gitleaks sets no message)
+		f.title = r.RuleID + " in archive member " + m
+		f.key = key(sc.kind, asset, file, r.RuleID, strconv.Itoa(reg.StartLine), m)
+		return f
+	}
 	if sc.kind == "secret" {
 		if span := readSpan(root, file, reg); span != nil {
 			h := sha256.Sum256(span)

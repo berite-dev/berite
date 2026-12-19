@@ -486,8 +486,8 @@ func apiPath(mux *http.ServeMux, r *http.Request) bool {
 
 // images is BERITE_*_IMAGE by scanner name ("" = the scanner's default image).
 func images() map[string]string {
-	return map[string]string{"gitleaks": os.Getenv("BERITE_GITLEAKS_IMAGE"), "syft": os.Getenv("BERITE_SYFT_IMAGE"),
-		"grype": os.Getenv("BERITE_GRYPE_IMAGE"), "osv-scanner": os.Getenv("BERITE_OSV_IMAGE"),
+	return map[string]string{"gitleaks": os.Getenv("BERITE_GITLEAKS_IMAGE"), "betterleaks": os.Getenv("BERITE_BETTERLEAKS_IMAGE"),
+		"syft": os.Getenv("BERITE_SYFT_IMAGE"), "grype": os.Getenv("BERITE_GRYPE_IMAGE"), "osv-scanner": os.Getenv("BERITE_OSV_IMAGE"),
 		"trivy": os.Getenv("BERITE_TRIVY_IMAGE"), "grant": os.Getenv("BERITE_GRANT_IMAGE"),
 		"zap": os.Getenv("BERITE_ZAP_IMAGE"), "nuclei": os.Getenv("BERITE_NUCLEI_IMAGE"), "git": os.Getenv("BERITE_GIT_IMAGE"),
 		"artemis": os.Getenv("BERITE_ARTEMIS_IMAGE"), "artemis-inject": os.Getenv("BERITE_ARTEMIS_IMAGE"), // one image, two runs

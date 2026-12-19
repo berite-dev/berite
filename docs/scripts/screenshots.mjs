@@ -60,6 +60,7 @@ const F = {
   dependency: (f) => f.kind === 'dependency' && f.sources.length > 1 && f.fixed_in?.length,
   sast: (f) => f.kind === 'sast' && f.snippet,
   secret: (f) => f.kind === 'secret',
+  secretSources: (f) => f.kind === 'secret' && f.sources.length > 1,
   dast: (f) => f.kind === 'dast' && f.evidence,
   cloud: (f) => f.kind === 'cloud' && f.rule_id === 's3_bucket_public_access',
   gcp: (f) => f.kind === 'cloud' && f.rule_id === 'cloudstorage_bucket_public_access',
@@ -91,6 +92,8 @@ const SHOTS = {
   get 'finding-dependency'() { return [`/findings?kind=dependency&repo=${encodeURIComponent(S.image.image)}`, detail, select(F.dependency)] },
   'finding-code': ['/findings?kind=sast', detail, select(F.sast)],
   'finding-secret': ['/findings?kind=secret', detail, select(F.secret)],
+  // the list's "2 sources" tag next to the details down to their sources (the phone shows only the details)
+  'finding-secret-sources': ['/findings?kind=secret', ['.list thead', '.detail .sev', '.detail .sources'], select(F.secretSources)],
   'finding-dast': ['/findings?kind=dast', detail, select(F.dast)],
   'finding-cloud': ['/findings?kind=cloud', detail, select(F.cloud)],
   'finding-cloud-gcp': ['/findings?kind=cloud', detail, select(F.gcp)],

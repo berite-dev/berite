@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-18
+revision_date: 2026-12-19
 ---
 
 # Troubleshooting
@@ -21,7 +21,7 @@ Some failures are retried automatically; while a retry is pending, the scan is `
 | `path_rejected` | The folder is no longer a directory under the scan root, for example because it was replaced by a symlink. No retry. | Check the folder, then scan again. |
 | `scanner_failed` | A scanner exited with an error. No retry. | The worker log names the scanner and its message. |
 | `scanner_incomplete` | Nuclei or Artemis didn't finish all its checks (for Artemis: a task crashed or ended with an error), so nothing was marked fixed. No retry. | Look at the worker log; scan again. |
-| `scanner_oom` | A scanner hit its memory limit (1 GiB, or 4 GiB for cloud scans and Artemis). No retry. When Gitleaks (folder, repository or image scan), Syft or Opengrep (folder or repository scan) runs out of memory, the scan doesn't fail: it ends `done` with a [coverage gap](../use/coverage-gaps.md), and that scanner's earlier findings stay open. | Scan a smaller folder or repository. For an SBOM import, split the SBOM. |
+| `scanner_oom` | A scanner hit its memory limit (1 GiB, or 4 GiB for cloud scans and Artemis). No retry. When Gitleaks or Betterleaks (folder, repository or image scan), Syft or Opengrep (folder or repository scan) runs out of memory, the scan doesn't fail: it ends `done` with a [coverage gap](../use/coverage-gaps.md), and that scanner's earlier findings stay open. | Scan a smaller folder or repository. For an SBOM import, split the SBOM. |
 | `sandbox_error` | A scanner container could not start, or the worker stopped during the scan. For a cloud scan, `bind source path does not exist` means a credential file such as `BERITE_OCI_KEY_FILE` was moved or deleted after the worker started. The scan is tried 3 times in about a minute and a half, then fails: put the file back and scan again. A message "scanner image … not built" means an image is missing; one with `docker-guard:` means the guard refused it; `terminated signal received` means the worker was stopped or restarted. | Check that Docker runs. For a missing image: `docker compose build`. For the guard: [A scan fails with `docker-guard: …`](#a-scan-fails-with-docker-guard). After a worker restart: scan again (with `BERITE_DAST_ARTEMIS=inject` the scan is not retried, so the payloads are not sent twice). |
 | `timeout` | The scan ran past `BERITE_SCAN_TIMEOUT` (15 minutes by default). No retry for a web app scan: it would send the same requests again. | Raise the limit or scan something smaller. |
 | `interrupted` | The worker stopped before the scan finished, for example during a restart. | Scan again. |
@@ -166,6 +166,16 @@ The containers see the new owner at once, so you don't need to restart them. If 
 ## A scan says it found nothing
 
 Before you trust "0 findings", look at the scan's coverage gaps: files Berite could not fully check are listed there instead of being skipped silently. See [Coverage gaps](../use/coverage-gaps.md).
+
+## Secrets not fully checked
+
+The scan is `done`, but its page has a **Secrets not fully checked** panel, or `coverage_gaps` has a gap with `"check": "secrets"`. Its `scanner` says which secret scanner's results are missing; the other one's count. The missing scanner's open secret findings stay open, and a pull or merge request gets the commit status `error`.
+
+| The gap | Cause | What to do |
+|---|---|---|
+| `betterleaks`, `scan incomplete`: "Betterleaks did not finish its scan, so it did not check every file for secrets and its earlier secret findings stay open" | Betterleaks ran longer than 5 minutes and was stopped, or it said itself that its scan is incomplete. A huge archive in the scanned files, such as a zip that unpacks to hundreds of GiB, can do it: Betterleaks reads every file inside. The 5 minutes aren't a setting. | Find the large archive, remove it or move it out of the repository, and scan again. |
+| `gitleaks` or `betterleaks`, `killed at its memory limit`: "… ran out of memory, so it checked no file for secrets and its earlier secret findings stay open" | The scanner hit its 1 GiB limit, for example on one huge file full of tokens. | Find that file, remove it or move it out of the repository, and scan again. |
+| No gap, but a secret in a zip inside another archive isn't found | Betterleaks skips a zip or 7z file of 512 bytes or more inside another archive, and Gitleaks reads no archives (see [Secrets](../use/checks.md#secrets)). | Keep secrets out of archives. To check one, unpack the outer archive into a folder and scan that folder. |
 
 ## Berite shows no scans after an upgrade
 

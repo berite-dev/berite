@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-13
+revision_date: 2026-12-19
 ---
 
 # Findings
@@ -92,6 +92,38 @@ A Berite rule that finds a problem Trivy also checks names Trivy's check ids in 
 The result is one finding with both scanners under `sources`. It keeps Trivy's fingerprint (check + file + resource) and resource, so existing IaC findings and their triage don't change. In a scan where both report it, it has Trivy's title and line, Opengrep's flagged code and the higher of the two severities; when only one of them reports it, that scanner's. For example, Trivy's `DS-0002` and a rule naming `DS-0002` on the last `USER root` line of a Dockerfile are one finding. Every other Opengrep IaC finding is a finding of its own, keyed like a code finding (rule + file + flagged code).
 
 IaC findings have no severity threshold: Opengrep's are stored at every severity, like Trivy's, and `BERITE_SAST_MIN_SEVERITY` and `sast_not_reported` count only code findings.
+
+### Secrets from two scanners
+
+Gitleaks and Betterleaks often find the same secret. When both report the same secret in the same file, Berite keeps one finding with both scanners under `sources`, each with its own rule id, at the higher of their two severities. In the app, **Reported by** in the list says **2 sources**, and the details list both under **Merged from 2 sources**. Two sources mean two scanners agree that this is a secret; it is still one secret to remove or rotate.
+
+A secret only one of them finds lists that scanner alone, for example `betterleaks` for a made-up password that Gitleaks' rules skip, at medium or low. [What Berite checks](checks.md#secrets) explains the two scanners.
+
+Now and then a Betterleaks finding's file has `REDACTED` in place of a folder or file name, such as `app/REDACTED/models/user_test.rb`. Betterleaks hides a found value everywhere it appears, its file path included. When that value, often a made-up one such as `admin`, is also part of a path and Berite can't tell which file it was, the finding keeps that path. Search the repository for the rest of the path to find the file.
+
+<a href="../assets/screens/finding-secret-sources-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-secret-sources-mobile-light.webp 1.5x"><img src="../assets/screens/finding-secret-sources-light.webp#only-light" alt="Three secret findings in the shop folder: github-pat and aws-access-token reported by 2 sources, generic-password by betterleaks alone at medium. The github-pat details, without the secret, end with Merged from 2 sources: betterleaks github-pat and gitleaks github-pat"></picture></a>
+<a href="../assets/screens/finding-secret-sources-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-secret-sources-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-secret-sources-dark.webp#only-dark" alt="Three secret findings in the shop folder: github-pat and aws-access-token reported by 2 sources, generic-password by betterleaks alone at medium. The github-pat details, without the secret, end with Merged from 2 sources: betterleaks github-pat and gitleaks github-pat"></picture></a>
+
+With the API, that finding is:
+
+```json
+{
+  "id": 2,
+  "kind": "secret",
+  "scanner": "gitleaks",
+  "rule_id": "github-pat",
+  "file": "config/settings.py",
+  "line": 3,
+  "severity": "high",
+  "status": "open",
+  "sources": [
+    {"scanner": "betterleaks", "rule_id": "github-pat"},
+    {"scanner": "gitleaks", "rule_id": "github-pat"}
+  ]
+}
+```
+
+`scanner` and `rule_id` are those of the scanner that reported it first; `sources` lists both.
 
 ## Status
 

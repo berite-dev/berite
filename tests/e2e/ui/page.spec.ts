@@ -28,14 +28,14 @@ test('TC-27 landing page weight ≤ 150 KB (all response bodies as transferred)'
 // Pages describe capabilities, not third-party tools (names live in /lawyers.txt). Shell commands are exempt,
 // so docker/curl/jq are not in the list.
 const TOOL_NAMES = [
-  'Gitleaks', 'Syft', 'Grype', 'OSV-Scanner', 'Trivy', 'Opengrep', 'Semgrep', 'ZAP', 'Nuclei', 'Artemis', 'Prowler', 'GuardDog',
+  'Gitleaks', 'Betterleaks', 'Syft', 'Grype', 'OSV-Scanner', 'Trivy', 'Opengrep', 'Semgrep', 'ZAP', 'Nuclei', 'Artemis', 'Prowler', 'GuardDog',
   'Postgres', 'PostgreSQL', 'Debian', 'Alpine', 'JetBrains', 'Playwright', 'Penpot', 'Hadolint', 'GitHub', 'GitLab', 'Gitea', 'Forgejo',
   'Jira', 'Aikido', 'Strix', 'SonarQube', 'OpenVAS', 'Anchore',
 ];
 // The landing may name scanners, but each one must be backed by a /lawyers.txt notice. Case-sensitive on purpose:
 // the names are proper nouns, and "grant" is a word. Hosts and IaC formats are not scanners (trademark line).
 const SCANNERS = [
-  'Gitleaks', 'Syft', 'Grype', 'OSV-Scanner', 'govulncheck', 'Trivy', 'Grant', 'Bandit', 'gosec', 'Opengrep',
+  'Gitleaks', 'Betterleaks', 'Syft', 'Grype', 'OSV-Scanner', 'govulncheck', 'Trivy', 'Grant', 'Bandit', 'gosec', 'Opengrep',
   'Semgrep', 'ZAP', 'Nuclei', 'Artemis', 'Prowler', 'GuardDog', 'Kubescape', 'Hadolint', 'CodeQL',
 ];
 // The copy describes what is checked; the names live only in one collapsed

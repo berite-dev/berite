@@ -1,10 +1,10 @@
 ---
-revision_date: 2026-11-05
+revision_date: 2026-12-19
 ---
 
 # Adding a scanner
 
-Each scanner Berite runs is a value of the `scanner` type in `internal/scan/`: its image, command, environment, finding kind and version. Gitleaks, in `internal/scan/scanner.go`, is the smallest example to copy.
+Each scanner Berite runs is a value of the `scanner` type in `internal/scan/`: its image, command, environment, finding kind and version. Gitleaks, in `internal/scan/scanner.go`, is the smallest example to copy. Betterleaks, next to it, shows a scanner without SARIF output: `eachBetterleaks` reads its JSON Lines report, and its unit test builds the report lines in code instead of reading a recorded output.
 
 ## What a new scanner needs
 

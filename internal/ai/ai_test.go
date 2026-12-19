@@ -28,8 +28,41 @@ func fakeSecret(set string, n int) string {
 const upper32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 
 func TestRules(t *testing.T) {
-	if n := len(rules()); n != 221 {
-		t.Errorf("%d rules compiled, want the 221 of Gitleaks v8.30.1 with a regex", n)
+	if n := len(rules()); n != 221+505 {
+		t.Errorf("%d rules compiled, want the 221 of Gitleaks v8.30.1 and the 505 of Betterleaks v2.0.3 with a regex", n)
+	}
+	// one id per hash, every rule (the path-only one too); the hash is the one the scanner image prints
+	if n := len(betterleaksIDs()); n != 506 {
+		t.Errorf("%d Betterleaks rule hashes, want 506", n)
+	}
+	if id := BetterleaksRule("ff0bd633dac07abf09ebbbe08faad87bbcbbf056c1723252f111d6266556c3c2"); id != "generic-password" {
+		t.Errorf("BetterleaksRule(generic-password's hash) = %q", id)
+	}
+	if id := BetterleaksRule("pkcs12"); id != "" {
+		t.Errorf("BetterleaksRule(unknown) = %q", id)
+	}
+}
+
+// Betterleaks' rules mask what Gitleaks' don't know: a plain password, a username next to it, a URL password and an
+// AWS secret key on its own line.
+func TestMaskBetterleaks(t *testing.T) {
+	pw, user := fakeSecret("abcdefgh", 10), fakeSecret("abcdefgh", 9)
+	uriPw := fakeSecret("abcdefghijklmnopqrstuvwxyz0123456789", 14)
+	awsKey := fakeSecret("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/+", 40)
+	in := "db:\n  username: \"" + user + "\"\n  password: \"" + pw + "\"\nurl = \"postgres://app:" + uriPw + "@db.internal:5432/app\"\n" +
+		"aws_secret_access_key = " + awsKey + "\n"
+	out := Mask(in)
+	for _, s := range []string{pw, user, uriPw, awsKey} {
+		if strings.Contains(out, s) {
+			t.Errorf("%.4s… not masked:\n%s", s, out)
+		}
+	}
+	if strings.Count(out, "\n") != strings.Count(in, "\n") || !strings.HasPrefix(out, "db:\n") {
+		t.Errorf("masking changed the lines around the secrets:\n%s", out)
+	}
+	from := strings.Index(in, "url")
+	if out, found := MaskRule(in, "generic-credential-uri", from, strings.Index(in, "aws_")); !found || strings.Contains(out, uriPw) {
+		t.Errorf("MaskRule(generic-credential-uri) = %q, %v", out, found)
 	}
 }
 
@@ -53,12 +86,12 @@ func TestMask(t *testing.T) {
 	}
 }
 
-// A secret below Gitleaks' entropy floor passes Mask, but MaskRule hides it where the scanner found it, and wherever
-// the same value appears again without its key.
+// A secret below Gitleaks' entropy floor: Mask hides it now (Betterleaks' generic-password has no floor in the mask
+// set), and MaskRule hides it where the scanner found it, and wherever the same value appears again without its key.
 func TestMaskRule(t *testing.T) {
 	in := "a = 1\npassword = \"aaaaaaaaaaab\"\nb = 2\n# was aaaaaaaaaaab"
-	if Mask(in) != in {
-		t.Fatalf("Mask hid a low-entropy value: %q", Mask(in))
+	if strings.Contains(Mask(in), "aaaaaaaaaaab") {
+		t.Fatalf("Mask let a low-entropy password through: %q", Mask(in))
 	}
 	from := strings.Index(in, "password")
 	out, found := MaskRule(in, "generic-api-key", from, from+len("password = \"aaaaaaaaaaab\""))

@@ -38,7 +38,7 @@ const JobKind = "scan.run"
 
 // scanners is stored in scan.scanner: every scan runs all of them on the asset (bandit/gosec only when the tree has
 // Python files / a go.mod, opengrep only with JavaScript/TypeScript files, govulncheck only with a go.mod).
-const scanners = "gitleaks,syft,grype,osv-scanner,trivy,grant,bandit,gosec,opengrep,govulncheck"
+const scanners = "gitleaks,betterleaks,syft,grype,osv-scanner,trivy,grant,bandit,gosec,opengrep,govulncheck"
 
 // Kinds are the finding kinds a scan produces, the values GET /v1/findings?kind= accepts.
 var Kinds = []string{"secret", "dependency", "iac", "license", "dast", "sast", "cloud", "crypto"}
@@ -966,7 +966,8 @@ func (s *Service) Rekey(ctx context.Context) (int, error) {
 // finding two scanners report gets two finding_source rows. 0 / "" / nil for line / purl / fixed_in store
 // NULL / NULL / {}. An ignored finding stays ignored: only 'fixed' flips back to open. Seen again means not
 // fixed, so fixed_at is cleared (for an ignored finding too: Triage's restore reads it). A code finding reported by a
-// second scanner in the same scan (mergeSAST) keeps the higher severity and every CWE and reference; a source whose
+// second scanner in the same scan (mergeSAST), or a secret both secrets scanners report, keeps the higher severity
+// (code: and every CWE and reference); a source whose
 // own key ($38) is not the finding's keeps it in src_key. Arguments: upArgs.
 const upsertFinding = `WITH f AS (
 	INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, line, severity, purl, first_seen_scan_id, last_seen_scan_id, fixed_in,
@@ -983,7 +984,7 @@ const upsertFinding = `WITH f AS (
 		line = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id THEN finding.line ELSE EXCLUDED.line END,
 		title = CASE WHEN finding.kind = 'iac' AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id THEN finding.title ELSE EXCLUDED.title END,
 		file = EXCLUDED.file, purl = EXCLUDED.purl,
-		severity = CASE WHEN finding.kind IN ('sast', 'iac') AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
+		severity = CASE WHEN finding.kind IN ('sast', 'iac', 'secret') AND finding.last_seen_scan_id = EXCLUDED.last_seen_scan_id
 			AND array_position(ARRAY['info', 'low', 'medium', 'high', 'critical'], finding.severity) >
 				array_position(ARRAY['info', 'low', 'medium', 'high', 'critical'], EXCLUDED.severity)
 			THEN finding.severity ELSE EXCLUDED.severity END,
@@ -1139,14 +1140,13 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	raw := 0
 	queueUpsert, flush := s.upserter(ctx, scanID, suffix, asset+suffix)
 
-	// 1. Secrets: Gitleaks on the dir.
-	sc := gitleaks
-	spec, err := sandbox(&sc, dir, user, droot)
+	// 1. Secrets: Gitleaks and Betterleaks on the dir; a secret both report has one key, so it is one finding.
+	spec, err := sandbox(&gitleaks, dir, user, droot)
 	if err != nil {
 		return err
 	}
-	glGaps, err := s.runGitleaks(ctx, blob, spec, checkDir, func(res *sarif.Result) error {
-		f := normalize(&sc, asset, droot, res)
+	secretGaps, err := s.runSecrets(ctx, blob, spec, droot, checkDir, func(sc *scanner, res *sarif.Result) error {
+		f := normalize(sc, asset, droot, res)
 		raw++
 		return queueUpsert(up{key: s.fingerprint(f.key), kind: sc.kind, scanner: sc.name, ruleID: f.ruleID, title: f.title,
 			file: f.file, line: f.line, severity: f.severity})
@@ -1349,8 +1349,8 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	for _, g := range iacGaps {
 		blind[tv.name] = append(blind[tv.name], g.File)
 	}
-	if len(glGaps) > 0 {
-		blind[gitleaks.name] = []string{"."}
+	for _, g := range secretGaps {
+		blind[g.Scanner] = []string{"."}
 	}
 	if err := s.keepOpen(ctx, scanID, asset+suffix, blind); err != nil {
 		return err
@@ -1361,7 +1361,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif"), eolGaps...); err != nil {
 		return err
 	}
-	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(glGaps, depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, vexGaps, ignoreGaps, iacGaps))
+	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(secretGaps, depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, vexGaps, ignoreGaps, iacGaps))
 }
 
 // licenseUp is the license finding of policy hit l on asset; purl is the package's from the SBOM ("" = unknown).

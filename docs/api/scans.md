@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-08
+revision_date: 2026-12-19
 ---
 
 # Scans
@@ -55,7 +55,7 @@ Errors you'll meet:
   "cloud": null,
   "cloud_accounts": null,
   "cloud_results": null,
-  "scanner": "gitleaks,syft,grype,osv-scanner,trivy,grant,bandit,gosec,opengrep,govulncheck",
+  "scanner": "gitleaks,betterleaks,syft,grype,osv-scanner,trivy,grant,bandit,gosec,opengrep,govulncheck",
   "type": "scan",
   "sbom": null,
   "include_untracked": false,
@@ -89,7 +89,7 @@ Errors you'll meet:
 }
 ```
 
-`status` is `queued`, `running`, `done` or `failed`. A failed scan has its class in `error`, for example `"vulndb_stale"`; [Troubleshooting](../run/troubleshooting.md) lists them. [Scans](../use/scans.md#what-a-scan-reports) explains the counts and [Coverage gaps](../use/coverage-gaps.md) the gaps.
+`status` is `queued`, `running`, `done` or `failed`. A failed scan has its class in `error`, for example `"vulndb_stale"`; [Troubleshooting](../run/troubleshooting.md) lists them. [Scans](../use/scans.md#what-a-scan-reports) explains the counts and [Coverage gaps](../use/coverage-gaps.md) the gaps. A `secrets` gap also has `scanner`, the secret scanner whose results are missing: `gitleaks` or `betterleaks`.
 
 `ignore_file` is `null` unless the scanned folder or repository has a [`.beriteignore`](../use/triage.md#ignore-whole-folders-with-beriteignore). With one, it counts the patterns applied, the findings they ignored and the lines not applied. This is a scan of Berite itself:
 

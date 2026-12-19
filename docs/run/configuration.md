@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-18
+revision_date: 2026-12-19
 ---
 
 # Configuration
@@ -160,6 +160,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | Setting | Compose default |
 |---|---|
 | `BERITE_GITLEAKS_IMAGE` | `berite-gitleaks:8.30.1-b1` |
+| `BERITE_BETTERLEAKS_IMAGE` | `berite-betterleaks:2.0.3-b1` |
 | `BERITE_SYFT_IMAGE` | `berite-syft:1.58.0-b1` |
 | `BERITE_GRYPE_IMAGE` | `berite-grype:0.124.0-b1` (also used by `dbupdate`) |
 | `BERITE_OSV_IMAGE` | `berite-osv-scanner:2.8.0-b1` |

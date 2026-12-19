@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-13
+revision_date: 2026-12-19
 ---
 
 # AI assist
@@ -138,7 +138,7 @@ Nothing, until someone selects a button, or, with [AI hints in the comment](repo
 - for a code, IaC or secret finding from a directory scan, up to 20 lines of code above and below it, if the file is still under the scan root. Repository and image scans keep no files, so a code finding from one sends its stored snippet, which was redacted when it was stored, unless the scan also found a secret, and other findings send no code;
 - your `BERITE_AI_API_KEY`, if you set one.
 
-Before the request leaves, Berite masks secrets in the code and the texts with the default rules of its secret scanner (Gitleaks), and on a secret finding also the secret itself, as `[redacted]`. A masked value is also masked where it appears again in the code sent, without its name (a comment, a log line). In a `.env` file, every value is masked, including a quoted value over several lines, and only the names are sent. If Berite can't find a secret finding's secret in its code, it sends no code for it.
+Before the request leaves, Berite masks secrets in the code and the texts with the default rules of both its secret scanners (Gitleaks and Betterleaks), and on a secret finding also the secret itself, as `[redacted]`. A masked value is also masked where it appears again in the code sent, without its name (a comment, a log line). In a `.env` file, every value is masked, including a quoted value over several lines, and only the names are sent. If Berite can't find a secret finding's secret in its code, it sends no code for it.
 
 Never sent: whole files, other findings, other scans, your settings, the API token or any other key. Berite keeps no copy of the request, only its size in tokens and a checksum.
 

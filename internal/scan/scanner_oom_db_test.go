@@ -107,7 +107,7 @@ func TestGitleaksOOMScanE2E(t *testing.T) {
 	var gaps []coverageGap
 	json.Unmarshal(sc2.CoverageGaps, &gaps)
 	blind := slices.ContainsFunc(gaps, func(g coverageGap) bool {
-		return g.File == "." && g.Check == "secrets" && g.Reason == gitleaksOOMReason
+		return g.File == "." && g.Check == "secrets" && g.Reason == "Gitleaks"+secretsOOMReason
 	})
 	after := scanByKind(sc2)
 	var open int

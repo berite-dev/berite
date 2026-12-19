@@ -325,16 +325,23 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 	}); err != nil {
 		return "", "", "", err
 	}
-	// A secrets gap (Gitleaks ran out of memory) means no file was checked for secrets: one huge file must not let a
-	// PR/MR's new secret through, so it is an error too.
-	if err := s.Pool.QueryRow(ctx, `SELECT x->>'reason' FROM scan, jsonb_array_elements(coalesce(coverage_gaps, '[]')) x
-		WHERE id = $1 AND x->>'check' = 'secrets' LIMIT 1`, scanID).Scan(&reason); err == nil {
+	// A secrets gap (a secrets scanner out of memory or unfinished) means files it did not check for secrets: one huge
+	// file must not let a PR/MR's new secret through, so it is an error too. A gap stored before Betterleaks has no
+	// scanner: Gitleaks'.
+	rows, err = s.Pool.Query(ctx, `SELECT coalesce(x->>'scanner', 'gitleaks'), x->>'reason', coalesce(x->'examples'->>0, '')
+		FROM scan, jsonb_array_elements(coalesce(coverage_gaps, '[]')) x WHERE id = $1 AND x->>'check' = 'secrets'`, scanID)
+	if err != nil {
+		return "", "", "", err
+	}
+	if _, err := pgx.ForEachRow(rows, []any{&tool, &reason, &example}, func() error {
 		if len(blinded) == 0 {
 			b.WriteString("\n\n**Not checked**, so this status is an error:")
 		}
-		blinded = append(blinded, "Gitleaks' results are missing (killed at its memory limit)")
+		tool = map[string]string{"gitleaks": "Gitleaks'", "betterleaks": "Betterleaks'"}[tool]
+		blinded = append(blinded, fmt.Sprintf("%s results are missing (%s)", tool, example))
 		fmt.Fprintf(&b, "\n- %s", reason)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}); err != nil {
 		return "", "", "", err
 	}
 	// An iac gap of Trivy's (an inline Trivy ignore, or a file too big to check for one) lets the author hide what Trivy

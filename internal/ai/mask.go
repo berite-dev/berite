@@ -11,11 +11,16 @@ import (
 )
 
 //go:generate go run gen_rules.go
+//go:generate go run gen_betterleaks.go
 
-// gitleaks_rules.json: Gitleaks' default rules (MIT) at the version the secrets scanner runs, from gen_rules.go.
-//
-//go:embed gitleaks_rules.json
-var rulesJSON []byte
+// gitleaks_rules.json and betterleaks_rules.json: the default rules (MIT) of both secrets scanners at the versions
+// they run, from gen_rules.go and gen_betterleaks.go.
+var (
+	//go:embed gitleaks_rules.json
+	rulesJSON []byte
+	//go:embed betterleaks_rules.json
+	betterleaksJSON []byte
+)
 
 // Redacted replaces every masked secret: the marker Berite's stored snippets use too.
 const Redacted = "[redacted]"
@@ -25,24 +30,48 @@ type rule struct {
 	Regex       string  `json:"regex"`
 	SecretGroup int     `json:"secret_group"`
 	Entropy     float64 `json:"entropy"`
+	Hash        string  `json:"hash"` // Betterleaks' rule hash
 	re          *regexp.Regexp
 }
 
-// rules compiles the embedded rules once, on the first prompt; TestRules checks they all compile.
+// rules compiles the embedded rules of both scanners once, on the first prompt; TestRules checks they all compile.
 var rules = sync.OnceValue(func() []rule {
-	var f struct{ Rules []rule }
-	if err := json.Unmarshal(rulesJSON, &f); err != nil {
-		panic("gitleaks_rules.json: " + err.Error())
+	var all []rule
+	for i, b := range [][]byte{rulesJSON, betterleaksJSON} {
+		var f struct{ Rules []rule }
+		if err := json.Unmarshal(b, &f); err != nil {
+			panic([]string{"gitleaks", "betterleaks"}[i] + "_rules.json: " + err.Error())
+		}
+		for _, r := range f.Rules {
+			if r.Regex != "" { // a path-only rule matches file names, not text
+				r.re = regexp.MustCompile(r.Regex)
+				all = append(all, r)
+			}
+		}
 	}
-	for i := range f.Rules {
-		f.Rules[i].re = regexp.MustCompile(f.Rules[i].Regex)
-	}
-	return f.Rules
+	return all
 })
 
-// Mask replaces each secret any rule finds in s with Redacted. Like Gitleaks, a rule's secret is its secretGroup, or
-// else its first non-empty group, or else the whole match, and a rule with an entropy floor skips secrets below it.
-// Allowlists are not applied: hiding a harmless value costs less than sending a real one.
+// betterleaksIDs maps Betterleaks' rule hashes to rule ids, path-only rules included.
+var betterleaksIDs = sync.OnceValue(func() map[string]string {
+	var f struct{ Rules []rule }
+	if err := json.Unmarshal(betterleaksJSON, &f); err != nil {
+		panic("betterleaks_rules.json: " + err.Error())
+	}
+	m := make(map[string]string, len(f.Rules))
+	for _, r := range f.Rules {
+		m[r.Hash] = r.ID
+	}
+	return m
+})
+
+// BetterleaksRule is the id of the Betterleaks rule with this rule hash ("" = not one of its default rules).
+func BetterleaksRule(hash string) string { return betterleaksIDs()[hash] }
+
+// Mask replaces each secret any rule finds in s with Redacted. Like the scanners, a rule's secret is its secretGroup,
+// or else its first non-empty group, or else the whole match, and a rule with an entropy floor skips secrets below it.
+// Allowlists and Betterleaks' filters (its entropy checks too) are not applied: hiding a harmless value costs less
+// than sending a real one.
 func Mask(s string) string {
 	var spans [][2]int
 	for _, r := range rules() {
@@ -51,17 +80,19 @@ func Mask(s string) string {
 	return cover(s, spans)
 }
 
-// MaskRule masks what the rule with this id matches in s around [from, to) (a finding's lines), entropy floor or
-// not: the scanner reported that span as a secret. found is false when the id is unknown or nothing there matches.
+// MaskRule masks what the rules with this id (one per scanner) match in s around [from, to) (a finding's lines),
+// entropy floor or not: the scanner reported that span as a secret. found is false when the id is unknown or nothing
+// there matches.
 func MaskRule(s, id string, from, to int) (out string, found bool) {
-	i := slices.IndexFunc(rules(), func(r rule) bool { return r.ID == id })
-	if i < 0 {
-		return s, false
-	}
 	var spans [][2]int
-	for _, sp := range rules()[i].spans(s, false) {
-		if sp[0] < to && sp[1] > from {
-			spans = append(spans, sp)
+	for _, r := range rules() {
+		if r.ID != id {
+			continue
+		}
+		for _, sp := range r.spans(s, false) {
+			if sp[0] < to && sp[1] > from {
+				spans = append(spans, sp)
+			}
 		}
 	}
 	return cover(s, spans), len(spans) > 0

@@ -32,7 +32,7 @@ import (
 // Container images: an image already in the host's Docker is exported (docker save, read-only API call), and the
 // tarball goes through Syft → Grype + OSV-Scanner in the sandbox like a dir's SBOM, Gitleaks on every layer and the
 // image config, Trivy on the image config and its crypto inventory. Never pulled from a registry.
-const imageScanners = "gitleaks,syft,grype,osv-scanner,trivy,trivy-crypto"
+const imageScanners = "gitleaks,betterleaks,syft,grype,osv-scanner,trivy,trivy-crypto"
 
 // imageConfig is the file and finding location of the image config (ENV, labels, history) in an image scan.
 const imageConfig = "image config"
@@ -215,7 +215,7 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 		case "iac":
 			blind[trivy.name] = []string{imageConfig}
 		case "secrets":
-			blind[gitleaks.name] = []string{"."}
+			blind[g.Scanner] = []string{"."}
 		}
 	}
 	if len(cr.open) > 0 { // the crypto gaps' paths
@@ -260,9 +260,9 @@ func (s *Service) imageChecks(ctx context.Context, asset, blob, tar, user string
 		}
 	}
 	spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true}}}
-	if gaps, err = s.runGitleaks(ctx, blob, spec, nil, func(res *sarif.Result) error {
+	if gaps, err = s.runSecrets(ctx, blob, spec, root, nil, func(sc *scanner, res *sarif.Result) error {
 		raw++
-		if u := s.imageSecret(asset, root, labels, res); u.ruleID != "private-key" || !cr.keyFiles[u.file+"\n"+u.resource] {
+		if u := s.imageSecret(sc, asset, root, labels, res); u.ruleID != "private-key" || !cr.keyFiles[u.file+"\n"+u.resource] {
 			return queueUpsert(u)
 		}
 		return nil
@@ -329,10 +329,10 @@ func (s *Service) imageChecks(ctx context.Context, asset, blob, tar, user string
 
 const trivyParseReason = "Trivy could not parse the image history, so image config checks did not run: their earlier findings stay open"
 
-// imageSecret maps a Gitleaks result on unpackLayers' tree (root) to its finding on asset, fingerprinted like a
+// imageSecret maps a secrets scanner's result on unpackLayers' tree (root) to its finding on asset, fingerprinted like a
 // folder's secret (path + SHA-256 of the secret) on the path as the image has it, not its layer, so a rebuild that
 // moves it to another layer keeps the finding. The layer goes to resource; the image config has no line (one JSON line).
-func (s *Service) imageSecret(asset string, root *os.Root, labels []string, res *sarif.Result) up {
+func (s *Service) imageSecret(sc *scanner, asset string, root *os.Root, labels []string, res *sarif.Result) up {
 	uri, _ := res.Location()
 	n, file, _ := strings.Cut(strings.TrimPrefix(uri, "/src/"), "/")
 	resource := ""
@@ -343,8 +343,8 @@ func (s *Service) imageSecret(asset string, root *os.Root, labels []string, res 
 			res.Locations[0].PhysicalLocation.ArtifactLocation.URI = "/src/" + file
 		}
 	}
-	f := normalize(&gitleaks, asset, root, res)
-	u := up{key: s.fingerprint(f.key), kind: gitleaks.kind, scanner: gitleaks.name, ruleID: f.ruleID, title: f.title, file: f.file,
+	f := normalize(sc, asset, root, res)
+	u := up{key: s.fingerprint(f.key), kind: sc.kind, scanner: sc.name, ruleID: f.ruleID, title: f.title, file: f.file,
 		line: f.line, severity: f.severity, resource: resource}
 	if resource != "" {
 		u.file = "/" + f.file

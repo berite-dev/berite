@@ -1,10 +1,10 @@
 ---
-revision_date: 2026-12-03
+revision_date: 2026-12-19
 ---
 
 # Container images
 
-An image scan lists the packages inside a container image and checks them for known vulnerabilities, with Syft, Grype and OSV-Scanner. It also looks for secrets in every layer and in the image config with Gitleaks, and checks the image config for risky settings, such as running as root, with Trivy. Trivy also lists the image's certificates and keys, and Berite checks them: see [Crypto findings](crypto.md).
+An image scan lists the packages inside a container image and checks them for known vulnerabilities, with Syft, Grype and OSV-Scanner. It also looks for secrets in every layer and in the image config with Gitleaks and Betterleaks, and checks the image config for risky settings, such as running as root, with Trivy. Trivy also lists the image's certificates and keys, and Berite checks them: see [Crypto findings](crypto.md).
 
 Berite scans only images that are already in the server's Docker. It never pulls one. Pull or build the image first:
 
@@ -36,7 +36,7 @@ If the image isn't there, the API answers:
 
 ## Secrets and settings
 
-Gitleaks reads each layer of the image on its own. A secret that a later layer deletes is still found: it is gone from a running container, but anyone who has the image can read it from that layer. A secret's `file` is its path in the image and its `resource` names the layer, with the start of the layer's ID as `docker image inspect` lists it under `RootFS.Layers`. A secret in `ENV`, a label or the build history is at `image config`, with no line. The same secret at the same path in two layers is one finding.
+Gitleaks and Betterleaks read each layer of the image on its own. A secret that a later layer deletes is still found: it is gone from a running container, but anyone who has the image can read it from that layer. A secret's `file` is its path in the image and its `resource` names the layer, with the start of the layer's ID as `docker image inspect` lists it under `RootFS.Layers`. A secret in `ENV`, a label or the build history is at `image config`, with no line. The same secret at the same path in two layers is one finding.
 
 Trivy checks the image config the way it checks a Dockerfile: a root user, no `HEALTHCHECK`, an `ENV` name that looks like a secret. These are IaC findings at `image config`.
 
