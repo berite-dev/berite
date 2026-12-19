@@ -217,7 +217,8 @@ func dbService(t *testing.T, root string) (*Service, context.Context) {
 		maxAge = v
 	}
 	return &Service{Pool: pool, Root: root, BlobDir: t.TempDir(), Docker: docker.New("/var/run/docker.sock"), FPKey: fp,
-		VulnDB: vulndb, VulnDBMaxAge: maxAge, Images: map[string]string{"gitleaks": os.Getenv("BERITE_GITLEAKS_IMAGE")}}, ctx
+		VulnDB: vulndb, VulnDBMaxAge: maxAge, Images: map[string]string{"gitleaks": os.Getenv("BERITE_GITLEAKS_IMAGE"),
+			"betterleaks": os.Getenv("BERITE_BETTERLEAKS_IMAGE")}}, ctx
 }
 
 // runScan runs one full scan of path like the worker does and returns it as GET /v1/scans/{id} shows it.

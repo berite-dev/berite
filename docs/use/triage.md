@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-03
+revision_date: 2026-12-19
 ---
 
 # Triage
@@ -78,7 +78,7 @@ To see them, set **Status** to **Ignored** in **Findings** and open one. Its sta
 
 It never applies to secrets. A real key in a test folder still leaks once someone can read the repository, so check each one and ignore it by hand if it is fake.
 
-"Secrets" means what the secret scanner, Gitleaks, finds. Code rules that look for secrets, such as gosec G101 (hard-coded credentials), report code findings, so the file does ignore those.
+"Secrets" means what the secret scanners, Gitleaks and Betterleaks, find. Code rules that look for secrets, such as gosec G101 (hard-coded credentials), report code findings, so the file does ignore those.
 
 Image, web app and cloud scans have no repository, so the file doesn't apply to them either.
 

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-11
+revision_date: 2026-12-19
 ---
 
 # Coverage gaps
@@ -42,7 +42,9 @@ A scan keeps about 64 KB of gaps. Past that, the rest of each check's file gaps 
 | `vex` | A repository VEX file that was not applied: not OpenVEX or CycloneDX VEX (CSAF, for example), over 1 MiB, a symlink or a folder in `.vex/`; the example says why <br>Also one "Whole scan" gap when statements said `not_affected` or `fixed` for malware, which VEX never ignores; `count` is the malware findings that stay open | Fix or convert the file, see [VEX](vex.md#files-in-the-repository). For malware, nothing: remove the package |
 | `cloud` | A cloud service the scanner couldn't read, with the error, such as `AccessDeniedException`, or a Google Cloud service whose API is turned off in the project ("sqladmin API disabled") | Grant the read-only policies in [Cloud accounts](cloud-accounts.md). For a turned-off API, nothing: that service isn't in use there |
 | `crypto` | An image's certificates and keys, when the crypto check failed or couldn't read what it found; one "Whole scan" gap. The image's open crypto findings stay open (for files it got nothing from, only those at them) | Scan again; see [Crypto findings](crypto.md#when-the-check-cant-run) |
-| `secrets` | Every file of a folder, repository or image, when Gitleaks ran out of memory (for example on one huge file full of tokens); one "Whole scan" gap. Its results are left out and its open secret findings stay open; the other checks ran. On a pull or merge request, it makes the commit status `error` | Find the file that blows up the secret scan, remove it or move it out of the repository, and scan again |
+| `secrets` | Every file of a folder, repository or image, for one of the two secret scanners; one "Whole scan" gap per scanner, with that scanner in `scanner` (`gitleaks` or `betterleaks`) and in `reason`. `examples` says why: `killed at its memory limit` when it ran out of memory (for example on one huge file full of tokens), or `scan incomplete` when Betterleaks ran longer than 5 minutes (for example on a huge zip in the repository) or said itself that its scan is incomplete. That scanner's results are left out and its open secret findings stay open; the other scanner's results count, and the other checks ran. On a pull or merge request, it makes the commit status `error`. A gap from before Betterleaks has no `scanner`: it is Gitleaks' | Find the file that blows up the secret scan (one huge file, or a huge archive for `scan incomplete`), remove it or move it out of the repository, and scan again |
+
+In the app, secrets gaps are in the panel **Secrets not fully checked**, one row per scanner. When Betterleaks didn't finish, its row reads "Betterleaks did not finish its scan, so it did not check every file for secrets and its earlier secret findings stay open", with the example `scan incomplete`. If Gitleaks has no row of its own, it checked every file in that scan, and its results count. See [Troubleshooting](../run/troubleshooting.md#secrets-not-fully-checked).
 
 For Rust, an `.rs` file that Opengrep can parse only in part gets a `code` gap, and its earlier findings stay open. Berite leaves Cargo's build output and vendored crates out of the code check: `target/` and `vendor/` next to a `Cargo.toml`, and `.cargo/`. One Rust `code` gap names these folders, and findings already in them stay open.
 

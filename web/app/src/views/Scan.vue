@@ -96,8 +96,8 @@ const GAP_GROUPS = [
   { check: 'vex', id: 'gaps-vex-h', title: 'VEX not fully applied', one: 'problem', many: 'problems' },
   // a crypto run that didn't finish or read (blind), or assets in a format it can't read; earlier crypto findings stay open
   { check: 'crypto', id: 'gaps-crypto-h', title: 'Crypto not fully checked', one: 'problem', many: 'problems', head: ['problem', 'problems'] },
-  // Gitleaks didn't finish (out of memory), so no file was checked for secrets; earlier secret findings stay open
-  { check: 'secrets', id: 'gaps-secrets-h', title: 'Secrets not checked', one: 'problem', many: 'problems', head: ['problem', 'problems'] },
+  // one gap per secrets scanner (Gitleaks, Betterleaks) that didn't finish; the other may still have checked every file
+  { check: 'secrets', id: 'gaps-secrets-h', title: 'Secrets not fully checked', one: 'problem', many: 'problems', head: ['problem', 'problems'] },
   // catch-all, last: a check this app doesn't know yet still shows, so a new backend gap can't vanish
   { check: '*', id: 'gaps-other-h', title: 'Other checks not run', one: 'problem', many: 'problems', head: ['problem', 'problems'] },
 ]

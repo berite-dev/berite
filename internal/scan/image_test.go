@@ -236,8 +236,8 @@ func TestImageSecretFingerprint(t *testing.T) {
 	labels := []string{"layer 1 of 3, sha256:aaaaaaaaaaaa", "layer 2 of 3, sha256:bbbbbbbbbbbb", "layer 3 of 3, sha256:cccccccccccc"}
 	const asset = "fx:1"
 	// line 2 of creds: the key is bytes [20, 40); Gitleaks says columns 22 and 41 after line 1
-	in2 := s.imageSecret(asset, root, labels, gitleaksResult(t, "aws-access-token", "/src/2/app/creds", 2, 22, 41))
-	in3 := s.imageSecret(asset, root, labels, gitleaksResult(t, "aws-access-token", "/src/3/app/creds", 2, 22, 41))
+	in2 := s.imageSecret(&gitleaks, asset, root, labels, gitleaksResult(t, "aws-access-token", "/src/2/app/creds", 2, 22, 41))
+	in3 := s.imageSecret(&gitleaks, asset, root, labels, gitleaksResult(t, "aws-access-token", "/src/3/app/creds", 2, 22, 41))
 	f := normalize(&gitleaks, asset, folder, gitleaksResult(t, "aws-access-token", "/src/app/creds", 2, 22, 41))
 	if in2.key != s.fingerprint(f.key) || in3.key != in2.key || in2.key == s.fingerprint(key("secret", asset, "app/creds", "aws-access-token", "2")) {
 		t.Errorf("keys: layer 2 %s, layer 3 %s, folder %s; want all equal and from the secret, not the line", in2.key, in3.key, s.fingerprint(f.key))
@@ -247,8 +247,8 @@ func TestImageSecretFingerprint(t *testing.T) {
 		t.Errorf("layer finding %+v", in2)
 	}
 	i, j := strings.Index(cfg, tok), strings.LastIndex(cfg, tok)
-	env := s.imageSecret(asset, root, labels, gitleaksResult(t, "github-pat", "/src/"+imageConfig, 1, i+1, i+len(tok)))
-	hist := s.imageSecret(asset, root, labels, gitleaksResult(t, "github-pat", "/src/"+imageConfig, 1, j+1, j+len(tok)))
+	env := s.imageSecret(&gitleaks, asset, root, labels, gitleaksResult(t, "github-pat", "/src/"+imageConfig, 1, i+1, i+len(tok)))
+	hist := s.imageSecret(&gitleaks, asset, root, labels, gitleaksResult(t, "github-pat", "/src/"+imageConfig, 1, j+1, j+len(tok)))
 	if env.key != hist.key || env.file != imageConfig || env.line != 0 || env.resource != "" || env.key == s.fingerprint(key("secret", asset, imageConfig, "github-pat", "1")) {
 		t.Errorf("image config: %+v and %+v, want one finding at %q, no line, keyed on the token", env, hist, imageConfig)
 	}

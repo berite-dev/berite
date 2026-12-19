@@ -114,7 +114,7 @@ test.describe('scanner round 1 on a seeded multi-ecosystem repo', () => {
     expect(run.tool.driver).toEqual({ name: 'Berite', version: meta.version, informationUri: meta.source });
     expect(run.results).toHaveLength(Number(scan.findings));
     const byFp = new Map(findings.map((f) => [f.fingerprint, f]));
-    const order = ['gitleaks', 'grype', 'osv-scanner'];
+    const order = ['gitleaks', 'betterleaks', 'grype', 'osv-scanner'];
     const seen = new Set<string>();
     for (const r of run.results) {
       // The fixture has no secrets, so every result is keyed (unkeyed secrets omit it).

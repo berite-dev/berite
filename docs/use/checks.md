@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-11
+revision_date: 2026-12-19
 ---
 
 # What Berite checks
@@ -8,7 +8,7 @@ Berite doesn't write its own scanners. It runs well-known open-source ones, each
 
 | Kind | In the app | Scanners | What it finds |
 |---|---|---|---|
-| `secret` | Secrets | Gitleaks 8.30.1 | Passwords, API keys and tokens in your files, and in each layer and the config of a [container image](container-images.md#secrets-and-settings) |
+| `secret` | Secrets | Gitleaks 8.30.1, Betterleaks 2.0.3 | Passwords, API keys and tokens in your files, and in each layer and the config of a [container image](container-images.md#secrets-and-settings) |
 | `dependency` | Dependencies | Syft 1.58.0, then Grype 0.124.0 and OSV-Scanner 2.8.0 | Known vulnerabilities in the packages you use. Syft lists the packages, the other two match them against vulnerability data. |
 | `license` | Licenses | Grant 0.8.1 | Packages under a license you don't allow |
 | `iac` | IaC | Trivy 0.77.0, Opengrep 2.2.0 (Berite's rules for Dockerfiles, Terraform and YAML) | Risky settings in Terraform, Kubernetes, Dockerfiles and similar files, and in a container image's config (a root user, no health check) |
@@ -18,6 +18,16 @@ Berite doesn't write its own scanners. It runs well-known open-source ones, each
 | `crypto` | Crypto | Trivy 0.77.0 | Private keys, weak keys and expired or expiring certificates in a container image, see [Crypto findings](crypto.md) |
 
 An [imported SBOM](sbom-import.md) gets only the `dependency` and `license` checks: Grype and OSV-Scanner match its components, Grant reads its licenses. The SBOM already lists the packages, so Syft only converts it for the SPDX export, and there are no files for the other checks.
+
+## Secrets
+
+Two scanners look for secrets, Gitleaks and Betterleaks, with their default rules. Both run on every folder, repository and image scan, one after the other, in the same sandbox. A secret both of them find in a file is one finding with both scanners under its sources (see [Secrets from two scanners](findings.md#secrets-from-two-scanners)).
+
+Gitleaks' findings are high. Betterleaks says how sure it is that a match is a real secret, and Berite uses that as the severity: high, medium or low. A medium or low one is often a made-up value, such as a test password in the code.
+
+Betterleaks also checks the files inside a zip, tar or other archive in the scanned files, and inside archives in those. Such a finding is on the outer archive, at the line inside the file, and its title names that file, for example `github-pat in archive member inner/settings.py`, or `github-pat in archive member nested-inner.zip!inner/settings.py` one level deeper. A zip or 7z file inside another archive is opened only when it is under 512 bytes, so in practice nested zip and 7z files are not opened: a bigger one would have to be unpacked to disk, and the secrets sandbox has no `/tmp`. A tar or tar.gz inside another archive is read as a stream and is checked. Skipped files are not reported as a coverage gap. Gitleaks doesn't read archives.
+
+Berite never asks Betterleaks to check whether a key it found still works, which would send the key to its provider, and the secrets sandbox has no network. So no secret leaves your machine. Each Betterleaks run also gets a new random key for the fingerprints in its report, and Berite keeps that key nowhere, so nothing about a secret is kept after the run. Neither report holds the secret itself.
 
 ## Reachability for Go
 

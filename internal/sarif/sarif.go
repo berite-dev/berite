@@ -22,15 +22,17 @@ type Result struct {
 	Message struct {
 		Text string `json:"text"`
 	} `json:"message"`
-	Locations []struct {
-		PhysicalLocation struct {
-			ArtifactLocation struct {
-				URI string `json:"uri"`
-			} `json:"artifactLocation"`
-			Region Region `json:"region"`
-		} `json:"physicalLocation"`
-	} `json:"locations"`
+	Locations           []Location        `json:"locations"`
 	PartialFingerprints map[string]string `json:"partialFingerprints"`
+}
+
+type Location struct {
+	PhysicalLocation struct {
+		ArtifactLocation struct {
+			URI string `json:"uri"`
+		} `json:"artifactLocation"`
+		Region Region `json:"region"`
+	} `json:"physicalLocation"`
 }
 
 type Region struct {

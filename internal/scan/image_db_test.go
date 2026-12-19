@@ -186,7 +186,7 @@ func TestImageSecretsE2E(t *testing.T) {
 	gitleaks.memory = m
 	var gaps []coverageGap
 	json.Unmarshal(sc.CoverageGaps, &gaps)
-	if sc.Status != "done" || !slices.ContainsFunc(gaps, func(g coverageGap) bool { return g.Check == "secrets" && g.Reason == gitleaksOOMReason }) ||
+	if sc.Status != "done" || !slices.ContainsFunc(gaps, func(g coverageGap) bool { return g.Check == "secrets" && g.Reason == "Gitleaks"+secretsOOMReason }) ||
 		len(find(fs, "iac", "DS-0002", imageConfig)) != 1 || sc.FixedFindings == nil || *sc.FixedFindings != 0 {
 		t.Errorf("Gitleaks out of memory: %+v gaps %s", sc, sc.CoverageGaps)
 	}

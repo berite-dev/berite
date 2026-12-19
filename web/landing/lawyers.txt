@@ -36,9 +36,9 @@ Go 1.27.5
              https://github.com/golang/go/blob/go1.27.5/LICENSE
   URL:       https://go.dev/
   Used for:  the language, compiler and standard library of Berite and of
-             our Gitleaks, Syft, Grype, OSV-Scanner, Grant, Nuclei, katana,
-             gosec and govulncheck builds; the gosec and govulncheck images
-             carry the Go toolchain itself
+             our Gitleaks, Betterleaks, Syft, Grype, OSV-Scanner, Grant, Nuclei,
+             katana, gosec and govulncheck builds; the gosec and govulncheck
+             images carry the Go toolchain itself
 
 pgx 5.11.0
   Copyright: Copyright (c) 2013-2021 Jack Christensen
@@ -152,6 +152,16 @@ Gitleaks 8.30.1
   Used for:  finding secrets; we build it from source into our own image.
              Its default rules are also compiled into Berite, to mask
              secrets before AI assist sends a finding to your model
+
+Betterleaks 2.0.3
+  Copyright: Copyright (c) 2026 Zachary Rice
+  Licence:   MIT
+             https://github.com/betterleaks/betterleaks/blob/v2.0.3/LICENSE
+  URL:       https://github.com/betterleaks/betterleaks
+  Used for:  finding secrets, next to Gitleaks; we build it from source
+             into our own image. Its default rules are also compiled into
+             Berite, to mask secrets before AI assist sends a finding to
+             your model
 
 Syft 1.58.0
   Copyright: Anchore, Inc.
@@ -453,8 +463,9 @@ distroless (static, Debian 13)
   Licence:   Apache-2.0
              https://github.com/GoogleContainerTools/distroless/blob/main/LICENSE
   URL:       https://github.com/GoogleContainerTools/distroless
-  Used for:  the base of the Berite, Gitleaks, Syft, Grype, OSV-Scanner,
-             Trivy, Grant, Nuclei, gosec, govulncheck and Opengrep images
+  Used for:  the base of the Berite, Gitleaks, Betterleaks, Syft, Grype,
+             OSV-Scanner, Trivy, Grant, Nuclei, gosec, govulncheck and
+             Opengrep images
 
 Debian 13
   Copyright: The Debian Project and the authors of each package

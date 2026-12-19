@@ -48,7 +48,7 @@ const (
 )
 
 // planned is the number of checks an attempt of each scan type runs: repo/PR = Clone +
-// the path scan's 10 (Gitleaks, Syft, govulncheck, Grype, OSV-Scanner, Trivy, Grant, Bandit, gosec, Opengrep).
+// the path scan's 11 (Gitleaks, Betterleaks, Syft, govulncheck, Grype, OSV-Scanner, Trivy, Grant, Bandit, gosec, Opengrep).
 // names is scan.scanner.
 func planned(typ, names string, cloud, image, target, ref *string) int {
 	switch {
@@ -57,13 +57,13 @@ func planned(typ, names string, cloud, image, target, ref *string) int {
 	case typ == "sbom":
 		return 4 // Syft (the SPDX export), Grype, OSV-Scanner, Grant
 	case image != nil:
-		return 7 // Image export, Syft, Gitleaks, Trivy, Crypto inventory, Grype, OSV-Scanner
+		return 8 // Image export, Syft, Gitleaks, Betterleaks, Trivy, Crypto inventory, Grype, OSV-Scanner
 	case target != nil:
 		return strings.Count(names, ",") + 1 // ZAP, Nuclei, then the Artemis runs it has
 	case ref != nil:
-		return 11
+		return 12
 	}
-	return 10
+	return 11
 }
 
 // tracker records one attempt's progress. Changes are written by one goroutine, coalesced, so a scan step never
