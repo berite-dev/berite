@@ -164,13 +164,13 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "server": {"enum": ["", "mattermost", "zulip"]},
+        "server": {"enum": ["", "mattermost", "zulip", "matrix"]},
         "url": {"type": "string"},
         "alertBot": {"type": "string", "pattern": "^([^\\s:@]+@[^\\s:@]+)?$"},
-        "alertChannel": {"type": "string", "maxLength": 60},
+        "alertChannel": {"type": "string", "maxLength": 255},
         "signingKey": {"type": "string", "pattern": "^[A-Za-z0-9+/=]*$"},
-        "channels": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^([a-z0-9]{26}|[1-9][0-9]{0,15})$"}},
-        "users": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^([a-z0-9]{26}|[1-9][0-9]{0,15})$"}}
+        "channels": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^([a-z0-9]{26}|[1-9][0-9]{0,15}|![!-+\\--~]{1,254})$"}},
+        "users": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^([a-z0-9]{26}|[1-9][0-9]{0,15}|@[a-z0-9._=/+-]+:[^\\s,]+)$"}}
       },
       "if": {"properties": {"server": {"const": ""}}},
       "then": {"properties": {"url": {"const": ""}, "alertBot": {"const": ""}, "alertChannel": {"const": ""}, "signingKey": {"const": ""},

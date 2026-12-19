@@ -73,14 +73,14 @@ func NewChat(getenv func(string) string) (Chat, error) {
 	if server == "" {
 		for _, k := range chatSettings {
 			if getenv(k) != "" {
-				return Chat{}, errors.New(k + " needs BERITE_CHAT: set it to mattermost or zulip, or leave every BERITE_CHAT_* setting empty")
+				return Chat{}, errors.New(k + " needs BERITE_CHAT: set it to mattermost, zulip or matrix, or leave every BERITE_CHAT_* setting empty")
 			}
 		}
 		return Chat{}, nil
 	}
 	mm := server == "mattermost"
-	if !mm && server != "zulip" {
-		return Chat{}, errors.New("BERITE_CHAT: want mattermost or zulip, or empty for no chat")
+	if !mm && server != "zulip" && server != "matrix" {
+		return Chat{}, errors.New("BERITE_CHAT: want mattermost, zulip or matrix, or empty for no chat")
 	}
 	if getenv("BERITE_CHAT_URL") == "" {
 		return Chat{}, errors.New("BERITE_CHAT_URL is required with BERITE_CHAT: the chat server's https://<host>[:port]")
@@ -91,6 +91,9 @@ func NewChat(getenv func(string) string) (Chat, error) {
 	}
 	c := Chat{Server: server, URL: h.Web, Host: h.Host, AlertToken: getenv("BERITE_CHAT_ALERT_TOKEN"), AlertBot: getenv("BERITE_CHAT_ALERT_BOT"),
 		AlertChannel: getenv("BERITE_CHAT_ALERT_CHANNEL"), CommandToken: getenv("BERITE_CHAT_COMMAND_TOKEN")}
+	if server == "matrix" {
+		return matrixSettings(getenv, c)
+	}
 	id, key, ids := zulipID, zulipKey, "Zulip %s ids (numbers)"
 	alertKey, commandKey := "the incoming-webhook bot's API key, 32 letters and digits", "the outgoing-webhook bot's token, 32 letters and digits"
 	if mm {
@@ -175,7 +178,8 @@ func (c Chat) outbound(tokenSet bool) []destination {
 	if c.URL == "" || !tokenSet {
 		return nil
 	}
-	return []destination{{Host: c.Host, Feature: "Chat alerts (" + map[string]string{"mattermost": "Mattermost", "zulip": "Zulip"}[c.Server] + ")"}}
+	return []destination{{Host: c.Host, Feature: map[string]string{"mattermost": "Chat alerts (Mattermost)", "zulip": "Chat alerts (Zulip)",
+		"matrix": "Chat alerts and commands (Matrix)"}[c.Server]}}
 }
 
 // chatAlertSQL (SQL; $1 scan) are the scan's new critical and high findings that are still open: first seen in it,
@@ -290,13 +294,8 @@ func (s *Service) chatSend(ctx context.Context, text string) (class, msg string)
 	}
 	resp, err := cl.Do(req)
 	if err != nil {
-		if errors.As(err, new(*tls.CertificateVerificationError)) {
-			return "chat_cert", "the chat server's certificate isn't trusted: set BERITE_CHAT_CA_FILE"
-		}
-		if ue := (*url.Error)(nil); errors.As(err, &ue) { // the cause, not the URL (Mattermost's has the key)
-			err = ue.Err
-		}
-		return "chat_unreachable", s.chatMsg(err.Error()) // DNS, connect, timeout, the proxy's 403
+		class, msg = chatErr(err)
+		return class, s.chatMsg(msg)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 == 2 {
@@ -314,8 +313,21 @@ func (s *Service) chatSend(ctx context.Context, text string) (class, msg string)
 	return class, s.chatMsg(msg)
 }
 
+// chatErr is the class and words of a request that got no answer: chat_cert, or chat_unreachable (DNS, connect,
+// timeout, the proxy's 403).
+func chatErr(err error) (class, msg string) {
+	if errors.As(err, new(*tls.CertificateVerificationError)) {
+		return "chat_cert", "the chat server's certificate isn't trusted: set BERITE_CHAT_CA_FILE"
+	}
+	if ue := (*url.Error)(nil); errors.As(err, &ue) { // the cause, not the URL (Mattermost's has the key)
+		err = ue.Err
+	}
+	return "chat_unreachable", err.Error()
+}
+
 // RunChatAlert is the queue handler for ChatAlertJob: it posts the scan's alert and stores the outcome. Refusals a
-// retry can't fix (chat_auth, chat_rejected, chat_cert) aren't retried; the rest get the queue's attempts.
+// retry can't fix (chat_auth, chat_rejected, chat_cert; Matrix: chat_encrypted, chat_not_joined) aren't retried; the
+// rest get the queue's attempts.
 func (s *Service) RunChatAlert(ctx context.Context, payload []byte) error {
 	var p struct {
 		ScanID int64 `json:"scan_id"`
@@ -323,7 +335,7 @@ func (s *Service) RunChatAlert(ctx context.Context, payload []byte) error {
 	if err := json.Unmarshal(payload, &p); err != nil {
 		return fmt.Errorf("%w: %v", queue.ErrNoRetry, err)
 	}
-	if s.Chat.AlertToken == "" { // alerts turned off after the scan was queued
+	if !s.Chat.alertsOn() { // alerts turned off after the scan was queued
 		return nil
 	}
 	text, err := s.chatAlert(ctx, p.ScanID)
@@ -331,7 +343,12 @@ func (s *Service) RunChatAlert(ctx context.Context, payload []byte) error {
 		return err
 	}
 	sctx, cancel := context.WithTimeout(ctx, time.Minute)
-	class, msg := s.chatSend(sctx, text)
+	var class, msg string
+	if s.Chat.Server == "matrix" {
+		class, msg = s.matrixAlert(sctx, p.ScanID, text)
+	} else {
+		class, msg = s.chatSend(sctx, text)
+	}
 	cancel()
 	slog.Info("chat alert", "scan", p.ScanID, "outcome", map[bool]string{true: "sent", false: class}[class == ""], "message", msg)
 	octx, ocancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second) // store it even at the lease's end
@@ -347,36 +364,45 @@ func (s *Service) RunChatAlert(ctx context.Context, payload []byte) error {
 		return nil
 	}
 	err = errors.New(class + ": " + msg)
-	if class == "chat_auth" || class == "chat_rejected" || class == "chat_cert" {
+	if class == "chat_auth" || class == "chat_rejected" || class == "chat_cert" || class == "chat_encrypted" || class == "chat_not_joined" {
 		err = fmt.Errorf("%w: %v", queue.ErrNoRetry, err)
 	}
 	return err
 }
 
-// ReportChat records whether this worker has the alert token (the api never sees it).
+// ReportChat records whether this worker has the alert token and (Matrix) an alert room: the api sees neither.
 func (s *Service) ReportChat(ctx context.Context) error {
 	if s.Chat.Server == "" {
 		return nil
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO chat_state (id, token_set) VALUES (1, $1)
-		ON CONFLICT (id) DO UPDATE SET token_set = EXCLUDED.token_set, updated_at = now()`, s.Chat.AlertToken != "")
+	_, err := s.Pool.Exec(ctx, `INSERT INTO chat_state (id, token_set, alert_room) VALUES (1, $1, $2)
+		ON CONFLICT (id) DO UPDATE SET token_set = EXCLUDED.token_set, alert_room = EXCLUDED.alert_room, updated_at = now()`,
+		s.Chat.AlertToken != "", s.Chat.AlertChannel != "")
 	return err
+}
+
+// alertsOn: this worker sends alerts (the token; on Matrix also a room to send them to).
+func (c *Chat) alertsOn() bool {
+	return c.AlertToken != "" && (c.Server != "matrix" || c.AlertChannel != "")
 }
 
 // ChatInfo handles GET /v1/chat: {"server": null} while BERITE_CHAT is unset; else the server, its host, alerts
 // (on = the worker has the token; token_set null before a worker reported; the last alert or null) and commands (on =
-// the api has the command token; how many channels and users are listed). Never an id or a token.
+// the api has the command token; how many channels and users are listed). Never an id or a token. Matrix: alerts on =
+// the worker has the token and an alert room, commands on = it has the token and rooms are listed (its sync loop
+// reads them), and "sync" is the loop's last answered sync and its current problem.
 func (s *Service) ChatInfo(w http.ResponseWriter, r *http.Request) {
 	if s.Chat.Server == "" {
 		web.JSON(w, http.StatusOK, map[string]any{"server": nil})
 		return
 	}
-	var tokenSet *bool
+	var tokenSet, alertRoom *bool
 	var scanID *int64
-	var status, class, msg *string
-	var at *time.Time
-	err := s.Pool.QueryRow(r.Context(), `SELECT token_set, last_scan_id, last_status, last_error, last_message, last_at FROM chat_state WHERE id = 1`).
-		Scan(&tokenSet, &scanID, &status, &class, &msg, &at)
+	var status, class, msg, syncErr, syncMsg *string
+	var at, syncAt *time.Time
+	err := s.Pool.QueryRow(r.Context(), `SELECT token_set, last_scan_id, last_status, last_error, last_message, last_at,
+		alert_room, sync_at, sync_error, sync_message FROM chat_state WHERE id = 1`).
+		Scan(&tokenSet, &scanID, &status, &class, &msg, &at, &alertRoom, &syncAt, &syncErr, &syncMsg)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		slog.Error("chat state", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
@@ -386,9 +412,16 @@ func (s *Service) ChatInfo(w http.ResponseWriter, r *http.Request) {
 	if scanID != nil {
 		last = map[string]any{"scan_id": scanID, "status": status, "error": class, "message": msg, "at": at}
 	}
-	web.JSON(w, http.StatusOK, map[string]any{"server": s.Chat.Server, "host": s.Chat.Host,
-		"alerts":   map[string]any{"on": tokenSet != nil && *tokenSet, "token_set": tokenSet, "last": last},
-		"commands": map[string]any{"on": s.Chat.CommandToken != "", "channels": len(s.Chat.Channels), "users": len(s.Chat.Users)}})
+	token := tokenSet != nil && *tokenSet
+	out := map[string]any{"server": s.Chat.Server, "host": s.Chat.Host,
+		"alerts":   map[string]any{"on": token, "token_set": tokenSet, "last": last},
+		"commands": map[string]any{"on": s.Chat.CommandToken != "", "channels": len(s.Chat.Channels), "users": len(s.Chat.Users)}}
+	if s.Chat.Server == "matrix" {
+		out["alerts"].(map[string]any)["on"] = token && alertRoom != nil && *alertRoom
+		out["commands"].(map[string]any)["on"] = token && len(s.Chat.Channels) > 0
+		out["sync"] = map[string]any{"at": syncAt, "error": syncErr, "message": syncMsg}
+	}
+	web.JSON(w, http.StatusOK, out)
 }
 
 // MattermostHook handles POST /v1/hooks/mattermost, the slash command /berite. 404 unless BERITE_CHAT=mattermost and
@@ -604,10 +637,7 @@ func (s *Service) chatCommand(ctx context.Context, provider, user, channel strin
 	case cmd == "scan" && len(f) == 2:
 		return s.chatScan(ctx, provider, delivery, body, f[1])
 	}
-	how := "type /berite and "
-	if provider == "zulip" {
-		how = "mention me with "
-	}
+	how := map[string]string{"mattermost": "type /berite and ", "zulip": "mention me with ", "matrix": "type !berite and "}[provider]
 	return "Berite commands (" + how + "one of these):\n" +
 		"- `status <scan id>` or `status <repo>`: the state of a repository scan, or of the repository's last one\n" +
 		"- `scan <repo>`: scan the repository's default branch now (users in BERITE_CHAT_USERS only)\n" +

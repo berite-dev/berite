@@ -80,7 +80,7 @@ Gitea and Forgejo also send the signature as `X-Hub-Signature-256` with a `sha25
 
 ## Chat commands
 
-Mattermost and Zulip post [chat commands](../use/chatops.md#commands) to two more routes. They don't take the API token either.
+Mattermost and Zulip post [chat commands](../use/chatops.md#commands) to two more routes. They don't take the API token either. Matrix has no route: the worker fetches its commands from the homeserver, and with `BERITE_CHAT=matrix` both routes answer `404 {"error":"not found"}`.
 
 | Route | Checks | Token setting |
 |---|---|---|
