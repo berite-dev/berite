@@ -445,7 +445,7 @@ services:
       BERITE_OPENPROJECT_URL: ${BERITE_OPENPROJECT_URL:-}
       # Chat commands (/v1/hooks/mattermost or /v1/hooks/zulip; 404 while the command token is empty): the command
       # token lives only here, the alert token only in the worker. BERITE_CHAT and its URL: same values as the worker.
-      BERITE_CHAT: ${BERITE_CHAT:-} # mattermost | zulip | empty = off
+      BERITE_CHAT: ${BERITE_CHAT:-} # mattermost | zulip | matrix | empty = off
       BERITE_CHAT_URL: ${BERITE_CHAT_URL:-}
       BERITE_CHAT_COMMAND_TOKEN: ${BERITE_CHAT_COMMAND_TOKEN:-}
       BERITE_CHAT_SIGNING_KEY: ${BERITE_CHAT_SIGNING_KEY:-} # Mattermost: its public key, checks who sent a command
@@ -583,17 +583,20 @@ services:
       BERITE_OPENPROJECT_CA_FILE: ${BERITE_OPENPROJECT_CA_FILE:-} # its CA (host path, mounted below); trusted only for that host
       # Chat alerts (off while the alert token is empty; COMPOSE_PROFILES=chat or git starts git-api-proxy, which allows
       # exactly BERITE_CHAT_URL's host:port). The alert token (Mattermost: the incoming webhook's key; Zulip: the
-      # incoming-webhook bot's API key) lives only here.
+      # incoming-webhook bot's API key; Matrix: the bot's access token, which also reads commands) lives only here.
       BERITE_CHAT: ${BERITE_CHAT:-}
       BERITE_CHAT_URL: ${BERITE_CHAT_URL:-}
       BERITE_CHAT_ALERT_TOKEN: ${BERITE_CHAT_ALERT_TOKEN:-}
       BERITE_CHAT_ALERT_BOT: ${BERITE_CHAT_ALERT_BOT:-} # Zulip: the bot's email
-      BERITE_CHAT_ALERT_CHANNEL: ${BERITE_CHAT_ALERT_CHANNEL:-} # Zulip: the stream
+      BERITE_CHAT_ALERT_CHANNEL: ${BERITE_CHAT_ALERT_CHANNEL:-} # Zulip: the stream; Matrix: the alert room's id
       BERITE_CHAT_CA_FILE: ${BERITE_CHAT_CA_FILE:-} # its CA (host path, mounted below); trusted only for that host
       # Send to Taiga: the same three, for Taiga (COMPOSE_PROFILES=taiga); the token is a Taiga application token.
       BERITE_TAIGA_URL: ${BERITE_TAIGA_URL:-}
       BERITE_TAIGA_TOKEN: ${BERITE_TAIGA_TOKEN:-}
       BERITE_TAIGA_CA_FILE: ${BERITE_TAIGA_CA_FILE:-}
+      # Matrix: the worker reads commands from these rooms (its /sync loop) and takes scans from these users
+      BERITE_CHAT_CHANNELS: ${BERITE_CHAT_CHANNELS:-}
+      BERITE_CHAT_USERS: ${BERITE_CHAT_USERS:-}
     networks: [default, git-feedback, ai] # git-feedback, ai: only the worker and git-api-proxy / ai-proxy
     volumes:
       # Same absolute path as on the host: the host daemon resolves the scanner's bind-mount source.

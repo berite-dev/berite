@@ -337,7 +337,8 @@ func run(ctx context.Context, role string) error {
 			scan.OpenProjectProjectsJob: svc.RunOpenProjectProjects, scan.ChatAlertJob: svc.RunChatAlert,
 			scan.TaigaSendJob: svc.RunTaigaSend, scan.TaigaProjectsJob: svc.RunTaigaProjects}, Lease: 2 * time.Minute}
 		wg.Go(func() { opw.Run(ctx) })
-		wg.Go(func() { svc.RunRescans(ctx) }) // returns at once when BERITE_RESCAN_INTERVAL is empty
+		wg.Go(func() { svc.RunRescans(ctx) })    // returns at once when BERITE_RESCAN_INTERVAL is empty
+		wg.Go(func() { svc.RunMatrixSync(ctx) }) // Matrix commands; returns at once unless BERITE_CHAT=matrix reads them
 		// a worker killed on a job's last attempt leaves its scan and files until the lease ends: sweep them
 		wg.Go(func() {
 			for t := time.NewTicker(5 * time.Minute); ; {

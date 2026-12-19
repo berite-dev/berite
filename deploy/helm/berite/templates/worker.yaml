@@ -121,6 +121,9 @@ spec:
             - {name: BERITE_CHAT_URL, value: {{ $v.chat.url | quote }}}
             - {name: BERITE_CHAT_ALERT_BOT, value: {{ $v.chat.alertBot | quote }}}
             - {name: BERITE_CHAT_ALERT_CHANNEL, value: {{ $v.chat.alertChannel | quote }}}
+            # Matrix: the worker's sync loop reads commands from these rooms and takes scans from these users
+            - {name: BERITE_CHAT_CHANNELS, value: {{ join "," $v.chat.channels | quote }}}
+            - {name: BERITE_CHAT_USERS, value: {{ join "," $v.chat.users | quote }}}
             {{- if $v.chat.server }}
             # only when on: the worker refuses to start with a token and no BERITE_CHAT
             {{- include "berite.secretEnv" (dict "name" "BERITE_CHAT_ALERT_TOKEN" "optional" true) | nindent 12 }}
@@ -131,7 +134,7 @@ spec:
             {{- end }}
             - {name: BERITE_GIT_NETWORK, value: git}
             - {name: BERITE_GIT_PROXY, value: "http://git-proxy:3128"}
-            # the worker's own HTTPS is PR/MR feedback, OpenProject, Taiga and chat alerts only; its Kubernetes client ignores proxies
+            # the worker's own HTTPS is PR/MR feedback, OpenProject, Taiga and chat only; its Kubernetes client ignores proxies
             - {name: HTTPS_PROXY, value: "http://git-api-proxy:3128"}
             - {name: NO_PROXY, value: "berite-postgres,$(KUBERNETES_SERVICE_HOST)"}
             - {name: BERITE_REPO_MAX_BYTES, value: {{ $v.worker.repoMaxBytes | quote }}}

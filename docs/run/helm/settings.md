@@ -146,11 +146,11 @@ To turn it off, upgrade with `taiga.enabled: false`, `url: ""` and `files.taigaC
 
 ## Chat alerts and commands
 
-Read [Chat alerts and commands](../../use/chatops.md) first: it sets up the bots, tokens and ids in Mattermost or Zulip. Add the tokens to `.env` and replace `berite-env`, as in [Change a secret](#change-a-secret), and a private CA as `chat-ca.pem`, as in [Add a file](#add-a-file). Then write a values file, here `chat.yaml` (Mattermost), and upgrade with it and every values file you installed with, as for OpenProject:
+Read [Chat alerts and commands](../../use/chatops.md) first: it sets up the bots, tokens and ids in Mattermost, Zulip or Matrix. Add the tokens to `.env` and replace `berite-env`, as in [Change a secret](#change-a-secret), and a private CA as `chat-ca.pem`, as in [Add a file](#add-a-file). Then write a values file, here `chat.yaml` (Mattermost), and upgrade with it and every values file you installed with, as for OpenProject:
 
 ```yaml
 chat:
-  server: mattermost # or zulip
+  server: mattermost # or zulip, or matrix
   url: https://chat.example.com # https://<host>[:port], no path
   signingKey: "MFkwEwYH…" # Mattermost: AsymmetricSigningPublicKey from <url>/api/v4/config/client?format=old
   channels: [<channel id>] # where commands may come from (Zulip: stream ids)
@@ -164,3 +164,4 @@ files:
 - The alert token is `BERITE_CHAT_ALERT_TOKEN` in `berite-env`: only the worker gets it. The command token is `BERITE_CHAT_COMMAND_TOKEN`: only the api gets it. Each is read only while `chat.server` is set.
 - `chat.url` starts `git-api-proxy`, also with `git.enabled: false`. The worker reaches the chat server only through it, and it allows only the URL's host and port.
 - Commands come in through your Ingress: route `/v1/hooks/mattermost` or `/v1/hooks/zulip` to Service `berite-api`, and add the host the chat server calls to `api.allowedHosts`. Zulip signs nothing, so a source IP allow-list on `/v1/hooks/zulip` in your Ingress controller, for the Zulip server's outgoing address only, is required (and recommended on `/v1/hooks/mattermost`). It works only if the controller sees client addresses (`externalTrafficPolicy: Local` on its Service, or the PROXY protocol); otherwise it sees a node's address.
+- Matrix (`server: matrix`): `url` is the homeserver's client API (`https://matrix.example.org[:port]`), `alertChannel` the alert room's id (`!…`), `channels` room ids, `users` user ids on the bot's own server (`@alice:example.org`). `BERITE_CHAT_ALERT_TOKEN` is the bot's access token: the worker sends alerts and reads commands with it (it long-polls the homeserver through `git-api-proxy`). Leave `signingKey`, `alertBot` and `BERITE_CHAT_COMMAND_TOKEN` empty: Berite refuses to start with them. Nothing comes in, so there is no Ingress path.
