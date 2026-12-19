@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.11.0](https://github.com/berite-dev/berite/compare/v0.10.1...v0.11.0) (2026-12-19)
+
+
+### Features
+
+* **chat:** alerts and commands with Mattermost or Zulip ([#187](https://github.com/berite-dev/berite/issues/187)) ([4d6ba3a](https://github.com/berite-dev/berite/commit/4d6ba3ab671e1c2b8afb8877264ebe7859a12713))
+* **taiga:** send a finding to Taiga as an issue ([#191](https://github.com/berite-dev/berite/issues/191)) ([91c9665](https://github.com/berite-dev/berite/commit/91c966506f4c3c89ee2afc49c98921ef8fe94d54))
+
+
+### Documentation
+
+* add comparison pages for six other AppSec tools ([#188](https://github.com/berite-dev/berite/issues/188)) ([982b418](https://github.com/berite-dev/berite/commit/982b418fd88e47e7dfd2b1f153f329a8ba218757))
+* split install into Compose and Helm, regroup Use Berite ([#186](https://github.com/berite-dev/berite/issues/186)) ([6c11a34](https://github.com/berite-dev/berite/commit/6c11a348cd528ae123636d10ed069f6dbec417a5))
+
 ## [0.10.1](https://github.com/berite-dev/berite/compare/v0.10.0...v0.10.1) (2026-12-19)
 
 
