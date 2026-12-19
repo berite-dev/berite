@@ -1,9 +1,10 @@
 apiVersion: v2
 name: berite
-description: Berite, the self-hosted AppSec platform, with every scanner run in its own sandbox pod
+description: >-
+  Berite, the self-hosted AppSec platform, with every scanner run in its own
+  sandbox pod
 type: application
-version: 0.1.0
-appVersion: "0.9.0" # x-release-please-version
-# Oldest Kubernetes minor still supported upstream; raise it when that minor leaves support.
-kubeVersion: ">=1.35.0-0"
+version: 0.10.0
+appVersion: 0.9.0
+kubeVersion: '>=1.35.0-0'
 home: https://github.com/berite-dev/berite
