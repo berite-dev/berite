@@ -46,7 +46,8 @@ func TestRuntimeGrants(t *testing.T) {
 		"berite_api hook_delivery DELETE", "berite_api hook_delivery INSERT", "berite_api hook_delivery SELECT", "berite_api import_component INSERT", "berite_api import_result INSERT",
 		"berite_api openproject_send SELECT", "berite_api openproject_state SELECT",
 		"berite_api repo DELETE", "berite_api repo INSERT", "berite_api repo SELECT", "berite_api scan INSERT", "berite_api scan SELECT",
-		"berite_api schema_migrations SELECT", "berite_api vex_document DELETE", "berite_api vex_document INSERT", "berite_api vex_document SELECT",
+		"berite_api schema_migrations SELECT", "berite_api taiga_send SELECT", "berite_api taiga_state SELECT",
+		"berite_api vex_document DELETE", "berite_api vex_document INSERT", "berite_api vex_document SELECT",
 		"berite_api vex_statement DELETE", "berite_api vex_statement INSERT", "berite_api vex_statement SELECT",
 		"berite_worker ai_result INSERT", "berite_worker ai_result SELECT", "berite_worker ai_result UPDATE",
 		"berite_worker chat_state INSERT", "berite_worker chat_state SELECT", "berite_worker chat_state UPDATE",
@@ -59,6 +60,8 @@ func TestRuntimeGrants(t *testing.T) {
 		"berite_worker openproject_send SELECT", "berite_worker openproject_send UPDATE", "berite_worker openproject_state INSERT",
 		"berite_worker openproject_state SELECT", "berite_worker openproject_state UPDATE", "berite_worker repo SELECT",
 		"berite_worker scan INSERT", "berite_worker scan SELECT", "berite_worker scan UPDATE", "berite_worker schema_migrations SELECT",
+		"berite_worker taiga_send SELECT", "berite_worker taiga_send UPDATE", "berite_worker taiga_state INSERT",
+		"berite_worker taiga_state SELECT", "berite_worker taiga_state UPDATE",
 		"berite_worker vex_document SELECT", "berite_worker vex_statement SELECT",
 	}
 	if !slices.Equal(got, want) {
@@ -95,17 +98,19 @@ func TestRuntimeGrants(t *testing.T) {
 	if cols, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(cols, []string{"kind", "max_attempts", "payload"}) {
 		t.Errorf("api INSERT columns on job: %v %v", cols, err)
 	}
-	// The api sends and retries: it never writes the worker's result (status sent, work package, link, sent_at).
-	rows, _ = pool.Query(ctx, `SELECT column_name FROM information_schema.column_privileges
-		WHERE grantee = 'berite_api' AND table_name = 'openproject_send' AND privilege_type = 'INSERT' ORDER BY 1`)
-	if cols, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(cols, []string{"finding_id", "project_id", "project_name"}) {
-		t.Errorf("api INSERT columns on openproject_send: %v %v", cols, err)
-	}
-	rows, _ = pool.Query(ctx, `SELECT column_name FROM information_schema.column_privileges
-		WHERE grantee = 'berite_api' AND table_name = 'openproject_send' AND privilege_type = 'UPDATE' ORDER BY 1`)
-	if cols, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil ||
-		!slices.Equal(cols, []string{"again", "error", "message", "project_id", "project_name", "requested_at", "status"}) {
-		t.Errorf("api UPDATE columns on openproject_send: %v %v", cols, err)
+	// The api sends and retries: it never writes the worker's result (status sent, work package or issue, link, sent_at).
+	for _, table := range []string{"openproject_send", "taiga_send"} {
+		rows, _ = pool.Query(ctx, `SELECT column_name FROM information_schema.column_privileges
+			WHERE grantee = 'berite_api' AND table_name = $1 AND privilege_type = 'INSERT' ORDER BY 1`, table)
+		if cols, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(cols, []string{"finding_id", "project_id", "project_name"}) {
+			t.Errorf("api INSERT columns on %s: %v %v", table, cols, err)
+		}
+		rows, _ = pool.Query(ctx, `SELECT column_name FROM information_schema.column_privileges
+			WHERE grantee = 'berite_api' AND table_name = $1 AND privilege_type = 'UPDATE' ORDER BY 1`, table)
+		if cols, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil ||
+			!slices.Equal(cols, []string{"again", "error", "message", "project_id", "project_name", "requested_at", "status"}) {
+			t.Errorf("api UPDATE columns on %s: %v %v", table, cols, err)
+		}
 	}
 	for sql, want := range map[string]string{
 		"INSERT INTO job (kind, payload, max_attempts) VALUES ('grants-test', '{}', 1)":  "",
@@ -115,6 +120,7 @@ func TestRuntimeGrants(t *testing.T) {
 
 		// the api can't insert a send as sent with a link
 		"INSERT INTO openproject_send (finding_id, status, url) VALUES (1, 'sent', 'https://x.test/7')": "42501",
+		"INSERT INTO taiga_send (finding_id, status, url) VALUES (1, 'sent', 'https://x.test/7')":       "42501",
 	} {
 		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, "SET LOCAL ROLE berite_api"); err != nil {

@@ -48,6 +48,7 @@ nav = [
     "use/ai-assist.md",
     { "Project management" = [
       "use/openproject.md",
+      "use/taiga.md",
     ] },
     "use/chatops.md",
     "use/coverage-gaps.md",

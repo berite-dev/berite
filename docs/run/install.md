@@ -124,7 +124,7 @@ docker compose up -d --wait  # start again
 | `db` | PostgreSQL 19. Holds scans, findings and the job queue. Not reachable from outside the project. |
 | `dbupdate` | Downloads vulnerability data. You run it by hand or from cron; `up` never starts it. |
 | Scanner images | Built by Compose on the first start; the worker starts them for each scan. |
-| `git-proxy`, `git-api-proxy`, `cloud-proxy`, `ai-proxy` | Allow-list proxies for repository, OpenProject, cloud and AI traffic. Off until you turn those features on. |
+| `git-proxy`, `git-api-proxy`, `cloud-proxy`, `ai-proxy` | Allow-list proxies for repository, OpenProject, Taiga, cloud and AI traffic. Off until you turn those features on. |
 | `docker-guard` | The only service with the Docker socket. The `worker` and `dbupdate` reach Docker through it. |
 | `docker-proxy` | Lets the `api` look up local images for image scans, and `migrate` check for a PostgreSQL 18 volume, and nothing else. |
 

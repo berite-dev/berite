@@ -7,9 +7,9 @@ Service names stay as on compose, so the worker's settings don't change.
 {{- if $v.git.enabled }}
 {{- $proxies = append $proxies (dict "name" "git-proxy" "role" "clone" "env" (dict "BERITE_GITLAB_URL" $v.git.gitlabURL "BERITE_GITEA_URL" $v.git.giteaURL)) }}
 {{- end }}
-{{- /* also with openproject or chat alone: neither needs repo scans */ -}}
-{{- if or $v.git.enabled $v.openproject.enabled $v.chat.url }}
-{{- $proxies = append $proxies (dict "name" "git-api-proxy" "role" "feedback" "env" (dict "BERITE_GITLAB_URL" $v.git.gitlabURL "BERITE_GITEA_URL" $v.git.giteaURL "BERITE_OPENPROJECT_URL" $v.openproject.url "BERITE_CHAT_URL" $v.chat.url)) }}
+{{- /* also with openproject, taiga or chat alone: none needs repo scans */ -}}
+{{- if or $v.git.enabled $v.openproject.enabled $v.taiga.enabled $v.chat.url }}
+{{- $proxies = append $proxies (dict "name" "git-api-proxy" "role" "feedback" "env" (dict "BERITE_GITLAB_URL" $v.git.gitlabURL "BERITE_GITEA_URL" $v.git.giteaURL "BERITE_OPENPROJECT_URL" $v.openproject.url "BERITE_CHAT_URL" $v.chat.url "BERITE_TAIGA_URL" $v.taiga.url)) }}
 {{- end }}
 {{- if $v.cloud.enabled }}
 {{- $proxies = append $proxies (dict "name" "cloud-proxy" "role" "cloud" "env" (dict "BERITE_CLOUD_PROVIDERS" (join " " $v.cloud.providers))) }}

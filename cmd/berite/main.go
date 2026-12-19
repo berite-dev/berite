@@ -163,6 +163,9 @@ func run(ctx context.Context, role string) error {
 			return errors.New("BERITE_PUBLIC_URL: want the app's public http(s) URL, e.g. https://berite.example.com")
 		}
 	}
+	if svc.Taiga, err = scan.NewTaiga(os.Getenv); err != nil { // the same for BERITE_TAIGA_*
+		return err
+	}
 	// Both roles read the rescan interval (the worker rescans, the api shows next_rescan_at); "" = off.
 	if svc.RescanInterval, err = rescanInterval(os.Getenv("BERITE_RESCAN_INTERVAL")); err != nil {
 		return err
@@ -222,6 +225,10 @@ func run(ctx context.Context, role string) error {
 			return err
 		}
 		if err := scan.ChatCA(os.Getenv, &svc.Chat); err != nil {
+			return err
+		}
+		svc.Taiga.Token = os.Getenv("BERITE_TAIGA_TOKEN")
+		if err := scan.TaigaCA(os.Getenv, &svc.Taiga); err != nil {
 			return err
 		}
 		svc.GitNetwork, svc.CloneDir = env("BERITE_GIT_NETWORK", "berite_git"), absEnv("BERITE_CLONE_DIR", "/var/lib/berite/clones")
@@ -312,6 +319,9 @@ func run(ctx context.Context, role string) error {
 		if err := svc.ReportChat(ctx); err != nil {
 			return fmt.Errorf("report chat: %w", err)
 		}
+		if err := svc.ReportTaiga(ctx); err != nil {
+			return fmt.Errorf("report Taiga: %w", err)
+		}
 		// one LISTEN connection per queue worker (scans, AI, integrations) plus one for the jobs: a smaller pool hangs the first job
 		if n := pool.Config().MaxConns; n < 4 {
 			return fmt.Errorf("worker: the database pool needs at least 4 connections, DATABASE_URL has pool_max_conns=%d", n)
@@ -321,10 +331,11 @@ func run(ctx context.Context, role string) error {
 		// AI calls on their own worker: one at a time, never behind a scan. Off, it fails each request at once.
 		aiw := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.AIJobKind: svc.RunAI}, Lease: svc.AI.Timeout + time.Minute}
 		wg.Go(func() { aiw.Run(ctx) })
-		// Integrations (OpenProject sends and project refreshes, chat alerts) on their own worker: a click or an alert
-		// never waits behind a scan or an AI call.
+		// Integrations (OpenProject and Taiga sends and project refreshes, chat alerts) on their own worker: a click or
+		// an alert never waits behind a scan or an AI call.
 		opw := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.OpenProjectSendJob: svc.RunOpenProjectSend,
-			scan.OpenProjectProjectsJob: svc.RunOpenProjectProjects, scan.ChatAlertJob: svc.RunChatAlert}, Lease: 2 * time.Minute}
+			scan.OpenProjectProjectsJob: svc.RunOpenProjectProjects, scan.ChatAlertJob: svc.RunChatAlert,
+			scan.TaigaSendJob: svc.RunTaigaSend, scan.TaigaProjectsJob: svc.RunTaigaProjects}, Lease: 2 * time.Minute}
 		wg.Go(func() { opw.Run(ctx) })
 		wg.Go(func() { svc.RunRescans(ctx) }) // returns at once when BERITE_RESCAN_INTERVAL is empty
 		// a worker killed on a job's last attempt leaves its scan and files until the lease ends: sweep them
@@ -369,8 +380,8 @@ func run(ctx context.Context, role string) error {
 	return err
 }
 
-// failStaleRequests logs FailStaleAI's and FailStaleOpenProject's outcomes; the worker runs it at start and with the
-// stale-scan sweep.
+// failStaleRequests logs FailStaleAI's, FailStaleOpenProject's and FailStaleTaiga's outcomes; the worker runs it at
+// start and with the stale-scan sweep.
 func failStaleRequests(ctx context.Context, svc *scan.Service) {
 	if n, err := svc.FailStaleAI(ctx); err != nil && ctx.Err() == nil {
 		slog.Error("fail stale AI requests", "err", err)
@@ -381,6 +392,11 @@ func failStaleRequests(ctx context.Context, svc *scan.Service) {
 		slog.Error("fail stale OpenProject sends", "err", err)
 	} else if n > 0 {
 		slog.Warn("OpenProject sends a dead worker left pending marked failed", "n", n)
+	}
+	if n, err := svc.FailStaleTaiga(ctx); err != nil && ctx.Err() == nil {
+		slog.Error("fail stale Taiga sends", "err", err)
+	} else if n > 0 {
+		slog.Warn("Taiga sends a dead worker left pending marked failed", "n", n)
 	}
 }
 
@@ -606,6 +622,10 @@ func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) ht
 	mux.HandleFunc("GET /v1/openproject", v1(svc.OpenProjectInfo))
 	mux.HandleFunc("POST /v1/openproject/refresh", v1(svc.OpenProjectRefresh))
 	mux.HandleFunc("GET /v1/chat", v1(svc.ChatInfo))
+	mux.HandleFunc("GET /v1/findings/{id}/taiga", v1(svc.TaigaFinding))
+	mux.HandleFunc("POST /v1/findings/{id}/taiga", v1(svc.TaigaSend))
+	mux.HandleFunc("GET /v1/taiga", v1(svc.TaigaInfo))
+	mux.HandleFunc("POST /v1/taiga/refresh", v1(svc.TaigaRefresh))
 	mux.HandleFunc("POST /v1/imports", v1(svc.Import))
 	mux.HandleFunc("POST /v1/repos", v1(svc.CreateRepo))
 	mux.HandleFunc("GET /v1/repos", v1(svc.ListRepos))

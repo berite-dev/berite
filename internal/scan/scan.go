@@ -98,6 +98,8 @@ type Service struct {
 	// ChatOps (chat.go): the server and URL in both roles (BERITE_CHAT; "" = off), the alert token in the worker only
 	// (finish queues alerts while it is set), the command token and allow-lists in the api only.
 	Chat Chat
+	// Send to Taiga (taiga.go): the URL in both roles ("" = off), the token and CA in the worker only.
+	Taiga Taiga
 }
 
 // Create handles POST /v1/scans {"path": "...", "include_untracked": false}, {"target": "http(s)://…"},

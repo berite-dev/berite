@@ -204,6 +204,9 @@ podAffinity:
 {{- if and .Values.files.chatCA (not .Values.chat.url) -}}
 {{- fail "files.chatCA needs chat.url: the worker trusts that CA only for chat.url" -}}
 {{- end -}}
+{{- if and .Values.files.taigaCA (not .Values.taiga.enabled) -}}
+{{- fail "files.taigaCA needs taiga.enabled: the worker trusts that CA only for taiga.url" -}}
+{{- end -}}
 {{- if and .Values.externalDatabase.host (not .Values.externalDatabase.cidrs) -}}
 {{- fail "externalDatabase.cidrs: set where the database is, for the egress rules" -}}
 {{- end -}}

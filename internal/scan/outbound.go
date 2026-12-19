@@ -91,5 +91,6 @@ func (s *Service) Outbound(w http.ResponseWriter, r *http.Request) {
 		}
 		dests = append(dests, s.Chat.outbound(on)...)
 	}
+	dests = append(dests, s.Taiga.outbound()...)
 	web.JSON(w, http.StatusOK, map[string]any{"destinations": dests})
 }

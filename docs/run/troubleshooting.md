@@ -125,6 +125,11 @@ Read it with `docker compose logs worker` (or `api`), fix `.env`, and run `docke
 | `BERITE_OPENPROJECT_CA_FILE: BERITE_OPENPROJECT_URL is OpenProject's cloud, which never needs a private CA` | Empty `BERITE_OPENPROJECT_CA_FILE`. |
 | `BERITE_OPENPROJECT_CA_FILE: want the absolute path of a PEM CA file the worker can read` | Give the absolute path of a file that starts with `-----BEGIN CERTIFICATE-----`, not a folder, a relative path or a path with `..` or `.` in it. |
 | `BERITE_OPENPROJECT_CA_FILE: holds a private key; keep only the CA certificate(s)` | Write a copy with the `CERTIFICATE` blocks only and point the setting at it. |
+| `BERITE_TAIGA_URL: want https://<host>[:port] (no path, no credentials)` | Use `https://`, your Taiga's host and a port from 1 to 65535 or none, for example `https://taiga.example.org`. Taiga under a sub-path, such as `https://example.org/taiga`, isn't supported. |
+| `BERITE_TAIGA_TOKEN and BERITE_TAIGA_CA_FILE need BERITE_TAIGA_URL: set it, or leave all three empty` | Set `BERITE_TAIGA_URL`, or empty all three Taiga settings. |
+| `BERITE_TAIGA_CA_FILE: BERITE_TAIGA_URL is Taiga's cloud, which never needs a private CA` | Empty `BERITE_TAIGA_CA_FILE`. |
+| `BERITE_TAIGA_CA_FILE: want the absolute path of a PEM CA file the worker can read` | Give the absolute path of a file that starts with `-----BEGIN CERTIFICATE-----`, not a folder, a relative path or a path with `..` or `.` in it. |
+| `BERITE_TAIGA_CA_FILE: holds a private key; keep only the CA certificate(s)` | Write a copy with the `CERTIFICATE` blocks only and point the setting at it. |
 | `worker: the database pool needs at least 4 connections, DATABASE_URL has pool_max_conns=3` | Your own worker `DATABASE_URL` needs `pool_max_conns=4` or more. |
 | `BERITE_CHAT_URL needs BERITE_CHAT: …` (or another `BERITE_CHAT_*` setting) | Set `BERITE_CHAT` to `mattermost` or `zulip`, or empty every `BERITE_CHAT_*` setting. |
 | `BERITE_CHAT: want mattermost or zulip, or empty for no chat` | Use one of those two words. |
@@ -141,7 +146,7 @@ Read it with `docker compose logs worker` (or `api`), fix `.env`, and run `docke
 | `BERITE_CHAT_SIGNING_KEY is for Mattermost: Zulip signs nothing; leave it empty` | Empty it. |
 | `BERITE_CHAT_CA_FILE: want the absolute path of a PEM CA file the worker can read` | Give the absolute path of a file that starts with `-----BEGIN CERTIFICATE-----`. |
 
-A send to OpenProject that fails says why in the app; see [Send to OpenProject → Troubleshooting](../use/openproject.md#troubleshooting). A chat alert or command that fails: see [Chat alerts and commands → Troubleshooting](../use/chatops.md#troubleshooting).
+A send to OpenProject that fails says why in the app; see [Send to OpenProject → Troubleshooting](../use/openproject.md#troubleshooting). The same goes for Taiga: [Send to Taiga → Troubleshooting](../use/taiga.md#troubleshooting). A chat alert or command that fails: see [Chat alerts and commands → Troubleshooting](../use/chatops.md#troubleshooting).
 
 `docker compose up` itself stops early when a required value is missing, with a message such as `set BERITE_API_TOKEN in .env`.
 

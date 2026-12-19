@@ -28,6 +28,7 @@ The chart checks a few things before it creates anything, and stops with one of 
 | `must enforce Pod Security restricted` | Label the namespace as in [Install, step 2](install.md#2-create-the-namespace). |
 | `images.<name> is missing` | Pass the release's `berite-images.yaml` with `-f`, or build your own: [Your own images](install.md#your-own-images). |
 | `files.openprojectCA needs openproject.enabled` | Turn OpenProject on, or `files.openprojectCA` off. |
+| `files.taigaCA needs taiga.enabled` | Turn Taiga on, or `files.taigaCA` off. |
 | `externalDatabase.cidrs: set where the database is` | With your own PostgreSQL, list its addresses for the egress rules. |
 | `is in Berite's own namespace` | A web app target or cloud emulator must run in another namespace. |
 | `kubeAPI.cidrs and kubeAPI.ports are empty` | The chart couldn't read the API server's addresses. Set `kubeAPI.cidrs` and `kubeAPI.ports` from `kubectl get endpointslice -n default kubernetes`. |
