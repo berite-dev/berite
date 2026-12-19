@@ -25,7 +25,7 @@ All of them are HTTPS on port 443 unless a port is named.
 | The host and port of `BERITE_AI_BASE_URL`, over HTTP or HTTPS as the URL says | The `worker`'s AI assist calls, through `ai-proxy` | `COMPOSE_PROFILES=ai` and `BERITE_AI_BASE_URL` | Off |
 | The host and port of `BERITE_OPENPROJECT_URL` | The `worker`'s [Send to OpenProject](../use/openproject.md) calls, through `git-api-proxy` | `COMPOSE_PROFILES=openproject` (or `git`), `BERITE_OPENPROJECT_URL` and `BERITE_OPENPROJECT_TOKEN` | Off |
 | The host and port of `BERITE_TAIGA_URL` | The `worker`'s [Send to Taiga](../use/taiga.md) calls, through `git-api-proxy` | `COMPOSE_PROFILES=taiga` (or `git` or `openproject`), `BERITE_TAIGA_URL` and `BERITE_TAIGA_TOKEN` | Off |
-| The host and port of `BERITE_CHAT_URL` (your Mattermost or Zulip) | The `worker`'s [chat alerts](../use/chatops.md), through `git-api-proxy`. Chat commands come in through your reverse proxy; the api makes no call out. | `COMPOSE_PROFILES=chat` (or `git` or `openproject`), `BERITE_CHAT`, `BERITE_CHAT_URL` and `BERITE_CHAT_ALERT_TOKEN` | Off |
+| The host and port of `BERITE_CHAT_URL` (your Mattermost, Zulip or Matrix homeserver) | The `worker`'s [chat alerts](../use/chatops.md), and on Matrix its command reading, through `git-api-proxy`. Mattermost and Zulip commands come in through your reverse proxy; the api makes no call out. | `COMPOSE_PROFILES=chat` (or `git` or `openproject`), `BERITE_CHAT`, `BERITE_CHAT_URL` and `BERITE_CHAT_ALERT_TOKEN` | Off |
 | The sources the Dockerfiles pin: Docker Hub, `gcr.io`, `ghcr.io`, `pypi.org` and `files.pythonhosted.org`, `dl-cdn.alpinelinux.org`, `proxy.golang.org`, `registry.npmjs.org`, GitHub release downloads and source archives (`codeload.github.com`) | Your Docker daemon and the build steps | `docker compose build` or `up --build` | Only when you build |
 
 An endpoint setting (`BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BERITE_GCP_ENDPOINT_URL` or `BERITE_OCI_ENDPOINT_URL`) is for an emulator container on `BERITE_CLOUD_NETWORK`, for tests. That provider's scans reach it directly, never through `cloud-proxy`. Nothing outside that network can be reached: a real cloud endpoint or an S3-compatible store on your LAN fails the scan with `cloud_unreachable`. But every container attached to that network can be reached by those scans, so attach only the emulators. A host Prowler still has built in fails there instead of going out: Azure scans look up the tenant name on `graph.microsoft.com`, which shows up as a coverage gap on `azure_provider`. `GET /v1/outbound` lists only the endpoint hosts; with the Azure, GCP and OCI emulator settings of the [Configuration](configuration.md#cloud-accounts) examples:
@@ -103,7 +103,11 @@ Your chat server is listed only while `BERITE_CHAT_URL` is set and the worker ha
 {"host":"mm.berite.test:8065","feature":"Chat alerts (Mattermost)","internal":false}
 ```
 
-For Zulip, the feature reads `Chat alerts (Zulip)`.
+For Zulip, the feature reads `Chat alerts (Zulip)`. For Matrix, with `BERITE_CHAT_URL=https://matrix.example.org:8443` (a test install):
+
+```json
+{"host":"matrix.example.org:8443","feature":"Chat alerts and commands (Matrix)","internal":false}
+```
 
 ## No internet at all
 

@@ -58,9 +58,9 @@ func TestChatSettings(t *testing.T) {
 		env  []string
 		want string
 	}{
-		{[]string{"BERITE_CHAT_URL", "https://chat.example.org"}, "BERITE_CHAT_URL needs BERITE_CHAT: set it to mattermost or zulip, or leave every BERITE_CHAT_* setting empty"},
-		{[]string{"BERITE_CHAT_USERS", "1"}, "BERITE_CHAT_USERS needs BERITE_CHAT: set it to mattermost or zulip, or leave every BERITE_CHAT_* setting empty"},
-		{[]string{"BERITE_CHAT", "slack", "BERITE_CHAT_URL", "https://chat.example.org"}, "BERITE_CHAT: want mattermost or zulip, or empty for no chat"},
+		{[]string{"BERITE_CHAT_URL", "https://chat.example.org"}, "BERITE_CHAT_URL needs BERITE_CHAT: set it to mattermost, zulip or matrix, or leave every BERITE_CHAT_* setting empty"},
+		{[]string{"BERITE_CHAT_USERS", "1"}, "BERITE_CHAT_USERS needs BERITE_CHAT: set it to mattermost, zulip or matrix, or leave every BERITE_CHAT_* setting empty"},
+		{[]string{"BERITE_CHAT", "slack", "BERITE_CHAT_URL", "https://chat.example.org"}, "BERITE_CHAT: want mattermost, zulip or matrix, or empty for no chat"},
 		{[]string{"BERITE_CHAT", "zulip"}, "BERITE_CHAT_URL is required with BERITE_CHAT: the chat server's https://<host>[:port]"},
 		{[]string{"BERITE_CHAT", "zulip", "BERITE_CHAT_URL", "http://zulip.example.org"}, "BERITE_CHAT_URL: want https://<host>[:port] (no path, no credentials)"},
 		{[]string{"BERITE_CHAT", "zulip", "BERITE_CHAT_URL", "https://zulip.example.org/chat"}, "BERITE_CHAT_URL: want https://<host>[:port] (no path, no credentials)"},

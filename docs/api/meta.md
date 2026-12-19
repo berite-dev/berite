@@ -48,15 +48,22 @@ On, after a sent alert (a test install with Mattermost at `mm.berite.test:8065`)
 {"alerts":{"last":{"at":"2026-12-19T10:42:30.781702Z","error":null,"message":null,"scan_id":1,"status":"sent"},"on":true,"token_set":true},"commands":{"channels":1,"on":true,"users":1},"host":"mm.berite.test:8065","server":"mattermost"}
 ```
 
+With Matrix (a test install with its homeserver at `matrix.example.org:8443`), the answer also has `sync`:
+
+```json
+{"alerts":{"last":{"at":"2026-12-19T14:18:40.125471Z","error":null,"message":null,"scan_id":1,"status":"sent"},"on":true,"token_set":true},"commands":{"channels":1,"on":true,"users":1},"host":"matrix.example.org:8443","server":"matrix","sync":{"at":"2026-12-19T14:29:20.919185Z","error":null,"message":null}}
+```
+
 | Field | Meaning |
 |---|---|
-| `server` | `mattermost`, `zulip`, or `null` while chat is off |
+| `server` | `mattermost`, `zulip`, `matrix`, or `null` while chat is off |
 | `host` | `BERITE_CHAT_URL`'s host and port |
 | `alerts.token_set` | Whether the worker has `BERITE_CHAT_ALERT_TOKEN`; `null` until a worker has started with chat on |
-| `alerts.on` | `true` when `token_set` is |
-| `alerts.last` | The last alert, or `null` before the first: its `scan_id`, `status` (`sent` or `failed`), `error` (`chat_auth`, `chat_rejected`, `chat_cert`, `chat_unreachable` or `chat_error`; [what each means](../use/chatops.md#troubleshooting)), the chat server's `message` (at most 300 characters, the key hidden) and `at` |
-| `commands.on` | Whether the api has `BERITE_CHAT_COMMAND_TOKEN` |
+| `alerts.on` | `true` when `token_set` is; on Matrix, when the worker also has `BERITE_CHAT_ALERT_CHANNEL` |
+| `alerts.last` | The last alert, or `null` before the first: its `scan_id`, `status` (`sent` or `failed`), `error` (`chat_auth`, `chat_rejected`, `chat_cert`, `chat_unreachable` or `chat_error`, and on Matrix `chat_encrypted` or `chat_not_joined`; [what each means](../use/chatops.md#troubleshooting)), the chat server's `message` (at most 300 characters, the key hidden) and `at` |
+| `commands.on` | Whether the api has `BERITE_CHAT_COMMAND_TOKEN`; on Matrix, whether the worker has the token and `BERITE_CHAT_CHANNELS` lists a room |
 | `commands.channels`, `commands.users` | How many ids `BERITE_CHAT_CHANNELS` and `BERITE_CHAT_USERS` hold. The ids and tokens themselves are never shown. |
+| `sync` | Matrix only: the worker's reading of the listed rooms. `at` is when the homeserver last answered it (`null` before the first answer); it answers at least every 30 seconds. `error` and `message` are why the worker isn't reading, or a listed room it can't read (`chat_encrypted`, `chat_not_joined`), with the same classes as `alerts.last.error`; `null` when all is well. |
 
 ## Health
 

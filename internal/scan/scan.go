@@ -1645,7 +1645,7 @@ func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int
 				count(*) -- open + ignored: the dup_ratio divisor, so triage alone never looks like a merge
 				FROM finding WHERE last_seen_scan_id = $1)
 			WHERE id = $1`, scanID, raw, tag.RowsAffected(), unchecked, gaps)
-		if err != nil || s.Chat.AlertToken == "" {
+		if err != nil || !s.Chat.alertsOn() {
 			return err
 		}
 		// one chat alert per done scan with new critical or high findings, queued only if it ends done (an outbox); a
