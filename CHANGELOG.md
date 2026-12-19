@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/berite-dev/berite/compare/v0.10.0...v0.10.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **helm:** keep the chart's appVersion in step with each release ([#184](https://github.com/berite-dev/berite/issues/184)) ([cb59ce0](https://github.com/berite-dev/berite/commit/cb59ce08323a3be4f0eb3db372c16fe43fb9efb2))
+
 ## [0.10.0](https://github.com/berite-dev/berite/compare/v0.9.0...v0.10.0) (2026-12-19)
 
 
