@@ -497,6 +497,13 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 	if err != nil {
 		return fmt.Errorf("BERITE_WEB_DIR: %w", err)
 	}
+	switch site := os.Getenv("BERITE_SITE"); site {
+	case "", "on":
+	case "off":
+		static = web.AppOnly(static)
+	default:
+		return fmt.Errorf("BERITE_SITE=%q: want on or off", site)
+	}
 	token := os.Getenv("BERITE_API_TOKEN")
 	if token == "" { // fail closed: an open API can be driven by any web page the user visits
 		return errors.New("BERITE_API_TOKEN is required for the api role (generate: openssl rand -hex 32)")
