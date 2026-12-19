@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-18
+revision_date: 2026-12-19
 ---
 
 # API
@@ -73,6 +73,9 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 | [`POST /v1/hooks/github`](webhooks.md) | GitHub webhook |
 | [`POST /v1/hooks/gitlab`](webhooks.md) | GitLab webhook |
 | [`POST /v1/hooks/gitea`](webhooks.md) | Gitea webhook |
+| [`POST /v1/hooks/mattermost`](webhooks.md#chat-commands) | Mattermost slash command |
+| [`POST /v1/hooks/zulip`](webhooks.md#chat-commands) | Zulip outgoing webhook bot |
+| [`GET /v1/chat`](meta.md#chat) | Whether chat alerts and commands are on, and the last alert |
 | [`GET /v1/outbound`](meta.md#outbound) | Hosts this install can reach |
 | [`GET /v1/meta`](meta.md#meta) | Name, version, license, source |
 

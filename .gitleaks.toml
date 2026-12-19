@@ -14,3 +14,9 @@ description = "The secrets scanners' own default rules, compiled into Berite to 
 paths = [
   '''^internal/ai/(gitleaks|betterleaks)_rules\.json$''',
 ]
+
+[[allowlists]]
+description = "Mattermost's setting name AsymmetricSigningPublicKey: 26 letters after the word Mattermost, the shape of a Mattermost token"
+regexes = [
+  '''AsymmetricSigningPublicKey''',
+]

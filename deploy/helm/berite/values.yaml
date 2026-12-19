@@ -89,6 +89,19 @@ openproject:
   enabled: false
   url: ""
 
+# Chat alerts and commands (compose profile `chat`). server: mattermost | zulip | "" (off). url = https://<host>[:port]
+# of the chat server; for alerts, git-api-proxy allows exactly it. Tokens come from berite-env: BERITE_CHAT_ALERT_TOKEN
+# (the worker only), BERITE_CHAT_COMMAND_TOKEN (the api only), each read only while server is set; the CA is
+# files.chatCA. Commands reach the api through your Ingress at /v1/hooks/mattermost or /v1/hooks/zulip.
+chat:
+  server: ""
+  url: ""
+  alertBot: "" # Zulip: the incoming-webhook bot's email
+  alertChannel: "" # Zulip: the stream alerts go to
+  signingKey: "" # Mattermost: AsymmetricSigningPublicKey (a public key), required for commands
+  channels: [] # ids commands may come from: Mattermost channel ids, Zulip stream ids
+  users: [] # ids that may start scans: Mattermost or Zulip user ids
+
 # Cloud scans (compose profile `cloud`): cloud-proxy. providers = the ones whose keys are in berite-env.
 cloud:
   enabled: false
@@ -123,6 +136,7 @@ dast:
 files:
   gitCA: false # git-ca.pem
   openprojectCA: false # openproject-ca.pem
+  chatCA: false # chat-ca.pem
   azureCA: false # azure-ca.pem
   ociKey: false # oci-key.pem
   ociCA: false # oci-ca.pem

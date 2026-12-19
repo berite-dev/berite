@@ -32,7 +32,7 @@ You set these once during the [install](install.md).
 | `SCAN_UID`, `SCAN_GID` | The user and group the `worker`, `dbupdate` and `docker-guard` run as: the owner of `BERITE_SCAN_ROOT`. Never root. |
 | `DOCKER_GID` | The group that owns the Docker socket (`stat -c %g /var/run/docker.sock`). Only `docker-guard` and `docker-proxy` get it. |
 | `DOCKER_SOCKET` | Host path of the Docker socket. Default `/var/run/docker.sock`; for rootless Docker, `$XDG_RUNTIME_DIR/docker.sock`. |
-| `COMPOSE_PROFILES` | Turns on optional proxies: `git` for [repository scans](../use/repositories/index.md), `cloud` for [cloud accounts](../use/cloud-accounts.md), `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), comma-separated for more than one (`git,cloud,ai`). |
+| `COMPOSE_PROFILES` | Turns on optional proxies: `git` for [repository scans](../use/repositories/index.md), `cloud` for [cloud accounts](../use/cloud-accounts.md), `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), `chat` for [chat alerts](#chat), comma-separated for more than one (`git,cloud,ai`). |
 
 ## Server
 
@@ -89,7 +89,7 @@ Dormant until you set them. Read [Repositories and pull requests](../use/reposit
 | `BERITE_GITEA_TOKEN` | worker | empty | Access token of Berite's Gitea or Forgejo user, for private clones and pull request feedback. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GITEA_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the Gitea or Forgejo webhook. Empty: `/v1/hooks/gitea` answers `404`. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GIT_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your GitLab's, Gitea's or Forgejo's HTTPS certificate, for example `/etc/berite/git-ca.pem`. Covers both: put both CAs in the file if they differ. Needs `BERITE_GITLAB_URL` or `BERITE_GITEA_URL`. Trusted only for the hosts in those two settings, next to the public CAs; github.com, the vulnerability data update and cloud scans never trust it. For gitlab.com, leave `BERITE_GITLAB_URL` empty, or gitlab.com trusts the CA too. Certificates only: a file that also holds a private key is refused. The path must be plain, without `..` or `.`. Compose mounts it read-only at the same path, and a path that doesn't exist stops `docker compose up`. See [A private certificate authority](../use/repositories/index.md#a-private-certificate-authority). |
-| `BERITE_PUBLIC_URL` | worker | empty | The URL your team opens Berite at. Pull request statuses and comments link to `<url>/app/#/scans/<id>`, and [OpenProject work packages](../use/openproject.md) to `<url>/app/#/findings?f=<id>&status=all`. |
+| `BERITE_PUBLIC_URL` | api, worker | empty | The URL your team opens Berite at. Pull request statuses and comments, and [chat alerts and replies](../use/chatops.md), link to `<url>/app/#/scans/<id>`, and [OpenProject work packages](../use/openproject.md) to `<url>/app/#/findings?f=<id>&status=all`. |
 | `BERITE_REPO_MAX_BYTES` | worker | `2147483648` (2 GiB) | Largest repository tree a scan checks out. Bigger fails with `repo_too_large`. |
 | `BERITE_REPO_MAX_FILES` | worker | `300000` | Most files a scanned repository may have. More fails with `repo_too_large`. |
 | `BERITE_GIT_NETWORK` | worker, docker-guard | `berite_git` | The internal Docker network clone containers join. Compose creates it. |
@@ -155,6 +155,31 @@ Send to OpenProject gives the worker a third database connection: a worker `DATA
 
 **What leaves your machine:** for each click, one work package with the finding's severity, kind, title, rule ids, location, fixed-in versions, vulnerability ids, CWE, asset and a link to it in Berite (from `BERITE_PUBLIC_URL`). Never code, evidence, descriptions or secrets. The full list is in [What's sent](../use/openproject.md#whats-sent). The host is listed in [What leaves your network](outbound.md).
 
+## Chat
+
+Off until you set `BERITE_CHAT`. Then Berite posts an alert to one Mattermost or Zulip channel when a scan finds new critical or high findings, and answers `status` and `scan` commands from the channels you list. Read [Chat alerts and commands](../use/chatops.md) first: it needs a webhook and a slash command (Mattermost) or two bots (Zulip), and, for Zulip, a reverse proxy rule.
+
+The worker reaches the chat server only through `git-api-proxy`, which lets through the host and port of `BERITE_CHAT_URL` and nothing else. Turn it on with `chat` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,chat`; `git` and `openproject` start it too. Commands come in through your reverse proxy at `/v1/hooks/mattermost` or `/v1/hooks/zulip`, so the api needs no way out.
+
+| Setting | Service | Default | What it does |
+|---|---|---|---|
+| `BERITE_CHAT` | api, worker | empty (off) | `mattermost` or `zulip`: one chat server per install. Every other `BERITE_CHAT_*` setting needs it. |
+| `BERITE_CHAT_URL` | api, worker, git-api-proxy | empty | The chat server, `https://host[:port]` with no path, for example `https://chat.example.org`. Required with `BERITE_CHAT`. `http://`, a path, a user name or password, a query and a fragment are refused. |
+| `BERITE_CHAT_ALERT_TOKEN` | worker | empty (no alerts) | Mattermost: the 26 lower-case letters and digits at the end of the incoming webhook's URL. Zulip: the API key of the incoming webhook bot, 32 letters and digits. Only the worker gets it; it is never logged, stored or returned by the API. |
+| `BERITE_CHAT_ALERT_BOT` | worker | empty | Zulip only, required with the alert token: the incoming webhook bot's email, for example `berite-alerts-bot@chat.example.org`. |
+| `BERITE_CHAT_ALERT_CHANNEL` | worker | empty | Zulip only, required with the alert token: the name of the channel alerts go to, at most 60 characters. The topic is always `Berite alerts`. A Mattermost webhook posts only to its own channel, so Mattermost refuses this setting. |
+| `BERITE_CHAT_CA_FILE` | worker | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed the chat server's HTTPS certificate, for example `/etc/berite/chat-ca.pem`. Trusted only for the chat server, next to the public CAs. Certificates only: a file that also holds a private key is refused. Compose mounts it read-only at the same path. |
+| `BERITE_CHAT_COMMAND_TOKEN` | api | empty (no commands) | Mattermost: the slash command's token, 26 lower-case letters and digits. Zulip: the outgoing webhook bot's token (the `token=` line of its zuliprc, not its API key), 32 letters and digits. Only the api gets it. |
+| `BERITE_CHAT_SIGNING_KEY` | api | empty | Mattermost only, required with the command token: `AsymmetricSigningPublicKey` from `<BERITE_CHAT_URL>/api/v4/config/client?format=old`. Berite checks with it that each command comes from the user and channel it names. It is a public key, not a secret. |
+| `BERITE_CHAT_CHANNELS` | api | empty | Required with the command token: the ids of the channels commands may come from, comma-separated. Mattermost channel ids (26 lower-case letters and digits) or Zulip channel ids (numbers). Anyone in these channels may ask for any repository scan's status. |
+| `BERITE_CHAT_USERS` | api | empty (nobody may scan) | The ids of the users who may start scans, comma-separated: Mattermost user ids or Zulip user ids. Never names, which users can change. |
+
+`BERITE_PUBLIC_URL` gives the alerts and replies their link to the scan; the api reads it too. Add the host name the chat server calls to `BERITE_ALLOWED_HOSTS`.
+
+Alerts run on the worker's third database connection, which OpenProject also uses: a worker `DATABASE_URL` of your own needs `pool_max_conns=4` or more.
+
+**What leaves your machine:** for each scan with new critical or high findings, one message with the scan id, what was scanned, and the severity, title and location of at most 5 of them, plus a link to Berite. Command replies carry a repository scan's state and counts. Never code, evidence, descriptions or secrets. The full list is in [What's sent](../use/chatops.md#whats-sent). The host is listed in [What leaves your network](outbound.md).
+
 ## Scanner images
 
 The worker starts these images for each scan, and `docker-guard` starts no others. Compose builds them and sets each variable for both, so you only change them when you build your own image. Each must match the image of the Compose service with the same scanner name. The worker never pulls an image: a missing one fails the scan with `sandbox_error`.
@@ -184,8 +209,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 
 `DATABASE_URL` is the PostgreSQL connection string. Compose builds one per service from the passwords above, so you don't set it yourself in a Compose install.
 
-Compose also sets `BERITE_PROXY_ROLE` and `BERITE_CLOUD_PROVIDERS` on the proxy containers itself, gives `ai-proxy` only `BERITE_AI_BASE_URL`, and `git-api-proxy` only the Git host URLs and `BERITE_OPENPROJECT_URL`. Leave them alone.
-
+Compose also sets `BERITE_PROXY_ROLE` and `BERITE_CLOUD_PROVIDERS` on the proxy containers itself, gives `ai-proxy` only `BERITE_AI_BASE_URL`, and `git-api-proxy` only the Git host URLs, `BERITE_OPENPROJECT_URL` and `BERITE_CHAT_URL`. Leave them alone.
 ## On Kubernetes
 
 The Helm chart sets each service's environment from three places: your values files, Secret `berite-env` and Secret `berite-files`. [Change settings](helm/settings.md) shows how to change each one.

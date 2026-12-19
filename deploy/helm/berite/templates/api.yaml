@@ -69,6 +69,17 @@ spec:
             - {name: BERITE_GITEA_URL, value: {{ $v.git.giteaURL | quote }}}
             # Send to OpenProject: the api only records and queues; the token is the worker's
             - {name: BERITE_OPENPROJECT_URL, value: {{ $v.openproject.url | quote }}}
+            # Chat commands: the command token is the api's, the alert token the worker's
+            - {name: BERITE_CHAT, value: {{ $v.chat.server | quote }}}
+            - {name: BERITE_CHAT_URL, value: {{ $v.chat.url | quote }}}
+            - {name: BERITE_CHAT_SIGNING_KEY, value: {{ $v.chat.signingKey | quote }}}
+            - {name: BERITE_CHAT_CHANNELS, value: {{ join "," $v.chat.channels | quote }}}
+            - {name: BERITE_CHAT_USERS, value: {{ join "," $v.chat.users | quote }}}
+            - {name: BERITE_PUBLIC_URL, value: {{ $v.worker.publicURL | quote }}}
+            {{- if $v.chat.server }}
+            # only when on: the api refuses to start with a token and no BERITE_CHAT
+            {{- include "berite.secretEnv" (dict "name" "BERITE_CHAT_COMMAND_TOKEN" "optional" true) | nindent 12 }}
+            {{- end }}
             {{- range list "BERITE_GITHUB_WEBHOOK_SECRET" "BERITE_GITLAB_WEBHOOK_SECRET" "BERITE_GITEA_WEBHOOK_SECRET" }}
             {{- include "berite.secretEnv" (dict "name" . "optional" true) | nindent 12 }}
             {{- end }}

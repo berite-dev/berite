@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { api } from '../api.js'
+import ChatPanel from '../components/ChatPanel.vue'
 
 // GET /v1/outbound: every host this install can reach with its current config, built from the same values the
 // code uses (Git and cloud as the worker reported them at its start); shown one row per feature
@@ -49,5 +50,6 @@ const features = computed(() => {
       </table>
     </div>
     <p class="muted note">Git hosts and cloud APIs are listed once their token or credentials are set on the worker; restart the worker after a change. Docker also pulls a scanner image from its registry when that image is missing.</p>
+    <ChatPanel />
   </div>
 </template>

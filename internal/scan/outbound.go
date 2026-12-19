@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -81,5 +82,14 @@ func (s *Service) Outbound(w http.ResponseWriter, r *http.Request) {
 		dests = append(dests, destination{Host: u.Host, Feature: "AI assist (BERITE_AI_BASE_URL)"})
 	}
 	dests = append(dests, s.OpenProject.outbound()...)
+	if s.Chat.URL != "" { // alerts only: the worker reports whether it has their token
+		var on bool
+		if err := s.Pool.QueryRow(r.Context(), "SELECT token_set FROM chat_state WHERE id = 1").Scan(&on); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			slog.Error("outbound", "err", err)
+			web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+			return
+		}
+		dests = append(dests, s.Chat.outbound(on)...)
+	}
 	web.JSON(w, http.StatusOK, map[string]any{"destinations": dests})
 }

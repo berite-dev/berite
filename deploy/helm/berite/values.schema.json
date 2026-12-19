@@ -160,6 +160,23 @@
       "then": {"required": ["url"], "properties": {"url": {"pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$"}}},
       "else": {"properties": {"url": {"const": ""}}}
     },
+    "chat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "server": {"enum": ["", "mattermost", "zulip"]},
+        "url": {"type": "string"},
+        "alertBot": {"type": "string", "pattern": "^([^\\s:@]+@[^\\s:@]+)?$"},
+        "alertChannel": {"type": "string", "maxLength": 60},
+        "signingKey": {"type": "string", "pattern": "^[A-Za-z0-9+/=]*$"},
+        "channels": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^([a-z0-9]{26}|[1-9][0-9]{0,15})$"}},
+        "users": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^([a-z0-9]{26}|[1-9][0-9]{0,15})$"}}
+      },
+      "if": {"properties": {"server": {"const": ""}}},
+      "then": {"properties": {"url": {"const": ""}, "alertBot": {"const": ""}, "alertChannel": {"const": ""}, "signingKey": {"const": ""},
+        "channels": {"maxItems": 0}, "users": {"maxItems": 0}}},
+      "else": {"required": ["url"], "properties": {"url": {"pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$"}}}
+    },
     "cloud": {
       "type": "object",
       "additionalProperties": false,
@@ -229,6 +246,7 @@
       "properties": {
         "gitCA": {"type": "boolean"},
         "openprojectCA": {"type": "boolean"},
+        "chatCA": {"type": "boolean"},
         "azureCA": {"type": "boolean"},
         "ociKey": {"type": "boolean"},
         "ociCA": {"type": "boolean"},

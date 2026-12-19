@@ -49,6 +49,7 @@ nav = [
     { "Project management" = [
       "use/openproject.md",
     ] },
+    "use/chatops.md",
     "use/coverage-gaps.md",
     "use/exports.md",
     { "Repositories and pull requests" = [

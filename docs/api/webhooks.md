@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-11
+revision_date: 2026-12-19
 ---
 
 # Webhooks
@@ -77,6 +77,47 @@ $ curl -s -X POST -H 'Content-Type: application/json' -H 'X-Gitlab-Event: Push H
 A push to the default branch scans that branch as it is when the scan starts, not the pushed commit. While that scan waits, later pushes use it instead of queueing another one. A pull or merge request is scanned on its own and gets a [check](../use/repositories/index.md#pull-and-merge-request-checks). A new commit on it (GitHub `synchronize`, Gitea `synchronized`) cancels its scans of older commits that are still waiting or running, so they don't hold the 5 places or report after the newer commit. Changing its target branch (GitHub and Gitea `edited`, GitLab `update`) scans it again, even while a scan of the same commit is still waiting. Closing or merging it (GitHub and Gitea `closed`, GitLab `close` or `merge`) marks its open findings fixed, since it isn't scanned again.
 
 Gitea and Forgejo also send the signature as `X-Hub-Signature-256` with a `sha256=` prefix; Berite checks only `X-Gitea-Signature`, or `X-Forgejo-Signature` when a delivery has no `X-Gitea-Signature`, and reads the event from `X-Gitea-Event` or `X-Forgejo-Event` the same way. For Gitea and Forgejo, Berite finds the repository from `repository.full_name` on your `BERITE_GITEA_URL` host, because they build the event's repository URL from the address the change came in on.
+
+## Chat commands
+
+Mattermost and Zulip post [chat commands](../use/chatops.md#commands) to two more routes. They don't take the API token either.
+
+| Route | Checks | Token setting |
+|---|---|---|
+| `POST /v1/hooks/mattermost` | `Authorization: Token <token>`, then the `trigger_id` Mattermost signs, against `BERITE_CHAT_SIGNING_KEY`: same user and channel, less than a minute old | `BERITE_CHAT_COMMAND_TOKEN` |
+| `POST /v1/hooks/zulip` | The `token` field of the JSON body. Zulip signs nothing, so [only your Zulip's address may reach it](../use/chatops.md#5-only-the-chat-server-may-reach-the-hook). | `BERITE_CHAT_COMMAND_TOKEN` |
+
+Each exists only while `BERITE_CHAT` names its server and `BERITE_CHAT_COMMAND_TOKEN` is set. With `BERITE_CHAT=mattermost`:
+
+```console
+$ curl -s -X POST -d 'text=help' http://127.0.0.1:8080/v1/hooks/zulip
+{"error":"not found"}
+$ curl -s -X POST -H 'Authorization: Token 00' -d 'text=help' http://127.0.0.1:8080/v1/hooks/mattermost
+{"error":"bad token"}
+$ curl -s -X POST -H "Authorization: Token $BERITE_CHAT_COMMAND_TOKEN" -d 'user_id=x&channel_id=y&text=help' http://127.0.0.1:8080/v1/hooks/mattermost
+{"error":"bad trigger"}
+```
+
+With `BERITE_CHAT=zulip`:
+
+```console
+$ curl -s -X POST -H 'Content-Type: application/json' -d '{"token":"00","data":"help","message":{"id":1,"sender_id":9}}' http://127.0.0.1:8080/v1/hooks/zulip
+{"error":"bad token"}
+```
+
+| Status | Meaning |
+|---|---|
+| `200 {"response_type":"ephemeral","text":…}` | Mattermost: every command's answer, refusals too, shown only to the person who ran it |
+| `200 {"content":…}` | Zulip: the answer the bot posts in the same topic |
+| `200 {"response_not_required":true}` | Zulip: Berite already got this `scan` message; it queues nothing |
+| `400` | The body isn't a form (Mattermost) or JSON (Zulip), or (Zulip) the message has no id or sender |
+| `401 {"error":"bad token"}` | Wrong token |
+| `401 {"error":"bad trigger"}` | Mattermost: the `trigger_id` isn't signed by the key in `BERITE_CHAT_SIGNING_KEY` for this user and channel, or is over a minute old |
+| `404` | That server's commands are off |
+| `413` | The body is over 1 MiB |
+| `429` | Zulip, with `Retry-After`: 4 other Zulip or signed-webhook bodies were being read for the 5 seconds this one waited |
+
+Add the chat hooks to your reverse proxy as in [Only the chat server may reach the hook](../use/chatops.md#5-only-the-chat-server-may-reach-the-hook), each with its own matcher, not in the `@hooks` list above.
 
 !!! warning "Not verified yet"
     For GitHub, only the `404` answer was run for these docs; a signed delivery from it hasn't been tested end to end here. For GitLab, a local GitLab CE 19.6.3 container delivered push and merge request events to `/v1/hooks/gitlab` and got `202` and `204`, and `401 {"error":"bad token"}` with a wrong secret token. For Gitea, a local Gitea 28.4 container delivered push and pull request events to `/v1/hooks/gitea` and got `202` and `204`, and the `401` above was run. For Forgejo, a local Forgejo 17.0.2 container did the same, and a delivery signed with only the `X-Forgejo-*` headers got `204`.
