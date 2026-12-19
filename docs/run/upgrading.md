@@ -4,6 +4,8 @@ revision_date: 2026-12-13
 
 # Upgrading
 
+This page is for Docker Compose. On Kubernetes, see [Upgrade with Helm](helm/upgrading.md).
+
 An upgrade is: back up, get the new source, rebuild, update the vulnerability data. The database schema updates itself: every start runs the `migrate` job before `api` and `worker`, and those two refuse to start on an old schema.
 
 We tested steps 2 to 4 on an upgrade from 0.5.3 to 0.5.5, which went through [Upgrade to PostgreSQL 19](#upgrade-to-postgresql-19): every scan and finding, the ignored findings with their reasons and notes, and the API token came across unchanged.

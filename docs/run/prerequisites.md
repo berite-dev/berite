@@ -4,7 +4,7 @@ revision_date: 2026-12-16
 
 # Prerequisites
 
-Berite runs on one Linux server with Docker. You need shell access with permission to use Docker.
+With Docker Compose, Berite runs on one Linux server with Docker. You need shell access with permission to use Docker. For a Kubernetes cluster, see [Run on Kubernetes](helm/index.md#what-you-need) instead.
 
 ## Machine
 

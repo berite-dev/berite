@@ -1,0 +1,115 @@
+---
+revision_date: 2026-12-19
+---
+
+# Change settings
+
+On Kubernetes, Berite's settings live in three places:
+
+| Where | What | Example |
+|---|---|---|
+| Your values files | Everything that isn't secret | `git.enabled`, `worker.scanTimeout`, `api.allowedHosts` |
+| Secret `berite-env`, from `.env` | Passwords, tokens and keys | `BERITE_API_TOKEN`, `BERITE_GITHUB_TOKEN` |
+| Secret `berite-files` | CA certificates and key files | `git-ca.pem`, `oci-key.pem` |
+
+[Configuration → On Kubernetes](../configuration.md#on-kubernetes) lists which setting each value sets, and the keys the chart reads from `berite-env`.
+
+## Change a value
+
+Edit your values file, then upgrade with every values file you installed with. A file you leave out goes back to the chart's defaults:
+
+```sh
+helm upgrade berite deploy/helm/berite -n berite -f berite-images.yaml -f berite-values.yaml --wait --timeout 15m
+```
+
+Pods whose settings changed are recreated. The worker runs its self-checks again, so this takes about as long as the install.
+
+## Change a secret
+
+Edit `.env`, replace `berite-env` with it, then restart the api and the worker, which read the Secret only when they start:
+
+```sh
+kubectl -n berite create secret generic berite-env --from-env-file=.env --dry-run=client -o yaml | kubectl replace -f -
+kubectl -n berite rollout restart deployment/berite-api deployment/berite-worker
+```
+
+To rotate the API token, put a new `BERITE_API_TOKEN` in `.env` and run these two commands. [Rotate the API token](../security.md#rotate-the-api-token) says what else changes.
+
+## Add a file
+
+A CA certificate or key file goes into Secret `berite-files` under a fixed key, and the matching value under `files` turns it on:
+
+| Key in `berite-files` | Value | Setting it sets |
+|---|---|---|
+| `git-ca.pem` | `files.gitCA` | `BERITE_GIT_CA_FILE` |
+| `openproject-ca.pem` | `files.openprojectCA` | `BERITE_OPENPROJECT_CA_FILE` |
+| `azure-ca.pem` | `files.azureCA` | `BERITE_AZURE_CA_FILE` |
+| `oci-key.pem` | `files.ociKey` | `BERITE_OCI_KEY_FILE` |
+| `oci-ca.pem` | `files.ociCA` | `BERITE_OCI_CA_FILE` |
+| `gcp-credentials.json` | `files.gcpCredentials` | `BERITE_GCP_CREDENTIALS_FILE` |
+
+Only the worker mounts them, read-only. Create the Secret with every file it holds:
+
+```sh
+kubectl -n berite create secret generic berite-files --from-file=git-ca.pem
+```
+
+To add a file to an existing `berite-files`, replace it and list every file it keeps, since `replace` drops the rest. Here with `git-ca.pem` and a new `openproject-ca.pem`:
+
+```sh
+kubectl -n berite create secret generic berite-files --from-file=git-ca.pem --from-file=openproject-ca.pem \
+  --dry-run=client -o yaml | kubectl replace -f -
+```
+
+Then upgrade with the value turned on, as in [Change a value](#change-a-value).
+
+## Turn on a feature
+
+Compose turns features on with `COMPOSE_PROFILES`; the chart does it with values. Each one starts its allow-list proxy and its network rules:
+
+| Feature | Compose profile | Values |
+|---|---|---|
+| [Repositories and pull requests](../../use/repositories/index.md) | `git` | `git.enabled: true`, and `git.gitlabURL` or `git.giteaURL` for your own GitLab or Gitea |
+| [Send to OpenProject](#send-to-openproject) | `openproject` | `openproject.enabled: true`, `openproject.url` |
+| [Cloud accounts](../../use/cloud-accounts.md) | `cloud` | `cloud.enabled: true`, `cloud.providers` (the ones whose keys are in `berite-env`: `aws`, `azure`, `gcp`, `oci`) |
+| [AI assist](../configuration.md#ai-assist) | `ai` | `ai.enabled: true`, `ai.baseURL`, `ai.model` |
+| [Web apps](../../use/web-apps.md) | `artemis` for Artemis | `dast.targets`, and `dast.artemis` for Artemis |
+
+A web app target must be a pod in another namespace, named by its URL, its namespace, its pods' labels and the pod's port (the Service's `targetPort`):
+
+```yaml
+dast:
+  targets:
+    - url: http://shop.shop-test.svc.cluster.local:3000
+      namespace: shop-test
+      podSelector: {app: shop}
+      port: 3000
+```
+
+## Send to OpenProject
+
+Read [Send to OpenProject](../../use/openproject.md) first: it needs an OpenProject user for Berite and its API token.
+
+1. Add the token to `.env` as `BERITE_OPENPROJECT_TOKEN` and replace `berite-env`, as in [Change a secret](#change-a-secret). Only the worker gets it, and only while `openproject.enabled` is on; the api gets the URL only.
+2. If OpenProject's certificate comes from your own CA, add it to `berite-files` as `openproject-ca.pem`, as in [Add a file](#add-a-file). The worker trusts it for that host only.
+3. Write a values file, here `openproject.yaml`:
+
+    ```yaml
+    openproject:
+      enabled: true
+      url: https://openproject.example.com # https://<host>[:port], no path
+    files:
+      openprojectCA: true # only if its certificate is from your own CA
+    ```
+
+4. Upgrade with it and every values file you installed with. The worker is recreated and reads the new Secret:
+
+    ```sh
+    helm upgrade berite deploy/helm/berite -n berite -f berite-images.yaml -f berite-values.yaml -f openproject.yaml --wait
+    ```
+
+`openproject.enabled` starts `git-api-proxy`, also with `git.enabled: false`. The worker reaches OpenProject only through it, and it allows only the URL's host and port.
+
+An OpenProject on a private address works like a self-hosted GitLab or Gitea. The proxies may connect to any IPv4 address except link-local `169.254.0.0/16`, on any port; their own host allow-list does the rest. The proxy looks the host name up in cluster DNS, which passes names outside the cluster to the node's resolvers. So use a name the node can resolve, or, for an OpenProject in the cluster, its Service name (`https://openproject.<namespace>.svc.cluster.local:<port>`). The certificate must be valid for that name.
+
+To turn it off, upgrade with `openproject.enabled: false`, `url: ""` and `files.openprojectCA: false`. The token may stay in `berite-env`: the worker gets it only while `openproject.enabled` is on.

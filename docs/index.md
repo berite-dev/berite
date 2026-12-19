@@ -20,9 +20,9 @@ You point it at a folder of code, a Git repository, a container image, a web app
 
 -   **Run it**
 
-    Install Berite on your own server with Docker Compose.
+    Install Berite on your own server with Docker Compose, or on a Kubernetes cluster with Helm.
 
-    [Prerequisites](run/prerequisites.md)
+    [Run Berite](run/index.md)
 
 -   **Use it**
 

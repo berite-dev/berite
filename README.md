@@ -49,9 +49,11 @@ curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1/sbom -o sbom.cdx.json
 curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1/sarif -o findings.sarif
 ```
 
+To run Berite on a Kubernetes cluster instead, follow [Install with Helm](https://docs.berite.dev/run/helm/install/).
+
 ## Documentation
 
-Every install serves the documentation at `/docs/`. Its source is in [docs/](docs/).
+The documentation is at <https://docs.berite.dev>, and a Docker Compose install also serves it at `/docs/`. Its source is in [docs/](docs/).
 
 ## Contributing
 

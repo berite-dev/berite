@@ -4,7 +4,7 @@ revision_date: 2026-12-07
 
 # Install with Docker Compose
 
-This page takes you from an empty server to a first scan. Most of the time goes into building images and downloading vulnerability data.
+This page takes you from an empty server to a first scan. Most of the time goes into building images and downloading vulnerability data. For a Kubernetes cluster, see [Install with Helm](helm/install.md) instead.
 
 Run every command as the user who will own the code you scan. The `worker` runs as that user, never as root.
 
@@ -114,3 +114,18 @@ Next: [Configuration](configuration.md), or [Use Berite](../use/index.md) to lea
 docker compose stop        # stop, keep everything
 docker compose up -d --wait  # start again
 ```
+
+## What runs
+
+| Service | What it does |
+|---|---|
+| `api` | Serves the web app, these docs and the `/v1` API on `127.0.0.1:8080`. |
+| `worker` | Takes scans from the queue and runs the scanners, one container per scanner. |
+| `db` | PostgreSQL 19. Holds scans, findings and the job queue. Not reachable from outside the project. |
+| `dbupdate` | Downloads vulnerability data. You run it by hand or from cron; `up` never starts it. |
+| Scanner images | Built by Compose on the first start; the worker starts them for each scan. |
+| `git-proxy`, `git-api-proxy`, `cloud-proxy`, `ai-proxy` | Allow-list proxies for repository, OpenProject, cloud and AI traffic. Off until you turn those features on. |
+| `docker-guard` | The only service with the Docker socket. The `worker` and `dbupdate` reach Docker through it. |
+| `docker-proxy` | Lets the `api` look up local images for image scans, and `migrate` check for a PostgreSQL 18 volume, and nothing else. |
+
+Every start also runs two short jobs before `api` and `worker`: `db-init` creates the database roles and `migrate` brings the schema up to date.

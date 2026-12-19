@@ -180,7 +180,7 @@ podAffinity:
 {{- $ns := lookup "v1" "Namespace" "" .Release.Namespace -}}
 {{- /* kube-system resolves only against a cluster (not helm template); --create-namespace makes it unlabelled */ -}}
 {{- if and (not $ns) (lookup "v1" "Namespace" "" "kube-system") -}}
-{{- fail (printf "namespace %s does not exist: make it with the Pod Security label first (kubectl create namespace %s, then the label command in the README); --create-namespace makes it without the label" .Release.Namespace .Release.Namespace) -}}
+{{- fail (printf "namespace %s does not exist: make it with the Pod Security label first (kubectl create namespace %s, then the label command in https://docs.berite.dev/run/helm/install/); --create-namespace makes it without the label" .Release.Namespace .Release.Namespace) -}}
 {{- end -}}
 {{- if $ns -}}
 {{- $l := $ns.metadata.labels | default dict -}}

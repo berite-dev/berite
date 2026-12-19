@@ -15,8 +15,8 @@ Berite {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }
 Known gaps against compose (accepted):
   - A sandbox can reach its own node: NetworkPolicy never blocks pod-to-own-node traffic. Sandboxes have no
     ServiceAccount token; keep unauthenticated services off the Berite node (any address family), or give Berite
-    a dedicated node. IPv6 link-local reaches the node even on an IPv4 cluster: the chart's README shows how to
-    close it on the node and how to check.
+    a dedicated node. IPv6 link-local reaches the node even on an IPv4 cluster: https://docs.berite.dev/run/helm/
+    shows how to close it on the node and how to check.
   - The worker uses cluster DNS (it resolves the names it pins into sandboxes); sandboxes have none, except the
     worker's start-up network check.
   - Process limits are per node (kubelet podPidsLimit, needs >= 1024), not per sandbox.

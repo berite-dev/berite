@@ -22,7 +22,7 @@ In the app, open **Scans**, pick what to scan, fill in the field and select **St
     <a href="../assets/screens/scan-start-repository-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-repository-mobile-light.webp 1.5x"><img src="../assets/screens/scan-start-repository-light.webp#only-light" alt="The Start scan form with Repository selected, a registered GitHub repository chosen and master as the branch"></picture></a>
     <a href="../assets/screens/scan-start-repository-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-repository-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-start-repository-dark.webp#only-dark" alt="The Start scan form with Repository selected, a registered GitHub repository chosen and master as the branch"></picture></a>
 
-    A branch, tag or commit of a registered repository, see [Repositories](repositories.md). Empty means the default branch.
+    A branch, tag or commit of a registered repository, see [Repositories](repositories/index.md). Empty means the default branch.
 
 === "Container image"
 

@@ -1,31 +1,42 @@
 ---
-revision_date: 2026-12-11
+revision_date: 2026-12-19
 ---
 
 # Run Berite
 
 This section is for the person who installs and looks after a Berite server.
 
-A Berite install is one Docker Compose project on one Linux machine. The pieces are:
+## What Berite needs
 
-| Service | What it does |
+Every Berite install has the same parts:
+
+| Part | What it does |
 |---|---|
-| `api` | Serves the web app, these docs and the `/v1` API on `127.0.0.1:8080`. |
-| `worker` | Takes scans from the queue and runs the scanners, one container per scanner. |
-| `db` | PostgreSQL 19. Holds scans, findings and the job queue. Not reachable from outside the project. |
-| `dbupdate` | Downloads vulnerability data. You run it by hand or from cron; `up` never starts it. |
-| Scanner images | Built by Compose on the first start; the worker starts them for each scan. |
-| `git-proxy`, `git-api-proxy`, `cloud-proxy` | Allow-list proxies for repository and cloud scans. Off until you turn those features on. |
-| `docker-proxy` | Lets the `api` look up local images for image scans, and `migrate` check for a PostgreSQL 18 volume, and nothing else. |
+| `api` | Serves the web app and the `/v1` API. |
+| `worker` | Takes scans from the queue and runs the scanners, each in its own sandbox. |
+| Database | PostgreSQL 19. Holds scans, findings and the job queue. |
+| `dbupdate` | Downloads vulnerability data. Scans refuse data older than 48 hours by default. |
+| Proxies | `git-proxy`, `git-api-proxy`, `cloud-proxy` and `ai-proxy`: allow-list proxies for repository, OpenProject, cloud and AI traffic. Off until you turn those features on. |
 
-Every start also runs two short jobs before `api` and `worker`: `db-init` creates the database roles and `migrate` brings the schema up to date.
+It also needs disk for the vulnerability data (3.6 GB, up to 7 GB during an update), the scan results and the database, and internet access once a day for the vulnerability data.
 
-Read the pages in order the first time:
+## Choose how to run it
 
-1. [Prerequisites](prerequisites.md): the machine you need.
-2. [Install](install.md): from an empty machine to a first scan.
-3. [Configuration](configuration.md): every setting.
-4. [Vulnerability data](vulnerability-data.md): the daily update, and how to run without internet access.
-5. [Upgrading](upgrading.md) and [Backups](backups.md).
-6. [What leaves your network](outbound.md) and the [Security model](security.md).
-7. [Troubleshooting](troubleshooting.md) when a scan fails.
+| | Docker Compose | Helm (Kubernetes) |
+|---|---|---|
+| Where | One Linux server with Docker | A Kubernetes 1.35 or newer cluster you already run |
+| Scanner sandboxes | One container per scanner, through `docker-guard` | One pod per scanner, checked by admission policies |
+| Images | Built on the server from the source | Pulled from `ghcr.io/berite-dev`, or built into your own registry |
+| Folder scans | Folders under `BERITE_SCAN_ROOT` on the server | Folders on a volume claim you fill |
+| Container image scans | Yes, of images on the server's Docker | No |
+| What the `api` serves | The app, the API, these docs and the landing page | The app and the API only. Docs links go to docs.berite.dev. |
+
+Pick **Docker Compose** if you have one server for Berite. It is the simplest install and has every feature. Start with [Prerequisites](prerequisites.md), then [Install with Docker Compose](install.md).
+
+Pick **Helm** if you already run a Kubernetes cluster and want Berite in it. There is no Docker socket anywhere, and each scanner runs in its own short-lived pod. Start with [Run on Kubernetes](helm/index.md), then [Install with Helm](helm/install.md).
+
+## Pages for both
+
+- [Configuration](configuration.md): every setting, and how the chart's values map to them.
+- [What leaves your network](outbound.md): every outside destination.
+- [Security model](security.md): what a scanner can and can't do.
