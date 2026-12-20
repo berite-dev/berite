@@ -123,7 +123,7 @@ func checkGoVulnDB(db string, now time.Time) error {
 // goModules lists the dirs (relative, "." = root) that hold a go.mod, outside vendor, testdata, node_modules and .git.
 func goModules(root *os.Root) []string {
 	var dirs []string
-	fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+	walkRoot(root, ".", func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 		case d.IsDir() && slices.Contains([]string{".git", "node_modules", "vendor", "testdata"}, d.Name()):

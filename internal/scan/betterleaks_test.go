@@ -98,7 +98,7 @@ func TestEachBetterleaks(t *testing.T) {
 		blLine("custom-rule", "no-such-hash", "none", "app/main.py", 1, 1, 9, "import os") +
 		`{"schema_version":"1","scan":{"state":"complete","num_findings":5}}` + "\n"
 	var got []finding
-	complete, err := eachBetterleaks(strings.NewReader(report), root, func(r *sarif.Result) error {
+	complete, err := eachBetterleaks(strings.NewReader(report), root, newSpans(t.Context()), func(r *sarif.Result) error {
 		got = append(got, normalize(&betterleaks, dir, root, r))
 		return nil
 	})
@@ -136,11 +136,11 @@ func TestEachBetterleaks(t *testing.T) {
 		"no state":   blLine("github-pat", ruleHashGitHub, "high", "app/main.py", 2, col, col+len(tok)-1, tok),
 	} {
 		n := 0
-		if complete, err := eachBetterleaks(strings.NewReader(r), root, func(*sarif.Result) error { n++; return nil }); complete || err != nil || n != 1 {
+		if complete, err := eachBetterleaks(strings.NewReader(r), root, newSpans(t.Context()), func(*sarif.Result) error { n++; return nil }); complete || err != nil || n != 1 {
 			t.Errorf("%s: complete %v, %d findings, %v", state, complete, n, err)
 		}
 	}
-	if _, err := eachBetterleaks(strings.NewReader(`{"finding":`), root, func(*sarif.Result) error { return nil }); err == nil {
+	if _, err := eachBetterleaks(strings.NewReader(`{"finding":`), root, newSpans(t.Context()), func(*sarif.Result) error { return nil }); err == nil {
 		t.Error("a cut report read without error")
 	}
 }

@@ -411,7 +411,7 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 		return !over
 	}
 	walk := func(dir string, skipping bool) {
-		fs.WalkDir(root.FS(), dir, func(p string, d fs.DirEntry, err error) error {
+		walkRoot(root, dir, func(p string, d fs.DirEntry, err error) error {
 			switch {
 			case err != nil:
 				return nil

@@ -425,7 +425,7 @@ func readLines(scanRoot, asset, file string, from, to int) (lines []string, firs
 		return nil, 0
 	}
 	defer root.Close()
-	fh, err := root.Open(file)
+	fh, err := openRegular(root, file) // a FIFO there must not hang the AI worker
 	if err != nil {
 		return nil, 0
 	}

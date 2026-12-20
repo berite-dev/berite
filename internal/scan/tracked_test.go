@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/berite-dev/berite/internal/queue"
+	"github.com/jackc/pgx/v5"
 )
 
 // gitRepo makes a work tree with tracked, ignored, untracked, symlinked and deleted files, staged in an index of
@@ -51,7 +52,7 @@ func TestCopyTracked(t *testing.T) {
 		src := gitRepo(t, v)
 		root, _ := os.OpenRoot(src)
 		dst := filepath.Join(t.TempDir(), "src")
-		tracked, err := copyTracked(root, dst, false, 300_000)
+		tracked, err := copyTracked(root, dst, false, 300_000, 2<<30)
 		root.Close()
 		if err != nil {
 			t.Fatalf("v%s: %v", v, err)
@@ -91,17 +92,17 @@ func TestCopyTracked(t *testing.T) {
 	plain := t.TempDir()
 	root, _ := os.OpenRoot(plain)
 	defer root.Close()
-	if tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000); tracked != nil || err != nil {
+	if tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000, 2<<30); tracked != nil || err != nil {
 		t.Errorf("plain dir: %v %v", tracked, err)
 	}
 	os.Mkdir(filepath.Join(plain, ".git"), 0o700) // fresh repo, no index: a work tree with nothing tracked
-	if tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000); tracked == nil || len(tracked) != 0 || err != nil {
+	if tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000, 2<<30); tracked == nil || len(tracked) != 0 || err != nil {
 		t.Errorf("fresh repo: %#v %v, want non-nil empty", tracked, err)
 	}
 	os.Remove(filepath.Join(plain, ".git"))
 	os.WriteFile(filepath.Join(plain, ".git"), []byte("gitdir: /elsewhere\n"), 0o600)
 	var ce *classErr
-	if _, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000); !errors.As(err, &ce) || ce.class != "git_unsupported" {
+	if _, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000, 2<<30); !errors.As(err, &ce) || ce.class != "git_unsupported" {
 		t.Errorf(".git file: %v", err)
 	}
 }
@@ -111,11 +112,11 @@ func TestCopyTrackedMaxFiles(t *testing.T) {
 	root, _ := os.OpenRoot(gitRepo(t, "2")) // five tracked files
 	defer root.Close()
 	var ce *classErr
-	if _, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 4); !errors.As(err, &ce) || ce.class != "repo_too_large" ||
+	if _, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 4, 2<<30); !errors.As(err, &ce) || ce.class != "repo_too_large" ||
 		!errors.Is(err, queue.ErrNoRetry) || !strings.Contains(err.Error(), "BERITE_REPO_MAX_FILES (4") {
 		t.Errorf("5 files, cap 4: %v, want repo_too_large naming BERITE_REPO_MAX_FILES", err)
 	}
-	if tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 5); err != nil || len(tracked) != 5 {
+	if tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 5, 2<<30); err != nil || len(tracked) != 5 {
 		t.Errorf("5 files, cap 5: %v %v", tracked, err)
 	}
 }
@@ -130,7 +131,10 @@ func TestCopyTrackedFIFOIndex(t *testing.T) {
 	root, _ := os.OpenRoot(dir)
 	defer root.Close()
 	done := make(chan error, 1)
-	go func() { _, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000); done <- err }()
+	go func() {
+		_, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000, 2<<30)
+		done <- err
+	}()
 	select {
 	case err := <-done:
 		if ce := (*classErr)(nil); !errors.As(err, &ce) || ce.class != "git_unsupported" {
@@ -173,5 +177,44 @@ func TestTrackedScanE2E(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(s.BlobDir, "scans", strconv.FormatInt(sc.ID, 10), "src")); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("tracked-file copy left behind: %v", err)
 		}
+	}
+}
+
+// TestTrackedRemovedE2E: a file git rm'd or git mv'd is in no index, but a tracked-only rescan fixes its finding; the
+// moved file's finding is open under its new name. Needs what TestTrackedScanE2E needs.
+func TestTrackedRemovedE2E(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := e2eService(t, root)
+	repo := filepath.Join(root, "repo")
+	os.Mkdir(repo, 0o700)
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Env = repo, append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	for _, f := range []string{"a.txt", "b.txt"} {
+		os.WriteFile(filepath.Join(repo, f), []byte("aws_access_key_id = "+fakeAWSKey()+"\n"), 0o600)
+	}
+	git("init", "-q")
+	git("add", "a.txt", "b.txt")
+	status := func() []string {
+		t.Helper()
+		rows, _ := s.Pool.Query(ctx, "SELECT file || ' ' || status FROM finding WHERE asset = $1 ORDER BY file", repo)
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if sc := runScan(t, ctx, s, repo, false); sc.Status != "done" || !slices.Equal(status(), []string{"a.txt open", "b.txt open"}) {
+		t.Fatalf("first scan: %s %q", sc.Status, status())
+	}
+	git("rm", "-qf", "a.txt")
+	git("mv", "b.txt", "c.txt")
+	if sc := runScan(t, ctx, s, repo, false); sc.Status != "done" || !slices.Equal(status(), []string{"a.txt fixed", "b.txt fixed", "c.txt open"}) {
+		t.Errorf("after git rm and git mv: %s %q", sc.Status, status())
 	}
 }

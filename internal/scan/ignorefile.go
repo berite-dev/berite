@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -288,29 +289,46 @@ func parseIgnore(data string, files []string) (rules []ignoreRule, gaps []covera
 	return rules, gaps
 }
 
-// readTreeFile reads the file name under root: nil if there is none; at most max+1 bytes (the parser refuses more).
-// O_NONBLOCK so a FIFO there cannot hang the scan; anything but a regular file is an error, a symlink too (os.Root
-// follows in-root links and ignores O_NOFOLLOW, so the name's own Lstat must be the opened file).
-func readTreeFile(root *os.Root, name string, max int64) (*string, error) {
+var (
+	errSymlink    = errors.New("a symlink, not a regular file")
+	errNotRegular = errors.New("not a regular file")
+)
+
+// openRegular opens the regular file name under root for reading. O_NONBLOCK so a FIFO there cannot hang the worker;
+// anything but a regular file is errNotRegular, a symlink errSymlink (os.Root follows in-root links and ignores
+// O_NOFOLLOW, so the name's own Lstat must be the opened file). No file: an fs.ErrNotExist error.
+func openRegular(root *os.Root, name string) (*os.File, error) {
 	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		// a dangling symlink, or one out of the tree that os.Root refuses before O_NOFOLLOW: say so, not the raw error
 		if fi, lerr := root.Lstat(name); lerr == nil && fi.Mode()&fs.ModeSymlink != 0 {
-			return nil, errors.New("a symlink, not a regular file")
-		}
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
+			return nil, errSymlink
 		}
 		return nil, err
 	}
-	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil || !fi.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
+		f.Close()
+		return nil, errNotRegular
 	}
 	if li, err := root.Lstat(name); err != nil || !os.SameFile(fi, li) {
-		return nil, errors.New("a symlink, not a regular file")
+		f.Close()
+		return nil, errSymlink
 	}
+	return f, nil
+}
+
+// readTreeFile reads the file name under root (openRegular): nil if there is none; at most max+1 bytes (the parser
+// refuses more).
+func readTreeFile(root *os.Root, name string, max int64) (*string, error) {
+	f, err := openRegular(root, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err
@@ -331,7 +349,7 @@ const (
 // node_modules skipped, like the other walks (a `node_modules/` line must not count as half the tree), and paths over
 // maxSharePath bytes. nil on an empty tree.
 func treeFiles(root *os.Root) (files []string) {
-	fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+	walkRoot(root, ".", func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 		case d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules" || len(p) > maxSharePath):
@@ -349,6 +367,59 @@ func treeFiles(root *os.Root) (files []string) {
 		files = sample
 	}
 	return files
+}
+
+// walkDirBatch is how many entries walkRoot reads and holds at a time per folder level.
+const walkDirBatch = 256
+
+// walkRoot is fs.WalkDir(root.FS(), dir, fn) without holding a whole folder's listing: os.Root's FS reads a folder in
+// one go, lstats and sorts every entry, and a PR author picks how many a folder holds (the tree caps count files,
+// not entries per folder). It reads walkDirBatch entries at a time, each batch in lexical order, so a folder of up to
+// walkDirBatch entries is walked in fs.WalkDir's order. shortcut: a bigger folder is walked in batch order, not
+// lexical order; nothing here depends on the order across batches.
+func walkRoot(root *os.Root, dir string, fn fs.WalkDirFunc) error {
+	fi, err := root.Stat(dir)
+	if err != nil {
+		err = fn(dir, nil, err)
+	} else {
+		err = walkRootDir(root, dir, fs.FileInfoToDirEntry(fi), fn)
+	}
+	if err == fs.SkipDir || err == fs.SkipAll {
+		return nil
+	}
+	return err
+}
+
+// walkRootDir is fs.WalkDir's walkDir on batches.
+func walkRootDir(root *os.Root, p string, d fs.DirEntry, fn fs.WalkDirFunc) error {
+	if err := fn(p, d, nil); err != nil || !d.IsDir() {
+		if err == fs.SkipDir && d.IsDir() {
+			err = nil
+		}
+		return err
+	}
+	f, err := root.Open(p)
+	if err == nil {
+		defer f.Close()
+	}
+	for err == nil {
+		var ents []fs.DirEntry
+		if ents, err = f.ReadDir(walkDirBatch); err == io.EOF {
+			return nil
+		}
+		slices.SortFunc(ents, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+		for _, e := range ents {
+			if err := walkRootDir(root, path.Join(p, e.Name()), e, fn); err == fs.SkipDir {
+				return nil
+			} else if err != nil {
+				return err
+			}
+		}
+	}
+	if err = fn(p, d, err); err == fs.SkipDir { // the second call reports the read error, as fs.WalkDir's
+		err = nil
+	}
+	return err
 }
 
 // ignoreSrc is one .beriteignore to apply and the tree its over-broad share is measured on.
