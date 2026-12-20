@@ -294,6 +294,17 @@ func TestAIAssist(t *testing.T) {
 			t.Errorf("the credential literal 3 lines below its finding reached the model:\n%s", body)
 		}
 	})
+	t.Run("a secret of the asset repeated in another file without its key", func(t *testing.T) {
+		db := "import subprocess\n\n\ndef backup(name):\n    conn = connect(\"db\", \"app\", \"" + own + "\")\n" +
+			"    subprocess.call(\"pg_dump \" + name, shell=True)\n"
+		if err := os.WriteFile(filepath.Join(asset, "app/db.py"), []byte(db), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if body := sent(t, insert("sast", "B602", "subprocess call", "app/db.py:6", "")); strings.Contains(body, own) ||
+			!strings.Contains(body, `connect(\"db\", \"app\", \"[redacted]\")`) {
+			t.Errorf("config.py's secret reached the model in db.py's code:\n%s", body)
+		}
+	})
 	t.Run("dotenv values", func(t *testing.T) {
 		body := sent(t, insert("secret", "aws-access-token", "aws-access-token", ".env:3", ""))
 		for name, v := range map[string]string{"ADMIN_PIN": pin, "SIGNING_SALT": salt, "AWS_ACCESS_KEY_ID": aws2} {

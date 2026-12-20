@@ -84,7 +84,19 @@ func Mask(s string) string {
 // entropy floor or not: the scanner reported that span as a secret. found is false when the id is unknown or nothing
 // there matches.
 func MaskRule(s, id string, from, to int) (out string, found bool) {
-	var spans [][2]int
+	spans := ruleSpans(s, id, from, to)
+	return cover(s, spans), len(spans) > 0
+}
+
+// RuleValues are the secrets MaskRule masks in s.
+func RuleValues(s, id string, from, to int) (out []string) {
+	for _, sp := range ruleSpans(s, id, from, to) {
+		out = append(out, s[sp[0]:sp[1]])
+	}
+	return out
+}
+
+func ruleSpans(s, id string, from, to int) (spans [][2]int) {
 	for _, r := range rules() {
 		if r.ID != id {
 			continue
@@ -95,7 +107,7 @@ func MaskRule(s, id string, from, to int) (out string, found bool) {
 			}
 		}
 	}
-	return cover(s, spans), len(spans) > 0
+	return spans
 }
 
 func (r rule) spans(s string, entropy bool) (out [][2]int) {

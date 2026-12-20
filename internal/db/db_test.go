@@ -41,7 +41,7 @@ func TestRuntimeGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"berite_api ai_result INSERT", "berite_api ai_result SELECT",
+		"berite_api ai_result SELECT",
 		"berite_api chat_state SELECT", "berite_api cloud_provider SELECT", "berite_api finding SELECT", "berite_api finding_source SELECT", "berite_api git_provider SELECT",
 		"berite_api hook_delivery DELETE", "berite_api hook_delivery INSERT", "berite_api hook_delivery SELECT", "berite_api import_component INSERT", "berite_api import_result INSERT",
 		"berite_api openproject_send SELECT", "berite_api openproject_state SELECT",
@@ -99,6 +99,23 @@ func TestRuntimeGrants(t *testing.T) {
 	if cols, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(cols, []string{"kind", "max_attempts", "payload"}) {
 		t.Errorf("api INSERT columns on job: %v %v", cols, err)
 	}
+	// The api asks the model through the worker: it never writes the tokens or the time the monthly AI cap sums.
+	rows, _ = pool.Query(ctx, `SELECT column_name FROM information_schema.column_privileges
+		WHERE grantee = 'berite_api' AND table_name = 'ai_result' AND privilege_type = 'INSERT' ORDER BY 1`)
+	if cols, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(cols, []string{"action", "finding_id", "model", "scan_id"}) {
+		t.Errorf("api INSERT columns on ai_result: %v %v", cols, err)
+	}
+	// and no role's row can lower that sum: a CHECK, checked before the foreign key
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SET LOCAL ROLE berite_worker"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO ai_result (finding_id, action, model, scan_id, prompt_tokens, completion_tokens) VALUES (-1, 'explain', 'm', -1, -9, 0)")
+		return err
+	})
+	if pe := (*pgconn.PgError)(nil); !errors.As(err, &pe) || pe.Code != "23514" {
+		t.Errorf("worker inserting negative ai_result tokens: %v, want a check violation", err)
+	}
 	// The api sends and retries: it never writes the worker's result (status sent, work package or issue, link, sent_at).
 	for _, table := range []string{"openproject_send", "taiga_send"} {
 		rows, _ = pool.Query(ctx, `SELECT column_name FROM information_schema.column_privileges
@@ -122,6 +139,10 @@ func TestRuntimeGrants(t *testing.T) {
 		// the api can't insert a send as sent with a link
 		"INSERT INTO openproject_send (finding_id, status, url) VALUES (1, 'sent', 'https://x.test/7')": "42501",
 		"INSERT INTO taiga_send (finding_id, status, url) VALUES (1, 'sent', 'https://x.test/7')":       "42501",
+
+		// the api can't write the AI cap's count: negative tokens, or a row dated in the future
+		"INSERT INTO ai_result (finding_id, action, model, scan_id, status, prompt_tokens, completion_tokens) VALUES (1, 'explain', 'm', 1, 'failed', -9000000000000000000, 0)": "42501",
+		"INSERT INTO ai_result (finding_id, action, model, scan_id, created_at) VALUES (1, 'explain', 'm', 1, '9999-01-01Z')":                                                   "42501",
 	} {
 		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, "SET LOCAL ROLE berite_api"); err != nil {

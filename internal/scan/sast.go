@@ -195,10 +195,11 @@ func capText(s string) string {
 	return strings.TrimRightFunc(s[:maxCode], func(c rune) bool { return !unicode.IsSpace(c) })
 }
 
-// credentialRule: a hard-coded credential finding, by rule (gosec G101, Bandit B105–B107) or by CWE (259, 321,
-// 798; an import's CWEs come from its rule's and result's tags).
+// credentialRule: a hard-coded credential finding, by rule (gosec G101, Bandit B105–B107, Berite's own rules that flag
+// a secret value under another CWE) or by CWE (259, 321, 798; an import's CWEs come from its rule's and result's tags).
 func credentialRule(r sastReport) bool {
-	return slices.ContainsFunc([]string{"G101", "B105", "B106", "B107"}, func(id string) bool { return strings.EqualFold(id, r.ruleID) }) ||
+	return slices.ContainsFunc([]string{"G101", "B105", "B106", "B107", "berite.dockerfile.secret-in-env-arg",
+		"berite.swift.userdefaults-secret"}, func(id string) bool { return strings.EqualFold(id, r.ruleID) }) ||
 		slices.ContainsFunc(r.cwe, credentialCWE)
 }
 

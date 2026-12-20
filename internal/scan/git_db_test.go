@@ -333,8 +333,7 @@ func TestReposAndHooks(t *testing.T) {
 	if code, sc := gitHub("push", push(sha2)); code != 202 || sc.PR != nil || *sc.Ref != "HEAD" {
 		t.Errorf("push main: %d %+v", code, sc)
 	}
-	// A replay (or redelivery) of a queued or running scan's event answers with that scan; 3 scans are queued
-	// now (2 POST /v1/scans, the PR), so two more events fit and the next gets 429.
+	// A replay (or redelivery) of a queued or running scan's event answers with that scan.
 	replay := func(what string) {
 		t.Helper()
 		if code, again := gitHub("pull_request", pull); code != 202 || again.ID != prScan.ID {
@@ -349,7 +348,7 @@ func TestReposAndHooks(t *testing.T) {
 	if code, _ := gitHub("pull_request", opened(8)); code != 202 {
 		t.Errorf("4th queued scan: %d", code)
 	}
-	// 20 concurrent deliveries of one new event: all 202 with one scan; it is the 5th queued, so the next event gets 429.
+	// 20 concurrent deliveries of one new event: all 202 with one scan.
 	// shortcut: a smoke test, the race window is too small to fail reliably without the advisory lock.
 	codes, ids := make([]int, 20), make([]int64, 20)
 	fifth := opened(9)
@@ -369,8 +368,19 @@ func TestReposAndHooks(t *testing.T) {
 			break
 		}
 	}
-	if code, _ := gitHub("pull_request", opened(10)); code != 429 {
-		t.Errorf("6th queued scan: %d, want 429", code)
+	// The cap counts PR/MR scans apart from the rest: PRs 7-11 fill it (the 2 POST /v1/scans don't count), the next
+	// PR gets 429, and a push to the default branch still gets its scan.
+	for n := 10; n <= 11; n++ {
+		if code, _ := gitHub("pull_request", opened(n)); code != 202 {
+			t.Errorf("PR #%d, the %dth queued PR scan: %d, want 202", n, n-6, code)
+		}
+	}
+	if code, _ := gitHub("pull_request", opened(12)); code != 429 {
+		t.Errorf("6th queued PR scan: %d, want 429", code)
+	}
+	ownerPool.Exec(ctx, `UPDATE scan SET status = 'running' WHERE repo_id = $1 AND ref = 'HEAD'`, gh.ID) // no queued HEAD scan to reuse
+	if code, sc := gitHub("push", push(randHex(20))); code != 202 || sc.PR != nil || *sc.Ref != "HEAD" || sc.Status != "queued" {
+		t.Errorf("push main with 5 queued PR scans: %d %+v, want 202 and a new HEAD scan", code, sc)
 	}
 	ownerPool.Exec(ctx, `UPDATE scan SET status = 'running' WHERE id = $1`, prScan.ID)
 	replay("running")

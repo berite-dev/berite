@@ -231,7 +231,7 @@ func (s *Service) askAI(ctx context.Context, id int64, action string, f *finding
 		return "", "off", a, ""
 	}
 	var used int64
-	if err := s.Pool.QueryRow(ctx, `SELECT coalesce(sum(prompt_tokens + completion_tokens), 0) FROM ai_result
+	if err := s.Pool.QueryRow(ctx, `SELECT coalesce(sum(greatest(prompt_tokens, 0) + greatest(completion_tokens, 0)), 0) FROM ai_result
 		WHERE created_at >= date_trunc('month', now(), 'UTC')`).Scan(&used); err != nil {
 		slog.Error("ai: token count", "id", id, "err", err)
 		return "", "internal_error", a, ""
@@ -241,6 +241,14 @@ func (s *Service) askAI(ctx context.Context, id int64, action string, f *finding
 		return "", "cap_reached", a, ""
 	}
 	facts := s.aiFacts(f)
+	if facts.Code != "" && (f.Snippet == nil || facts.Code != *f.Snippet) {
+		// code read from the file: a secret found elsewhere on the asset can repeat in it without its key
+		if values, ok := s.assetSecrets(ctx, f.Asset); ok {
+			facts.Code = ai.Hide(facts.Code, values)
+		} else {
+			facts.Code = ""
+		}
+	}
 	// only the stored snippet (no file to read: a repository or PR/MR scan): a secret on the asset, from any scan and in
 	// any file or status, can repeat in it without its key, which no rule masks, so send no code then
 	if f.Snippet != nil && facts.Code == *f.Snippet && facts.Code != "" {
@@ -388,6 +396,44 @@ func closing(s string, q byte) int {
 		}
 	}
 	return -1
+}
+
+// maxAISecrets is how many secret findings of an asset assetSecrets reads back; past it no code is sent.
+const maxAISecrets = 100
+
+// assetSecrets are the values of the asset's secret findings that are not fixed, each read where its rule finds it on
+// the finding's line (a multi-line one split into its lines). ok is false when one can't be located there (a changed
+// or gone file, an archive member, a custom rule) or there are over maxAISecrets: then no code is sent.
+func (s *Service) assetSecrets(ctx context.Context, asset string) (values []string, ok bool) {
+	rows, _ := s.Pool.Query(ctx, `SELECT file, coalesce(line, 0), rule_id FROM finding
+		WHERE asset = $1 AND kind = 'secret' AND status <> 'fixed' LIMIT $2`, asset, maxAISecrets+1)
+	type sec struct {
+		file, rule string
+		line       int
+	}
+	secs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (x sec, err error) {
+		return x, r.Scan(&x.file, &x.line, &x.rule)
+	})
+	if err != nil || len(secs) > maxAISecrets {
+		return nil, false
+	}
+	for _, x := range secs {
+		if x.line < 1 {
+			return nil, false
+		}
+		lines, _ := readLines(s.Root, asset, x.file, x.line, x.line+aiRegion) // a secret can run over several lines
+		if len(lines) == 0 {
+			return nil, false
+		}
+		vs := ai.RuleValues(strings.Join(lines, "\n"), x.rule, 0, len(lines[0])+1)
+		if len(vs) == 0 {
+			return nil, false
+		}
+		for _, v := range vs {
+			values = append(values, strings.Split(v, "\n")...)
+		}
+	}
+	return values, true
 }
 
 // removed is what redaction took out of orig to make red (orig with parts replaced by ai.Redacted): the text between

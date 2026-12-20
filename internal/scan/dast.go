@@ -668,6 +668,8 @@ var redactions = []struct {
 	{regexp.MustCompile(`((?:^|[\s"'])(?:-[A-Za-z]*u[ 	]*|--(?:proxy-)?user[ 	=]+)["']?[^\s:"']*:)[^\s"']+`), "${1}[redacted]", nil},
 	{regexp.MustCompile(`(?i)(<(?:` + secretKeys + `)(?:\s[^<>]*)?>)[^<]+`), "${1}[redacted]", nil},
 	{regexp.MustCompile(`(?i)((?:` + secretKeys + `)["']\s*,\s*)(` + literal + `)`), "", keyValue},
+	// Dockerfile ENV <KEY> <value> (the legacy space form, no =): the value runs to the end of the line
+	{regexp.MustCompile(`(?im)^([ \t]*ENV[ \t]+[\w.-]*(?:` + secretKeys + `)[ \t]+)[^\s=][^\r\n]*`), "${1}[redacted]", nil},
 	// A space-separated flag value (--password V, -token V, --http-password V), any rule
 	{regexp.MustCompile(`(?i)((?:^|\s)--?(?:[a-z]+-)*(?:` + secretKeys + `)[ 	]+)(?:` + literal + `|\S+)`), "${1}[redacted]", nil},
 	// key = value in Go (=, :=, var k T =), Python (=, k: T =, dict "k": v), YAML/JSON (k: v), env (K=v) and URLs: the

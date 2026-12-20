@@ -16,18 +16,18 @@ import (
 )
 
 // TestBetterleaksArgs: every Betterleaks run keeps validation and analysis off with =false (an env var could switch
-// a bare default on), redacts, reports allow-marked lines and loads no config or ignore file; its image is one the
-// sandbox may run, BERITE_BETTERLEAKS_IMAGE overriding it.
+// a bare default on), redacts, reports allow-marked lines and loads only Berite's config and no ignore file; its
+// image is one the sandbox may run, BERITE_BETTERLEAKS_IMAGE overriding it.
 func TestBetterleaksArgs(t *testing.T) {
 	cmd := " " + strings.Join(betterleaks.cmd, " ") + " "
-	for _, want := range []string{"fs /src", "--validate=false", "--analyze=false", "--redact", "--no-allow-signatures", "--exit-code 0", "--jsonl -o -"} {
+	for _, want := range []string{"fs /src", "--config " + secretsConfig, "--validate=false", "--analyze=false", "--redact", "--no-allow-signatures", "--exit-code 0", "--jsonl -o -"} {
 		if !strings.Contains(cmd, " "+want+" ") {
 			t.Errorf("betterleaks cmd%slacks %s", cmd, want)
 		}
 	}
-	for _, a := range betterleaks.cmd {
-		if slices.Contains([]string{"-v", "-a", "--validate", "--analyze", "-c"}, a) || strings.HasPrefix(a, "--config") || strings.HasPrefix(a, "--ignore-file") ||
-			strings.HasPrefix(a, "--hmac-key") {
+	for i, a := range betterleaks.cmd {
+		if slices.Contains([]string{"-v", "-a", "--validate", "--analyze", "-c"}, a) || strings.HasPrefix(a, "--config") && betterleaks.cmd[i+1] != secretsConfig ||
+			strings.HasPrefix(a, "--ignore-file") || strings.HasPrefix(a, "--hmac-key") {
 			t.Errorf("betterleaks cmd has %s", a)
 		}
 	}
