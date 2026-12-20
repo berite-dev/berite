@@ -115,3 +115,26 @@ func TestProgressHeartbeat(t *testing.T) {
 	nilT.skip("y")
 	nilT.close()
 }
+
+// TestPlanned: the number of checks each scan type's attempt counts down from.
+func TestPlanned(t *testing.T) {
+	s := func(v string) *string { return &v }
+	for _, c := range []struct {
+		name                      string
+		typ, names                string
+		cloud, image, target, ref *string
+		want                      int
+	}{
+		{"path", "scan", "", nil, nil, nil, nil, 11},
+		{"repo", "scan", "", nil, nil, nil, s("main"), 12},
+		{"image", "scan", "", nil, s("alpine:3.22"), nil, nil, 8},
+		{"sbom", "sbom", "", nil, nil, nil, nil, 4},
+		{"import", "import", "", nil, nil, nil, s("main"), 1},
+		{"cloud", "scan", "", s("aws"), nil, nil, nil, 1},
+		{"dast", "scan", "zap,nuclei", nil, nil, s("https://app.test"), nil, 2},
+	} {
+		if got := planned(c.typ, c.names, c.cloud, c.image, c.target, c.ref); got != c.want {
+			t.Errorf("%s: planned %d, want %d", c.name, got, c.want)
+		}
+	}
+}

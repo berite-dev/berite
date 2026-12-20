@@ -1,8 +1,13 @@
 package scan
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // TestFeedbackCommentCaps: the PR comment list is read one comment at a time under jsonstream's per-value caps. A
@@ -45,5 +50,56 @@ func TestFeedbackCommentCaps(t *testing.T) {
 				t.Errorf("err %v, %d edited, %d created, %d statuses", err, f.edits, f.creates, len(f.statuses))
 			}
 		})
+	}
+}
+
+// TestFeedbackRetry: a feedback that fails on the network is queued for the queue's retries, and that job posts it; a
+// token the forge rejects queues nothing (a retry gets the same 401).
+func TestFeedbackRetry(t *testing.T) {
+	s, ctx, owner := gitDBService(t)
+	project, token := owner+"/app", "fake-"+randHex(16)
+	f := fakeForge(t, "github", token, project, 5)
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	h := s.host("github")
+	h.API, h.Token = down.URL, token
+	var repoID, id int64
+	if err := s.Pool.QueryRow(ctx, `INSERT INTO repo (provider, url) VALUES ('github', $1) RETURNING id`, "https://github.com/"+project).Scan(&repoID); err != nil {
+		t.Fatal(err)
+	}
+	sha := randHex(20)
+	if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, repo_id, ref, commit_sha, pr, status) VALUES ($1, $2, $3, $4, $4, 5, 'done')
+		RETURNING id`, "https://github.com/"+project, scanners, repoID, sha).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	jobs := func() [][]byte {
+		rows, _ := s.Pool.Query(ctx, `DELETE FROM job WHERE kind = $1 AND payload->>'scan_id' = $2 RETURNING payload`, FeedbackJob, strconv.FormatInt(id, 10))
+		payloads, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return payloads
+	}
+	s.feedback(ctx, id)
+	queued := jobs()
+	if len(queued) != 1 {
+		t.Fatalf("%d retries queued after a network failure, want 1", len(queued))
+	}
+	h.API = f.URL
+	if err := s.RunFeedback(ctx, queued[0]); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	if len(f.statuses) != 1 || f.creates != 1 {
+		t.Errorf("the retry posted %d statuses and %d comments, want 1 and 1", len(f.statuses), f.creates)
+	}
+	f.mu.Unlock()
+	h.Token = "fake-" + randHex(16)
+	s.feedback(ctx, id)
+	n := len(jobs())
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if n != 0 || f.bad == 0 {
+		t.Errorf("a rejected token: %d retries queued (want 0), %d requests refused", n, f.bad)
 	}
 }

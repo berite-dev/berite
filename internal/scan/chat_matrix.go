@@ -49,23 +49,11 @@ func matrixSettings(getenv func(string) string, c Chat) (Chat, error) {
 	if c.AlertChannel != "" && !mxRoom.MatchString(c.AlertChannel) {
 		return Chat{}, errors.New("BERITE_CHAT_ALERT_CHANNEL: want the alert room's id, like !abc123:example.org (Element: Room settings, Advanced)")
 	}
-	list := func(setting string, re *regexp.Regexp, what string) ([]string, error) {
-		if getenv(setting) == "" {
-			return nil, nil
-		}
-		out := strings.Split(getenv(setting), ",")
-		for i := range out {
-			if out[i] = strings.TrimSpace(out[i]); !re.MatchString(out[i]) {
-				return nil, errors.New(setting + ": want a comma list of Matrix " + what)
-			}
-		}
-		return out, nil
-	}
 	var err error
-	if c.Channels, err = list("BERITE_CHAT_CHANNELS", mxRoom, "room ids, like !abc123:example.org"); err != nil {
+	if c.Channels, err = chatList(getenv, "BERITE_CHAT_CHANNELS", mxRoom, "Matrix room ids, like !abc123:example.org"); err != nil {
 		return Chat{}, err
 	}
-	if c.Users, err = list("BERITE_CHAT_USERS", mxUser, "user ids, like @alice:example.org"); err != nil {
+	if c.Users, err = chatList(getenv, "BERITE_CHAT_USERS", mxUser, "Matrix user ids, like @alice:example.org"); err != nil {
 		return Chat{}, err
 	}
 	return c, nil

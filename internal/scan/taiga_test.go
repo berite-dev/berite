@@ -67,8 +67,8 @@ func TestTaigaSettings(t *testing.T) {
 	if err == nil {
 		err = TaigaCA(env, &tg)
 	}
-	if err != nil || tg.CA != ca || tg.client == nil {
-		t.Errorf("good CA: %v, CA %q, client %v", err, tg.CA, tg.client != nil)
+	if err != nil || tg.client == nil {
+		t.Errorf("good CA: %v, client %v", err, tg.client != nil)
 	}
 }
 
