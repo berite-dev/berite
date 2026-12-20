@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -8,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/berite-dev/berite/internal/queue"
 )
 
 // TestFeedbackCommentCaps: the PR comment list is read one comment at a time under jsonstream's per-value caps. A
@@ -46,7 +49,9 @@ func TestFeedbackCommentCaps(t *testing.T) {
 			err := s.postFeedback(ctx, id, false)
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			if (c.err == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), c.err) || f.edits != c.edits || f.creates != 0 || len(f.statuses) != 1 {
+			// over the cap: no retry either, since every retry reads the same comment
+			if (c.err == "") != (err == nil) || err != nil && (!strings.Contains(err.Error(), c.err) || !errors.Is(err, queue.ErrNoRetry)) ||
+				f.edits != c.edits || f.creates != 0 || len(f.statuses) != 1 {
 				t.Errorf("err %v, %d edited, %d created, %d statuses", err, f.edits, f.creates, len(f.statuses))
 			}
 		})

@@ -505,14 +505,20 @@ func unpackLayers(file, dst string, maxBytes int64, toNobody bool) (labels []str
 		}
 	}
 	if toNobody {
-		err = filepath.WalkDir(dst, func(p string, _ fs.DirEntry, err error) error {
-			if err == nil {
-				err = os.Lchown(p, 65534, 65534)
-			}
-			return err
-		})
+		err = chownTree(root, 65534, 65534)
 	}
 	return labels, err
+}
+
+// chownTree chowns everything under root to uid:gid without following links, in batches: an image's author fills
+// its folders.
+func chownTree(root *os.Root, uid, gid int) error {
+	return walkRoot(root, ".", func(p string, _ fs.DirEntry, err error) error {
+		if err == nil {
+			err = root.Lchown(p, uid, gid)
+		}
+		return err
+	})
 }
 
 // imageHistory reads an image config's history as Trivy rebuilds a Dockerfile from it: each created_by, one per

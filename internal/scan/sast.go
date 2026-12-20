@@ -199,7 +199,8 @@ func capText(s string) string {
 // a secret value under another CWE) or by CWE (259, 321, 798; an import's CWEs come from its rule's and result's tags).
 func credentialRule(r sastReport) bool {
 	return slices.ContainsFunc([]string{"G101", "B105", "B106", "B107", "berite.dockerfile.secret-in-env-arg",
-		"berite.swift.userdefaults-secret"}, func(id string) bool { return strings.EqualFold(id, r.ruleID) }) ||
+		"berite.swift.userdefaults-secret", "berite.dart.shared-preferences-secret", "berite.vue.token-in-web-storage",
+		"berite.vue.secret-in-web-storage"}, func(id string) bool { return strings.EqualFold(id, r.ruleID) }) ||
 		slices.ContainsFunc(r.cwe, credentialCWE)
 }
 
@@ -820,9 +821,18 @@ func objcHeaderGaps(root *os.Root, ogGaps []coverageGap) (gaps []coverageGap, he
 	for _, g := range ogGaps {
 		d := path.Dir(g.File)
 		if _, ok := objc[d]; !ok && path.Ext(g.File) == ".h" {
-			es, _ := fs.ReadDir(root.FS(), d)
-			objc[d] = slices.ContainsFunc(es, func(e fs.DirEntry) bool {
-				return e.Type().IsRegular() && (path.Ext(e.Name()) == ".m" || path.Ext(e.Name()) == ".mm")
+			objc[d] = false
+			walkRoot(root, d, func(p string, e fs.DirEntry, err error) error { // in batches: a PR author fills the folder
+				switch {
+				case err != nil || p == d:
+					return nil
+				case e.IsDir():
+					return fs.SkipDir
+				case e.Type().IsRegular() && (path.Ext(p) == ".m" || path.Ext(p) == ".mm"):
+					objc[d] = true
+					return fs.SkipAll
+				}
+				return nil
 			})
 		}
 		if path.Ext(g.File) == ".h" && objc[d] {

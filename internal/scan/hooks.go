@@ -220,10 +220,12 @@ func hookBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 }
 
 // hookClose handles a closed or merged PR/MR of a registered repo: its asset (<repo>#pr/<n>) is never scanned again,
-// so its open findings, and those ignored by .beriteignore or VEX (else kept forever), turn fixed in one statement;
-// 204. Ignores set by hand stay. The delivery is remembered like hookScan's: a replay of it (same delivery id or body)
-// within hookWindow answers 202 duplicate and fixes nothing, so it can't fix a reopened PR/MR's findings again.
-// shortcut: a scan of it still queued or running saves its findings open again; cancel those too if that shows up.
+// so its queued and running scans are canceled (as POST /v1/scans/{id}/cancel), and its open findings, and those
+// ignored by .beriteignore or VEX (else kept forever), turn fixed in one statement; 204. Ignores set by hand stay. The
+// delivery is remembered like hookScan's: a replay of it (same delivery id or body) within hookWindow answers 202
+// duplicate and fixes nothing, so it can't fix a reopened PR/MR's findings again.
+// shortcut: a scan already saving its results can't be canceled and saves its findings open again; fix them after
+// it if that shows up.
 func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte, provider, webURL string, pr int) {
 	h, canon, err := s.parseRepo(webURL)
 	if err != nil || h.Name != provider || pr < 1 {
@@ -231,12 +233,12 @@ func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte,
 		return
 	}
 	delivery, sum := hookKey(r, provider, body)
-	var fixed int64
+	var fixed, repoID int64
 	var url string
 	errSeen := errors.New("seen")
 	err = pgx.BeginFunc(r.Context(), s.Pool, func(tx pgx.Tx) error {
 		// a repo Berite doesn't know: nothing, not even the delivery's row (ErrNoRows → 204)
-		err := tx.QueryRow(r.Context(), `SELECT url FROM repo WHERE lower(url) = lower($1) AND provider = $2`, canon, provider).Scan(&url)
+		err := tx.QueryRow(r.Context(), `SELECT id, url FROM repo WHERE lower(url) = lower($1) AND provider = $2`, canon, provider).Scan(&repoID, &url)
 		if err != nil {
 			return err
 		}
@@ -248,6 +250,9 @@ func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte,
 			ON CONFLICT DO NOTHING`, provider, delivery, sum[:])
 		if err == nil && tag.RowsAffected() == 0 {
 			return errSeen
+		}
+		if err == nil { // first, so a scan stopped here can't save its findings open after they turn fixed
+			_, err = tx.Exec(r.Context(), cancelScans+`repo_id = $1 AND pr = $2`, repoID, pr)
 		}
 		if err == nil {
 			// the CASE keeps an open finding's MCP restore mark, which the ignored_note CHECK allows

@@ -378,6 +378,19 @@ func TestReposAndHooks(t *testing.T) {
 	if code, _ := gitHub("pull_request", opened(12)); code != 429 {
 		t.Errorf("6th queued PR scan: %d, want 429", code)
 	}
+	// Closing a PR cancels its queued scan, which frees its place for another PR.
+	var closedScan int64
+	var status string
+	ownerPool.QueryRow(ctx, `SELECT id FROM scan WHERE repo_id = $1 AND pr = 11`, gh.ID).Scan(&closedScan)
+	if code, _ := gitHub("pull_request", fmt.Appendf(nil, `{"action":"closed","number":11,"pull_request":{"head":{"sha":"%s"}},%s}`, randHex(20), repoJSON)); code != 204 {
+		t.Errorf("PR #11 closed: %d, want 204", code)
+	}
+	if ownerPool.QueryRow(ctx, `SELECT status FROM scan WHERE id = $1`, closedScan).Scan(&status); status != "canceled" {
+		t.Errorf("closed PR's queued scan %d: %q, want canceled", closedScan, status)
+	}
+	if code, _ := gitHub("pull_request", opened(12)); code != 202 {
+		t.Errorf("PR #12 after PR #11 closed: %d, want 202", code)
+	}
 	ownerPool.Exec(ctx, `UPDATE scan SET status = 'running' WHERE repo_id = $1 AND ref = 'HEAD'`, gh.ID) // no queued HEAD scan to reuse
 	if code, sc := gitHub("push", push(randHex(20))); code != 202 || sc.PR != nil || *sc.Ref != "HEAD" || sc.Status != "queued" {
 		t.Errorf("push main with 5 queued PR scans: %d %+v, want 202 and a new HEAD scan", code, sc)

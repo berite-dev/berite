@@ -247,13 +247,18 @@ func (s *Service) opAPI(ctx context.Context, method, path string, in, out any) (
 // apiAnswer decodes an integration's 2xx answer into out under jsonstream's caps (2 MiB and 50,000 items per value,
 // 1 MiB per string): the server isn't trusted with the 64 MiB worker, where a 3-byte {} item becomes a ~100-byte
 // struct. An out of type func(*json.Decoder, *jsonstream.Guard) error walks an unpaged list itself, element by element.
-func apiAnswer(body io.Reader, out any) error {
+func apiAnswer(body io.Reader, out any) (err error) {
 	g := &jsonstream.Guard{R: io.LimitReader(body, 16<<20)}
 	dec := json.NewDecoder(g)
 	if walk, ok := out.(func(*json.Decoder, *jsonstream.Guard) error); ok {
-		return walk(dec, g)
+		err = walk(dec, g)
+	} else {
+		err = g.Decode(dec, out)
 	}
-	return g.Decode(dec, out)
+	if err != nil && g.Limit != nil {
+		err = fmt.Errorf("%w: %w", queue.ErrNoRetry, err) // a retry reads the same answer over the same cap
+	}
+	return err
 }
 
 // opClass is err's class and message ("" when nil).

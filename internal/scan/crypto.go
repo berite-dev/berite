@@ -470,11 +470,15 @@ const maxCryptoPaths = 1 << 20
 func cryptoFiles(dir string) (files map[string]bool, more bool) {
 	files = map[string]bool{}
 	size := 0
-	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() && slices.Contains([]string{".pem", ".der", ".crt", ".cer", ".key"}, strings.ToLower(filepath.Ext(p))) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return files, false
+	}
+	defer root.Close()
+	walkRoot(root, ".", func(p string, d fs.DirEntry, err error) error { // in batches: an image's author fills folders
+		if err == nil && d.Type().IsRegular() && slices.Contains([]string{".pem", ".der", ".crt", ".cer", ".key"}, strings.ToLower(path.Ext(p))) {
 			if fi, err := d.Info(); err == nil {
-				rel, _ := filepath.Rel(dir, p)
-				_, name, _ := strings.Cut(filepath.ToSlash(rel), "/") // drop the layer folder
+				_, name, _ := strings.Cut(p, "/") // drop the layer folder
 				f := "/" + clean(oneLine(name), maxPath)
 				if _, ok := files[f]; !ok {
 					if size += len(f); size > maxCryptoPaths {
