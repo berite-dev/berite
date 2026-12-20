@@ -432,7 +432,7 @@ func vexRoom(ctx context.Context, tx pgx.Tx, asset string, d *vexDoc) error {
 		return err
 	}
 	if err := tx.QueryRow(ctx, `SELECT count(*), $2::bigint + coalesce(sum(octet_length(array_to_string(s.vulns, '')) + octet_length(s.justification) +
-		octet_length(s.note) + octet_length(s.action)), 0) FROM vex_statement s JOIN vex_document d ON d.id = s.document_id WHERE d.asset = $1`,
+		octet_length(s.note) + octet_length(s.action) + octet_length(s.vers)), 0) FROM vex_statement s JOIN vex_document d ON d.id = s.document_id WHERE d.asset = $1`,
 		asset, stored).Scan(&n, &stored); err != nil {
 		return err
 	}

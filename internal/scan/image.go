@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/berite-dev/berite/internal/docker"
+	"github.com/berite-dev/berite/internal/jsonstream"
 	"github.com/berite-dev/berite/internal/queue"
 	"github.com/berite-dev/berite/internal/sarif"
 	"github.com/berite-dev/berite/internal/web"
@@ -279,22 +280,14 @@ func (s *Service) imageChecks(ctx context.Context, asset, blob, tar, user string
 	}); err != nil {
 		return 0, nil, cr, err
 	}
-	b, err := root.ReadFile(imageConfig)
+	f, err := root.Open(imageConfig)
 	if err != nil {
 		return 0, nil, cr, err
 	}
-	var cfg struct {
-		History []struct {
-			CreatedBy string `json:"created_by"`
-		}
-	}
-	json.Unmarshal(b, &cfg) // a config Trivy can't read fails its run below
-	var lines []string
-	for _, h := range cfg.History {
-		lines = append(lines, h.CreatedBy)
-	}
 	// Trivy rebuilds a Dockerfile from these lines and honours the image author's inline ignore comments in it.
-	if g := ignoreGap(imageConfig, []byte(strings.Join(lines, "\n"))); g.Count > 0 {
+	g := ignoreGap(imageConfig, imageHistory(f))
+	f.Close()
+	if g.Count > 0 {
 		gaps = append(gaps, g)
 	}
 	os.RemoveAll(dir) // one unpacked copy of the image on disk at a time
@@ -522,6 +515,27 @@ func unpackLayers(file, dst string, maxBytes int64, toNobody bool) (labels []str
 	return labels, err
 }
 
+// imageHistory reads an image config's history as Trivy rebuilds a Dockerfile from it: each created_by, one per
+// line. It streams the entries, so the step holds about the config's size, not a string header per entry.
+func imageHistory(r io.Reader) []byte {
+	var b bytes.Buffer
+	jsonstream.Each(r, func(dec *json.Decoder) error { // a config Trivy can't read fails its run
+		var h struct {
+			CreatedBy string `json:"created_by"`
+		}
+		err := dec.Decode(&h)
+		if te := (*json.UnmarshalTypeError)(nil); errors.As(err, &te) {
+			err = nil // the entry is read whole: the next one is still checked, as json.Unmarshal would
+		}
+		if err == nil {
+			b.WriteString(h.CreatedBy)
+			b.WriteByte('\n')
+		}
+		return err
+	}, "history")
+	return b.Bytes()
+}
+
 // imageSize reads the exported image tarball and fails image_too_large if its layers would unpack to more than
 // maxBytes or maxFiles entries (summed over layers: Syft unpacks each one into tmp), image_unsupported if a layer can't
 // be read here. A layer is any blob that reads as a tar, plain or gzip; JSON blobs (manifest, config) are not tars.
@@ -535,7 +549,7 @@ func imageSize(file string, maxBytes, maxFiles int64) error {
 	bad := func(format string, a ...any) error {
 		return &classErr{"image_unsupported", fmt.Errorf("%w: "+format, append([]any{queue.ErrNoRetry}, a...)...)}
 	}
-	var size, files int64
+	left, files := maxBytes, int64(0) // a budget counted down: a sum of declared sizes up to 2^63-1 would wrap
 	outer := tarpkg.NewReader(f)
 	for {
 		h, err := outer.Next()
@@ -566,7 +580,7 @@ func imageSize(file string, maxBytes, maxFiles int64) error {
 			} else if err != nil {
 				return bad("layer %s: %w", h.Name, err)
 			}
-			if size, files = size+max(e.Size, 0), files+1; size > maxBytes || files > maxFiles {
+			if left, files = left-max(e.Size, 0), files+1; left < 0 || files > maxFiles {
 				return &classErr{"image_too_large", fmt.Errorf("%w: image layers unpack to over BERITE_IMAGE_MAX_BYTES (%d) or BERITE_IMAGE_MAX_FILES (%d)",
 					queue.ErrNoRetry, maxBytes, maxFiles)}
 			}

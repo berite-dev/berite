@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/berite-dev/berite/internal/ai"
+	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
 // summaryMarker starts Berite's PR/MR comment, so the next scan of that PR/MR edits it instead of adding one.
@@ -140,22 +141,29 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64, hints bool) er
 	}
 	var own int64
 	for page := 1; page <= 20 && own == 0; page++ { // ≤ 2,000 comments
-		var items []struct {
-			ID     int64
-			Body   string
-			User   struct{ Login string }    // GitHub
-			Author struct{ Username string } // GitLab
+		// streamed, each comment under jsonstream's per-value caps: commenters write the bodies, and Gitea's list is unpaged
+		n := 0
+		each := func(dec *json.Decoder, g *jsonstream.Guard) error {
+			return jsonstream.Array(dec, func() error {
+				var it struct {
+					ID     int64
+					Body   string
+					User   struct{ Login string }    // GitHub
+					Author struct{ Username string } // GitLab
+				}
+				if err := g.Decode(dec, &it); err != nil {
+					return err
+				}
+				if n++; own == 0 && cmp.Or(it.User.Login, it.Author.Username) == who && strings.HasPrefix(it.Body, summaryMarker) {
+					own = it.ID
+				}
+				return nil
+			})
 		}
-		if err := s.gitAPI(ctx, h, http.MethodGet, listPath+"&page="+strconv.Itoa(page), nil, &items); err != nil {
+		if err := s.gitAPI(ctx, h, http.MethodGet, listPath+"&page="+strconv.Itoa(page), nil, each); err != nil && own == 0 {
 			return err
 		}
-		for _, it := range items {
-			if cmp.Or(it.User.Login, it.Author.Username) == who && strings.HasPrefix(it.Body, summaryMarker) {
-				own = it.ID
-				break
-			}
-		}
-		if len(items) < 100 || provider == "gitea" { // Gitea ignores page and returns every comment at once
+		if n < 100 || provider == "gitea" { // Gitea ignores page and returns every comment at once
 			break
 		}
 	}
@@ -594,5 +602,5 @@ func (s *Service) gitAPI(ctx context.Context, h *GitHost, method, path string, i
 	if out == nil {
 		return nil
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(out)
+	return apiAnswer(resp.Body, out)
 }

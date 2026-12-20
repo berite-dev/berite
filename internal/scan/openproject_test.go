@@ -1,14 +1,19 @@
 package scan
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
 // TestOpenProjectSettings: the api and the worker refuse to start on a BERITE_OPENPROJECT_* value OpenProject or
@@ -207,5 +212,33 @@ func TestOpMsg(t *testing.T) {
 	got := s.opMsg(m)
 	if strings.Contains(got, tok[:8]) || utf8.RuneCountInString(got) > 300 {
 		t.Errorf("opMsg = %q, want no part of the token", got)
+	}
+}
+
+// TestOpAnswerCaps: an answer over jsonstream's item cap is refused as openproject_error before it is built, a normal
+// one is still found, and opProjects keeps the 100 a page it asks for, so its 500 max holds.
+func TestOpAnswerCaps(t *testing.T) {
+	flood := false
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v3/projects":
+			w.Write([]byte(`{"total":1000,"_embedded":{"elements":[` + strings.TrimSuffix(strings.Repeat(`{"_type":"Project","id":9,"identifier":"p","name":"p"},`, 200), ",") + `]}}`))
+		case flood:
+			w.Write([]byte(`{"_embedded":{"elements":[` + strings.TrimSuffix(strings.Repeat("{},", 2*jsonstream.MaxItems), ",") + `]}}`))
+		default:
+			w.Write([]byte(`{"_embedded":{"elements":[{"id":3,"subject":"` + opMarker(7) + ` x"}]}}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	s := &Service{OpenProject: OpenProject{URL: srv.URL, Token: "t", client: srv.Client()}}
+	if wp, err := s.opFind(context.Background(), 7); err != nil || wp == nil || wp.ID != 3 {
+		t.Errorf("normal answer: %+v %v", wp, err)
+	}
+	flood = true
+	if wp, err := s.opFind(context.Background(), 7); func() bool { c, _ := s.opClass(err); return wp != nil || c != "openproject_error" }() {
+		t.Errorf("%d items: %+v %v", 2*jsonstream.MaxItems, wp, err)
+	}
+	if ps, err := s.opProjects(context.Background()); err != nil || len(ps) != 500 {
+		t.Errorf("projects: %d %v", len(ps), err)
 	}
 }

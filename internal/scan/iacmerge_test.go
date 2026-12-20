@@ -31,7 +31,7 @@ func TestIaCEcosystem(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if _, _, og, _, invalid, _, _ := sastTargets(r); !og || !slices.Equal(invalid, []string{"bad.yaml"}) {
+	if _, _, og, _, invalid, _, _, _ := sastTargets(r); !og || !slices.Equal(invalid, []string{"bad.yaml"}) {
 		t.Errorf("Dockerfile + bad.yaml: og %v, invalid %v", og, invalid)
 	}
 	if c, e := gapOf("k8s/a.yml"); c != "iac" || e != "YAML" {

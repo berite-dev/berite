@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // mxFakeToken is a fake Matrix access token, made at run time.
@@ -332,5 +335,49 @@ func TestMatrixClient(t *testing.T) {
 	if _, class, msg := s.mx(context.Background(), s.chatClient(), "GET", "/account/whoami", nil, nil); class != "chat_error" || f.count("GET /account/whoami") != before+1 ||
 		msg != "M_LIMIT_EXCEEDED: Too Many Requests" {
 		t.Errorf("429 for 4 min: %q %q, %d calls", class, msg, f.count("GET /account/whoami")-before)
+	}
+}
+
+// TestMatrixSyncCap: a /sync answer with more than mxMax events in one list or rooms in one map, or an oversized
+// sync position, is refused as chat_error before it is built; a filter-sized answer is read (then the position can't
+// be stored: no database).
+func TestMatrixSyncCap(t *testing.T) {
+	tok := mxFakeToken()
+	f, srv := newFakeHS(t, tok)
+	s := matrixService(t, srv, tok)
+	s.Chat.Channels = []string{"!r:example.org"}
+	pool, err := pgxpool.New(context.Background(), "postgres://x@127.0.0.1:1/x?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	s.Pool = pool
+	f.on("GET /account/whoami", answer(200, `{"user_id":"@berite:example.org"}`))
+	f.on("POST /join/", answer(200, `{}`))
+	events := func(n int) string { return strings.TrimSuffix(strings.Repeat("{},", n), ",") }
+	rooms := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, `"!%d:example.org":{},`, i)
+		}
+		return strings.TrimSuffix(b.String(), ",")
+	}
+	for _, c := range []struct {
+		name, body string
+		synced     bool
+		msg        string
+	}{
+		{"20 events", `{"next_batch":"s1","rooms":{"join":{"!r:example.org":{"timeline":{"events":[` + events(20) + `]}}}}}`, true, "storing the sync position"},
+		{"101 events", `{"next_batch":"s1","rooms":{"join":{"!r:example.org":{"timeline":{"events":[` + events(mxMax+1) + `]}}}}}`, false, "over 100 items"},
+		{"101 state events", `{"next_batch":"s1","rooms":{"join":{"!r:example.org":{"state":{"events":[` + events(mxMax+1) + `]}}}}}`, false, "over 100 items"},
+		{"101 joined rooms", `{"next_batch":"s1","rooms":{"join":{` + rooms(mxMax+1) + `}}}`, false, "over 100 items"},
+		{"101 left rooms", `{"next_batch":"s1","rooms":{"leave":{` + rooms(mxMax+1) + `}}}`, false, "over 100 items"},
+		{"long position", `{"next_batch":"` + strings.Repeat("s", 1025) + `"}`, false, "sync position is over 1 KiB"},
+	} {
+		f.on("GET /sync", answer(200, c.body))
+		synced, class, msg := (&mxSync{s: s, cl: s.chatClient(), told: map[string]bool{}}).listen(context.Background())
+		if synced != c.synced || class != "chat_error" || !strings.Contains(msg, c.msg) {
+			t.Errorf("%s: synced %v, %s %q", c.name, synced, class, msg)
+		}
 	}
 }

@@ -395,10 +395,21 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 // vendored crates, vendored Go modules and CocoaPods dirs Opengrep leaves out on purpose (rustSkipDir, goVendorDir,
 // podsDir), each safe to pass
 // as an --exclude pattern. scripts maps the executable extension-less Ruby, JavaScript, PHP, Python, Elixir, Lua, Hack and
-// shell scripts to their ecosystem; Opengrep reads them only if it knows their #! line (unreadScripts).
-func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []string, scripts map[string]string) {
+// shell scripts to their ecosystem; Opengrep reads them only if it knows their #! line (unreadScripts). over: the
+// listed names passed maxTargetBytes, so every list is nil and Opengrep must not run (a PR author picks the file
+// count and path length).
+func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []string, scripts map[string]string, over bool) {
 	scripts = map[string]string{}
 	var others []string // entries named like a skip dir but not skipped: an --exclude pattern matching them would hide them
+	held := 0
+	add := func(l *[]string, p string) bool { // false once over: every list is dropped then
+		held += len(p) + 32 // + the string header and slice slack
+		over = over || held > maxTargetBytes
+		if !over && l != nil {
+			*l = append(*l, p)
+		}
+		return !over
+	}
 	walk := func(dir string, skipping bool) {
 		fs.WalkDir(root.FS(), dir, func(p string, d fs.DirEntry, err error) error {
 			switch {
@@ -408,10 +419,10 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 				return fs.SkipDir
 			case skipping && p != dir && rustSkipNames[d.Name()]:
 				if d.IsDir() && (rustSkipDir(root, p) || goVendorDir(root, p) || podsDir(root, p)) {
-					skip = append(skip, p)
+					add(&skip, p)
 					return fs.SkipDir
 				}
-				others = append(others, p)
+				add(&others, p)
 			}
 			switch {
 			case !d.Type().IsRegular():
@@ -420,25 +431,29 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 			case d.Name() == "go.mod":
 				gomod = true
 			case unparsedCode(p) || phpInclude(root, p) || visualforce(root, p) || nginxLua(root, p):
-				og, unparsed = true, append(unparsed, p)
+				og = true
+				add(&unparsed, p)
 			case path.Ext(p) == "":
 				eco := scriptEcosystem(root, p)
 				// Opengrep reads such a script only when it is executable
 				if fi, err := d.Info(); eco != "" && err == nil && fi.Mode()&0o111 != 0 {
-					og, scripts[p] = true, eco
+					if og = true; add(nil, p) {
+						scripts[p] = eco
+					}
 				} else if eco == "Ruby" {
-					og, unparsed = true, append(unparsed, p)
+					og = true
+					add(&unparsed, p)
 				}
 			}
 			if d.Type().IsRegular() && (codeEcosystem(p) != "" || iacEcosystem(p) != "") {
 				og = true
 				if strings.HasSuffix(p, ".blade.php") || slices.Contains(templateExts, path.Ext(p)) {
-					unparsed = append(unparsed, p)
+					add(&unparsed, p)
 				}
 				// shortcut: executable extension-less scripts (also read by Opengrep) are not checked for UTF-8
 				if fi, err := d.Info(); err == nil && fi.Size() <= opengrepMaxBytes {
 					if b, err := root.ReadFile(p); err == nil && !utf8.Valid(b) {
-						invalid = append(invalid, p)
+						add(&invalid, p)
 					}
 				}
 			}
@@ -457,8 +472,15 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 			walk(p, false)
 		}
 	}
-	return py, gomod, og, unparsed, invalid, kept, scripts
+	if over {
+		return py, gomod, og, nil, nil, nil, nil, true
+	}
+	return py, gomod, og, unparsed, invalid, kept, scripts, false
 }
+
+// maxTargetBytes bounds the names sastTargets lists (about 2x that live in runSAST): the worker has 64 MiB. A var for
+// the test.
+var maxTargetBytes = 8 << 20
 
 // rustSkipNames are the directory names rustSkipDir, goVendorDir and podsDir may skip; maxRustSkips bounds the
 // --exclude flags of one run.
@@ -1259,7 +1281,7 @@ func (s *Service) mergedFiles(ctx context.Context, asset string) (map[string]map
 // files are iac findings, joined to this scan's Trivy findings in trivy (file → spans) and never under the threshold.
 func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user string, droot *os.Root, checkDir func() error,
 	trivy map[string][]iacSpan, upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, nr *sastNotReported, err error) {
-	py, gomod, og, unparsed, invalid, rustSkip, scripts := sastTargets(droot)
+	py, gomod, og, unparsed, invalid, rustSkip, scripts, over := sastTargets(droot)
 	var vues []string // Vue components: their script blocks go to vueDir for the JavaScript and TypeScript rules
 	unparsed = slices.DeleteFunc(unparsed, func(p string) bool {
 		if path.Ext(p) == ".vue" {
@@ -1295,6 +1317,14 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 	m := sastMerger{seed: maphash.MakeSeed(), at: map[sastSpot][]string{}, trivy: trivy}
 	blind = map[string][]string{}
 	nr = &sastNotReported{ByTool: map[string]*int{"bandit": new(int), "gosec": new(int), "opengrep": new(int)}, Min: s.sastMin()}
+	if over { // too many names to list: Opengrep skips this scan, as drop() does over a cap
+		og = false
+		what := fmt.Sprintf("file list was over %d MB", maxTargetBytes>>20)
+		gaps = append(gaps, coverageGap{File: ".", Check: "code", Ecosystem: "Code", Count: 1, Examples: []string{what},
+			Reason: fmt.Sprintf(capGapReason, opengrep.title, what), blind: true})
+		blind["opengrep"] = []string{"."}
+		nr.ByTool["opengrep"] = nil
+	}
 	// Rust build output, vendored crates, vendored Go modules and CocoaPods dirs are left out on purpose (rustSkipDir,
 	// goVendorDir, podsDir): unseen, so their earlier findings stay open, and one non-blind gap per kind shows the skip.
 	// "=" so a dir named -x is no option.

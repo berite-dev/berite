@@ -593,26 +593,26 @@ func TestSASTTargets(t *testing.T) {
 	os.MkdirAll(filepath.Join(dir, "node_modules", "x"), 0o700)
 	os.WriteFile(filepath.Join(dir, "node_modules", "x", "index.js"), nil, 0o600)
 	os.WriteFile(filepath.Join(dir, "README.md"), nil, 0o600)
-	if py, gomod, og, _, _, _, _ := sastTargets(open()); py || gomod || og {
+	if py, gomod, og, _, _, _, _, _ := sastTargets(open()); py || gomod || og {
 		t.Errorf("node_modules only: %v %v %v", py, gomod, og)
 	}
 	os.WriteFile(filepath.Join(dir, "main.py"), nil, 0o600)
-	if py, gomod, og, _, _, _, _ := sastTargets(open()); !py || gomod || !og {
+	if py, gomod, og, _, _, _, _, _ := sastTargets(open()); !py || gomod || !og {
 		t.Errorf("py + node_modules: %v %v %v", py, gomod, og)
 	}
 	os.WriteFile(filepath.Join(dir, "app.tsx"), nil, 0o600)
-	if _, _, og, _, _, _, _ := sastTargets(open()); !og {
+	if _, _, og, _, _, _, _, _ := sastTargets(open()); !og {
 		t.Error("app.tsx not seen")
 	}
 	os.Remove(filepath.Join(dir, "app.tsx"))
 	os.WriteFile(filepath.Join(dir, "user.rb"), nil, 0o600)
-	if _, _, og, unparsed, _, _, _ := sastTargets(open()); !og || len(unparsed) != 0 {
+	if _, _, og, unparsed, _, _, _, _ := sastTargets(open()); !og || len(unparsed) != 0 {
 		t.Errorf("user.rb: %v %v", og, unparsed)
 	}
 	os.Remove(filepath.Join(dir, "user.rb"))
 	os.WriteFile(filepath.Join(dir, "show.html.erb"), nil, 0o600)
 	os.WriteFile(filepath.Join(dir, "Rakefile"), nil, 0o600)
-	if _, _, og, unparsed, _, _, _ := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Rakefile show.html.erb]" {
+	if _, _, og, unparsed, _, _, _, _ := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Rakefile show.html.erb]" {
 		t.Errorf("erb + Rakefile: %v %v", og, unparsed)
 	}
 	// HAML, Gemfile and a non-executable ruby script are listed (an executable one is a script: a gap only if
@@ -627,7 +627,7 @@ func TestSASTTargets(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "show.html.erb"), []byte("<p>caf\xe9</p>"), 0o600)
 	os.WriteFile(filepath.Join(dir, "ok.js"), []byte("// café\n"), 0o600)
 	os.WriteFile(filepath.Join(dir, "x.py"), []byte("# caf\xe9\n"), 0o600)
-	if _, _, og, unparsed, invalid, _, scripts := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Gemfile Rakefile a.html.haml plain show.html.erb]" ||
+	if _, _, og, unparsed, invalid, _, scripts, _ := sastTargets(open()); !og || fmt.Sprint(unparsed) != "[Gemfile Rakefile a.html.haml plain show.html.erb]" ||
 		fmt.Sprint(invalid) != "[l1.rb show.html.erb x.py]" || fmt.Sprint(scripts) != "map[tool:Ruby]" {
 		t.Errorf("Ruby targets and unparsed files: %v %v %v %v", og, unparsed, invalid, scripts)
 	}
@@ -672,7 +672,7 @@ func TestUnreadJSScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	_, _, og, unparsed, _, _, scripts := sastTargets(r)
+	_, _, og, unparsed, _, _, scripts, _ := sastTargets(r)
 	if !og || unparsed != nil || fmt.Sprint(scripts) != "map[bin/b:JavaScript bin/node2:JavaScript bin/r:Ruby bin/sh:Bash d:JavaScript]" {
 		t.Fatalf("og %v unparsed %v scripts %v", og, unparsed, scripts)
 	}
@@ -698,7 +698,7 @@ func TestSASTTargetsBashJSON(t *testing.T) {
 		dir := t.TempDir()
 		os.WriteFile(filepath.Join(dir, file), []byte("x\n"), 0o600)
 		r, _ := os.OpenRoot(dir)
-		_, _, og, _, _, _, _ := sastTargets(r)
+		_, _, og, _, _, _, _, _ := sastTargets(r)
 		r.Close()
 		if og != want {
 			t.Errorf("%s alone: og %v", file, og)
@@ -715,7 +715,7 @@ func TestSASTTargetsBashJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if _, _, og, _, _, _, scripts := sastTargets(r); !og || fmt.Sprint(scripts) != "map[deploy:Bash run:Bash]" {
+	if _, _, og, _, _, _, scripts, _ := sastTargets(r); !og || fmt.Sprint(scripts) != "map[deploy:Bash run:Bash]" {
 		t.Errorf("og %v scripts %v", og, scripts)
 	}
 }
@@ -735,7 +735,7 @@ func TestSASTTargetsRust(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer r.Close()
-		_, _, og, _, invalid, skip, _ := sastTargets(r)
+		_, _, og, _, invalid, skip, _, _ := sastTargets(r)
 		return og, invalid, skip
 	}
 	put("vendor/x/lib.rs", "fn x() {}\n") // no Cargo.toml yet: scanned
@@ -789,7 +789,7 @@ func TestObjCHeaderGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	_, _, og, _, _, skip, _ := sastTargets(r)
+	_, _, og, _, _, skip, _, _ := sastTargets(r)
 	sg := skipGaps(r, skip)
 	if !og || fmt.Sprint(skip) != "[ios/Pods]" || len(sg) != 1 || sg[0].Ecosystem != "CocoaPods" || sg[0].Reason != podsGapReason ||
 		fmt.Sprint(sg[0].Examples) != "[ios/Pods]" || sg[0].blind || codeEcosystem("c/include/a.h") != "C" {
@@ -840,7 +840,7 @@ func TestSASTTargetsPHP(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer r.Close()
-		_, _, og, unparsed, _, _, scripts := sastTargets(r)
+		_, _, og, unparsed, _, _, scripts, _ := sastTargets(r)
 		return og, unparsed, scripts
 	}
 	put("app/Http/UserController.php", "<?php\n", 0o600)
@@ -888,7 +888,7 @@ func TestSASTTargetsJVM(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer r.Close()
-		_, _, og, unparsed, _, _, _ := sastTargets(r)
+		_, _, og, unparsed, _, _, _, _ := sastTargets(r)
 		return og, unparsed
 	}
 	put("build.sbt")
@@ -947,7 +947,7 @@ func TestSASTTargetsDotnet(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer r.Close()
-		_, _, og, unparsed, _, _, _ := sastTargets(r)
+		_, _, og, unparsed, _, _, _, _ := sastTargets(r)
 		return og, unparsed
 	}
 	for _, p := range []string{"src/Api/UserController.cs", "src/App/Module1.vb", "force-app/classes/Svc.cls", "force-app/triggers/T.trigger"} {
@@ -1018,7 +1018,7 @@ func TestSASTTargetsPythonGo(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer r.Close()
-		py, gomod, og, unparsed, _, skip, scripts = sastTargets(r)
+		py, gomod, og, unparsed, _, skip, scripts, _ = sastTargets(r)
 		return py, gomod, og, unparsed, skip, scripts, skipGaps(r, append(skip, "crate/target"))
 	}
 	py, gomod, og, unparsed, skip, scripts, gaps := run()
@@ -1067,7 +1067,7 @@ func TestSASTTargetsNative(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer r.Close()
-		_, _, og, unparsed, _, _, _ := sastTargets(r)
+		_, _, og, unparsed, _, _, _, _ := sastTargets(r)
 		return og, unparsed
 	}
 	for _, p := range []string{"src/main.c", "include/util.h", "src/engine.cpp", "Sources/App/routes.swift", "lib/main.dart"} {
@@ -1130,7 +1130,7 @@ func TestSASTTargetsBeamSol(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer r.Close()
-		_, _, og, unparsed, _, _, scripts := sastTargets(r)
+		_, _, og, unparsed, _, _, scripts, _ := sastTargets(r)
 		return og, unparsed, scripts
 	}
 	for _, p := range []string{"lib/app.ex", "contracts/Vault.sol", "src/init.lua"} {
@@ -1196,7 +1196,7 @@ func TestSASTTargetsRare(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer r.Close()
-		_, _, og, unparsed, _, _, scripts := sastTargets(r)
+		_, _, og, unparsed, _, _, scripts, _ := sastTargets(r)
 		return og, unparsed, scripts
 	}
 	for _, p := range []string{"src/app/core.clj", "src/server.cr", "src/App.jl", "bin/main.ml", "R/plumber.R"} {
@@ -1262,7 +1262,7 @@ func TestSASTTargetsTemplates(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer r.Close()
-		_, _, og, unparsed, _, _, _ := sastTargets(r)
+		_, _, og, unparsed, _, _, _, _ := sastTargets(r)
 		return og, unparsed
 	}
 	for _, p := range []string{"site/index.html", "app/src/main/AndroidManifest.xml"} {
@@ -1306,7 +1306,7 @@ func TestSASTTargetsVue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	_, _, og, unparsed, _, _, _ := sastTargets(r)
+	_, _, og, unparsed, _, _, _, _ := sastTargets(r)
 	if !og || fmt.Sprint(unparsed) != "[src/App.vue src/components/Card.vue src/components/Nav.vue]" {
 		t.Errorf("og %v unparsed %v", og, unparsed)
 	}
@@ -1358,7 +1358,7 @@ func TestSASTTargetsRare2(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer r.Close()
-		_, _, og, unparsed, _, _, scripts := sastTargets(r)
+		_, _, og, unparsed, _, _, scripts, _ := sastTargets(r)
 		return og, unparsed, scripts
 	}
 	for _, p := range []string{"src/Router.hack", "sources/pool.move", "circuits/eddsa.circom"} {

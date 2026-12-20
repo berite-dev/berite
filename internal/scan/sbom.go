@@ -301,9 +301,10 @@ func (p *sbomReader) cdxComponent(at string) (*sbomComponent, error) {
 		return nil, err
 	}
 	c.purl = trivyUpstream(c.purl, c.name, c.version, src)
-	// A VEX statement may name a component by a bom-ref that is no purl. shortcut: past the names' budget they are
-	// not kept, and such statements count as unmatched.
-	if bomRef != "" && c.purl != "" && !strings.HasPrefix(bomRef, "pkg:") && p.refText+len(bomRef)+len(c.purl) <= maxSBOMNameText {
+	// A VEX statement may name a component by a bom-ref that is no purl. shortcut: past the names' budget or
+	// maxSBOMComponents refs (file components are never counted) they are not kept, and such statements count as unmatched.
+	if bomRef != "" && c.purl != "" && !strings.HasPrefix(bomRef, "pkg:") && len(p.vex.refs) < maxSBOMComponents &&
+		p.refText+len(bomRef)+len(c.purl) <= maxSBOMNameText {
 		if p.vex.refs == nil {
 			p.vex.refs = map[string]string{}
 		}

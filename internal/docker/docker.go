@@ -351,7 +351,13 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	}
 	defer resp.Body.Close()
 	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
+		// an image's author writes most of an inspect answer (labels, env): 4 MiB, like docker-guard's own reads
+		lr := &io.LimitedReader{R: resp.Body, N: 4 << 20}
+		err := json.NewDecoder(lr).Decode(out)
+		if err != nil && lr.N == 0 {
+			err = fmt.Errorf("%s %s: Docker's answer is over 4 MiB", method, path)
+		}
+		return err
 	}
 	_, err = io.Copy(io.Discard, resp.Body)
 	return err

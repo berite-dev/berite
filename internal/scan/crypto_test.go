@@ -240,9 +240,16 @@ func TestCryptoFormatChange(t *testing.T) {
 
 // TestCryptoRetained: a hostile report just under maxCryptoOutput (certificates copied to 100 files each, under
 // ~3 KB paths of 3-byte characters, as in the review's 56 MB image) stays well inside the worker's 48 MiB GOMEMLIMIT
-// once parsed and turned into findings and export components: live heap growth at most 24 MiB.
+// once parsed and turned into findings and export components: live heap growth at most 24 MiB. Paths of '<', '&' and
+// '>' (6 bytes each if the export escaped them for HTML) keep the export no larger than the report.
 func TestCryptoRetained(t *testing.T) {
-	deep := strings.Repeat(strings.Repeat("证", 84)+"/", 11)
+	for _, ch := range []string{"证", "<&>"} {
+		t.Run(ch, func(t *testing.T) { cryptoRetained(t, ch) })
+	}
+}
+
+func cryptoRetained(t *testing.T, ch string) {
+	deep := strings.Repeat(strings.Repeat(ch, 84)+"/", 11)
 	var b strings.Builder
 	b.WriteString(`{"bomFormat": "CycloneDX", "specVersion": "1.7", "components": [`)
 	comp := func(i int) string {
@@ -282,7 +289,7 @@ func TestCryptoRetained(t *testing.T) {
 	r, err := (&Service{}).cryptoResult("fx:1", doc, nil, nil, false, goldenNow)
 	kept := live() - before
 	t.Logf("report %.1f MiB, %d assets, %d export bytes: heap %+.1f MiB", float64(len(rep))/(1<<20), len(doc.assets), len(r.comps), float64(kept)/(1<<20))
-	if err != nil || r.inv == nil || r.inv.Certificates != len(doc.assets) || kept > 24<<20 { // half the worker's GOMEMLIMIT; 56 MB of report kept 108.8 MiB
+	if err != nil || r.inv == nil || r.inv.Certificates != len(doc.assets) || kept > 24<<20 || len(r.comps) > len(rep) { // half the worker's GOMEMLIMIT; 56 MB of report kept 108.8 MiB
 		t.Errorf("%v: inventory %+v, %d bytes kept", err, r.inv, kept)
 	}
 	runtime.KeepAlive(rep) // freed mid-measurement it would hide what parsing keeps

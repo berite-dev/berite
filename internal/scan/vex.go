@@ -29,8 +29,9 @@ const (
 	maxVEXNote       = 500     // characters of a justification, note, action or author: the finding's note limit
 	maxVEXID         = 256     // characters of a vulnerability id
 	maxVEXDocID      = 1 << 10 // bytes: with the asset it stays under Postgres's btree row limit (UNIQUE (asset, doc_id))
-	maxVEXStored     = 8 << 20 // bytes of ids and text a document stores: each package's row holds its statement's again
+	maxVEXStored     = 8 << 20 // bytes of ids, text and ranges a document stores: each package's row holds its statement's again
 	maxVEXDocs       = 1_000   // documents per asset, its SBOM's included: a list holds each one's id and author
+	maxVEXRange      = 4 << 10 // bytes of a vers range: applying re-parses it per matching finding
 )
 
 // vexDoc is one parsed VEX document; Unmatched counts the packages no statement could be made for (a CPE, a
@@ -43,7 +44,7 @@ type vexDoc struct {
 	Issued     time.Time // zero = not given
 	Statements []vexStatement
 	Unmatched  int
-	stored     int // bytes of the statements' ids and text, against maxVEXStored
+	stored     int // bytes of the statements' ids, text and ranges, against maxVEXStored
 }
 
 // vexStatement is one status for one package. PURL is normalised by vexPURL: without a version it covers every
@@ -388,7 +389,11 @@ func (v *vexJSON) cyclonedx(d *vexDoc, issued time.Time) error {
 // add appends st for the package purl at version, in the vers range rng, or as purl says when both are "". A
 // package it can't name (not a valid purl, version or range) is counted unmatched.
 func (d *vexDoc) add(st vexStatement, purl, version, rng string) error {
-	if _, ok := parseVers(rng); !validPURL(purl) || version != "" && !plainRef(version, maxSBOMText) || rng != "" && !ok {
+	ok := len(rng) <= maxVEXRange // parsed only under the cap: one 1 MB range allocates ~60 MB
+	if ok {
+		_, ok = parseVers(rng)
+	}
+	if !validPURL(purl) || version != "" && !plainRef(version, maxSBOMText) || rng != "" && !ok {
 		d.Unmatched++
 		return nil
 	}
@@ -398,7 +403,7 @@ func (d *vexDoc) add(st vexStatement, purl, version, rng string) error {
 	for _, v := range st.Vulns {
 		d.stored += len(v)
 	}
-	if d.stored += len(st.Justification) + len(st.Note) + len(st.Action); d.stored > maxVEXStored {
+	if d.stored += len(st.Justification) + len(st.Note) + len(st.Action) + len(rng); d.stored > maxVEXStored {
 		return invalidVEX("the statements are over %d MiB once split per package", maxVEXStored>>20)
 	}
 	st.PURL, st.Range = vexPURL(purl), rng
