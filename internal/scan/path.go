@@ -41,6 +41,16 @@ func Resolve(root, p string) (string, error) {
 	}
 	real, err := filepath.EvalSymlinks(p)
 	if err != nil {
+		// the deepest ancestor that resolves decides, so a missing path behind a symlink that leaves the root reads
+		// as outside too and the answer never depends on what exists outside the root
+		for q := filepath.Dir(p); q != filepath.Dir(q); q = filepath.Dir(q) {
+			if r, err := filepath.EvalSymlinks(q); err == nil {
+				if !within(rootReal, r) {
+					return "", errOutside
+				}
+				break
+			}
+		}
 		return "", errors.New("path does not exist")
 	}
 	if !within(rootReal, real) {

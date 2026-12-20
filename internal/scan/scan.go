@@ -929,6 +929,46 @@ func (s *Service) Rekey(ctx context.Context) (int, error) {
 	if s.FPKey == nil {
 		return 0, nil
 	}
+	// Each scan's findings.sarif holds fingerprintCol's value from scan time: key its plain values (64 hex digits;
+	// h1: ones stay) before the rows, so a start cut short redoes the files while rows are still unkeyed.
+	var legacy bool
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM finding WHERE key NOT LIKE 'h1:%')`).Scan(&legacy); err != nil {
+		return 0, err
+	}
+	var sarifs []string
+	if legacy && s.BlobDir != "" {
+		sarifs, _ = filepath.Glob(filepath.Join(s.BlobDir, "scans", "*", "findings.sarif"))
+	}
+	const fpTag = `"` + sarif.FingerprintKey + `":"`
+	for _, p := range sarifs {
+		in, err := os.Open(p)
+		if err == nil {
+			err = writeFile(p, func(w io.Writer) error {
+				br := bufio.NewReader(in)
+				for {
+					line, rerr := br.ReadString('\n') // sarif.Write puts one result per line
+					parts := strings.Split(line, fpTag)
+					for i, v := range parts[1:] {
+						if len(v) >= 64 && strings.Trim(v[:64], "0123456789abcdef") == "" {
+							parts[i+1] = s.fingerprint(v[:64]) + v[64:]
+						}
+					}
+					if _, err := io.WriteString(w, strings.Join(parts, fpTag)); err != nil || rerr == io.EOF {
+						return err
+					} else if rerr != nil {
+						return rerr
+					}
+				}
+			})
+			in.Close()
+		}
+		if err == nil {
+			err = os.Chmod(p, 0o640) // as writeSARIF: the api reads it through the group bit
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) { // gone: the scan was deleted meanwhile
+			return 0, fmt.Errorf("rekey %s: %w", p, err)
+		}
+	}
 	total := 0
 	// the merged sources' own keys first (same form as a finding key; no uniqueness to keep)
 	for {
@@ -1763,8 +1803,9 @@ func (s *Service) match(ctx context.Context, sbom, dbUser string, add func(repor
 }
 
 // fingerprintCol is the fingerprint clients may see (SARIF partialFingerprints, /v1/findings): the stored key,
-// except an unkeyed secret key (no BERITE_FINGERPRINT_KEY), which is guessable offline: NULL then.
-const fingerprintCol = `CASE WHEN f.kind <> 'secret' OR f.key LIKE 'h1:%' THEN f.key END`
+// except an unkeyed key (no BERITE_FINGERPRINT_KEY) over scanned content (secret: the span; sast, iac: the flagged
+// code, a hard-coded credential included), which is guessable offline: NULL then.
+const fingerprintCol = `CASE WHEN f.kind NOT IN ('secret', 'sast', 'iac') OR f.key LIKE 'h1:%' THEN f.key END`
 
 // writeSARIF exports what this scan reported: one result per finding it touched, listing every scanner
 // that reported it in this scan in properties.sources (sarifTools order). An ignored finding stays in, with a

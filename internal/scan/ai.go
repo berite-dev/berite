@@ -231,7 +231,7 @@ func (s *Service) askAI(ctx context.Context, id int64, action string, f *finding
 		return "", "off", a, ""
 	}
 	var used int64
-	if err := s.Pool.QueryRow(ctx, `SELECT coalesce(sum(prompt_tokens + completion_tokens), 0) FROM ai_result
+	if err := s.Pool.QueryRow(ctx, `SELECT coalesce(sum(greatest(prompt_tokens, 0) + greatest(completion_tokens, 0)), 0) FROM ai_result
 		WHERE created_at >= date_trunc('month', now(), 'UTC')`).Scan(&used); err != nil {
 		slog.Error("ai: token count", "id", id, "err", err)
 		return "", "internal_error", a, ""

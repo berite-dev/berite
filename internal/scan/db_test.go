@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net/http/httptest"
 	"os"
@@ -147,8 +148,36 @@ func TestFailStaleAndRekey(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A stored export keyed the same way: its plain values (a PR's keeps its suffix) become the rows' keyed ones.
+	s.BlobDir = t.TempDir()
+	export := filepath.Join(s.BlobDir, "scans", strconv.FormatInt(queued, 10), "findings.sarif")
+	os.MkdirAll(filepath.Dir(export), 0o700)
+	already := s.fingerprint(dupLegacy)
+	fps := []string{legacy, legacy + "#pr/7", already}
+	if err := writeFile(export, func(w io.Writer) error {
+		return sarif.Write(w, sarif.Tool{Name: "berite"}, nil, func(yield func(sarif.Out) bool) {
+			for i, fp := range fps {
+				yield(sarif.Out{RuleID: "r", Message: "m", URI: strconv.Itoa(i), Fingerprint: fp})
+			}
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Rekey(ctx); err != nil {
 		t.Fatal(err)
+	}
+	ef, _ := os.Open(export)
+	var gotFP []string
+	sarif.Each(ef, func(r *sarif.Result) error {
+		gotFP = append(gotFP, r.PartialFingerprints[sarif.FingerprintKey])
+		return nil
+	})
+	ef.Close()
+	if want := []string{s.fingerprint(legacy), s.fingerprint(legacy) + "#pr/7", already}; !slices.Equal(gotFP, want) {
+		t.Errorf("stored SARIF after rekey: %q, want %q", gotFP, want)
+	}
+	if fi, err := os.Stat(export); err != nil || fi.Mode().Perm() != 0o640 {
+		t.Errorf("stored SARIF after rekey: %v %v, want 0640", fi, err)
 	}
 	var keys []string
 	rows, _ := pool.Query(ctx, "SELECT key FROM finding WHERE asset = $1 ORDER BY key", tag+"/f")
@@ -228,7 +257,9 @@ func TestFindingsFingerprint(t *testing.T) { // /v1/findings carries SARIF's par
 	dep, keyed, unkeyed := key("dependency", asset, "pkg:npm/x", "CVE-1"), s.fingerprint(key("secret", asset, "a")), key("secret", asset, "b")
 	for _, f := range []struct{ key, kind, scanner, file string }{
 		{dep, "dependency", "grype", "package-lock.json"}, {dep, "dependency", "osv-scanner", "package-lock.json"},
-		{keyed, "secret", "gitleaks", "a"}, {unkeyed, "secret", "gitleaks", "b"}} {
+		{keyed, "secret", "gitleaks", "a"}, {unkeyed, "secret", "gitleaks", "b"},
+		// a code finding's plain key hashes the flagged line, a credential rule's literal included
+		{key("sast", asset, "opengrep", "r", "c", `PASSWORD = "x"`), "sast", "opengrep", "c"}, {key("sast", asset, "opengrep", "r", "d", "y"), "iac", "opengrep", "d"}} {
 		var fixedIn []string
 		if f.kind == "dependency" {
 			fixedIn = []string{"4.17.19", "4.17.21"}
@@ -258,8 +289,8 @@ func TestFindingsFingerprint(t *testing.T) { // /v1/findings carries SARIF's par
 			}
 		}
 	}
-	if want := map[string]string{"package-lock.json": dep, "a": keyed, "b": "-"}; !maps.Equal(got, want) {
-		t.Errorf("fingerprints %v, want %v (an unkeyed secret hash must not be exposed)", got, want)
+	if want := map[string]string{"package-lock.json": dep, "a": keyed, "b": "-", "c": "-", "d": "-"}; !maps.Equal(got, want) {
+		t.Errorf("fingerprints %v, want %v (an unkeyed secret or code hash must not be exposed)", got, want)
 	}
 	dst := filepath.Join(t.TempDir(), "findings.sarif")
 	if err := s.writeSARIF(ctx, scanID, dst); err != nil {
@@ -273,7 +304,7 @@ func TestFindingsFingerprint(t *testing.T) { // /v1/findings carries SARIF's par
 		sarifFP[uri], n = cmp.Or(r.PartialFingerprints[sarif.FingerprintKey], "-"), n+1
 		return nil
 	})
-	if !maps.Equal(sarifFP, got) || n != 3 { // the grype + osv-scanner finding is one result
+	if !maps.Equal(sarifFP, got) || n != 5 { // the grype + osv-scanner finding is one result
 		t.Errorf("SARIF fingerprints %v (%d results) differ from /v1/findings %v", sarifFP, n, got)
 	}
 	raw, _ := os.ReadFile(dst)

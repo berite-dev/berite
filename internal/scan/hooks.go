@@ -275,8 +275,9 @@ func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte,
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// maxQueuedHooks caps queued scans per repo that a webhook may add to: the worker is serial, so a flood of
-// distinct events would starve every other scan. shortcut: a fixed 5; make it a setting if a busy repo needs more.
+// maxQueuedHooks caps queued scans per repo and class (PR/MR scans, or the rest) that a webhook may add to: the
+// worker is serial, so a flood of distinct events would starve every other scan. shortcut: a fixed 5; make it a
+// setting if a busy repo needs more.
 const maxQueuedHooks = 5
 
 // deliveryHeader names each provider's delivery id; hookWindow is how long a delivery is remembered.
@@ -300,7 +301,8 @@ func hookKey(r *http.Request, provider string, body []byte) (*string, [32]byte) 
 // body) answers 202 with the scan it got then, whatever that scan's state (replays after the scan finished). A
 // queued or running scan of the same repo, sha and PR/MR, or a queued HEAD scan, answers 202 with its id
 // (redeliveries, events that repeat a sha, pushes in a row); 429 when the repo has maxQueuedHooks queued scans
-// already. A PR/MR event cancels that PR/MR's queued and running scans of other commits, which are stale. base: a
+// of the event's class already (PR/MR scans, or the rest). A PR/MR event cancels that PR/MR's queued and running
+// scans of other commits, which are stale. base: a
 // PR/MR's target branch ("" = the default branch), checked like a ref. retarget: the event changed that target, so a
 // queued or running scan of the sha (against the old target's file) is not reused and a queued one is canceled.
 func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, provider, webURL, sha string, pr *int, base string, retarget bool) {
@@ -374,8 +376,10 @@ func (s *Service) hookQueue(ctx context.Context, provider string, delivery *stri
 			_, err = tx.Exec(ctx, cancelScans+`repo_id = $1 AND pr = $2 AND (ref <> $3 OR $4)`, repoID, *pr, ref, retarget)
 		}
 		if err == nil {
+			// one cap per class, PR/MR scans apart from the rest (pushes, chat, API scans), so outside contributors'
+			// PRs/MRs can't refuse the default branch's scans
 			err = tx.QueryRow(ctx, `SELECT coalesce(min(id) FILTER (WHERE ref = $2 AND pr IS NOT DISTINCT FROM $3 AND NOT $4
-				AND (pr IS NOT NULL OR status = 'queued')), 0), count(*) FILTER (WHERE status = 'queued')
+				AND (pr IS NOT NULL OR status = 'queued')), 0), count(*) FILTER (WHERE status = 'queued' AND (pr IS NULL) = ($3::int IS NULL))
 				FROM scan WHERE repo_id = $1 AND status IN ('queued', 'running')`, repoID, ref, pr, retarget).Scan(&id, &queued)
 		}
 		if err == nil && id == 0 {

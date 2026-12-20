@@ -172,10 +172,18 @@ func TestResolve(t *testing.T) {
 	if _, err := Resolve("", "repo"); err == nil {
 		t.Error("empty root must disable scanning")
 	}
-	// Outside the root, an existing and a missing path get the same answer (no existence oracle).
-	for _, in := range []string{"/etc", "/etc/nonexistent-xyz", "../nope", outside, filepath.Join(outside, "nope")} {
+	// Outside the root, an existing and a missing path get the same answer (no existence oracle), through a
+	// symlink that leaves the root too; inside it, a missing path says so.
+	os.WriteFile(filepath.Join(outside, "exists"), nil, 0o600)
+	for _, in := range []string{"/etc", "/etc/nonexistent-xyz", "../nope", outside, filepath.Join(outside, "nope"),
+		"escape/exists", "escape/nope", "escape/nope/deeper", "escape/exists/x", filepath.Join(root, "escape", "nope")} {
 		if _, err := Resolve(root, in); err != errOutside {
 			t.Errorf("Resolve(%q) err = %v, want %v", in, err, errOutside)
+		}
+	}
+	for _, in := range []string{"missing", "inside-link/missing", "repo/missing/deeper", "file/x"} {
+		if _, err := Resolve(root, in); err == nil || err.Error() != "path does not exist" {
+			t.Errorf("Resolve(%q) err = %v, want path does not exist", in, err)
 		}
 	}
 	// A root given through a symlink still accepts absolute paths spelled with that symlink.
