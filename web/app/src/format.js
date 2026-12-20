@@ -20,7 +20,8 @@ export function when(iso) {
 /** pkg:npm/%40scope/name@1.2.3?x=y -> @scope/name@1.2.3 */
 export function pkg(purl) {
   const m = /^pkg:[^/]+\/([^?#]+)/.exec(purl ?? '')
-  return m ? decodeURIComponent(m[1]) : ''
+  if (!m) return ''
+  try { return decodeURIComponent(m[1]) } catch { return m[1] } // a scanner's purl may hold a bad escape (%ZZ, non-UTF-8): show it as stored
 }
 
 /** "GET /login" for a DAST finding's URL; the origin shows as its repository. */
@@ -129,9 +130,10 @@ export function repoOf(asset, scans) {
 /**
  * The Findings filter's label of a finding's asset: a cloud finding's asset is its provider, so its account goes with it;
  * an SBOM import's asset sbom://<product> reads "<product> (SBOM)" as in scanLabel, apart from a directory of that name.
+ * A list passes one `memo` Map per pass: repoOf walks every scan, so it runs once per asset, not once per finding.
  */
-export const assetOf = (f, scans) => (f.kind === 'cloud' ? cloudLabel(f.asset, [f.account])
-  : f.asset.startsWith('sbom://') ? `${f.asset.slice(7)} (SBOM)` : repoOf(f.asset, scans))
+export const assetOf = (f, scans, memo = new Map()) => (f.kind === 'cloud' ? cloudLabel(f.asset, [f.account])
+  : f.asset.startsWith('sbom://') ? `${f.asset.slice(7)} (SBOM)` : memo.get(f.asset) ?? memo.set(f.asset, repoOf(f.asset, scans)).get(f.asset))
 
 /** Prowler's remediation is Markdown: its **bold** and `code` marks dropped, so it reads as plain text (never rendered as HTML). */
 export const plainMd = (t) => t.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/`([^`\n]+)`/g, '$1')
