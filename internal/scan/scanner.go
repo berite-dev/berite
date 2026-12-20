@@ -15,6 +15,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -42,6 +43,7 @@ type scanner struct {
 	done     func(stderr string) error            // if set, checks a successful run's stderr tail (Nuclei: all templates ran)
 	failed   func(exit int, stderr string) string // if set, classes a failed run on its exit code and raw stderr tail ("" = scanner_failed)
 	memory   int64                                // sandbox memory cap in bytes, 0 = docker's default (1 GiB); tests lower it
+	spans    *spans                               // secrets: set by runSecrets for one report, so normalize's reads share it
 }
 
 // Dependency scanners: Syft builds the CycloneDX SBOM of the dir, Grype and OSV-Scanner match that SBOM against the
@@ -262,14 +264,30 @@ func (s *Service) runSecrets(ctx context.Context, blob string, spec docker.Spec,
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
 			return nil, err
 		}
-		one := func(res *sarif.Result) error { return each(&sc, res) }
+		sc.spans = newSpans(ctx)
+		one := func(res *sarif.Result) error {
+			if err := ctx.Err(); err != nil {
+				return err // the replay runs after the sandbox: the scan's deadline and cancel still end it
+			}
+			if sc.spans.left <= 0 {
+				return errSpanBudget
+			}
+			return each(&sc, res)
+		}
 		complete := !cut
 		if cut {
 			err = nil // cut at its deadline: its partial report counts for nothing
 		} else if sc.name == gitleaks.name {
 			err = sarif.Each(bufio.NewReader(f), one)
 		} else {
-			complete, err = eachBetterleaks(bufio.NewReader(f), root, one)
+			complete, err = eachBetterleaks(bufio.NewReader(f), root, sc.spans, one)
+		}
+		if errors.Is(err, errSpanBudget) {
+			gap.Examples = []string{"report over its read budget"}
+			gap.Reason = sc.title + spanBudgetReason
+			gaps = append(gaps, gap)
+			steps(ctx).end(sc.title)
+			continue
 		}
 		if err != nil {
 			if ce := (*classErr)(nil); !errors.As(err, &ce) {
@@ -295,7 +313,7 @@ var confidenceLevel = map[string]string{"high": "error", "medium": "warning", "l
 // the path resolved against root (blPath), the columns counted as Gitleaks does (see spanCols) and the level from its
 // confidence. No match field is read: they hold the (redacted) secret and an unkeyed SHA-256 of it. complete: the
 // report ended with a scan that says it is complete.
-func eachBetterleaks(r io.Reader, root *os.Root, each func(*sarif.Result) error) (complete bool, err error) {
+func eachBetterleaks(r io.Reader, root *os.Root, sp *spans, each func(*sarif.Result) error) (complete bool, err error) {
 	dec := json.NewDecoder(r)
 	for {
 		var line struct {
@@ -332,7 +350,7 @@ func eachBetterleaks(r io.Reader, root *os.Root, each func(*sarif.Result) error)
 			if reg.EndLine > 1 {
 				reg.EndColumn++
 			}
-			file, member := blPath(root, strings.TrimPrefix(l.Path, "/src/"), reg)
+			file, member := blPath(sp, root, strings.TrimPrefix(l.Path, "/src/"), reg)
 			if member != "" {
 				reg = sarif.Region{StartLine: l.StartLine} // the member's line: no span to read in the archive
 			}
@@ -351,8 +369,9 @@ func eachBetterleaks(r io.Reader, root *os.Root, each func(*sarif.Result) error)
 // blPath maps Betterleaks' path p (relative to root) to the file under root it names, and the archive member when p is
 // "<archive>!<member>" (Betterleaks opens archives; the member's path is not a file). A p with "REDACTED" that is no
 // file had the secret in it: it is the one file whose name fits p with one value v for every "REDACTED" and whose
-// span reg (Gitleaks' columns) holds v. Unresolved: p itself, so the finding keeps its line key there.
-func blPath(root *os.Root, p string, reg sarif.Region) (file, member string) {
+// span reg (Gitleaks' columns) holds v. Unresolved: p itself, so the finding keeps its line key there; so is a p whose
+// glob matches over maxGlobMatches files or runs out of sp's walk budget, or whose candidates outnumber sp's reads left.
+func blPath(sp *spans, root *os.Root, p string, reg sarif.Region) (file, member string) {
 	if _, err := root.Stat(p); err == nil {
 		return p, ""
 	}
@@ -372,7 +391,10 @@ func blPath(root *os.Root, p string, reg sarif.Region) (file, member string) {
 	for i, s := range parts {
 		pat[i] = globMeta.ReplaceAllString(s, `\$0`)
 	}
-	names, _ := fs.Glob(root.FS(), strings.Join(pat, "*"))
+	names, ok := sp.glob(root, strings.Join(pat, "*"), path.Dir(parts[0]+"x"))
+	if !ok {
+		return p, ""
+	}
 	fixed := len(strings.Join(parts, ""))
 	found := ""
 	for _, name := range names {
@@ -381,8 +403,14 @@ func blPath(root *os.Root, p string, reg sarif.Region) (file, member string) {
 			continue
 		}
 		v := name[len(parts[0]) : len(parts[0])+n]
-		span := readSpan(root, name, reg)
-		ok := strings.Join(parts, v) == name && bytes.Contains(span, []byte(v))
+		if strings.Join(parts, v) != name { // the cheap test first
+			continue
+		}
+		if sp.reads--; sp.reads < 0 {
+			return p, "" // the report's candidate reads are spent: no answer is sure
+		}
+		span := readSpan(sp, root, name, reg)
+		ok := bytes.Contains(span, []byte(v))
 		clear(span)
 		if ok {
 			if found != "" {
@@ -395,6 +423,99 @@ func blPath(root *os.Root, p string, reg sarif.Region) (file, member string) {
 }
 
 var globMeta = regexp.MustCompile(`[*?[\\]`)
+
+// Bounds on one secrets report's span reads (spans).
+const (
+	spanOpen       = 4 << 10   // what one open counts, so many tiny files cost too
+	spanStep       = 64 << 10  // bytes between a file's checkpoints
+	maxSpanMarks   = 64 << 10  // checkpoints held (16 bytes each)
+	maxGlobWalk    = 1_000_000 // folder entries blPath's globs visit
+	maxGlobMatches = 1000      // files one redacted path may match
+	maxSpanReads   = 10_000    // candidate files blPath reads
+)
+
+// maxSpanBytes caps the bytes readSpan reads for one report, plus spanOpen per file opened: past it the report stops
+// with a gap. A var for the test.
+var maxSpanBytes int64 = 8 << 30
+
+var errSpanBudget = errors.New("secret spans over their read budget")
+
+const spanBudgetReason = " reported more secrets than Berite reads back in one scan (8 GiB of files)" +
+	", so its later findings are missing from this scan and its earlier secret findings stay open"
+
+// spans is one secrets report's reading of the scanned files. readSpan starts at the last checkpoint at or before a
+// span instead of line 1, so a file is read about once however many findings it holds; blPath walks one redacted
+// path's glob once for all its findings in a row. The bytes read and the glob entries visited are capped, and the
+// walks stop when ctx ends.
+type spans struct {
+	ctx      context.Context
+	left     int64                 // bytes left to read
+	walk     int                   // glob entries left to visit
+	reads    int                   // candidate reads left
+	marks    map[string][]spanMark // root name NUL file: checkpoints in line order
+	nmarks   int
+	pattern  string // the last glob and its matches
+	matches  []string
+	globOver bool
+}
+
+// spanMark is a checkpoint: line starts at byte off.
+type spanMark struct {
+	line int
+	off  int64
+}
+
+func newSpans(ctx context.Context) *spans {
+	return &spans{ctx: ctx, left: maxSpanBytes, walk: maxGlobWalk, reads: maxSpanReads, marks: map[string][]spanMark{}}
+}
+
+// mark adds a checkpoint for file k if it is spanStep past the last one.
+func (c *spans) mark(k string, line int, off int64) {
+	m := c.marks[k]
+	if c.nmarks >= maxSpanMarks || off < spanStep || len(m) > 0 && (line <= m[len(m)-1].line || off < m[len(m)-1].off+spanStep) {
+		return
+	}
+	c.marks[k] = append(m, spanMark{line, off})
+	c.nmarks++
+}
+
+// glob lists the regular files under root that match pattern (fs.Glob's syntax), walking from start (the folder the
+// pattern's fixed prefix names) only into folders the pattern can reach. ok false: over maxGlobMatches, the walk
+// budget spent, or ctx ended. The last pattern's answer is kept: a file's findings come in a row.
+func (c *spans) glob(root *os.Root, pattern, start string) (names []string, ok bool) {
+	if c.pattern == pattern { // never "": a glob has a *
+		return c.matches, !c.globOver
+	}
+	segs := strings.Split(pattern, "/")
+	over := errors.New("over")
+	err := walkRoot(root, start, func(p string, d fs.DirEntry, err error) error {
+		if c.walk--; c.walk < 0 || c.ctx.Err() != nil {
+			return over
+		}
+		if err != nil || p == "." {
+			return nil
+		}
+		ps := strings.Split(p, "/")
+		if m, _ := path.Match(strings.Join(segs[:min(len(ps), len(segs))], "/"), p); !m || len(ps) > len(segs) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		switch {
+		case d.IsDir() && len(ps) == len(segs):
+			return fs.SkipDir
+		case d.Type().IsRegular() && len(ps) == len(segs):
+			if len(names) == maxGlobMatches {
+				return over
+			}
+			names = append(names, p)
+		}
+		return nil
+	})
+	c.pattern, c.matches, c.globOver = pattern, names, err != nil
+	return names, err == nil
+}
 
 // sandbox is the container spec for one scan of path (root = path opened with os.OpenRoot). A masked file that is
 // not a regular file fails the scan: the runtime would mount over a symlink's target and hide that file instead.
@@ -434,7 +555,7 @@ func normalize(sc *scanner, asset string, root *os.Root, r *sarif.Result) findin
 		return f
 	}
 	if sc.kind == "secret" {
-		if span := readSpan(root, file, reg); span != nil {
+		if span := readSpan(sc.spans, root, file, reg); span != nil {
 			h := sha256.Sum256(span)
 			clear(span) // don't leave the raw secret in memory longer than needed
 			f.key = key(sc.kind, asset, file, hex.EncodeToString(h[:]))
@@ -478,22 +599,45 @@ func severity(level, def string) string {
 	return def
 }
 
-// readSpan returns the bytes gitleaks located (the secret), reading only lines up to reg.EndLine.
-// Returns nil if the file or span cannot be read.
-func readSpan(root *os.Root, file string, reg sarif.Region) []byte {
-	if reg.StartLine < 1 || reg.EndLine < reg.StartLine {
+// readSpan returns the bytes gitleaks located (the secret), reading only lines up to reg.EndLine, from c's last
+// checkpoint before them (c nil: from line 1). Returns nil if the file (a regular one: openRegular) or span cannot be
+// read, or c's byte budget is spent.
+func readSpan(c *spans, root *os.Root, file string, reg sarif.Region) []byte {
+	if reg.StartLine < 1 || reg.EndLine < reg.StartLine || c != nil && c.left <= 0 {
 		return nil
 	}
-	fh, err := root.Open(file)
+	fh, err := openRegular(root, file)
 	if err != nil {
 		return nil
 	}
 	defer fh.Close()
+	at, k := spanMark{line: 1}, root.Name()+"\x00"+file
+	if c != nil {
+		m := c.marks[k]
+		i, ok := slices.BinarySearchFunc(m, reg.StartLine, func(m spanMark, l int) int { return cmp.Compare(m.line, l) })
+		if ok {
+			at = m[i]
+		} else if i > 0 {
+			at = m[i-1]
+		}
+		if _, err := fh.Seek(at.off, io.SeekStart); err != nil {
+			return nil
+		}
+	}
+	off := at.off
 	sc := bufio.NewScanner(fh)
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20) // lines > 1 MiB (minified files) fall back to the line key
+	sc.Split(func(data []byte, eof bool) (int, []byte, error) {
+		n, tok, err := bufio.ScanLines(data, eof)
+		off += int64(n) // the start of the next line once tok is returned
+		return n, tok, err
+	})
 	var buf []byte
 	var last int // length of the last line in buf
-	for n := 1; n <= reg.EndLine && sc.Scan(); n++ {
+	for n := at.line; n <= reg.EndLine && sc.Scan(); n++ {
+		if c != nil {
+			c.mark(k, n+1, off)
+		}
 		if n < reg.StartLine {
 			continue
 		}
@@ -502,6 +646,9 @@ func readSpan(root *os.Root, file string, reg sarif.Region) []byte {
 		}
 		buf = append(buf, sc.Bytes()...)
 		last = len(sc.Bytes())
+	}
+	if c != nil {
+		c.left -= off - at.off + spanOpen
 	}
 	start, _ := spanCols(reg.StartLine, reg.StartColumn, reg.EndColumn)
 	_, end := spanCols(reg.EndLine, reg.StartColumn, reg.EndColumn)

@@ -46,7 +46,7 @@ func TestOddNamesSave(t *testing.T) {
 	}
 	root, _ := os.OpenRoot(src)
 	defer root.Close()
-	tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000)
+	tracked, err := copyTracked(root, filepath.Join(t.TempDir(), "src"), false, 300_000, 2<<30)
 	if err != nil || len(tracked) != 2 {
 		t.Fatal(tracked, err)
 	}

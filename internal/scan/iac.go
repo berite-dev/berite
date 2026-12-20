@@ -134,7 +134,7 @@ func trivyIgnoreGaps(ctx context.Context, root *os.Root) ([]coverageGap, error) 
 		}
 		folded, foldedCount = folded+1, foldedCount+g.Count
 	}
-	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+	err := walkRoot(root, ".", func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

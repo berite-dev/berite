@@ -1147,7 +1147,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	var tracked []string // nil: the scanners see everything under src
 	if !untracked {
 		cp := filepath.Join(blob, "src")
-		if tracked, err = copyTracked(root, cp, os.Getuid() == 0, cmp.Or(s.RepoMaxFiles, 300_000)); err != nil {
+		if tracked, err = copyTracked(root, cp, os.Getuid() == 0, cmp.Or(s.RepoMaxFiles, 300_000), cmp.Or(s.RepoMaxBytes, 2<<30)); err != nil {
 			if ce := (*classErr)(nil); !errors.As(err, &ce) {
 				err = &classErr{"git_copy_failed", err}
 			}
@@ -1416,6 +1416,11 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	}
 	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif"), eolGaps...); err != nil {
 		return err
+	}
+	if tracked != nil { // a file git rm'd or git mv'd is in no index: its open findings join the check, the scan saw it gone
+		if tracked, err = s.goneFiles(ctx, asset+suffix, root, tracked); err != nil {
+			return err
+		}
 	}
 	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(secretGaps, depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, vexGaps, ignoreGaps, iacGaps))
 }

@@ -130,11 +130,11 @@ func TestReadSpanMultiLine(t *testing.T) {
 	root, _ := os.OpenRoot(dir)
 	defer root.Close()
 	// gitleaks columns on lines > 1 are one higher: "BEGIN" starts at 0-based 2 → startColumn 4; "END" ends at 3 → endColumn 4.
-	span := readSpan(root, "k", sarif.Region{StartLine: 2, StartColumn: 4, EndLine: 4, EndColumn: 4})
+	span := readSpan(nil, root, "k", sarif.Region{StartLine: 2, StartColumn: 4, EndLine: 4, EndColumn: 4})
 	if string(span) != "BEGIN\nmid\nEND" {
 		t.Fatalf("span = %q", span)
 	}
-	if readSpan(root, "k", sarif.Region{StartLine: 2, StartColumn: 4, EndLine: 2, EndColumn: 99}) != nil {
+	if readSpan(nil, root, "k", sarif.Region{StartLine: 2, StartColumn: 4, EndLine: 2, EndColumn: 99}) != nil {
 		t.Fatal("out-of-range span should be nil")
 	}
 }

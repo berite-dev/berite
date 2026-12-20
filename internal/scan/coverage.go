@@ -72,7 +72,7 @@ const maxManifest = 4 << 20
 func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) ([]coverageGap, error) {
 	var files []string         // manifests, in walk order
 	locks := map[string]bool{} // every lockfile path
-	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+	err := walkRoot(root, ".", func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()

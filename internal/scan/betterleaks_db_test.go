@@ -96,7 +96,7 @@ func TestSecretsMerge(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := eachBetterleaks(strings.NewReader(bl), dir, func(r *sarif.Result) error { return add(&betterleaks, r) }); err != nil {
+		if _, err := eachBetterleaks(strings.NewReader(bl), dir, newSpans(ctx), func(r *sarif.Result) error { return add(&betterleaks, r) }); err != nil {
 			t.Fatal(err)
 		}
 		if err := flush(); err != nil {
