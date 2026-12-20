@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/berite-dev/berite/internal/docker"
@@ -51,6 +53,49 @@ func TestSecretsPathFilters(t *testing.T) {
 		if !slices.Equal(slices.Compact(got[n]), []string{"betterleaks", "gitleaks"}) {
 			t.Errorf("%s: found by %v, want both scanners", n, got[n])
 		}
+	}
+}
+
+// TestSecretsPublicKeysAllowed: the configs hold no literal Google API key (each allow-list entry has an empty group
+// after AIza), and both scanners still allow those public keys while finding a new one. Needs Docker and both images.
+func TestSecretsPublicKeysAllowed(t *testing.T) {
+	listed := regexp.MustCompile(`AIza\(\?:\)[\w-]{35}`)
+	for name, cfg := range map[string]string{"gitleaks": gitleaksConfig, "betterleaks": betterleaksConfig} {
+		if regexp.MustCompile(`AIza[\w-]{35}`).MatchString(cfg) || len(listed.FindAllString(cfg, -1)) != 16 {
+			t.Fatalf("%s config: a literal key, or not the 16 listed ones", name)
+		}
+	}
+	needImage(t, gitleaks.image)
+	needImage(t, betterleaks.image)
+	dir := t.TempDir()
+	public := strings.Replace(listed.FindString(gitleaksConfig), "(?:)", "", 1)
+	files := map[string]string{"public.js": public, "new.js": "AIza" + randFrom(alnum, 35)}
+	for n, k := range files {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("const key = \""+k+"\";\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	spec, err := sandbox(&gitleaks, dir, fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Docker: docker.New("/var/run/docker.sock")}
+	got := map[string][]string{}
+	if _, err := s.runSecrets(t.Context(), t.TempDir(), spec, root, nil, func(sc *scanner, r *sarif.Result) error {
+		f := normalize(sc, dir, root, r)
+		got[f.file] = append(got[f.file], sc.name)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got["new.js"])
+	if len(got["public.js"]) != 0 || !slices.Equal(slices.Compact(got["new.js"]), []string{"betterleaks", "gitleaks"}) {
+		t.Errorf("found %v, want new.js by both scanners and public.js by none", got)
 	}
 }
 
