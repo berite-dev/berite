@@ -253,11 +253,12 @@ func TestWalkRoot(t *testing.T) {
 }
 
 // The other readers of a folder its author fills (a PR's .h folder and .vex/, an unpacked image) read it in batches
-// too: a folder of 30,000 entries keeps under 1 MiB of live heap through each.
+// too: a folder of 60,000 entries keeps under 3 MiB of live heap through each. The old whole listings grow with the
+// folder (3.5 to 9.7 MB at 30,000); the bound leaves room for other tests' goroutines in the package-wide heap.
 func TestFolderReadersHeld(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "1", ".vex"), 0o700)
-	for i := range 30_000 {
+	for i := range 60_000 {
 		os.WriteFile(filepath.Join(dir, "1", ".vex", fmt.Sprintf("%05d", i)), nil, 0o600)
 	}
 	tree, _ := os.OpenRoot(filepath.Join(dir, "1"))
@@ -270,7 +271,7 @@ func TestFolderReadersHeld(t *testing.T) {
 		"cryptoFiles":    func() { cryptoFiles(dir) },
 		"chownTree":      func() { chownTree(image, os.Getuid(), os.Getgid()) },
 	} {
-		if held := peakHeld(read); held > 1<<20 {
+		if held := peakHeld(read); held > 3<<20 {
 			t.Errorf("%s: %d bytes held", name, held)
 		} else {
 			t.Logf("%s: %d KiB held", name, held>>10)
