@@ -416,6 +416,11 @@ func TestMDText(t *testing.T) {
 	if got := mdText("", 3); got != "" {
 		t.Errorf("empty: %q", got)
 	}
+	// a scanned backslash before a pipe: every pipe keeps an odd run of backslashes, so it never ends the cell; other
+	// backslashes stay single (a code span shows them as they are)
+	if got, want := mdText(`T\|[x](https:e) @v \\| \d`, 200), "`T\\\\\\|[x](https:e) @v \\\\\\\\\\| \\d`"; got != want {
+		t.Errorf("backslash: %q, want %q", got, want)
+	}
 	// The same cleaning for JSON data (MCP), minus the Markdown escapes: newlines and tabs stay.
 	got = Inert("a\u202eb\u0085c\r\n\td\x00e\u2066`|\x7f", 200)
 	if want := "a b c \n\td e `| "; got != want {

@@ -243,6 +243,11 @@ func TestBetterleaksE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg, err := inFile(s.BlobDir, &spec, "betterleaks.toml", betterleaksConfig, secretsConfig)
+	defer os.Remove(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := s.sandboxed(ctx, &bl, spec, func(r io.Reader) error { _, err := raw.ReadFrom(r); return err }); err != nil ||
 		bytes.Count(raw.Bytes(), []byte(`"fingerprint"`)) < 3 {
 		t.Fatalf("raw report: %v, %d bytes", err, raw.Len())

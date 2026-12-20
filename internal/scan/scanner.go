@@ -8,6 +8,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -143,7 +144,7 @@ func SandboxImages(images map[string]string) []string {
 // Gitleaks v8.30.1 (MIT), our own build (deploy/gitleaks). No registry in the name on purpose; a missing image fails
 // the scan, it is never pulled. --redact keeps secret values out of the report and the container log; --exit-code 0
 // so any non-zero exit means the scan itself failed.
-// The scanned repo must not be able to switch the scan off: GITLEAKS_CONFIG_TOML beats (repo)/.gitleaks.toml, the
+// The scanned repo must not be able to switch the scan off: --config (secretsConfig) beats (repo)/.gitleaks.toml, the
 // ignore-file path points at /dev/null, a repo .gitleaksignore is masked, and inline gitleaks:allow comments are
 // ignored.
 // The report is SARIF from gitleaksTemplate, not --report-format sarif: that one is built whole in memory, about
@@ -152,10 +153,9 @@ var gitleaks = scanner{
 	name:  "gitleaks",
 	title: "Gitleaks",
 	image: "berite-gitleaks:8.30.1-b1",
-	cmd: []string{"dir", "/src", "--no-banner", "--redact", "--exit-code", "0", "--log-level", "warn",
+	cmd: []string{"dir", "/src", "--config", secretsConfig, "--no-banner", "--redact", "--exit-code", "0", "--log-level", "warn",
 		"--report-format", "template", "--report-template", "/in/sarif.tmpl", "--report-path", "/dev/stdout",
 		"--ignore-gitleaks-allow", "--gitleaks-ignore-path", "/dev/null"},
-	env:      []string{"GITLEAKS_CONFIG_TOML=[extend]\nuseDefault = true\n"},
 	mask:     []string{".gitleaksignore"},
 	kind:     "secret",
 	severity: "high",
@@ -169,27 +169,42 @@ const gitleaksTemplate = `{"runs":[{"results":[{{range $i, $f := .}}{{if $i}},{{
 	`"region":{"startLine":{{$f.StartLine}},"startColumn":{{$f.StartColumn}},"endLine":{{$f.EndLine}},"endColumn":{{$f.EndColumn}}}}}]}{{end}}]}]}
 `
 
-// gitleaksMount writes gitleaksTemplate into the scan's blob dir and mounts it into spec; the caller removes the
-// returned file after the run. Readable by all: Gitleaks may run as the scanned dir's owner.
-func gitleaksMount(blob string, spec *docker.Spec) (string, error) {
-	p := filepath.Join(blob, "gitleaks.tmpl")
-	if err := os.WriteFile(p, []byte(gitleaksTemplate), 0o644); err != nil {
+// secretsConfig is where each secrets scanner reads its config: its default at the pinned version with the global
+// path filter cut (gen_secrets.go), so no file name the scanned tree picks (node_modules/, *-1.0.dist-info/,
+// gitleaks.toml...) decides what is read; .beriteignore stays the only path filter. An [extend] of the default
+// would add its path filter back.
+const secretsConfig = "/in/config.toml"
+
+//go:generate go run gen_secrets.go
+var (
+	//go:embed gitleaks.toml
+	gitleaksConfig string
+	//go:embed betterleaks.toml
+	betterleaksConfig string
+)
+
+// inFile writes data into the scan's blob dir as name and mounts it read-only at target in spec; the caller removes
+// the returned file after the run. Readable by all: a scanner may run as the scanned dir's owner.
+func inFile(blob string, spec *docker.Spec, name, data, target string) (string, error) {
+	p := filepath.Join(blob, name)
+	if err := os.WriteFile(p, []byte(data), 0o644); err != nil {
 		return p, err
 	}
-	spec.Mounts = append(spec.Mounts, docker.Mount{Type: "bind", Source: p, Target: "/in/sarif.tmpl", ReadOnly: true})
+	spec.Mounts = append(spec.Mounts, docker.Mount{Type: "bind", Source: p, Target: target, ReadOnly: true})
 	return p, os.Chmod(p, 0o644)
 }
 
 // Betterleaks v2.0.3 (MIT), our own build (deploy/betterleaks), the second secrets scanner on the same dir. Like
-// Gitleaks: --redact, --exit-code 0, allow markers off, and the repo's .betterleaks.toml and .betterleaksignore are
-// never loaded (only --config and its env vars load one). In v2 -v means --validate: validation and analysis would
-// send found secrets to their providers, so both are off with =false (BETTERLEAKS_ANALYZE beats --validate=false
-// alone). The report is JSONL, one line per finding and the scan's state last; exit 1 is an incomplete scan.
+// Gitleaks: --redact, --exit-code 0, allow markers off, its config at secretsConfig, and the repo's .betterleaks.toml
+// and .betterleaksignore are never loaded (only --config and its env vars load one). In v2 -v means --validate:
+// validation and analysis would send found secrets to their providers, so both are off with =false
+// (BETTERLEAKS_ANALYZE beats --validate=false alone). The report is JSONL, one line per finding and the scan's state
+// last; exit 1 is an incomplete scan.
 var betterleaks = scanner{
 	name:  "betterleaks",
 	title: "Betterleaks",
 	image: "berite-betterleaks:2.0.3-b1",
-	cmd: []string{"fs", "/src", "--no-banner", "--no-color", "--redact", "--exit-code", "0", "--log-level", "warn",
+	cmd: []string{"fs", "/src", "--config", secretsConfig, "--no-banner", "--no-color", "--redact", "--exit-code", "0", "--log-level", "warn",
 		"--validate=false", "--analyze=false", "--no-allow-signatures", "--jsonl", "-o", "-"},
 	kind:     "secret",
 	severity: "low", // a confidence it doesn't name
@@ -223,12 +238,19 @@ func (s *Service) runSecrets(ctx context.Context, blob string, spec docker.Spec,
 	var gaps []coverageGap
 	for _, sc := range []scanner{gitleaks, betterleaksRun()} {
 		spec := spec
+		cfg := betterleaksConfig
 		if sc.name == gitleaks.name {
-			tmpl, err := gitleaksMount(blob, &spec)
+			tmpl, err := inFile(blob, &spec, "gitleaks.tmpl", gitleaksTemplate, "/in/sarif.tmpl")
 			defer os.Remove(tmpl)
 			if err != nil {
 				return nil, err
 			}
+			cfg = gitleaksConfig
+		}
+		p, err := inFile(blob, &spec, sc.name+".toml", cfg, secretsConfig)
+		defer os.Remove(p)
+		if err != nil {
+			return nil, err
 		}
 		f, err := os.CreateTemp(blob, ".secrets-*")
 		if err != nil {

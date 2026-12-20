@@ -120,10 +120,11 @@ const (
 	trivyBigReason    = "is over 4 MB, so Berite could not check it for inline Trivy ignore comments: its earlier findings stay open, and new ones may be missing"
 )
 
-// trivyIgnoreGaps lists the files under root (.git skipped) that Trivy reads as IaC and that can hold comments, with an
-// inline Trivy ignore comment (one iac gap per file, count = its comments) or over maxManifest bytes (count 0, since
-// Trivy reads all of it). Their files are blind for Trivy, so nothing in them turns fixed; past capGaps' budget the
-// rest fold into one "." gap, and then Trivy is blind for the whole scan. It stops when ctx ends.
+// trivyIgnoreGaps lists the files under root (.git skipped) that Trivy reads as IaC and that can hold comments, or
+// Terraform JSON, with an inline Trivy ignore comment (one iac gap per file, count = its comments) or over
+// maxManifest bytes (count 0, since Trivy reads all of it). Their files are blind for Trivy, so nothing in them turns
+// fixed; past capGaps' budget the rest fold into one "." gap, and then Trivy is blind for the whole scan. It stops
+// when ctx ends.
 func trivyIgnoreGaps(ctx context.Context, root *os.Root) ([]coverageGap, error) {
 	var gaps []coverageGap
 	size, folded, foldedCount := 2, 0, 0 // capGaps' budget, applied during the walk: past it a gap is only counted
@@ -147,8 +148,8 @@ func trivyIgnoreGaps(ctx context.Context, root *os.Root) ([]coverageGap, error) 
 			return fs.SkipDir
 		case !d.Type().IsRegular():
 			return nil
-		case !trivyReads(name):
-			return nil // JSON has no comments; docs and code are not IaC
+		case !trivyReads(name) && !strings.HasSuffix(name, ".tf.json") && !strings.HasSuffix(name, ".tofu.json"):
+			return nil // docs, code and other JSON are not read for ignores; Trivy honours a trivy: word in a Terraform JSON string
 		}
 		f, err := root.Open(p)
 		if err != nil {

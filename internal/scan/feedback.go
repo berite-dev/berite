@@ -491,10 +491,16 @@ func mdText(s string, n int) string {
 	if s == "" {
 		return ""
 	}
-	return "`" + mdEscape.Replace(Inert(s, n)) + "`"
+	return "`" + mdPipe.ReplaceAllStringFunc(mdEscape.Replace(Inert(s, n)), func(m string) string {
+		return strings.Repeat(`\`, 2*len(m)-1) + "|" // k scanned backslashes: 2k+1, so the pipe's escape stays odd
+	}) + "`"
 }
 
-var mdEscape = strings.NewReplacer("`", "'", "|", `\|`, "\n", " ", "\t", " ")
+var mdEscape = strings.NewReplacer("`", "'", "\n", " ", "\t", " ")
+
+// mdPipe is a pipe and the backslashes before it: a table splitter that counts them would end the cell at an even
+// run. Only these are doubled: a code span shows every other backslash as it is.
+var mdPipe = regexp.MustCompile(`\\*\|`)
 
 // mdSafe makes model text (an AI hint, which the scanned code can steer) plain text in the Markdown of GitHub, GitLab,
 // Gitea and Forgejo: hidden characters go and control characters turn into spaces; links and images keep only their

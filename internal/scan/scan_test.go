@@ -245,7 +245,7 @@ func TestSandbox(t *testing.T) {
 	if len(spec.Mounts) != 1 {
 		t.Fatalf("no ignore file: mounts = %+v", spec.Mounts)
 	}
-	if !slices.Contains(spec.Cmd, "--ignore-gitleaks-allow") || !slices.Contains(spec.Env, "GITLEAKS_CONFIG_TOML=[extend]\nuseDefault = true\n") {
+	if !slices.Contains(spec.Cmd, "--ignore-gitleaks-allow") || !strings.Contains(strings.Join(spec.Cmd, " "), " --config "+secretsConfig+" ") || spec.Env != nil {
 		t.Errorf("repo-controlled suppression still possible: cmd %v env %q", spec.Cmd, spec.Env)
 	}
 	os.WriteFile(filepath.Join(dir, ".gitleaksignore"), []byte("x"), 0o600)

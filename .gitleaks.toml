@@ -10,9 +10,10 @@ paths = [
 ]
 
 [[allowlists]]
-description = "The secrets scanners' own default rules, compiled into Berite to mask secrets before an AI request: a rule's literal prefix is not a secret"
+description = "The secrets scanners' own default rules, compiled into Berite to mask secrets before an AI request and to run the scanners: a rule's literal prefix is not a secret"
 paths = [
   '''^internal/ai/(gitleaks|betterleaks)_rules\.json$''',
+  '''^internal/scan/(gitleaks|betterleaks)\.toml$''',
 ]
 
 [[allowlists]]
