@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.11.2](https://github.com/berite-dev/berite/compare/v0.11.1...v0.11.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **app:** show bad purl escapes as stored and label assets once ([#195](https://github.com/berite-dev/berite/issues/195)) ([cd68d4d](https://github.com/berite-dev/berite/commit/cd68d4dfc00e11cf9be4ae00ec67a92ef9bba756))
+* **scan:** bound last folder reads, redact more rules, cancel closed prs ([#201](https://github.com/berite-dev/berite/issues/201)) ([2f0af43](https://github.com/berite-dev/berite/commit/2f0af436e8ee885036a894d9d274263501b2af4f))
+* **scan:** cap untrusted scanner and integration output in memory ([#197](https://github.com/berite-dev/berite/issues/197)) ([ac65de6](https://github.com/berite-dev/berite/commit/ac65de66ee5b399bc3fd097ed0f4c3f471461b52))
+* **scan:** close scanner blind spots and hide more secret values ([#199](https://github.com/berite-dev/berite/issues/199)) ([67a5ed3](https://github.com/berite-dev/berite/commit/67a5ed381a2a08cc902d53d0cc53ff491d22af8a))
+* **scan:** open scanned files safely and bound re-reads and tree copies ([#198](https://github.com/berite-dev/berite/issues/198)) ([778cf91](https://github.com/berite-dev/berite/commit/778cf91a5b28ceb1a360da8cc530594a85db6ae3))
+* **scan:** retry pr feedback and guard ended scans, chat and clone dir ([#200](https://github.com/berite-dev/berite/issues/200)) ([652a475](https://github.com/berite-dev/berite/commit/652a475f3ee5e01edf1d17d982a491600cfc770b))
+
+
+### Documentation
+
+* describe new scan caps, secrets scope and fingerprint hiding ([#202](https://github.com/berite-dev/berite/issues/202)) ([808a9f5](https://github.com/berite-dev/berite/commit/808a9f53bd492333cc0f4c6ed941c195c26472d9))
+
 ## [0.11.1](https://github.com/berite-dev/berite/compare/v0.11.0...v0.11.1) (2026-12-19)
 
 
