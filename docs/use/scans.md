@@ -85,6 +85,8 @@ A scan is `queued`, then `running`, then `done` or `failed`. A failed scan has a
 
 When the folder is a Git work tree, Berite scans only the files Git tracks. Files you ignore in `.gitignore` (a local `.env`, build output) are skipped. To scan them too, start the scan through the API with `"include_untracked": true`.
 
+A finding in a file you removed with `git rm` or `git mv` is fixed by the next scan. A work tree that tracks more files than `BERITE_REPO_MAX_FILES` (300,000), more than `BERITE_REPO_MAX_BYTES` (2 GiB) of them, or over 16 MiB of path names fails with `repo_too_large`.
+
 ## What a scan reports
 
 Open a scan from the list. The top row has its counts; below them are its [coverage gaps](coverage-gaps.md), its [exports](exports.md) and the findings it saw.

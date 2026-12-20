@@ -140,6 +140,8 @@ Nothing, until someone selects a button, or, with [AI hints in the comment](repo
 
 Before the request leaves, Berite masks secrets in the code and the texts with the default rules of both its secret scanners (Gitleaks and Betterleaks), and on a secret finding also the secret itself, as `[redacted]`. A masked value is also masked where it appears again in the code sent, without its name (a comment, a log line). In a `.env` file, every value is masked, including a quoted value over several lines, and only the names are sent. If Berite can't find a secret finding's secret in its code, it sends no code for it.
 
+For code read from a directory scan's files, Berite also masks the value of every secret finding of that folder that isn't fixed, wherever it appears. If it can't find one of those values where it was reported (the file changed or is gone, or the secret is inside an archive), or the folder has over 100 such findings, it sends no code.
+
 Never sent: whole files, other findings, other scans, your settings, the API token or any other key. Berite keeps no copy of the request, only its size in tokens and a checksum.
 
 The request goes only to the host and port of `BERITE_AI_BASE_URL`: `ai-proxy` refuses every other address. While AI assist is on, the app's **Network** page and [What leaves your network](../run/outbound.md) list that host.

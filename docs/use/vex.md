@@ -120,7 +120,7 @@ A CycloneDX SBOM can carry VEX in its `vulnerabilities[]`. When you [import an S
 
 A statement applies to a dependency finding when both match:
 
-- **The package:** the package URL, without qualifiers such as `?arch=`. With a version, only that version; without one, such as `pkg:npm/minimist`, every version. A CycloneDX statement can list versions or a `vers:` range in `affects[].versions`.
+- **The package:** the package URL, without qualifiers such as `?arch=`. With a version, only that version; without one, such as `pkg:npm/minimist`, every version. A CycloneDX statement can list versions or a `vers:` range in `affects[].versions`; a range over 4 KB is counted as unmatched.
 - **The vulnerability:** its name or one of its aliases equals the finding's id or one of the finding's aliases, in any case. A statement about `GHSA-xvch-5gv4-984h` applies to a finding with id `CVE-2021-44906`, because the finding lists both.
 
 A statement that names a package by CPE, or by anything other than a package URL, matches nothing; it is counted as unmatched.
