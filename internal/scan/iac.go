@@ -53,37 +53,60 @@ type iacSpan struct {
 	from, to   int
 }
 
-// parseTrivy streams Trivy's JSON report (`config --format json`): one report per failed check, per file.
-// checks is how many check evaluations (passed + failed) Trivy ran; 0 on a broken bundle.
+// Caps on Trivy's report, as on a SAST scanner's: stdout bytes and failed checks. Over either, Trivy is blind for the
+// scan. Vars for the test.
+var (
+	maxTrivyOutput  int64 = 32 << 20
+	maxTrivyReports       = 20000
+)
+
+// parseTrivy streams Trivy's JSON report (`config --format json`): one report per failed check, per file, decoded one
+// check at a time (one file's Result can list thousands). checks is how many check evaluations (passed + failed)
+// Trivy ran; 0 on a broken bundle. Over a cap (report bytes, reports, one check's bytes) it returns an *overCap.
 func parseTrivy(r io.Reader, add func(iacReport)) (checks int, err error) {
-	err = jsonstream.Each(r, func(dec *json.Decoder) error {
-		var res struct {
-			Target            string
-			MisconfSummary    struct{ Successes, Failures int }
-			Misconfigurations []struct {
-				ID, Title, Description, Message, Resolution, Severity, Status string
-				References                                                    []string
-				CauseMetadata                                                 struct {
-					Resource           string
-					StartLine, EndLine int
+	n := 0
+	err = capRead(r, maxTrivyOutput, 4, func(r io.Reader) error { // base 4: one check of one Result
+		return jsonstream.Each(r, func(dec *json.Decoder) error {
+			target := "" // Trivy writes it before Misconfigurations
+			return jsonstream.Object(dec, func(k string) error {
+				switch k {
+				case "Target":
+					return dec.Decode(&target)
+				case "MisconfSummary":
+					var s struct{ Successes, Failures int }
+					err := dec.Decode(&s)
+					checks += s.Successes + s.Failures
+					return err
+				case "Misconfigurations":
+					return jsonstream.Array(dec, func() error {
+						var m struct {
+							ID, Title, Message, Resolution, Severity, Status string
+							References                                       []string
+							CauseMetadata                                    struct {
+								Resource           string
+								StartLine, EndLine int
+							}
+						}
+						if err := dec.Decode(&m); err != nil {
+							return err
+						}
+						if m.Status != "" && m.Status != "FAIL" { // only failures are reported without --include-non-failures
+							return nil
+						}
+						if n++; n > maxTrivyReports {
+							return &overCap{fmt.Sprintf("report had over %d findings", maxTrivyReports)}
+						}
+						// a Dockerfile check quotes its RUN line, which can hold a secret
+						add(iacReport{ruleID: strings.ToUpper(m.ID), title: scrub(capText(m.Title)), message: scrub(capText(m.Message)), resolution: m.Resolution,
+							severity: wordSeverity(m.Severity), file: strings.TrimPrefix(target, "/src/"), resource: m.CauseMetadata.Resource,
+							line: m.CauseMetadata.StartLine, end: max(m.CauseMetadata.EndLine, m.CauseMetadata.StartLine), refs: m.References})
+						return nil
+					})
 				}
-			}
-		}
-		if err := dec.Decode(&res); err != nil {
-			return err
-		}
-		checks += res.MisconfSummary.Successes + res.MisconfSummary.Failures
-		for _, m := range res.Misconfigurations {
-			if m.Status != "" && m.Status != "FAIL" { // only failures are reported without --include-non-failures
-				continue
-			}
-			// a Dockerfile check quotes its RUN line, which can hold a secret
-			add(iacReport{ruleID: strings.ToUpper(m.ID), title: scrub(capText(m.Title)), message: scrub(capText(m.Message)), resolution: m.Resolution,
-				severity: wordSeverity(m.Severity), file: strings.TrimPrefix(res.Target, "/src/"), resource: m.CauseMetadata.Resource,
-				line: m.CauseMetadata.StartLine, end: max(m.CauseMetadata.EndLine, m.CauseMetadata.StartLine), refs: m.References})
-		}
-		return nil
-	}, "Results")
+				return jsonstream.Skip(dec)
+			})
+		}, "Results")
+	})
 	return checks, err
 }
 
@@ -103,6 +126,14 @@ const (
 // rest fold into one "." gap, and then Trivy is blind for the whole scan. It stops when ctx ends.
 func trivyIgnoreGaps(ctx context.Context, root *os.Root) ([]coverageGap, error) {
 	var gaps []coverageGap
+	size, folded, foldedCount := 2, 0, 0 // capGaps' budget, applied during the walk: past it a gap is only counted
+	add := func(g coverageGap) {
+		if n := jsonLen(g) + 1; size+n <= maxGapsJSON-4<<10 {
+			size, gaps = size+n, append(gaps, g)
+			return
+		}
+		folded, foldedCount = folded+1, foldedCount+g.Count
+	}
 	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -127,21 +158,30 @@ func trivyIgnoreGaps(ctx context.Context, root *os.Root) ([]coverageGap, error) 
 		b, _ := io.ReadAll(io.LimitReader(f, maxManifest+1))
 		f.Close()
 		if len(b) > maxManifest {
-			gaps = append(gaps, coverageGap{File: p, Check: "iac", Examples: []string{}, Reason: trivyBigReason})
+			add(coverageGap{File: p, Check: "iac", Examples: []string{}, Reason: trivyBigReason})
 			return nil
 		}
 		if !bytes.Contains(b, []byte("trivy:")) && !bytes.Contains(b, []byte("tfsec:")) { // the cheap test first
 			return nil
 		}
 		if g := ignoreGap(p, b); g.Count > 0 {
-			gaps = append(gaps, g)
+			add(g)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return capGaps(gaps), nil
+	out := capGaps(gaps)
+	if folded > 0 { // into capGaps' own "." fold if it made one (inert can grow a name)
+		i := slices.IndexFunc(out, func(g coverageGap) bool { return g.File == "." })
+		if i < 0 {
+			out, i = append(out, coverageGap{File: ".", Check: "iac", Examples: []string{}}), len(out)
+		}
+		out[i].Count += foldedCount
+		out[i].Reason = fmt.Sprintf(moreGapsReason, len(gaps)+folded-(len(out)-1))
+	}
+	return out, nil
 }
 
 // trivyReads: a file (lower-case name) Trivy's IaC side reads that can hold comments: Terraform/OpenTofu/HCL, YAML,
@@ -182,8 +222,8 @@ func ignoreGap(file string, b []byte) coverageGap {
 }
 
 // mergeIaC folds Trivy's reports into one per fingerprint (check + file + resource). Every distinct message is kept,
-// sorted and one per line, so the description is complete and stable across rescans (e.g. AWS-0038's 5 log types);
-// line is the lowest one reported. The title is cut to maxTitle.
+// sorted and one per line, up to maxIaCDesc bytes, so the description is complete and stable across rescans (e.g.
+// AWS-0038's 5 log types); line is the lowest one reported. The title is cut to maxTitle.
 func mergeIaC(reps []iacReport) []iacReport {
 	at := map[[3]string]int{}
 	var out []iacReport
@@ -206,7 +246,14 @@ func mergeIaC(reps []iacReport) []iacReport {
 		slices.Sort(msgs[i])
 		var long string
 		out[i].title, long = iacTitle(out[i].title, out[i].ruleID, msgs[i])
-		out[i].message = strings.Join(msgs[i], "\n")
+		kept, n := msgs[i], 0
+		for j, m := range msgs[i] { // a PR's Dockerfile can give thousands of distinct RUN-line messages
+			if n += len(m) + 1; n > maxIaCDesc {
+				kept = append(msgs[i][:j:j], fmt.Sprintf("and %d more messages like these", len(msgs[i])-j))
+				break
+			}
+		}
+		out[i].message = strings.Join(kept, "\n")
 		if long != "" {
 			out[i].message = strings.TrimPrefix(out[i].message+"\n\n"+long, "\n\n")
 		}
@@ -214,7 +261,10 @@ func mergeIaC(reps []iacReport) []iacReport {
 	return out
 }
 
-const maxTitle = 120 // characters
+const (
+	maxTitle   = 120      // characters
+	maxIaCDesc = 16 << 10 // bytes of a finding's joined messages: four at capText's cap
+)
 
 // iacTitle returns a title of at most maxTitle characters. Trivy's Title is short for nearly every check; a few carry
 // a paragraph (AWS-0178, the CIS ones): then the finding's only message (what is wrong here), else the Title's first
@@ -246,6 +296,9 @@ const (
 	checksLayer    = "application/vnd.cncf.openpolicyagent.layer.v1.tar+gzip"
 	maxChecks      = 64 << 20 // the bundle is ~240 KB packed, ~3 MB unpacked
 )
+
+// maxBundleEntries caps untar's entries (the Nuclei templates have ~15,000 files). A var for the test.
+var maxBundleEntries = 50_000
 
 // updateChecks downloads the checks bundle into dir/trivy (swapped in like the Grype DB). Files are world-readable:
 // Trivy runs as the scanned dir's owner, not the DB owner, and the checks are public data.
@@ -321,7 +374,8 @@ func updateChecks(ctx context.Context, hc *http.Client, dir string) error {
 }
 
 // untar unpacks a .tar.gz bundle into dst: regular files and dirs only (a pax global header, as in GitHub's
-// archives, is skipped), through os.Root so no entry escapes dst, at most limit bytes in total.
+// archives, is skipped), through os.Root so no entry escapes dst, at most limit bytes and maxBundleEntries entries in
+// total (zero-byte entries cost no bytes, but the worker lists the tree).
 func untar(archive, dst string, limit int64) error {
 	f, err := os.Open(archive)
 	if err != nil {
@@ -340,13 +394,16 @@ func untar(archive, dst string, limit int64) error {
 	tr := tar.NewReader(gz)
 	left := limit
 	files := 0
-	for {
+	for entries := 1; ; entries++ {
 		h, err := tr.Next()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return err
+		}
+		if entries > maxBundleEntries {
+			return fmt.Errorf("bundle over %d entries", maxBundleEntries)
 		}
 		name := path.Clean(h.Name)
 		if name == "." || !filepath.IsLocal(name) {

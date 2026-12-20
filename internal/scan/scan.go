@@ -1259,9 +1259,10 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	tv := trivy
 	spec = docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true},
 		{Type: "bind", Source: filepath.Join(s.VulnDB, "trivy"), Target: "/cache", ReadOnly: true}, tmpfs}}
-	var iacs []iacReport // shortcut: held for the per-fingerprint merge; a few hundred per repo
+	var iacs []iacReport // held for the per-fingerprint merge; parseTrivy caps them
 	checks := 0
 	steps(ctx).start(tv.title)
+	var tvOver *overCap // a cut report could end on a whole Result and pass as complete: Trivy is blind instead
 	if err := s.sandboxed(ctx, &tv, spec, func(r io.Reader) error {
 		if err := checkDir(); err != nil {
 			return err
@@ -1269,7 +1270,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		var err error
 		checks, err = parseTrivy(r, func(m iacReport) { iacs = append(iacs, m) })
 		return err
-	}); err != nil {
+	}); errors.As(err, &tvOver) {
+		iacs, checks = nil, -1
+	} else if err != nil {
 		return err
 	}
 	if checks == 0 {
@@ -1280,6 +1283,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	iacGaps, err := trivyIgnoreGaps(ctx, droot)
 	if err != nil {
 		return err
+	}
+	if tvOver != nil {
+		iacGaps = append(iacGaps, coverageGap{File: ".", Check: "iac", Count: 1, Examples: []string{tvOver.what}, Reason: fmt.Sprintf(capGapReason, tv.title, tvOver.what)})
 	}
 	steps(ctx).end(tv.title)
 	raw += len(iacs)

@@ -173,7 +173,7 @@ func TestIaCRedaction(t *testing.T) {
 		ms = append(ms, mc{"DS-0013", "'RUN cd ...' to change directory", "RUN should not be used to change directory: '" + r + "'. Use 'WORKDIR' statement instead.", "FAIL"},
 			mc{"DS-0025", "'" + r + "' uses curl", "'" + r + "' is missing the cache clean", "FAIL"})
 	}
-	ms = append(ms, mc{"DS-0029", "big", strings.Repeat("word ", 300_000) + "-u deploy:" + pw, "FAIL"})
+	ms = append(ms, mc{"DS-0029", "big", strings.Repeat("word ", 200_000) + "-u deploy:" + pw, "FAIL"}) // just under jsonCaps' 1 MB string
 	body, _ := json.Marshal(map[string]any{"Results": []any{map[string]any{"Target": "/src/Dockerfile", "MisconfSummary": map[string]int{"Failures": len(ms)}, "Misconfigurations": ms}}})
 	var reps []iacReport
 	if _, err := parseTrivy(strings.NewReader(string(body)), func(r iacReport) { reps = append(reps, r) }); err != nil {

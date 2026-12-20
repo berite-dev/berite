@@ -180,6 +180,8 @@ func hasLock(locks, memo map[string]bool, kind, dir string, names []string) bool
 // reads the row whole.
 const maxGapsJSON = 64 << 10
 
+const moreGapsReason = "and %d more gaps like the ones listed: Berite does not list them all, to keep the scan small"
+
 // capGaps keeps the whole-scan (".") gaps, then the per-file ones, in order while the JSON fits in maxGapsJSON (less
 // room for the folds); the rest fold into one "." gap per check whose count adds up theirs. A "." gap is sized by
 // the input too (an SBOM's uploader), so it gets the budget first but not past it.
@@ -216,7 +218,7 @@ func capGaps(gaps []coverageGap) []coverageGap {
 		files[i]++
 	}
 	for i, n := range files {
-		out[i].Reason = fmt.Sprintf("and %d more gaps like the ones listed: Berite does not list them all, to keep the scan small", n)
+		out[i].Reason = fmt.Sprintf(moreGapsReason, n)
 	}
 	return out
 }

@@ -602,6 +602,8 @@ func (s *Service) cryptoResult(asset string, doc cryptoDoc, labels []string, fil
 		r.open = []string{"."}
 	}
 	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false) // a CycloneDX file, not HTML: '<' and '&' stay one byte, as in Trivy's report
 	for _, a := range doc.assets {
 		if a.CryptoProperties.AssetType == "" { // unreadable: an invalid component in the export
 			continue
@@ -609,11 +611,15 @@ func (s *Service) cryptoResult(asset string, doc cryptoDoc, labels []string, fil
 		if buf.Len() > 0 {
 			buf.WriteByte(',')
 		}
-		b, err := json.Marshal(a)
-		if err != nil {
+		if err := enc.Encode(a); err != nil {
 			return cryptoResult{}, err
 		}
-		buf.Write(b)
+		buf.Truncate(buf.Len() - 1)             // Encode's newline
+		if int64(buf.Len()) > maxCryptoOutput { // escapes can still grow it: never past the report's own cap
+			r.gaps = append(r.gaps, coverageGap{File: ".", Check: "crypto", Count: len(doc.assets), Examples: []string{},
+				Reason: fmt.Sprintf("the crypto inventory is over %d MB as CycloneDX, so it is not in the SBOM export", maxCryptoOutput>>20)})
+			return r, nil
+		}
 	}
 	r.comps = buf.Bytes()
 	return r, nil
@@ -635,7 +641,7 @@ func mergeCrypto(sbom string, comps []byte) error {
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return bad(fmt.Errorf("not a JSON object: %v", err))
 	}
-	at, ins := int64(-1), []byte(nil)
+	at, pre, post := int64(-1), []byte(nil), []byte(nil) // written around comps, so comps is never copied
 	for dec.More() {
 		k, err := dec.Token()
 		if err != nil {
@@ -656,9 +662,9 @@ func mergeCrypto(sbom string, comps []byte) error {
 				return bad(err)
 			}
 		}
-		at, ins = dec.InputOffset(), comps
+		at = dec.InputOffset()
 		if n > 0 {
-			ins = append([]byte{','}, comps...)
+			pre = []byte{','}
 		}
 		if _, err := dec.Token(); err != nil {
 			return bad(err)
@@ -668,7 +674,7 @@ func mergeCrypto(sbom string, comps []byte) error {
 		if _, err := dec.Token(); err != nil {
 			return bad(err)
 		}
-		at, ins = dec.InputOffset()-1, slices.Concat([]byte(`,"components":[`), comps, []byte{']'})
+		at, pre, post = dec.InputOffset()-1, []byte(`,"components":[`), []byte{']'}
 	}
 	if err := writeFile(sbom, func(w io.Writer) error {
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -677,8 +683,10 @@ func mergeCrypto(sbom string, comps []byte) error {
 		if _, err := io.CopyN(w, f, at); err != nil {
 			return err
 		}
-		if _, err := w.Write(ins); err != nil {
-			return err
+		for _, b := range [][]byte{pre, comps, post} {
+			if _, err := w.Write(b); err != nil {
+				return err
+			}
 		}
 		_, err := io.Copy(w, f)
 		return err

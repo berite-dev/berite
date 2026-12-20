@@ -91,9 +91,15 @@ var maxGovulncheckBytes int64 = 32 << 20 // 32, not 64: the worker has 64 MiB
 // checkGoVulnDB fails, naming the problem, unless db is a non-empty Go vuln DB modified within goVulnDBMaxAge.
 func checkGoVulnDB(db string, now time.Time) error {
 	var meta struct{ Modified time.Time }
-	b, err := os.ReadFile(filepath.Join(db, "index", "db.json"))
+	ix, err := os.Open(filepath.Join(db, "index", "db.json"))
 	if err == nil {
-		err = json.Unmarshal(b, &meta)
+		defer ix.Close()
+		var b []byte // upstream: one ~40-byte {"modified": …} object, and the worker has 64 MiB
+		if b, err = io.ReadAll(io.LimitReader(ix, 64<<10+1)); err == nil && len(b) > 64<<10 {
+			err = errors.New("over 64 KiB")
+		} else if err == nil {
+			err = json.Unmarshal(b, &meta)
+		}
 	}
 	if err != nil {
 		return errors.New("no readable Go vuln DB index (index/db.json)")
