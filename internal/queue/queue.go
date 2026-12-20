@@ -142,6 +142,10 @@ func (w *Worker) nextWake(ctx context.Context) (time.Duration, error) {
 	return max(time.Duration(*secs*float64(time.Second)), 0) + 100*time.Millisecond, nil
 }
 
+// maxPayload bounds the job payload a claim loads: the api role writes payloads, and the worker has 64 MiB. Berite's
+// own are ids and short names (at most a few KiB).
+const maxPayload = 64 << 10
+
 // runOne claims one due job, runs it and records the outcome. ran=false means nothing was due.
 func (w *Worker) runOne(ctx context.Context) (ran bool, err error) {
 	var (
@@ -154,7 +158,8 @@ func (w *Worker) runOne(ctx context.Context) (ran bool, err error) {
 		WHERE id = (SELECT id FROM job
 			WHERE attempts < max_attempts AND run_at <= now() AND (locked_until IS NULL OR locked_until < now()) AND kind = ANY($2)
 			ORDER BY run_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
-		RETURNING id, kind, payload, attempts, max_attempts`, (w.Lease+time.Minute).Seconds(), w.kinds()).Scan(&id, &kind, &payload, &attempts, &maxTries)
+		RETURNING id, kind, CASE WHEN octet_length(payload::text) <= $3 THEN payload END, attempts, max_attempts`,
+		(w.Lease+time.Minute).Seconds(), w.kinds(), maxPayload).Scan(&id, &kind, &payload, &attempts, &maxTries)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -162,9 +167,12 @@ func (w *Worker) runOne(ctx context.Context) (ran bool, err error) {
 		return false, err
 	}
 	h := w.Handlers[kind]
-	if h == nil {
+	switch {
+	case payload == nil: // payload is NOT NULL: the claim left it out
+		err = fmt.Errorf("%w: the job's payload is over %d KiB", ErrNoRetry, maxPayload>>10)
+	case h == nil:
 		err = fmt.Errorf("no handler for job kind %q", kind)
-	} else {
+	default:
 		hctx, cancel := context.WithTimeout(context.WithValue(ctx, lastAttemptKey{}, attempts >= maxTries), w.Lease)
 		err = func() (err error) {
 			defer Recover(&err)

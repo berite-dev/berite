@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/berite-dev/berite/internal/jsonstream"
 	"github.com/berite-dev/berite/internal/queue"
 	"github.com/berite-dev/berite/internal/web"
 )
@@ -237,11 +238,23 @@ func (s *Service) opAPI(ctx context.Context, method, path string, in, out any) (
 		return resp.StatusCode, &opError{cmp.Or(class, "openproject_error"), s.opMsg(cmp.Or(e.Message, resp.Status))}
 	}
 	if out != nil {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(out); err != nil {
+		if err := apiAnswer(resp.Body, out); err != nil {
 			return resp.StatusCode, &opError{"openproject_error", "OpenProject answered " + method + " with JSON Berite can't read"}
 		}
 	}
 	return resp.StatusCode, nil
+}
+
+// apiAnswer decodes an integration's 2xx answer into out under jsonstream's caps (2 MiB and 50,000 items per value,
+// 1 MiB per string): the server isn't trusted with the 64 MiB worker, where a 3-byte {} item becomes a ~100-byte
+// struct. An out of type func(*json.Decoder, *jsonstream.Guard) error walks an unpaged list itself, element by element.
+func apiAnswer(body io.Reader, out any) error {
+	g := &jsonstream.Guard{R: io.LimitReader(body, 16<<20)}
+	dec := json.NewDecoder(g)
+	if walk, ok := out.(func(*json.Decoder, *jsonstream.Guard) error); ok {
+		return walk(dec, g)
+	}
+	return g.Decode(dec, out)
 }
 
 // opClass is err's class and message ("" when nil).
@@ -284,7 +297,7 @@ func (s *Service) opProjects(ctx context.Context) ([]opProject, error) {
 		if _, err := s.opAPI(ctx, http.MethodGet, q+strconv.Itoa(page), nil, &res); err != nil {
 			return nil, err
 		}
-		for _, p := range res.Embedded.Elements {
+		for _, p := range res.Embedded.Elements[:min(len(res.Embedded.Elements), 100)] { // the page size asked for: 500 max holds
 			if p.Type == "Project" { // shortcut: programs and portfolios are left out; add them if someone needs to send to one
 				out = append(out, opProject{p.ID, cut(Inert(p.Identifier, 2000), 100), cut(Inert(p.Name, 2000), 100)})
 			}

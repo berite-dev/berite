@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
 // Matrix (BERITE_CHAT=matrix): one bot account's access token, in the worker only, sends the alerts and reads the
@@ -307,6 +309,46 @@ func matrixBody(md string) string {
 	return strings.Join(out, "\n")
 }
 
+// mxMax is the most elements Berite builds of one /sync event list or room map: the filter's 20 events a room is only
+// a request, and a 3-byte {} becomes a 104-byte mxEvent in the 64 MiB worker.
+// shortcut: 100 rooms with news in one sync at most; raise it if an install lists more rooms.
+const mxMax = 100
+
+var errMxMax = errors.New("a /sync event list or room map over " + strconv.Itoa(mxMax) + " items")
+
+// mxList and mxMap are a homeserver's array and object, refused past mxMax elements before they are built.
+type (
+	mxList[T any] []T
+	mxMap[T any]  map[string]T
+)
+
+func (l *mxList[T]) UnmarshalJSON(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	return jsonstream.Array(dec, func() error {
+		if len(*l) == mxMax {
+			return errMxMax
+		}
+		var v T
+		err := dec.Decode(&v)
+		*l = append(*l, v)
+		return err
+	})
+}
+
+func (m *mxMap[T]) UnmarshalJSON(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	*m = mxMap[T]{}
+	return jsonstream.Object(dec, func(k string) error {
+		if len(*m) == mxMax {
+			return errMxMax
+		}
+		var v T
+		err := dec.Decode(&v)
+		(*m)[k] = v
+		return err
+	})
+}
+
 // mxEvent is the part of a room event Berite reads.
 type mxEvent struct {
 	Type, Sender string
@@ -443,10 +485,10 @@ func (m *mxSync) listen(ctx context.Context) (synced bool, class, msg string) {
 		var r struct {
 			NextBatch string `json:"next_batch"`
 			Rooms     struct {
-				Join map[string]struct {
-					State, Timeline struct{ Events []mxEvent }
-				}
-				Leave map[string]json.RawMessage
+				Join mxMap[struct {
+					State, Timeline struct{ Events mxList[mxEvent] }
+				}]
+				Leave mxMap[json.RawMessage]
 			}
 		}
 		code, class, msg := s.mx(ctx, m.cl, http.MethodGet, "/sync?"+q.Encode(), nil, &r)
@@ -457,6 +499,9 @@ func (m *mxSync) listen(ctx context.Context) (synced bool, class, msg string) {
 		}
 		if class != "" {
 			return synced, class, msg
+		}
+		if len(r.NextBatch) > 1024 { // it is stored and sent with every later sync
+			return synced, "chat_error", "the homeserver's sync position is over 1 KiB"
 		}
 		if since != "" { // the first sync is history: it runs nothing
 			for room, j := range r.Rooms.Join {

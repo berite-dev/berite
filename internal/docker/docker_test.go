@@ -205,3 +205,25 @@ func TestRunCanceledDuringCreate(t *testing.T) {
 		t.Fatalf("calls = %q, want %q", calls, want)
 	}
 }
+
+// TestImageIDCap: an image inspect answer is read up to 4 MiB: an image's author can make its labels any size.
+func TestImageIDCap(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	label := ""
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"Id":"sha256:ab","Config":{"Labels":{"x":"`+label+`"}}}`)
+	})}
+	go srv.Serve(ln)
+	defer srv.Close()
+	if id, err := New(sock).ImageID(context.Background(), "app:1"); id != "sha256:ab" || err != nil {
+		t.Errorf("small answer: %q %v", id, err)
+	}
+	label = strings.Repeat("x", 4<<20)
+	if _, err := New(sock).ImageID(context.Background(), "app:1"); err == nil || err.Error() != "GET /images/app:1/json: Docker's answer is over 4 MiB" {
+		t.Errorf("over 4 MiB: %v", err)
+	}
+}

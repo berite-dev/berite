@@ -20,6 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/berite-dev/berite/internal/jsonstream"
 	"github.com/berite-dev/berite/internal/queue"
 	"github.com/berite-dev/berite/internal/web"
 )
@@ -187,7 +188,7 @@ func (s *Service) tgAPI(ctx context.Context, method, path string, in, out any) (
 		return resp.StatusCode, &tgError{cmp.Or(class, "taiga_error"), s.tgMsg(cmp.Or(tgErrText(b), resp.Status))}
 	}
 	if out != nil {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(out); err != nil {
+		if err := apiAnswer(resp.Body, out); err != nil {
 			return resp.StatusCode, &tgError{"taiga_error", "Taiga answered " + method + " with JSON Berite can't read"}
 		}
 	}
@@ -262,15 +263,22 @@ func (s *Service) tgProjects(ctx context.Context) ([]tgProject, error) {
 	if err != nil {
 		return nil, err
 	}
-	var all []tgProjectInfo
-	if _, err := s.tgAPI(ctx, http.MethodGet, "/projects?member="+strconv.FormatInt(me, 10), nil, &all); err != nil {
-		return nil, err
-	}
 	out := []tgProject{}
-	for _, p := range all {
-		if p.refusal() == "" && p.ID > 0 && len(out) < 500 {
-			out = append(out, tgProject{p.ID, cut(Inert(p.Slug, 2000), 100), cut(Inert(p.Name, 2000), 100)})
-		}
+	// streamed: the list comes unpaged, so only each project is under jsonstream's per-value caps, not the whole list
+	each := func(dec *json.Decoder, g *jsonstream.Guard) error {
+		return jsonstream.Array(dec, func() error {
+			var p tgProjectInfo
+			if err := g.Decode(dec, &p); err != nil {
+				return err
+			}
+			if p.refusal() == "" && p.ID > 0 && len(out) < 500 {
+				out = append(out, tgProject{p.ID, cut(Inert(p.Slug, 2000), 100), cut(Inert(p.Name, 2000), 100)})
+			}
+			return nil
+		})
+	}
+	if _, err := s.tgAPI(ctx, http.MethodGet, "/projects?member="+strconv.FormatInt(me, 10), nil, each); err != nil {
+		return nil, err
 	}
 	slices.SortFunc(out, func(a, b tgProject) int { return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	return out, nil

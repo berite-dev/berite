@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/berite-dev/berite/internal/jsonstream"
 )
 
 // TestTaigaSettings: the api and the worker refuse to start on a BERITE_TAIGA_* value Taiga or git-api-proxy can't
@@ -232,5 +234,35 @@ func TestTgFindOwner(t *testing.T) {
 	}
 	if is, err := s.tgFind(context.Background(), 4, 12); err != nil || is != nil {
 		t.Errorf("found %+v, %v; want none for owner 4", is, err)
+	}
+}
+
+// TestTgAnswerCaps: an answer over jsonstream's per-value item cap is refused as taiga_error, in a whole answer and in
+// one project of the streamed project list; a list larger than one value's caps, of projects within them, is read.
+func TestTgAnswerCaps(t *testing.T) {
+	var projects string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/users/me":
+			w.Write([]byte(`{"id":7}`))
+		case "/api/v1/projects":
+			w.Write([]byte(projects))
+		default:
+			w.Write([]byte(`[` + strings.TrimSuffix(strings.Repeat("{},", 2*jsonstream.MaxItems), ",") + `]`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	s := &Service{Taiga: Taiga{URL: srv.URL, Token: "t", client: srv.Client()}}
+	if is, err := s.tgFind(context.Background(), 7, 12); func() bool { c, _ := s.tgClass(err); return is != nil || c != "taiga_error" }() {
+		t.Errorf("%d issues: %+v %v", 2*jsonstream.MaxItems, is, err)
+	}
+	p := `{"id":1,"slug":"p","name":"P","is_issues_activated":true,"my_permissions":["add_issue"` + strings.Repeat(`,"view_project"`, 100) + `]}`
+	projects = "[" + strings.TrimSuffix(strings.Repeat(p+",", 600), ",") + "]" // 60,600 items in all, 101 a project
+	if ps, err := s.tgProjects(context.Background()); err != nil || len(ps) != 500 {
+		t.Errorf("600 projects of 101 permissions: %d %v", len(ps), err)
+	}
+	projects = `[{"id":1,"my_permissions":["add_issue"` + strings.Repeat(`,""`, 2*jsonstream.MaxItems) + `]}]`
+	if ps, err := s.tgProjects(context.Background()); func() bool { c, _ := s.tgClass(err); return ps != nil || c != "taiga_error" }() {
+		t.Errorf("a project of %d permissions: %d %v", 2*jsonstream.MaxItems, len(ps), err)
 	}
 }

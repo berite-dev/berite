@@ -269,3 +269,45 @@ func TestWorkersPoolSize(t *testing.T) {
 		}
 	}
 }
+
+// A payload over maxPayload (only the api role could write one) is never loaded: the claim leaves it out and the job
+// fails for good without its handler; a payload at the cap runs.
+func TestWorkerPayloadCap(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec(context.Background(), "DELETE FROM job WHERE kind LIKE 'test.cap%'")
+	var got []int
+	w := &Worker{Pool: pool, Lease: time.Minute, Handlers: map[string]Handler{
+		"test.cap": func(_ context.Context, p []byte) error { got = append(got, len(p)); return nil },
+	}}
+	// {"p": "x…"} is 9 bytes as jsonb text around the string
+	if _, err := pool.Exec(ctx, `INSERT INTO job (kind, payload, run_at) VALUES ('test.cap', jsonb_build_object('p', repeat('x', $1::int - 9)), now() - interval '2 day'),
+		('test.cap', jsonb_build_object('p', repeat('x', $1::int - 8)), now() - interval '1 day')`, maxPayload); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if ran, err := w.runOne(ctx); !ran || err != nil {
+			t.Fatalf("runOne: %v %v", ran, err)
+		}
+	}
+	var left int
+	var lastErr string
+	if err := pool.QueryRow(ctx, "SELECT max_attempts - attempts, last_error FROM job WHERE kind = 'test.cap'").Scan(&left, &lastErr); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != maxPayload || left != 0 || lastErr != "not retried: the job's payload is over 64 KiB" {
+		t.Errorf("handler got %v; over-cap job: %d attempts left, last_error %q", got, left, lastErr)
+	}
+}

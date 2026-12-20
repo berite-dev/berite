@@ -523,3 +523,22 @@ func TestReadSBOMHeap(t *testing.T) {
 		}
 	}
 }
+
+// TestSBOMRefsCap: file components are never counted against maxSBOMComponents, so the bom-ref map kept for an
+// embedded VEX holds at most that many refs whatever the components' types.
+func TestSBOMRefsCap(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[`)
+	for i := range maxSBOMComponents + 1 {
+		fmt.Fprintf(&b, `{"type":"file","bom-ref":"r%d","purl":"pkg:a/b"},`, i)
+	}
+	b.WriteString(`{"type":"library","name":"probe","version":"1"}],"vulnerabilities":[{"id":"CVE-2000-0001","analysis":{"state":"not_affected"},"affects":[{"ref":"r1"}]}]}`)
+	n := 0
+	doc, err := normaliseSBOM(strings.NewReader(b.String()), "CycloneDX", func(*sbomComponent) error { n++; return nil })
+	if err != nil || n != 1 || doc.vex == nil {
+		t.Fatalf("err %v, %d components", err, n)
+	}
+	if len(doc.vex.refs) != maxSBOMComponents {
+		t.Errorf("%d refs kept, want %d", len(doc.vex.refs), maxSBOMComponents)
+	}
+}
