@@ -479,7 +479,7 @@ On Matrix, the same reasons also stop the worker reading commands: the panel's *
 | "The homeserver refused the request: check the room ids, and that every listed user is on the bot's server." | `chat_rejected` | 400 or 404: a room id that doesn't exist. Or, for commands, a user in `BERITE_CHAT_USERS` on another server: "BERITE_CHAT_USERS: @eve:other.example isn't on the bot's server example.org: Berite takes commands from that server's users only, whose sender it can trust". | Copy the room id again ([step 4](#4-a-room-without-encryption)), or remove that user. Run `docker compose up -d`. |
 | "The alert room is encrypted: Berite sends nothing there. Use an unencrypted room." | `chat_encrypted` | The room in `BERITE_CHAT_ALERT_CHANNEL` has encryption on. Encryption can't be turned off again. | [Make a room without encryption](#4-a-room-without-encryption) and set its id. |
 | "Berite isn't in the alert room and can't join it: invite the bot." with, for example, "M_FORBIDDEN: You are not invited to this room." | `chat_not_joined` | 403: nobody invited the bot, or it was removed. | Invite it. The next alert joins. |
-| Commands: "The homeserver answered with an error; Berite keeps trying." | `chat_error` | A 5xx, or more messages than the homeserver allows the bot. | Read the homeserver's log. |
+| Commands: "The homeserver answered with an error; Berite keeps trying." | `chat_error` | A 5xx, or more messages than the homeserver allows the bot. Or a sync Berite refuses: "a /sync event list or room map over 100 items" or "the homeserver's sync position is over 1 KiB", when the homeserver ignores Berite's sync filter. | Read the homeserver's log. |
 
 A command answers with a reason instead of a result:
 
@@ -493,7 +493,7 @@ A command answers with a reason instead of a result:
 | "Slow down: Berite takes at most 60 chat commands a minute in total." | The whole chat server sent 60 in the last minute. | Wait a minute. If it happens without that many people asking, someone may be using a leaked command token: rotate it and check the [address limit](#5-only-the-chat-server-may-reach-the-hook). |
 | "No registered repository matches …" | No repository has that id or path. | Check **Repositories**, or [register it](repositories/index.md). |
 | "More than one registered repository has that path: use the id, one of 3, 9." | Two hosts have the same path. | Use the id. |
-| "`<repo>` already has 5 queued scans: try again later." | Five scans of it are waiting. | Wait for them. |
+| "`<repo>` already has 5 queued scans: try again later." | Five scans of it are waiting, not counting pull or merge request scans. | Wait for them. |
 | "Scan N isn't a repository scan." / "No such scan." | `status` answers for repository scans only. | Open the scan in Berite. |
 
 Nothing comes back at all:

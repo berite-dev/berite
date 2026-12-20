@@ -112,7 +112,7 @@ Then the scan has a coverage gap with check `crypto` and `file` `.`, and the ima
 
 ## In exports
 
-The CycloneDX file (**Download SBOM**) of an image scan also lists the crypto inventory: every certificate, key and algorithm as a `cryptographic-asset` component, with the paths it was found at. This part is also called a CBOM (cryptography bill of materials). Trust-store certificates are in it too. Key values never are.
+The CycloneDX file (**Download SBOM**) of an image scan also lists the crypto inventory: every certificate, key and algorithm as a `cryptographic-asset` component, with the paths it was found at. This part is also called a CBOM (cryptography bill of materials). Trust-store certificates are in it too. Key values never are. An inventory over 8 MB as CycloneDX is left out of the file, and the scan gets a `crypto` gap that says so; the crypto findings are checked as usual.
 
 ```console
 $ curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1/sbom | jq -r '.components[] | select(.type == "cryptographic-asset") | [.cryptoProperties.assetType, .name, (.evidence.occurrences | map(.location) | join(" "))] | @tsv'
