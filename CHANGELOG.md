@@ -2,6 +2,9 @@
 
 ## [0.11.2](https://github.com/berite-dev/berite/compare/v0.11.1...v0.11.2) (2026-12-20)
 
+> [!NOTE]
+> Secrets scanning now reads every file, whatever its name or folder (`node_modules/`, `vendor/`, lockfiles, `*.dist-info/`). Repositories that commit their dependencies get more secret findings on their next scan, often test keys inside libraries. `.beriteignore` never hides secrets; see [Secrets](https://docs.berite.dev/use/checks/#secrets). New size limits turn oversized scanner output into coverage gaps; see [Coverage gaps](https://docs.berite.dev/use/coverage-gaps/).
+
 
 ### Bug Fixes
 
