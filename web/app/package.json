@@ -9,6 +9,7 @@
   "scripts": {
     "build": "vite build",
     "size": "node size.mjs",
+    "test": "node --test",
     "lint:a11y": "eslint --max-warnings 0 src"
   },
   "dependencies": {

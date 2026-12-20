@@ -1,5 +1,5 @@
 # Accessibility lint of the app's Vue templates (missing alt text, unlabeled controls, click handlers without keys)
-# for PRs that change the app. Fails the PR on any finding; runs none of the app's install scripts.
+# and the app's unit tests, for PRs that change the app. Fails the PR on any finding; runs none of the app's install scripts.
 name: Web lint
 
 on:
@@ -34,3 +34,4 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run lint:a11y
+          npm test

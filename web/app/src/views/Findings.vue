@@ -57,7 +57,8 @@ function setQ(patch) {
   return router.replace({ query: next })
 }
 
-const rows = computed(() => store.value.map((f) => ({ ...f, repo: assetOf(f, scans.value), loc: where(f) })))
+// a fresh memo each run, so the labels still follow gitHosts once GET /v1/repos answers
+const rows = computed(() => { const memo = new Map(); return store.value.map((f) => ({ ...f, repo: assetOf(f, scans.value, memo), loc: where(f) })) })
 const repos = computed(() => {
   const n = new Map()
   for (const r of rows.value) n.set(r.repo, (n.get(r.repo) ?? 0) + 1)
