@@ -69,6 +69,24 @@ func parseGrant(r io.Reader, add func(licReport)) error {
 	}, "run{}", "targets", "evaluation{}", "findings{}", "packages")
 }
 
+// maxGrantHeld caps the bytes of Grant's reports a repo scan holds, roughly: a package's locations × licences
+// multiply, so Grant's output size does not bound them. A var for the test.
+var maxGrantHeld = 16 << 20
+
+// heldGrant is parseGrant's reports while they fit maxGrantHeld; past it none are kept and over is true.
+func heldGrant(r io.Reader) (reps []licReport, over bool, err error) {
+	held := 0
+	err = parseGrant(r, func(l licReport) {
+		if held += 96 + len(l.typ) + len(l.name) + len(l.version) + len(l.license) + len(l.file) + len(l.group); held <= maxGrantHeld {
+			reps = append(reps, l)
+		}
+	})
+	if held > maxGrantHeld {
+		return nil, true, err
+	}
+	return reps, false, err
+}
+
 // licHit is one license finding the policy keeps.
 type licHit struct {
 	licReport
@@ -127,10 +145,17 @@ func licenseFindings(reps []licReport, hasData map[string]bool, deny []string, o
 // ownPackages reads the project's own packages from the npm lockfiles Grant reported on: the lock root,
 // workspace members and their links, as file + "\x00" + name. Other lockfiles with license data (composer.lock)
 // don't list the project; Cargo.lock and friends have no license data, so their members are only counted in a gap.
+// Only names Grant reported are kept: a lockfile's local names are the tree author's, and not bounded by reps.
 func ownPackages(root *os.Root, reps []licReport) map[string]bool {
-	own, done := map[string]bool{}, map[string]bool{}
+	own, done, want := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	npm := func(f string) bool { b := path.Base(f); return b == "package-lock.json" || b == "npm-shrinkwrap.json" }
 	for _, l := range reps {
-		if b := path.Base(l.file); done[l.file] || b != "package-lock.json" && b != "npm-shrinkwrap.json" {
+		if npm(l.file) {
+			want[l.file+"\x00"+l.name] = true
+		}
+	}
+	for _, l := range reps {
+		if done[l.file] || !npm(l.file) {
 			continue
 		}
 		done[l.file] = true
@@ -145,7 +170,9 @@ func ownPackages(root *os.Root, reps []licReport) map[string]bool {
 			slog.Warn("license: read npm lockfile", "path", l.file, "err", err)
 		}
 		for _, n := range names {
-			own[l.file+"\x00"+n] = true
+			if k := l.file + "\x00" + n; want[k] {
+				own[k] = true
+			}
 		}
 	}
 	return own

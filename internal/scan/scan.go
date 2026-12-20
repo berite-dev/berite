@@ -1302,6 +1302,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 
 	// 5. Licenses: Grant on the same SBOM (no second catalog), Berite's policy. Fingerprint: asset + versionless purl + license.
 	var licGaps []coverageGap
+	grantOver := false // Grant's reports were over maxGrantHeld: Grant is blind for the scan
 	if !depOOM {
 		f, err := os.Open(sbom)
 		if err != nil {
@@ -1317,14 +1318,19 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		// shortcut: all reports are held until the per-file policy can decide; one small struct per package.
 		var reps []licReport
 		steps(ctx).start(gr.title)
-		if err := s.sandboxed(ctx, &gr, spec, func(r io.Reader) error {
-			return parseGrant(r, func(l licReport) { reps = append(reps, l) })
+		if err := s.sandboxed(ctx, &gr, spec, func(r io.Reader) (err error) {
+			reps, grantOver, err = heldGrant(r)
+			return err
 		}); err != nil {
 			return err
 		}
 		steps(ctx).end(gr.title)
 		var hits []licHit
 		hits, licGaps = licenseFindings(reps, idx.licensed, s.LicenseDeny, ownPackages(droot, reps))
+		if grantOver {
+			what := fmt.Sprintf("report was over %d MB to hold", maxGrantHeld>>20)
+			licGaps = append(licGaps, coverageGap{File: ".", Check: "licenses", Count: 1, Examples: []string{what}, Reason: fmt.Sprintf(capGapReason, gr.title, what)})
+		}
 		for i, g := range licGaps {
 			if g.Ecosystem == "Go" {
 				licGaps[i].Fix = s.goFix()
@@ -1392,6 +1398,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		for _, sc := range []string{grype.name, osv.name, grant.name} {
 			blind[sc] = []string{"."}
 		}
+	}
+	if grantOver {
+		blind[grant.name] = []string{"."}
 	}
 	for _, g := range iacGaps {
 		blind[tv.name] = append(blind[tv.name], g.File)

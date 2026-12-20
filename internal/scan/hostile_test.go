@@ -152,7 +152,7 @@ func TestOwnPackagesCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	own := ownPackages(root, []licReport{{file: "package-lock.json"}})
+	own := ownPackages(root, []licReport{{file: "package-lock.json", name: "proj"}, {file: "package-lock.json", name: "late"}})
 	if !own["package-lock.json\x00proj"] || own["package-lock.json\x00late"] {
 		t.Errorf("own %v: want proj (before the cap) and not late (after it)", own)
 	}

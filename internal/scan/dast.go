@@ -792,13 +792,41 @@ var (
 
 const maxEvidence = 500 // characters (finding.evidence CHECK)
 
-// Caps between a scanner and the worker (64 MiB): stdout per scanner, reports per scan, bytes per URL.
-// Over the first two the scan fails, never a partial result.
+// Caps between a scanner and the worker (64 MiB): stdout per scanner, reports and their bytes per scan (2 to 4 runs
+// share them), bytes per URL. Over the first three the scan fails, never a partial result.
 const (
 	maxDASTOutput  = 16 << 20
 	maxDASTReports = 20000
+	maxDASTHeld    = 16 << 20 // roughly: the reports' strings plus a fixed cost each
 	maxURL         = 2048
 )
+
+// dastReps holds a scan's reports from all its runs; past either cap add only marks the overflow, and err says so.
+type dastReps struct {
+	list []dastReport
+	held int
+}
+
+func (d *dastReps) add(r dastReport) {
+	if len(d.list) > maxDASTReports || d.held > maxDASTHeld {
+		return
+	}
+	d.held += 208 // sizeof(dastReport)
+	for _, s := range []string{r.scanner, r.ruleID, r.title, r.description, r.solution, r.severity, r.url, r.method, r.param, r.evidence, r.tpl} {
+		d.held += len(s)
+	}
+	for _, s := range r.refs {
+		d.held += 16 + len(s)
+	}
+	d.list = append(d.list, r)
+}
+
+func (d *dastReps) err() error {
+	if len(d.list) > maxDASTReports || d.held > maxDASTHeld {
+		return &classErr{"scanner_failed", fmt.Errorf("over %d reports or %d MiB of them from the web app scanners", maxDASTReports, maxDASTHeld>>20)}
+	}
+	return nil
+}
 
 // capped parses at most maxDASTOutput bytes of a scanner's stdout; more fails the scan.
 func capped(parse func(io.Reader, func(dastReport)) error, add func(dastReport)) func(io.Reader) error {
@@ -1149,12 +1177,8 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 		return &classErr{"vulndb_missing", err}
 	}
 	dast := filepath.Join(s.VulnDB, "dast")
-	var reps []dastReport
-	add := func(r dastReport) {
-		if len(reps) <= maxDASTReports { // one over marks the overflow
-			reps = append(reps, r)
-		}
-	}
+	var held dastReps
+	add := held.add
 
 	zp := zap
 	origin, _ := originOf(target)
@@ -1203,9 +1227,10 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 			return err
 		}
 	}
-	if len(reps) > maxDASTReports {
-		return &classErr{"scanner_failed", fmt.Errorf("over %d reports from the web app scanners", maxDASTReports)}
+	if err := held.err(); err != nil {
+		return err
 	}
+	reps := held.list
 	// A stop-at-first-match template reports whichever of its paths answers first (swagger.json or .yaml), so
 	// it is one finding per site, like ZAP's.
 	if tpls, err := os.OpenRoot(filepath.Join(dast, "nuclei-templates")); err == nil {

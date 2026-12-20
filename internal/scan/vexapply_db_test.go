@@ -536,6 +536,29 @@ func TestVEXAssetCap(t *testing.T) {
 	}
 }
 
+// Range bytes count in the asset's VEX budget: two documents of 1,100 ranges of ~4 KB each (8.8 MB together) were
+// both stored, each counted as a few bytes, and every apply re-parsed all of them.
+func TestVEXAssetRangeBytes(t *testing.T) {
+	asset := "/test-vexranges-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	s, ctx := vexDB(t, asset)
+	rng := `{"range":"vers:npm/` + strings.Repeat("<1|", 1330) + `<1"}`
+	doc := func(id string) string {
+		return `{"bomFormat":"CycloneDX","specVersion":"1.6","serialNumber":"urn:uuid:` + id + `","vulnerabilities":[{"id":"CVE-1",` +
+			`"analysis":{"state":"not_affected"},"affects":[{"ref":"pkg:npm/minimist","versions":[` + strings.TrimSuffix(strings.Repeat(rng+",", 1100), ",") + `]}]}]}`
+	}
+	post := func(body string) (int, string) {
+		code, b := req(s.PostVEX, "POST", "/v1/vex?asset="+url.QueryEscape(asset), body, map[string]string{"Content-Type": "application/vnd.cyclonedx+json"})
+		return code, strings.TrimSpace(string(b))
+	}
+	vexScan(t, s, ctx, asset, minimist, nil)
+	if code, b := post(doc("r1")); code != 201 {
+		t.Fatalf("first document: %d %s", code, b)
+	}
+	if code, b := post(doc("r2")); code != 400 || !strings.Contains(b, "8 MiB stored") {
+		t.Errorf("second document past 8 MiB of ranges: %d %s", code, b)
+	}
+}
+
 // Documents count too: 0-statement documents (a 1 KiB id, a 500-character author) were never refused, and 20,000
 // of them made every list of the asset OOM-kill the api. The 1,000th is the last one, the asset's SBOM document
 // included; the list of a full asset streams, so it holds one document at a time.

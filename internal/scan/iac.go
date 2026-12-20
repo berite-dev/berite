@@ -212,11 +212,20 @@ func iacEcosystem(p string) string {
 // ignoreGap is file's iac gap for the inline Trivy ignore comments in b (Count 0: none).
 func ignoreGap(file string, b []byte) coverageGap {
 	g := coverageGap{File: file, Check: "iac", Examples: []string{}, Reason: trivyIgnoreReason}
-	for _, m := range trivyIgnore.FindAllSubmatch(b, -1) {
-		g.Count++
-		if len(g.Examples) < maxGapExamples {
-			g.Examples = addName(g.Examples, nil, scrub(string(m[1]))) // the token is the author's text
+	// Matched in chunks cut before a space: a match holds none past its first byte, and a match list per chunk
+	// costs ~10x its bytes, not ~10x a 4 MB file of tokens.
+	for len(b) > 0 {
+		n := len(b)
+		if i := bytes.IndexAny(b[min(n, 64<<10):], " \t\n\f\r"); i >= 0 {
+			n = min(n, 64<<10) + i
 		}
+		for _, m := range trivyIgnore.FindAllSubmatch(b[:n], -1) {
+			g.Count++
+			if len(g.Examples) < maxGapExamples {
+				g.Examples = addName(g.Examples, nil, scrub(string(m[1]))) // the token is the author's text
+			}
+		}
+		b = b[n:]
 	}
 	return g
 }

@@ -81,6 +81,12 @@ const maxMatchHeld = 24 << 20
 // errMatchHeld is merger.add's error past maxMatchHeld.
 var errMatchHeld = &classErr{"scanner_oom", fmt.Errorf("the vulnerability matches were over %d MiB: split the SBOM or the image", maxMatchHeld>>20)}
 
+// maxSBOMHeld caps what the worker holds per component of a Syft SBOM (osvSBOM's estimate): its locations, then
+// readSBOM's index of the same file. Past it the scan fails like errMatchHeld; a var for the test.
+var maxSBOMHeld = 24 << 20
+
+var errSBOMHeld = &classErr{"scanner_oom", fmt.Errorf("the SBOM's packages were over %d MiB to hold: split the repo or the image", maxSBOMHeld>>20)}
+
 // merger dedupes reports: two reports are the same finding when their versionless purls are equal and their
 // id sets ({id} ∪ aliases) overlap, directly or through a third report (union-find). This is what turns the same
 // vuln from Grype (GHSA id, CVE related) and OSV-Scanner (GHSA id, CVE alias) into one finding with two sources.
@@ -538,12 +544,15 @@ func grypeDistro(osID string) string {
 // osvSBOM copies the CycloneDX SBOM r to w with only the components of osvTypes and without the dependency graph
 // (it would name the dropped ones). It returns one vulnerabilities gap per file and ecosystem of what it kept: what
 // is left unchecked by OSV-Scanner if it fails, each kept purl's locations (for parseOSV), and the first
-// operating-system component as "name:version" ("" = none), for grypeDistro.
+// operating-system component as "name:version" ("" = none), for grypeDistro. It is the worker's first read of a
+// Syft SBOM, so it also bounds the later ones (readSBOM, Grant's reports): one component or string over jsonCaps'
+// caps, or over maxSBOMHeld of what is kept per component, fails it.
 func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, map[string][]string, string, error) {
-	dec := json.NewDecoder(r)
+	dec := json.NewDecoder(&jsonCaps{r: r, base: 2})
 	bw := bufio.NewWriter(w)
 	gaps := map[[2]string]*coverageGap{}
 	locs := map[string][]string{}
+	paths, held := map[string]string{}, 0 // paths: one copy of each location, not one per component
 	distro := ""
 	if err := expect(dec, json.Delim('{')); err != nil {
 		return nil, nil, "", err
@@ -588,6 +597,12 @@ func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, map[string][]string, stri
 				Properties          []struct{ Name, Value string }
 			}
 			json.Unmarshal(v, &c) // a component that isn't an object has no purl: dropped
+			// Syft's: readSBOM indexes it, locs keys it (an import's copy has no properties, and its own caps)
+			if c.PURL != "" && len(c.Properties) > 0 {
+				if held += 64 + 2*len(c.PURL); held > maxSBOMHeld {
+					return nil, nil, "", errSBOMHeld
+				}
+			}
 			if c.Type == "operating-system" && distro == "" {
 				distro = c.Name + ":" + c.Version
 			}
@@ -604,7 +619,16 @@ func osvSBOM(r io.Reader, w io.Writer) ([]coverageGap, map[string][]string, stri
 			files := []string{}
 			for _, p := range c.Properties {
 				if strings.HasPrefix(p.Name, "syft:location:") && strings.HasSuffix(p.Name, ":path") {
-					files = append(files, cmp.Or(strings.TrimPrefix(p.Value, "/"), "."))
+					f := cmp.Or(strings.TrimPrefix(p.Value, "/"), ".")
+					if q, ok := paths[f]; ok {
+						f = q
+					} else {
+						paths[f], held = f, held+len(f)+32
+					}
+					if held += 16; held > maxSBOMHeld {
+						return nil, nil, "", errSBOMHeld
+					}
+					files = append(files, f)
 				}
 			}
 			if len(files) > 0 { // a key per purl without one would hold every purl of a big SBOM import
