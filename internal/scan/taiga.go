@@ -42,8 +42,7 @@ type Taiga struct {
 	URL    string       // https://<host>[:port], host lower case
 	Host   string       // <host>[:port]
 	Token  string       // worker only: BERITE_TAIGA_TOKEN, an application token
-	CA     string       // worker only: BERITE_TAIGA_CA_FILE
-	client *http.Client // trusts the system roots plus CA; nil = gitHTTP
+	client *http.Client // worker only: trusts the system roots plus BERITE_TAIGA_CA_FILE; nil = gitHTTP
 }
 
 const (
@@ -87,7 +86,7 @@ func TaigaCA(getenv func(string) string, tg *Taiga) error {
 	if err != nil {
 		return err
 	}
-	tg.CA, tg.client = f, c
+	tg.client = c
 	return nil
 }
 

@@ -120,3 +120,37 @@ func TestRunJobFinished(t *testing.T) {
 		t.Errorf("done PR scan's job again: statuses %v, %d comments", f.statuses, f.creates)
 	}
 }
+
+// TestRunJobEndedMeanwhile: when the scan ended while an attempt still ran (its lease ran out and another attempt
+// finished it), the attempt's failure leaves the ended scan as it is. A trigger marks the scan done at the attempt's
+// first progress write; the attempt then fails on its path.
+func TestRunJobEndedMeanwhile(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := dbService(t, root)
+	var id int64
+	if err := s.Pool.QueryRow(ctx, "INSERT INTO scan (path, scanner) VALUES ($1, $2) RETURNING id", filepath.Join(root, "gone"), scanners).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	fn := "test_scan_ends_" + randHex(4)
+	for _, q := range []string{
+		`CREATE FUNCTION ` + fn + `() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			UPDATE scan SET status = 'done', finished_at = now() WHERE id = NEW.id AND status = 'running'; RETURN NULL; END $$`,
+		`CREATE TRIGGER ` + fn + ` AFTER UPDATE OF progress ON scan FOR EACH ROW WHEN (NEW.id = ` + strconv.FormatInt(id, 10) + `) EXECUTE FUNCTION ` + fn + `()`,
+	} {
+		if _, err := s.Pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		s.Pool.Exec(context.Background(), `DROP TRIGGER `+fn+` ON scan`)
+		s.Pool.Exec(context.Background(), `DROP FUNCTION `+fn+`()`)
+	})
+	if err := s.RunJob(ctx, []byte(`{"scan_id":`+strconv.FormatInt(id, 10)+`}`)); err != nil {
+		t.Errorf("RunJob: %v, want nil (the scan already ended)", err)
+	}
+	var status string
+	var class *string
+	if err := s.Pool.QueryRow(ctx, "SELECT status, error FROM scan WHERE id = $1", id).Scan(&status, &class); err != nil || status != "done" || class != nil {
+		t.Errorf("scan %s (error %v), want done with no error: %v", status, deref(class), err)
+	}
+}

@@ -139,6 +139,35 @@ func TestReadSpanMultiLine(t *testing.T) {
 	}
 }
 
+// TestInRoot: the clone dir check at startup sees a dir in the scan root through a symlinked root or clone dir, and
+// a sibling named "..clones" lies inside the root, not outside.
+func TestInRoot(t *testing.T) {
+	base := t.TempDir()
+	root, outside := filepath.Join(base, "root"), filepath.Join(base, "outside")
+	os.MkdirAll(filepath.Join(root, "real-clones"), 0o700)
+	os.Mkdir(outside, 0o700)
+	os.Symlink(root, filepath.Join(base, "root-link"))
+	os.Symlink(filepath.Join(root, "real-clones"), filepath.Join(base, "clones-link"))
+	for dir, want := range map[string]bool{
+		filepath.Join(root, "clones"):      true,
+		root:                               true,
+		filepath.Join(root, "..clones"):    true,
+		filepath.Join(base, "clones-link"): true,
+		filepath.Join(base, "clones-link", "missing", "x"): true,
+		filepath.Join(base, "root-link", "clones"):         true,
+		filepath.Join(outside, "clones"):                   false,
+		filepath.Join(base, "rootclones"):                  false,
+		base:                                               false,
+	} {
+		if got := InRoot(root, dir); got != want {
+			t.Errorf("InRoot(root, %q) = %v, want %v", dir, got, want)
+		}
+	}
+	if !InRoot(filepath.Join(base, "root-link"), filepath.Join(root, "clones")) || InRoot("", root) {
+		t.Error("a symlinked root must see its target's clone dir; no root holds nothing")
+	}
+}
+
 func TestResolve(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "root")

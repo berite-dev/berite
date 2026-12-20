@@ -840,11 +840,15 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 			status = "failed"
 		}
 		var final string
+		// only a scan still in flight: a lease that ran out may have let another attempt finish it
 		if uerr := s.Pool.QueryRow(context.Background(), `UPDATE scan SET
 			status = CASE WHEN cancel_requested_at IS NOT NULL THEN 'canceled' ELSE $3 END,
 			error = CASE WHEN cancel_requested_at IS NOT NULL THEN 'canceled' ELSE $2 END,
 			finished_at = CASE WHEN cancel_requested_at IS NOT NULL OR $3 = 'failed' THEN now() END
-			WHERE id = $1 RETURNING status`, p.ScanID, class, status).Scan(&final); uerr != nil {
+			WHERE id = $1 AND status IN ('queued', 'running') RETURNING status`, p.ScanID, class, status).Scan(&final); errors.Is(uerr, pgx.ErrNoRows) {
+			slog.Info("scan already ended", "id", p.ScanID, "err", err)
+			return nil
+		} else if uerr != nil {
 			slog.Error("mark scan failed", "id", p.ScanID, "err", uerr) // FailStale fixes it on the next worker start
 		}
 		if final == "canceled" { // nothing was saved (saving refuses a cancel), its files go, no retry

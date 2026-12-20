@@ -45,10 +45,9 @@ type Chat struct {
 	Server       string // mattermost | zulip
 	URL, Host    string // https://<host>[:port], <host>[:port]
 	AlertToken   string
-	AlertBot     string // Zulip: the incoming-webhook bot's email
-	AlertChannel string // Zulip: the stream
-	CA           string
-	client       *http.Client // trusts the system roots plus CA; nil = gitHTTP
+	AlertBot     string       // Zulip: the incoming-webhook bot's email
+	AlertChannel string       // Zulip: the stream
+	client       *http.Client // trusts the system roots plus BERITE_CHAT_CA_FILE; nil = gitHTTP
 	CommandToken string
 	SigningKey   *ecdsa.PublicKey // Mattermost: AsymmetricSigningPublicKey, checks each command's trigger_id
 	Channels     []string         // ids commands may come from (Mattermost channels, Zulip streams)
@@ -121,23 +120,11 @@ func NewChat(getenv func(string) string) (Chat, error) {
 	case c.CommandToken != "" && !key.MatchString(c.CommandToken):
 		return Chat{}, errors.New("BERITE_CHAT_COMMAND_TOKEN: want " + commandKey)
 	}
-	list := func(setting, what string) ([]string, error) {
-		v := getenv(setting)
-		if v == "" {
-			return nil, nil
-		}
-		out := strings.Split(v, ",")
-		for i, x := range out {
-			if out[i] = strings.TrimSpace(x); !id.MatchString(out[i]) {
-				return nil, errors.New(setting + ": want a comma list of " + fmt.Sprintf(ids, what))
-			}
-		}
-		return out, nil
-	}
-	if c.Channels, err = list("BERITE_CHAT_CHANNELS", map[bool]string{true: "channel", false: "stream"}[mm]); err != nil {
+	what := fmt.Sprintf(ids, map[bool]string{true: "channel", false: "stream"}[mm])
+	if c.Channels, err = chatList(getenv, "BERITE_CHAT_CHANNELS", id, what); err != nil {
 		return Chat{}, err
 	}
-	if c.Users, err = list("BERITE_CHAT_USERS", "user"); err != nil {
+	if c.Users, err = chatList(getenv, "BERITE_CHAT_USERS", id, fmt.Sprintf(ids, "user")); err != nil {
 		return Chat{}, err
 	}
 	if k := getenv("BERITE_CHAT_SIGNING_KEY"); k != "" {
@@ -169,8 +156,22 @@ func ChatCA(getenv func(string) string, c *Chat) error {
 	if err != nil {
 		return err
 	}
-	c.CA, c.client = f, cl
+	c.client = cl
 	return nil
+}
+
+// chatList reads a comma list setting whose every item matches re; want names the items in the error.
+func chatList(getenv func(string) string, setting string, re *regexp.Regexp, want string) ([]string, error) {
+	if getenv(setting) == "" {
+		return nil, nil
+	}
+	out := strings.Split(getenv(setting), ",")
+	for i := range out {
+		if out[i] = strings.TrimSpace(out[i]); !re.MatchString(out[i]) {
+			return nil, errors.New(setting + ": want a comma list of " + want)
+		}
+	}
+	return out, nil
 }
 
 // outbound is GET /v1/outbound's line for alerts: git-api-proxy's feedback role allows exactly this host:port.
@@ -288,11 +289,7 @@ func (s *Service) chatSend(ctx context.Context, text string) (class, msg string)
 		return "chat_error", s.chatMsg(err.Error())
 	}
 	req.Header.Set("User-Agent", "berite")
-	cl := gitHTTP
-	if c.client != nil {
-		cl = c.client
-	}
-	resp, err := cl.Do(req)
+	resp, err := s.chatClient().Do(req)
 	if err != nil {
 		class, msg = chatErr(err)
 		return class, s.chatMsg(msg)
@@ -358,7 +355,8 @@ func (s *Service) RunChatAlert(ctx context.Context, payload []byte) error {
 		ON CONFLICT (id) DO UPDATE SET token_set = true, last_scan_id = EXCLUDED.last_scan_id, last_status = EXCLUDED.last_status,
 		last_error = EXCLUDED.last_error, last_message = EXCLUDED.last_message, last_at = EXCLUDED.last_at, updated_at = now()`,
 		p.ScanID, class, msg); err != nil {
-		return err
+		// the send's outcome stands: an error here would retry a sent alert and post it twice
+		slog.Error("chat alert outcome not stored", "scan", p.ScanID, "err", err)
 	}
 	if class == "" {
 		return nil

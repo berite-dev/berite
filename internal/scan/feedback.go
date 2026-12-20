@@ -22,6 +22,7 @@ import (
 
 	"github.com/berite-dev/berite/internal/ai"
 	"github.com/berite-dev/berite/internal/jsonstream"
+	"github.com/berite-dev/berite/internal/queue"
 )
 
 // summaryMarker starts Berite's PR/MR comment, so the next scan of that PR/MR edits it instead of adding one.
@@ -37,13 +38,37 @@ var gitHTTP = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.
 // one summary comment on the PR/MR, edited by later scans of it. A failure is logged and never fails the scan.
 func (s *Service) feedback(ctx context.Context, scanID int64) { s.sendFeedback(ctx, scanID, false) }
 
-// sendFeedback is feedback; hints = only edit the comment, now that the scan's AI hints are in.
+// FeedbackJob retries a failed PR/MR feedback on the integrations queue worker: {"scan_id": N, "hints": bool}.
+const FeedbackJob = "pr.feedback"
+
+// sendFeedback is feedback; hints = only edit the comment, now that the scan's AI hints are in. A failure that a
+// retry can fix is queued as a FeedbackJob, so the queue's backoff retries it.
 func (s *Service) sendFeedback(ctx context.Context, scanID int64, hints bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 	if err := s.postFeedback(ctx, scanID, hints); err != nil {
 		slog.Warn("PR/MR feedback not posted", "scan", scanID, "hints", hints, "err", err)
+		if errors.Is(err, queue.ErrNoRetry) {
+			return
+		}
+		if err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+			return queue.Enqueue(ctx, tx, FeedbackJob, map[string]any{"scan_id": scanID, "hints": hints})
+		}); err != nil {
+			slog.Error("PR/MR feedback retry not queued", "scan", scanID, "err", err)
+		}
 	}
+}
+
+// RunFeedback is the queue handler for FeedbackJob.
+func (s *Service) RunFeedback(ctx context.Context, payload []byte) error {
+	var p struct {
+		ScanID int64 `json:"scan_id"`
+		Hints  bool  `json:"hints"`
+	}
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return fmt.Errorf("%w: %v", queue.ErrNoRetry, err)
+	}
+	return s.postFeedback(ctx, p.ScanID, p.Hints)
 }
 
 // hintsIn edits the PR/MR comment once the triage requests of the scan behind AI request id are all answered. When
@@ -603,7 +628,11 @@ func (s *Service) gitAPI(ctx context.Context, h *GitHost, method, path string, i
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-		return fmt.Errorf("%s %s: %s %s", method, path, resp.Status, redact(hide(string(msg), h.Token)))
+		err := fmt.Errorf("%s %s: %s %s", method, path, resp.Status, redact(hide(string(msg), h.Token)))
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			err = fmt.Errorf("%w: %w", queue.ErrNoRetry, err) // a bad or under-scoped token: a retry gets the same answer
+		}
+		return err
 	}
 	if out == nil {
 		return nil

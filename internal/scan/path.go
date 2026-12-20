@@ -67,3 +67,34 @@ func within(base, p string) bool {
 	rel, err := filepath.Rel(base, p)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
+
+// InRoot reports whether dir is root or lies in it, as written or with symlinks resolved on either side.
+func InRoot(root, dir string) bool {
+	if root == "" {
+		return false
+	}
+	ra, err1 := filepath.Abs(root)
+	da, err2 := filepath.Abs(dir)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	for _, r := range []string{ra, realPath(ra)} {
+		if within(r, da) || within(r, realPath(da)) {
+			return true
+		}
+	}
+	return false
+}
+
+// realPath is the absolute path p with symlinks resolved, through its deepest existing ancestor when p doesn't exist.
+func realPath(p string) string {
+	for q := p; ; q = filepath.Dir(q) {
+		if r, err := filepath.EvalSymlinks(q); err == nil {
+			rel, _ := filepath.Rel(q, p)
+			return filepath.Join(r, rel)
+		}
+		if q == filepath.Dir(q) {
+			return p
+		}
+	}
+}

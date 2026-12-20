@@ -86,8 +86,8 @@ func TestOpenProjectSettings(t *testing.T) {
 	if err == nil {
 		err = OpenProjectCA(env, &op)
 	}
-	if err != nil || op.CA != ca || op.client == nil {
-		t.Errorf("good CA: %v, CA %q, client %v", err, op.CA, op.client != nil)
+	if err != nil || op.client == nil {
+		t.Errorf("good CA: %v, client %v", err, op.client != nil)
 	}
 	if op, _ := NewOpenProject(envOf("BERITE_OPENPROJECT_URL", "https://op.example.org")); OpenProjectCA(envOf(), &op) != nil || op.client != nil {
 		t.Error("no CA file: want the default client")

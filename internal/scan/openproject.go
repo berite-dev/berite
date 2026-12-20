@@ -40,8 +40,7 @@ type OpenProject struct {
 	URL    string       // https://<host>[:port], host lower case
 	Host   string       // <host>[:port]
 	Token  string       // worker only: BERITE_OPENPROJECT_TOKEN
-	CA     string       // worker only: BERITE_OPENPROJECT_CA_FILE
-	client *http.Client // trusts the system roots plus CA; nil = gitHTTP
+	client *http.Client // worker only: trusts the system roots plus BERITE_OPENPROJECT_CA_FILE; nil = gitHTTP
 }
 
 const (
@@ -85,7 +84,7 @@ func OpenProjectCA(getenv func(string) string, op *OpenProject) error {
 	if err != nil {
 		return err
 	}
-	op.CA, op.client = f, c
+	op.client = c
 	return nil
 }
 

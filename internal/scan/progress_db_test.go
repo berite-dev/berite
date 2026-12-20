@@ -62,13 +62,17 @@ func runWatched(t *testing.T, ctx context.Context, s *Service, worker *pgxpool.P
 	ws := *s
 	ws.Pool = worker
 	done := make(chan error, 1)
+	start := time.Now()
 	go func() { done <- ws.RunJob(ctx, []byte(payload)) }()
 	for {
 		select {
 		case err = <-done:
 			return append(polls, get()), err
 		case <-time.After(50 * time.Millisecond):
-			polls = append(polls, get())
+			// a retry shows the previous attempt's progress until its own first write
+			if w := get(); w.Progress == nil || !w.Progress.UpdatedAt.Before(start) {
+				polls = append(polls, w)
+			}
 		}
 	}
 }
@@ -93,8 +97,8 @@ func checkPolls(t *testing.T, what string, polls []watched, status string, want 
 }
 
 // TestProgressE2E with the shipped worker grants and pool: a path scan of a small fixture goes queued (progress
-// null) → running with progress → done with 10 of 10; a scan failing in Trivy keeps 5 of 10 with Trivy running; its
-// retry restarts at 0; an image scan ends 4 of 4 and a SARIF import 1 of 1. Needs DATABASE_URL, BERITE_VULNDB_DIR,
+// null) → running with progress → done with 11 of 11; a scan failing in Trivy keeps 6 of 11 with Trivy running; its
+// retry restarts at 0; an image scan ends 8 of 8 and a SARIF import 1 of 1. Needs DATABASE_URL, BERITE_VULNDB_DIR,
 // Docker, the scanner images and alpine:3.22.
 func TestProgressE2E(t *testing.T) {
 	root := t.TempDir()
@@ -131,7 +135,7 @@ func TestProgressE2E(t *testing.T) {
 	if running < 0 {
 		t.Errorf("path scan: never seen running with progress in %d polls", len(polls))
 	}
-	checkPolls(t, "path scan", polls, "done", Progress{Total: 10, Done: 10, Running: []string{}})
+	checkPolls(t, "path scan", polls, "done", Progress{Total: 11, Done: 11, Running: []string{}})
 
 	// A failing check: the progress stays where it was. Bandit's argparse refuses Trivy's arguments: scanner_failed.
 	id = newScan()
@@ -141,7 +145,7 @@ func TestProgressE2E(t *testing.T) {
 	if err == nil {
 		t.Fatal("scan with a broken Trivy passed")
 	}
-	checkPolls(t, "failed scan", polls, "failed", Progress{Total: 10, Done: 5, Running: []string{"Trivy"}})
+	checkPolls(t, "failed scan", polls, "failed", Progress{Total: 11, Done: 6, Running: []string{"Trivy"}})
 	// Its retry starts again at 0 (here it fails before the first check: no vuln DB). Both failures are final, so
 	// the scan is put back to queued as a retryable failure leaves it.
 	vulndb := s.VulnDB
@@ -150,15 +154,15 @@ func TestProgressE2E(t *testing.T) {
 	requeue()
 	polls, _ = runWatched(t, ctx, s, worker, id, job(id))
 	s.VulnDB = vulndb
-	checkPolls(t, "retry", polls, "failed", Progress{Total: 10, Done: 0, Running: []string{}})
+	checkPolls(t, "retry", polls, "failed", Progress{Total: 11, Done: 0, Running: []string{}})
 	requeue()
 	polls, err = runWatched(t, ctx, s, worker, id, job(id))
 	if err != nil {
 		t.Fatalf("second retry: %v", err)
 	}
-	checkPolls(t, "second retry", polls, "done", Progress{Total: 10, Done: 10, Running: []string{}})
+	checkPolls(t, "second retry", polls, "done", Progress{Total: 11, Done: 11, Running: []string{}})
 
-	// Image scan: Image export, Syft, Gitleaks, Trivy, Grype, OSV-Scanner.
+	// Image scan: the 8 checks planned() names.
 	ref := "berite-progress-test/" + strings.ToLower(randHex(4)) + ":app"
 	repo, tag, _ := strings.Cut(ref, ":")
 	dockerAPI(t, ctx, "POST", "/images/alpine:3.22/tag?repo="+url.QueryEscape(repo)+"&tag="+tag, nil, nil)
@@ -178,7 +182,7 @@ func TestProgressE2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("image scan: %v", err)
 	}
-	checkPolls(t, "image scan", polls, "done", Progress{Total: 7, Done: 7, Running: []string{}})
+	checkPolls(t, "image scan", polls, "done", Progress{Total: 8, Done: 8, Running: []string{}})
 
 	// SARIF import: one check.
 	if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, type) VALUES ($1, 'import', 'import') RETURNING id`, app).Scan(&id); err != nil {

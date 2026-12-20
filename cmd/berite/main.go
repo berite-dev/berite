@@ -249,10 +249,8 @@ func run(ctx context.Context, role string) error {
 				return errors.New("BERITE_GIT_PROXY: want http://<host>:<port> (a CONNECT proxy on BERITE_GIT_NETWORK)")
 			}
 		}
-		if root, err := filepath.EvalSymlinks(svc.Root); svc.Root != "" && err == nil {
-			if rel, err := filepath.Rel(root, svc.CloneDir); err == nil && !strings.HasPrefix(rel, "..") {
-				return errors.New("BERITE_CLONE_DIR must not be inside BERITE_SCAN_ROOT")
-			}
+		if scan.InRoot(svc.Root, svc.CloneDir) {
+			return errors.New("BERITE_CLONE_DIR must not be inside BERITE_SCAN_ROOT")
 		}
 		svc.DASTRate, err = strconv.Atoi(env("BERITE_DAST_RATE", "50"))
 		if err != nil || svc.DASTRate < 1 {
@@ -331,11 +329,11 @@ func run(ctx context.Context, role string) error {
 		// AI calls on their own worker: one at a time, never behind a scan. Off, it fails each request at once.
 		aiw := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.AIJobKind: svc.RunAI}, Lease: svc.AI.Timeout + time.Minute}
 		wg.Go(func() { aiw.Run(ctx) })
-		// Integrations (OpenProject and Taiga sends and project refreshes, chat alerts) on their own worker: a click or
-		// an alert never waits behind a scan or an AI call.
+		// Integrations (OpenProject and Taiga sends and project refreshes, chat alerts, PR/MR feedback retries) on their
+		// own worker: a click or an alert never waits behind a scan or an AI call.
 		opw := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.OpenProjectSendJob: svc.RunOpenProjectSend,
 			scan.OpenProjectProjectsJob: svc.RunOpenProjectProjects, scan.ChatAlertJob: svc.RunChatAlert,
-			scan.TaigaSendJob: svc.RunTaigaSend, scan.TaigaProjectsJob: svc.RunTaigaProjects}, Lease: 2 * time.Minute}
+			scan.TaigaSendJob: svc.RunTaigaSend, scan.TaigaProjectsJob: svc.RunTaigaProjects, scan.FeedbackJob: svc.RunFeedback}, Lease: 2 * time.Minute}
 		wg.Go(func() { opw.Run(ctx) })
 		wg.Go(func() { svc.RunRescans(ctx) })    // returns at once when BERITE_RESCAN_INTERVAL is empty
 		wg.Go(func() { svc.RunMatrixSync(ctx) }) // Matrix commands; returns at once unless BERITE_CHAT=matrix reads them

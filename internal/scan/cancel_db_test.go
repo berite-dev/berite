@@ -171,7 +171,7 @@ func TestCancelE2E(t *testing.T) {
 	if err != nil || sc.Status != "canceled" || sc.Error == nil || *sc.Error != "canceled" || sc.FinishedAt == nil || took > 15*time.Second {
 		t.Errorf("cancel running: %v, %+v after %s", err, sc, took)
 	}
-	if p.Total != 10 || p.Done < 3 || p.Done >= 10 {
+	if p.Total != 11 || p.Done < 3 || p.Done >= 11 { // a path scan's 11 steps (TestPlanned)
 		t.Errorf("canceled scan's progress %s, want its last value", sc.Progress)
 	}
 	if n := findings(); n != 0 {
