@@ -81,6 +81,9 @@ func TestSecretRuleSnippets(t *testing.T) {
 	sec := "Summer" + "2024!x" // fake, split so the repo's own secret scan stays clean
 	env := sastReport{ruleID: "berite.dockerfile.secret-in-env-arg", cwe: []string{"CWE-538: Insertion of Sensitive Information"}}
 	swift := sastReport{ruleID: "berite.swift.userdefaults-secret", cwe: []string{"CWE-312"}}
+	dart := sastReport{ruleID: "berite.dart.shared-preferences-secret", cwe: []string{"CWE-922"}}
+	vueToken := sastReport{ruleID: "berite.vue.token-in-web-storage", cwe: []string{"CWE-922"}}
+	vueSecret := sastReport{ruleID: "berite.vue.secret-in-web-storage", cwe: []string{"CWE-312"}}
 	for _, c := range []struct {
 		r        sastReport
 		in, want string
@@ -90,6 +93,10 @@ func TestSecretRuleSnippets(t *testing.T) {
 		{env, `ENV MYSQL_ROOT_PASSWORD "` + sec + `"`, `ENV MYSQL_ROOT_PASSWORD [redacted]`},
 		{env, "ENV DB_PASSWORD=" + sec, "ENV DB_PASSWORD=[redacted]"},
 		{swift, `defaults.set("` + sec + `", forKey: "password")`, `defaults.set("[redacted]", forKey: "[redacted]")`},
+		{env, "ENV DB_PASSWORD \\\n    " + sec, "ENV DB_PASSWORD \\\n    [redacted]"},
+		{dart, "  await prefs.setString(Keys.accessToken, '" + sec + "');", "  await prefs.setString(Keys.accessToken, '[redacted]');"},
+		{vueToken, "localStorage.setItem(TOKEN_KEY, '" + sec + "')", "localStorage.setItem(TOKEN_KEY, '[redacted]')"},
+		{vueSecret, "sessionStorage.setItem(KEY, '" + sec + "')", "sessionStorage.setItem(KEY, '[redacted]')"},
 		{sastReport{ruleID: "berite.dockerfile.other"}, "ENV PATH /usr/local/bin", "ENV PATH /usr/local/bin"},
 		{env, "ENV NODE_ENV production", "ENV NODE_ENV production"},
 	} {

@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -249,6 +250,60 @@ func TestWalkRoot(t *testing.T) {
 	if n != 10_001 || int64(at.HeapAlloc)-int64(before.HeapAlloc) > 512<<10 {
 		t.Errorf("%d entries, %d bytes held mid-walk", n, int64(at.HeapAlloc)-int64(before.HeapAlloc))
 	}
+}
+
+// The other readers of a folder its author fills (a PR's .h folder and .vex/, an unpacked image) read it in batches
+// too: a folder of 60,000 entries keeps under 3 MiB of live heap through each. The old whole listings grow with the
+// folder (3.5 to 9.7 MB at 30,000); the bound leaves room for other tests' goroutines in the package-wide heap.
+func TestFolderReadersHeld(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "1", ".vex"), 0o700)
+	for i := range 60_000 {
+		os.WriteFile(filepath.Join(dir, "1", ".vex", fmt.Sprintf("%05d", i)), nil, 0o600)
+	}
+	tree, _ := os.OpenRoot(filepath.Join(dir, "1"))
+	defer tree.Close()
+	image, _ := os.OpenRoot(dir)
+	defer image.Close()
+	for name, read := range map[string]func(){
+		"objcHeaderGaps": func() { objcHeaderGaps(tree, []coverageGap{{File: ".vex/x.h"}}) },
+		"readVEXFiles":   func() { readVEXFiles(tree) },
+		"cryptoFiles":    func() { cryptoFiles(dir) },
+		"chownTree":      func() { chownTree(image, os.Getuid(), os.Getgid()) },
+	} {
+		if held := peakHeld(read); held > 3<<20 {
+			t.Errorf("%s: %d bytes held", name, held)
+		} else {
+			t.Logf("%s: %d KiB held", name, held>>10)
+		}
+	}
+}
+
+// peakHeld is the most live heap f holds over the heap before it, sampled after a GC each time by another goroutine.
+func peakHeld(f func()) (peak int64) {
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	base := int64(m.HeapAlloc)
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		var s runtime.MemStats
+		for {
+			runtime.GC()
+			runtime.ReadMemStats(&s)
+			peak = max(peak, int64(s.HeapAlloc)-base)
+			select {
+			case <-done:
+				return
+			default:
+			}
+		}
+	})
+	f()
+	close(done)
+	wg.Wait()
+	return peak
 }
 
 // An index cannot make copyTracked read or keep more than a real tree needs: a name of maxIndexName bytes or more

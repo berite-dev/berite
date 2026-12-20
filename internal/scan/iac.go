@@ -116,7 +116,7 @@ func parseTrivy(r io.Reader, add func(iacReport)) (checks int, err error) {
 var trivyIgnore = regexp.MustCompile(`(?m)(?:^|\s)[#/*]*((?:trivy|tfsec):[\w:*.,/-]{0,100})`)
 
 const (
-	trivyIgnoreReason = "has an inline Trivy ignore comment, so Trivy may hide misconfigurations in it: its earlier findings stay open, and new ones may be missing"
+	trivyIgnoreReason = "has an inline Trivy ignore word, so Trivy may hide misconfigurations in it: its earlier findings stay open, and new ones may be missing"
 	trivyBigReason    = "is over 4 MB, so Berite could not check it for inline Trivy ignore comments: its earlier findings stay open, and new ones may be missing"
 )
 

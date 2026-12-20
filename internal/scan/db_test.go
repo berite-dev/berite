@@ -139,6 +139,51 @@ func TestFailStaleAndRekey(t *testing.T) {
 		}
 	}
 
+	// Without the key, a stored export's unkeyed secret, sast and iac values are blanked once, and values no finding has
+	// any more; a dependency's stays (a second start reads nothing: the files stay as they are).
+	secretKey, depKey, goneKey := key("secret", tag, "s", "1"), key("dependency", tag, "d", "1"), key("sast", tag, "g", "1")
+	for k, kind := range map[string]string{secretKey: "secret", secretKey + "#pr/7": "secret", depKey: "dependency"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, severity, last_seen_scan_id)
+			VALUES ($1, $2, $3, 'gitleaks', 'r', 'r', 'f', 'high', $4)`, k, tag+"/f", kind, queued); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.BlobDir = t.TempDir()
+	old := filepath.Join(s.BlobDir, "scans", strconv.FormatInt(queued, 10), "findings.sarif")
+	os.MkdirAll(filepath.Dir(old), 0o700)
+	write := func(fps ...string) {
+		if err := writeFile(old, func(w io.Writer) error {
+			return sarif.Write(w, sarif.Tool{Name: "berite"}, nil, func(yield func(sarif.Out) bool) {
+				for i, fp := range fps {
+					yield(sarif.Out{RuleID: "r", Message: "m", URI: strconv.Itoa(i), Fingerprint: fp})
+				}
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() (fps []string) {
+		f, _ := os.Open(old)
+		defer f.Close()
+		sarif.Each(f, func(r *sarif.Result) error {
+			fps = append(fps, r.PartialFingerprints[sarif.FingerprintKey])
+			return nil
+		})
+		return fps
+	}
+	write(secretKey, secretKey+"#pr/7", depKey, goneKey, "h1:"+goneKey)
+	if _, err := s.Rekey(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := read(), []string{"", "", depKey, "", "h1:" + goneKey}; !slices.Equal(got, want) {
+		t.Errorf("stored SARIF without a key: %q, want %q", got, want)
+	}
+	write(secretKey) // as if written before: a second start leaves it
+	if _, err := s.Rekey(ctx); err != nil || !slices.Equal(read(), []string{secretKey}) {
+		t.Errorf("second start without a key: %v, rewrote the stored SARIF: %q", err, read())
+	}
+	pool.Exec(ctx, "DELETE FROM finding WHERE asset = $1", tag+"/f")
+
 	// Rekey: a legacy row gets HMAC(legacy); a legacy row whose keyed twin exists is dropped as a duplicate.
 	s.FPKey = bytes.Repeat([]byte{7}, 32)
 	legacy, dupLegacy := key("secret", tag, "a", "1"), key("secret", tag, "b", "2")

@@ -20,7 +20,7 @@ const MERGED = { ...TRIVY, id: 3, file: 'web/Dockerfile', cwe: ['CWE-250'], conf
   fingerprint: 'h1:0000000000000003', sources: [{ scanner: 'trivy', rule_id: 'DS-0002' }, { scanner: 'opengrep', rule_id: 'berite.iac.dockerfile.user-root' }] };
 
 // internal/scan trivyIgnoreReason, opengrepBlind and opengrepPartial
-const IGNORE = 'has an inline Trivy ignore comment, so Trivy may hide misconfigurations in it: its earlier findings stay open, and new ones may be missing';
+const IGNORE = 'has an inline Trivy ignore word, so Trivy may hide misconfigurations in it: its earlier findings stay open, and new ones may be missing';
 const trivyGap = { file: 'infra/main.tf', check: 'iac', ecosystem: '', count: 2, examples: ['AVD-AWS-0107', 'AVD-AWS-0086'], reason: IGNORE };
 const scan = (id: number, gaps: object[]) => ({ id, path: 'app', status: 'done', type: 'scan', scanner: 'trivy', created_at: T0, started_at: T0,
   finished_at: T0, findings: 0, new_findings: 0, fixed_findings: 0, raw_findings: 0, dup_ratio: null, coverage_gaps: gaps });

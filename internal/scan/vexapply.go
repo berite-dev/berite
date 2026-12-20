@@ -78,23 +78,23 @@ func readVEXFiles(root *os.Root) (files []vexFile) {
 	if err != nil {
 		return append(files, vexFile{name: vexDirName, err: err})
 	}
-	ents, err := fs.ReadDir(root.FS(), vexDirName)
-	if err != nil {
-		return append(files, vexFile{name: vexDirName, err: err})
-	}
-	for _, e := range ents {
-		name := vexDirName + "/" + e.Name()
+	walkRoot(root, vexDirName, func(name string, e fs.DirEntry, err error) error { // in batches: the tree's author fills it
 		switch {
+		case err != nil:
+			files = append(files, vexFile{name: vexDirName, err: err})
+		case name == vexDirName:
 		case len(files) > maxVEXFiles: // parseVEXFiles reports the rest
-			return files
+			return fs.SkipAll
 		case e.IsDir():
 			files = append(files, vexFile{name: name, err: errors.New("a folder: only files right inside .vex/ are read")})
+			return fs.SkipDir
 		case strings.HasSuffix(e.Name(), ".json") && !vexName.MatchString(e.Name()): // as a clone refuses it
 			files = append(files, vexFile{name: name, err: errVEXName})
 		case strings.HasSuffix(e.Name(), ".json"):
 			add(name)
 		}
-	}
+		return nil
+	})
 	return files
 }
 

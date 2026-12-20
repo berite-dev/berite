@@ -928,10 +928,11 @@ func (s *Service) cleanup(id int64) {
 
 // Rekey replaces legacy unkeyed fingerprints with keyed ones once FPKey is set. The keyed value is an
 // HMAC of the legacy one, so no raw secret is needed. A legacy row whose keyed twin already exists (the key
-// was unset for a while) is a duplicate of it and is deleted.
+// was unset for a while) is a duplicate of it and is deleted. Without FPKey it blanks stored exports' unkeyed
+// values instead (blankUnkeyed).
 func (s *Service) Rekey(ctx context.Context) (int, error) {
 	if s.FPKey == nil {
-		return 0, nil
+		return 0, s.blankUnkeyed(ctx)
 	}
 	// Each scan's findings.sarif holds fingerprintCol's value from scan time: key its plain values (64 hex digits;
 	// h1: ones stay) before the rows, so a start cut short redoes the files while rows are still unkeyed.
@@ -939,38 +940,15 @@ func (s *Service) Rekey(ctx context.Context) (int, error) {
 	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM finding WHERE key NOT LIKE 'h1:%')`).Scan(&legacy); err != nil {
 		return 0, err
 	}
-	var sarifs []string
 	if legacy && s.BlobDir != "" {
-		sarifs, _ = filepath.Glob(filepath.Join(s.BlobDir, "scans", "*", "findings.sarif"))
-	}
-	const fpTag = `"` + sarif.FingerprintKey + `":"`
-	for _, p := range sarifs {
-		in, err := os.Open(p)
-		if err == nil {
-			err = writeFile(p, func(w io.Writer) error {
-				br := bufio.NewReader(in)
-				for {
-					line, rerr := br.ReadString('\n') // sarif.Write puts one result per line
-					parts := strings.Split(line, fpTag)
-					for i, v := range parts[1:] {
-						if len(v) >= 64 && strings.Trim(v[:64], "0123456789abcdef") == "" {
-							parts[i+1] = s.fingerprint(v[:64]) + v[64:]
-						}
-					}
-					if _, err := io.WriteString(w, strings.Join(parts, fpTag)); err != nil || rerr == io.EOF {
-						return err
-					} else if rerr != nil {
-						return rerr
-					}
-				}
-			})
-			in.Close()
-		}
-		if err == nil {
-			err = os.Chmod(p, 0o640) // as writeSARIF: the api reads it through the group bit
-		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) { // gone: the scan was deleted meanwhile
-			return 0, fmt.Errorf("rekey %s: %w", p, err)
+		if err := s.fixSARIFs(func(plain []string) (map[string]string, error) {
+			to := make(map[string]string, len(plain))
+			for _, v := range plain {
+				to[v] = s.fingerprint(v[:64]) + v[64:]
+			}
+			return to, nil
+		}); err != nil {
+			return 0, err
 		}
 	}
 	total := 0
@@ -1021,6 +999,90 @@ func (s *Service) Rekey(ctx context.Context) (int, error) {
 		}
 		total += batch.Len()
 	}
+}
+
+// blankUnkeyed: without FPKey, the findings.sarif files written before fingerprintCol hid unkeyed secret, sast and iac
+// values still serve them, guessable offline. Blank those once (a marker in the scans folder says it is done), and
+// any value no finding has any more; the other kinds' values stay.
+func (s *Service) blankUnkeyed(ctx context.Context) error {
+	done := filepath.Join(s.BlobDir, "scans", ".unkeyed-blanked")
+	if _, err := os.Stat(done); s.BlobDir == "" || err == nil {
+		return nil
+	}
+	if err := s.fixSARIFs(func(plain []string) (map[string]string, error) {
+		rows, _ := s.Pool.Query(ctx, `SELECT key FROM finding WHERE key = ANY($1) AND kind NOT IN ('secret', 'sast', 'iac')`, plain)
+		keep, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		to := make(map[string]string, len(keep))
+		for _, k := range keep {
+			to[k] = k
+		}
+		return to, err
+	}); err != nil {
+		return err
+	}
+	if err := os.WriteFile(done, nil, 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) { // no scans folder: none to blank
+		return err
+	}
+	return nil
+}
+
+// fixSARIFs rewrites the plain fingerprints (64 hex digits, then a PR's or branch's suffix) in each scan's
+// findings.sarif: fix maps each batch of them to their new value; one it leaves out is blanked.
+func (s *Service) fixSARIFs(fix func(plain []string) (map[string]string, error)) error {
+	sarifs, _ := filepath.Glob(filepath.Join(s.BlobDir, "scans", "*", "findings.sarif"))
+	const fpTag = `"` + sarif.FingerprintKey + `":"`
+	plainFP := func(v string) (string, bool) { // v: the text after fpTag
+		n := strings.IndexByte(v, '"')
+		return v[:max(n, 0)], n >= 64 && strings.Trim(v[:64], "0123456789abcdef") == ""
+	}
+	for _, p := range sarifs {
+		in, err := os.Open(p)
+		if err == nil {
+			err = writeFile(p, func(w io.Writer) error {
+				br := bufio.NewReader(in)
+				for eof := false; !eof; {
+					var lines [][]string // each split at fpTag
+					var plain []string
+					for len(lines) < 500 && !eof {
+						line, err := br.ReadString('\n') // sarif.Write puts one result per line
+						if eof = err == io.EOF; err != nil && !eof {
+							return err
+						}
+						parts := strings.Split(line, fpTag)
+						for _, v := range parts[1:] {
+							if fp, ok := plainFP(v); ok {
+								plain = append(plain, fp)
+							}
+						}
+						lines = append(lines, parts)
+					}
+					to, err := fix(plain)
+					if err != nil {
+						return err
+					}
+					for _, parts := range lines {
+						for i, v := range parts[1:] {
+							if fp, ok := plainFP(v); ok {
+								parts[i+1] = to[fp] + v[len(fp):]
+							}
+						}
+						if _, err := io.WriteString(w, strings.Join(parts, fpTag)); err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			})
+			in.Close()
+		}
+		if err == nil {
+			err = os.Chmod(p, 0o640) // as writeSARIF: the api reads it through the group bit
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) { // gone: the scan was deleted meanwhile
+			return fmt.Errorf("fingerprints in %s: %w", p, err)
+		}
+	}
+	return nil
 }
 
 // upsertFinding inserts or refreshes one finding and the source row of the scanner reporting it ($4), so a
