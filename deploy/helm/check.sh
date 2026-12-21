@@ -6,6 +6,7 @@
 #   D1 dbupdate mounts only its own sandboxes' out dirs of berite-blobs
 #   M5 every Pod field in those schemas is classified in pod-fields.txt
 #   V1 Chart.yaml's version and appVersion are the release in .release-please-manifest.json
+#   P1 push-images.sh retries a push the registry refuses, 3 times at most (a fake docker, no registry)
 # Needs helm, kubeconform, jq, curl. Usage: sh deploy/helm/check.sh
 set -eu
 
@@ -25,6 +26,29 @@ for key in version appVersion; do
 	got=$(sed -n "s/^$key: \"\{0,1\}\([^\" ]*\)\"\{0,1\} *# x-release-please-version\$/\1/p" "$chart/Chart.yaml")
 	[ "$got" = "$release" ] || { echo "V1: Chart.yaml $key is '$got' (without its marker?), release is $release" >&2; exit 1; }
 done
+
+echo "== P1 push-images.sh retries a refused push, and gives up after 3"
+# a fake docker: build and inspect work; berite-bandit's push is refused the first $P1_FAILS times ("unknown blob")
+mkdir "$tmp/bin"
+cat >"$tmp/bin/docker" <<'EOF'
+#!/bin/sh
+case $1 in
+push) case $3 in */berite-bandit:*)
+	n=$(cat "$P1/n" 2>/dev/null || echo 0)
+	echo $((n + 1)) >"$P1/n"
+	[ "$n" -ge "$P1_FAILS" ] || { echo "unknown blob" >&2; exit 1; } ;;
+	esac ;;
+inspect) echo "${4%:*}@sha256:0000000000000000000000000000000000000000000000000000000000000000" ;;
+esac
+EOF
+printf '#!/bin/sh\n' >"$tmp/bin/sleep"
+chmod +x "$tmp/bin/docker" "$tmp/bin/sleep"
+p1() { rm -f "$tmp/n"; PATH=$tmp/bin:$PATH P1=$tmp P1_FAILS=$1 REGISTRY=p1.example/berite sh "$here/push-images.sh" "$tmp/p1.yaml" 2>"$tmp/p1.err"; }
+p1 2 || { echo "P1: 2 refused pushes, then one that works, must pass" >&2; cat "$tmp/p1.err" >&2; exit 1; }
+[ "$(cat "$tmp/n")" -eq 3 ] && grep -q 'push 2 of 3 for p1.example/berite/berite-bandit' "$tmp/p1.err" ||
+	{ echo "P1: want 3 pushes of berite-bandit and a retry line" >&2; exit 1; }
+if p1 3; then echo "P1: 3 refused pushes must fail" >&2; exit 1; fi
+[ "$(cat "$tmp/n")" -eq 3 ] || { echo "P1: want exactly 3 pushes before giving up, got $(cat "$tmp/n")" >&2; exit 1; }
 
 echo "== C1 helm lint --strict"
 helm lint --strict "$chart" -f "$values"
