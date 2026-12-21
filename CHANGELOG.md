@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.11.3](https://github.com/berite-dev/berite/compare/v0.11.2...v0.11.3) (2026-12-21)
+
+
+### Bug Fixes
+
+* **app:** resize and expand the finding details, add an all card ([#207](https://github.com/berite-dev/berite/issues/207)) ([9908f82](https://github.com/berite-dev/berite/commit/9908f82482c238448e56c12ed7131a0e33b71b82))
+* **landing:** add a theme switch and an all card to the hero ([#206](https://github.com/berite-dev/berite/issues/206)) ([93adedb](https://github.com/berite-dev/berite/commit/93adedb346e4d23f9a3d9e31ca454f11d1248f4a))
+
+
+### Documentation
+
+* note the wider secrets scan in the 0.11.2 changelog ([#204](https://github.com/berite-dev/berite/issues/204)) ([7cb69a7](https://github.com/berite-dev/berite/commit/7cb69a7117fe3bd113607302ba43dc34f66de742))
+
 ## [0.11.2](https://github.com/berite-dev/berite/compare/v0.11.1...v0.11.2) (2026-12-20)
 
 > [!NOTE]
