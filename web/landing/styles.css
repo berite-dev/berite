@@ -1,6 +1,7 @@
 /* Berite landing page. Direction "The product performs", hero "Fragment on a shaped stage".
    Colour and type tokens are web/app/src/tokens.css ("Vault blue"), copied below so the landing needs no build step.
-   Dark is the default; light only through prefers-color-scheme. Five type sizes outside fragments: 84 / 52 / 22 / 17 / 15.
+   Light or dark follows the system unless the header's theme switch (theme.js) forces one, like the app's rail switch.
+   Five type sizes outside fragments: 84 / 52 / 22 / 17 / 15.
    Inside [data-ui] fragments the app's own rules apply (web/app/src/app.css, scoped). */
 
 /* ---------- tokens (copy of web/app/src/tokens.css; keep in step) ---------- */
@@ -10,23 +11,24 @@
   font-weight: 400;
   font-display: swap;
 }
+/* each colour is light-dark(light, dark): color-scheme picks the half, so a forced theme needs no second copy */
 :root {
-  color-scheme: dark;
-  --bg: #0a1020;
-  --surface: #111a2e;
-  --raised: #18233b;
-  --border: #2a3a5c;
-  --control: #6a7c9f;
-  --text: #e6edf3;
-  --muted: #93a4bd;
-  --brand: #6ea8ff;
-  --on-brand: #08101f;
+  color-scheme: light dark; /* follow the system */
+  --bg: light-dark(#f3f6fb, #0a1020);
+  --surface: light-dark(#ffffff, #111a2e);
+  --raised: light-dark(#e8edf6, #18233b);
+  --border: light-dark(#d3dbe8, #2a3a5c);
+  --control: light-dark(#6b7a93, #6a7c9f);
+  --text: light-dark(#0a1020, #e6edf3);
+  --muted: light-dark(#4a5873, #93a4bd);
+  --brand: light-dark(#1f5fd1, #6ea8ff);
+  --on-brand: light-dark(#ffffff, #08101f);
   --focus: var(--brand);
-  --sev-critical: #ff7a7a;
-  --sev-high: #ff9f5a;
-  --sev-medium: #f2d04b;
-  --sev-low: #a9b4c2;
-  --fixed: #5bd68a;
+  --sev-critical: light-dark(#b3261e, #ff7a7a);
+  --sev-high: light-dark(#a3480a, #ff9f5a);
+  --sev-medium: light-dark(#7a5f00, #f2d04b);
+  --sev-low: light-dark(#566173, #a9b4c2);
+  --fixed: light-dark(#17733c, #5bd68a);
   --danger: var(--sev-critical);
   --font: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; /* taste-skill-ignore: code and pre only */
@@ -34,7 +36,7 @@
   --radius: 6px;
 
   /* landing only */
-  --stage: #17305f;   /* the one stage colour: the brand hue, one step deeper, behind fragments */
+  --stage: light-dark(#c9dbf8, #17305f);   /* the one stage colour: the brand hue, one step deeper, behind fragments */
   --m: 40px;          /* the page's one pair of outer margins */
   --col: calc((100vw - 2 * var(--m)) / 12);
   --xl: clamp(48px, 5.6vw, 84px);
@@ -44,26 +46,8 @@
   --gap-sec: 176px;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --bg: #f3f6fb;
-    --surface: #ffffff;
-    --raised: #e8edf6;
-    --border: #d3dbe8;
-    --control: #6b7a93;
-    --text: #0a1020;
-    --muted: #4a5873;
-    --brand: #1f5fd1;
-    --on-brand: #ffffff;
-    --sev-critical: #b3261e;
-    --sev-high: #a3480a;
-    --sev-medium: #7a5f00;
-    --sev-low: #566173;
-    --fixed: #17733c;
-    --stage: #c9dbf8;
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 /* ---------- base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
@@ -85,11 +69,18 @@ h2 { font-size: var(--l); line-height: 1.05; font-weight: 500; letter-spacing: -
 
 /* ---------- top bar ---------- */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 28px var(--m) 0; }
-.word { display: block; }
+.word { display: block; margin-right: auto; } /* the nav and the theme button sit together on the right */
 .word img { display: block; width: auto; height: 36px; } /* lockup: letters ~24px tall, at least the logo's 24px minimum */
 .top ul { display: flex; flex-wrap: wrap; gap: 8px 28px; }
 .top ul a { font-size: var(--s); text-decoration: none; }
 .top ul a:hover { text-decoration: underline; }
+/* theme switch: theme.js sets .js and wires it; the icon shows the current choice, from data-theme, so it never flashes */
+.theme { display: none; place-items: center; width: 36px; height: 36px; flex: none; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--text); cursor: pointer; transition: background-color 160ms; }
+.js .theme { display: grid; }
+.theme:hover { background: var(--raised); }
+.theme svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.theme svg > * { display: none; }
+:root:not([data-theme]) .theme .t-system, [data-theme="light"] .theme .t-light, [data-theme="dark"] .theme .t-dark { display: inline; }
 
 /* ---------- buttons ---------- */
 .btn-main { display: inline-flex; align-items: center; justify-content: center; height: 48px; padding: 0 22px; border: 0; border-radius: var(--radius); background: var(--brand); color: var(--on-brand); font: 600 17px/1 var(--font); text-decoration: none; cursor: pointer; transition: transform 160ms var(--ease), background-color 160ms; }
@@ -97,8 +88,9 @@ h2 { font-size: var(--l); line-height: 1.05; font-weight: 500; letter-spacing: -
 .btn-main:active { transform: translateY(1px); }
 
 /* ---------- hero: fragment on a shaped stage ---------- */
-.hero { position: relative; min-height: max(760px, calc(100svh - 64px)); overflow: hidden; }
-.say { position: relative; z-index: 1; width: calc(6 * var(--col)); margin: 0 var(--m); padding-top: 112px; pointer-events: none; }
+/* one grid cell: the stage sits under the text and grows with the list (All shows every row) */
+.hero { --hero-h: max(760px, calc(100svh - 64px)); display: grid; min-height: var(--hero-h); overflow: hidden; }
+.say { grid-area: 1 / 1; position: relative; z-index: 1; width: calc(6 * var(--col)); margin: 0 var(--m); padding-top: 112px; pointer-events: none; }
 .say :is(h1, p, a) { pointer-events: auto; } /* the column's empty box overlaps the ledger's first button */
 h1 { font-size: var(--xl); line-height: 1; font-weight: 500; letter-spacing: -0.035em; }
 h1 .line { display: block; overflow: hidden; padding-bottom: 0.1em; margin-bottom: -0.1em; } /* the mask for the line reveal; room for descenders */
@@ -106,10 +98,9 @@ h1 .line > span { display: block; }
 .lede { max-width: 36ch; margin: 32px 0 28px; }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; }
 .status { max-width: 40ch; margin-top: 28px; color: var(--muted); font-size: var(--s); }
-.stage { position: absolute; left: calc(var(--m) + 4 * var(--col)); right: 0; top: 34%; bottom: 0; background: var(--stage);
+.stage { grid-area: 1 / 1; position: relative; margin: calc(0.34 * var(--hero-h)) 0 0 calc(var(--m) + 4 * var(--col)); padding: 124px var(--m) 56px 56px; background: var(--stage);
   clip-path: polygon(0 88px, calc(2 * var(--col)) 88px, calc(2 * var(--col)) 0, 100% 0, 100% 100%, 0 100%); }
 .cap { position: absolute; left: calc(2 * var(--col) + 48px); right: var(--m); top: 26px; font-size: var(--s); }
-.stage .frag { position: absolute; left: 56px; top: 124px; right: var(--m); }
 
 /* ---------- "Demo data": one small label per demo fragment ---------- */
 .demo { color: var(--muted); font-size: var(--s); line-height: 1.4; }
@@ -217,8 +208,7 @@ h1 .line > span { display: block; }
 .nowrap { white-space: nowrap; }
 
 /* ---------- fragments: the app's own rules (web/app/src/app.css), scoped ---------- */
-[data-ui] { --rule: #1b2640; --gap: 16px; color: var(--text); font: var(--fs-body)/20px var(--font); }
-@media (prefers-color-scheme: light) { [data-ui] { --rule: #e2e7f0; } }
+[data-ui] { --rule: light-dark(#e2e7f0, #1b2640); --gap: 16px; color: var(--text); font: var(--fs-body)/20px var(--font); }
 [data-ui] code { font-size: 13px; font-variant-numeric: tabular-nums; }
 [data-ui] .num, [data-ui] .sub { font-variant-numeric: tabular-nums; }
 [data-ui] .muted { color: var(--muted); }
@@ -232,7 +222,7 @@ h1 .line > span { display: block; }
 [data-ui] .pad .frag-h { margin-bottom: 14px; }
 [data-ui] .a { color: var(--brand); text-decoration: underline; text-underline-offset: 3px; }
 
-[data-ui] .ledger { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: var(--gap); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+[data-ui] .ledger { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin-bottom: var(--gap); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 [data-ui] .ledger button { position: relative; display: grid; gap: 2px; padding: 12px 16px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color 160ms; }
 [data-ui] .ledger button + button { border-left: 1px solid var(--border); }
 [data-ui] .ledger button:hover:not(:disabled) { background: var(--raised); }
@@ -336,11 +326,10 @@ h1 .line > span { display: block; }
 @media (max-width: 1100px) {
   .say { width: auto; max-width: 720px; padding-top: 72px; }
   h1 { font-size: clamp(40px, 9vw, 84px); }
-  .hero { min-height: 0; overflow: visible; }
-  .stage { position: relative; left: auto; right: auto; top: auto; bottom: auto; margin-top: 56px; padding: 124px var(--m) var(--m);
+  .hero { display: block; min-height: 0; overflow: visible; }
+  .stage { margin: 56px 0 0; padding: 124px var(--m) var(--m);
     clip-path: polygon(0 88px, 45% 88px, 45% 0, 100% 0, 100% 100%, 0 100%); }
   .cap { left: calc(45% + 24px); }
-  .stage .frag { position: static; }
   .how-head, .how-show, .merged, .quick, .lists, .ed-head, .features-head { grid-template-columns: minmax(0, 1fr); }
   .how-show { padding: 40px var(--m); }
   .limits { padding-top: 0; }
@@ -354,6 +343,7 @@ h1 .line > span { display: block; }
 @media (max-width: 760px) {
   :root { --m: 20px; --gap-sec: 104px; --mid: 20px; }
   .top ul { display: none; }
+  .theme { width: 44px; height: 44px; } /* a phone-sized target */
   h1 { font-size: 10vw; }
   .say { padding-top: 56px; }
   .lede { margin: 20px 0; }
@@ -383,9 +373,9 @@ h1 .line > span { display: block; }
   .foot ul { justify-content: flex-start; }
   .foot-end { text-align: left; }
 
-  [data-ui] .ledger { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  [data-ui] .ledger button:nth-child(3) { border-left: 0; }
-  [data-ui] .ledger button:nth-child(n + 3) { border-top: 1px solid var(--border); }
+  [data-ui] .ledger { grid-template-columns: repeat(3, minmax(0, 1fr)); } /* All + 5 severities in 2 rows of 3, like the app */
+  [data-ui] .ledger button:nth-child(4) { border-left: 0; }
+  [data-ui] .ledger button:nth-child(n + 4) { border-top: 1px solid var(--border); }
   [data-ui] .c-loc, [data-ui] .c-src, [data-ui] .c-seen { display: none; }
   [data-ui] td .sub.phone { display: block; overflow-wrap: anywhere; }
   [data-ui] .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
