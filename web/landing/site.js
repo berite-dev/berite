@@ -8,17 +8,19 @@
   root.classList.add("js");
   var still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  // 1. severity filter: one severity at a time, like the app with a severity picked. The hero opens on Critical (most
-  //    severe first) and never shows all ten rows at once, so it fits a laptop screen.
+  // 1. severity filter, like the app's: All, or one severity; a pressed severity clicked again goes back to All.
+  //    The hero opens on Critical (most severe first), so the first screen fits a laptop; All grows the hero.
   var ledger = document.querySelector(".frag-findings .ledger");
   if (ledger) {
     var rows = document.querySelectorAll(".frag-findings tbody tr");
+    var all = ledger.querySelector("button");
     ledger.querySelectorAll("button").forEach(function (b) {
       if (b.querySelector(".zero")) b.disabled = true; // nothing to show at this severity
       b.addEventListener("click", function () {
-        ledger.querySelectorAll("button").forEach(function (o) { o.setAttribute("aria-pressed", String(o === b)); });
-        var sev = b.querySelector(".label").textContent.toLowerCase();
-        rows.forEach(function (r) { r.hidden = !r.querySelector(".sev-" + sev); });
+        var pick = b.getAttribute("aria-pressed") === "true" ? all : b;
+        ledger.querySelectorAll("button").forEach(function (o) { o.setAttribute("aria-pressed", String(o === pick)); });
+        var sev = pick.querySelector(".label").textContent.toLowerCase();
+        rows.forEach(function (r) { r.hidden = pick !== all && !r.querySelector(".sev-" + sev); });
       });
     });
   }
