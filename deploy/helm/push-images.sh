@@ -26,7 +26,15 @@ push() {
 	echo "== $ref:$tag" >&2
 	# the source label links each ghcr.io package to the repository
 	docker build -q --label org.opencontainers.image.source=https://github.com/berite-dev/berite -t "$ref:$tag" "$@" >/dev/null
-	docker push -q "$ref:$tag" >/dev/null
+	# ghcr.io can answer 404 to the check Docker sends right after a layer upload, and Docker never retries that one
+	# ("unknown blob"); a second push skips the layers the registry already has and checks that one again
+	n=1
+	until docker push -q "$ref:$tag" >/dev/null; do
+		[ "$n" -lt 3 ] || exit 1
+		echo "push-images: push $n of 3 for $ref:$tag failed, retrying in $((n * 15))s" >&2
+		sleep $((n * 15))
+		n=$((n + 1))
+	done
 	digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref:$tag" | sed -n "s|^$ref@||p" | head -n 1)
 	case $digest in
 	sha256:????????????????????????????????????????????????????????????????) ;;
