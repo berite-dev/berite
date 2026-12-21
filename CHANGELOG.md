@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.4](https://github.com/berite-dev/berite/compare/v0.11.3...v0.11.4) (2026-12-21)
+
+
+### Documentation
+
+* describe the resizable finding details and retake findings shots ([#208](https://github.com/berite-dev/berite/issues/208)) ([29168e0](https://github.com/berite-dev/berite/commit/29168e055f144f6ab5c782b302b5b2e6b5c97a06))
+
 ## [0.11.3](https://github.com/berite-dev/berite/compare/v0.11.2...v0.11.3) (2026-12-21)
 
 
