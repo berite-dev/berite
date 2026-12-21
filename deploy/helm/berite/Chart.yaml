@@ -3,8 +3,8 @@ name: berite
 description: Berite, the self-hosted AppSec platform, with every scanner run in its own sandbox pod
 type: application
 # Both follow Berite's release (release-please, generic updater on the marker; check.sh V1 compares them)
-version: 0.11.4 # x-release-please-version
-appVersion: "0.11.4" # x-release-please-version
+version: 0.11.5 # x-release-please-version
+appVersion: "0.11.5" # x-release-please-version
 # Oldest Kubernetes minor still supported upstream; raise it when that minor leaves support.
 kubeVersion: ">=1.35.0-0"
 home: https://github.com/berite-dev/berite

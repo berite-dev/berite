@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.5](https://github.com/berite-dev/berite/compare/v0.11.4...v0.11.5) (2026-12-21)
+
+
+### Bug Fixes
+
+* **helm:** retry an image push the registry refuses ([#210](https://github.com/berite-dev/berite/issues/210)) ([9662633](https://github.com/berite-dev/berite/commit/96626335b6b5f5da29596448cab39a8642f3d5d9))
+
 ## [0.11.4](https://github.com/berite-dev/berite/compare/v0.11.3...v0.11.4) (2026-12-21)
 
 
