@@ -35,8 +35,9 @@ const sevRank = { critical: 0, high: 1, medium: 2, low: 3, info: 4 }
 findings.sort((a, b) => sevRank[a.severity] - sevRank[b.severity] || a.id - b.id)
 
 const only = process.argv.slice(2)
+const restorable = (f) => f.status === 'ignored' && !['ignore_file', 'vex'].includes(f.ignored_reason) // the others have no Restore
 // only the triage shots need an ignored finding (a demo of cloud emulators alone has no secret to ignore)
-if ((!only.length || only.some((n) => n.startsWith('triage'))) && !findings.some((f) => f.status === 'ignored')) {
+if ((!only.length || only.some((n) => n.startsWith('triage'))) && !findings.some(restorable)) {
   const f = pick((f) => f.kind === 'secret' && f.status === 'open', 'an open secret to ignore')
   await api(`/v1/findings/${f.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'ignored', reason: 'false_positive', note: 'Test fixture in the demo app' }) })
   findings = findings.map((x) => (x.id === f.id ? { ...x, status: 'ignored' } : x))
@@ -65,7 +66,7 @@ const F = {
   cloud: (f) => f.kind === 'cloud' && f.rule_id === 's3_bucket_public_access',
   gcp: (f) => f.kind === 'cloud' && f.rule_id === 'cloudstorage_bucket_public_access',
   reachable: (f) => f.reachable === true,
-  ignored: (f) => f.status === 'ignored' && f.ignored_reason !== 'ignore_file', // ignore_file ones have no Restore
+  ignored: restorable,
   ignoreFile: (f) => f.ignored_reason === 'ignore_file',
   vex: (f) => f.ignored_reason === 'vex' && f.vex?.source === 'upload',
   crypto: (f) => f.rule_id === 'berite.crypto.cert-expiring',
