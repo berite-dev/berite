@@ -39,9 +39,51 @@ const findings = computed(() => (got.value.includes(['fixed', 'all'].includes(q.
 // one wide layout keeps a finding open beside the list; on a phone the detail replaces the list
 const mq = matchMedia('(min-width: 701px)')
 const wide = ref(mq.matches)
-const onMq = () => { wide.value = mq.matches }
+const onMq = () => { wide.value = mq.matches; if (!mq.matches) expanded.value = false } // a phone's detail is already alone; one Back then shows the list
 onMounted(() => { mq.addEventListener('change', onMq); load() })
 onUnmounted(() => mq.removeEventListener('change', onMq))
+
+// beside the list, the detail is as wide as the reader drags its divider (or moves it with the arrow keys), kept in
+// this browser; Expand shows it alone at full width, the phone's layout, which is also the no-drag way (WCAG 2.5.7)
+const DETAIL_MIN = 320
+const work = ref(null)
+const expanded = ref(false)
+const stored = Number(localStorage.getItem('berite.detailWidth'))
+const detailW = ref(Number.isFinite(stored) && stored > 0 ? stored : 360) // the reader's width; a wider window gets it back
+// the width reaches the CSS through a constructed stylesheet: the app keeps style attributes out of the DOM (APP-CSP)
+const widthSheet = new CSSStyleSheet()
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, widthSheet]
+watch(detailW, (w) => widthSheet.replaceSync(`.work { --detail-w: ${w}px; }`), { immediate: true })
+onUnmounted(() => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== widthSheet) })
+const workW = ref(0)
+const ro = new ResizeObserver(([e]) => { workW.value = e.contentRect.width })
+watch(work, (el, old) => { if (old) ro.unobserve(old); if (el) ro.observe(el) })
+onUnmounted(() => ro.disconnect())
+const detailMax = computed(() => Math.max(DETAIL_MIN, Math.floor(workW.value) - 436)) // the list keeps 420px + the divider
+// the width on screen: the CSS clamps a stored width to the room left, and the splitter must announce that one
+const detailNow = computed(() => Math.min(detailMax.value, Math.max(DETAIL_MIN, detailW.value)))
+function setDetailW(w) {
+  detailW.value = Math.round(Math.min(detailMax.value, Math.max(DETAIL_MIN, w)))
+  localStorage.setItem('berite.detailWidth', detailW.value)
+}
+function dragDetail(e) {
+  if (!e.isPrimary || e.button) return // a second finger or the right button doesn't drag
+  const sep = e.currentTarget
+  const right = work.value.getBoundingClientRect().right
+  const move = (ev) => setDetailW(right - ev.clientX - 8)
+  sep.setPointerCapture(e.pointerId)
+  sep.addEventListener('pointermove', move)
+  sep.addEventListener('lostpointercapture', () => sep.removeEventListener('pointermove', move), { once: true })
+}
+function keyDetail(e) {
+  const step = { ArrowLeft: 40, ArrowRight: -40, Home: -Infinity, End: Infinity }[e.key]
+  if (step) { e.preventDefault(); setDetailW(detailNow.value + step) }
+}
+async function expand() {
+  expanded.value = true
+  await nextTick()
+  document.getElementById('detail-title')?.focus()
+}
 
 // filters live in the URL, so a scan can link to its repository's findings
 const q = computed(() => {
@@ -80,6 +122,8 @@ const shown = computed(() => scoped.value.filter((r) => !q.value.sev || r.severi
   .sort((a, b) => byRisk(a, b) || sevRank(a.severity) - sevRank(b.severity) || b.last_seen.localeCompare(a.last_seen) || b.id - a.id))
 const visible = computed(() => shown.value.slice(0, limit.value))
 const selected = computed(() => (q.value.f ? rows.value.find((r) => String(r.id) === q.value.f) : wide.value ? shown.value[0] : null) ?? null)
+// a filter or another finding is about the list, so Expand gives way to it (a triage keeps both and stays expanded)
+watch([() => Object.entries(route.query).filter(([k]) => k !== 'f').join(), () => selected.value?.id], () => { expanded.value = false })
 
 // a deep link (?f=) to a row past the first page: show enough pages to include it, so it is selected and Back can focus it
 watch(() => shown.value.findIndex((r) => String(r.id) === q.value.f), (i) => {
@@ -243,7 +287,10 @@ async function pick(f) {
 // Back to findings, or Esc in the detail: focus returns to the picked row; a wide screen keeps the finding open
 async function back() {
   const id = String(selected.value?.id)
-  if (!wide.value) {
+  if (expanded.value) {
+    expanded.value = false // the list is back in the DOM only once it has rendered
+    await nextTick()
+  } else if (!wide.value) {
     await setQ({ f: '' }) // the list is back in the DOM only once the route has changed
     await nextTick()
   }
@@ -279,6 +326,11 @@ async function back() {
 
     <template v-else>
       <div class="ledger" role="group" aria-label="Filter by severity">
+        <button type="button" :aria-pressed="!q.sev" @click="setQ({ sev: '' })">
+          <span class="label">All</span>
+          <span v-if="findings" class="value">{{ scoped.length.toLocaleString('en') }}</span>
+          <span v-else class="skel short" />
+        </button>
         <button v-for="s in LEDGER" :key="s" type="button" :aria-pressed="q.sev === s"
           @click="setQ({ sev: q.sev === s ? '' : s })">
           <span class="label">{{ s[0].toUpperCase() + s.slice(1) }}</span>
@@ -351,7 +403,7 @@ async function back() {
         </p>
       </div>
 
-      <div class="work">
+      <div ref="work" class="work" :class="{ full: expanded && selected }">
         <div class="list panel">
           <table>
             <caption class="sr-only">Findings, {{ q.sort === 'risk' ? 'most urgent' : 'most severe' }} first. Choose one to see its details.</caption>
@@ -408,10 +460,21 @@ async function back() {
           </div>
         </div>
 
+        <!-- the WAI-ARIA window splitter: drag it, or focus it and use the arrow keys (Home and End: narrowest, widest) -->
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a focusable separator with a value is the ARIA splitter widget; the plugin counts every separator as static -->
+        <div v-if="selected && wide && !expanded" class="resizer" role="separator" tabindex="0" aria-orientation="vertical"
+          aria-label="Width of the finding details" aria-controls="detail" :aria-valuenow="detailNow" :aria-valuetext="`${detailNow} pixels`"
+          :aria-valuemin="DETAIL_MIN" :aria-valuemax="detailMax" @pointerdown="dragDetail" @keydown="keyDetail"><span class="grip" /></div>
+
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Esc anywhere in the detail (heading, links, buttons) bubbles up here to close it -->
-        <aside v-if="selected" class="detail" aria-labelledby="detail-title" @keydown.esc="back">
-          <button v-if="!wide" class="link back" type="button" @click="back">Back to findings</button>
-          <span class="sev" :class="sevClass(selected.severity)">{{ selected.severity }}</span>
+        <aside v-if="selected" id="detail" class="detail" aria-labelledby="detail-title" @keydown.esc="back">
+          <button v-if="!wide || expanded" class="link back" type="button" @click="back">Back to findings</button>
+          <div class="detail-top">
+            <span class="sev" :class="sevClass(selected.severity)">{{ selected.severity }}</span>
+            <button v-if="wide && !expanded" class="btn expand" type="button" @click="expand">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5l-5 5M6.5 13.5h-4v-4M2.5 13.5l5-5"/></svg>Expand
+            </button>
+          </div>
           <h2 id="detail-title" tabindex="-1">{{ findingTitle(selected) }}</h2>
           <dl>
             <dt>{{ ['iac', 'cloud'].includes(selected.kind) ? 'Check' : 'Rule' }}</dt><dd><span class="mono">{{ selected.rule_id }}</span><template v-if="selected.kind === 'cloud'"><br>{{ selected.title }}</template></dd>

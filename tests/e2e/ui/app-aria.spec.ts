@@ -154,6 +154,7 @@ test('Findings list: the severity filter with its pressed state, the filters in 
       - heading "Findings" [level=1]
       - group "Filter by severity":
         - /children: equal
+        - button /^All \\d+$/ [pressed]
         - button /^Critical \\d+$/ [pressed=false]
         - button /^High \\d+$/ [pressed=false]
         - button /^Medium \\d+$/ [pressed=false]
@@ -190,6 +191,7 @@ test('Findings list: the severity filter with its pressed state, the filters in 
   await main.getByRole('group', { name: 'Filter by severity' }).getByRole('button', { name: /^Critical/ }).click();
   await expect(main.getByRole('group', { name: 'Filter by severity' })).toMatchAriaSnapshot(`
     - group "Filter by severity":
+      - button /^All \\d+$/ [pressed=false]
       - button /^Critical \\d+$/ [pressed]
       - button /^High \\d+$/ [pressed=false]
   `);

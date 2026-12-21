@@ -1,0 +1,198 @@
+import { test, expect, type Page, type Route } from '@playwright/test';
+import { TOKEN, signIn, axe0, ready, noHScroll } from './app-helpers';
+
+// The Findings page's All card, the resizable detail (a WAI-ARIA window splitter whose width is kept in localStorage),
+// Expand with Back and Esc, the two-line rows of a narrowed list, and no divider once the detail stacks. A stubbed
+// /v1 (page.route) with made-up findings, so any server with a token works, or `vite preview` of the built app.
+// Run alone: BERITE_BASE_URL=http://127.0.0.1:4173 BERITE_API_TOKEN=x npx playwright test ui/app-findings-panel --project chromium --project firefox --no-deps
+test.use({ extraHTTPHeaders: {}, viewport: { width: 1280, height: 800 } });
+test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
+
+const REPO = 'https://git.example.com/acme/shop-api';
+const T = (d: number) => `2026-12-${d}T09:30:00Z`;
+const SEVS = ['critical', 'critical', 'high', 'high', 'high', 'medium', 'medium', 'low', 'low', 'info'];
+const FINDINGS = SEVS.map((severity, i) => ({
+  id: i + 1, asset: REPO, kind: 'dependency', severity, status: 'open', scanner: 'grype', rule_id: `GHSA-0000-aaaa-000${i}`,
+  title: `Made-up flaw ${i + 1} in pkg-${i + 1}`, file: 'package-lock.json', line: null, purl: `pkg:npm/pkg-${i + 1}@1.0.${i}`,
+  fixed_in: [`1.0.${i + 1}`], first_seen: T(14), last_seen: T(21), last_seen_scan_id: 7, fingerprint: `h1:${String(i + 1).padStart(16, '0')}`,
+  reopen_count: 0, references: [], cwe: [], description: 'Made-up.', risk: 40, epss: 0.1, kev: false, sources: [{ scanner: 'grype', rule_id: `GHSA-0000-aaaa-000${i}` }],
+}));
+
+async function stub(page: Page) {
+  await page.route(/\/v1\//, (r: Route) => r.fulfill({ json: { enabled: false } })); // OpenProject, Taiga: off
+  await page.route(/\/v1\/meta$/, (r: Route) => r.fulfill({ json: { ai: { enabled: false } } }));
+  await page.route(/\/v1\/repos(\?|$)/, (r: Route) => r.fulfill({ json: { repos: [{ id: 1, url: REPO }], providers: [] } }));
+  await page.route(/\/v1\/scans(\?|$)/, (r: Route) => r.fulfill({ json: { scans: [{ id: 7, repo: REPO, ref: 'main', kind: 'repo', status: 'done', created_at: T(21) }] } }));
+  await page.route(/\/v1\/findings(\?|$)/, (r: Route) => r.fulfill({ json: { findings: /status=open/.test(r.request().url()) ? FINDINGS : [] } }));
+}
+async function open(page: Page, path = '#/findings') {
+  await stub(page);
+  await signIn(page, path);
+  await ready(page);
+}
+const ledger = (page: Page) => page.getByRole('group', { name: 'Filter by severity' });
+const sep = (page: Page) => page.getByRole('separator', { name: 'Width of the finding details' });
+const now = async (page: Page) => Number(await sep(page).getAttribute('aria-valuenow'));
+const detailW = async (page: Page) => Math.round((await page.locator('aside.detail').boundingBox())!.width);
+const hash = (page: Page) => decodeURIComponent(new URL(page.url()).hash);
+async function drag(page: Page, dx: number) {
+  const b = (await page.locator('.resizer .grip').boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + dx / 2, b.y + b.height / 2, { steps: 5 });
+  await page.mouse.move(b.x + b.width / 2 + dx, b.y + b.height / 2, { steps: 5 });
+  await page.mouse.up();
+}
+
+test('FP-01 All is first and pressed with every finding; a severity, then All again', async ({ page }) => {
+  await open(page);
+  await expect(ledger(page).getByRole('button')).toHaveText([/^All\s*10$/, /^Critical\s*2$/, /^High\s*3$/, /^Medium\s*2$/, /^Low\s*2$/, /^Info\s*1$/]);
+  const all = ledger(page).getByRole('button', { name: /^All/ });
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await ledger(page).getByRole('button', { name: /^High/ }).click();
+  await expect(all).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('.filters .count')).toHaveText('1–3 of 3');
+  await expect(all).toHaveText(/10$/); // under the other filters, not the severity
+  await all.click();
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await expect(ledger(page).getByRole('button', { name: /^High/ })).toHaveAttribute('aria-pressed', 'false');
+  expect(hash(page)).not.toContain('sev=');
+  await expect(page.locator('.filters .count')).toHaveText('1–10 of 10');
+  await page.getByRole('combobox', { name: 'Kind' }).selectOption('secret'); // All follows the other filters
+  await expect(all).toHaveText(/^All\s*0$/);
+});
+
+test('FP-02 dragging the divider widens the detail; the width survives a reload and is the one announced', async ({ page }) => {
+  await open(page);
+  await expect(sep(page)).toHaveAttribute('aria-valuenow', '360');
+  expect(await detailW(page)).toBe(360);
+  const y = await page.evaluate(() => scrollY);
+  await drag(page, -200);
+  expect(await now(page)).toBeGreaterThanOrEqual(555);
+  expect(await now(page)).toBeLessThanOrEqual(565);
+  expect(await detailW(page)).toBe(await now(page));
+  expect(await page.locator('style, [style]').count(), 'the width needs no inline style (APP-CSP)').toBe(0);
+  expect(await page.evaluate(() => getSelection()!.toString()), 'no text selected by the drag').toBe('');
+  expect(await page.evaluate(() => scrollY), 'no scroll jump').toBe(y);
+  await expect(sep(page)).toBeFocused();
+  const w = await now(page);
+  expect(await page.evaluate(() => localStorage.getItem('berite.detailWidth'))).toBe(String(w));
+  await page.reload();
+  await ready(page);
+  await expect(sep(page)).toHaveAttribute('aria-valuenow', String(w));
+  expect(await detailW(page)).toBe(w);
+});
+
+test('FP-03 arrows move 40px, Home and End go narrowest and widest; a stored width past the room is announced clamped', async ({ page }) => {
+  await page.addInitScript(() => { if (!sessionStorage.getItem('fp')) { sessionStorage.setItem('fp', '1'); localStorage.setItem('berite.detailWidth', '5000'); } });
+  await open(page);
+  const max = Number(await sep(page).getAttribute('aria-valuemax'));
+  expect(max).toBeGreaterThan(320);
+  await expect(sep(page)).toHaveAttribute('aria-valuemin', '320');
+  await expect(sep(page)).toHaveAttribute('aria-valuenow', String(max)); // 5000 stored, the CSS shows the widest
+  expect(await detailW(page)).toBe(max);
+  await sep(page).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(sep(page)).toHaveAttribute('aria-valuenow', String(max - 40));
+  await page.keyboard.press('Home');
+  await expect(sep(page)).toHaveAttribute('aria-valuenow', '320');
+  await page.keyboard.press('ArrowLeft');
+  await expect(sep(page)).toHaveAttribute('aria-valuenow', '360');
+  expect(await detailW(page)).toBe(360);
+  await page.keyboard.press('End');
+  await expect(sep(page)).toHaveAttribute('aria-valuenow', String(max));
+  // a smaller window: the max and the value follow what is on screen
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await expect.poll(() => sep(page).getAttribute('aria-valuemax')).not.toBe(String(max));
+  const max2 = Number(await sep(page).getAttribute('aria-valuemax'));
+  await expect(sep(page)).toHaveAttribute('aria-valuenow', String(max2));
+  expect(await detailW(page)).toBe(max2);
+});
+
+test('FP-04 Expand shows the finding alone; Back and Esc bring the list back with focus on the row and the width kept', async ({ page }) => {
+  await open(page);
+  await sep(page).focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(sep(page)).toHaveAttribute('aria-valuenow', '400');
+  const row = page.locator('[data-id="2"] .rowbtn'); // the first row: critical, newest id first
+  for (const how of ['Back', 'Esc']) {
+    await page.getByRole('button', { name: 'Expand' }).click();
+    await expect(page.locator('#detail-title')).toBeFocused();
+    await expect(page.locator('.list')).toBeHidden();
+    await expect(sep(page)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Expand' })).toHaveCount(0);
+    expect(await detailW(page)).toBeGreaterThan(800);
+    if (how === 'Back') await page.getByRole('button', { name: 'Back to findings' }).click();
+    else await page.keyboard.press('Escape');
+    await expect(page.locator('.list'), how).toBeVisible();
+    await expect(row, how).toBeFocused();
+    await expect(sep(page), how).toHaveAttribute('aria-valuenow', '400');
+    await expect(page.getByRole('button', { name: 'Back to findings' })).toHaveCount(0);
+  }
+});
+
+test('FP-05 a filter or a phone width while expanded shows the list again', async ({ page }) => {
+  await open(page, '#/findings?f=3');
+  await expect(page.locator('#detail-title')).toHaveText('Made-up flaw 3 in pkg-3');
+  await page.getByRole('button', { name: 'Expand' }).click();
+  await ledger(page).getByRole('button', { name: /^Critical/ }).click(); // a filter acts on the list
+  await expect(page.locator('.list')).toBeVisible();
+  await page.locator('[data-id="1"] .rowbtn').click();
+  await page.getByRole('button', { name: 'Expand' }).click();
+  await expect(page.locator('.list')).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.getByRole('button', { name: 'Back to findings' }).click(); // one Back, not two
+  await expect(page.locator('.list')).toBeVisible();
+  await expect(page.locator('[data-id="1"] .rowbtn')).toBeFocused();
+});
+
+test('FP-06 a list narrowed under 600px shows two-line rows; a 390 phone has the cards in 2 rows of 3', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('th.c-src')).toBeVisible();
+  await sep(page).focus();
+  await page.keyboard.press('End');
+  await expect(page.locator('th.c-src')).toBeHidden();
+  await expect(page.locator('th.c-loc')).toBeHidden();
+  await expect(page.locator('[data-id="1"] .sub.phone')).toBeVisible();
+  expect(await page.locator('.list').evaluate((e) => e.scrollWidth - e.clientWidth), 'no sideways scroll in the list').toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 390, height: 800 });
+  const ys = await ledger(page).getByRole('button').evaluateAll((bs) => bs.map((b) => Math.round(b.getBoundingClientRect().top)));
+  expect(new Set(ys.slice(0, 3)).size).toBe(1);
+  expect(new Set(ys.slice(3)).size).toBe(1);
+  expect(ys[3]).toBeGreaterThan(ys[0]);
+  await noHScroll(page);
+});
+
+test('FP-07 a 900px window stacks the detail: no divider and no Expand', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await open(page);
+  await expect(page.locator('#detail-title')).toBeVisible();
+  await expect(page.locator('.resizer')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Expand' })).toBeHidden();
+  await noHScroll(page);
+});
+
+test('FP-08 axe WCAG 2.2 AA: default, widened and expanded, dark and light', async ({ page }) => {
+  await open(page);
+  await axe0(page, 'default');
+  await sep(page).focus();
+  await page.keyboard.press('End');
+  await axe0(page, 'widened');
+  await page.getByRole('button', { name: 'Expand' }).click();
+  await axe0(page, 'expanded');
+});
+
+test('FP-09 ARIA: the splitter and Expand are named; the splitter has its values', async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole('main')).toMatchAriaSnapshot(`
+    - separator "Width of the finding details"
+    - complementary "Made-up flaw 2 in pkg-2":
+      - text: critical
+      - button "Expand"
+      - heading "Made-up flaw 2 in pkg-2" [level=2]
+  `);
+  // the snapshot carries no values: the attributes, with the max = the grid's width less the list's 420 and the divider
+  const max = String(Math.floor(await page.locator('.work').evaluate((e) => e.getBoundingClientRect().width)) - 436);
+  for (const [a, v] of [['aria-valuenow', '360'], ['aria-valuemin', '320'], ['aria-valuemax', max], ['aria-orientation', 'vertical'], ['aria-controls', 'detail']])
+    await expect(sep(page)).toHaveAttribute(a, v);
+});

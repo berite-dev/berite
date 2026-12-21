@@ -51,7 +51,7 @@ h2 { font-size: var(--fs-section); line-height: 22px; font-weight: 600; }
 h3 { font-size: var(--fs-small); line-height: 18px; font-weight: 500; color: var(--muted); }
 
 /* ---------- severity ledger: the counts are also the severity filter ---------- */
-.ledger { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: var(--gap); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.ledger { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin-bottom: var(--gap); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .ledger button { position: relative; display: grid; gap: 2px; padding: 12px 16px; border: 0; background: none; text-align: left; cursor: pointer; }
 .ledger button + button { border-left: 1px solid var(--border); }
 .ledger .label { color: var(--muted); font-size: var(--fs-small); line-height: 18px; }
@@ -78,7 +78,7 @@ h3 { font-size: var(--fs-small); line-height: 18px; font-weight: 500; color: var
 /* ---------- list + detail: table 1fr, detail 380px, one 16px gutter ---------- */
 .work { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--gap); align-items: start; }
 .panel { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
-.list { overflow-x: auto; }
+.list { overflow-x: auto; container: list / inline-size; }
 
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th { height: 36px; padding: 0 10px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: var(--fs-small); font-weight: 400; text-align: left; white-space: nowrap; }
@@ -133,6 +133,30 @@ td .sub.phone { display: none; }
 .evidence { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; }
 .evidence code { font-size: var(--fs-small); line-height: 18px; }
 .back { display: block; min-height: 44px; margin-bottom: 8px; } /* its own line above the severity, phone-sized target */
+.detail-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.btn.expand { height: 28px; padding: 0 10px; gap: 6px; font-size: var(--fs-small); }
+.btn.expand svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* the divider is the 16px gutter: a 24px target (WCAG 2.5.8), a rule that turns brand blue under the pointer or focus */
+.work:has(> .resizer) { grid-template-columns: minmax(0, 1fr) 16px clamp(320px, var(--detail-w), calc(100% - 436px)); column-gap: 0; }
+.resizer { position: relative; z-index: 1; align-self: stretch; margin: 0 -4px; cursor: col-resize; touch-action: none; }
+.resizer::before { content: ""; position: absolute; inset: 0 11px; border-radius: 1px; background: var(--rule); }
+.resizer:hover::before, .resizer:focus-visible::before, .resizer:active::before { inset: 0 10px; background: var(--brand); }
+.resizer:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; border-radius: var(--radius); }
+.grip { position: sticky; top: calc(50svh - 16px); display: block; width: 8px; height: 32px; margin: 0 auto; border: 1px solid var(--control); border-radius: 4px; background: var(--surface); }
+.resizer:hover .grip, .resizer:active .grip { border-color: var(--brand); }
+/* Expand: the detail alone at full width, a readable measure, the list back on Back or Esc */
+.work.full { grid-template-columns: minmax(0, 1fr); }
+.work.full .list { display: none; }
+.work.full .detail { position: static; max-height: none; max-width: 1100px; overflow: visible; }
+/* a list narrowed by a wide detail: its rows go two-line like a phone's, so no column is cut off */
+@container list (max-width: 600px) {
+  .c-loc, .c-src, .c-seen, .c-status { display: none; }
+  td .sub.phone { display: block; }
+}
+/* a 55-character rule id breaks instead of widening the table past the panel (16px at a 1280 window's default width);
+   a short phrase ("Fixed in 1.0.2") still moves down whole */
+@container list (max-width: 800px) { td .sub .nobr { display: inline-block; max-width: 100%; white-space: normal; } }
 
 /* ---------- states ---------- */
 .empty { padding: 32px 16px; color: var(--muted); text-align: center; }
@@ -151,8 +175,9 @@ td .sub.phone { display: none; }
 
 /* ---------- tablet: the detail stacks under the list (980 = the canvas at a 1100px window, rail closed) ---------- */
 @container canvas (max-width: 980px) {
-  .work { grid-template-columns: minmax(0, 1fr); }
+  .work, .work:has(> .resizer) { grid-template-columns: minmax(0, 1fr); column-gap: var(--gap); }
   .detail { position: static; max-height: none; }
+  .resizer, .btn.expand { display: none; } /* stacked: the detail already has the full width */
 }
 
 /* ---------- phone: the rail becomes a bottom bar; rows become two-line items ---------- */
@@ -173,10 +198,9 @@ td .sub.phone { display: none; }
   .nav.theme span { display: none; }
   .nav[aria-current="page"]::after { right: 8px; left: 8px; top: auto; bottom: -4px; width: auto; height: 2px; }
   .canvas { padding: 20px var(--pad) 80px; }
-  .ledger { grid-template-columns: repeat(3, minmax(0, 1fr)); } /* 5 cards in 2 rows: the list starts higher */
+  .ledger { grid-template-columns: repeat(3, minmax(0, 1fr)); } /* All + 5 severities in 2 rows of 3: the list starts higher */
   .ledger button:nth-child(4) { border-left: 0; }
   .ledger button:nth-child(n + 4) { border-top: 1px solid var(--border); }
-  .ledger button:nth-child(5) { grid-column: span 2; }
   .filters { display: grid; grid-template-columns: 1fr 1fr; }
   .filter { display: grid; gap: 4px; }
   .filter:first-child { grid-column: 1 / -1; }
