@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-05
+revision_date: 2026-12-21
 ---
 
 # Crypto findings
@@ -48,8 +48,8 @@ An image scan shows its crypto findings in the **Open findings** count and one l
 
 In **Findings**, set **Kind** to **Crypto**. A certificate's details show its subject, issuer and dates; a key's show its type and size, and a weak key or DSA finding also its security level. Both show the path and the layer of the image. A certificate or key found at several paths is one finding, with the other paths under **Also at**.
 
-<a href="../assets/screens/finding-crypto-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-crypto-mobile-light.webp 1.5x"><img src="../assets/screens/finding-crypto-light.webp#only-light" alt="A low crypto finding: Certificate CN=soon.shop.internal expires on 2026-12-20, with its rule, the asset Certificate, subject, issuer, valid from 2026-11-01 until 2026-12-20, the path /app/tls/soon.crt, the layer, the resolution and the image"></picture></a>
-<a href="../assets/screens/finding-crypto-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-crypto-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-crypto-dark.webp#only-dark" alt="A low crypto finding: Certificate CN=soon.shop.internal expires on 2026-12-20, with its rule, the asset Certificate, subject, issuer, valid from 2026-11-01 until 2026-12-20, the path /app/tls/soon.crt, the layer, the resolution and the image"></picture></a>
+<a href="../assets/screens/finding-crypto-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-crypto-mobile-light.webp 1.5x"><img src="../assets/screens/finding-crypto-light.webp#only-light" alt="A low crypto finding: Certificate CN=soon.shop.internal expires on 2027-01-10, with its rule, the asset Certificate, subject, issuer, valid from 2026-12-21 until 2027-01-10, the path /app/tls/soon.crt, the layer, the resolution and the image"></picture></a>
+<a href="../assets/screens/finding-crypto-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-crypto-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-crypto-dark.webp#only-dark" alt="A low crypto finding: Certificate CN=soon.shop.internal expires on 2027-01-10, with its rule, the asset Certificate, subject, issuer, valid from 2026-12-21 until 2027-01-10, the path /app/tls/soon.crt, the layer, the resolution and the image"></picture></a>
 
 ## With the API
 

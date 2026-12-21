@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-03
+revision_date: 2026-12-21
 ---
 
 # VEX
@@ -171,8 +171,8 @@ With the API, it is the scan's `vex` field:
 
 In **Findings**, set **Triage** to **Ignored by VEX** and **Status** to **Ignored**. Each such finding has a **VEX** tag in the list, and its details have a **VEX** row with the status, justification, statement and where it comes from.
 
-<a href="../assets/screens/finding-vex-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-vex-mobile-light.webp 1.5x"><img src="../assets/screens/finding-vex-light.webp#only-light" alt="A minimist finding with status ignored by VEX. Its VEX row says Not affected, inline_mitigations_already_exist, argv is parsed from constants only, from Vendor PSIRT, document v1. A hint replaces the Restore button: delete its document on the page of scan 2, or upload a newer version without it, and it reopens at once"></picture></a>
-<a href="../assets/screens/finding-vex-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-vex-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-vex-dark.webp#only-dark" alt="A minimist finding with status ignored by VEX. Its VEX row says Not affected, inline_mitigations_already_exist, argv is parsed from constants only, from Vendor PSIRT, document v1. A hint replaces the Restore button: delete its document on the page of scan 2, or upload a newer version without it, and it reopens at once"></picture></a>
+<a href="../assets/screens/finding-vex-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-vex-mobile-light.webp 1.5x"><img src="../assets/screens/finding-vex-light.webp#only-light" alt="A minimist finding with status ignored by VEX. Its VEX row says Not affected, inline_mitigations_already_exist, argv is parsed from constants only, from Vendor PSIRT, document v1. A hint replaces the Restore button: delete its document on the page of scan 8, or upload a newer version without it, and it reopens at once"></picture></a>
+<a href="../assets/screens/finding-vex-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-vex-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-vex-dark.webp#only-dark" alt="A minimist finding with status ignored by VEX. Its VEX row says Not affected, inline_mitigations_already_exist, argv is parsed from constants only, from Vendor PSIRT, document v1. A hint replaces the Restore button: delete its document on the page of scan 8, or upload a newer version without it, and it reopens at once"></picture></a>
 
 There is no **Restore** button: change the statement where it lives.
 

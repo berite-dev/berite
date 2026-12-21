@@ -1,17 +1,17 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-21
 ---
 
 # Findings
 
 A finding is one problem in one place: a vulnerable package in a lockfile, a secret on a line, a missing header on a web app. When several scanners report the same problem, Berite keeps one finding and lists every scanner under its sources.
 
-In the app, open **Findings** and select a finding. Its details open on the right, with the scanners it was merged from under **Merged from**. Under them, if your administrator turned it on, [AI assist](ai-assist.md) can explain the finding, suggest a fix or give a triage hint.
+In the app, open **Findings** and select a finding. Its details open on the right, with the scanners it was merged from under **Merged from**. Drag the divider between the list and the details to widen them, or focus it and use the arrow keys (this browser keeps the width); **Expand** shows the finding alone at full width, and **Back to findings** or Esc brings the list back. Under **Merged from**, if your administrator turned it on, [AI assist](ai-assist.md) can explain the finding, suggest a fix or give a triage hint.
 
 === "Dependency"
 
-    <a href="../assets/screens/finding-dependency-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-dependency-mobile-light.webp 1.5x"><img src="../assets/screens/finding-dependency-light.webp#only-light" alt="A dependency finding in nodegoat: the package, the versions that fix it, the vulnerability ids, the package URL and two sources"></picture></a>
-    <a href="../assets/screens/finding-dependency-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-dependency-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-dependency-dark.webp#only-dark" alt="A dependency finding in nodegoat: the package, the versions that fix it, the vulnerability ids, the package URL and two sources"></picture></a>
+    <a href="../assets/screens/finding-dependency-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-dependency-mobile-light.webp 1.5x"><img src="../assets/screens/finding-dependency-light.webp#only-light" alt="A dependency finding in a container image: the package, the versions that fix it, the vulnerability ids, the risk and the package URL"></picture></a>
+    <a href="../assets/screens/finding-dependency-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-dependency-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-dependency-dark.webp#only-dark" alt="A dependency finding in a container image: the package, the versions that fix it, the vulnerability ids, the risk and the package URL"></picture></a>
 
 === "Code"
 
@@ -35,8 +35,8 @@ In the app, open **Findings** and select a finding. Its details open on the righ
 
 === "Crypto"
 
-    <a href="../assets/screens/finding-crypto-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-crypto-mobile-light.webp 1.5x"><img src="../assets/screens/finding-crypto-light.webp#only-light" alt="A crypto finding in an image: a certificate that expires on 2026-12-20, with its subject, issuer, dates, path and layer"></picture></a>
-    <a href="../assets/screens/finding-crypto-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-crypto-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-crypto-dark.webp#only-dark" alt="A crypto finding in an image: a certificate that expires on 2026-12-20, with its subject, issuer, dates, path and layer"></picture></a>
+    <a href="../assets/screens/finding-crypto-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-crypto-mobile-light.webp 1.5x"><img src="../assets/screens/finding-crypto-light.webp#only-light" alt="A crypto finding in an image: a certificate that expires on 2027-01-10, with its subject, issuer, dates, path and layer"></picture></a>
+    <a href="../assets/screens/finding-crypto-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-crypto-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-crypto-dark.webp#only-dark" alt="A crypto finding in an image: a certificate that expires on 2027-01-10, with its subject, issuer, dates, path and layer"></picture></a>
 
     See [Crypto findings](crypto.md).
 
@@ -101,8 +101,8 @@ A secret only one of them finds lists that scanner alone, for example `betterlea
 
 Now and then a Betterleaks finding's file has `REDACTED` in place of a folder or file name, such as `app/REDACTED/models/user_test.rb`. Betterleaks hides a found value everywhere it appears, its file path included. When that value, often a made-up one such as `admin`, is also part of a path and Berite can't tell which file it was, the finding keeps that path. Search the repository for the rest of the path to find the file.
 
-<a href="../assets/screens/finding-secret-sources-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-secret-sources-mobile-light.webp 1.5x"><img src="../assets/screens/finding-secret-sources-light.webp#only-light" alt="Three secret findings in the shop folder: github-pat and aws-access-token reported by 2 sources, generic-password by betterleaks alone at medium. The github-pat details, without the secret, end with Merged from 2 sources: betterleaks github-pat and gitleaks github-pat"></picture></a>
-<a href="../assets/screens/finding-secret-sources-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-secret-sources-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-secret-sources-dark.webp#only-dark" alt="Three secret findings in the shop folder: github-pat and aws-access-token reported by 2 sources, generic-password by betterleaks alone at medium. The github-pat details, without the secret, end with Merged from 2 sources: betterleaks github-pat and gitleaks github-pat"></picture></a>
+<a href="../assets/screens/finding-secret-sources-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-secret-sources-mobile-light.webp 1.5x"><img src="../assets/screens/finding-secret-sources-light.webp#only-light" alt="Secret findings: github-pat and aws-access-token in the shop folder, each reported by 2 sources, above others reported by one scanner. The github-pat details, without the secret, end with Merged from 2 sources: betterleaks github-pat and gitleaks github-pat"></picture></a>
+<a href="../assets/screens/finding-secret-sources-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-secret-sources-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-secret-sources-dark.webp#only-dark" alt="Secret findings: github-pat and aws-access-token in the shop folder, each reported by 2 sources, above others reported by one scanner. The github-pat details, without the secret, end with Merged from 2 sources: betterleaks github-pat and gitleaks github-pat"></picture></a>
 
 With the API, that finding is:
 
@@ -150,10 +150,10 @@ A scan marks a finding fixed only if it could have seen it. Some examples:
 
 ## Filter the list
 
-In **Findings**, select a severity in the row of counts at the top, and filter by repository, kind, reachability and status above the list. **Triage** set to **Ignored by VEX**, with **Status** set to **Ignored**, lists the findings a [VEX](vex.md) statement ignored. When nothing matches, **Show all** clears the filters. The filters stay in the page's URL, so you can share a filtered list.
+In **Findings**, select a severity in the row of counts at the top, or **All** for every severity, and filter by asset, kind, reachability, exploits, status and triage above the list. **Triage** set to **Ignored by VEX**, with **Status** set to **Ignored**, lists the findings a [VEX](vex.md) statement ignored. When nothing matches, **Show all** clears the filters. The filters stay in the page's URL, so you can share a filtered list.
 
-<a href="../assets/screens/findings-list-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/findings-list-mobile-light.webp 1.5x"><img src="../assets/screens/findings-list-light.webp#only-light" alt="The Findings page: open findings counted by severity, the Repository, Kind, Reachability and Status filters above a list of open findings with severity, location and the scanners that reported them"></picture></a>
-<a href="../assets/screens/findings-list-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/findings-list-mobile-dark.webp 1.5x"><img src="../assets/screens/findings-list-dark.webp#only-dark" alt="The Findings page: open findings counted by severity, the Repository, Kind, Reachability and Status filters above a list of open findings with severity, location and the scanners that reported them"></picture></a>
+<a href="../assets/screens/findings-list-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/findings-list-mobile-light.webp 1.5x"><img src="../assets/screens/findings-list-light.webp#only-light" alt="The Findings page: open findings counted by severity after an All card, the Asset, Kind, Reachability, Exploits, Status, Triage and Order filters above a list of open findings with severity, location and the scanners that reported them"></picture></a>
+<a href="../assets/screens/findings-list-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/findings-list-mobile-dark.webp 1.5x"><img src="../assets/screens/findings-list-dark.webp#only-dark" alt="The Findings page: open findings counted by severity after an All card, the Asset, Kind, Reachability, Exploits, Status, Triage and Order filters above a list of open findings with severity, location and the scanners that reported them"></picture></a>
 
 The API takes the same filters as query parameters, for example `GET /v1/findings?kind=dependency&status=open`. See [Findings](../api/findings.md).
 
