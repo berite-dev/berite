@@ -433,6 +433,19 @@ func TestHookStaleScans(t *testing.T) {
 	if want := strings.Repeat("canceled:canceled:true ", 7) + "running:false queued:false"; strings.Join(states, " ") != want {
 		t.Errorf("PR scans %v\nwant %s", states, want)
 	}
+	// Closed while its scan is still stopping, then reopened at the same commit: a new scan, not the canceled one.
+	sha := randHex(20)
+	open := func(action string) int64 {
+		return scanOf(ghEvent(s, "pull_request", `{"action":"`+action+`","number":11,"pull_request":{"head":{"sha":"`+sha+`"},"base":{"ref":"main"}},`+repo+`}`))
+	}
+	first = open("opened")
+	owner.Pool.Exec(ctx, `UPDATE scan SET status = 'running' WHERE id = $1`, first)
+	if code, b := ghEvent(s, "pull_request", `{"action":"closed","number":11,"pull_request":{"merged":false,"head":{"sha":"`+sha+`"}},`+repo+`}`); code != 204 {
+		t.Fatalf("closed: %d %s", code, b)
+	}
+	if again := open("reopened"); again == first {
+		t.Errorf("reopened PR reused scan %d, which is being canceled", first)
+	}
 	// MR updates with new commits do the same
 	mr := func() int64 {
 		return scanOf(glEvent(s, "Merge Request Hook", `{"object_kind":"merge_request","project":{"web_url":"`+gl+`","default_branch":"main"},`+
@@ -443,5 +456,73 @@ func TestHookStaleScans(t *testing.T) {
 	owner.Pool.QueryRow(ctx, `SELECT string_agg(status, ' ' ORDER BY id) FROM scan WHERE id IN ($1, $2)`, a, b).Scan(&st)
 	if st != "canceled queued" {
 		t.Errorf("MR scans: %s", st)
+	}
+}
+
+// TestDeleteOldPRFindings: the worker's sweep (as berite_worker) deletes a PR's findings fixed over 90 days ago, with
+// their sources, AI answers and tracker sends, one batch at a time. Each other row stays: fixed 89 days ago, open or
+// ignored with an old fixed_at, the default branch's, the default branch's under a PR scan, and a non-PR scan's
+// asset that only reads like a PR's.
+func TestDeleteOldPRFindings(t *testing.T) {
+	s, ctx, o := gitDBService(t)
+	gh := "https://github.com/" + o + "/app"
+	newScan := func(path string, pr *int) (id int64) {
+		t.Helper()
+		if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, status, pr) VALUES ($1, 'gitleaks', 'done', $2) RETURNING id`, path, pr).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	seven := 7
+	prScan, defScan, textScan := newScan(gh, &seven), newScan(gh, nil), newScan(gh+"#pr/8", nil)
+	ids := map[string]int64{}
+	for _, f := range []struct {
+		name, asset, status string
+		days                int
+		scan                int64
+	}{
+		{"gone", gh + "#pr/7", "fixed", 91, prScan}, {"gone2", gh + "#pr/7", "fixed", 400, prScan},
+		{"young", gh + "#pr/7", "fixed", 89, prScan}, {"open", gh + "#pr/7", "open", 91, prScan},
+		{"ignored", gh + "#pr/7", "ignored", 91, prScan}, {"default", gh, "fixed", 91, defScan},
+		{"defaultPRScan", gh, "fixed", 91, prScan}, {"text", gh + "#pr/8", "fixed", 91, textScan},
+	} {
+		var id int64
+		if err := s.Pool.QueryRow(ctx, `INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, severity, status, last_seen_scan_id,
+			fixed_at, ignored_reason, ignored_at) VALUES ($1, $2, 'secret', 'gitleaks', 'r', 'r', 'a.txt', 'high', $3, $4, now() - make_interval(days => $5),
+			CASE WHEN $3 = 'ignored' THEN 'accepted_risk' END, CASE WHEN $3 = 'ignored' THEN now() END) RETURNING id`,
+			randHex(8), f.asset, f.status, f.scan, f.days).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids[f.name] = id
+		for _, q := range []string{`INSERT INTO finding_source (finding_id, scanner, rule_id, last_seen_scan_id) VALUES ($1, 'gitleaks', 'r', $2)`,
+			`INSERT INTO ai_result (finding_id, action, model, scan_id) VALUES ($1, 'explain', 'm', $2)`,
+			`INSERT INTO openproject_send (finding_id, project_id, project_name) VALUES ($1, $2, 'p')`,
+			`INSERT INTO taiga_send (finding_id, project_id, project_name) VALUES ($1, $2, 'p')`} {
+			if _, err := s.Pool.Exec(ctx, q, id, f.scan); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	defer func(b int) { prFindingBatch = b }(prFindingBatch)
+	prFindingBatch = 1 // two rows: two full batches, then an empty one
+	worker := &Service{Pool: rolePool(t, ctx, "berite_worker")}
+	if n, err := worker.DeleteOldPRFindings(ctx); n != 2 || err != nil {
+		t.Errorf("deleted %d, %v; want 2", n, err)
+	}
+	var left []string
+	for name, id := range ids {
+		var n int
+		s.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM finding WHERE id = $1) + (SELECT count(*) FROM finding_source WHERE finding_id = $1) +
+			(SELECT count(*) FROM ai_result WHERE finding_id = $1) + (SELECT count(*) FROM openproject_send WHERE finding_id = $1) +
+			(SELECT count(*) FROM taiga_send WHERE finding_id = $1)`, id).Scan(&n)
+		if strings.HasPrefix(name, "gone") != (n == 0) || n != 0 && n != 5 {
+			left = append(left, fmt.Sprintf("%s:%d", name, n))
+		}
+	}
+	if len(left) > 0 {
+		t.Errorf("rows (finding + 4 linked) wrong for %v: want 0 for gone, 5 for the rest", left)
+	}
+	if n, err := worker.DeleteOldPRFindings(ctx); n != 0 || err != nil {
+		t.Errorf("second sweep deleted %d, %v", n, err)
 	}
 }

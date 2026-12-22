@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -572,5 +573,68 @@ func TestPG18Left(t *testing.T) {
 	if err := pg18Left(ctx, docker.New(filepath.Join(t.TempDir(), "none.sock")), "p_pg18"); err == nil ||
 		!strings.Contains(err.Error(), "can't tell whether volume p_pg18") {
 		t.Errorf("no socket: err = %v", err)
+	}
+}
+
+// TestServeDrains: on stop, serve returns only after a request it is still reading has its full answer, and a client
+// that never reads its answer holds it no longer than the 10 s limit.
+func TestServeDrains(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "big.bin"), make([]byte, 64<<20), 0o644) // more than the sockets' buffers hold
+	for k, v := range map[string]string{"BERITE_HTTP_ADDR": addr, "BERITE_WEB_DIR": dir, "BERITE_API_TOKEN": "tok",
+		"BERITE_SITE": "", "BERITE_ALLOWED_HOSTS": "127.0.0.1", "BERITE_MCP": ""} {
+		t.Setenv(k, v)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, nil, &scan.Service{GitHubSecret: "s"}) }()
+	dial := func(head string) net.Conn {
+		t.Helper()
+		for range 50 {
+			if c, err := net.Dial("tcp", addr); err == nil {
+				t.Cleanup(func() { c.Close() })
+				c.Write([]byte(head))
+				return c
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatal("serve never listened")
+		return nil
+	}
+	body := `{"zen":"half way"}`
+	upload := dial("POST /v1/hooks/github HTTP/1.1\r\nHost: 127.0.0.1\r\nX-GitHub-Event: ping\r\nContent-Length: " +
+		strconv.Itoa(len(body)) + "\r\n\r\n" + body[:5])
+	dial("GET /big.bin HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n") // never read
+	time.Sleep(300 * time.Millisecond)
+	stop := time.Now()
+	cancel()
+	select {
+	case err := <-done:
+		t.Fatalf("serve returned (%v) while a request was still being read", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	upload.Write([]byte(body[5:]))
+	res, err := http.ReadResponse(bufio.NewReader(upload), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(res.Body)
+	if res.StatusCode != 401 || strings.TrimSpace(string(b)) != `{"error":"bad signature"}` || err != nil {
+		t.Errorf("upload after the stop: %d %q %v", res.StatusCode, b, err)
+	}
+	select {
+	case err := <-done:
+		if d := time.Since(stop); err != nil || d < 9*time.Second {
+			t.Errorf("serve: %v after %s, want nil after the 10 s limit", err, d)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("serve still running 15 s after the stop")
 	}
 }

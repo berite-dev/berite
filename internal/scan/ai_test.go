@@ -39,9 +39,24 @@ func TestAICodeDotenvMultiline(t *testing.T) {
 		{"tail.env", "      1 | A=[redacted]\n>     2 | B=[redacted]\n      3 | [redacted]"},
 	} {
 		line := 2
-		got := s.aiCode(&findingRow{Asset: asset, Kind: "sast", File: tc.file, Line: &line})
+		got := s.aiCode(&findingRow{Asset: asset, Kind: "sast", File: tc.file, Line: &line}, nil)
 		if strings.Contains(got, "first line") || strings.Contains(got, blob[0]) || strings.Contains(got, blob[1]) || !strings.Contains(got, tc.want) {
 			t.Errorf("%s: sent\n%s\nwant\n%s", tc.file, got, tc.want)
 		}
+	}
+}
+
+// A secret known on the asset whose start a rule also matches is hidden whole: the rules and the known values are one
+// pass, so the rest of the value can't stay behind.
+func TestAICodeKnownValues(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	asset := filepath.Join(root, "proj")
+	os.MkdirAll(asset, 0o755)
+	value := "ghp_" + randText("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 36) + "-tail" + randText("abcdefghij", 8)
+	os.WriteFile(filepath.Join(asset, "deploy.yml"), []byte("steps:\n  - run: git clone "+value+"\n"), 0o644)
+	line := 2
+	got := (&Service{Root: root}).aiCode(&findingRow{Asset: asset, Kind: "sast", File: "deploy.yml", Line: &line}, []string{value})
+	if strings.Contains(got, value[40:]) || !strings.Contains(got, "git clone [redacted]") { // value[40:]: past the token a rule finds
+		t.Errorf("sent\n%s", got)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -194,19 +195,41 @@ func TestMatrixSync(t *testing.T) {
 		!strings.HasPrefix(got[4]["body"].(string), fmt.Sprintf("**Scan %d** of […] at […]: queued\nOpen: critical 0", scanID)) {
 		t.Errorf("replay and status: %v / %v, txns %v, %d HEAD scans", got[3], got[4], txns(), heads("app"))
 	}
+	// an event with a wrongly typed field is skipped: the events around it are answered and the next sync goes on
+	// from this batch; a sync whose event list isn't a list is still an error, and its batch is not taken
+	odd := mxEv("m.room.message", "$x1", "@mallory:example.org", "m.text", "!berite help", 5)
+	odd["content"] = map[string]any{"msgtype": "m.text", "body": 5}
+	batches <- mxBatch("s2b", map[string][]map[string]any{ops: {mxEv("m.room.message", "$h1", "@alice:example.org", "m.text", "!berite help", 5),
+		odd, mxEv("m.room.message", "$h2", "@alice:example.org", "m.text", "!berite help", 5)}})
+	got = sentTo(7)
+	if r5, r6 := got[5]["m.relates_to"].(map[string]any)["m.in_reply_to"], got[6]["m.relates_to"].(map[string]any)["m.in_reply_to"]; r5.(map[string]any)["event_id"] != "$h1" ||
+		r6.(map[string]any)["event_id"] != "$h2" {
+		t.Errorf("around the odd event: %v / %v", got[5], got[6])
+	}
+	batches <- `{"next_batch":"s2c","rooms":{"join":{"` + ops + `":{"timeline":{"events":5}}}}}`
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(logs.String(), "the homeserver's answer can't be read"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a sync whose event list is a number was read")
+		}
+	}
 	// the room turns encryption on: one reply, then that room is dropped (an encrypted message alone changes nothing)
 	batches <- mxBatch("s3", map[string][]map[string]any{ops: {{"type": "m.room.encrypted", "event_id": "$e0", "sender": "@carol:example.org",
 		"content": map[string]any{"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x"}, "unsigned": map[string]any{"age": 5}},
 		{"type": "m.room.encryption", "event_id": "$e1", "sender": "@alice:example.org", "state_key": "",
 			"content": map[string]any{"algorithm": "m.megolm.v1.aes-sha2"}, "unsigned": map[string]any{"age": 5}},
 		mxEv("m.room.message", "$a3", "@alice:example.org", "m.text", "!berite help", 5)}})
-	got = sentTo(6)
-	if got[5]["room"] != "%21ops:example.org" || !strings.HasPrefix(got[5]["body"].(string), "This room is encrypted") {
-		t.Errorf("encrypted message: %v", got[5])
+	got = sentTo(8)
+	mu.Lock()
+	if i := slices.Index(sinces, "s2b"); i < 0 || slices.Contains(sinces, "s2c") {
+		t.Errorf("syncs after the odd event and the broken answer: %v", sinces[max(i, 0):])
+	}
+	mu.Unlock()
+	if got[7]["room"] != "%21ops:example.org" || !strings.HasPrefix(got[7]["body"].(string), "This room is encrypted") {
+		t.Errorf("encrypted message: %v", got[7])
 	}
 	batches <- mxBatch("s4", map[string][]map[string]any{ops: {{"type": "m.room.encrypted", "event_id": "$e2", "sender": "@carol:example.org", "unsigned": map[string]any{"age": 5}}}})
 	time.Sleep(300 * time.Millisecond)
-	if since, class, _, at := state(); since == "" || class != "chat_encrypted" || at == nil || time.Since(*at) > 5*time.Second || f.count("PUT ") > 6 {
+	if since, class, _, at := state(); since == "" || class != "chat_encrypted" || at == nil || time.Since(*at) > 5*time.Second || f.count("PUT ") > 8 {
 		t.Errorf("after the encrypted room: since %q, %q, at %v, %d sent", since, class, at, f.count("PUT "))
 	}
 	stop()

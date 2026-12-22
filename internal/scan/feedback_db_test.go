@@ -86,6 +86,11 @@ func TestFeedbackRetry(t *testing.T) {
 		return payloads
 	}
 	s.feedback(ctx, id)
+	tries := 0
+	s.Pool.QueryRow(ctx, `SELECT max_attempts FROM job WHERE kind = $1 AND payload->>'scan_id' = $2`, FeedbackJob, strconv.FormatInt(id, 10)).Scan(&tries)
+	if wait := 30 * (1<<(max(tries, 1)-1) - 1); wait < 3600 {
+		t.Errorf("%d attempts end after %d s, before an hourly rate limit resets", tries, wait)
+	}
 	queued := jobs()
 	if len(queued) != 1 {
 		t.Fatalf("%d retries queued after a network failure, want 1", len(queued))
@@ -106,5 +111,36 @@ func TestFeedbackRetry(t *testing.T) {
 	defer f.mu.Unlock()
 	if n != 0 || f.bad == 0 {
 		t.Errorf("a rejected token: %d retries queued (want 0), %d requests refused", n, f.bad)
+	}
+}
+
+// TestFeedbackGitLabFork: a status on an MR inside the project names its branch; when GitLab refuses the status (a
+// fork's commit), the comment is still posted and the error is final: a retry would get the same answer.
+func TestFeedbackGitLabFork(t *testing.T) {
+	for _, fork := range []bool{false, true} {
+		s, ctx, owner := gitDBService(t)
+		project, token := owner+"/app", "fake-"+randHex(16)
+		f := fakeForge(t, "gitlab", token, project, 4)
+		f.fork = fork
+		h := s.host("gitlab")
+		h.API, h.Token = f.URL+"/api/v4", token
+		var repoID, id int64
+		if err := s.Pool.QueryRow(ctx, `INSERT INTO repo (provider, url) VALUES ('gitlab', $1) RETURNING id`, "https://gitlab.test/"+project).Scan(&repoID); err != nil {
+			t.Fatal(err)
+		}
+		sha := randHex(20)
+		if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, repo_id, ref, commit_sha, pr, status) VALUES ($1, $2, $3, $4, $4, 4, 'done')
+			RETURNING id`, "https://gitlab.test/"+project, scanners, repoID, sha).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		err := s.postFeedback(ctx, id, false)
+		f.mu.Lock()
+		if fork && (!errors.Is(err, queue.ErrNoRetry) || len(f.statuses) != 0 || f.creates != 1) {
+			t.Errorf("fork: err %v, statuses %v, %d comments; want a final error, no status, 1 comment", err, f.statuses, f.creates)
+		}
+		if !fork && (err != nil || len(f.statuses) != 1 || f.statuses[0]["ref"] != "feature" || f.creates != 1) {
+			t.Errorf("same project: err %v, statuses %v, %d comments; want a status on branch feature and 1 comment", err, f.statuses, f.creates)
+		}
+		f.mu.Unlock()
 	}
 }

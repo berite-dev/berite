@@ -318,6 +318,9 @@ func (l *mxList[T]) UnmarshalJSON(b []byte) error {
 		}
 		var v T
 		err := dec.Decode(&v)
+		if _, odd := errors.AsType[*json.UnmarshalTypeError](err); odd {
+			return nil // one event with a wrongly typed field is dropped, not the whole sync
+		}
 		*l = append(*l, v)
 		return err
 	})
