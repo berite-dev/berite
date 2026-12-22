@@ -106,6 +106,32 @@ func TestMaskRule(t *testing.T) {
 	}
 }
 
+// Hide hides a value inside a longer one whole, never rewrites its own markers, and keeps the line count.
+func TestHide(t *testing.T) {
+	long := "shop-" + "Xk29fjq"
+	if out := Hide("pw "+long+" and shop", []string{"shop", long}); out != "pw "+Redacted+" and "+Redacted {
+		t.Errorf("Hide(shop first) = %q", out)
+	}
+	if out := Hide("a "+long+"123", []string{"shop-X", "p-Xk29fjq123"}); out != "a "+Redacted {
+		t.Errorf("Hide(overlapping values) = %q", out)
+	}
+	if out := Hide("a "+long+" b", []string{long, "edac"}); out != "a "+Redacted+" b" {
+		t.Errorf("Hide(value inside the marker) = %q", out)
+	}
+	multi := "ab\ncd" + "\nef"
+	if out := Hide("1\n"+multi+"\n2", []string{multi, multi}); out != "1\n"+Redacted+"\n\n\n2" {
+		t.Errorf("Hide(multi-line) = %q", out)
+	}
+	in := strings.Repeat("abcd x\n", 15000)
+	var values []string
+	for range 2 {
+		values = append(values, "abcd", "[red", "reda", "edac", "dact", "acte", "cted", "ted]", "abcd x")
+	}
+	if out := Hide(in, values); len(out) > 3*len(in) || strings.Contains(out, "abcd") || strings.Count(out, "\n") != 15000 {
+		t.Errorf("Hide of repeated values: %d bytes from %d", len(out), len(in))
+	}
+}
+
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
 func TestParseConfig(t *testing.T) {

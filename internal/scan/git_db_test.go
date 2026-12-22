@@ -31,7 +31,8 @@ type forge struct {
 	comments []fcomment
 	creates  int
 	edits    int
-	bad      int // requests without the right token
+	bad      int  // requests without the right token
+	fork     bool // GitLab: the MR comes from a fork, so a status on its commit is refused
 }
 
 type fcomment struct {
@@ -104,6 +105,10 @@ func fakeForge(t *testing.T, provider, token, project string, pr int) *forge {
 		http.NotFound(w, r)
 	}
 	status := func(w http.ResponseWriter, r *http.Request) {
+		if f.fork {
+			http.Error(w, `{"message":"404 References for commit Not Found"}`, http.StatusNotFound)
+			return
+		}
 		var in map[string]string
 		json.NewDecoder(r.Body).Decode(&in)
 		in["sha"] = r.PathValue("sha")
@@ -124,6 +129,9 @@ func fakeForge(t *testing.T, provider, token, project string, pr int) *forge {
 		p := "/api/v4/projects/" + strings.ReplaceAll(project, "/", "%2F")
 		mux.HandleFunc("GET /api/v4/user", auth(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, `{"username":%q}`, forgeUser) }))
 		mux.HandleFunc("POST "+p+"/statuses/{sha}", auth(status))
+		mux.HandleFunc("GET "+p+"/merge_requests/"+n, auth(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"iid":%d,"project_id":7,"source_project_id":%d,"source_branch":"feature"}`, pr, map[bool]int{false: 7, true: 8}[f.fork])
+		}))
 		mux.HandleFunc("GET "+p+"/merge_requests/"+n+"/notes", auth(list))
 		mux.HandleFunc("POST "+p+"/merge_requests/"+n+"/notes", auth(create))
 		mux.HandleFunc("PUT "+p+"/merge_requests/"+n+"/notes/{id}", auth(edit))
@@ -808,6 +816,69 @@ func TestFeedbackBlinded(t *testing.T) {
 		}
 		if (c.state == "error") != strings.Contains(body, "Not checked") || strings.Contains(body, "parse") {
 			t.Errorf("%s: comment:\n%s", c.name, body)
+		}
+	}
+}
+
+// TestFeedbackNewGaps: a PR/MR's code and dependency gaps the default branch's latest scan lacks (same check and
+// file) are named in the comment, at most 5 then a count, file names inert; the status stays as it was. A gap the
+// default branch has too (a vendored jquery.min.js) is not named, nor one listed as an error already.
+func TestFeedbackNewGaps(t *testing.T) {
+	s, ctx, owner := gitDBService(t)
+	asset := "https://github.com/" + owner + "/app"
+	var repoID int64
+	if err := s.Pool.QueryRow(ctx, `INSERT INTO repo (provider, url) VALUES ('github', $1) RETURNING id`, asset).Scan(&repoID); err != nil {
+		t.Fatal(err)
+	}
+	gap := func(check, file string) string {
+		return fmt.Sprintf(`{"file": %q, "check": %q, "ecosystem": "JavaScript", "count": 1, "examples": [], "reason": "why"}`, file, check)
+	}
+	scan := func(pr any, ref, byTool string, gaps ...string) int64 {
+		var id int64
+		if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, repo_id, ref, pr, status, sast_not_reported, coverage_gaps)
+			VALUES ($1, $2, $3, $4, $5, 'done', jsonb_build_object('count', 0, 'by_tool', $6::jsonb, 'min_severity', 'medium'), $7::jsonb) RETURNING id`,
+			asset, scanners, repoID, ref, pr, byTool, "["+strings.Join(gaps, ", ")+"]").Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	ok := `{"bandit": 0, "gosec": 0, "opengrep": 0}`
+	scan(nil, "HEAD", ok, gap("code", "vendor/jquery.min.js"), gap("code", "evil.min.js")) // an older default-branch scan
+	scan(nil, "HEAD", ok, gap("code", "vendor/jquery.min.js"), gap("vulnerabilities", "evil.min.js"))
+	scan(nil, "feature", ok, gap("code", "lib.min.js")) // another branch's gap is no base
+	hostile := "x` @admin <img src=x>|[a](http://e).min.js"
+	for _, c := range []struct {
+		name, byTool string
+		gaps         []string
+		want         []string
+		not          []string
+	}{
+		{"one new", ok, []string{gap("code", "vendor/jquery.min.js"), gap("code", "evil.min.js")},
+			[]string{"**Left unchecked by this change**", "\n- code: `evil.min.js`"}, []string{"jquery"}},
+		{"base only", ok, []string{gap("code", "vendor/jquery.min.js")}, nil, []string{"Left unchecked"}},
+		{"seven", ok, []string{gap("code", "a1.js"), gap("code", "a2.js"), gap("vulnerabilities", "package-lock.json"), gap("code", "a4.js"),
+			gap("code", "a5.js"), gap("code", "a6.js"), gap("code", "lib.min.js")},
+			[]string{"\n- code: `a1.js`\n- code: `a2.js`\n- dependencies: `package-lock.json`\n- code: `a4.js`\n- code: `a5.js`\n- and 2 more, listed in the scan"},
+			[]string{"a6.js"}},
+		{"hostile", ok, []string{gap("code", hostile)}, []string{"\n- code: `x' @admin <img src=x>\\|[a](http://e).min.js`"}, nil},
+		// Opengrep's results missing: its "." gap is an error line already
+		{"error", `{"bandit": 0, "gosec": 0, "opengrep": null}`, []string{`{"file": ".", "check": "code", "ecosystem": "Code", "count": 1, "examples": ["x"], "reason": "unfinished"}`},
+			[]string{"**Not checked**", "\n- unfinished"}, []string{"Left unchecked"}},
+	} {
+		id := scan(5, randHex(20), c.byTool, c.gaps...)
+		state, desc, body, err := s.summary(ctx, id, "done", nil, randHex(20), "")
+		if want := map[bool]string{true: "error", false: "success"}[c.name == "error"]; err != nil || state != want || !strings.HasSuffix(desc, "0 new (0 critical/high), 0 open") {
+			t.Errorf("%s: %v %s %q", c.name, err, state, desc)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: comment lacks %q:\n%s", c.name, w, body)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(body, w) {
+				t.Errorf("%s: comment has %q:\n%s", c.name, w, body)
+			}
 		}
 	}
 }

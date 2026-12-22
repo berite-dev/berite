@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-22
 ---
 
 # Webhooks
@@ -74,7 +74,7 @@ $ curl -s -X POST -H 'Content-Type: application/json' -H 'X-Gitlab-Event: Push H
 | `413` | The body is over 1 MiB |
 | `429` | The repository already has 5 queued scans of the event's kind: pull or merge request scans for a pull or merge request event, other scans (pushes, chat commands, the API) for a push. Or (GitHub, Gitea, with `Retry-After`) 4 other GitHub or Gitea deliveries were being read for the 5 seconds this one waited for its turn; both sign the body, so Berite reads only a few unchecked ones at a time |
 
-A push to the default branch scans that branch as it is when the scan starts, not the pushed commit. While that scan waits, later pushes use it instead of queueing another one. A pull or merge request is scanned on its own and gets a [check](../use/repositories/index.md#pull-and-merge-request-checks). A new commit on it (GitHub `synchronize`, Gitea `synchronized`) cancels its scans of older commits that are still waiting or running, so they don't hold the 5 places of pull and merge request scans or report after the newer commit. Changing its target branch (GitHub and Gitea `edited`, GitLab `update`) scans it again, even while a scan of the same commit is still waiting. Closing or merging it (GitHub and Gitea `closed`, GitLab `close` or `merge`) cancels its scans that are still waiting or running, and marks its open findings fixed, since it isn't scanned again.
+A push to the default branch scans that branch as it is when the scan starts, not the pushed commit. While that scan waits, later pushes use it instead of queueing another one. A pull or merge request is scanned on its own and gets a [check](../use/repositories/index.md#pull-and-merge-request-checks). A new commit on it (GitHub `synchronize`, Gitea `synchronized`) cancels its scans of older commits that are still waiting or running, so they don't hold the 5 places of pull and merge request scans or report after the newer commit. Changing its target branch (GitHub and Gitea `edited`, GitLab `update`) scans it again, even while a scan of the same commit is still waiting. Closing or merging it (GitHub and Gitea `closed`, GitLab `close` or `merge`) cancels its scans that are still waiting or running, and marks its open findings fixed, since it isn't scanned again. They are deleted 90 days later.
 
 Gitea and Forgejo also send the signature as `X-Hub-Signature-256` with a `sha256=` prefix; Berite checks only `X-Gitea-Signature`, or `X-Forgejo-Signature` when a delivery has no `X-Gitea-Signature`, and reads the event from `X-Gitea-Event` or `X-Forgejo-Event` the same way. For Gitea and Forgejo, Berite finds the repository from `repository.full_name` on your `BERITE_GITEA_URL` host, because they build the event's repository URL from the address the change came in on.
 

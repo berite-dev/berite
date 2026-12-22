@@ -240,14 +240,12 @@ func (s *Service) askAI(ctx context.Context, id int64, action string, f *finding
 	if used >= s.AI.MonthlyTokens {
 		return "", "cap_reached", a, ""
 	}
-	facts := s.aiFacts(f)
-	if facts.Code != "" && (f.Snippet == nil || facts.Code != *f.Snippet) {
-		// code read from the file: a secret found elsewhere on the asset can repeat in it without its key
-		if values, ok := s.assetSecrets(ctx, f.Asset); ok {
-			facts.Code = ai.Hide(facts.Code, values)
-		} else {
-			facts.Code = ""
-		}
+	// code read from the file: a secret found elsewhere on the asset can repeat in it without its key, so aiCode hides
+	// those values in the same pass as its rules; when they can't be read, no code from the file is sent
+	values, known := s.assetSecrets(ctx, f.Asset)
+	facts := s.aiFacts(f, values)
+	if facts.Code != "" && (f.Snippet == nil || facts.Code != *f.Snippet) && !known {
+		facts.Code = ""
 	}
 	// only the stored snippet (no file to read: a repository or PR/MR scan): a secret on the asset, from any scan and in
 	// any file or status, can repeat in it without its key, which no rule masks, so send no code then
@@ -283,8 +281,8 @@ func (s *Service) askAI(ctx context.Context, id int64, action string, f *finding
 }
 
 // aiFacts is what the prompt may say about f: its stored fields and, for code, IaC and secret findings, the lines
-// around it (aiCode).
-func (s *Service) aiFacts(f *findingRow) ai.Finding {
+// around it (aiCode, which hides values too).
+func (s *Service) aiFacts(f *findingRow, values []string) ai.Finding {
 	str := func(p *string, n int) string {
 		if p == nil {
 			return ""
@@ -308,7 +306,7 @@ func (s *Service) aiFacts(f *findingRow) ai.Finding {
 	for _, x := range srcs {
 		out.Sources = append(out.Sources, Inert(x.Scanner+" "+x.RuleID, 200))
 	}
-	out.Code = s.aiCode(f)
+	out.Code = s.aiCode(f, values)
 	return out
 }
 
@@ -320,7 +318,8 @@ const (
 // aiCode is the finding's line and aiContext lines around it, numbered, masked, the line marked "> ", for a code, IaC or
 // secret finding of a path scan whose file is still under the scan root. Otherwise a code finding's stored snippet
 // (redacted when stored), or "". A secret finding gets no code unless its own secret is found there and masked.
-func (s *Service) aiCode(f *findingRow) string {
+// values (secrets known on the asset) are hidden in the same pass as the rules' secrets.
+func (s *Service) aiCode(f *findingRow, values []string) string {
 	snippet := ""
 	if f.Snippet != nil && f.Kind == "sast" {
 		snippet = *f.Snippet
@@ -341,11 +340,12 @@ func (s *Service) aiCode(f *findingRow) string {
 	text := strings.Join(lines, "\n")
 	if f.Kind == "secret" {
 		var found bool
-		if text, found = ai.MaskRule(text, f.RuleID, from, from+len(lines[line-first])+1); !found {
+		if text, found = ai.MaskRule(text, f.RuleID, from, from+len(lines[line-first])+1, values...); !found {
 			return "" // shortcut: no code beats a secret the rule can't locate (a custom rule, a changed file)
 		}
+		values = nil // hidden already
 	}
-	lines = strings.Split(ai.Mask(text), "\n") // masking keeps line breaks, so the numbers stay right
+	lines = strings.Split(ai.Mask(text, values...), "\n") // masking keeps line breaks, so the numbers stay right
 	credential := f.Kind == "sast" && credentialRule(sastReport{ruleID: f.RuleID, cwe: f.CWE})
 	base := path.Base(f.File)
 	dotenv := base == ".env" || strings.HasPrefix(base, ".env.") || strings.HasSuffix(base, ".env")

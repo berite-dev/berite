@@ -280,6 +280,28 @@ func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte,
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// prFindingBatch bounds each delete of DeleteOldPRFindings, so it never holds many row locks at once.
+var prFindingBatch = 1000
+
+// DeleteOldPRFindings deletes PR/MR findings fixed more than 90 days ago (their sources, AI answers and tracker sends
+// cascade), in batches, for the worker's sweep: each PR/MR keeps its own copy of the repo's findings. Only rows whose
+// last scan is a PR/MR scan of that very asset; open, ignored and every other asset's findings stay. A row a scan
+// holds is skipped until the next sweep.
+func (s *Service) DeleteOldPRFindings(ctx context.Context) (int64, error) {
+	for n := int64(0); ; {
+		tag, err := s.Pool.Exec(ctx, `WITH old AS (SELECT f.id FROM finding f JOIN scan s ON s.id = f.last_seen_scan_id
+			WHERE f.status = 'fixed' AND f.fixed_at < now() - interval '90 days' AND s.pr IS NOT NULL AND f.asset = s.path || '#pr/' || s.pr
+			LIMIT $1 FOR UPDATE OF f SKIP LOCKED)
+			DELETE FROM finding WHERE id IN (SELECT id FROM old)`, prFindingBatch)
+		if err != nil {
+			return n, err
+		}
+		if n += tag.RowsAffected(); tag.RowsAffected() < int64(prFindingBatch) {
+			return n, nil
+		}
+	}
+}
+
 // maxQueuedHooks caps queued scans per repo and class (PR/MR scans, or the rest) that a webhook may add to: the
 // worker is serial, so a flood of distinct events would starve every other scan. shortcut: a fixed 5; make it a
 // setting if a busy repo needs more.
@@ -382,9 +404,9 @@ func (s *Service) hookQueue(ctx context.Context, provider string, delivery *stri
 		}
 		if err == nil {
 			// one cap per class, PR/MR scans apart from the rest (pushes, chat, API scans), so outside contributors'
-			// PRs/MRs can't refuse the default branch's scans
+			// PRs/MRs can't refuse the default branch's scans; a scan still stopping after a cancel is never reused
 			err = tx.QueryRow(ctx, `SELECT coalesce(min(id) FILTER (WHERE ref = $2 AND pr IS NOT DISTINCT FROM $3 AND NOT $4
-				AND (pr IS NOT NULL OR status = 'queued')), 0), count(*) FILTER (WHERE status = 'queued' AND (pr IS NULL) = ($3::int IS NULL))
+				AND cancel_requested_at IS NULL AND (pr IS NOT NULL OR status = 'queued')), 0), count(*) FILTER (WHERE status = 'queued' AND (pr IS NULL) = ($3::int IS NULL))
 				FROM scan WHERE repo_id = $1 AND status IN ('queued', 'running')`, repoID, ref, pr, retarget).Scan(&id, &queued)
 		}
 		if err == nil && id == 0 {

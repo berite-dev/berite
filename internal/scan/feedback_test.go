@@ -1,10 +1,50 @@
 package scan
 
 import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
+
+	"github.com/berite-dev/berite/internal/queue"
 )
+
+// A refused call is retried when the answer is a rate limit (GitHub sends some as 403), never for a bad or
+// under-scoped token, and gitAPI never waits out a Retry-After itself: the queue's backoff does.
+func TestGitAPIRateLimit(t *testing.T) {
+	for _, c := range []struct {
+		provider string
+		code     int
+		header   []string
+		retry    bool
+	}{
+		{"github", 403, []string{"X-RateLimit-Remaining", "0"}, true},
+		{"github", 403, []string{"Retry-After", "3600"}, true},
+		{"github", 403, []string{"X-RateLimit-Remaining", "4999"}, false},
+		{"github", 401, []string{"X-RateLimit-Remaining", "0"}, false},
+		{"gitlab", 403, nil, false},
+		{"gitlab", 429, []string{"Retry-After", "60"}, true},
+		{"gitea", 403, nil, false},
+		{"gitea", 429, nil, true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for i := 0; i+1 < len(c.header); i += 2 {
+				w.Header().Set(c.header[i], c.header[i+1])
+			}
+			http.Error(w, `{"message":"no"}`, c.code)
+		}))
+		start := time.Now()
+		err := (&Service{}).gitAPI(context.Background(), &GitHost{Name: c.provider, API: srv.URL, Token: "fake"}, http.MethodGet, "/user", nil, nil)
+		srv.Close()
+		if err == nil || errors.Is(err, queue.ErrNoRetry) == c.retry || time.Since(start) > 5*time.Second {
+			t.Errorf("%s %d %v: err %v after %s, want retry %v", c.provider, c.code, c.header, err, time.Since(start), c.retry)
+		}
+	}
+}
 
 // mdSafe leaves model text plain in all four providers' Markdown: nothing that formats, links, embeds, pings or
 // references, no hidden or reordering characters, at most n runes.

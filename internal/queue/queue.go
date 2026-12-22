@@ -45,21 +45,22 @@ func LastAttempt(ctx context.Context) bool {
 
 // Enqueue inserts a job inside tx; the NOTIFY is delivered only if tx commits (transactional outbox).
 func Enqueue(ctx context.Context, tx pgx.Tx, kind string, payload any) error {
-	return insert(ctx, tx, "INSERT INTO job (kind, payload) VALUES ($1, $2)", kind, payload)
+	return EnqueueTries(ctx, tx, kind, payload, 3)
 }
 
 // EnqueueOnce is Enqueue for a job that must not run twice: one attempt, no retry, no re-claim after its worker died.
 // The limit is set in the INSERT: the api role may only INSERT into job.
 func EnqueueOnce(ctx context.Context, tx pgx.Tx, kind string, payload any) error {
-	return insert(ctx, tx, "INSERT INTO job (kind, payload, max_attempts) VALUES ($1, $2, 1)", kind, payload)
+	return EnqueueTries(ctx, tx, kind, payload, 1)
 }
 
-func insert(ctx context.Context, tx pgx.Tx, sql, kind string, payload any) error {
+// EnqueueTries is Enqueue with its own number of attempts, 1 to 10 (the table's CHECK).
+func EnqueueTries(ctx context.Context, tx pgx.Tx, kind string, payload any, tries int) error {
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, sql, kind, b)
+	_, err = tx.Exec(ctx, "INSERT INTO job (kind, payload, max_attempts) VALUES ($1, $2, $3)", kind, b, tries)
 	if err == nil {
 		_, err = tx.Exec(ctx, "SELECT pg_notify($1, '')", channel)
 	}

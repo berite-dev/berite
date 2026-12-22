@@ -41,6 +41,9 @@ func (s *Service) feedback(ctx context.Context, scanID int64) { s.sendFeedback(c
 // FeedbackJob retries a failed PR/MR feedback on the integrations queue worker: {"scan_id": N, "hints": bool}.
 const FeedbackJob = "pr.feedback"
 
+// feedbackTries spreads the retries over 63 minutes: GitHub's hourly rate limit resets within 60.
+const feedbackTries = 8
+
 // sendFeedback is feedback; hints = only edit the comment, now that the scan's AI hints are in. A failure that a
 // retry can fix is queued as a FeedbackJob, so the queue's backoff retries it.
 func (s *Service) sendFeedback(ctx context.Context, scanID int64, hints bool) {
@@ -52,7 +55,7 @@ func (s *Service) sendFeedback(ctx context.Context, scanID int64, hints bool) {
 			return
 		}
 		if err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-			return queue.Enqueue(ctx, tx, FeedbackJob, map[string]any{"scan_id": scanID, "hints": hints})
+			return queue.EnqueueTries(ctx, tx, FeedbackJob, map[string]any{"scan_id": scanID, "hints": hints}, feedbackTries)
 		}); err != nil {
 			slog.Error("PR/MR feedback retry not queued", "scan", scanID, "err", err)
 		}
@@ -138,6 +141,7 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64, hints bool) er
 	// Paths are concatenated, not formatted: GitLab's project id is the path-escaped full name (g%2Fp). Gitea's API is
 	// GitHub's shape under /api/v1.
 	var statusPath, listPath, editPath, editMethod, createPath string
+	fork := false
 	if provider != "gitlab" {
 		st["context"] = "berite"
 		statusPath = "/repos/" + repo + "/statuses/" + *sha
@@ -149,10 +153,28 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64, hints bool) er
 		statusPath = p + "/statuses/" + *sha
 		createPath = p + "/merge_requests/" + n + "/notes"
 		listPath, editPath, editMethod = createPath+"?per_page=100&sort=asc", createPath+"/", http.MethodPut
+		// GitLab files a status without a ref under a branch holding the commit, and refuses it when none does (a
+		// fork's MR): an MR inside the project names its branch. A failed lookup only leaves GitLab to guess.
+		var mr struct {
+			ProjectID       int64  `json:"project_id"`
+			SourceProjectID int64  `json:"source_project_id"`
+			SourceBranch    string `json:"source_branch"`
+		}
+		if !hints && s.gitAPI(ctx, h, http.MethodGet, p+"/merge_requests/"+n, nil, &mr) == nil && mr.SourceBranch != "" {
+			if fork = mr.SourceProjectID != mr.ProjectID; !fork {
+				st["ref"] = mr.SourceBranch
+			}
+		}
 	}
+	// A refused status still gets the comment; its error is returned last, so a retry still runs, except for a fork's
+	// commit: GitLab gives the same answer each time.
+	var stErr error
 	if !hints {
-		if err := s.gitAPI(ctx, h, http.MethodPost, statusPath, st, nil); err != nil || newer {
-			return err // the comment belongs to the PR/MR's newest scan: an older one ending late must not overwrite it
+		if stErr = s.gitAPI(ctx, h, http.MethodPost, statusPath, st, nil); stErr != nil && fork {
+			stErr = fmt.Errorf("%w: a fork's commit: %w", queue.ErrNoRetry, stErr)
+		}
+		if newer {
+			return stErr // the comment belongs to the PR/MR's newest scan: an older one ending late must not overwrite it
 		}
 	}
 	// Our comment = the token owner's comment that starts with the marker; anyone can paste the marker.
@@ -199,10 +221,10 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64, hints bool) er
 		err = s.gitAPI(ctx, h, http.MethodPost, createPath, msg, nil)
 	}
 	if err != nil || hints || !s.AI.PRNotes || status != "done" {
-		return err
+		return cmp.Or(err, stErr)
 	}
 	// asked only now, so a fast answer's edit can't come before the comment exists
-	return s.askHints(ctx, scanID)
+	return cmp.Or(s.askHints(ctx, scanID), stErr)
 }
 
 // askHints asks for a triage of each of the scan's top 5 new open findings (AIAsk's request: a stored answer is
@@ -347,12 +369,13 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 	}
 	var tool, reason, example string
 	var blinded []string
+	listed := []string{} // the gap reasons listed as errors, not named again below
 	if _, err := pgx.ForEachRow(rows, []any{&tool, &reason, &example}, func() error {
 		tool = cmp.Or(map[string]string{"bandit": "Bandit", "opengrep": "Opengrep"}[tool], tool)
 		if len(blinded) == 0 {
 			b.WriteString("\n\n**Not checked**, so this status is an error:")
 		}
-		blinded = append(blinded, fmt.Sprintf("%s's results are missing (%s)", tool, cmp.Or(example, "over Berite's limit")))
+		blinded, listed = append(blinded, fmt.Sprintf("%s's results are missing (%s)", tool, cmp.Or(example, "over Berite's limit"))), append(listed, reason)
 		fmt.Fprintf(&b, "\n- %s", cmp.Or(reason, blinded[len(blinded)-1]))
 		return nil
 	}); err != nil {
@@ -410,6 +433,36 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 	if len(blinded) > 0 {
 		state, desc = "error", strings.Join(blinded, "; ")+"; "+desc
 		desc = cut(desc, 140) // GitHub's limit for a status description
+	}
+	// Code and dependency gaps leave the status as it is (a vendored jquery.min.js would turn every PR/MR red), but
+	// those the default branch's latest scan lacks (same check and file) are named: a new *.min.js, a broken lockfile.
+	rows, err = s.Pool.Query(ctx, `WITH base AS (SELECT coalesce((SELECT d.coverage_gaps FROM scan d WHERE d.repo_id = (SELECT repo_id FROM scan WHERE id = $1)
+			AND d.pr IS NULL AND d.type <> 'import' AND d.status = 'done' AND (d.ref = 'HEAD' OR d.ref ~ '^([0-9a-f]{40}|[0-9a-f]{64})$')
+			ORDER BY d.id DESC LIMIT 1), '[]') g)
+		SELECT x->>'check', x->>'file', count(*) OVER () FROM base, scan p, jsonb_array_elements(coalesce(p.coverage_gaps, '[]')) WITH ORDINALITY a(x, n)
+		WHERE p.id = $1 AND p.pr IS NOT NULL AND x->>'check' IN ('code', 'vulnerabilities') AND NOT coalesce(x->>'reason', '') = ANY($2)
+			AND NOT base.g @> jsonb_build_array(jsonb_build_object('check', x->'check', 'file', x->'file'))
+		ORDER BY n LIMIT 5`, scanID, listed)
+	if err != nil {
+		return "", "", "", err
+	}
+	var check string
+	var nGaps, named int
+	if _, err := pgx.ForEachRow(rows, []any{&check, &file, &nGaps}, func() error {
+		if named++; named == 1 {
+			b.WriteString("\n\n**Left unchecked by this change** (the default branch has no such gap; the scan says why):")
+		}
+		where := mdText(file, 80)
+		if file == "." {
+			where = "all files"
+		}
+		fmt.Fprintf(&b, "\n- %s: %s", map[string]string{"code": "code", "vulnerabilities": "dependencies"}[check], where)
+		return nil
+	}); err != nil {
+		return "", "", "", err
+	}
+	if nGaps > 5 {
+		fmt.Fprintf(&b, "\n- and %d more, listed in the scan", nGaps-5)
 	}
 	b.WriteString("\n\n| | Critical | High | Medium | Low | Info |\n|---|---|---|---|---|---|\n")
 	for _, row := range []struct {
@@ -629,8 +682,10 @@ func (s *Service) gitAPI(ctx context.Context, h *GitHost, method, path string, i
 	if resp.StatusCode/100 != 2 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
 		err := fmt.Errorf("%s %s: %s %s", method, path, resp.Status, redact(hide(string(msg), h.Token)))
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			err = fmt.Errorf("%w: %w", queue.ErrNoRetry, err) // a bad or under-scoped token: a retry gets the same answer
+		// a bad or under-scoped token: a retry gets the same answer; GitHub's rate limits answer 403 too, with these headers
+		limited := resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0"
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden && !limited {
+			err = fmt.Errorf("%w: %w", queue.ErrNoRetry, err)
 		}
 		return err
 	}

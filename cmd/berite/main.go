@@ -349,6 +349,11 @@ func run(ctx context.Context, role string) error {
 						slog.Error("fail stale scans", "err", err)
 					}
 					failStaleRequests(ctx, svc)
+					if n, err := svc.DeleteOldPRFindings(ctx); err != nil && ctx.Err() == nil {
+						slog.Error("delete old PR findings", "err", err)
+					} else if n > 0 {
+						slog.Info("PR findings fixed over 90 days ago deleted", "n", n)
+					}
 					// Docker's sweep runs at start only: it would take this run's own sandboxes; Kubernetes' skips them
 					if kc, ok := svc.Sandbox.(*kube.Client); ok {
 						if err := kubeTick(ctx, kc, scan.SandboxImages(images())); err != nil {
@@ -590,15 +595,18 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 		return err
 	}
 	slog.Info("http listening", "addr", ln.Addr().String(), "version", version, "mcp", mcpMode)
+	stopped := make(chan struct{})
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		srv.Shutdown(sctx)
+		close(stopped)
 	}()
 	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-stopped // Serve returns as soon as Shutdown starts: wait for the requests it lets finish
 	return nil
 }
 
