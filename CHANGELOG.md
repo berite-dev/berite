@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.11.6](https://github.com/berite-dev/berite/compare/v0.11.5...v0.11.6) (2026-12-22)
+
+
+### Bug Fixes
+
+* **app:** recover from a failed findings load, keep queued scans fresh ([#215](https://github.com/berite-dev/berite/issues/215)) ([138cc2f](https://github.com/berite-dev/berite/commit/138cc2f765d3df34cf2e36bdc7cf2ac299677ae3))
+* **scan:** catch broken terraform, https outages and big grype runs ([#217](https://github.com/berite-dev/berite/issues/217)) ([df77be1](https://github.com/berite-dev/berite/commit/df77be171b168f41c8ec57da7db18bd723a7008b))
+* **scan:** keep a web app's findings open when it is down ([#213](https://github.com/berite-dev/berite/issues/213)) ([2fb82a8](https://github.com/berite-dev/berite/commit/2fb82a86300bb6a53cb89246a6d5343b255fe32c))
+* **scan:** keep findings open when a scanner could not check them ([#212](https://github.com/berite-dev/berite/issues/212)) ([d37e005](https://github.com/berite-dev/berite/commit/d37e0052ca280bdba7f44ba6f969290cb8a4ce74))
+* **worker:** deliver every pull request result, delete old ones ([#214](https://github.com/berite-dev/berite/issues/214)) ([94dca85](https://github.com/berite-dev/berite/commit/94dca858056149209ebf2ee24519c4c48e3bf204))
+
 ## [0.11.5](https://github.com/berite-dev/berite/compare/v0.11.4...v0.11.5) (2026-12-21)
 
 
