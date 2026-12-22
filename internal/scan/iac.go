@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -34,7 +35,7 @@ var trivy = scanner{
 	title: "Trivy",
 	image: "docker.io/aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36",
 	cmd: []string{"config", "--skip-check-update", "--skip-version-check", "--disable-telemetry", "--cache-dir", "/cache",
-		"--format", "json", "--quiet", "--exit-code", "0", "/src"},
+		"--format", "json", "--exit-code", "0", "/src"}, // no --quiet: trivyLog reads the log
 	env:     []string{"TMPDIR=/tmp", "HOME=/tmp"},
 	kind:    "iac",
 	version: "0.77.0",
@@ -129,22 +130,60 @@ const (
 	trivyIgnoreReason = "has an inline Trivy ignore word, so Trivy may hide misconfigurations in it: its earlier findings stay open, and new ones may be missing"
 	trivyBigReason    = "is over 4 MB, so Berite could not check it for inline Trivy ignore comments: its earlier findings stay open, and new ones may be missing"
 	trivyUnreadReason = "is missing from Trivy's results, so Trivy could not read it (a syntax error?) or it holds no infrastructure code any more: its earlier findings stay open"
+	trivyTFReason     = "is a Terraform file Trivy could not read (a syntax error?): earlier findings in its folder stay open"
 )
 
 // trivyUnread is the set of files under root with open Trivy findings on asset that Trivy's report lists whenever it
 // reads them: Trivy drops a Dockerfile or manifest it can't parse without an error, which must not fix its findings.
-// What the report lists is taken out; the rest are iac gaps.
-// shortcut: Terraform is left out, as its files are listed only with a failed check and only Trivy's log (cut to its
-// last 2 KiB by the sandbox) names one it can't parse; read that log once the sandbox can stream stderr.
-func (s *Service) trivyUnread(ctx context.Context, asset string, root *os.Root) (map[string]bool, error) {
+// What the report lists is taken out; the rest are iac gaps. Terraform files are listed only with a failed check, so
+// they are in tf (folder → files) instead, for trivyLog.
+func (s *Service) trivyUnread(ctx context.Context, asset string, root *os.Root) (unread map[string]bool, tf map[string][]string, err error) {
 	files, err := s.trivyFiles(ctx, asset)
-	unread := map[string]bool{}
+	unread, tf = map[string]bool{}, map[string][]string{}
 	for _, f := range files {
-		if fi, err := root.Lstat(f); err == nil && fi.Mode().IsRegular() && iacEcosystem(strings.TrimSuffix(f, ".json")) != "Terraform" {
+		if fi, err := root.Lstat(f); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if iacEcosystem(strings.TrimSuffix(f, ".json")) == "Terraform" {
+			tf[path.Dir(f)] = append(tf[path.Dir(f)], f)
+		} else {
 			unread[f] = true
 		}
 	}
-	return unread, err
+	return unread, tf, err
+}
+
+// trivyLog reads Trivy's log for the Terraform files it could not parse, which it names nowhere else. Trivy checks a
+// folder as one module, so a broken file (a variable's default) can hide a finding in the file next to it: bad holds
+// the broken files in the folders of tf, whose findings stay open. At most maxHeldGaps+1 of them: heldGaps folds the
+// one over into a "." gap, which keeps every finding open.
+// shortcut: a module's findings that hang on a value from a broken file in another folder still turn fixed.
+type trivyLog struct {
+	tf   map[string][]string
+	bad  map[string]bool
+	line []byte // the start of the current line; the path comes before the quoted source, which can be long
+}
+
+// The log quotes every value, so source text can't imitate a line or a field.
+var trivyParseError = regexp.MustCompile(`^\S+	ERROR	\[terraform parser\] Error parsing file	.*?\bfile_path=("(?:[^"\\]|\\.)*")`)
+
+func (l *trivyLog) Write(p []byte) (int, error) {
+	for rest, more := p, true; more; {
+		var part []byte
+		part, rest, more = bytes.Cut(rest, []byte("\n"))
+		l.line = append(l.line, part[:min(len(part), 32<<10-len(l.line))]...)
+		if !more {
+			break
+		}
+		if m := trivyParseError.FindSubmatch(l.line); m != nil {
+			f, _ := strconv.Unquote(string(m[1]))
+			if f = strings.TrimPrefix(f, trivyRepo+"/"); len(l.tf[path.Dir(f)]) > 0 && len(l.bad) <= maxHeldGaps {
+				l.bad[f] = true
+			}
+		}
+		l.line = l.line[:0]
+	}
+	return len(p), nil
 }
 
 // trivyIgnoreGaps lists the files under root (.git skipped) that Trivy reads as IaC and that can hold comments, or

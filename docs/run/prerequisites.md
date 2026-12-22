@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-16
+revision_date: 2026-12-22
 ---
 
 # Prerequisites
@@ -11,7 +11,7 @@ With Docker Compose, Berite runs on one Linux server with Docker. You need shell
 | | Minimum | Why |
 |---|---|---|
 | CPU | x86_64 (amd64) or ARM64 (aarch64), 2 cores | Every image builds for both, on the server itself, so each server gets the images of its own CPU. Each scanner container gets up to 2 CPUs. |
-| Memory | 2 GB; 6 GB for cloud scans | Scanners run one at a time, each capped at 1 GiB. The cloud scanner and Artemis are capped at 4 GiB. The database, `api` and `worker` together are capped at under 400 MiB. |
+| Memory | 2 GB; 6 GB for cloud scans | Scanners run one at a time, each capped at 1 GiB. Grype is capped at 2 GiB and only gets near 1 GiB on very large images. The cloud scanner and Artemis are capped at 4 GiB. The database, `api` and `worker` together are capped at under 400 MiB. |
 | Disk | 20 GB free | See below. |
 
 Disk space, as measured on a fresh install:

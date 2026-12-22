@@ -195,7 +195,8 @@ func TestRunSuccess(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	var got []byte
-	exit, stderr, err := c.Run(ctx, docker.Spec{Image: "reg/berite-gitleaks@sha256:abc", Cmd: []string{"detect", "--x"},
+	var all bytes.Buffer
+	exit, stderr, err := c.Run(ctx, docker.Spec{Image: "reg/berite-gitleaks@sha256:abc", Cmd: []string{"detect", "--x"}, Stderr: &all,
 		Env: []string{"SECRET=fake-env-cred-123"}, User: "65534:65534", Network: "git", Hosts: []string{"localhost"},
 		Mounts: []docker.Mount{
 			{Type: "bind", Source: filepath.Join(cfg.BlobDir, "scans", "1", "src"), Target: "/src", ReadOnly: true},
@@ -204,8 +205,8 @@ func TestRunSuccess(t *testing.T) {
 			{Type: "bind", Source: filepath.Join(cfg.Files, "ca.pem"), Target: "/run/berite/ca.pem", ReadOnly: true},
 			{Type: "bind", Source: filepath.Join(cfg.VulnDB, "grype"), Target: "/db"},
 		}}, func(r io.Reader) (err error) { got, err = io.ReadAll(r); return err })
-	if err != nil || exit != 3 || string(got) != "out-data\n" || len(stderr) != tailSize || !strings.HasSuffix(stderr, "TAIL") {
-		t.Fatalf("Run = %d, %d bytes of stderr, %v; stdout %q", exit, len(stderr), err, got)
+	if err != nil || exit != 3 || string(got) != "out-data\n" || len(stderr) != tailSize || !strings.HasSuffix(stderr, "TAIL") || all.String() != f.out["stderr"] {
+		t.Fatalf("Run = %d, %d bytes of stderr (Spec.Stderr got %d), %v; stdout %q", exit, len(stderr), all.Len(), err, got)
 	}
 	var name string
 	for _, call := range f.calls {

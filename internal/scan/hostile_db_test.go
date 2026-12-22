@@ -136,7 +136,8 @@ func TestTrivyTopDirsE2E(t *testing.T) {
 }
 
 // TestTrivyUnreadE2E: a Dockerfile or Kubernetes manifest Trivy can't parse is left out of its results without an
-// error; its open findings stay open, with an iac gap naming it, while a file Trivy read and passed is fixed. Needs
+// error; its open findings stay open, with an iac gap naming it, while a file Trivy read and passed is fixed. For a
+// broken Terraform file, which only Trivy's log names, the findings of its whole folder stay open. Needs
 // DATABASE_URL, BERITE_VULNDB_DIR and Docker.
 func TestTrivyUnreadE2E(t *testing.T) {
 	root := t.TempDir()
@@ -144,6 +145,12 @@ func TestTrivyUnreadE2E(t *testing.T) {
 	repo := filepath.Join(root, "app")
 	os.MkdirAll(filepath.Join(repo, "ok"), 0o700)
 	docker, pod := "FROM alpine:3.20\nRUN apk add curl\n", "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\nspec:\n  containers:\n  - name: c\n    image: nginx:1.27\n"
+	// db/variables.tf has no finding, but main.tf's public database hangs on its default
+	bucket, db, public := "resource \"aws_s3_bucket\" \"b\" {\n  bucket = \"b\"\n  acl    = \"public-read\"\n}\n", "resource \"aws_db_instance\" \"d\" {\n  identifier          = \"d\"\n  publicly_accessible = var.public\n}\n",
+		"variable \"public\" {\n  type    = bool\n  default = true\n}\n"
+	for _, d := range []string{"tf", "db", "gone"} {
+		os.MkdirAll(filepath.Join(repo, d), 0o700)
+	}
 	write := func(files map[string]string) {
 		for n, b := range files {
 			if err := os.WriteFile(filepath.Join(repo, n), []byte(b), 0o600); err != nil {
@@ -151,33 +158,34 @@ func TestTrivyUnreadE2E(t *testing.T) {
 			}
 		}
 	}
-	write(map[string]string{"Dockerfile": docker, "pod.yaml": pod, "ok/Dockerfile": docker})
+	write(map[string]string{"Dockerfile": docker, "pod.yaml": pod, "ok/Dockerfile": docker, "tf/main.tf": bucket, "db/main.tf": db, "db/variables.tf": public, "gone/main.tf": bucket})
 	if sc := runScan(t, jobCtx(t), s, repo, true); sc.Status != "done" {
 		t.Fatalf("scan 1: %+v", sc)
 	}
 	before := map[string]int{}
-	for _, f := range []string{"Dockerfile", "pod.yaml", "ok/Dockerfile"} {
+	for _, f := range []string{"Dockerfile", "pod.yaml", "ok/Dockerfile", "tf/main.tf", "db/main.tf", "gone/main.tf"} {
 		if before[f] = trivyOpen(t, s, repo, f); before[f] == 0 {
 			t.Fatalf("scan 1: no Trivy finding in %s", f)
 		}
 	}
-	// a typo in each of the first two; the third is fixed for real
-	write(map[string]string{"Dockerfile": docker + "RUNN x\n", "pod.yaml": pod + "  bad: [\n", "ok/Dockerfile": "FROM alpine:3.20\nUSER app\nHEALTHCHECK CMD true\n"})
+	// a typo in the first two, in tf/main.tf and in db/variables.tf; ok/Dockerfile and gone/main.tf are fixed for real
+	write(map[string]string{"Dockerfile": docker + "RUNN x\n", "pod.yaml": pod + "  bad: [\n", "ok/Dockerfile": "FROM alpine:3.20\nUSER app\nHEALTHCHECK CMD true\n",
+		"tf/main.tf": strings.TrimSuffix(bucket, "}\n"), "db/variables.tf": strings.TrimSuffix(public, "}\n"), "gone/main.tf": "locals {\n  a = 1\n}\n"})
 	sc := runScan(t, jobCtx(t), s, repo, true)
 	var gaps []coverageGap
 	json.Unmarshal(sc.CoverageGaps, &gaps)
 	var unread []string
 	for _, g := range gaps {
-		if g.Check == "iac" && g.Reason == trivyUnreadReason {
+		if g.Check == "iac" && (g.Reason == trivyUnreadReason || g.Reason == trivyTFReason) {
 			unread = append(unread, g.File)
 		}
 	}
 	t.Logf("scan 2: fixed %d, gaps %s", *sc.FixedFindings, sc.CoverageGaps)
-	if sc.Status != "done" || !slices.Equal(unread, []string{"Dockerfile", "pod.yaml"}) {
+	if sc.Status != "done" || !slices.Equal(unread, []string{"Dockerfile", "pod.yaml", "db/variables.tf", "tf/main.tf"}) {
 		t.Errorf("scan 2: %s, unread gaps %q", sc.Status, unread)
 	}
 	for f, n := range before {
-		if f == "ok/Dockerfile" {
+		if f == "ok/Dockerfile" || f == "gone/main.tf" {
 			n = 0
 		}
 		if got := trivyOpen(t, s, repo, f); got != n {
