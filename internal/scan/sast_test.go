@@ -1,17 +1,21 @@
 package scan
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/sarif"
 )
 
@@ -57,6 +61,36 @@ func TestParseBandit(t *testing.T) {
 	if len(gaps) != 1 || gaps[0].File != "broken.py" || gaps[0].Check != "code" || gaps[0].Ecosystem != "Python" || !gaps[0].blind ||
 		gaps[0].Reason != banditReason || !slices.Equal(gaps[0].Examples, []string{"syntax error while parsing AST from file"}) {
 		t.Errorf("gaps %+v", gaps)
+	}
+}
+
+// The pinned Bandit checks Python under folders whose names hold one of its default exclusions (.github has .git,
+// CVSutil has CVS), and .tox; only .git itself stays out. Needs Docker and the image (gated like the other e2e tests).
+func TestBanditDotDirsE2E(t *testing.T) {
+	if os.Getenv("BERITE_VULNDB_DIR") == "" {
+		t.Skip("BERITE_VULNDB_DIR not set")
+	}
+	dir := t.TempDir()
+	for _, d := range []string{".github/scripts", "src/CVSutil", ".tox/py", ".git/hooks", "lib/.git"} {
+		os.MkdirAll(filepath.Join(dir, d), 0o700)
+		os.WriteFile(filepath.Join(dir, d, "t.py"), []byte("import subprocess\n\ndef f(x):\n    subprocess.call(x, shell=True)\n"), 0o600)
+	}
+	user, err := owner(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	s := &Service{Docker: docker.New("/var/run/docker.sock")}
+	files := map[string]bool{}
+	spec := docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true}, docker.Tmp}}
+	if err := s.sandboxed(ctx, &bandit, spec, func(r io.Reader) error {
+		return parseBandit(r, func(r sastReport) { files[r.file] = true }, func(coverageGap) {}, func(string, int) {})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(maps.Keys(files)); !slices.Equal(got, []string{".github/scripts/t.py", ".tox/py/t.py", "src/CVSutil/t.py"}) {
+		t.Errorf("Bandit reported %v", got)
 	}
 }
 
@@ -521,15 +555,20 @@ func TestParseOpengrep(t *testing.T) {
 	}
 	// A file skipped as minified is a blind gap, not a silent skip (its findings would close as fixed). Files
 	// no rule reads (a font, a cache the ERB regex rule made Opengrep look at) are no gap; an extension-less
-	// script is (Ruby/JS with a shebang)
+	// script is (Ruby/JS with a shebang). Our --exclude lists each node_modules folder once: a non-blind gap each
+	// (code committed there is not checked, but no finding was ever there); .git is no gap
 	gaps, err = parse(`{"results": [], "errors": [], "paths": {"scanned": ["/src/a.ts"], "skipped": [
-		{"path": "/src/dist/app.js", "reason": "exceeded_size_limit"}, {"path": "/src/node_modules/x.js", "reason": "cli_exclude_flags_match"},
+		{"path": "/src/dist/app.js", "reason": "exceeded_size_limit"}, {"path": "/src/node_modules", "reason": "cli_exclude_flags_match"},
+		{"path": "/src/lib/node_modules", "reason": "cli_exclude_flags_match"}, {"path": "/src/.git", "reason": "cli_exclude_flags_match"},
 		{"path": "/src/app.min.js", "reason": "minified"}, {"path": "/src/font/a.ttf", "reason": "minified"},
 		{"path": "/src/cache/schema.cache", "reason": "minified"}, {"path": "/src/docs/big.pdf", "reason": "exceeded_size_limit"},
-		{"path": "/src/bin/tool", "reason": "minified"}]}}`)
-	if err != nil || len(gaps) != 3 || gaps[0].File != "app.min.js" || !gaps[0].blind || gaps[0].Reason != "Opengrep could not check this file (skipped: minified), so its earlier findings stay open" ||
+		{"path": "/src/bin/tool", "reason": "minified"}, {"path": "/src/server.min.js", "reason": "always_skipped"}]}}`)
+	if err != nil || len(gaps) != 6 || gaps[0].File != "app.min.js" || !gaps[0].blind || gaps[0].Reason != "Opengrep could not check this file (skipped: minified), so its earlier findings stay open" ||
 		gaps[1].File != "bin/tool" || !gaps[1].blind ||
-		gaps[2].File != "dist/app.js" || !gaps[2].blind || !strings.HasPrefix(gaps[2].Reason, "Opengrep could not check this file (skipped: exceeded_size_limit)") {
+		gaps[2].File != "dist/app.js" || !gaps[2].blind || !strings.HasPrefix(gaps[2].Reason, "Opengrep could not check this file (skipped: exceeded_size_limit)") ||
+		gaps[3].File != "lib/node_modules" || gaps[3].blind || gaps[3].Check != "code" || gaps[3].Reason != nodeModulesGapReason ||
+		gaps[4].File != "node_modules" || gaps[4].blind ||
+		gaps[5].File != "server.min.js" || !gaps[5].blind || !strings.HasPrefix(gaps[5].Reason, "Opengrep could not check this file (skipped: always_skipped)") {
 		t.Errorf("skipped: %+v %v", gaps, err)
 	}
 	if fmt.Sprint(scanned) != "[a.ts]" { // paths.scanned, /src/ cut
@@ -1617,4 +1656,30 @@ func TestOpengrepListedRetained(t *testing.T) {
 		t.Errorf("%v: %d listed, %d unread, %d bytes kept", err, len(listed), len(unread), kept)
 	}
 	runtime.KeepAlive(listed)
+}
+
+// Bandit's and Opengrep's per-file gaps fold past maxHeldGaps too, blind: their scanner's findings then stay open.
+func TestSASTGapsHeld(t *testing.T) {
+	defer func(n int) { maxHeldGaps = n }(maxHeldGaps)
+	maxHeldGaps = 10
+	var errs, skipped []map[string]string
+	for i := range 15 {
+		errs = append(errs, map[string]string{"filename": fmt.Sprintf("/src/py%02d.py", i), "reason": "syntax error while parsing AST from file"})
+		skipped = append(skipped, map[string]string{"path": fmt.Sprintf("/src/js%02d.min.js", i), "reason": "minified"})
+	}
+	b, _ := json.Marshal(map[string]any{"results": []any{}, "errors": errs})
+	var gaps []coverageGap
+	if err := parseBandit(strings.NewReader(string(b)), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, func(string, int) {}); err != nil {
+		t.Fatal(err)
+	}
+	foldOf(t, "15 Bandit errors", gaps, 10, 5, true)
+	b, _ = json.Marshal(map[string]any{"results": []any{}, "errors": []any{}, "paths": map[string]any{"scanned": []any{}, "skipped": skipped}})
+	gaps = nil
+	if err := parseOpengrep(strings.NewReader(string(b)), func(sastReport) {}, func(g coverageGap) { gaps = append(gaps, g) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Opengrep emits its gaps sorted by file: "." first, then the 10 files held
+	if len(gaps) != 11 || gaps[0].File != "." || gaps[0].Count != 5 || !gaps[0].blind || gaps[0].Reason != fmt.Sprintf(moreGapsReason, 5) {
+		t.Errorf("15 skipped files: %d gaps, first %+v", len(gaps), gaps[0])
+	}
 }

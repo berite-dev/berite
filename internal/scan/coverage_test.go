@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,6 +88,9 @@ func TestReadSBOM(t *testing.T) {
 	if idx.purls["npm:lodash@4.17.15"] != "pkg:npm/lodash@4.17.15" || len(idx.purls) != 1 {
 		t.Errorf("purls = %v", idx.purls)
 	}
+	if !idx.located["package-lock.json"] || !idx.located["requirements-dev.txt"] || len(idx.located) != 4 {
+		t.Errorf("located = %v", idx.located)
+	}
 	if _, err := readSBOM(strings.NewReader(`{"components":[{"purl":`)); err == nil {
 		t.Error("truncated SBOM accepted")
 	}
@@ -114,33 +118,59 @@ func TestCoverageGaps(t *testing.T) {
 	write("ws/package-lock.json", "{}")
 	write("ws/packages/a/package.json", `{"dependencies":{"x":"1"}}`) // workspace: the lockfile is above it
 	write("tools/package.json", `{"name":"tools"}`)                   // nothing declared: no gap
+	write("tools/package-lock.json", "")                              // nor for its empty lockfile
 	write("m/pom.xml", "<project/>")
 	write("rs/Cargo.toml", "[dependencies]\nserde = \"1\"\n")
-	write("rs/Cargo.lock", "")
+	write("rs/Cargo.lock", "<<<<<<< HEAD\n") // Syft found no package in it: a blind gap
+	write("py/pyproject.toml", "[project]\ndependencies = [\"requests\"]\n")
+	write("py/setup.cfg", "[options]\ninstall_requires =\n    flask\n")
+	write("py/poetry.lock", "") // one gap, though both manifests rely on it
+	write("ok/package.json", `{"dependencies":{"vue":"^3"}}`)
+	write("ok/yarn.lock", "") // Syft found packages in it
+	write("sw/package.json", `{"dependencies":{"vue":"^3"}}`)
+	write("sw/npm-shrinkwrap.json", "{}") // Syft does not read it: no lockfile
+	conflict := "{\n<<<<<<< HEAD\n  \"version\": \"1.0.1\",\n=======\n  \"version\": \"1.1.0\",\n>>>>>>> release\n"
+	write("x/package.json", conflict+`"dependencies": {"lodash": "4"}}`) // unreadable, so it may declare some
+	write("x/package-lock.json", conflict+`"packages": {}}`)
+	write("y/package.json", conflict+`"dependencies": {"lodash": "4"}}`) // the same with its lockfile deleted
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer root.Close()
 	got, _ := coverageGaps(context.Background(), root, sbomIndex{pypi: map[string]map[string]bool{"server/requirements.txt": {"pyyaml": true}, "pinned/requirements.txt": {"a": true}},
-		maven: map[string][]string{"m/pom.xml": {"junit:junit"}}})
+		maven: map[string][]string{"m/pom.xml": {"junit:junit"}}, located: map[string]bool{"ok/yarn.lock": true}})
 	files := []string{}
 	for _, g := range got {
 		files = append(files, g.File)
 	}
-	if !slices.Equal(files, []string{"m/pom.xml", "server/requirements-dev.txt", "server/requirements.txt", "web/package.json"}) {
+	if !slices.Equal(files, []string{"m/pom.xml", "py/poetry.lock", "rs/Cargo.lock", "server/requirements-dev.txt", "server/requirements.txt", "sw/package.json", "web/package.json", "x/package-lock.json", "y/package.json"}) {
 		t.Fatalf("gap files %q: %+v", files, got)
 	}
-	if got[1].Count != 2 || got[2].Count != 3 || !slices.Equal(got[2].Examples, []string{"flask", "requests", "Django"}) ||
-		got[2].Ecosystem != "PyPI" || got[2].Reason != uncheckedReason || got[2].Fix != "pin" {
-		t.Errorf("requirements gaps: %+v", got[1:3])
+	if got[3].Count != 2 || got[4].Count != 3 || !slices.Equal(got[4].Examples, []string{"flask", "requests", "Django"}) ||
+		got[4].Ecosystem != "PyPI" || got[4].Reason != uncheckedReason || got[4].Fix != "pin" {
+		t.Errorf("requirements gaps: %+v", got[3:5])
 	}
 	if m := got[0]; m.Ecosystem != "Maven" || m.Count != 1 || m.Reason != mavenReason || m.Fix != "pin" {
 		t.Errorf("pom gap: %+v", m)
 	}
-	if w := got[3]; w.Ecosystem != "npm" || w.Count != 2 || !slices.Equal(w.Examples, []string{"vue", "vite"}) || w.Fix != "lockfile" ||
-		!strings.HasPrefix(w.Reason, "no lockfile (package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, bun.lock)") {
+	for _, l := range got[1:3] {
+		if !l.blind || l.Fix != "" || l.Count != 1 || !strings.HasPrefix(l.Reason, "no package found in this lockfile") {
+			t.Errorf("empty lockfile gap: %+v", l)
+		}
+	}
+	if got[1].Examples[0] != "requests" || got[2].Ecosystem != "crates.io" || !slices.Equal(got[2].Examples, []string{"serde"}) {
+		t.Errorf("empty lockfile gaps: %+v", got[1:3])
+	}
+	if w := got[6]; w.Ecosystem != "npm" || w.Count != 2 || !slices.Equal(w.Examples, []string{"vue", "vite"}) || w.Fix != "lockfile" || w.blind ||
+		!strings.HasPrefix(w.Reason, "no lockfile (package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lock)") {
 		t.Errorf("package.json gap: %+v", w)
+	}
+	if x := got[7]; !x.blind || x.Count != 1 || !strings.Contains(x.Reason, "package.json may declare some") {
+		t.Errorf("both files conflicted: %+v", x)
+	}
+	if y := capGaps(got)[8]; y.blind || y.Count != 1 || y.Ecosystem != "npm" || y.Fix != "lockfile" || y.Examples == nil {
+		t.Errorf("conflicted manifest, no lockfile: %+v", y)
 	}
 	empty, _ := os.OpenRoot(t.TempDir())
 	defer empty.Close()
@@ -184,6 +214,77 @@ func TestManifestDeps(t *testing.T) {
 		got, err := lockManifests[c.file].deps(strings.NewReader(c.in))
 		if err != nil || !slices.Equal(got, c.want) {
 			t.Errorf("%s: %q %v, want %q", c.file, got, err, c.want)
+		}
+	}
+}
+
+// foldOf checks gaps: want per-file gaps, then one "." fold counting the rest, blind as wanted.
+func foldOf(t *testing.T, what string, gaps []coverageGap, want, count int, blind bool) {
+	t.Helper()
+	if len(gaps) != want+1 {
+		t.Fatalf("%s: %d gaps, want %d and a fold", what, len(gaps), want)
+	}
+	if f := gaps[want]; f.File != "." || f.Count != count || f.blind != blind || f.Reason != fmt.Sprintf(moreGapsReason, count) {
+		t.Errorf("%s: fold %+v, want count %d, blind %v", what, f, count, blind)
+	}
+}
+
+// Past maxHeldGaps per-file gaps a manifest walk folds the rest into one "." gap, blind once an empty lockfile's is
+// folded, so the dependency findings then all stay open.
+func TestCoverageGapsHeld(t *testing.T) {
+	defer func(n int) { maxHeldGaps = n }(maxHeldGaps)
+	maxHeldGaps = 10
+	dir := t.TempDir()
+	for i := range 15 {
+		d := filepath.Join(dir, fmt.Sprintf("a%02d", i))
+		os.Mkdir(d, 0o700)
+		os.WriteFile(filepath.Join(d, "Gemfile"), []byte("gem \"rails\"\n"), 0o600)
+	}
+	for i := range 3 { // an empty lockfile: a blind gap
+		d := filepath.Join(dir, fmt.Sprintf("b%02d", i))
+		os.Mkdir(d, 0o700)
+		os.WriteFile(filepath.Join(d, "Gemfile"), []byte("gem \"rails\"\n"), 0o600)
+		os.WriteFile(filepath.Join(d, "Gemfile.lock"), nil, 0o600)
+	}
+	root, _ := os.OpenRoot(dir)
+	defer root.Close()
+	gaps, err := coverageGaps(context.Background(), root, sbomIndex{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foldOf(t, "18 manifests", gaps, 10, 8, true)
+	if gaps[10].Check != "vulnerabilities" {
+		t.Errorf("fold check %q", gaps[10].Check)
+	}
+}
+
+// Past maxHeldPaths bytes of held manifest, lockfile and lookup paths the walk gives one blind "." gap, so every
+// dependency finding stays open: many long folder names, and one manifest at the bottom of a deep chain (its lockfile
+// lookup holds a key per folder above it).
+func TestCoverageGapsHeldPaths(t *testing.T) {
+	defer func(n int) { maxHeldPaths = n }(maxHeldPaths)
+	wide, deep := t.TempDir(), t.TempDir()
+	for i := range 20 {
+		d := filepath.Join(wide, fmt.Sprintf("%s%02d", strings.Repeat("g", 200), i))
+		os.Mkdir(d, 0o700)
+		os.WriteFile(filepath.Join(d, "Gemfile"), []byte("gem \"rails\"\n"), 0o600)
+	}
+	d := deep
+	for range 100 {
+		d = filepath.Join(d, "dddddddddd")
+	}
+	os.MkdirAll(d, 0o700)
+	os.WriteFile(filepath.Join(d, "Gemfile"), []byte("gem \"rails\"\n"), 0o600)
+	for _, c := range []struct {
+		dir string
+		max int
+	}{{wide, 1000}, {deep, 10_000}} {
+		maxHeldPaths = c.max
+		root, _ := os.OpenRoot(c.dir)
+		gaps, err := coverageGaps(context.Background(), root, sbomIndex{})
+		root.Close()
+		if err != nil || len(gaps) != 1 || gaps[0].File != "." || !gaps[0].blind || gaps[0].Check != "vulnerabilities" {
+			t.Errorf("cap %d: %v %+v", c.max, err, gaps)
 		}
 	}
 }

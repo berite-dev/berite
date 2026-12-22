@@ -211,13 +211,26 @@ func copyFile(src, dst *os.Root, name string, exec, chown bool, left *int64) err
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(out, io.LimitReader(in, *left+1)) // copy_file_range on Linux: a reflink where the filesystem has them
-	*left -= n
+	// 4 MiB at a time, each copy_file_range on Linux (a reflink where the filesystem has them): the worker's memory
+	// limit counts the copy's dirty page cache, so dst's filesystem is flushed at each 4 MiB of *left, across files.
+	for err == nil {
+		chunk, before := min(*left+1, 4<<20), *left
+		var n int64
+		n, err = io.Copy(out, io.LimitReader(in, chunk))
+		if *left -= n; *left>>22 != before>>22 {
+			trackedSync(out)
+		}
+		if n < chunk || *left < 0 {
+			break
+		}
+	}
 	if chown && err == nil {
 		err = out.Chown(65534, 65534)
 	}
 	return errors.Join(err, out.Close())
 }
+
+var trackedSync = syncFS // a var for the tests
 
 // offsetVarint reads git's index-v4 offset encoding (varint.c: each continuation adds one before shifting).
 func offsetVarint(r *bufio.Reader) (int, error) {

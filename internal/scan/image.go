@@ -365,7 +365,7 @@ func (s *Service) imageIaC(r io.Reader, asset string) (ups []up, raw, checks int
 	checks, err = parseTrivy(r, func(m iacReport) {
 		m.file, m.line = imageConfig, 0
 		reps = append(reps, m)
-	})
+	}, nil)
 	for _, m := range mergeIaC(reps) {
 		ups = append(ups, up{key: s.fingerprint(key("iac", asset, m.ruleID, m.file, m.resource)), kind: "iac", scanner: trivy.name,
 			ruleID: m.ruleID, title: m.title, file: m.file, severity: m.severity, description: m.message, resource: m.resource,

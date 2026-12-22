@@ -174,9 +174,9 @@ func TestIaCRedaction(t *testing.T) {
 			mc{"DS-0025", "'" + r + "' uses curl", "'" + r + "' is missing the cache clean", "FAIL"})
 	}
 	ms = append(ms, mc{"DS-0029", "big", strings.Repeat("word ", 200_000) + "-u deploy:" + pw, "FAIL"}) // just under jsonCaps' 1 MB string
-	body, _ := json.Marshal(map[string]any{"Results": []any{map[string]any{"Target": "/src/Dockerfile", "MisconfSummary": map[string]int{"Failures": len(ms)}, "Misconfigurations": ms}}})
+	body, _ := json.Marshal(map[string]any{"Results": []any{map[string]any{"Target": trivyRepo + "/Dockerfile", "MisconfSummary": map[string]int{"Failures": len(ms)}, "Misconfigurations": ms}}})
 	var reps []iacReport
-	if _, err := parseTrivy(strings.NewReader(string(body)), func(r iacReport) { reps = append(reps, r) }); err != nil {
+	if _, err := parseTrivy(strings.NewReader(string(body)), func(r iacReport) { reps = append(reps, r) }, nil); err != nil {
 		t.Fatal(err)
 	}
 	merged := mergeIaC(reps)
@@ -356,7 +356,8 @@ func TestCoverageGapsDeep(t *testing.T) {
 	root, _ := os.OpenRoot(dir)
 	defer root.Close()
 	start := time.Now()
-	gaps, err := coverageGaps(context.Background(), root, sbomIndex{})
+	s0, _ := filepath.Rel(dir, filepath.Join(deep, "s0", "yarn.lock")) // Syft read it
+	gaps, err := coverageGaps(context.Background(), root, sbomIndex{located: map[string]bool{filepath.ToSlash(s0): true}})
 	if took := time.Since(start); err != nil || took > 5*time.Second { // about 2 s here; a Stat per ancestor took over a minute
 		t.Errorf("err %v, took %s", err, took)
 	}

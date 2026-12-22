@@ -65,6 +65,7 @@ const (
 	maxProwlerLog     = 64 << 20
 	maxProwlerLogLine = 1 << 20
 	maxProwlerLogMsg  = 64 << 10 // kept of one record's message; only its start is matched
+	maxErroredKeys    = 4 << 20  // bytes of resource keys held for checks that errored (cloudResults)
 )
 
 // cloudExcluded are the checks never run, per provider: the *_shodan ones call shodan.io (with no key they only log an
@@ -465,10 +466,11 @@ func (j *jsonCaps) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// parseProwler streams Prowler's JSON-OCSF array: FAIL results go to add, every result's check + region to seen (so
-// the scan knows which checks ran where), the accounts to accounts. A PASS whose check or service is in notRun (it
-// errored in this scan) counts as Manual: it may rest on a call that failed, which Prowler reads as an empty list.
-func parseProwler(r io.Reader, add func(cloudReport) error, seen func(check, region, account string), notRun map[string]bool) (n cloudCounts, err error) {
+// parseProwler streams Prowler's JSON-OCSF array: FAIL results go to add, every result (its check, region, account
+// and resource, not yet made inert) to seen, so the scan knows which checks ran where and on what. A PASS whose check
+// or service is in notRun (it errored in this scan) counts as Manual: it may rest on a call that failed, which Prowler
+// reads as an empty list.
+func parseProwler(r io.Reader, add func(cloudReport) error, seen func(cloudReport), notRun map[string]bool) (n cloudCounts, err error) {
 	dec := json.NewDecoder(&jsonCaps{r: r, base: 1})
 	if t, err := dec.Token(); err != nil || t != json.Delim('[') {
 		return n, fmt.Errorf("prowler output: want a JSON array (%v)", err)
@@ -517,7 +519,7 @@ func parseProwler(r io.Reader, add func(cloudReport) error, seen func(check, reg
 		if rep.service == "" {
 			rep.service, _, _ = strings.Cut(rep.check, "_") // check ids are <service>_<what>
 		}
-		seen(rep.check, rep.region, rep.account)
+		seen(rep)
 		switch {
 		case o.Status == "Suppressed":
 			n.Muted++
@@ -610,6 +612,7 @@ const pyStr = `(?:None|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")`
 
 var (
 	logRegion  = regexp.MustCompile(`^([a-z]{2}(?:-[a-z]+)+-[0-9]+|global|[a-z]+[0-9]*) -- `)
+	awsRegion  = regexp.MustCompile(`^[a-z]{2}(?:-[a-z]+)+-[0-9]+$`)
 	logCall    = regexp.MustCompile(`\(([A-Za-z0-9.]*)\) when calling the ([A-Za-z0-9]+) operation`)
 	logClass   = regexp.MustCompile(`([A-Za-z]+(?:Error|Exception|Denied))(?:\[[0-9]+\]|:)`)
 	logCheckID = regexp.MustCompile(`^([a-z0-9]+(?:_[a-z0-9]+)+) -- `)
@@ -627,11 +630,13 @@ var (
 // cloudLog is what Prowler's ERROR log says went wrong: the coverage gaps (one per service and reason), and the
 // checks and services that errored (their open findings stay open where they reported nothing). dropped: checks with
 // a result Prowler dropped, so every open finding of theirs stays open, also where they ran. blind != "" (why): the
-// log could not be read in full, so any check may have failed unseen: every open finding stays open.
+// log could not be read in full, so any check may have failed unseen: every open finding stays open. erred: {check
+// or service, scope} of each error; scope "" = everywhere, else the AWS region or the GCP project / Azure subscription.
 type cloudLog struct {
 	gaps                      []coverageGap
 	checks, services, dropped []string
 	blind                     string
+	erred                     map[[2]string]bool
 }
 
 // logRecord is the head of one record of Prowler's log file: the fields before the message never hold a quote
@@ -649,8 +654,10 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 	eco := cloudEco[provider]
 	byKey := map[[2]string]*coverageGap{}
 	var order [][2]string
+	out.erred = map[[2]string]bool{}
 	// add counts one error against the check (or, without one, the whole service) and its gap
-	add := func(service, check, reason, example string) {
+	add := func(service, check, scope, reason, example string) {
+		out.erred[[2]string{cmp.Or(check, service), scope}] = true
 		if check != "" && !slices.Contains(out.checks, check) {
 			out.checks = append(out.checks, check)
 		} else if check == "" && !slices.Contains(out.services, service) {
@@ -680,7 +687,7 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 		if strings.Contains(msg, "Shodan API Key") { // the *_shodan checks are excluded (cloudExcluded); older images may still log it
 			return
 		}
-		service, check := strings.TrimSuffix(module, "_service"), ""
+		service, check, scope := strings.TrimSuffix(module, "_service"), "", ""
 		reason, example := cloudUnreadable, ""
 		if module == "check" {
 			m := logCheckID.FindStringSubmatch(msg)
@@ -718,8 +725,9 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 				svcs = []string{m[1]}
 			}
 			// one gap per record; the other services that need this API keep their findings open too
-			add(svcs[0], "", cloudDisabled, m[1]+" API disabled")
+			add(svcs[0], "", "", cloudDisabled, m[1]+" API disabled")
 			for _, svc := range svcs[1:] {
+				out.erred[[2]string{svc, ""}] = true
 				if !slices.Contains(out.services, svc) {
 					out.services = append(out.services, svc)
 				}
@@ -738,6 +746,16 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 				// a check's own module (services/<svc>/<check>/<check>.py) logs what broke inside it: that check failed
 				check, reason = module, cloudCheckFailed
 				service, _, _ = strings.Cut(check, "_")
+			}
+			// The prefix scopes the error: AWS logs the call's region (S3's per-bucket calls use the bucket's own
+			// region; a denied one logs no prefix), GCP the project, Azure "Subscription ID: <id>". Else: everywhere.
+			if head, _, ok := strings.Cut(msg, " -- "); ok {
+				switch id, sub := strings.CutPrefix(head, "Subscription ID: "); {
+				case provider == "aws" && awsRegion.MatchString(head), provider == "gcp":
+					scope = head
+				case provider == "azure" && sub:
+					scope = id
+				}
 			}
 			if m := logRegion.FindStringSubmatch(msg); m != nil {
 				example, msg = m[1]+": ", msg[len(m[0]):]
@@ -780,7 +798,7 @@ func parseProwlerLog(r io.Reader, provider string) (out cloudLog) {
 		if service == "" || len(service) > 64 {
 			service = "prowler"
 		}
-		add(service, check, reason, strings.TrimSuffix(example, ": "))
+		add(service, check, scope, reason, strings.TrimSuffix(example, ": "))
 	}
 
 	lr := &io.LimitedReader{R: r, N: maxProwlerLog + 1}
@@ -977,6 +995,8 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 	for _, g := range lg.gaps {
 		notRun[g.Service] = true
 	}
+	var got []cloudReport // check, service, region, account and resource of each result of a check in notRun
+	gotBytes := 0
 	lr := &io.LimitedReader{R: f, N: maxProwlerOutput + 1}
 	counts, err := parseProwler(lr, func(r cloudReport) error {
 		if foreign { // seen ran first for this result
@@ -985,11 +1005,16 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 		return queueUpsert(up{key: s.fingerprint(key("cloud", provider, r.account, r.region, r.check, r.resource)), kind: "cloud",
 			scanner: prowler.name, ruleID: r.check, title: r.title, severity: r.severity, description: r.status, resource: r.resource,
 			resolution: r.remediation, refs: r.refs, account: r.account, region: r.region, service: r.service, compliance: r.compliance})
-	}, func(check, region, account string) {
-		foreign = foreign || want != "" && account != want
-		ran[check+" "+region+" "+account] = true // per account: one scan covers several subscriptions/projects
-		if account != "" && !slices.Contains(accounts, account) {
-			accounts = append(accounts, account)
+	}, func(r cloudReport) {
+		foreign = foreign || want != "" && r.account != want
+		ran[r.check+" "+r.region+" "+r.account] = true // per account: one scan covers several subscriptions/projects
+		if r.account != "" && !slices.Contains(accounts, r.account) {
+			accounts = append(accounts, r.account)
+		}
+		if notRun[r.check] || notRun[r.service] { // a check that errored: only the resources it reported on may turn fixed
+			if gotBytes += len(r.check) + len(r.service) + len(r.region) + len(r.account) + len(r.resource); gotBytes <= maxErroredKeys {
+				got = append(got, cloudReport{check: r.check, service: r.service, region: r.region, account: r.account, resource: r.resource})
+			}
 		}
 	}, notRun)
 	if lr.N <= 0 {
@@ -1011,6 +1036,24 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 	for k := range ran {
 		seen = append(seen, k)
 	}
+	// A result of an errored check counts as read unless the error was in its own scope: a PASS there may rest on the
+	// failed call (Prowler reads it as an empty list). A GCP or Azure prefix that is no account of this scan (a region,
+	// a zone) scopes nothing, so it covers everywhere.
+	for k := range lg.erred {
+		if k[1] != "" && provider != "aws" && !slices.Contains(accounts, k[1]) {
+			lg.erred[[2]string{k[0], ""}] = true
+		}
+	}
+	keys := make([]string, 0, len(got))
+	for _, r := range got {
+		at := r.account
+		if provider == "aws" {
+			at = r.region
+		}
+		if !lg.erred[[2]string{r.check, ""}] && !lg.erred[[2]string{r.service, ""}] && !lg.erred[[2]string{r.check, at}] && !lg.erred[[2]string{r.service, at}] {
+			keys = append(keys, r.check+" "+r.region+" "+r.account+" "+r.resource)
+		}
+	}
 	if lg.blind != "" {
 		// An error may have gone unseen, so every service is a blind gap and no finding of this scan's
 		// accounts may turn fixed; the gaps name every service that reported or has open findings.
@@ -1027,17 +1070,20 @@ func (s *Service) cloudResults(ctx context.Context, scanID int64, provider, out 
 			lg.gaps = append(lg.gaps, coverageGap{Check: "cloud", Service: svc, Ecosystem: cloudEco[provider], Count: 1, Examples: []string{lg.blind},
 				Reason: cloudBlind})
 		}
-		lg.checks, lg.services, seen = nil, nil, nil
+		lg.checks, lg.services = nil, nil
 		counts.Manual, counts.Pass = counts.Manual+counts.Pass, 0 // any pass may rest on an unseen error
 	}
-	// Only this scan's accounts; another account's findings are never "seen" here. OCI: the account is the whole
-	// tenancy but a failure hits one compartment, so a check or service that errored keeps all its open findings open,
-	// also where it ran. shortcut: per service, not per region; scope it by the record's region if multi-region
-	// tenancies need it.
+	// Only this scan's accounts; another account's findings are never "seen" here. A check or service that errored
+	// keeps open every finding whose resource got no result of its own (Prowler logs an unreadable bucket and reports
+	// the readable one next to it); past maxErroredKeys of such results, or on OCI, all its open findings stay open.
+	// OCI: the account is the whole tenancy but a failure hits one compartment, so a check or service that errored
+	// keeps all its open findings open, also where it ran. shortcut: per service, not per region; scope it by the
+	// record's region if multi-region tenancies need it.
 	if _, err := s.Pool.Exec(ctx, `UPDATE finding SET last_seen_scan_id = $1
 		WHERE asset = $2 AND kind = 'cloud' AND status = 'open' AND last_seen_scan_id <> $1 AND account = ANY($6)
-		AND ($7 OR rule_id = ANY($8) OR ($9 OR NOT (rule_id || ' ' || coalesce(region, '') || ' ' || account = ANY($3))) AND (rule_id = ANY($4) OR service = ANY($5)))`,
-		scanID, provider, seen, lg.checks, lg.services, accounts, lg.blind != "", lg.dropped, provider == "oci"); err != nil {
+		AND ($7 OR rule_id = ANY($8) OR ($9 OR NOT (rule_id || ' ' || coalesce(region, '') || ' ' || account || ' ' || coalesce(resource, '') = ANY($3)))
+		AND (rule_id = ANY($4) OR service = ANY($5)))`,
+		scanID, provider, keys, lg.checks, lg.services, accounts, lg.blind != "", lg.dropped, provider == "oci" || gotBytes > maxErroredKeys); err != nil {
 		return err
 	}
 	if _, err := s.Pool.Exec(ctx, `UPDATE scan SET cloud_accounts = $2, cloud_results = $3 WHERE id = $1`, scanID, accounts, counts); err != nil {

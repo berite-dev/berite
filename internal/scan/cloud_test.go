@@ -30,7 +30,7 @@ func parseProwlerFile(t *testing.T, name string) ([]cloudReport, cloudCounts, ma
 	var reps []cloudReport
 	seen := map[string]bool{}
 	n, err := parseProwler(f, func(r cloudReport) error { reps = append(reps, r); return nil },
-		func(check, region, account string) { seen[check+" "+region+" "+account] = true }, nil)
+		func(r cloudReport) { seen[r.check+" "+r.region+" "+r.account] = true }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestParseProwlerEdges(t *testing.T) {
 		{"status_code":"FAIL","status":"New","severity":"Informational","status_detail":"` + long + `","metadata":{"event_code":"iam_x"},
 		 "cloud":{"account":{"uid":"1"},"region":"eu-west-1"},"resources":[{"uid":"arn:x","region":""}]}]`
 	var reps []cloudReport
-	n, err := parseProwler(strings.NewReader(in), func(r cloudReport) error { reps = append(reps, r); return nil }, func(_, _, _ string) {}, nil)
+	n, err := parseProwler(strings.NewReader(in), func(r cloudReport) error { reps = append(reps, r); return nil }, func(cloudReport) {}, nil)
 	if err != nil || n != (cloudCounts{Fail: 1, Muted: 1}) || len(reps) != 1 {
 		t.Fatalf("%v %+v %d", err, n, len(reps))
 	}
@@ -116,12 +116,12 @@ func TestParseProwlerEdges(t *testing.T) {
 	reps = nil
 	in = `[{"status_code":"FAIL","metadata":{"event_code":"network_x"},"cloud":{"account":{"uid":"1"}},
 		"resources":[{"uid":"demo\u202egpj.exe\u0007\u001b[31m","region":"west\u202eeurope"}]}]`
-	if _, err := parseProwler(strings.NewReader(in), func(r cloudReport) error { reps = append(reps, r); return nil }, func(_, _, _ string) {}, nil); err != nil ||
+	if _, err := parseProwler(strings.NewReader(in), func(r cloudReport) error { reps = append(reps, r); return nil }, func(cloudReport) {}, nil); err != nil ||
 		len(reps) != 1 || reps[0].resource != "demo gpj.exe  [31m" || reps[0].region != "west europe" {
 		t.Errorf("%v %+v", err, reps)
 	}
 	for _, bad := range []string{`{"a":1}`, `[{"status_code":"FAIL","metadata":{"event_code":"x"}}]`, `[{"status_code":`} {
-		if _, err := parseProwler(strings.NewReader(bad), func(cloudReport) error { return nil }, func(_, _, _ string) {}, nil); err == nil {
+		if _, err := parseProwler(strings.NewReader(bad), func(cloudReport) error { return nil }, func(cloudReport) {}, nil); err == nil {
 			t.Errorf("%s: no error", bad)
 		}
 	}
@@ -130,7 +130,7 @@ func TestParseProwlerEdges(t *testing.T) {
 		{"status_code":"PASS","metadata":{"event_code":"s3_b"},"cloud":{"account":{"uid":"1"}}},
 		{"status_code":"PASS","metadata":{"event_code":"ec2_c"},"cloud":{"account":{"uid":"1"}},"resources":[{"uid":"x","group":{"name":"vpc"}}]},
 		{"status_code":"PASS","metadata":{"event_code":"kms_d"},"cloud":{"account":{"uid":"1"}}}]`
-	if n, err := parseProwler(strings.NewReader(in), func(cloudReport) error { return nil }, func(_, _, _ string) {},
+	if n, err := parseProwler(strings.NewReader(in), func(cloudReport) error { return nil }, func(cloudReport) {},
 		map[string]bool{"iam": true, "s3_b": true, "vpc": true}); err != nil || n != (cloudCounts{Pass: 1, Manual: 3}) {
 		t.Errorf("passes of errored checks: %v %+v", err, n)
 	}

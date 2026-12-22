@@ -29,7 +29,7 @@ func trivyReport(targets []string, n int, msg func(int) string) string {
 		for i := range n {
 			ms = append(ms, mc{"DS-0013", "'RUN cd ...' to change directory", msg(i), "FAIL", []string{"https://avd.example/ds-0013/" + strings.Repeat("r", 2100)}})
 		}
-		res = append(res, map[string]any{"Target": "/src/" + tg, "MisconfSummary": map[string]int{"Failures": n}, "Misconfigurations": ms})
+		res = append(res, map[string]any{"Target": trivyRepo + "/" + tg, "MisconfSummary": map[string]int{"Failures": n}, "Misconfigurations": ms})
 	}
 	b, _ := json.Marshal(map[string]any{"SchemaVersion": 2, "Results": res})
 	return string(b)
@@ -40,29 +40,29 @@ func trivyReport(targets []string, n int, msg func(int) string) string {
 func TestTrivyCaps(t *testing.T) {
 	big := trivyReport([]string{"k8s.yaml"}, 2000, func(i int) string { return fmt.Sprintf("check %d", i) })
 	n := 0
-	if checks, err := parseTrivy(strings.NewReader(big), func(iacReport) { n++ }); err != nil || n != 2000 || checks != 2000 {
+	if checks, err := parseTrivy(strings.NewReader(big), func(iacReport) { n++ }, nil); err != nil || n != 2000 || checks != 2000 {
 		t.Fatalf("one 4 MB+ Result: %d reports, %d checks, %v", n, checks, err)
 	}
 	// streamed: the first check is reported before its Result ends
-	cut := `{"Results":[{"Target":"/src/Dockerfile","Misconfigurations":[{"ID":"ds-0013","Message":"m","Status":"FAIL"},{"ID":"ds-0`
+	cut := `{"Results":[{"Target":"repo/Dockerfile","Misconfigurations":[{"ID":"ds-0013","Message":"m","Status":"FAIL"},{"ID":"ds-0`
 	var got []iacReport
-	if _, err := parseTrivy(strings.NewReader(cut), func(r iacReport) { got = append(got, r) }); err == nil || len(got) != 1 || got[0].file != "Dockerfile" || got[0].ruleID != "DS-0013" {
+	if _, err := parseTrivy(strings.NewReader(cut), func(r iacReport) { got = append(got, r) }, nil); err == nil || len(got) != 1 || got[0].file != "Dockerfile" || got[0].ruleID != "DS-0013" {
 		t.Errorf("cut report: %+v, %v", got, err)
 	}
 	var oc *overCap
 	huge := trivyReport([]string{"main.tf"}, 1, func(int) string { return "m" })
 	huge = strings.Replace(huge, `"References":[`, `"References":[`+strings.Repeat(`"`+strings.Repeat("r", 800<<10)+`",`, 6), 1)
-	if _, err := parseTrivy(strings.NewReader(huge), func(iacReport) {}); !errors.As(err, &oc) {
+	if _, err := parseTrivy(strings.NewReader(huge), func(iacReport) {}, nil); !errors.As(err, &oc) {
 		t.Errorf("one check of 4.8 MB: %v", err)
 	}
 	defer func(o int64, r int) { maxTrivyOutput, maxTrivyReports = o, r }(maxTrivyOutput, maxTrivyReports)
 	maxTrivyOutput = 1 << 20
-	if _, err := parseTrivy(strings.NewReader(big), func(iacReport) {}); !errors.As(err, &oc) || oc.what != "report was over 1 MB" {
+	if _, err := parseTrivy(strings.NewReader(big), func(iacReport) {}, nil); !errors.As(err, &oc) || oc.what != "report was over 1 MB" {
 		t.Errorf("report over 1 MB: %v", err)
 	}
 	maxTrivyOutput, maxTrivyReports = 32<<20, 10
 	if _, err := parseTrivy(strings.NewReader(trivyReport([]string{"a.tf", "b.tf"}, 6, func(i int) string { return fmt.Sprint(i) })),
-		func(iacReport) {}); !errors.As(err, &oc) || oc.what != "report had over 10 findings" {
+		func(iacReport) {}, nil); !errors.As(err, &oc) || oc.what != "report had over 10 findings" {
 		t.Errorf("12 failed checks: %v", err)
 	}
 }

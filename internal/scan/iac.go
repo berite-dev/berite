@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/berite-dev/berite/internal/jsonstream"
@@ -38,6 +39,10 @@ var trivy = scanner{
 	kind:    "iac",
 	version: "0.77.0",
 }
+
+// trivyRepo is the folder under Trivy's scan root /src the scanned dir is mounted at: Trivy always skips the dev,
+// proc and sys folders at its root. parseTrivy cuts it off the paths Trivy reports.
+const trivyRepo = "repo"
 
 // iacReport is one failed Trivy check at one resource, at lines line..end (0: no location).
 type iacReport struct {
@@ -62,8 +67,9 @@ var (
 
 // parseTrivy streams Trivy's JSON report (`config --format json`): one report per failed check, per file, decoded one
 // check at a time (one file's Result can list thousands). checks is how many check evaluations (passed + failed)
-// Trivy ran; 0 on a broken bundle. Over a cap (report bytes, reports, one check's bytes) it returns an *overCap.
-func parseTrivy(r io.Reader, add func(iacReport)) (checks int, err error) {
+// Trivy ran; 0 on a broken bundle. seen (if set) gets each Result's file. Over a cap (report bytes, reports, one
+// check's bytes) it returns an *overCap.
+func parseTrivy(r io.Reader, add func(iacReport), seen func(string)) (checks int, err error) {
 	n := 0
 	err = capRead(r, maxTrivyOutput, 4, func(r io.Reader) error { // base 4: one check of one Result
 		return jsonstream.Each(r, func(dec *json.Decoder) error {
@@ -71,7 +77,11 @@ func parseTrivy(r io.Reader, add func(iacReport)) (checks int, err error) {
 			return jsonstream.Object(dec, func(k string) error {
 				switch k {
 				case "Target":
-					return dec.Decode(&target)
+					err := dec.Decode(&target)
+					if target = strings.TrimPrefix(target, trivyRepo+"/"); err == nil && seen != nil {
+						seen(target)
+					}
+					return err
 				case "MisconfSummary":
 					var s struct{ Successes, Failures int }
 					err := dec.Decode(&s)
@@ -96,9 +106,9 @@ func parseTrivy(r io.Reader, add func(iacReport)) (checks int, err error) {
 						if n++; n > maxTrivyReports {
 							return &overCap{fmt.Sprintf("report had over %d findings", maxTrivyReports)}
 						}
-						// a Dockerfile check quotes its RUN line, which can hold a secret
+						// a Dockerfile check quotes its RUN line, which can hold a secret; a CloudFormation resource is its path
 						add(iacReport{ruleID: strings.ToUpper(m.ID), title: scrub(capText(m.Title)), message: scrub(capText(m.Message)), resolution: m.Resolution,
-							severity: wordSeverity(m.Severity), file: strings.TrimPrefix(target, "/src/"), resource: m.CauseMetadata.Resource,
+							severity: wordSeverity(m.Severity), file: target, resource: strings.TrimPrefix(m.CauseMetadata.Resource, trivyRepo+"/"),
 							line: m.CauseMetadata.StartLine, end: max(m.CauseMetadata.EndLine, m.CauseMetadata.StartLine), refs: m.References})
 						return nil
 					})
@@ -111,14 +121,31 @@ func parseTrivy(r io.Reader, add func(iacReport)) (checks int, err error) {
 }
 
 // trivyIgnore is an inline Trivy or tfsec ignore comment: Trivy has no flag to turn them off, and a PR author controls
-// them. Trivy splits every line on spaces and trims # / * from each word, so any word starting with the token counts,
-// in a comment or not. The token is the gap example.
-var trivyIgnore = regexp.MustCompile(`(?m)(?:^|\s)[#/*]*((?:trivy|tfsec):[\w:*.,/-]{0,100})`)
+// them. Trivy splits every line on spaces and trims # / * and Unicode spaces (unicode.IsSpace) from each word, so any
+// word starting with the token counts, in a comment or not. The token is the gap example.
+var trivyIgnore = regexp.MustCompile(`(?m)(?:^|[\s\v\x{85}\p{Z}])[#/*]*((?:trivy|tfsec):[\w:*.,/-]{0,100})`)
 
 const (
 	trivyIgnoreReason = "has an inline Trivy ignore word, so Trivy may hide misconfigurations in it: its earlier findings stay open, and new ones may be missing"
 	trivyBigReason    = "is over 4 MB, so Berite could not check it for inline Trivy ignore comments: its earlier findings stay open, and new ones may be missing"
+	trivyUnreadReason = "is missing from Trivy's results, so Trivy could not read it (a syntax error?) or it holds no infrastructure code any more: its earlier findings stay open"
 )
+
+// trivyUnread is the set of files under root with open Trivy findings on asset that Trivy's report lists whenever it
+// reads them: Trivy drops a Dockerfile or manifest it can't parse without an error, which must not fix its findings.
+// What the report lists is taken out; the rest are iac gaps.
+// shortcut: Terraform is left out, as its files are listed only with a failed check and only Trivy's log (cut to its
+// last 2 KiB by the sandbox) names one it can't parse; read that log once the sandbox can stream stderr.
+func (s *Service) trivyUnread(ctx context.Context, asset string, root *os.Root) (map[string]bool, error) {
+	files, err := s.trivyFiles(ctx, asset)
+	unread := map[string]bool{}
+	for _, f := range files {
+		if fi, err := root.Lstat(f); err == nil && fi.Mode().IsRegular() && iacEcosystem(strings.TrimSuffix(f, ".json")) != "Terraform" {
+			unread[f] = true
+		}
+	}
+	return unread, err
+}
 
 // trivyIgnoreGaps lists the files under root (.git skipped) that Trivy reads as IaC and that can hold comments, or
 // Terraform JSON, with an inline Trivy ignore comment (one iac gap per file, count = its comments) or over
@@ -217,7 +244,7 @@ func ignoreGap(file string, b []byte) coverageGap {
 	// costs ~10x its bytes, not ~10x a 4 MB file of tokens.
 	for len(b) > 0 {
 		n := len(b)
-		if i := bytes.IndexAny(b[min(n, 64<<10):], " \t\n\f\r"); i >= 0 {
+		if i := bytes.IndexFunc(b[min(n, 64<<10):], unicode.IsSpace); i >= 0 {
 			n = min(n, 64<<10) + i
 		}
 		for _, m := range trivyIgnore.FindAllSubmatch(b[:n], -1) {

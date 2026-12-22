@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -144,6 +145,37 @@ func TestCopyTrackedFIFOIndex(t *testing.T) {
 		w, _ := os.OpenFile(filepath.Join(dir, ".git", "index"), os.O_WRONLY|syscall.O_NONBLOCK, 0) // let the goroutine go
 		w.Close()
 		t.Fatal("copyTracked blocked on a FIFO .git/index")
+	}
+}
+
+// The copy flushes its filesystem at each 4 MiB copied, counted across files: three 3 MiB files and one of 9 MiB give
+// 4 flushes or more (none per file for the small ones), and the big one is copied whole.
+func TestCopyTrackedSync(t *testing.T) {
+	dir := t.TempDir()
+	big := make([]byte, 9<<20+5)
+	for i := range big {
+		big[i] = byte(i * 7)
+	}
+	for _, f := range []string{"a", "b", "c"} {
+		os.WriteFile(filepath.Join(dir, f), big[:3<<20], 0o600)
+	}
+	os.WriteFile(filepath.Join(dir, "big"), big, 0o600)
+	cmd := exec.Command("sh", "-c", "git init -q && git add a b c big")
+	cmd.Dir, cmd.Env = dir, append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git: %v %s", err, out)
+	}
+	syncs := 0
+	defer func(f func(*os.File)) { trackedSync = f }(trackedSync)
+	trackedSync = func(*os.File) { syncs++ }
+	root, _ := os.OpenRoot(dir)
+	defer root.Close()
+	dst := filepath.Join(t.TempDir(), "src")
+	if _, err := copyTracked(root, dst, false, 300_000, 2<<30); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dst, "big")); syncs < 4 || !bytes.Equal(b, big) {
+		t.Errorf("18 MiB copied: %d flushes, want 4 or more; big file intact: %v", syncs, bytes.Equal(b, big))
 	}
 }
 
