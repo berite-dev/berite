@@ -182,6 +182,25 @@ test('FP-08 axe WCAG 2.2 AA: default, widened and expanded, dark and light', asy
   await axe0(page, 'expanded');
 });
 
+test('FP-10 after a failed load of Fixed, the Findings link shows Open without the error, and Retry loads Fixed', async ({ page }) => {
+  await open(page);
+  let fail = true;
+  await page.route(/\/v1\/findings\?status=fixed/, (r: Route) => (fail ? r.fulfill({ status: 500, json: { error: 'database busy' } }) : r.fulfill({ json: { findings: [] } })));
+  const status = page.getByRole('combobox', { name: 'Status' });
+  const banner = page.getByRole('alert').filter({ hasText: /^Couldn't load findings/ });
+  await status.selectOption('fixed');
+  await expect(banner).toBeVisible(); // it takes the list's place, filters too
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Findings' }).click(); // back to Open
+  await expect(banner).toBeHidden();
+  await expect(page.locator('tbody .rowbtn')).toHaveCount(FINDINGS.length);
+  await status.selectOption('fixed');
+  await expect(banner).toBeVisible();
+  fail = false;
+  await banner.getByRole('button', { name: 'Retry' }).click();
+  await expect(banner).toBeHidden();
+  await ready(page);
+});
+
 test('FP-09 ARIA: the splitter and Expand are named; the splitter has its values', async ({ page }) => {
   await open(page);
   await expect(page.getByRole('main')).toMatchAriaSnapshot(`

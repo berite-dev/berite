@@ -16,6 +16,7 @@ const SCAN = { id: 1, path: 'glrepo', status: 'done', type: 'scan', scanner: 'gi
     { file: '.', check: 'secrets', scanner: 'betterleaks', ecosystem: '', count: 1, examples: ['scan incomplete'], reason: INCOMPLETE },
     { file: 'lib/a.bin', check: 'no-such-check-yet', ecosystem: '', count: 3, examples: ['a.bin'], reason: NEW },
     { file: 'app.py', check: 'code', ecosystem: 'Python', count: 2, examples: ['syntax error'], reason: 'Bandit could not parse it' },
+    { file: 'package-lock.json', check: 'vulnerabilities', ecosystem: 'npm', count: 1, examples: [], reason: 'no package found in this lockfile' },
   ] };
 
 test.beforeEach(async ({ page }) => {
@@ -42,6 +43,8 @@ test('GG-01 each secrets scanner\'s gap shows under "Secrets not fully checked" 
   await expect(other.locator('li .mono')).toHaveText('lib/a.bin');
   await expect(other.locator('li')).toContainText(`${NEW}.`);
   // the known groups keep their order; the catch-all comes last
-  await expect(page.locator('section.gaps h2')).toHaveText(['Code not checked: 1 place', 'Secrets not fully checked: 2 problems', 'Other checks not run: 1 problem']);
+  await expect(page.locator('section.gaps h2')).toHaveText(['Vulnerabilities not checked: 1 dependency', 'Code not checked: 1 place', 'Secrets not fully checked: 2 problems', 'Other checks not run: 1 problem']);
+  // a gap with no names (an unreadable manifest) must not end in ", and 1 more"
+  await expect(page.locator('section.gaps li').first()).toHaveText(/no package found in this lockfile\.\s*$/i);
   await expect(page.locator('dt:text-is("Scanners") + dd')).toHaveText('gitleaks, betterleaks');
 });

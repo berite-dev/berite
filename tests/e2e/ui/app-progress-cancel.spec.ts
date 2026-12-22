@@ -147,6 +147,23 @@ test('a 30 min scan with a fresh heartbeat is live (not "no update" at 20 min)',
   await expect(label(page, 7)).toHaveText(/^9 of 11 checks done · running Opengrep · 30\smin\s\d+\ss$/);
 });
 
+test('a scan queued 2 h ago still refreshes: the list and its page show it finish', async ({ page }) => {
+  const scans = [scan(15, 'queued', { created_at: ago(7200) })];
+  await stub(page, scans);
+  await signIn(page, '#/scans');
+  await ready(page);
+  const state = page.locator('tr', { has: page.locator('#scan-link-15') }).locator('.state');
+  await expect(state).toHaveText('queued');
+  Object.assign(scans[0], { status: 'done', started_at: ago(60), ...DONE });
+  await expect(state).toHaveText('done', { timeout: 10_000 });
+
+  Object.assign(scans[0], { status: 'queued', started_at: null, finished_at: null });
+  await page.goto('/app/#/scans/15');
+  await expect(page.locator('#scan-state')).toHaveText(/^queued · Queued at .+; it starts when the worker is free\.$/);
+  Object.assign(scans[0], { status: 'done', started_at: ago(60), ...DONE });
+  await expect(page.locator('#scan-state .state')).toHaveText('done', { timeout: 10_000 });
+});
+
 test('list: compact bars in the queued and running rows; Start scan shows one at once', async ({ page }) => {
   const scans = [scan(12, 'running', { progress: prog(5, ['Grype']) }), scan(11, 'queued'), scan(10, 'done', { ...DONE, progress: prog(10, [], 600, 10) }), scan(9, 'running', { started_at: ago(4000) })];
   await stub(page, scans);

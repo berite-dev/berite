@@ -118,17 +118,17 @@ export async function download(path, name) {
 export const cancelScan = async (id) => (await api(`/v1/scans/${id}/cancel`, { method: 'POST' })).json()
 
 /**
- * A scan the worker may still change. Older rows are orphans (a killed test run leaves one), so they don't poll.
+ * A scan the worker may still change. Older running rows are orphans (a killed test run leaves one), so they don't poll.
  * A running scan is live while its progress heartbeat (≤ 30 s, 5 s in practice) is under 2 min old. A queued
  * scan has no heartbeat (a pending retry keeps the failed attempt's), and a scan without progress predates it.
  */
 export function isLive(s, now = Date.now()) {
-  if (s.status === 'queued') return now - Date.parse(s.created_at) < 3_600_000
+  if (s.status === 'queued') return true // behind long scans a queue can wait for hours; the page must see it start
   if (s.status !== 'running') return false
   if (s.progress) return now - Date.parse(s.progress.updated_at) < 120_000
   return now - Date.parse(s.started_at ?? s.created_at) < 1_200_000 // scan timeout 15 m + slack
 }
-export const stateWord = (s) => (['queued', 'running'].includes(s.status) && !isLive(s) ? `${s.status}, no update` : s.status)
+export const stateWord = (s) => (s.status === 'running' && !isLive(s) ? 'running, no update' : s.status)
 
 /**
  * Calls fn every `ms` while active() holds and the tab is visible (a hidden tab does no work).

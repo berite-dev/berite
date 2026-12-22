@@ -75,7 +75,7 @@ const statusLine = computed(() => {
   // progress is the last value at the cancel, null when it never started
   if (s.status === 'canceled') return s.progress ? `Canceled at ${s.progress.done} of ${s.progress.total} checks, ${when(s.finished_at)}.` : `Canceled before it started, ${when(s.finished_at)}.`
   if (s.status === 'running') return isLive(s) ? `Running since ${when(s.started_at)}.` : `Marked running since ${when(s.started_at)}, with no update since.`
-  return isLive(s) ? `Queued at ${when(s.created_at)}; it starts when the worker is free.` : `Queued at ${when(s.created_at)}, with no update since.`
+  return `Queued at ${when(s.created_at)}; it starts when the worker is free.`
 })
 // coverage gaps grouped by what was not checked (`check`; older scans have none, and theirs were all vulnerability gaps)
 const GAP_GROUPS = [
@@ -124,7 +124,7 @@ const byReason = (gaps) => {
 const cap = (s) => s[0].toUpperCase() + s.slice(1)
 // licenses/code gaps list ≤ 5 distinct names/messages while count counts versions/errors, so their "more" is only
 // said when the 5 are full, without a number
-const more = (g, grp) => (g.count <= g.examples.length ? '' : grp.check === 'vulnerabilities' ? `, and ${g.count - g.examples.length} more` : g.examples.length >= 5 ? ', and more' : '')
+const more = (g, grp) => (!g.examples.length || g.count <= g.examples.length ? '' : grp.check === 'vulnerabilities' ? `, and ${g.count - g.examples.length} more` : g.examples.length >= 5 ? ', and more' : '')
 // the Findings repository filter = the label of this scan's findings' asset (a directory, a DAST target, owner/repo,
 // or a PR/branch's owner/repo #12 / owner/repo@ref), so "View all" lists exactly these rows
 // shortcut: a cloud scan of several accounts links to its first finding's account only; fine while a scan sees one

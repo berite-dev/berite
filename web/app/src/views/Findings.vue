@@ -21,8 +21,8 @@ const limit = ref(100)
 // open and ignored first (the default view; the count of MCP ignores reads ignored), fixed only once the view asks for it
 async function load() {
   const want = ['open', 'ignored', ...(['fixed', 'all'].includes(q.value.status) ? ['fixed'] : [])].filter((s) => !got.value.includes(s))
+  error.value = '' // first: after a failed fixed load the open view has nothing left to load
   if (!want.length) return
-  error.value = ''
   if (!got.value.length) getRepos().catch(() => {}) // without it a self-hosted host reads as GitLab
   try {
     const [s, ...f] = await Promise.all([got.value.length ? scans.value : all('/v1/scans', 'scans'), ...want.map((st) => all(`/v1/findings?status=${st}`, 'findings'))])
