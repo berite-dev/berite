@@ -369,13 +369,16 @@ func treeFiles(root *os.Root) (files []string) {
 	return files
 }
 
-// walkDirBatch is how many entries walkRoot reads and holds at a time per folder level.
+// walkDirBatch is how many entries walkRoot reads and holds at a time in a top-level folder; a folder n levels down
+// holds walkDirBatch/n, so the batches held down a deep tree add up to ~walkDirBatch × ln(depth), not × depth.
+// shortcut: each open level still holds an fd and Go's 8 KiB directory buffer (3.4 MiB at 430 levels); cap the depth
+// if trees deeper than PATH_MAX allows show up.
 const walkDirBatch = 256
 
 // walkRoot is fs.WalkDir(root.FS(), dir, fn) without holding a whole folder's listing: os.Root's FS reads a folder in
 // one go, lstats and sorts every entry, and a PR author picks how many a folder holds (the tree caps count files,
-// not entries per folder). It reads walkDirBatch entries at a time, each batch in lexical order, so a folder of up to
-// walkDirBatch entries is walked in fs.WalkDir's order. shortcut: a bigger folder is walked in batch order, not
+// not entries per folder). It reads a batch of entries at a time, each batch in lexical order, so a folder of up to
+// its batch is walked in fs.WalkDir's order. shortcut: a bigger folder is walked in batch order, not
 // lexical order; nothing here depends on the order across batches.
 func walkRoot(root *os.Root, dir string, fn fs.WalkDirFunc) error {
 	fi, err := root.Stat(dir)
@@ -404,7 +407,7 @@ func walkRootDir(root *os.Root, p string, d fs.DirEntry, fn fs.WalkDirFunc) erro
 	}
 	for err == nil {
 		var ents []fs.DirEntry
-		if ents, err = f.ReadDir(walkDirBatch); err == io.EOF {
+		if ents, err = f.ReadDir(max(1, walkDirBatch/(strings.Count(p, "/")+1))); err == io.EOF {
 			return nil
 		}
 		slices.SortFunc(ents, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })

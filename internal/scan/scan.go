@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -1363,10 +1364,14 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	// 4. IaC misconfigurations: Trivy config on the dir, offline, with the checks bundle from dbupdate.
 	// Fingerprint: asset + check id + file + resource address; no line, so edits above don't reopen it.
 	tv := trivy
-	spec = docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src", ReadOnly: true},
+	spec = docker.Spec{User: user, Mounts: []docker.Mount{{Type: "bind", Source: dir, Target: "/src/" + trivyRepo, ReadOnly: true},
 		{Type: "bind", Source: filepath.Join(s.VulnDB, "trivy"), Target: "/cache", ReadOnly: true}, tmpfs}}
 	var iacs []iacReport // held for the per-fingerprint merge; parseTrivy caps them
 	checks := 0
+	unread, err := s.trivyUnread(ctx, asset+suffix, droot)
+	if err != nil {
+		return err
+	}
 	steps(ctx).start(tv.title)
 	var tvOver *overCap // a cut report could end on a whole Result and pass as complete: Trivy is blind instead
 	if err := s.sandboxed(ctx, &tv, spec, func(r io.Reader) error {
@@ -1374,7 +1379,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 			return err
 		}
 		var err error
-		checks, err = parseTrivy(r, func(m iacReport) { iacs = append(iacs, m) })
+		checks, err = parseTrivy(r, func(m iacReport) { iacs = append(iacs, m) }, func(f string) { delete(unread, f) })
 		return err
 	}); errors.As(err, &tvOver) {
 		iacs, checks = nil, -1
@@ -1392,6 +1397,12 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	}
 	if tvOver != nil {
 		iacGaps = append(iacGaps, coverageGap{File: ".", Check: "iac", Count: 1, Examples: []string{tvOver.what}, Reason: fmt.Sprintf(capGapReason, tv.title, tvOver.what)})
+	} else if checks > 0 { // with 0 checks, iacBlind has failed the scan for any of them
+		held := heldGaps{list: iacGaps}
+		for _, f := range slices.Sorted(maps.Keys(unread)) {
+			held.add(coverageGap{File: f, Check: "iac", Examples: []string{}, Reason: trivyUnreadReason})
+		}
+		iacGaps = held.list
 	}
 	steps(ctx).end(tv.title)
 	raw += len(iacs)
@@ -1507,6 +1518,13 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	}
 	if grantOver {
 		blind[grant.name] = []string{"."}
+	}
+	for _, g := range depGaps {
+		if g.blind {
+			for _, sc := range []string{grype.name, osv.name, grant.name} {
+				blind[sc] = append(blind[sc], g.File)
+			}
+		}
 	}
 	for _, g := range iacGaps {
 		blind[tv.name] = append(blind[tv.name], g.File)
@@ -1789,9 +1807,7 @@ func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int
 // still get fixed, and findings only Opengrep reports don't count (Trivy's bundle can't hide them).
 // root nil (an image): its config is always there, so any open iac finding fails it.
 func (s *Service) iacBlind(ctx context.Context, path string, root *os.Root) error {
-	rows, _ := s.Pool.Query(ctx, `SELECT DISTINCT file FROM finding f WHERE asset = $1 AND kind = 'iac' AND status = 'open'
-		AND (scanner = 'trivy' OR EXISTS (SELECT 1 FROM finding_source fs WHERE fs.finding_id = f.id AND fs.scanner = 'trivy'))`, path)
-	files, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	files, err := s.trivyFiles(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -1804,6 +1820,13 @@ func (s *Service) iacBlind(ctx context.Context, path string, root *os.Root) erro
 		return &classErr{"vulndb_missing", fmt.Errorf("trivy ran 0 checks, but %s has open iac findings: checks bundle broken? (run `berite dbupdate`)", f)}
 	}
 	return nil
+}
+
+// trivyFiles lists the files with open iac findings of Trivy on asset path.
+func (s *Service) trivyFiles(ctx context.Context, path string) ([]string, error) {
+	rows, _ := s.Pool.Query(ctx, `SELECT DISTINCT file FROM finding f WHERE asset = $1 AND kind = 'iac' AND status = 'open'
+		AND (scanner = 'trivy' OR EXISTS (SELECT 1 FROM finding_source fs WHERE fs.finding_id = f.id AND fs.scanner = 'trivy'))`, path)
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // match runs Grype on the SBOM file and OSV-Scanner on its osvSBOM copy, offline, against the read-only vuln DB, as

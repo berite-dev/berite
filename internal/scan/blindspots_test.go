@@ -120,6 +120,18 @@ func TestTrivyIgnoreGapsTerraformJSON(t *testing.T) {
 	}
 }
 
+// TestTrivyIgnoreUnicodeSpaces: Trivy trims Unicode spaces off each word of a line, so a token after one (in the
+// word or at the line's start) is an ignore, and an iac gap.
+func TestTrivyIgnoreUnicodeSpaces(t *testing.T) {
+	for _, sp := range []string{"\u00a0", "\u0085", "\u2003", "\u3000", "\v"} {
+		for _, line := range []string{"# " + sp + "trivy:ignore:aws-0107", sp + "#tfsec:ignore:aws-0107"} {
+			if g := ignoreGap("main.tf", []byte("a = 1\n"+line+"\n")); g.Count != 1 {
+				t.Errorf("%q: %d ignore words", line, g.Count)
+			}
+		}
+	}
+}
+
 // TestSecretRuleSnippets: Berite's rules that flag a secret value under a non-credential CWE keep no value in the
 // snippet: the Dockerfile ENV space form (quoted or not) and a Swift UserDefaults literal; other ENV lines stay.
 func TestSecretRuleSnippets(t *testing.T) {

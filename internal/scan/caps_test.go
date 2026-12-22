@@ -155,13 +155,11 @@ func TestImageHistoryHeld(t *testing.T) {
 	for name, cfg := range map[string]string{
 		"tokens":  `{"history":[{"created_by":"RUN x` + strings.Repeat(" trivy:", 2<<20/7) + `"}]}`,
 		"entries": `{"history":[{"created_by":"RUN x #trivy:ignore:a"}` + strings.Repeat(",{}", 2<<20/3) + `]}`,
+		"spaces":  `{"history":[{"created_by":"RUN x` + strings.Repeat("\u00a0trivy:", 2<<20/8) + `"}]}`, // Trivy trims Unicode spaces too
 	} {
 		var g coverageGap
 		held := peakHeap(func() { g = ignoreGap(imageConfig, imageHistory(strings.NewReader(cfg))) })
-		want := 2 << 20 / 7
-		if name == "entries" {
-			want = 1
-		}
+		want := strings.Count(cfg, "trivy:")
 		t.Logf("%s: %d bytes of config, held %.1f MiB", name, len(cfg), float64(held)/(1<<20))
 		if g.Count != want || held > 10*int64(len(cfg)) { // old code: 14x and 18x; new: about 5x under -race, 1x without
 			t.Errorf("%s: count %d (want %d), held %d bytes for %d of config", name, g.Count, want, held, len(cfg))
@@ -172,6 +170,7 @@ func TestImageHistoryHeld(t *testing.T) {
 	}
 	for _, s := range []string{ // a chunk boundary must not change what matches
 		strings.Repeat("y", 70<<10) + " trivy:a" + strings.Repeat(" #trivy:b", 9000) + "\n//tfsec:c",
+		strings.Repeat("y", 70<<10) + "\u00a0trivy:a" + strings.Repeat("\u3000#trivy:b", 9000),
 		strings.Repeat("y", 65530) + "trivy:" + strings.Repeat("a", 100) + "trivy:z " + strings.Repeat("q", 70<<10) + "\ttrivy:d",
 		"trivy:" + strings.Repeat("a", 100) + "trivy:z",
 	} {

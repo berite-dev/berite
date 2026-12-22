@@ -354,3 +354,39 @@ func TestCloudScanLimit(t *testing.T) {
 		t.Errorf("after the interval: %d %d", c, id)
 	}
 }
+
+// TestCloudErrorPerResource: three buckets of one account. When the s3 service can't read bucket a's ACL in its region
+// (AccessDenied) and Prowler still passes a there (an unread ACL is an empty list), a's open finding stays open, and
+// so does b's (no result). Bucket c in another region passes and is fixed. Without a region in the error, it covers
+// every region. On OCI a check that errored still keeps every open finding open (TestCloudOCICompartmentError).
+func TestCloudErrorPerResource(t *testing.T) {
+	s, ctx := cloudDBService(t)
+	const check = "s3_bucket_public_list_acl"
+	res := func(st, bucket, region string) string {
+		return strings.ReplaceAll(prowlerResult(st, check, "s3", "A", "arn:aws:s3:::"+bucket), `"r1"`, `"`+region+`"`)
+	}
+	status := func(bucket string) (st string) {
+		t.Helper()
+		if err := s.Pool.QueryRow(ctx, "SELECT status FROM finding WHERE asset = 'aws' AND resource = $1", "arn:aws:s3:::"+bucket).Scan(&st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	first := []string{res("FAIL", "bucket-a", "eu-west-1"), res("FAIL", "bucket-b", "eu-west-1"), res("FAIL", "bucket-c", "us-east-1")}
+	if sc := cloudScan(t, ctx, s, "aws", first, ""); *sc.NewFindings != 3 {
+		t.Fatalf("scan 1: %+v", sc)
+	}
+	denied := logRec("ERROR", "s3_service", "eu-west-1 -- ClientError[269]: An error occurred (AccessDenied) when calling the GetBucketAcl operation: Access Denied")
+	sc2 := cloudScan(t, ctx, s, "aws", []string{res("PASS", "bucket-a", "eu-west-1"), res("PASS", "bucket-c", "us-east-1")}, denied)
+	for bucket, want := range map[string]string{"bucket-a": "open", "bucket-b": "open", "bucket-c": "fixed"} {
+		if st := status(bucket); st != want {
+			t.Errorf("%s: %s, want %s (scan 2 fixed %d)", bucket, st, want, *sc2.FixedFindings)
+		}
+	}
+	cloudScan(t, ctx, s, "aws", first, "")
+	noRegion := logRec("ERROR", "s3_service", "ClientError[269]: An error occurred (AccessDenied) when calling the GetBucketAcl operation: Access Denied")
+	cloudScan(t, ctx, s, "aws", []string{res("PASS", "bucket-c", "us-east-1")}, noRegion)
+	if st := status("bucket-c"); st != "open" {
+		t.Errorf("an error without a region: bucket-c %s, want open", st)
+	}
+}

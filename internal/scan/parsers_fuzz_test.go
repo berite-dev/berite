@@ -34,7 +34,7 @@ func FuzzOpengrep(f *testing.F) {
 func FuzzTrivy(f *testing.F) {
 	fuzzSeeds(f, []string{"testdata/trivy-config.json"}, `{"Results":[{"Target":"a.tf","Misconfigurations":[{"ID":"X","Status":"FAIL"}]}]}`)
 	f.Fuzz(func(t *testing.T, b []byte) {
-		parseTrivy(strings.NewReader(string(b)), func(iacReport) {})
+		parseTrivy(strings.NewReader(string(b)), func(iacReport) {}, nil)
 	})
 }
 

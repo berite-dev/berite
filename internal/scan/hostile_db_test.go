@@ -46,6 +46,7 @@ func TestTrivyIgnoreE2E(t *testing.T) {
 		{"plain", tf, "#tfsec:ignore:" + id + "\n" + tf, "tfsec:ignore:" + id},
 		{"text", tf, "# reviewed by ops trivy:ignore:" + id + "\n" + tf, "trivy:ignore:" + id},
 		{"block", tf, "/*\ntrivy:ignore:" + id + " */\n" + tf, "trivy:ignore:" + id},
+		{"nbsp", tf, "# \u00a0trivy:ignore:" + id + "\n" + tf, "trivy:ignore:" + id}, // Trivy trims Unicode spaces too
 		{"str", tf, strings.Replace(tf, `["0.0.0.0/0"]`, `["0.0.0.0/0", " trivy:ignore:`+id+` "]`, 1), "trivy:ignore:" + id},
 		{"big", pad + tf, pad + "#tfsec:ignore:" + id + "\n" + tf, ""},
 	} {
@@ -95,6 +96,93 @@ func TestTrivyIgnoreE2E(t *testing.T) {
 				t.Errorf("iac gap %+v, want example %q", gap, want)
 			}
 		})
+	}
+}
+
+// trivyOpen counts the open iac findings Trivy is a source of in file of asset.
+func trivyOpen(t *testing.T, s *Service, asset, file string) (n int) {
+	t.Helper()
+	s.Pool.QueryRow(context.Background(), `SELECT count(*) FROM finding f WHERE asset = $1 AND file = $2 AND kind = 'iac'
+		AND status = 'open' AND EXISTS (SELECT 1 FROM finding_source fs WHERE fs.finding_id = f.id AND fs.scanner = 'trivy')`, asset, file).Scan(&n)
+	return n
+}
+
+// TestTrivyTopDirsE2E: Trivy checks top-level dev, proc and sys folders like any other, and its paths and
+// resources (a CloudFormation one names its file) are the repo's. Needs DATABASE_URL, BERITE_VULNDB_DIR and Docker.
+func TestTrivyTopDirsE2E(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := e2eService(t, root)
+	repo := filepath.Join(root, "app")
+	tf := "resource \"aws_security_group_rule\" \"r\" {\n  type = \"ingress\"\n  cidr_blocks = [\"0.0.0.0/0\"]\n  from_port = 22\n  to_port = 22\n  protocol = \"tcp\"\n  security_group_id = \"x\"\n}\n"
+	for n, b := range map[string]string{"prod/main.tf": tf, "dev/main.tf": tf, "sys/Dockerfile": "FROM alpine:3.20\nRUN apk add curl\n",
+		"proc/pod.yaml":  "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\nspec:\n  containers:\n  - name: c\n    image: nginx:1.27\n",
+		"cfn/stack.yaml": "AWSTemplateFormatVersion: \"2010-09-09\"\nResources:\n  B:\n    Type: AWS::S3::Bucket\n"} {
+		os.MkdirAll(filepath.Join(repo, filepath.Dir(n)), 0o700)
+		os.WriteFile(filepath.Join(repo, n), []byte(b), 0o600)
+	}
+	if sc := runScan(t, jobCtx(t), s, repo, true); sc.Status != "done" {
+		t.Fatalf("scan: %+v", sc)
+	}
+	for _, f := range []string{"prod/main.tf", "dev/main.tf", "sys/Dockerfile", "proc/pod.yaml", "cfn/stack.yaml"} {
+		if trivyOpen(t, s, repo, f) == 0 {
+			t.Errorf("%s: no Trivy finding", f)
+		}
+	}
+	var res, got string
+	s.Pool.QueryRow(ctx, `SELECT resource, key FROM finding WHERE asset = $1 AND file = 'cfn/stack.yaml' AND rule_id = 'AWS-0086'`, repo).Scan(&res, &got)
+	if res != "cfn/stack.yaml:3-4" || got != s.fingerprint(key("iac", repo, "AWS-0086", "cfn/stack.yaml", res)) {
+		t.Errorf("CloudFormation finding: resource %q, key %q", res, got)
+	}
+}
+
+// TestTrivyUnreadE2E: a Dockerfile or Kubernetes manifest Trivy can't parse is left out of its results without an
+// error; its open findings stay open, with an iac gap naming it, while a file Trivy read and passed is fixed. Needs
+// DATABASE_URL, BERITE_VULNDB_DIR and Docker.
+func TestTrivyUnreadE2E(t *testing.T) {
+	root := t.TempDir()
+	s, _ := e2eService(t, root)
+	repo := filepath.Join(root, "app")
+	os.MkdirAll(filepath.Join(repo, "ok"), 0o700)
+	docker, pod := "FROM alpine:3.20\nRUN apk add curl\n", "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\nspec:\n  containers:\n  - name: c\n    image: nginx:1.27\n"
+	write := func(files map[string]string) {
+		for n, b := range files {
+			if err := os.WriteFile(filepath.Join(repo, n), []byte(b), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write(map[string]string{"Dockerfile": docker, "pod.yaml": pod, "ok/Dockerfile": docker})
+	if sc := runScan(t, jobCtx(t), s, repo, true); sc.Status != "done" {
+		t.Fatalf("scan 1: %+v", sc)
+	}
+	before := map[string]int{}
+	for _, f := range []string{"Dockerfile", "pod.yaml", "ok/Dockerfile"} {
+		if before[f] = trivyOpen(t, s, repo, f); before[f] == 0 {
+			t.Fatalf("scan 1: no Trivy finding in %s", f)
+		}
+	}
+	// a typo in each of the first two; the third is fixed for real
+	write(map[string]string{"Dockerfile": docker + "RUNN x\n", "pod.yaml": pod + "  bad: [\n", "ok/Dockerfile": "FROM alpine:3.20\nUSER app\nHEALTHCHECK CMD true\n"})
+	sc := runScan(t, jobCtx(t), s, repo, true)
+	var gaps []coverageGap
+	json.Unmarshal(sc.CoverageGaps, &gaps)
+	var unread []string
+	for _, g := range gaps {
+		if g.Check == "iac" && g.Reason == trivyUnreadReason {
+			unread = append(unread, g.File)
+		}
+	}
+	t.Logf("scan 2: fixed %d, gaps %s", *sc.FixedFindings, sc.CoverageGaps)
+	if sc.Status != "done" || !slices.Equal(unread, []string{"Dockerfile", "pod.yaml"}) {
+		t.Errorf("scan 2: %s, unread gaps %q", sc.Status, unread)
+	}
+	for f, n := range before {
+		if f == "ok/Dockerfile" {
+			n = 0
+		}
+		if got := trivyOpen(t, s, repo, f); got != n {
+			t.Errorf("%s: %d open Trivy findings, want %d", f, got, n)
+		}
 	}
 }
 

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-09
+revision_date: 2026-12-22
 ---
 
 # Cloud accounts
@@ -177,6 +177,6 @@ An OCI scan has one account, the tenancy's OCID. Checks that cover the whole ten
 - Where the keys go. Only the worker reads them and hands them to the Prowler container. They never appear in the API, the database, the logs or a finding.
 - What the scanner can reach. Prowler runs in the same sandbox as the other scanners, on its own network. Its only exit is `cloud-proxy`, which lets through the providers' API hosts on port 443 and nothing else. [What leaves your network](../run/outbound.md) lists them.
 - One at a time. Each provider has at most one cloud scan queued or running. A new one can't start within an hour of the last finished one (`BERITE_CLOUD_MIN_INTERVAL`); the API answers `429` with a `Retry-After` header.
-- Read the gaps. A service Prowler couldn't read (access denied, not offered in a region, an API turned off) is a [coverage gap](coverage-gaps.md), not a pass. Its open findings stay open.
+- Read the gaps. A service Prowler couldn't read (access denied, not offered in a region, an API turned off) is a [coverage gap](coverage-gaps.md), not a pass. Its open findings stay open. When the error names an AWS region, a Google Cloud project or an Azure subscription, a check that passes outside it still marks its finding fixed.
 - Four Prowler checks never run, because they would call github.com, gitlab.com or shodan.io: `codepipeline_project_repo_private` and `ec2_elastic_ip_shodan` (AWS), `network_public_ip_shodan` (Azure) and `compute_public_address_shodan` (Google Cloud).
 - To test with an emulator instead of a real cloud, point the worker at it with an endpoint setting, see [Configuration](../run/configuration.md#cloud-accounts).

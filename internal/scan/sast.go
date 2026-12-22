@@ -39,12 +39,14 @@ import (
 // no registry (like gitleaks): we build them (deploy/), they are never pulled.
 // The repo can't switch a check off (as for gitleaks): Bandit reads no .bandit file (--ini /dev/null) and
 // ignores `# nosec`; gosec ignores `#nosec` (-nosec) and reads a config only with -conf.
+// --exclude replaces Bandit's default list, whose entries match as substrings (".git" skipped .github/, "CVS"
+// CVSutil/); its other entries (.tox, .eggs, *.egg, VCS dirs) hold Python a venv would, and venvs are checked.
 var (
 	bandit = scanner{
 		name:    "bandit",
 		title:   "Bandit",
 		image:   "berite-bandit:1.9.4-b2",
-		cmd:     []string{"--recursive", "/src", "--format", "json", "--quiet", "--exit-zero", "--ini", "/dev/null", "--ignore-nosec"},
+		cmd:     []string{"--recursive", "/src", "--format", "json", "--quiet", "--exit-zero", "--ini", "/dev/null", "--ignore-nosec", "--exclude", "*/.git/*"},
 		env:     []string{"HOME=/tmp", "TMPDIR=/tmp", "PYTHONDONTWRITEBYTECODE=1"},
 		kind:    "sast",
 		version: "1.9.4",
@@ -212,9 +214,15 @@ func shortTitle(s string) string {
 
 // parseBandit streams Bandit's JSON report: results become reports, errors (files it could not parse) gaps, and
 // metrics._totals' SEVERITY.* counts go to total (severity as toolSeverity maps it). Those count every issue found, also
-// the ones --severity-level keeps out of results (Bandit 1.9.4).
+// the ones --severity-level keeps out of results (Bandit 1.9.4). The gaps (heldGaps) go to gap once the report is read.
 func parseBandit(r io.Reader, add func(sastReport), gap func(coverageGap), total func(sev string, n int)) error {
 	dec := json.NewDecoder(r)
+	var held heldGaps
+	defer func() {
+		for _, g := range held.list {
+			gap(g)
+		}
+	}()
 	return jsonstream.Object(dec, func(k string) error {
 		switch k {
 		case "metrics":
@@ -270,7 +278,7 @@ func parseBandit(r io.Reader, add func(sastReport), gap func(coverageGap), total
 				if err := dec.Decode(&e); err != nil {
 					return err
 				}
-				gap(coverageGap{File: strings.TrimPrefix(e.Filename, "/src/"), Check: "code", Ecosystem: "Python", Count: 1,
+				held.add(coverageGap{File: strings.TrimPrefix(e.Filename, "/src/"), Check: "code", Ecosystem: "Python", Count: 1,
 					Examples: []string{shortTitle(e.Reason)}, Reason: banditReason, blind: true})
 				return nil
 			})
@@ -870,6 +878,7 @@ func dirGaps(files []string, what func(f string) (ecosystem, reason string)) (ga
 const (
 	opengrepBlind         = "Opengrep could not check this file (%s), so its earlier findings stay open"
 	opengrepPartial       = "Opengrep checked this file only in part (%s): findings in the rest may be missing, so its earlier findings stay open"
+	nodeModulesGapReason  = "Opengrep leaves node_modules folders out as third-party packages, so code committed in this one was not checked"
 	opengrepUnfinished    = "Opengrep did not finish (%s), so no file was checked by it and earlier findings stay open"
 	rustSkipGapReason     = "Rust build output and vendored crates (target/ or vendor/ next to a Cargo.toml, .cargo) are left out of the code check on purpose, so their earlier findings stay open"
 	goVendorGapReason     = "Vendored Go modules (vendor/ next to a go.mod) are third-party code, left out of the Opengrep check on purpose, so their earlier findings stay open"
@@ -936,16 +945,20 @@ func trivyIDs(raw json.RawMessage) []string {
 // sentence is the title, message + fix hint the description, the matched lines the code. errors with a path (a file it
 // could not parse, a rule timeout) and skipped files (over the size limit, minified, too many matches) become one code
 // gap per file. Every such gap is blind: after a timeout Opengrep drops the file's remaining rules, and a
-// partly parsed file may hide a finding in the unparsed span, so a gap never fixes that file's earlier findings. An
+// partly parsed file may hide a finding in the unparsed span, so a gap never fixes that file's earlier findings. A
+// node_modules folder our --exclude leaves out is one non-blind gap (no finding was ever there). An
 // error without a path at level "error" (a broken rule) fails the scan. scanned (if not nil) gets each file Opengrep
 // lists as scanned (paths.scanned, --verbose). Every path is the tree's (ogPath).
 func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), scanned func(string)) error {
 	dec := json.NewDecoder(r)
 	gaps := map[string]*coverageGap{}
 	skipped := map[string]bool{} // not checked at all, else only in part
-	addGap := func(file, what string, notChecked bool) {
+	addGap := func(file, what string, notChecked bool) *coverageGap {
 		file = ogPath(file)
 		g := gaps[file]
+		if g == nil && len(gaps) >= maxHeldGaps { // past the cap, the rest share one "." gap (heldGaps)
+			file, g = ".", gaps["."]
+		}
 		if g == nil {
 			check, eco := gapOf(file)
 			g = &coverageGap{File: file, Check: check, Ecosystem: cmp.Or(eco, "Code"), blind: true}
@@ -957,6 +970,10 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 		}
 		skipped[file] = skipped[file] || notChecked
 		g.Reason = fmt.Sprintf(map[bool]string{true: opengrepBlind, false: opengrepPartial}[skipped[file]], g.Examples[0])
+		if file == "." {
+			g.Reason = fmt.Sprintf(moreGapsReason, g.Count) // shortcut: counts errors, not files; keep the names if the exact number matters
+		}
+		return g
 	}
 	var ruleErr error
 	err := jsonstream.Object(dec, func(k string) error {
@@ -1063,11 +1080,18 @@ func parseOpengrep(r io.Reader, add func(sastReport), gap func(coverageGap), sca
 					if codeEcosystem(s.Path) == "" && iacEcosystem(s.Path) == "" && path.Ext(s.Path) != "" {
 						return nil
 					}
-					switch s.Reason { // the rest are our own exclusions (node_modules, .git) or files no rule targets
-					case "exceeded_size_limit", "too_big", "insufficient_permissions", "minified":
+					switch s.Reason { // the rest are our own exclusions (.git) or files no rule targets
+					case "exceeded_size_limit", "too_big", "insufficient_permissions", "minified", "always_skipped": // always_skipped: a *.min.js name, whatever its content
 						addGap(s.Path, "skipped: "+s.Reason, true)
 					case "too_many_matches":
 						addGap(s.Path, "skipped: "+s.Reason, false)
+					case "cli_exclude_flags_match": // .git is no code; node_modules is listed once per folder, not per package
+						if path.Base(s.Path) != "node_modules" {
+							break
+						}
+						if g := addGap(s.Path, "skipped: node_modules", true); g.File != "." {
+							g.blind, g.Reason = false, nodeModulesGapReason // no finding was ever there to keep open
+						}
 					}
 					return nil
 				})

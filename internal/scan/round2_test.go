@@ -23,7 +23,7 @@ func TestParseTrivy(t *testing.T) {
 	}
 	defer f.Close()
 	var got []iacReport
-	checks, err := parseTrivy(f, func(r iacReport) { got = append(got, r) })
+	checks, err := parseTrivy(f, func(r iacReport) { got = append(got, r) }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestParseTrivy(t *testing.T) {
 		t.Errorf("checks %d, want 98", checks)
 	}
 	// Trivy's report on an empty checks bundle: no results, 0 checks.
-	if n, err := parseTrivy(strings.NewReader(`{"SchemaVersion":2,"Results":null}`), func(iacReport) { t.Error("report") }); n != 0 || err != nil {
+	if n, err := parseTrivy(strings.NewReader(`{"SchemaVersion":2,"Results":null}`), func(iacReport) { t.Error("report") }, nil); n != 0 || err != nil {
 		t.Errorf("empty bundle: %d %v", n, err)
 	}
 	ids := []string{}

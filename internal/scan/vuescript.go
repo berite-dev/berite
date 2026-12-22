@@ -294,6 +294,7 @@ func vueScripts(root *os.Root, files []string, dst string, maxBytes, maxFiles in
 	}
 	defer out.Close()
 	var total int64
+	var held heldGaps // a tree can hold any number of unreadable components
 	for _, f := range files {
 		why := ""
 		if b, err := readTreeFile(root, f, opengrepMaxBytes); err != nil {
@@ -317,11 +318,11 @@ func vueScripts(root *os.Root, files []string, dst string, maxBytes, maxFiles in
 			n, total = n+1, total+int64(len(s))
 		}
 		if why != "" {
-			gaps = append(gaps, coverageGap{File: f, Check: "code", Ecosystem: "Vue", Count: 1, Examples: []string{why},
+			held.add(coverageGap{File: f, Check: "code", Ecosystem: "Vue", Count: 1, Examples: []string{why},
 				Reason: fmt.Sprintf(vueScriptGapReason, why), blind: true})
 		}
 	}
-	return n, gaps, nil
+	return n, held.list, nil
 }
 
 // writeReadable writes name under root, it and its dirs world-readable whatever the umask.

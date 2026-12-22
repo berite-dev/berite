@@ -130,6 +130,14 @@ func TestVueScripts(t *testing.T) {
 			t.Errorf("caps %v: n %d gaps %+v err %v", c, n, gaps, err)
 		}
 	}
+	// past maxHeldGaps unreadable components the rest fold into one blind "." gap
+	defer func(n int) { maxHeldGaps = n }(maxHeldGaps)
+	maxHeldGaps = 2
+	if _, gaps, err := vueScripts(root, files, dst, 1<<20, 100); err != nil {
+		t.Error(err)
+	} else {
+		foldOf(t, "4 unreadable components", gaps, 2, 2, true)
+	}
 }
 
 // FuzzVueScript: a crafted component never panics vueScript, takes at most 1 s, and its copy holds only bytes of a

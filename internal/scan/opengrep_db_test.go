@@ -417,3 +417,46 @@ func TestObjCHeadersE2E(t *testing.T) {
 		t.Fatalf("scan %+v: findings %v, code gaps %v (%s)", sc, got, code, sc.CoverageGaps)
 	}
 }
+
+// TestOpengrepMinJSE2E: Opengrep skips every *.min.js by name. Code renamed to lib.min.js is a blind gap of its own,
+// as is a vendored jquery.min.js, and neither makes a PR status an error. Needs DATABASE_URL, BERITE_VULNDB_DIR,
+// Docker and the image.
+func TestOpengrepMinJSE2E(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := e2eService(t, root)
+	s.Images["opengrep"] = os.Getenv("BERITE_OPENGREP_IMAGE")
+	s.OpengrepRules, _ = filepath.Abs("../../rules")
+	app := filepath.Join(root, "app")
+	os.MkdirAll(filepath.Join(app, "vendor"), 0o700)
+	body, _ := os.ReadFile("../../rules/js/eval-dynamic.js")
+	os.WriteFile(filepath.Join(app, "lib.js"), body, 0o600)
+	min := "!function(e,t){"
+	for i := range 2000 {
+		min += fmt.Sprintf("var a%d=function(n){return n+%d};", i, i)
+	}
+	os.WriteFile(filepath.Join(app, "vendor", "jquery.min.js"), []byte(min+"}(window);\n"), 0o600)
+	scan := func() (sc scanRow, gaps []string) {
+		sc = runScan(t, ctx, s, app, true)
+		var gs []coverageGap
+		json.Unmarshal(sc.CoverageGaps, &gs)
+		for _, g := range gs {
+			if g.Check == "code" {
+				gaps = append(gaps, g.File+" "+g.Reason)
+			}
+		}
+		return sc, gaps
+	}
+	skipped := fmt.Sprintf(opengrepBlind, "skipped: always_skipped")
+	sc, gaps := scan()
+	if sc.Status != "done" || *sc.Findings == 0 || !slices.Equal(gaps, []string{"vendor/jquery.min.js " + skipped}) {
+		t.Fatalf("lib.js: %+v gaps %q", sc, gaps)
+	}
+	os.Rename(filepath.Join(app, "lib.js"), filepath.Join(app, "lib.min.js"))
+	sc, gaps = scan()
+	if !slices.Equal(gaps, []string{"lib.min.js " + skipped, "vendor/jquery.min.js " + skipped}) {
+		t.Errorf("lib.min.js: %+v gaps %q", sc, gaps)
+	}
+	if state, _, body, err := s.summary(ctx, sc.ID, "done", nil, strings.Repeat("a", 40), ""); err != nil || state == "error" || strings.Contains(body, "Not checked") {
+		t.Errorf("PR status %s, err %v:\n%s", state, err, body)
+	}
+}

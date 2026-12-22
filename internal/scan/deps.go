@@ -694,12 +694,24 @@ func fixesAbove(installed string, fixes []string) []string {
 }
 
 // cmpVersion orders version strings semver-style where it can: digit runs compare as numbers, letter runs as
-// text, a leading "v" / "go" is ignored, and a suffix that starts with '-' or a letter is a pre-release
-// (1.0.0-rc.1 and 1.0.0a1 sort before 1.0.0).
-// shortcut: no full PEP 440 / Maven ordering (post releases, epochs, qualifiers); add per-ecosystem rules if a
+// text, a leading "v" / "go" / "0:" (an RPM or Debian epoch of 0) is ignored, and a suffix that starts with '-',
+// '~' or a letter is a pre-release (1.0.0-rc.1, 1.0.0a1 and 1.0~rc1 sort before 1.0.0, and 4.0rc1 before 4.0.1).
+// shortcut: no full PEP 440 / Maven / RPM ordering (other epochs, qualifiers); add per-ecosystem rules if a
 // real report sorts wrong.
 func cmpVersion(a, b string) int {
-	trim := func(s string) string { return strings.TrimPrefix(strings.TrimPrefix(s, "go"), "v") }
+	trim := func(s string) string {
+		return strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(s, "0:"), "go"), "v")
+	}
+	// between non-digit tokens, '~' sorts first, then what starts a pre-release ('-' or a letter), then the rest
+	rank := func(t string) int {
+		switch {
+		case t[0] == '~':
+			return 0
+		case t[0] == '-', t[0]|0x20 >= 'a' && t[0]|0x20 <= 'z':
+			return 1
+		}
+		return 2
+	}
 	a, b = trim(a), trim(b)
 	for a != "" && b != "" {
 		var ta, tb string
@@ -710,12 +722,14 @@ func cmpVersion(a, b string) int {
 			if c := cmp.Compare(len(ta), len(tb)); c != 0 {
 				return c
 			}
+		} else if c := cmp.Compare(rank(ta), rank(tb)); c != 0 && !isDigit(ta[0]) && !isDigit(tb[0]) {
+			return c
 		}
 		if c := strings.Compare(ta, tb); c != 0 {
 			return c
 		}
 	}
-	pre := func(rest string) bool { return rest != "" && (rest[0] == '-' || rest[0] >= 'A') }
+	pre := func(rest string) bool { return rest != "" && rank(rest) < 2 } // not '_': el8_6 is an update of el8
 	switch {
 	case a == "" && b == "":
 		return 0

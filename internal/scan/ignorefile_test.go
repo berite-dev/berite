@@ -3,8 +3,10 @@ package scan
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -343,5 +345,38 @@ func TestIgnoreMatchCost(t *testing.T) {
 		t.Errorf("1,000 rules × a %d-byte path: %s, over %s", len(deep), d, bound)
 	} else {
 		t.Logf("1,000 rules × a %d-byte path: %s", len(deep), d)
+	}
+}
+
+// A deep tree with a full batch of long names in every folder: walkRoot holds a smaller batch the deeper it goes, so
+// at the bottom of 64 levels it holds under 3 MiB (a full batch per level held ~5 MiB).
+func TestWalkRootDeep(t *testing.T) {
+	dir := t.TempDir()
+	p := dir
+	for range 64 {
+		for i := range walkDirBatch - 1 {
+			os.WriteFile(filepath.Join(p, fmt.Sprintf("%03d%s", i, strings.Repeat("n", 237))), nil, 0o600)
+		}
+		p = filepath.Join(p, "d")
+		os.Mkdir(p, 0o700)
+	}
+	root, _ := os.OpenRoot(dir)
+	defer root.Close()
+	heap := func() uint64 {
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	base, held := heap(), uint64(0)
+	walkRoot(root, ".", func(p string, d fs.DirEntry, err error) error {
+		if held == 0 && strings.Count(p, "/") == 63 {
+			held = max(heap(), base) - base
+		}
+		return err
+	})
+	t.Logf("held %.2f MiB at the bottom", float64(held)/(1<<20))
+	if held == 0 || held > 3<<20 {
+		t.Errorf("held %.2f MiB at the bottom of 64 levels (0: never got there)", float64(held)/(1<<20))
 	}
 }
