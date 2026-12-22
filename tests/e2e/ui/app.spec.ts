@@ -62,7 +62,7 @@ test('APP-02 start a scan → live status → scan detail → SBOM + SARIF → f
   // the dev DB is shared: another client's queued/running scan rightly keeps the list polling
   const others = (await (await page.request.get('/v1/scans?limit=100', { headers: { Authorization: `Bearer ${TOKEN}` } })).json())
     .scans.filter((s: { status: string; created_at: string; started_at: string | null; progress: { updated_at: string } | null }) => // the app's isLive() (progress heartbeat)
-      (s.status === 'queued' && Date.now() - Date.parse(s.created_at) < 3_600_000) ||
+      s.status === 'queued' ||
       (s.status === 'running' && (s.progress ? Date.now() - Date.parse(s.progress.updated_at) < 120_000 : Date.now() - Date.parse(s.started_at ?? s.created_at) < 1_200_000)));
   if (!others.length) expect(polls.length, 'polling stops once nothing is queued or running').toBe(settled);
 
