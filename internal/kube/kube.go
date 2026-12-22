@@ -172,6 +172,16 @@ func (c *Client) Run(ctx context.Context, s docker.Spec, stdout func(io.Reader) 
 	}
 	defer root.Close()
 	stderr = tail(root)
+	if s.Stderr != nil {
+		e, err := openOut(root, "stderr")
+		if err == nil {
+			_, err = io.Copy(s.Stderr, e)
+			e.Close()
+		}
+		if err != nil {
+			return exit, stderr, fmt.Errorf("read the sandbox's stderr file: %w", err)
+		}
+	}
 	f, err := openOut(root, "stdout")
 	if err != nil {
 		return exit, stderr, fmt.Errorf("the sandbox left no stdout file (is /berite-exec the image's entrypoint?): %w", err)

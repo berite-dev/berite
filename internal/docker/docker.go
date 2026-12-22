@@ -102,6 +102,8 @@ type Spec struct {
 	// Hosts are the names a networked sandbox must resolve (its proxy or DAST target). Docker's network DNS does
 	// that; a Kubernetes sandbox has no DNS, so the worker resolves them into its /etc/hosts.
 	Hosts []string
+	// Stderr, if set, gets all of the tool's stderr; Run returns only its tail.
+	Stderr io.Writer
 }
 
 // Internal reports whether the named network is `internal` (no route off its bridge), the precondition for
@@ -187,7 +189,7 @@ func (c *Client) Run(ctx context.Context, s Spec, stdout func(io.Reader) error) 
 	if err != nil {
 		return 0, "", err
 	}
-	dm := &demux{r: resp.Body}
+	dm := &demux{r: resp.Body, all: cmp.Or(s.Stderr, io.Discard)}
 	perr := stdout(dm)
 	if perr == nil {
 		_, perr = io.Copy(io.Discard, dm) // drain trailing output so stderr is complete
@@ -364,10 +366,11 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 }
 
 // demux reads Docker's multiplexed log stream (8-byte frame headers, no TTY) and yields only stdout.
-// The last 2 KiB of stderr are kept: where a tool's error or final summary is.
+// The last 2 KiB of stderr are kept: where a tool's error or final summary is. All of it goes to all.
 type demux struct {
 	r      io.Reader
 	left   int // stdout bytes remaining in the current frame
+	all    io.Writer
 	stderr bytes.Buffer
 	hdr    [8]byte
 }
@@ -387,7 +390,7 @@ func (d *demux) Read(p []byte) (int, error) {
 		}
 		for n > 0 { // in 2 KiB steps, so a huge frame never sits in memory
 			k := min(n, 2048)
-			if _, err := io.CopyN(&d.stderr, d.r, int64(k)); err != nil {
+			if _, err := io.CopyN(io.MultiWriter(&d.stderr, d.all), d.r, int64(k)); err != nil {
 				return 0, err
 			}
 			d.stderr.Next(max(0, d.stderr.Len()-2048))

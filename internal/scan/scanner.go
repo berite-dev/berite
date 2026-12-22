@@ -61,13 +61,15 @@ var (
 	}
 	// GRYPE_DB_VALIDATE_AGE=false: BERITE_VULNDB_MAX_AGE (vulndb_stale) is the only age rule; Grype's own 120h
 	// build-age check would fail every scan, silently under -q, once an install raises it past 5 days.
-	// GOMEMLIMIT: Grype's Go heap collects before the 1 GiB cap kills it, about 25 % more matches before scanner_oom.
+	// GOMEMLIMIT keeps Grype's Go heap near 900 MiB also on the biggest SBOM the merge can hold (40,000 matches); under
+	// a 1 GiB cap its peaks often got it killed there, so the cap is 2 GiB.
 	grype = scanner{
 		name:    "grype",
 		title:   "Grype",
 		image:   "docker.io/anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77",
 		cmd:     []string{"sbom:/in/sbom.cdx.json", "-o", "json", "-q"},
 		env:     []string{"GRYPE_DB_CACHE_DIR=/db", "GRYPE_DB_AUTO_UPDATE=false", "GRYPE_DB_VALIDATE_AGE=false", "GRYPE_CHECK_FOR_APP_UPDATE=false", "TMPDIR=/tmp", "GOMEMLIMIT=900MiB"},
+		memory:  2 << 30,
 		kind:    "dependency",
 		version: "0.124.0",
 	}

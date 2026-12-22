@@ -898,8 +898,8 @@ func TestArtemisScanE2E(t *testing.T) {
 
 // dastApp serves the down/stop test's target from the ZAP image's Python: a page linking a 404, a 500, a 503, 60
 // items, a page that stops answering for 45 s and one that resets the connection, with the security headers when
-// HEADERS=1. DOWN=1: every page is 503, as a reverse proxy answers while the app behind it is down. TLS: a PEM
-// certificate and key, to serve https.
+// HEADERS=1. DOWN=1: every page is 503, as a reverse proxy answers while the app behind it is down; DOWN=pages: all but
+// the start page. TLS: a PEM certificate and key, to serve https.
 const dastApp = `import http.server as s, os, socket, ssl, struct, time
 items = ''.join('<a href="/item/%d">item</a> ' % i for i in range(60))
 pages = {'/': (200, '<html><head><title>app</title></head><body><a href="/missing">gone</a> <a href="/boom">boom</a> ' + items +
@@ -919,7 +919,7 @@ class R(s.BaseHTTPRequestHandler):
             self.close_connection = True
             return
         code, body = pages.get(self.path, (200, '<html><body>item</body></html>') if self.path.startswith('/item/') else (404, 'not found'))
-        if os.environ.get('DOWN') == '1':
+        if os.environ.get('DOWN') == '1' or os.environ.get('DOWN') == 'pages' and self.path != '/':
             code, body = 503, '<html><head><title>503 Service Unavailable</title></head><body>503</body></html>'
         self.send_response(code)
         self.send_header('Content-Type', 'text/html; charset=utf-8')
@@ -941,7 +941,7 @@ srv.serve_forever()`
 
 // TestDASTTargetDownE2E: the target is a container on the test's own DAST network, allow-listed by name, with a 404,
 // a 500, a 503, a slow and a resetting page. A first scan passes over them and finds the missing headers. Then the
-// target down before a scan (ZAP fails it), stopped while Nuclei runs (Nuclei's error count fails it) and down
+// target down before a scan (ZAP fails it), stopped while Nuclei runs (its error count or request_cap fails it) and down
 // behind its own proxy (every page 503, ZAP's proxy counts them as unreached): each scan fails scanner_incomplete and
 // leaves every finding open. Then the target back with the headers: the scan passes and fixes what is gone. Last, the
 // same app over https, up and down behind its proxy. Needs DATABASE_URL, BERITE_VULNDB_DIR with dast/ from dbupdate
@@ -984,7 +984,7 @@ func TestDASTTargetDownE2E(t *testing.T) {
 	if !bytes.Contains(logs, []byte("/reset")) || !bytes.Contains(logs, []byte("/slow")) {
 		t.Errorf("the first scan did not request /reset and /slow: %q", logs)
 	}
-	failed := func(what string, during func(context.Context)) {
+	failed := func(what string, during func(context.Context), classes ...string) {
 		t.Helper()
 		var sid int64
 		s.Pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, target) VALUES ($1, $2, $1) RETURNING id", target, dastScanners).Scan(&sid)
@@ -996,7 +996,7 @@ func TestDASTTargetDownE2E(t *testing.T) {
 		t.Logf("%s: …%s", what, msg[max(0, len(msg)-300):])
 		var st, class string
 		s.Pool.QueryRow(ctx, "SELECT status, error FROM scan WHERE id = $1", sid).Scan(&st, &class)
-		if !errors.Is(err, queue.ErrNoRetry) || st != "failed" || class != "scanner_incomplete" || open() != n {
+		if !errors.Is(err, queue.ErrNoRetry) || st != "failed" || !slices.Contains(append(classes, "scanner_incomplete"), class) || open() != n {
 			t.Errorf("%s: err %v, scan %s %s, %d open (want failed scanner_incomplete, %d open)", what, err, st, class, open(), n)
 		}
 	}
@@ -1032,7 +1032,7 @@ func TestDASTTargetDownE2E(t *testing.T) {
 			}
 			time.Sleep(500 * time.Millisecond)
 		}
-	})
+	}, "request_cap") // Nuclei either ends with its errors counted or hangs on the gone name until the window closes
 	dockerAPI(t, ctx, "DELETE", "/containers/"+app+"?force=true", nil, nil)
 	start("HEADERS=0", "DOWN=1")
 	failed("app down behind its own proxy (every page 503)", func(context.Context) {})
@@ -1044,7 +1044,7 @@ func TestDASTTargetDownE2E(t *testing.T) {
 	if sc.Status != "done" || *sc.FixedFindings < 1 || csp != "fixed" {
 		t.Errorf("target back with the headers: %+v, CSP finding %q", sc, csp)
 	}
-	// the same over https, where ZAP's proxy sees only a tunnel: up, the scan passes; every page 503, it fails
+	// the same over https, where ZAP's proxy sees only a tunnel: up, the scan passes; every page but the first 503, it fails
 	tc := httptest.NewTLSServer(nil)
 	defer tc.Close()
 	k, err := x509.MarshalPKCS8PrivateKey(tc.TLS.Certificates[0].PrivateKey)
@@ -1061,6 +1061,6 @@ func TestDASTTargetDownE2E(t *testing.T) {
 		t.Fatalf("https scan: %+v, %d open", sc, n)
 	}
 	dockerAPI(t, ctx, "DELETE", "/containers/"+app+"?force=true", nil, nil)
-	start("HEADERS=0", "DOWN=1", tlsEnv)
-	failed("https app down behind its own proxy (every page 503)", func(context.Context) {})
+	start("HEADERS=0", "DOWN=pages", tlsEnv)
+	failed("https app down behind its own proxy (every page but the first 503)", func(context.Context) {})
 }

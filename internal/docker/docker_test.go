@@ -24,27 +24,29 @@ func frame(stream byte, s string) []byte {
 }
 
 func TestDemux(t *testing.T) {
-	var in bytes.Buffer
+	var in, all bytes.Buffer
 	in.Write(frame(1, `{"runs":`))
 	in.Write(frame(2, "WRN leaks found: 1\n"))
 	in.Write(frame(1, `[]}`))
-	d := &demux{r: &in}
+	d := &demux{r: &in, all: &all}
 	out, err := io.ReadAll(d)
-	if err != nil || string(out) != `{"runs":[]}` || d.stderr.String() != "WRN leaks found: 1\n" {
+	if err != nil || string(out) != `{"runs":[]}` || d.stderr.String() != "WRN leaks found: 1\n" || all.String() != d.stderr.String() {
 		t.Fatalf("out=%q stderr=%q err=%v", out, d.stderr.String(), err)
 	}
 	// Truncated frame payload must surface as an error, not a silent short report.
 	trunc := frame(1, "abcdef")[:10]
-	if _, err := io.ReadAll(&demux{r: bytes.NewReader(trunc)}); err == nil {
+	if _, err := io.ReadAll(&demux{r: bytes.NewReader(trunc), all: io.Discard}); err == nil {
 		t.Fatal("want error on truncated frame")
 	}
-	// Only the last 2 KiB of stderr stay, also across one huge frame: Nuclei's final stats line is at the end.
+	// Only the last 2 KiB of stderr stay, also across one huge frame: Nuclei's final stats line is at the end. all gets
+	// the whole of it.
 	in.Reset()
+	all.Reset()
 	in.Write(frame(2, strings.Repeat("x", 5000)))
 	in.Write(frame(1, "out"))
 	in.Write(frame(2, "\n{\"percent\":\"100\"}\n"))
-	d = &demux{r: &in}
-	if out, err := io.ReadAll(d); err != nil || string(out) != "out" || d.stderr.Len() != 2048 || !strings.HasSuffix(d.stderr.String(), "x\n{\"percent\":\"100\"}\n") {
+	d = &demux{r: &in, all: &all}
+	if out, err := io.ReadAll(d); err != nil || string(out) != "out" || d.stderr.Len() != 2048 || all.Len() != 5000+19 || !strings.HasSuffix(d.stderr.String(), "x\n{\"percent\":\"100\"}\n") {
 		t.Fatalf("tail: out=%q len=%d err=%v", out, d.stderr.Len(), err)
 	}
 }

@@ -1368,10 +1368,12 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		{Type: "bind", Source: filepath.Join(s.VulnDB, "trivy"), Target: "/cache", ReadOnly: true}, tmpfs}}
 	var iacs []iacReport // held for the per-fingerprint merge; parseTrivy caps them
 	checks := 0
-	unread, err := s.trivyUnread(ctx, asset+suffix, droot)
+	unread, tf, err := s.trivyUnread(ctx, asset+suffix, droot)
 	if err != nil {
 		return err
 	}
+	tvLog := &trivyLog{tf: tf, bad: map[string]bool{}}
+	spec.Stderr = tvLog
 	steps(ctx).start(tv.title)
 	var tvOver *overCap // a cut report could end on a whole Result and pass as complete: Trivy is blind instead
 	if err := s.sandboxed(ctx, &tv, spec, func(r io.Reader) error {
@@ -1395,12 +1397,18 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	if err != nil {
 		return err
 	}
+	var tfOpen []string // Terraform files whose findings stay open because of a broken file in their folder
 	if tvOver != nil {
 		iacGaps = append(iacGaps, coverageGap{File: ".", Check: "iac", Count: 1, Examples: []string{tvOver.what}, Reason: fmt.Sprintf(capGapReason, tv.title, tvOver.what)})
 	} else if checks > 0 { // with 0 checks, iacBlind has failed the scan for any of them
 		held := heldGaps{list: iacGaps}
 		for _, f := range slices.Sorted(maps.Keys(unread)) {
 			held.add(coverageGap{File: f, Check: "iac", Examples: []string{}, Reason: trivyUnreadReason})
+		}
+		for _, f := range slices.Sorted(maps.Keys(tvLog.bad)) {
+			held.add(coverageGap{File: f, Check: "iac", Examples: []string{}, Reason: trivyTFReason})
+			tfOpen = append(tfOpen, tf[path.Dir(f)]...)
+			delete(tf, path.Dir(f)) // once per folder
 		}
 		iacGaps = held.list
 	}
@@ -1526,6 +1534,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 			}
 		}
 	}
+	blind[tv.name] = append(blind[tv.name], tfOpen...)
 	for _, g := range iacGaps {
 		blind[tv.name] = append(blind[tv.name], g.File)
 	}

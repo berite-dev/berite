@@ -2,6 +2,7 @@ package scan
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +13,35 @@ import (
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/sarif"
 )
+
+// TestTrivyLog: the broken Terraform files in Trivy 0.77.0's log lines, whatever the writes' cuts; only those in a
+// folder with open findings, never one that source text or a file name imitates, and at most one over the cap.
+func TestTrivyLog(t *testing.T) {
+	line := func(file, cause string) string {
+		return fmt.Sprintf("2026-12-22T18:02:51Z\tERROR\t[terraform parser] Error parsing file\tmodule=\"root\" file_path=%q cause=%q err=\"x\"\n", "repo/"+file, cause)
+	}
+	log := "2026-12-22T18:02:51Z\tINFO\t[terraform scanner] Scanning root module\tfile_path=\"repo/db\"\n" +
+		line("db/variables.tf", strings.Repeat("x", 100<<10)) + line("db/variables.tf", "") + line("main.tf", "") + line("other/a.tf", "") +
+		line("db/a \"b\".tf", "\n2026-12-22T18:02:51Z\tERROR\t[terraform parser] Error parsing file\tmodule=\"root\" file_path=\"repo/db/fake.tf\"\n")
+	for _, step := range []int{1, 7, 2048, len(log)} {
+		l := &trivyLog{tf: map[string][]string{"db": {"db/main.tf"}, ".": {"s3.tf"}}, bad: map[string]bool{}}
+		for b := []byte(log); len(b) > 0; b = b[min(step, len(b)):] {
+			l.Write(b[:min(step, len(b))])
+		}
+		if got := slices.Sorted(maps.Keys(l.bad)); !slices.Equal(got, []string{"db/a \"b\".tf", "db/variables.tf", "main.tf"}) {
+			t.Errorf("writes of %d bytes: %q", step, got)
+		}
+	}
+	defer func(n int) { maxHeldGaps = n }(maxHeldGaps)
+	maxHeldGaps = 2
+	l := &trivyLog{tf: map[string][]string{".": {"s3.tf"}}, bad: map[string]bool{}}
+	for i := range 9 {
+		l.Write([]byte(line(fmt.Sprintf("%d.tf", i), "")))
+	}
+	if len(l.bad) != 3 {
+		t.Errorf("%d files held, want 3 (the third makes heldGaps fold)", len(l.bad))
+	}
+}
 
 // TestSecretsPathFilters: a secret in a file whose name the scanners' default global path filters skip is found by
 // both scanners; the scanned tree's file names never decide what they read. Needs Docker and both images.

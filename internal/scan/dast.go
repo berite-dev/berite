@@ -187,8 +187,8 @@ func originOf(raw string) (origin, path string) {
 // gets spidered. When the target refuses or resets a request, the proxy drops ZAP's connection instead of answering
 // with an error page ZAP would scan; an answer of 502, 503 or 504 (the app down behind its own proxy) is passed on
 // but counted with the dropped ones. A run with no request or over a tenth of them dropped exits 3
-// (scanner_incomplete): a site that is down must not look clean. shortcut: https goes through a CONNECT tunnel, so
-// only its start page is asked for a 502-504, once, after ZAP; read ZAP's own status counts if one page is not enough.
+// (scanner_incomplete): a site that is down must not look clean. https goes through a CONNECT tunnel, where the proxy
+// can't see the answers, so for https the same tenth rule runs on the status codes ZAP itself counts (statsd).
 // The image has no registry: compose builds it (deploy/zap), it is never pulled.
 var zap = scanner{
 	name:  "zap",
@@ -196,13 +196,27 @@ var zap = scanner{
 	image: "berite-zap:2.17.1-b2",
 	// bash, not BusyBox ash: the API-supplied target passes through this script.
 	cmd: []string{"bash", "-c", `set -e
-touch /zap/wrk/requests /zap/wrk/unreached
+touch /zap/wrk/requests /zap/wrk/unreached /zap/wrk/answers /zap/wrk/down
 mkdir -p /home/zap/.ZAP/plugin
 cp /addons/*.zap /home/zap/.ZAP/plugin/
 python3 - "$3" <<'EOF' &
-import http.server as s, select, socket, sys, urllib.parse as up
+import http.server as s, select, socket, sys, threading, urllib.parse as up
 o = up.urlsplit(sys.argv[1])
 origin = (o.scheme, o.hostname, o.port)
+def tally(name):
+    with open('/zap/wrk/' + name, 'a') as f:
+        f.write('x')
+def codes(u):
+    # ZAP's own counters (statsd), one line per answer: zap.<site>.stats.code.503:1|c
+    while True:
+        m = u.recv(65536).partition(b'.stats.')[2]
+        if m.startswith(b'code.'):
+            tally('answers')
+            if m[5:8] in (b'502', b'503', b'504'):
+                tally('down')
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+u.bind(('127.0.0.1', 9010))
+threading.Thread(target=codes, args=(u,), daemon=True).start()
 def relay(a, b):
     with b:
         while True:
@@ -216,18 +230,15 @@ def relay(a, b):
                 (b if x is a else a).sendall(d)
 class H(s.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
-    def tally(self, name):
-        with open('/zap/wrk/' + name, 'a') as f:
-            f.write('x')
     def drop(self):
         # no answer, not an error page of ours that ZAP would scan as the target's; counted for the check below
         self.close_connection = True
-        self.tally('unreached')
+        tally('unreached')
     def do_CONNECT(self):
         h, _, p = self.path.rpartition(':')
         if not p.isdigit() or ('https', h.strip('[]').lower(), int(p)) != origin:
             return self.send_error(403, 'off-target')
-        self.tally('requests')
+        tally('requests')
         try:
             u = socket.create_connection((o.hostname, o.port), 30)
         except OSError:
@@ -244,7 +255,7 @@ class H(s.BaseHTTPRequestHandler):
             to = None
         if t.scheme != 'http' or to != origin:
             return self.send_error(403, 'off-target')
-        self.tally('requests')
+        tally('requests')
         try:
             u = socket.create_connection((o.hostname, o.port), 30)
         except OSError:
@@ -269,7 +280,7 @@ class H(s.BaseHTTPRequestHandler):
             except OSError:
                 return
             if d[:5] == b'HTTP/' and d[9:12] in (b'502', b'503', b'504'):
-                self.tally('unreached')  # the target's own proxy says it is down: passed on, and counted
+                tally('unreached')  # the target's own proxy says it is down: passed on, and counted
             try:
                 while d:
                     self.wfile.write(d)
@@ -285,26 +296,15 @@ p = yaml.safe_load(open('/zap/wrk/zap.yaml'))
 [j['parameters'].update(processForm=False, postForm=False, threadCount=2) for j in p['jobs'] if j['type'] == 'spider']
 yaml.safe_dump(p, open('/zap/wrk/zap.yaml', 'w'))"
 zap.sh -cmd -autorun /zap/wrk/zap.yaml -silent -host 127.0.0.1 -dir /home/zap/.ZAP -Xmx640m \
--config network.connection.httpProxy.enabled=true -config network.connection.httpProxy.host=127.0.0.1 -config network.connection.httpProxy.port=9009 >&2 || z=$?
+-config network.connection.httpProxy.enabled=true -config network.connection.httpProxy.host=127.0.0.1 -config network.connection.httpProxy.port=9009 \
+-config stats.statsd.host=127.0.0.1 -config stats.statsd.port=9010 -config stats.statsd.prefix=zap >&2 || z=$?
 r=$(wc -c </zap/wrk/requests) u=$(wc -c </zap/wrk/unreached)
 # shortcut: a connect still waiting (30 s) when ZAP ends is not counted; ZAP itself exits 1 when the root never answers
 if [ "$r" = 0 ] || [ $((u * 10)) -gt "$r" ]; then echo "the target did not answer $u of ZAP's $r requests" >&2; exit 3; fi
-# an https answer is hidden in its tunnel: ask for the start page once, following no redirect, to see a 502-504.
-# The certificate is not verified, like ZAP's own requests: targets are often self-signed, and this sends no secret
-# and reads only the status, which can fail the scan but never pass it.
-python3 - "$3" <<'EOF' || exit 3
-import http.client, ssl, sys, urllib.parse as up
-o = up.urlsplit(sys.argv[1])
-if o.scheme == 'https':
-    c = http.client.HTTPSConnection(o.hostname, o.port, timeout=30, context=ssl._create_unverified_context())
-    try:
-        c.request('GET', o.path or '/')
-        st = c.getresponse().status
-    except (OSError, http.client.HTTPException):
-        st = 0  # no answer: the count above and Nuclei's errors judge that
-    if st in (502, 503, 504):
-        sys.exit('the target answers %d' % st)
-EOF
+case "$3" in https:*)
+	a=$(wc -c </zap/wrk/answers) d=$(wc -c </zap/wrk/down)
+	if [ "$a" = 0 ] || [ $((d * 10)) -gt "$a" ]; then echo "$d of the target's $a answers to ZAP were 502, 503 or 504" >&2; exit 3; fi
+esac
 [ "${z:-2}" = 2 ] || exit "$z"
 cat /zap/wrk/report.json`, "sh"},
 	env:     []string{"HOME=/home/zap"},
