@@ -184,13 +184,19 @@ func originOf(raw string) (origin, path string) {
 // whatever image runs. Every request goes through a proxy on 127.0.0.1:9009 that forwards only to the target's
 // scheme, host and port and answers 403 to anything else, so a redirect off the target (which ZAP follows), to
 // another host or another port of the same host, never gets there, and a root that redirects elsewhere (SSO) still
-// gets spidered. The image has no registry: compose builds it (deploy/zap), it is never pulled.
+// gets spidered. When the target refuses or resets a request, the proxy drops ZAP's connection instead of answering
+// with an error page ZAP would scan; an answer of 502, 503 or 504 (the app down behind its own proxy) is passed on
+// but counted with the dropped ones. A run with no request or over a tenth of them dropped exits 3
+// (scanner_incomplete): a site that is down must not look clean. shortcut: https goes through a CONNECT tunnel, so
+// only its start page is asked for a 502-504, once, after ZAP; read ZAP's own status counts if one page is not enough.
+// The image has no registry: compose builds it (deploy/zap), it is never pulled.
 var zap = scanner{
 	name:  "zap",
 	title: "ZAP",
 	image: "berite-zap:2.17.1-b2",
 	// bash, not BusyBox ash: the API-supplied target passes through this script.
 	cmd: []string{"bash", "-c", `set -e
+touch /zap/wrk/requests /zap/wrk/unreached
 mkdir -p /home/zap/.ZAP/plugin
 cp /addons/*.zap /home/zap/.ZAP/plugin/
 python3 - "$3" <<'EOF' &
@@ -210,14 +216,22 @@ def relay(a, b):
                 (b if x is a else a).sendall(d)
 class H(s.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+    def tally(self, name):
+        with open('/zap/wrk/' + name, 'a') as f:
+            f.write('x')
+    def drop(self):
+        # no answer, not an error page of ours that ZAP would scan as the target's; counted for the check below
+        self.close_connection = True
+        self.tally('unreached')
     def do_CONNECT(self):
         h, _, p = self.path.rpartition(':')
         if not p.isdigit() or ('https', h.strip('[]').lower(), int(p)) != origin:
             return self.send_error(403, 'off-target')
+        self.tally('requests')
         try:
             u = socket.create_connection((o.hostname, o.port), 30)
         except OSError:
-            return self.send_error(502)
+            return self.drop()
         self.send_response(200, 'Connection established')
         self.end_headers()
         relay(self.connection, u)
@@ -230,10 +244,11 @@ class H(s.BaseHTTPRequestHandler):
             to = None
         if t.scheme != 'http' or to != origin:
             return self.send_error(403, 'off-target')
+        self.tally('requests')
         try:
             u = socket.create_connection((o.hostname, o.port), 30)
         except OSError:
-            return self.send_error(502)
+            return self.drop()
         head = [self.command + ' ' + up.urlunsplit(('', '', t.path or '/', t.query, '')) + ' HTTP/1.1']
         head += [k + ': ' + v for k, v in self.headers.items() if k.lower() not in ('connection', 'keep-alive', 'proxy-connection', 'proxy-authorization')]
         head.append('Connection: close')
@@ -245,10 +260,22 @@ class H(s.BaseHTTPRequestHandler):
                 break
             u.sendall(d)
             n -= len(d)
-        with u:
-            while d := u.recv(65536):
-                self.wfile.write(d)
         self.close_connection = True
+        with u:
+            try:
+                d = u.recv(65536)
+            except ConnectionResetError:
+                return self.drop()
+            except OSError:
+                return
+            if d[:5] == b'HTTP/' and d[9:12] in (b'502', b'503', b'504'):
+                self.tally('unreached')  # the target's own proxy says it is down: passed on, and counted
+            try:
+                while d:
+                    self.wfile.write(d)
+                    d = u.recv(65536)
+            except OSError:  # a slow page (30 s) or ZAP closing its side ends this request only
+                pass
     do_HEAD = do_POST = do_PUT = do_DELETE = do_OPTIONS = do_PATCH = do_GET
 s.ThreadingHTTPServer(('127.0.0.1', 9009), H).serve_forever()
 EOF
@@ -258,11 +285,32 @@ p = yaml.safe_load(open('/zap/wrk/zap.yaml'))
 [j['parameters'].update(processForm=False, postForm=False, threadCount=2) for j in p['jobs'] if j['type'] == 'spider']
 yaml.safe_dump(p, open('/zap/wrk/zap.yaml', 'w'))"
 zap.sh -cmd -autorun /zap/wrk/zap.yaml -silent -host 127.0.0.1 -dir /home/zap/.ZAP -Xmx640m \
--config network.connection.httpProxy.enabled=true -config network.connection.httpProxy.host=127.0.0.1 -config network.connection.httpProxy.port=9009 >&2 || [ $? = 2 ]
+-config network.connection.httpProxy.enabled=true -config network.connection.httpProxy.host=127.0.0.1 -config network.connection.httpProxy.port=9009 >&2 || z=$?
+r=$(wc -c </zap/wrk/requests) u=$(wc -c </zap/wrk/unreached)
+# shortcut: a connect still waiting (30 s) when ZAP ends is not counted; ZAP itself exits 1 when the root never answers
+if [ "$r" = 0 ] || [ $((u * 10)) -gt "$r" ]; then echo "the target did not answer $u of ZAP's $r requests" >&2; exit 3; fi
+# an https answer is hidden in its tunnel: ask for the start page once, following no redirect, to see a 502-504.
+# The certificate is not verified, like ZAP's own requests: targets are often self-signed, and this sends no secret
+# and reads only the status, which can fail the scan but never pass it.
+python3 - "$3" <<'EOF' || exit 3
+import http.client, ssl, sys, urllib.parse as up
+o = up.urlsplit(sys.argv[1])
+if o.scheme == 'https':
+    c = http.client.HTTPSConnection(o.hostname, o.port, timeout=30, context=ssl._create_unverified_context())
+    try:
+        c.request('GET', o.path or '/')
+        st = c.getresponse().status
+    except (OSError, http.client.HTTPException):
+        st = 0  # no answer: the count above and Nuclei's errors judge that
+    if st in (502, 503, 504):
+        sys.exit('the target answers %d' % st)
+EOF
+[ "${z:-2}" = 2 ] || exit "$z"
 cat /zap/wrk/report.json`, "sh"},
 	env:     []string{"HOME=/home/zap"},
 	kind:    "dast",
 	version: "2.17.1",
+	failed:  func(exit int, _ string) string { return map[int]string{3: "scanner_incomplete"}[exit] }, // the target did not answer
 }
 
 // Detection-only Nuclei: a template runs only if one of its tags is a detection tag, none is an attack tag
@@ -292,18 +340,23 @@ var nuclei = scanner{
 	done:    nucleiDone,
 }
 
-// nucleiDone fails a Nuclei run whose last stats line is missing or below 100 %: findings it did not get to must not
-// turn fixed.
+// nucleiDone fails a Nuclei run whose last stats line is missing, below 100 % or has errors for over a tenth of its
+// requests (a healthy target gives well under 1 %; one that is down, over 100 %): findings it did not get to must not
+// turn fixed. shortcut: a target that stops in the last tenth of the run passes; count errors per template to catch it.
+// shortcut: Nuclei does not go through the proxy and counts no status codes (its stats and JSONL hold none), so a
+// target that answers 502-504 only while Nuclei runs passes; route it through the proxy if that matters.
 func nucleiDone(stderr string) error {
 	lines := strings.Split(stderr, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
-		var st struct{ Percent, Requests, Total, Templates string }
+		var st struct{ Percent, Requests, Total, Templates, Errors string }
 		if json.Unmarshal([]byte(lines[i]), &st) != nil || st.Percent == "" {
 			continue
 		}
-		if st.Percent != "100" {
-			return &classErr{"scanner_incomplete", fmt.Errorf("nuclei finished at %s %% (%s of %s requests, %s templates)",
-				st.Percent, st.Requests, st.Total, st.Templates)}
+		req, _ := strconv.Atoi(st.Requests)
+		errs, _ := strconv.Atoi(st.Errors)
+		if st.Percent != "100" || errs*10 > req {
+			return &classErr{"scanner_incomplete", fmt.Errorf("nuclei finished at %s %% (%s of %s requests, %s errors, %s templates)",
+				st.Percent, st.Requests, st.Total, st.Errors, st.Templates)}
 		}
 		slog.Info("nuclei done", "templates", st.Templates, "requests", st.Requests)
 		return nil
@@ -318,7 +371,7 @@ func nucleiDone(stderr string) error {
 var artemis = scanner{
 	name:    "artemis",
 	title:   "Artemis",
-	image:   "berite-artemis:4.0.0-b6",
+	image:   "berite-artemis:4.0.0-b7",
 	cmd:     []string{"bruter,vcs,directory_index"},
 	kind:    "dast",
 	version: "4.0.0",
@@ -332,7 +385,7 @@ var artemis = scanner{
 var artemisInject = scanner{
 	name:    "artemis-inject",
 	title:   "Artemis injection checks",
-	image:   "berite-artemis:4.0.0-b6",
+	image:   "berite-artemis:4.0.0-b7",
 	cmd:     []string{"sql_injection_detector,lfi_detector,command_injection_detector"},
 	kind:    "dast",
 	version: "4.0.0",
@@ -343,21 +396,22 @@ var artemisInject = scanner{
 // artemisUser is the uid the Artemis image is built for: PostgreSQL wants a passwd entry, which a sandbox uid lacks.
 const artemisUser = "65532:65532"
 
-// artemisDone fails a run whose stats line (run.py's last stderr line) is missing, counted no task, or shows a
-// crashed task or an error result: checks Artemis did not finish must not turn findings fixed.
+// artemisDone fails a run whose stats line (run.py's last stderr line) is missing, counted no task or no request, or
+// shows a crashed task, an error result or over a tenth of its requests unanswered: checks Artemis did not finish must
+// not turn findings fixed.
 func artemisDone(stderr string) error {
 	lines := strings.Split(stderr, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		var st struct {
-			Tasks                                       *int
-			Crashed, Errors, Reports, Requests, Refused int
+			Tasks                                                  *int
+			Crashed, Errors, Reports, Requests, Refused, Unreached int
 		}
 		if json.Unmarshal([]byte(lines[i]), &st) != nil || st.Tasks == nil {
 			continue
 		}
-		if *st.Tasks == 0 || st.Crashed > 0 || st.Errors > 0 {
-			return &classErr{"scanner_incomplete", fmt.Errorf("artemis finished %d tasks, %d crashed, %d with an error: %s",
-				*st.Tasks, st.Crashed, st.Errors, scrub(stderr))}
+		if *st.Tasks == 0 || st.Requests == 0 || st.Crashed > 0 || st.Errors > 0 || st.Unreached*10 > st.Requests {
+			return &classErr{"scanner_incomplete", fmt.Errorf("artemis finished %d tasks, %d crashed, %d with an error, %d of %d requests unanswered: %s",
+				*st.Tasks, st.Crashed, st.Errors, st.Unreached, st.Requests, scrub(stderr))}
 		}
 		slog.Info("artemis done", "tasks", *st.Tasks, "reports", st.Reports, "requests", st.Requests, "refused", st.Refused)
 		return nil
@@ -632,7 +686,7 @@ func mergeDAST(origin string, reps []dastReport) (out []dastFinding, raw int) {
 	}
 	for i := range out {
 		slices.Sort(out[i].refs)
-		out[i].evidence = redact(out[i].evidence)
+		out[i].evidence = redact(capText(out[i].evidence)) // a page can make one tag megabytes long
 		if len(out[i].url) > maxURL {
 			out[i].url = strings.ToValidUTF8(out[i].url[:maxURL], "")
 		}

@@ -215,7 +215,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_GOVULNCHECK_IMAGE` | `berite-govulncheck:1.11.0` |
 | `BERITE_ZAP_IMAGE` | `berite-zap:2.17.1-b2` |
 | `BERITE_NUCLEI_IMAGE` | `berite-nuclei:3.11.1-b1` |
-| `BERITE_ARTEMIS_IMAGE` | `berite-artemis:4.0.0-b6` (built only with `artemis` in `COMPOSE_PROFILES`) |
+| `BERITE_ARTEMIS_IMAGE` | `berite-artemis:4.0.0-b7` (built only with `artemis` in `COMPOSE_PROFILES`) |
 | `BERITE_GIT_IMAGE` | `berite-git:2.56.1` |
 | `BERITE_PROWLER_IMAGE` | `berite-prowler:5.55.0-b1` |
 

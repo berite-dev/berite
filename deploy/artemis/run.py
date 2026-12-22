@@ -4,9 +4,9 @@ Usage: run.py <module,module,...> <root URL> <requests per second>
        run.py --check    (compose's check at `up`: the binaries are there and the modules import)
 
 Prints one JSON line per Artemis report on stdout; the last stderr line is the run's stats, and Berite fails the scan
-unless it counts tasks and no crashed task or error. Every HTTP request of Artemis and katana goes through a proxy on
-127.0.0.1 that refuses any other origin (other hosts, other ports of the same host); nothing here listens where the
-target could reach it.
+unless it counts tasks and requests, and no crashed task, error, or over a tenth of requests the target did not answer.
+Every HTTP request of Artemis and katana goes through a proxy on 127.0.0.1 that refuses any other origin (other hosts,
+other ports of the same host); nothing here listens where the target could reach it.
 """
 
 import collections
@@ -41,7 +41,7 @@ class OriginProxy(BaseHTTPRequestHandler):
     """Forwards a request only to `origin` (scheme, host, port): CONNECT for https, absolute-form for http."""
 
     origin = None
-    refused = forwarded = 0  # requests (https: tunnels) refused, and passed on to the target
+    refused = forwarded = unreached = 0  # requests (https: tunnels) refused, sent on, and of those dropped
 
     def log_message(self, *args):
         pass
@@ -50,16 +50,22 @@ class OriginProxy(BaseHTTPRequestHandler):
         OriginProxy.refused += 1
         self.send_error(403, "off-target")  # http_requests.py turns this into a 403 answer (offtarget.py)
 
+    def drop(self):
+        """No answer at all, not an error page a module would read as the target's; the stats line counts it, and Berite
+        fails the run when over a tenth of the requests are dropped."""
+        OriginProxy.unreached += 1
+        self.close_connection = True
+
     def do_CONNECT(self):
         host, _, port = self.path.rpartition(":")
         host = host.strip("[]").lower()
         if not port.isdigit() or self.origin != ("https", host, int(port)):
             return self.refuse()
+        OriginProxy.forwarded += 1
         try:
             up = socket.create_connection((host, int(port)), timeout=30)
         except OSError:
-            return self.send_error(502)
-        OriginProxy.forwarded += 1
+            return self.drop()
         self.send_response(200, "Connection established")
         self.end_headers()
         tunnel(self.connection, up)
@@ -73,11 +79,11 @@ class OriginProxy(BaseHTTPRequestHandler):
             return self.refuse()
         if u.scheme != "http" or self.origin != ("http", (u.hostname or "").lower(), port):
             return self.refuse()
+        OriginProxy.forwarded += 1
         try:
             up = socket.create_connection((u.hostname, port), timeout=30)
         except OSError:
-            return self.send_error(502)
-        OriginProxy.forwarded += 1
+            return self.drop()
         head = [f"{self.command} {urllib.parse.urlunsplit(('', '', u.path or '/', u.query, ''))} HTTP/1.1"]
         head += [f"{k}: {v}" for k, v in self.headers.items()
                  if k.lower() not in ("connection", "keep-alive", "proxy-connection", "proxy-authorization")]
@@ -92,10 +98,22 @@ class OriginProxy(BaseHTTPRequestHandler):
                 break
             up.sendall(chunk)
             n -= len(chunk)
-        with up:
-            while data := up.recv(1 << 16):
-                self.wfile.write(data)
         self.close_connection = True
+        with up:
+            try:
+                data = up.recv(1 << 16)
+            except ConnectionResetError:
+                return self.drop()
+            except OSError:
+                return
+            if data[:5] == b"HTTP/" and data[9:12] in (b"502", b"503", b"504"):
+                OriginProxy.unreached += 1  # the target's own proxy says it is down: passed on, and counted
+            try:
+                while data:
+                    self.wfile.write(data)
+                    data = up.recv(1 << 16)
+            except OSError:  # a slow page (30 s) or the module closing its side ends this request only
+                pass
 
     do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = do_OPTIONS = do_PATCH = forward
 
@@ -287,7 +305,7 @@ def main():
                     for line in report_lines(row, r, severity):
                         print(json.dumps(line, default=str), flush=True)
         log(tasks=sum(states.values()), crashed=states[TaskState.CRASHED], errors=errors, reports=reports,
-            requests=OriginProxy.forwarded, refused=OriginProxy.refused)
+            requests=OriginProxy.forwarded, refused=OriginProxy.refused, unreached=OriginProxy.unreached)
     except Exception as e:
         log(failed=str(e)[-2500:])
         sys.exit(1)
