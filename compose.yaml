@@ -35,7 +35,7 @@ x-images: &images
   BERITE_GRANT_IMAGE: ${BERITE_GRANT_IMAGE:-berite-grant:0.8.1-b1}
   BERITE_ZAP_IMAGE: ${BERITE_ZAP_IMAGE:-berite-zap:2.17.1-b2}
   BERITE_NUCLEI_IMAGE: ${BERITE_NUCLEI_IMAGE:-berite-nuclei:3.11.1-b1}
-  BERITE_ARTEMIS_IMAGE: ${BERITE_ARTEMIS_IMAGE:-berite-artemis:4.0.0-b6}
+  BERITE_ARTEMIS_IMAGE: ${BERITE_ARTEMIS_IMAGE:-berite-artemis:4.0.0-b7}
   BERITE_BANDIT_IMAGE: ${BERITE_BANDIT_IMAGE:-berite-bandit:1.9.4-b2}
   BERITE_GOSEC_IMAGE: ${BERITE_GOSEC_IMAGE:-berite-gosec:2.30.0-b1}
   BERITE_OPENGREP_IMAGE: ${BERITE_OPENGREP_IMAGE:-berite-opengrep:2.2.0-b1}
@@ -181,7 +181,7 @@ services:
     <<: *scanner
     profiles: [artemis]
     build: deploy/artemis
-    image: berite-artemis:4.0.0-b6
+    image: berite-artemis:4.0.0-b7
     command: [--check]
     mem_limit: 256m
     tmpfs: [/tmp]

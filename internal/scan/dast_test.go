@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -484,7 +485,8 @@ func TestAttacks(t *testing.T) {
 	}
 }
 
-// A Nuclei run counts only with a final stats line at 100 %.
+// A Nuclei run counts only with a final stats line at 100 % and errors for at most a tenth of its requests: the two
+// recorded lines are a run against a healthy local target and one against that target stopped.
 func TestNucleiDone(t *testing.T) {
 	stats := func(p string) string {
 		return `{"duration":"0:04:21","errors":"3","hosts":"1","matched":"19","percent":"` + p + `","requests":"8718","templates":"4560","total":"15522"}`
@@ -493,6 +495,8 @@ func TestNucleiDone(t *testing.T) {
 		"WARNING: sonic/ast …\n" + stats("0") + "\n" + stats("100") + "\n": "",
 		stats("100") + "\n" + stats("56") + "\n":                           "scanner_incomplete",
 		"[WRN] host unresponsive\n":                                        "scanner_incomplete",
+		`{"duration":"0:00:42","errors":"34","hosts":"1","matched":"12","percent":"100","requests":"6615","rps":"157","templates":"4643","total":"6600"}`:   "",
+		`{"duration":"0:00:42","errors":"10131","hosts":"1","matched":"0","percent":"100","requests":"6615","rps":"156","templates":"4643","total":"6600"}`: "scanner_incomplete",
 	} {
 		err := nucleiDone(in)
 		var ce *classErr
@@ -502,7 +506,8 @@ func TestNucleiDone(t *testing.T) {
 	}
 }
 
-// artemisDone accepts only a stats line with tasks and no crashed task or error result; run.py prints it last.
+// artemisDone accepts only a stats line with tasks and no crashed task, error result or unanswered request; run.py
+// prints it last.
 func TestArtemisDone(t *testing.T) {
 	stats := func(tasks, crashed, errors int) string {
 		return fmt.Sprintf(`{"tasks": %d, "crashed": %d, "errors": %d, "reports": 5, "requests": 3577, "refused": 2}`,
@@ -514,8 +519,11 @@ func TestArtemisDone(t *testing.T) {
 		stats(6, 1, 0):                         "scanner_incomplete",
 		failed + stats(6, 0, 1) + "\n":         "scanner_incomplete",
 		stats(0, 0, 0):                         "scanner_incomplete", // nothing ran
-		`{"failed": "postgres exited 1: …"}`:   "scanner_incomplete",
-		"":                                     "scanner_incomplete",
+		`{"tasks": 6, "crashed": 0, "errors": 0, "reports": 0, "requests": 40, "refused": 0, "unreached": 5}`: "scanner_incomplete", // the target went down
+		`{"tasks": 6, "crashed": 0, "errors": 0, "reports": 0, "requests": 40, "refused": 0, "unreached": 4}`: "",                   // one refused now and then
+		`{"tasks": 6, "crashed": 0, "errors": 0, "reports": 0, "requests": 0, "refused": 0}`:                  "scanner_incomplete", // nothing sent
+		`{"failed": "postgres exited 1: …"}`: "scanner_incomplete",
+		"":                                   "scanner_incomplete",
 	} {
 		err := artemisDone(in)
 		var ce *classErr
@@ -609,5 +617,22 @@ func TestNucleiSSLResults(t *testing.T) {
 func TestZAPWrapperShell(t *testing.T) {
 	if zap.cmd[0] != "bash" {
 		t.Fatalf("zap.cmd[0] = %q, want bash", zap.cmd[0])
+	}
+}
+
+// A report's 5 MB evidence (one long HTML tag) is cut before redaction: mergeDAST allocates a few MiB, not
+// redaction's many copies of it.
+func TestMergeDASTEvidenceCap(t *testing.T) {
+	ev := "<div data-x=\"" + strings.Repeat("a", 5<<20) + "\"> password=hunter2"
+	reps := []dastReport{{scanner: "zap", ruleID: "10096", title: "t", severity: "low", url: "http://t.test:80/", evidence: ev}}
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	before := m.TotalAlloc
+	out, _ := mergeDAST("http://t.test:80", reps)
+	runtime.ReadMemStats(&m)
+	t.Logf("%.2f MiB allocated", float64(m.TotalAlloc-before)/(1<<20))
+	if len(out) != 1 || len(out[0].evidence) > maxEvidence || m.TotalAlloc-before > 4<<20 {
+		t.Errorf("%d findings, evidence %d bytes, %.1f MiB allocated", len(out), len(out[0].evidence), float64(m.TotalAlloc-before)/(1<<20))
 	}
 }

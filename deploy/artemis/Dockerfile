@@ -1,8 +1,8 @@
 # Berite's Artemis image: CERT Polska's Artemis 4.0.0 (BSD-3-Clause), which upstream runs as 54 root containers, cut
 # down to one non-root sandbox per scan run: the six modules Berite runs, Valkey and PostgreSQL for run.py to start on
 # loopback, and katana for the injection checks' crawl.
-# Build: COMPOSE_PROFILES=artemis docker compose build artemis (or: docker build -t berite-artemis:4.0.0-b6 deploy/artemis)
-# Gate:  grype docker:berite-artemis:4.0.0-b6 --fail-on high
+# Build: COMPOSE_PROFILES=artemis docker compose build artemis (or: docker build -t berite-artemis:4.0.0-b7 deploy/artemis)
+# Gate:  grype docker:berite-artemis:4.0.0-b7 --fail-on high
 # Pins: base images by digest; apk packages by version; Artemis by sha256; its Python packages (requirements.txt) and
 #   the build tools for its two sdist-only ones (build.txt) by version and sha256, regenerated as requirements.in and
 #   build.in say; katana by version, verified by the go command against go.sum / sum.golang.org.
