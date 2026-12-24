@@ -96,12 +96,13 @@ tbody tr.is-selected td:first-child { box-shadow: inset 2px 0 var(--brand); }
 .rowbtn { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; padding: 0; border: 0; background: none; color: var(--text); font-weight: 500; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 tbody tr:hover .rowbtn { text-decoration: underline; text-underline-offset: 3px; }
 /* Location gives way first (its path ellipsizes) and sub-lines may break, so the table fits beside the detail rail */
-.work .c-loc { width: 22%; max-width: 0; }
+.c-loc { width: 22%; max-width: 0; }
 /* between the stacked layout and ~1176 px, beside the detail rail Location shrank to an empty column under a clipped header; the detail shows it */
 @container canvas (min-width: 981px) and (max-width: 1175px) { .work .c-loc { display: none; } }
 .work td .sub { overflow-wrap: anywhere; }
-.c-loc .mono { display: block; max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-loc .mono { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-loc .tail { direction: rtl; text-align: left; } /* a long path is cut at its start, so file:line stays visible; <bdi> keeps the text LTR */
+.c-loc.cloud .mono { direction: ltr; white-space: normal; overflow-wrap: anywhere; } /* "Deployment/web" means nothing half cut: it wraps */
 .c-src { white-space: nowrap; }
 td .sub.phone { display: none; }
 .c-seen, .c-seen .sub { white-space: nowrap; }

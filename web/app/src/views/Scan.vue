@@ -319,7 +319,7 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
                 <RouterLink class="rowlink" :to="{ path: '/findings', query: { repo, status: 'all', f: String(f.id) } }">{{ findingTitle(f) }}</RouterLink>
                 <span class="sub mono">{{ kindName(f.kind) }}<template v-if="rowNote(f)"> · <span :class="{ nobr: f.kind !== 'cloud' }">{{ rowNote(f) }}</span></template><template v-if="reachText(f)"> · <span v-if="f.reachable" class="tag">Reachable</span><span v-else class="nobr">Not reachable</span></template><template v-if="f.status !== 'open'"> · {{ statusText(f) }}</template></span>
               </td>
-              <td class="c-loc"><span class="mono" :class="{ tail: !f.purl }" :title="where(f)"><bdi>{{ where(f) || '—' }}</bdi></span></td>
+              <td class="c-loc" :class="{ cloud: f.kind === 'cloud' }"><span class="mono" :class="{ tail: !f.purl }" :title="where(f)"><bdi>{{ where(f) || '—' }}</bdi></span></td>
               <td class="c-src"><span v-if="f.sources.length > 1" class="tag">{{ f.sources.length }} sources</span><span v-else class="mono muted">{{ f.sources[0]?.scanner ?? f.scanner }}</span></td>
             </tr>
           </tbody>

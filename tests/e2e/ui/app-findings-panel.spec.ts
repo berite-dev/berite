@@ -163,6 +163,24 @@ test('FP-06 a list narrowed under 600px shows two-line rows; a 390 phone has the
   await noHScroll(page);
 });
 
+test('FP-06b Location shows a cluster object whole, and grows with the list', async ({ page }) => {
+  await stub(page);
+  const f = { ...FINDINGS[0], asset: 'kubernetes', kind: 'cloud', purl: null, file: null, account: 'made-up-cluster', region: 'kube-system', resource: 'Deployment/hostpath-provisioner', description: 'Deployment/hostpath-provisioner fails "Made-up check"', scanner: 'kubescape', rule_id: 'C-0000', sources: [{ scanner: 'kubescape', rule_id: 'C-0000' }] };
+  await page.route(/\/v1\/findings(\?|$)/, (r: Route) => r.fulfill({ json: { findings: /status=open/.test(r.request().url()) ? [f] : [] } }));
+  await signIn(page);
+  await ready(page);
+  const loc = page.locator('[data-id="1"] .c-loc');
+  await expect(loc).toBeHidden(); // no room beside the detail at 1280: the detail names it
+  const widths = [];
+  for (const width of [1440, 2200]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(loc).toContainText('Deployment/hostpath-provisioner');
+    for (const s of await loc.locator('.mono').all()) expect(await s.evaluate((e) => e.scrollWidth - e.clientWidth), `cut at ${width}`).toBeLessThanOrEqual(0);
+    widths.push((await loc.locator('.mono').first().boundingBox())!.width);
+  }
+  expect(widths[1]).toBeGreaterThan(widths[0]);
+});
+
 test('FP-07 a 900px window stacks the detail: no divider and no Expand', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 800 });
   await open(page);
