@@ -54,8 +54,19 @@ var kubeFixes = func() (m map[string]string) {
 	if err := json.Unmarshal(kubeFixesJSON, &m); err != nil {
 		panic(err)
 	}
+	for id, s := range m {
+		m[id] = kubeException.ReplaceAllStringFunc(s, func(v string) string {
+			if v[0] == 'U' {
+				return "Ignore this finding if it is intended"
+			}
+			return "ignore this finding if it is intended"
+		})
+	}
 	return m
 }()
+
+// kubeException is Kubescape's own way to silence a result; in Berite you ignore the finding.
+var kubeException = regexp.MustCompile(`[Uu]se (the )?exception mechanism[^.]*|define appropriate exception`)
 
 //go:embed kubescape_fixes.json
 var kubeFixesJSON []byte
@@ -384,7 +395,7 @@ func (k *kubeScan) results(dec *json.Decoder, add func(cloudReport) error) error
 			}
 			rep := cloudReport{check: c.ControlID, title: m.name, severity: wordSeverity(c.Severity), service: m.category, region: ns,
 				resource: resource, status: fmt.Sprintf("%s fails %q", short, m.name), compliance: m.compliance,
-				remediation: strings.TrimSpace(kubeFixes[c.ControlID]+"\n"+strings.Join(steps, "\n")) + more,
+				remediation: strings.TrimSpace(strings.Join(steps, "\n") + more + "\n\n" + kubeFixes[c.ControlID]),
 				refs:        []string{"https://kubescape.io/docs/controls/" + strings.ToLower(c.ControlID) + "/"}}
 			for _, p := range []*string{&rep.status, &rep.remediation, &rep.resource, &rep.region} {
 				*p = cut(Inert(strings.ToValidUTF8(strings.ReplaceAll(*p, "\x00", ""), ""), 4000), 4000)

@@ -49,8 +49,9 @@ func TestParseKubescape(t *testing.T) {
 	}
 	r = got["C-0057 Deployment/shop-weak"]
 	if r.severity != "high" || r.service != "Workload" || r.title != "Privileged container" || r.region != "berite-k8s-lab" ||
-		!strings.HasPrefix(r.remediation, "Remove privileged capabilities by setting") ||
-		!strings.Contains(r.remediation, "\n* Remove `spec.template.spec.containers[0].securityContext.privileged`") ||
+		!strings.HasPrefix(r.remediation, "* Remove `spec.template.spec.containers[0].securityContext.capabilities.add[0]`\n"+
+			"* Remove `spec.template.spec.containers[0].securityContext.privileged`\n\nRemove privileged capabilities by setting") ||
+		!strings.HasSuffix(r.remediation, " Ignore this finding if it is intended.") ||
 		!slices.Equal(r.refs, []string{"https://kubescape.io/docs/controls/c-0057/"}) {
 		t.Errorf("privileged: %+v", r)
 	}
@@ -77,13 +78,13 @@ func TestParseKubescape(t *testing.T) {
 	}
 }
 
-// Every control of the frameworks in the image has a text that says what to do.
+// Every control of the frameworks in the image has a text that says what to do, and none names Kubescape's exceptions.
 func TestKubeFixes(t *testing.T) {
 	if len(kubeFixes) < 40 {
 		t.Fatalf("%d texts", len(kubeFixes))
 	}
 	for id, s := range kubeFixes {
-		if !kubeControl.MatchString(id) || len(s) < 20 {
+		if !kubeControl.MatchString(id) || len(s) < 20 || strings.Contains(s, "exception") {
 			t.Errorf("%s: %q", id, s)
 		}
 	}
