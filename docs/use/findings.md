@@ -1,12 +1,12 @@
 ---
-revision_date: 2026-12-21
+revision_date: 2026-12-24
 ---
 
 # Findings
 
 A finding is one problem in one place: a vulnerable package in a lockfile, a secret on a line, a missing header on a web app. When several scanners report the same problem, Berite keeps one finding and lists every scanner under its sources.
 
-In the app, open **Findings** and select a finding. Its details open on the right, with the scanners it was merged from under **Merged from**. Drag the divider between the list and the details to widen them, or focus it and use the arrow keys (this browser keeps the width); **Expand** shows the finding alone at full width, and **Back to findings** or Esc brings the list back. Under **Merged from**, if your administrator turned it on, [AI assist](ai-assist.md) can explain the finding, suggest a fix or give a triage hint.
+In the app, open **Findings** and select a finding. Its details open on the right, with the scanners it was merged from under **Merged from**. Drag the divider between the list and the details to widen them, or focus it and use the arrow keys (this browser keeps the width). The columns of the list work the same way: drag the edge between two column names, or focus it and use the arrow keys, and double-click it (or press Enter) to go back to automatic widths. **Expand** shows the finding alone at full width, and **Back to findings** or Esc brings the list back. Under **Merged from**, if your administrator turned it on, [AI assist](ai-assist.md) can explain the finding, suggest a fix or give a triage hint.
 
 === "Dependency"
 

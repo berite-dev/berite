@@ -146,6 +146,16 @@ td .sub.phone { display: none; }
 .resizer:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; border-radius: var(--radius); }
 .grip { position: sticky; top: calc(50svh - 16px); display: block; width: 8px; height: 32px; margin: 0 auto; border: 1px solid var(--control); border-radius: 4px; background: var(--surface); }
 .resizer:hover .grip, .resizer:active .grip { border-color: var(--brand); }
+/* columns the reader dragged: their widths hold, and text wraps in a narrow one instead of running into the next */
+.list.sized table { table-layout: fixed; }
+.list.sized .c-loc { max-width: none; }
+.list.sized :is(.c-src, .c-seen, .c-seen .sub) { white-space: normal; overflow-wrap: anywhere; }
+/* a column's right edge: the same 24px target and rule as the divider, in the header only */
+.list th { position: relative; }
+.col-edge { position: absolute; z-index: 1; inset: 0 -12px 0 auto; width: 24px; cursor: col-resize; touch-action: none; user-select: none; }
+.col-edge::before { content: ""; position: absolute; inset: 10px 11px 10px 12px; background: var(--control); }
+.col-edge:hover::before, .col-edge:focus-visible::before, .col-edge:active::before { inset: 4px 11px; background: var(--brand); }
+.col-edge:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; border-radius: var(--radius); }
 /* Expand: the detail alone at full width, a readable measure, the list back on Back or Esc */
 .work.full { grid-template-columns: minmax(0, 1fr); }
 .work.full .list { display: none; }

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, watchEffect, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, all, triage, getRepos, usePoll } from '../api.js'
 import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal, VERDICTS, focusId } from '../format.js'
@@ -53,7 +53,6 @@ const detailW = ref(Number.isFinite(stored) && stored > 0 ? stored : 360) // the
 // the width reaches the CSS through a constructed stylesheet: the app keeps style attributes out of the DOM (APP-CSP)
 const widthSheet = new CSSStyleSheet()
 document.adoptedStyleSheets = [...document.adoptedStyleSheets, widthSheet]
-watch(detailW, (w) => widthSheet.replaceSync(`.work { --detail-w: ${w}px; }`), { immediate: true })
 onUnmounted(() => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== widthSheet) })
 const workW = ref(0)
 const ro = new ResizeObserver(([e]) => { workW.value = e.contentRect.width })
@@ -66,14 +65,16 @@ function setDetailW(w) {
   detailW.value = Math.round(Math.min(detailMax.value, Math.max(DETAIL_MIN, w)))
   localStorage.setItem('berite.detailWidth', detailW.value)
 }
-function dragDetail(e) {
+function drag(e, move) {
   if (!e.isPrimary || e.button) return // a second finger or the right button doesn't drag
   const sep = e.currentTarget
-  const right = work.value.getBoundingClientRect().right
-  const move = (ev) => setDetailW(right - ev.clientX - 8)
   sep.setPointerCapture(e.pointerId)
   sep.addEventListener('pointermove', move)
   sep.addEventListener('lostpointercapture', () => sep.removeEventListener('pointermove', move), { once: true })
+}
+function dragDetail(e) {
+  const right = work.value.getBoundingClientRect().right
+  drag(e, (ev) => setDetailW(right - ev.clientX - 8))
 }
 function keyDetail(e) {
   const step = { ArrowLeft: 40, ArrowRight: -40, Home: -Infinity, End: Infinity }[e.key]
@@ -83,6 +84,57 @@ async function expand() {
   expanded.value = true
   await nextTick()
   document.getElementById('detail-title')?.focus()
+}
+
+// The list's columns: dragging the edge between two (or the arrow keys on it) moves width from one to the other, so the
+// table always fits; Finding takes what the others leave. Kept in this browser; without it, or with only Severity and
+// Finding on screen, the browser sizes them. Text wraps in a column dragged narrow. No-drag way to a cut text (WCAG 2.5.7): the row's detail has it whole.
+const COLS = { severity: ['Severity', 88, ''], finding: ['Finding', 200, ''], location: ['Location', 110, 'c-loc'], source: ['Reported by', 94, 'c-src'],
+  seen: ['Last seen', 110, 'c-seen n'], status: ['Status', 80, 'c-status'] } // name, narrowest px, class
+const colMin = (k) => COLS[k][1]
+const cols = computed(() => Object.entries(COLS).filter(([k]) => k !== 'status' || q.value.status !== 'open'))
+const colStore = ref(null) // px by column, as the reader left them
+try { colStore.value = JSON.parse(localStorage.getItem('berite.columns')) } catch { /* not ours: automatic */ }
+const head = ref(null)
+const listW = ref(0)
+const colNow = ref({}) // px on screen, only the columns shown at this width, in order
+const colRo = new ResizeObserver(() => {
+  if (!head.value) return
+  listW.value = head.value.closest('.list').clientWidth
+  colNow.value = Object.fromEntries([...head.value.children].filter((th) => th.offsetWidth).map((th) => [th.dataset.col, th.offsetWidth]))
+})
+const vCol = { mounted: (el) => colRo.observe(el), unmounted: (el) => colRo.unobserve(el) }
+onUnmounted(() => colRo.disconnect())
+// a narrower list takes the stored widths' surplus back in proportion; null = automatic
+const colFit = computed(() => {
+  const ks = Object.keys(colNow.value).filter((k) => k !== 'finding')
+  const room = ks.reduce((n, k) => n - colMin(k), listW.value - colMin('finding'))
+  if (!colStore.value || ks.length < 2 || room < 0) return null
+  const extra = ks.map((k) => Math.max(0, (Number(colStore.value[k]) || 160) - colMin(k)))
+  const scale = Math.min(1, room / (extra.reduce((a, b) => a + b, 0) || 1))
+  return ks.map((k, i) => [k, Math.floor(colMin(k) + extra[i] * scale)])
+})
+watchEffect(() => widthSheet.replaceSync(`.work { --detail-w: ${detailW.value}px; }`
+  + (colFit.value ?? []).map(([k, w]) => `.list.sized th[data-col="${k}"] { width: ${w}px; }`).join('')))
+// column → the one after it on screen; the last has no edge, nor have the two columns of a narrow list
+const colNext = computed(() => { const ks = Object.keys(colNow.value); return ks.length < 3 ? {} : Object.fromEntries(ks.slice(0, -1).map((k, i) => [k, ks[i + 1]])) })
+const colMax = (k) => Math.max(colNow.value[k], colNow.value[k] + colNow.value[colNext.value[k]] - colMin(colNext.value[k]))
+function moveEdge(k, dx, from = colNow.value, next = colNext.value[k]) {
+  const d = Math.round(Math.max(Math.min(0, colMin(k) - from[k]), Math.min(Math.max(0, from[next] - colMin(next)), dx)))
+  colStore.value = { ...colStore.value, ...from, [k]: from[k] + d, [next]: from[next] - d }
+  localStorage.setItem('berite.columns', JSON.stringify(colStore.value))
+}
+function dragEdge(e, k) {
+  const from = colNow.value, next = colNext.value[k], x = e.clientX
+  drag(e, (ev) => moveEdge(k, ev.clientX - x, from, next))
+}
+function keyEdge(e, k) {
+  const step = { ArrowLeft: -20, ArrowRight: 20, Home: -Infinity, End: Infinity }[e.key]
+  if (step) { e.preventDefault(); moveEdge(k, step) } else if (e.key === 'Enter') autoCols()
+}
+function autoCols() {
+  colStore.value = null
+  localStorage.removeItem('berite.columns')
 }
 
 // filters live in the URL, so a scan can link to its repository's findings
@@ -404,17 +456,19 @@ async function back() {
       </div>
 
       <div ref="work" class="work" :class="{ full: expanded && selected }">
-        <div class="list panel">
+        <div class="list panel" :class="{ sized: colFit }">
           <table>
             <caption class="sr-only">Findings, {{ q.sort === 'risk' ? 'most urgent' : 'most severe' }} first. Choose one to see its details.</caption>
             <thead>
-              <tr>
-                <th scope="col">Severity</th>
-                <th scope="col">Finding</th>
-                <th scope="col" class="c-loc">Location</th>
-                <th scope="col" class="c-src">Reported by</th>
-                <th scope="col" class="c-seen n">Last seen</th>
-                <th v-if="q.status !== 'open'" scope="col" class="c-status">Status</th>
+              <tr ref="head">
+                <th v-for="[k, [name, , cls]] in cols" :key="k" v-col scope="col" :class="cls" :data-col="k" :aria-labelledby="`col-${k}`">
+                  <span :id="`col-${k}`">{{ name }}</span>
+                  <!-- the same ARIA splitter as the detail's: drag, arrow keys, Home and End; a double-click or Enter = automatic widths -->
+                  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a focusable separator with a value is the ARIA splitter widget; the plugin counts every separator as static -->
+                  <div v-if="colNext[k]" class="col-edge" role="separator" tabindex="0" aria-orientation="vertical" :aria-label="`Width of the ${name} column`"
+                    :aria-valuenow="colNow[k]" :aria-valuetext="`${colNow[k]} pixels`" :aria-valuemin="Math.min(colMin(k), colNow[k])" :aria-valuemax="colMax(k)"
+                    @pointerdown="dragEdge($event, k)" @keydown="keyEdge($event, k)" @dblclick="autoCols" />
+                </th>
               </tr>
             </thead>
             <tbody v-if="!findings">
