@@ -149,7 +149,7 @@ To turn it off, upgrade with `taiga.enabled: false`, `url: ""` and `files.taigaC
 
 ## Chat alerts and commands
 
-Read [Chat alerts and commands](../../use/chatops.md) first: it sets up the bots, tokens and ids in Mattermost, Zulip or Matrix. Add the tokens to `.env` and replace `berite-env`, as in [Change a secret](#change-a-secret), and a private CA as `chat-ca.pem`, as in [Add a file](#add-a-file). Then write a values file, here `chat.yaml` (Mattermost), and upgrade with it and every values file you installed with, as for OpenProject:
+Read [Chat alerts and commands](../../use/chatops/index.md) first: it sets up the bots, tokens and ids in Mattermost, Zulip or Matrix. Add the tokens to `.env` and replace `berite-env`, as in [Change a secret](#change-a-secret), and a private CA as `chat-ca.pem`, as in [Add a file](#add-a-file). Then write a values file, here `chat.yaml` (Mattermost), and upgrade with it and every values file you installed with, as for OpenProject:
 
 ```yaml
 chat:

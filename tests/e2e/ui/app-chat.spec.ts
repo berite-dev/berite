@@ -39,7 +39,7 @@ const rows = async (page: Page) => Object.fromEntries(await page.locator('.chat 
 /** Every link in the panel: Berite's own docs and scan pages only. */
 async function linksAreOurs(page: Page) {
   for (const href of await page.locator('.chat a').evaluateAll((as) => as.map((a) => a.getAttribute('href') ?? '')))
-    expect(href, 'a link of the panel').toMatch(/^(\/docs\/use\/chatops\/#[a-z-]+|#\/scans\/\d+)$/);
+    expect(href, 'a link of the panel').toMatch(/^(\/docs\/use\/chatops\/(matrix\/)?(#[a-z-]+)?|#\/scans\/\d+)$/);
 }
 const shot = async (page: Page, name: string) => {
   if (!OUT) return;
@@ -219,7 +219,7 @@ test('Matrix, healthy: listening with the last sync, the alert sent, a link to t
   await expect(page.locator('.chat .conn')).toHaveText(['On', 'Listening']);
   await expect(page.locator('.chat .conn')).toHaveClass(['conn on', 'conn on']);
   await expect(page.locator('.chat [role="status"]')).toHaveCount(2);
-  expect(await hrefs(page)).toEqual(['/docs/use/chatops/#matrix', '/docs/use/chatops/#alerts', '#/scans/41', '/docs/use/chatops/#commands']);
+  expect(await hrefs(page)).toEqual(['/docs/use/chatops/matrix/', '/docs/use/chatops/#alerts', '#/scans/41', '/docs/use/chatops/#commands']);
   await axe0(page, 'matrix listening');
 });
 
@@ -249,6 +249,7 @@ test('Matrix, encrypted rooms: the alert room and a listed room are named, the l
   const r = await rows(page);
   expect(r['Last alert']).toMatch(new RegExp(`^Failed for scan 41 at ${DATE}\\. The alert room is encrypted: Berite sends nothing there\\. Use an unencrypted room\\. Troubleshooting$`));
   expect(r.Commands).toBe(`Listening ${WHO} A listed room is encrypted: Berite can’t read it. Use an unencrypted room. Troubleshooting How commands work`);
+  expect((await hrefs(page)).filter((h) => h!.endsWith('#troubleshooting'))).toEqual(Array(2).fill('/docs/use/chatops/matrix/#troubleshooting'));
   await expect(page.locator('.chat .conn')).toHaveClass(['conn on', 'conn off']); // listening, but not every room
   await axe0(page, 'matrix encrypted');
 });
@@ -327,7 +328,7 @@ for (const width of [1280, 390]) {
     for (const [name, body] of states) {
       s.body = body;
       await page.reload();
-      await expect(page.locator('.chat a').first()).toHaveAttribute('href', '/docs/use/chatops/#matrix');
+      await expect(page.locator('.chat a').first()).toHaveAttribute('href', '/docs/use/chatops/matrix/');
       await noHScroll(page);
       await linksAreOurs(page);
       await axe0(page, `matrix ${name} ${width}`);

@@ -28,7 +28,8 @@ const SYNC = {
   chat_not_joined: 'Berite isn’t in a listed room: invite the bot.',
 }
 const SERVERS = { mattermost: 'Mattermost', zulip: 'Zulip', matrix: 'Matrix' }
-const DOCS = '/docs/use/chatops/' // the docs card's page, docs/use/chatops.md
+const DOCS = '/docs/use/chatops/' // docs/use/chatops/index.md; Matrix's own reasons are on matrix.md
+const TROUBLE = computed(() => `${DOCS}${matrix.value ? 'matrix/' : ''}#troubleshooting`)
 
 const chat = ref(null) // null = loading
 const error = ref('')
@@ -85,15 +86,15 @@ const cmdConn = computed(() => (cmdState.value === 'Not known yet' ? ''
     <!-- one line per dd: Vue drops the whitespace between tags across a line break -->
     <dl v-else class="facts">
       <dt>Server</dt>
-      <dd>{{ SERVERS[chat.server] ?? chat.server }} at <span class="mono">{{ chat.host }}</span><template v-if="matrix">{{ ' ' }}<a :href="`${DOCS}#matrix`">Set up Matrix</a></template></dd>
+      <dd>{{ SERVERS[chat.server] ?? chat.server }} at <span class="mono">{{ chat.host }}</span><template v-if="matrix">{{ ' ' }}<a :href="`${DOCS}matrix/`">Set up Matrix</a></template></dd>
       <dt>Alerts</dt>
       <dd><span class="conn" :class="conn(alertsOn)">{{ alertsState }}</span> <span class="hint">{{ alertsText }}</span> <a :href="`${DOCS}#alerts`">How alerts work</a></dd>
       <template v-if="last || alerts.on">
         <dt>Last alert</dt>
-        <dd><p role="status"><template v-if="!last">None yet.</template><template v-else><strong v-if="failed" class="no">Failed for</strong><template v-else>Sent for</template> <RouterLink v-if="Number.isInteger(last.scan_id)" :to="`/scans/${last.scan_id}`">scan {{ last.scan_id }}</RouterLink><template v-else>a scan</template> at <span class="mono">{{ when(last.at) }}</span>.<template v-if="failed">{{ ' ' }}{{ errText(last.error) }} <span v-if="last.message" class="op-msg">{{ last.message }}</span> <a :href="`${DOCS}#troubleshooting`">Troubleshooting</a></template></template></p></dd>
+        <dd><p role="status"><template v-if="!last">None yet.</template><template v-else><strong v-if="failed" class="no">Failed for</strong><template v-else>Sent for</template> <RouterLink v-if="Number.isInteger(last.scan_id)" :to="`/scans/${last.scan_id}`">scan {{ last.scan_id }}</RouterLink><template v-else>a scan</template> at <span class="mono">{{ when(last.at) }}</span>.<template v-if="failed">{{ ' ' }}{{ errText(last.error) }} <span v-if="last.message" class="op-msg">{{ last.message }}</span> <a :href="TROUBLE">Troubleshooting</a></template></template></p></dd>
       </template>
       <dt>Commands</dt>
-      <dd v-if="matrix && cmd.on"><p role="status"><span class="conn" :class="cmdConn">{{ cmdState }}</span> <span class="hint">{{ who }} {{ syncText }}</span> <span v-if="sync.error && sync.message" class="op-msg">{{ sync.message }}</span> <a v-if="sync.error || !listening" :href="`${DOCS}#troubleshooting`">Troubleshooting</a> <a :href="`${DOCS}#commands`">How commands work</a></p></dd>
+      <dd v-if="matrix && cmd.on"><p role="status"><span class="conn" :class="cmdConn">{{ cmdState }}</span> <span class="hint">{{ who }} {{ syncText }}</span> <span v-if="sync.error && sync.message" class="op-msg">{{ sync.message }}</span> <a v-if="sync.error || !listening" :href="TROUBLE">Troubleshooting</a> <a :href="`${DOCS}#commands`">How commands work</a></p></dd>
       <dd v-else><span class="conn" :class="cmdConn">{{ cmdState }}</span> <span class="hint">{{ cmdText }}</span> <a :href="`${DOCS}#commands`">How commands work</a></dd>
     </dl>
   </section>

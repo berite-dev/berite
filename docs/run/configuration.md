@@ -89,7 +89,7 @@ Dormant until you set them. Read [Repositories and pull requests](../use/reposit
 | `BERITE_GITEA_TOKEN` | worker | empty | Access token of Berite's Gitea or Forgejo user, for private clones and pull request feedback. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GITEA_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the Gitea or Forgejo webhook. Empty: `/v1/hooks/gitea` answers `404`. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GIT_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your GitLab's, Gitea's or Forgejo's HTTPS certificate, for example `/etc/berite/git-ca.pem`. Covers both: put both CAs in the file if they differ. Needs `BERITE_GITLAB_URL` or `BERITE_GITEA_URL`. Trusted only for the hosts in those two settings, next to the public CAs; github.com, the vulnerability data update and cloud scans never trust it. For gitlab.com, leave `BERITE_GITLAB_URL` empty, or gitlab.com trusts the CA too. Certificates only: a file that also holds a private key is refused. The path must be plain, without `..` or `.`. Compose mounts it read-only at the same path, and a path that doesn't exist stops `docker compose up`. See [A private certificate authority](../use/repositories/index.md#a-private-certificate-authority). |
-| `BERITE_PUBLIC_URL` | api, worker | empty | The URL your team opens Berite at. Pull request statuses and comments, and [chat alerts and replies](../use/chatops.md), link to `<url>/app/#/scans/<id>`, and [OpenProject work packages](../use/openproject.md) and [Taiga issues](../use/taiga.md) to `<url>/app/#/findings?f=<id>&status=all`. |
+| `BERITE_PUBLIC_URL` | api, worker | empty | The URL your team opens Berite at. Pull request statuses and comments, and [chat alerts and replies](../use/chatops/index.md), link to `<url>/app/#/scans/<id>`, and [OpenProject work packages](../use/openproject.md) and [Taiga issues](../use/taiga.md) to `<url>/app/#/findings?f=<id>&status=all`. |
 | `BERITE_REPO_MAX_BYTES` | worker | `2147483648` (2 GiB) | Largest repository tree a scan checks out, and the most a folder scan copies of the files Git tracks. Bigger fails with `repo_too_large`. |
 | `BERITE_REPO_MAX_FILES` | worker | `300000` | Most files a scanned repository may have. More fails with `repo_too_large`. |
 | `BERITE_GIT_NETWORK` | worker, docker-guard | `berite_git` | The internal Docker network clone containers join. Compose creates it. |
@@ -175,7 +175,7 @@ Send to Taiga uses the same worker connection as Send to OpenProject: a worker `
 
 ## Chat
 
-Off until you set `BERITE_CHAT`. Then Berite posts an alert to one Mattermost or Zulip channel, or one Matrix room, when a scan finds new critical or high findings, and answers `status` and `scan` commands from the channels or rooms you list. Read [Chat alerts and commands](../use/chatops.md) first: it needs a webhook and a slash command (Mattermost), two bots (Zulip) or a bot account and an unencrypted room (Matrix), and, for Zulip, a reverse proxy rule.
+Off until you set `BERITE_CHAT`. Then Berite posts an alert to one Mattermost or Zulip channel, or one Matrix room, when a scan finds new critical or high findings, and answers `status` and `scan` commands from the channels or rooms you list. Read [Chat alerts and commands](../use/chatops/index.md) first: it needs a webhook and a slash command (Mattermost), two bots (Zulip) or a bot account and an unencrypted room (Matrix), and, for Zulip, a reverse proxy rule.
 
 The worker reaches the chat server only through `git-api-proxy`, which lets through the host and port of `BERITE_CHAT_URL` and nothing else. Turn it on with `chat` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,chat`; `git` and `openproject` start it too. Mattermost and Zulip commands come in through your reverse proxy at `/v1/hooks/mattermost` or `/v1/hooks/zulip`, so the api needs no way out. On Matrix nothing comes in: the worker reads the listed rooms from the homeserver, through `git-api-proxy` too.
 
@@ -196,7 +196,7 @@ The worker reaches the chat server only through `git-api-proxy`, which lets thro
 
 Alerts run on the worker's third database connection, which OpenProject also uses: a worker `DATABASE_URL` of your own needs `pool_max_conns=4` or more.
 
-**What leaves your machine:** for each scan with new critical or high findings, one message with the scan id, what was scanned, and the severity, title and location of at most 5 of them, plus a link to Berite. Command replies carry a repository scan's state and counts. On Matrix the worker also asks the homeserver for the listed rooms' new messages. Never code, evidence, descriptions or secrets. The full list is in [What's sent](../use/chatops.md#whats-sent). The host is listed in [What leaves your network](outbound.md).
+**What leaves your machine:** for each scan with new critical or high findings, one message with the scan id, what was scanned, and the severity, title and location of at most 5 of them, plus a link to Berite. Command replies carry a repository scan's state and counts. On Matrix the worker also asks the homeserver for the listed rooms' new messages. Never code, evidence, descriptions or secrets. The full list is in [What's sent](../use/chatops/index.md#whats-sent). The host is listed in [What leaves your network](outbound.md).
 
 ## Scanner images
 

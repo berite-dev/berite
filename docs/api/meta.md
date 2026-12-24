@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-24
 ---
 
 # Meta and outbound
@@ -35,7 +35,7 @@ If you run a modified Berite, set `BERITE_SOURCE_URL` to where your version's so
 
 ## Chat
 
-`GET /v1/chat` says whether [chat alerts and commands](../use/chatops.md) are on and how the last alert went. It needs the token. While `BERITE_CHAT` is empty:
+`GET /v1/chat` says whether [chat alerts and commands](../use/chatops/index.md) are on and how the last alert went. It needs the token. While `BERITE_CHAT` is empty:
 
 ```console
 $ curl -s -H "$auth" http://127.0.0.1:8080/v1/chat
@@ -60,7 +60,7 @@ With Matrix (a test install with its homeserver at `matrix.example.org:8443`), t
 | `host` | `BERITE_CHAT_URL`'s host and port |
 | `alerts.token_set` | Whether the worker has `BERITE_CHAT_ALERT_TOKEN`; `null` until a worker has started with chat on |
 | `alerts.on` | `true` when `token_set` is; on Matrix, when the worker also has `BERITE_CHAT_ALERT_CHANNEL` |
-| `alerts.last` | The last alert, or `null` before the first: its `scan_id`, `status` (`sent` or `failed`), `error` (`chat_auth`, `chat_rejected`, `chat_cert`, `chat_unreachable` or `chat_error`, and on Matrix `chat_encrypted` or `chat_not_joined`; [what each means](../use/chatops.md#troubleshooting)), the chat server's `message` (at most 300 characters, the key hidden) and `at` |
+| `alerts.last` | The last alert, or `null` before the first: its `scan_id`, `status` (`sent` or `failed`), `error` (`chat_auth`, `chat_rejected`, `chat_cert`, `chat_unreachable` or `chat_error`, and on Matrix `chat_encrypted` or `chat_not_joined`; [what each means](../use/chatops/index.md#troubleshooting)), the chat server's `message` (at most 300 characters, the key hidden) and `at` |
 | `commands.on` | Whether the api has `BERITE_CHAT_COMMAND_TOKEN`; on Matrix, whether the worker has the token and `BERITE_CHAT_CHANNELS` lists a room |
 | `commands.channels`, `commands.users` | How many ids `BERITE_CHAT_CHANNELS` and `BERITE_CHAT_USERS` hold. The ids and tokens themselves are never shown. |
 | `sync` | Matrix only: the worker's reading of the listed rooms. `at` is when the homeserver last answered it (`null` before the first answer); it answers at least every 30 seconds. `error` and `message` are why the worker isn't reading, or a listed room it can't read (`chat_encrypted`, `chat_not_joined`), with the same classes as `alerts.last.error`; `null` when all is well. |

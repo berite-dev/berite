@@ -50,7 +50,12 @@ nav = [
       "use/openproject.md",
       "use/taiga.md",
     ] },
-    "use/chatops.md",
+    { "Chat alerts and commands" = [
+      "use/chatops/index.md",
+      "use/chatops/mattermost.md",
+      "use/chatops/zulip.md",
+      "use/chatops/matrix.md",
+    ] },
     "use/coverage-gaps.md",
     "use/exports.md",
     { "Repositories and pull requests" = [
