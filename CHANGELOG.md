@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/berite-dev/berite/compare/v0.11.6...v0.12.0) (2026-12-24)
+
+
+### Features
+
+* **scan:** check kubernetes clusters with kubescape ([#218](https://github.com/berite-dev/berite/issues/218)) ([5da51a4](https://github.com/berite-dev/berite/commit/5da51a4b760af8aae58ab2b92bd1aef337a8c95c))
+
 ## [0.11.6](https://github.com/berite-dev/berite/compare/v0.11.5...v0.11.6) (2026-12-22)
 
 
