@@ -371,6 +371,23 @@ Python packages in the Artemis image
   /usr/local/lib/python3.13/site-packages
   Used for:  running Artemis, its task queue and its database migrations
 
+Kubescape 4.0.23
+  Copyright: The Kubescape authors (a CNCF project)
+  Licence:   Apache-2.0
+             https://github.com/kubescape/kubescape/blob/v4.0.23/LICENSE
+  URL:       https://github.com/kubescape/kubescape
+  Used for:  read-only checks of the Kubernetes cluster you connect; we copy
+             the upstream release binary into our own image
+
+Kubescape regolibrary 2.0.39
+  Copyright: The Kubescape authors (a CNCF project)
+  Licence:   Apache-2.0
+             https://github.com/kubescape/regolibrary/blob/v2.0.39/LICENSE
+  URL:       https://github.com/kubescape/regolibrary
+  Used for:  the rules Kubescape runs (NSA, MITRE and ClusterScan), its
+             exceptions and its fix texts; we ship them in that image, and
+             reword the fix texts that name Kubescape's exceptions
+
 Prowler 5.55.0
   Copyright: Prowler (prowler-cloud) and contributors
   Licence:   Apache-2.0 (checked 2026-12-11)
