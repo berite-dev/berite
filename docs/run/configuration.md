@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-24
 ---
 
 # Configuration
@@ -115,7 +115,9 @@ Off until you set credentials. Read [Cloud accounts](../use/cloud-accounts.md) f
 | `BERITE_OCI_KEY_FILE` | worker, docker-guard | empty (off) | Absolute path of that user's API private key: PEM, RSA, not encrypted, mode `0400`, owned by `SCAN_UID`. Berite works out the fingerprint from it. |
 | `BERITE_OCI_ENDPOINT_URL` | worker | empty (real OCI) | An OCI-compatible API on the cloud network, for tests against an emulator, for example `https://floci-oci:4599`. HTTPS only: signed requests never go over plain HTTP. Needs the four OCI settings above. |
 | `BERITE_OCI_CA_FILE` | worker, docker-guard | empty | Absolute path of the PEM file of that emulator's CA, for example `/etc/berite/floci-oci-ca.pem`. Only with `BERITE_OCI_ENDPOINT_URL`. OCI scans then trust this CA instead of the public ones; no other scan does. |
-| `BERITE_CLOUD_MIN_INTERVAL` | api | `1h` | No new cloud scan of a provider within this long after its last one finished; `0` turns it off. Not passed by Compose. |
+| `BERITE_K8S_URL`, `BERITE_K8S_CLUSTER` | worker, cloud-proxy | empty (off) | The API server of the [Kubernetes cluster](../use/kubernetes.md) to scan, for example `https://10.0.0.5:6443`, and the name its findings are kept under. Set these two and the two files below, or none. |
+| `BERITE_K8S_TOKEN_FILE`, `BERITE_K8S_CA_FILE` | worker, docker-guard | empty (off) | Absolute paths of a read-only service account token (mode `0400`, owned by `SCAN_UID`) and of the cluster's CA certificate (PEM). |
+| `BERITE_CLOUD_MIN_INTERVAL` | api | `1h` | No new cloud scan of a provider within this long after its last one finished; `0` turns it off. Cluster scans don't wait. Not passed by Compose. |
 | `BERITE_CLOUD_NETWORK` | worker, docker-guard | `berite_cloud` | The internal Docker network the cloud scanner joins. Compose creates it. |
 | `BERITE_CLOUD_PROXY` | worker | `http://cloud-proxy:3128` in Compose | The allow-list proxy the cloud scanner goes through. A provider with an endpoint setting doesn't use it. |
 
@@ -218,6 +220,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_ARTEMIS_IMAGE` | `berite-artemis:4.0.0-b7` (built only with `artemis` in `COMPOSE_PROFILES`) |
 | `BERITE_GIT_IMAGE` | `berite-git:2.56.1` |
 | `BERITE_PROWLER_IMAGE` | `berite-prowler:5.55.0-b1` |
+| `BERITE_KUBESCAPE_IMAGE` | `berite-kubescape:4.0.23-b1` |
 
 `BERITE_OPENGREP_RULES` (worker, not passed by Compose) mounts a folder of code rules over the image's own, for rule development; see [Adding a code rule](../contribute/rules.md).
 
@@ -258,6 +261,7 @@ Every value is checked by the chart's `values.schema.json`; the defaults are in 
 | `cloud.enabled`, `cloud.providers` | Starts `cloud-proxy` for those providers, like the Compose profile `cloud`. |
 | `cloud.awsEndpointURL`, `cloud.azureEndpointURL`, `cloud.gcpEndpointURL`, `cloud.ociEndpointURL` | `BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BERITE_GCP_ENDPOINT_URL`, `BERITE_OCI_ENDPOINT_URL` |
 | `cloud.ociRegion` | `BERITE_OCI_REGION` |
+| `cloud.k8sURL`, `cloud.k8sCluster` | `BERITE_K8S_URL`, `BERITE_K8S_CLUSTER` |
 | `cloud.emulators` | The pods an emulator runs in, which cloud scans may reach. |
 | `ai.enabled` | Starts `ai-proxy`, like the Compose profile `ai`. |
 | `ai.baseURL`, `ai.model`, `ai.monthlyTokens`, `ai.timeout`, `ai.prNotes` | `BERITE_AI_BASE_URL`, `BERITE_AI_MODEL`, `BERITE_AI_MONTHLY_TOKENS`, `BERITE_AI_TIMEOUT`, `BERITE_AI_PR_NOTES` |

@@ -8,7 +8,7 @@ import ScanProgress from '../components/ScanProgress.vue'
 const router = useRouter()
 const scans = ref(null) // null = loading
 const error = ref('')
-const mode = ref('path') // 'path' = a directory, 'target' = a web app URL (DAST), 'image' = a local image ref, 'cloud' = a cloud account, 'repo_id' = a registered repo; also the API's field name
+const mode = ref('path') // 'path' = a directory, 'target' = a web app URL (DAST), 'image' = a local image ref, 'cloud' = a cloud account, 'kubernetes' = the worker's cluster ({cloud: 'kubernetes'}), 'repo_id' = a registered repo; else also the API's field name
 const path = ref('') // the directory, the URL, the repo's branch/commit, or the SBOM's product
 const cloud = ref('aws')
 const repoId = ref('')
@@ -19,7 +19,8 @@ const mine = ref(0) // the scan started from this screen; its progress goes to t
 const live = ref('')
 // file too: the next mode's file input starts empty, so its hint must not name the last file
 watch([mode, cloud], () => { startError.value = ''; path.value = ''; file.value = null })
-const MODES = [['path', 'Directory'], ['target', 'Web app URL'], ['image', 'Container image'], ['repo_id', 'Repository'], ['cloud', 'Cloud account'], ['import', 'Import SARIF'], ['sbom', 'Import SBOM']]
+const MODES = [['path', 'Directory'], ['target', 'Web app URL'], ['image', 'Container image'], ['repo_id', 'Repository'], ['cloud', 'Cloud account'], ['kubernetes', 'Kubernetes cluster'], ['import', 'Import SARIF'], ['sbom', 'Import SBOM']]
+const provider = computed(() => ({ cloud: cloud.value, kubernetes: 'kubernetes' })[mode.value]) // the API's `cloud`; undefined in the other modes
 const FIELD = { path: 'Directory', target: 'URL', image: 'Image' }
 // Import SARIF: a file from any tool, into a directory ('' = type one) or a registered repo (its default branch)
 // Import SBOM: a CycloneDX or SPDX JSON file, under a product ('' = the name inside the SBOM)
@@ -106,14 +107,14 @@ async function submit() {
   const p = path.value.trim()
   if (mode.value === 'import') return submitImport(p)
   if (mode.value === 'sbom') return submitSbom(p)
-  const body = mode.value === 'repo_id' ? repo.value && { repo_id: repoId.value, ...(p && { ref: p }) } : mode.value === 'cloud' ? { cloud: cloud.value } : p && { [mode.value]: p }
+  const body = mode.value === 'repo_id' ? repo.value && { repo_id: repoId.value, ...(p && { ref: p }) } : provider.value ? { cloud: provider.value } : p && { [mode.value]: p }
   if (!body || starting.value) return
   starting.value = true
   startError.value = ''
   try {
     const { id } = await startScan(body)
     mine.value = id
-    live.value = `Scan ${id} of ${mode.value === 'repo_id' ? `${repo.value.full_name}@${p || 'HEAD'}${twin(repo.value.url, repoData.value.repos.map((x) => x.url))}` : mode.value === 'cloud' ? cloudName(cloud.value) : p} is queued.`
+    live.value = `Scan ${id} of ${mode.value === 'repo_id' ? `${repo.value.full_name}@${p || 'HEAD'}${twin(repo.value.url, repoData.value.repos.map((x) => x.url))}` : provider.value ? cloudName(provider.value) : p} is queued.`
     path.value = ''
     await refresh().catch(() => {}) // the scan has started: a failed list read must not say it hasn't
     kick()
@@ -247,10 +248,14 @@ const summary = computed(() => {
         <template v-else-if="mode === 'cloud'">
           <label for="scan-cloud">Provider</label>
           <select id="scan-cloud" v-model="cloud" name="cloud" class="select" aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError ? 'true' : null">
-            <option v-for="(c, k) in CLOUDS" :key="k" :value="k">{{ c[0] }}</option>
+            <option v-for="[k, c] in Object.entries(CLOUDS).filter(([k]) => k !== 'kubernetes')" :key="k" :value="k">{{ c[0] }}</option>
           </select>
           <button class="btn primary" type="submit" :aria-disabled="starting">{{ starting ? 'Starting…' : 'Start scan' }}</button>
           <p id="scan-path-hint" class="hint">Read-only checks of the {{ CLOUDS[cloud][1].toLowerCase() }} the worker’s credentials can see. The credentials stay on the worker, and the scanner reaches only the provider’s API.</p>
+        </template>
+        <template v-else-if="mode === 'kubernetes'">
+          <p id="scan-path-hint" class="hint span-all">Read-only checks of the cluster the worker is set up for: its workloads, permissions and network rules. The token stays on the worker, and the scanner reaches only that cluster’s API. It never reads Secrets.</p>
+          <button class="btn primary" type="submit" :aria-disabled="starting" aria-describedby="scan-path-hint scan-start-error">{{ starting ? 'Starting…' : 'Start scan' }}</button>
         </template>
         <template v-else>
           <label for="scan-path">{{ FIELD[mode] }}</label>

@@ -43,17 +43,20 @@ export const reveal = (s) => s && s.replace(HIDDEN, (c) => `\\u{${c.codePointAt(
 
 // cloud providers as the UI names them, with what each calls its account, resource id and region
 // (Prowler gives the Azure tenant as the account of tenant-wide Entra results; a GCP resource uid is often a numeric id)
-export const CLOUDS = { aws: ['AWS', 'Account', 'Resource ARN', 'Region'], azure: ['Azure', 'Subscription or tenant', 'Resource ID', 'Location'], gcp: ['GCP', 'Project', 'Resource', 'Region'], oci: ['OCI', 'Tenancy', 'Resource', 'Region'] }
+export const CLOUDS = { aws: ['AWS', 'Account', 'Resource ARN', 'Region'], azure: ['Azure', 'Subscription or tenant', 'Resource ID', 'Location'], gcp: ['GCP', 'Project', 'Resource', 'Region'], oci: ['OCI', 'Tenancy', 'Resource', 'Region'], kubernetes: ['Kubernetes', 'Cluster', 'Resource', 'Namespace'] }
 export const cloudName = (p) => CLOUDS[p]?.[0] ?? p
 /** "AWS · 000000000000": a cloud finding's account, or a cloud scan's accounts (none before it finished) */
 export const cloudLabel = (p, accounts) => [cloudName(p), ...(accounts ?? [])].join(' · ')
 /**
  * A cloud resource without what its row already says (account, region): arn:aws:ec2:us-east-1:123:instance/i-1 →
- * instance/i-1, an Azure id → its last type/name pair, a GCP name as is.
+ * instance/i-1, an Azure id → its last type/name pair, a GCP name as is. A Kubernetes permission ("ServiceAccount/x has
+ * ClusterRole/y through …") → who holds it.
  */
 export function shortResource(r) {
   if (!r) return ''
   if (r.startsWith('arn:')) return r.split(':').slice(5).join(':') || r
+  const k8s = /^([A-Z][A-Za-z]+\/\S+) has /.exec(r)
+  if (k8s) return k8s[1]
   const az = /\/providers\/.*?([^/]+\/[^/]+)$/.exec(r)
   return az ? az[1] : r
 }
@@ -210,7 +213,8 @@ export const findingTitle = (f) => (f.kind !== 'cloud' ? f.title : f.description
 /** The row's extra fact: a dependency's lowest fix version (fixed_in is ascending), an IaC resource, a DAST parameter, a
  * cloud finding's check (its title). A license title already names the license. */
 export function rowNote(f) {
-  if (f.kind === 'cloud') return `Check: ${f.title}`
+  // a Kubernetes finding's title already names its check, so its id
+  if (f.kind === 'cloud') return `Check: ${f.asset === 'kubernetes' ? f.rule_id : f.title}`
   if (f.kind === 'dependency') return f.fixed_in?.length ? `Fixed in ${f.fixed_in[0]}` : 'No fix known yet'
   // a missing-header rule id already ends in its header
   if (f.kind === 'dast') return f.parameter && !f.rule_id.endsWith(`:${f.parameter}`) ? `parameter ${f.parameter}` : ''
@@ -276,10 +280,11 @@ const ERRORS = {
   image_missing: 'The image was no longer in this host’s Docker when the scan started. Pull or build it again, then scan again.',
   image_too_large: 'The image is over the size or file limit (BERITE_IMAGE_MAX_BYTES, BERITE_IMAGE_MAX_FILES; 8\u00a0GiB and 500,000 files by default), so it was not scanned. Raise the limits or scan a smaller image.',
   image_unsupported: 'A layer of this image is compressed with zstd or is damaged, so Berite can’t read it and nothing was scanned. Rebuild the image with gzip layers, then scan again.',
-  cloud_not_configured: 'The worker has no credentials for this cloud provider, so nothing was checked. Set them on the worker (see “Cloud accounts” in the docs), restart it, then scan again.',
+  cloud_not_configured: 'The worker has no credentials for this cloud provider or cluster, so nothing was checked. Set them on the worker (see “Cloud accounts” or “Kubernetes clusters” in the docs), restart it, then scan again.',
   cloud_network: 'The cloud scan network (BERITE_CLOUD_NETWORK) is missing or not internal, so the scanner did not start. Fix that on the worker, then scan again.',
+  cloud_unreachable: 'The scanner could not reach the API of the cloud provider or cluster, or its certificate didn’t match, so nothing was checked. Check the address and the CA file on the worker, and that cloud-proxy runs, then scan again.',
   sbom_missing: 'The stored SBOM this rescan re-matches is gone, so nothing was checked. Import the product’s SBOM again.',
-  cloud_auth: 'The cloud provider rejected the worker’s credentials, or they have expired. Renew them on the worker, restart it, then scan again.',
+  cloud_auth: 'The cloud provider or the cluster rejected the worker’s credentials, or they have expired. Renew them on the worker, restart it, then scan again.',
 }
 // An SBOM import has no folder to make smaller; the docs say to split the SBOM.
 const SBOM_OOM = 'A scanner ran out of memory in its sandbox. The worker log names it; split the SBOM, for example one per image or service, and import each part under its own product.'

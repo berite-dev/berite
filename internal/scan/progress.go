@@ -53,7 +53,7 @@ const (
 func planned(typ, names string, cloud, image, target, ref *string) int {
 	switch {
 	case typ == "import", cloud != nil:
-		return 1 // SARIF import; Prowler
+		return 1 // SARIF import; Prowler or Kubescape
 	case typ == "sbom":
 		return 4 // Syft (the SPDX export), Grype, OSV-Scanner, Grant
 	case image != nil:

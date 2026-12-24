@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-24
 ---
 
 # What leaves your network
@@ -21,6 +21,7 @@ All of them are HTTPS on port 443 unless a port is named.
 | Azure: `login.microsoftonline.com`, `management.azure.com`, `graph.microsoft.com`, `api.loganalytics.io` and `<vault>.vault.azure.net` | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and the Azure service principal | Off |
 | Google Cloud: `<name>.googleapis.com`, one label before `googleapis.com` (sign-in, API discovery and each service the cloud scanner reads) | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and a GCP key file | Off |
 | OCI: `<service>.<region>.oraclecloud.com` for audit, database, iaas, kms, notification, objectstorage and telemetry; `<service>.<region>.oci.oraclecloud.com` for cloudguard-cp-api, events, filestorage, functions, identity, logging and query; `analytics.<region>.ocp.oraclecloud.com`, `integration.<region>.ocp.oraclecloud.com`, `<vault>-management.kms.<region>.oraclecloud.com` and `idcs-<id>.identity.oraclecloud.com` (identity domains) | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and the OCI API key settings | Off |
+| The host and port of `BERITE_K8S_URL` | The [cluster scanner](../use/kubernetes.md) (Kubescape), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and the four `BERITE_K8S_` settings | Off |
 | Your web app targets (`BERITE_DAST_TARGETS`) | The web app scanners (ZAP, Nuclei, Artemis) | the allow-list | Off. Targets must be containers on the internal DAST network, so this traffic never leaves the host. |
 | The host and port of `BERITE_AI_BASE_URL`, over HTTP or HTTPS as the URL says | The `worker`'s AI assist calls, through `ai-proxy` | `COMPOSE_PROFILES=ai` and `BERITE_AI_BASE_URL` | Off |
 | The host and port of `BERITE_OPENPROJECT_URL` | The `worker`'s [Send to OpenProject](../use/openproject.md) calls, through `git-api-proxy` | `COMPOSE_PROFILES=openproject` (or `git`), `BERITE_OPENPROJECT_URL` and `BERITE_OPENPROJECT_TOKEN` | Off |

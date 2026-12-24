@@ -48,7 +48,11 @@ func outbound(gitTokens map[string]bool, gitHosts []GitHost, clouds map[string][
 	}
 	for _, p := range cloudNames {
 		for _, h := range clouds[p] {
-			out = append(out, destination{Host: h, Feature: cloudEco[p] + " cloud scans (Prowler)"})
+			feature := cloudEco[p] + " cloud scans (Prowler)"
+			if p == k8s {
+				feature = "Kubernetes cluster scans (Kubescape)"
+			}
+			out = append(out, destination{Host: h, Feature: feature})
 		}
 	}
 	for _, t := range dast {

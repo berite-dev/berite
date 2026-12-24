@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-24
 ---
 
 # Change settings
@@ -49,6 +49,8 @@ A CA certificate or key file goes into Secret `berite-files` under a fixed key, 
 | `oci-key.pem` | `files.ociKey` | `BERITE_OCI_KEY_FILE` |
 | `oci-ca.pem` | `files.ociCA` | `BERITE_OCI_CA_FILE` |
 | `gcp-credentials.json` | `files.gcpCredentials` | `BERITE_GCP_CREDENTIALS_FILE` |
+| `k8s-token` | `files.k8sToken` | `BERITE_K8S_TOKEN_FILE` |
+| `k8s-ca.pem` | `files.k8sCA` | `BERITE_K8S_CA_FILE` |
 
 Only the worker mounts them, read-only. Create the Secret with every file it holds:
 
@@ -76,6 +78,7 @@ Compose turns features on with `COMPOSE_PROFILES`; the chart does it with values
 | [Send to Taiga](#send-to-taiga) | `taiga` | `taiga.enabled: true`, `taiga.url` |
 | [Chat alerts and commands](#chat-alerts-and-commands) | `chat` | `chat.server`, `chat.url` |
 | [Cloud accounts](../../use/cloud-accounts.md) | `cloud` | `cloud.enabled: true`, `cloud.providers` (the ones whose keys are in `berite-env`: `aws`, `azure`, `gcp`, `oci`) |
+| [Kubernetes clusters](../../use/kubernetes.md) | `cloud` | `cloud.enabled: true`, `kubernetes` in `cloud.providers`, `cloud.k8sURL`, `cloud.k8sCluster`, `files.k8sToken`, `files.k8sCA` |
 | [AI assist](../configuration.md#ai-assist) | `ai` | `ai.enabled: true`, `ai.baseURL`, `ai.model` |
 | [Web apps](../../use/web-apps.md) | `artemis` for Artemis | `dast.targets`, and `dast.artemis` for Artemis |
 

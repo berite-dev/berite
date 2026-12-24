@@ -677,7 +677,7 @@ func images() map[string]string {
 		"zap": os.Getenv("BERITE_ZAP_IMAGE"), "nuclei": os.Getenv("BERITE_NUCLEI_IMAGE"), "git": os.Getenv("BERITE_GIT_IMAGE"),
 		"artemis": os.Getenv("BERITE_ARTEMIS_IMAGE"), "artemis-inject": os.Getenv("BERITE_ARTEMIS_IMAGE"), // one image, two runs
 		"bandit": os.Getenv("BERITE_BANDIT_IMAGE"), "gosec": os.Getenv("BERITE_GOSEC_IMAGE"), "opengrep": os.Getenv("BERITE_OPENGREP_IMAGE"),
-		"govulncheck": os.Getenv("BERITE_GOVULNCHECK_IMAGE"), "prowler": os.Getenv("BERITE_PROWLER_IMAGE")}
+		"govulncheck": os.Getenv("BERITE_GOVULNCHECK_IMAGE"), "prowler": os.Getenv("BERITE_PROWLER_IMAGE"), "kubescape": os.Getenv("BERITE_KUBESCAPE_IMAGE")}
 }
 
 // dockerGuard is the docker-guard role: the only process with the Docker socket (BERITE_DOCKER_SOCKET here is
@@ -699,7 +699,7 @@ func dockerGuard(ctx context.Context) error {
 			[]string{env("BERITE_DAST_NETWORK", "berite_dast"), env("BERITE_GIT_NETWORK", "berite_git"), env("BERITE_CLOUD_NETWORK", "berite_cloud")},
 			append([]string{os.Getenv("BERITE_SCAN_ROOT"), os.Getenv("BERITE_OPENGREP_RULES"), modcache, "/dev/null"},
 				fileRoots(os.Getenv("BERITE_GCP_CREDENTIALS_FILE"), os.Getenv("BERITE_AZURE_CA_FILE"), os.Getenv("BERITE_OCI_KEY_FILE"),
-					os.Getenv("BERITE_OCI_CA_FILE"), os.Getenv("BERITE_GIT_CA_FILE"))...),
+					os.Getenv("BERITE_OCI_CA_FILE"), os.Getenv("BERITE_K8S_TOKEN_FILE"), os.Getenv("BERITE_K8S_CA_FILE"), os.Getenv("BERITE_GIT_CA_FILE"))...),
 			vols[0], vols[1], exact, own)
 	}, vulndb)
 }

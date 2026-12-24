@@ -12,7 +12,7 @@ Service names stay as on compose, so the worker's settings don't change.
 {{- $proxies = append $proxies (dict "name" "git-api-proxy" "role" "feedback" "env" (dict "BERITE_GITLAB_URL" $v.git.gitlabURL "BERITE_GITEA_URL" $v.git.giteaURL "BERITE_OPENPROJECT_URL" $v.openproject.url "BERITE_CHAT_URL" $v.chat.url "BERITE_TAIGA_URL" $v.taiga.url)) }}
 {{- end }}
 {{- if $v.cloud.enabled }}
-{{- $proxies = append $proxies (dict "name" "cloud-proxy" "role" "cloud" "env" (dict "BERITE_CLOUD_PROVIDERS" (join " " $v.cloud.providers))) }}
+{{- $proxies = append $proxies (dict "name" "cloud-proxy" "role" "cloud" "env" (dict "BERITE_CLOUD_PROVIDERS" (join " " $v.cloud.providers) "BERITE_K8S_URL" $v.cloud.k8sURL)) }}
 {{- end }}
 {{- if $v.ai.enabled }}
 {{- $proxies = append $proxies (dict "name" "ai-proxy" "role" "ai" "env" (dict "BERITE_AI_BASE_URL" $v.ai.baseURL)) }}

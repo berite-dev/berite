@@ -120,6 +120,10 @@ cloud:
   gcpEndpointURL: ""
   ociEndpointURL: ""
   ociRegion: ""
+  # Kubernetes cluster scans (Kubescape), provider "kubernetes": the API server (this cluster's own is
+  # https://kubernetes.default.svc) and the name its findings are kept under. Its token and CA: files.k8sToken, k8sCA.
+  k8sURL: ""
+  k8sCluster: ""
   # Pods an AWS/Azure/GCP/OCI-compatible test API runs in: [{namespace, podSelector, port}], port = the pod's port
   emulators: []
 
@@ -150,6 +154,8 @@ files:
   azureCA: false # azure-ca.pem
   ociKey: false # oci-key.pem
   ociCA: false # oci-ca.pem
+  k8sToken: false # k8s-token
+  k8sCA: false # k8s-ca.pem
   gcpCredentials: false # gcp-credentials.json
 
 dbupdate:

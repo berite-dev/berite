@@ -1,0 +1,1593 @@
+{
+ "generationTime": "2026-01-01T00:00:00Z",
+ "clusterAPIServerInfo": {
+  "major": "1",
+  "minor": "37"
+ },
+ "clusterCloudProvider": "",
+ "customerGUID": "",
+ "clusterName": "lab",
+ "reportGUID": "",
+ "summaryDetails": {
+  "controls": {
+   "C-0057": {
+    "statusInfo": {
+     "status": "failed"
+    },
+    "controlID": "C-0057",
+    "name": "Privileged container",
+    "status": "failed",
+    "category": {
+     "name": "Workload",
+     "id": "Cat-5",
+     "subCategory": {
+      "name": "Node escape",
+      "id": "Cat-9"
+     }
+    },
+    "severity": "High"
+   },
+   "C-0013": {
+    "statusInfo": {
+     "status": "failed",
+     "subStatus": "w/exceptions"
+    },
+    "controlID": "C-0013",
+    "name": "Non-root containers",
+    "status": "failed",
+    "category": {
+     "name": "Workload",
+     "id": "Cat-5",
+     "subCategory": {
+      "name": "Node escape",
+      "id": "Cat-9"
+     }
+    },
+    "severity": "Medium"
+   },
+   "C-0017": {
+    "statusInfo": {
+     "status": "failed"
+    },
+    "controlID": "C-0017",
+    "name": "Immutable container filesystem",
+    "status": "failed",
+    "category": {
+     "name": "Workload",
+     "id": "Cat-5",
+     "subCategory": {
+      "name": "Node escape",
+      "id": "Cat-9"
+     }
+    },
+    "severity": "Low"
+   },
+   "C-0035": {
+    "statusInfo": {
+     "status": "failed",
+     "subStatus": "w/exceptions"
+    },
+    "controlID": "C-0035",
+    "name": "Administrative Roles",
+    "status": "failed",
+    "category": {
+     "name": "Access control",
+     "id": "Cat-2"
+    },
+    "severity": "Medium"
+   },
+   "C-0002": {
+    "statusInfo": {
+     "status": "failed",
+     "subStatus": "w/exceptions"
+    },
+    "controlID": "C-0002",
+    "name": "Prevent containers from allowing command execution",
+    "status": "failed",
+    "category": {
+     "name": "Access control",
+     "id": "Cat-2"
+    },
+    "severity": "Medium"
+   },
+   "C-0012": {
+    "statusInfo": {
+     "status": "failed"
+    },
+    "controlID": "C-0012",
+    "name": "Applications credentials in configuration files",
+    "status": "failed",
+    "category": {
+     "name": "Secrets",
+     "id": "Cat-3"
+    },
+    "severity": "High"
+   },
+   "C-0260": {
+    "statusInfo": {
+     "status": "failed",
+     "subStatus": "w/exceptions"
+    },
+    "controlID": "C-0260",
+    "name": "Missing network policy",
+    "status": "failed",
+    "category": {
+     "name": "Network",
+     "id": "Cat-4"
+    },
+    "severity": "Medium"
+   },
+   "C-0066": {
+    "statusInfo": {
+     "status": "skipped",
+     "info": "failed to get cloud provider, cluster: lab"
+    },
+    "controlID": "C-0066",
+    "name": "Secret/etcd encryption enabled",
+    "status": "skipped",
+    "category": {
+     "name": "Control plane",
+     "id": "Cat-1"
+    },
+    "severity": "Medium"
+   },
+   "C-0069": {
+    "statusInfo": {
+     "status": "skipped",
+     "subStatus": "notEvaluated",
+     "info": "missing: hostdata.kubescape.cloud/v1beta0/KubeletInfo"
+    },
+    "controlID": "C-0069",
+    "name": "Disable anonymous access to Kubelet service",
+    "status": "skipped",
+    "category": {
+     "name": "Control plane",
+     "id": "Cat-1"
+    },
+    "severity": "Critical"
+   },
+   "C-0007": {
+    "statusInfo": {
+     "status": "failed",
+     "subStatus": "w/exceptions"
+    },
+    "controlID": "C-0007",
+    "name": "Roles with delete capabilities",
+    "status": "failed",
+    "category": {
+     "name": "Access control",
+     "id": "Cat-2"
+    },
+    "severity": "Medium"
+   }
+  },
+  "status": "failed",
+  "frameworks": [
+   {
+    "name": "NSA",
+    "controls": {
+     "C-0057": {
+      "statusInfo": {
+       "status": "failed"
+      },
+      "controlID": "C-0057",
+      "name": "Privileged container",
+      "status": "failed",
+      "category": {
+       "name": "Workload",
+       "id": "Cat-5",
+       "subCategory": {
+        "name": "Node escape",
+        "id": "Cat-9"
+       }
+      }
+     },
+     "C-0013": {
+      "statusInfo": {
+       "status": "failed",
+       "subStatus": "w/exceptions"
+      },
+      "controlID": "C-0013",
+      "name": "Non-root containers",
+      "status": "failed",
+      "category": {
+       "name": "Workload",
+       "id": "Cat-5",
+       "subCategory": {
+        "name": "Node escape",
+        "id": "Cat-9"
+       }
+      }
+     },
+     "C-0017": {
+      "statusInfo": {
+       "status": "failed"
+      },
+      "controlID": "C-0017",
+      "name": "Immutable container filesystem",
+      "status": "failed",
+      "category": {
+       "name": "Workload",
+       "id": "Cat-5",
+       "subCategory": {
+        "name": "Node escape",
+        "id": "Cat-9"
+       }
+      }
+     },
+     "C-0035": {
+      "statusInfo": {
+       "status": "failed",
+       "subStatus": "w/exceptions"
+      },
+      "controlID": "C-0035",
+      "name": "Administrative Roles",
+      "status": "failed",
+      "category": {
+       "name": "Access control",
+       "id": "Cat-2"
+      }
+     },
+     "C-0002": {
+      "statusInfo": {
+       "status": "failed",
+       "subStatus": "w/exceptions"
+      },
+      "controlID": "C-0002",
+      "name": "Prevent containers from allowing command execution",
+      "status": "failed",
+      "category": {
+       "name": "Access control",
+       "id": "Cat-2"
+      }
+     },
+     "C-0012": {
+      "statusInfo": {
+       "status": "failed"
+      },
+      "controlID": "C-0012",
+      "name": "Applications credentials in configuration files",
+      "status": "failed",
+      "category": {
+       "name": "Secrets",
+       "id": "Cat-3"
+      }
+     },
+     "C-0066": {
+      "statusInfo": {
+       "status": "skipped",
+       "info": "failed to get cloud provider, cluster: lab"
+      },
+      "controlID": "C-0066",
+      "name": "Secret/etcd encryption enabled",
+      "status": "skipped",
+      "category": {
+       "name": "Control plane",
+       "id": "Cat-1"
+      }
+     },
+     "C-0069": {
+      "statusInfo": {
+       "status": "skipped",
+       "subStatus": "notEvaluated",
+       "info": "missing: hostdata.kubescape.cloud/v1beta0/KubeletInfo"
+      },
+      "controlID": "C-0069",
+      "name": "Disable anonymous access to Kubelet service",
+      "status": "skipped",
+      "category": {
+       "name": "Control plane",
+       "id": "Cat-1"
+      }
+     }
+    }
+   },
+   {
+    "name": "MITRE",
+    "controls": {
+     "C-0057": {
+      "statusInfo": {
+       "status": "failed"
+      },
+      "controlID": "C-0057",
+      "name": "Privileged container",
+      "status": "failed",
+      "category": {
+       "name": "Workload",
+       "id": "Cat-5",
+       "subCategory": {
+        "name": "Node escape",
+        "id": "Cat-9"
+       }
+      }
+     },
+     "C-0035": {
+      "statusInfo": {
+       "status": "failed",
+       "subStatus": "w/exceptions"
+      },
+      "controlID": "C-0035",
+      "name": "Administrative Roles",
+      "status": "failed",
+      "category": {
+       "name": "Access control",
+       "id": "Cat-2"
+      }
+     },
+     "C-0002": {
+      "statusInfo": {
+       "status": "failed",
+       "subStatus": "w/exceptions"
+      },
+      "controlID": "C-0002",
+      "name": "Prevent containers from allowing command execution",
+      "status": "failed",
+      "category": {
+       "name": "Access control",
+       "id": "Cat-2"
+      }
+     },
+     "C-0012": {
+      "statusInfo": {
+       "status": "failed"
+      },
+      "controlID": "C-0012",
+      "name": "Applications credentials in configuration files",
+      "status": "failed",
+      "category": {
+       "name": "Secrets",
+       "id": "Cat-3"
+      }
+     },
+     "C-0066": {
+      "statusInfo": {
+       "status": "skipped",
+       "info": "failed to get cloud provider, cluster: lab"
+      },
+      "controlID": "C-0066",
+      "name": "Secret/etcd encryption enabled",
+      "status": "skipped",
+      "category": {
+       "name": "Control plane",
+       "id": "Cat-1"
+      }
+     },
+     "C-0069": {
+      "statusInfo": {
+       "status": "skipped",
+       "subStatus": "notEvaluated",
+       "info": "missing: hostdata.kubescape.cloud/v1beta0/KubeletInfo"
+      },
+      "controlID": "C-0069",
+      "name": "Disable anonymous access to Kubelet service",
+      "status": "skipped",
+      "category": {
+       "name": "Control plane",
+       "id": "Cat-1"
+      }
+     },
+     "C-0007": {
+      "statusInfo": {
+       "status": "failed",
+       "subStatus": "w/exceptions"
+      },
+      "controlID": "C-0007",
+      "name": "Roles with delete capabilities",
+      "status": "failed",
+      "category": {
+       "name": "Access control",
+       "id": "Cat-2"
+      }
+     }
+    }
+   },
+   {
+    "name": "ClusterScan",
+    "controls": {
+     "C-0057": {
+      "statusInfo": {
+       "status": "failed"
+      },
+      "controlID": "C-0057",
+      "name": "Privileged container",
+      "status": "failed",
+      "category": {
+       "name": "Workload",
+       "id": "Cat-5",
+       "subCategory": {
+        "name": "Node escape",
+        "id": "Cat-9"
+       }
+      }
+     },
+     "C-0013": {
+      "statusInfo": {
+       "status": "failed",
+       "subStatus": "w/exceptions"
+      },
+      "controlID": "C-0013",
+      "name": "Non-root containers",
+      "status": "failed",
+      "category": {
+       "name": "Workload",
+       "id": "Cat-5",
+       "subCategory": {
+        "name": "Node escape",
+        "id": "Cat-9"
+       }
+      }
+     },
+     "C-0035": {
+      "statusInfo": {
+       "status": "failed",
+       "subStatus": "w/exceptions"
+      },
+      "controlID": "C-0035",
+      "name": "Administrative Roles",
+      "status": "failed",
+      "category": {
+       "name": "Access control",
+       "id": "Cat-2"
+      }
+     },
+     "C-0002": {
+      "statusInfo": {
+       "status": "failed",
+       "subStatus": "w/exceptions"
+      },
+      "controlID": "C-0002",
+      "name": "Prevent containers from allowing command execution",
+      "status": "failed",
+      "category": {
+       "name": "Access control",
+       "id": "Cat-2"
+      }
+     },
+     "C-0012": {
+      "statusInfo": {
+       "status": "failed"
+      },
+      "controlID": "C-0012",
+      "name": "Applications credentials in configuration files",
+      "status": "failed",
+      "category": {
+       "name": "Secrets",
+       "id": "Cat-3"
+      }
+     },
+     "C-0260": {
+      "statusInfo": {
+       "status": "failed",
+       "subStatus": "w/exceptions"
+      },
+      "controlID": "C-0260",
+      "name": "Missing network policy",
+      "status": "failed",
+      "category": {
+       "name": "Network",
+       "id": "Cat-4"
+      }
+     },
+     "C-0066": {
+      "statusInfo": {
+       "status": "skipped",
+       "info": "failed to get cloud provider, cluster: lab"
+      },
+      "controlID": "C-0066",
+      "name": "Secret/etcd encryption enabled",
+      "status": "skipped",
+      "category": {
+       "name": "Control plane",
+       "id": "Cat-1"
+      }
+     },
+     "C-0007": {
+      "statusInfo": {
+       "status": "failed",
+       "subStatus": "w/exceptions"
+      },
+      "controlID": "C-0007",
+      "name": "Roles with delete capabilities",
+      "status": "failed",
+      "category": {
+       "name": "Access control",
+       "id": "Cat-2"
+      }
+     }
+    }
+   }
+  ]
+ },
+ "attributes": null,
+ "metadata": {
+  "targetMetadata": {
+   "clusterContextMetadata": {
+    "contextName": "lab",
+    "numberOfWorkerNodes": 1
+   }
+  },
+  "scanMetadata": {
+   "kubescapeVersion": "v4.0.23",
+   "formatVersion": "v2"
+  }
+ },
+ "scanCoverage": {
+  "failedGVRPulls": [
+   {
+    "gvr": "container.googleapis.com/v1/ClusterDescribe",
+    "error": "failed to get cloud provider, cluster: lab",
+    "controls": [
+     "C-0066"
+    ]
+   },
+   {
+    "gvr": "eks.amazonaws.com/v1/ClusterDescribe",
+    "error": "failed to get cloud provider, cluster: lab",
+    "controls": [
+     "C-0066"
+    ]
+   },
+   {
+    "gvr": "hostdata.kubescape.cloud/v1beta0/KubeletInfo",
+    "error": "This control is scanned exclusively by the Kubescape operator, not the Kubescape CLI. Install the Kubescape operator:\n     https://kubescape.io/docs/install-operator/.",
+    "controls": [
+     "C-0069"
+    ]
+   },
+   {
+    "gvr": "management.azure.com/v1/ClusterDescribe",
+    "error": "failed to get cloud provider, cluster: lab",
+    "controls": [
+     "C-0066"
+    ]
+   }
+  ],
+  "notEvaluatedControls": [
+   {
+    "controlID": "C-0069",
+    "missingGVRs": [
+     "hostdata.kubescape.cloud/v1beta0/KubeletInfo"
+    ]
+   }
+  ],
+  "coverageScore": 86.8,
+  "degraded": true
+ },
+ "networkPolicySources": null,
+ "namespaceSummaries": null,
+ "results": [
+  {
+   "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+   "controls": [
+    {
+     "controlID": "C-0002",
+     "name": "Prevent containers from allowing command execution",
+     "status": {
+      "status": "failed"
+     },
+     "rules": [
+      {
+       "name": "exec-into-container-v1",
+       "status": "failed",
+       "subStatus": "",
+       "paths": [
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[1].rules[0].resources[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[1].rules[0].verbs[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[1].rules[0].apiGroups[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[0].subjects[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[0].roleRef.name",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        }
+       ]
+      }
+     ],
+     "severity": "Medium",
+     "evidence": [
+      {
+       "path": "relatedObjects[1].rules[0].resources[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[1].rules[0].verbs[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[1].rules[0].apiGroups[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[0].subjects[0]",
+       "value": "{\"kind\":\"ServiceAccount\",\"name\":\"shop\",\"namespace\":\"berite-k8s-lab\"}"
+      },
+      {
+       "path": "relatedObjects[0].roleRef.name",
+       "value": "cluster-admin"
+      }
+     ]
+    },
+    {
+     "controlID": "C-0007",
+     "name": "Roles with delete capabilities",
+     "status": {
+      "status": "failed"
+     },
+     "rules": [
+      {
+       "name": "rule-excessive-delete-rights-v1",
+       "status": "failed",
+       "subStatus": "",
+       "paths": [
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[1].rules[0].resources[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[1].rules[0].verbs[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[1].rules[0].apiGroups[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[0].subjects[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[0].roleRef.name",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        }
+       ]
+      }
+     ],
+     "severity": "Medium",
+     "evidence": [
+      {
+       "path": "relatedObjects[1].rules[0].resources[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[1].rules[0].verbs[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[1].rules[0].apiGroups[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[0].subjects[0]",
+       "value": "{\"kind\":\"ServiceAccount\",\"name\":\"shop\",\"namespace\":\"berite-k8s-lab\"}"
+      },
+      {
+       "path": "relatedObjects[0].roleRef.name",
+       "value": "cluster-admin"
+      }
+     ]
+    },
+    {
+     "controlID": "C-0035",
+     "name": "Administrative Roles",
+     "status": {
+      "status": "failed"
+     },
+     "rules": [
+      {
+       "name": "rule-list-all-cluster-admins-v1",
+       "status": "failed",
+       "subStatus": "",
+       "paths": [
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[1].rules[0].resources[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[1].rules[0].verbs[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[1].rules[0].apiGroups[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[0].subjects[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1//ClusterRole/cluster-admin/rbac.authorization.k8s.io/v1//ClusterRoleBinding/berite-k8s-lab-shop-admin",
+         "reviewPath": "relatedObjects[0].roleRef.name",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        }
+       ]
+      }
+     ],
+     "severity": "Medium",
+     "evidence": [
+      {
+       "path": "relatedObjects[1].rules[0].resources[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[1].rules[0].verbs[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[1].rules[0].apiGroups[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[0].subjects[0]",
+       "value": "{\"kind\":\"ServiceAccount\",\"name\":\"shop\",\"namespace\":\"berite-k8s-lab\"}"
+      },
+      {
+       "path": "relatedObjects[0].roleRef.name",
+       "value": "cluster-admin"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+   "controls": [
+    {
+     "controlID": "C-0002",
+     "name": "Prevent containers from allowing command execution",
+     "status": {
+      "status": "failed"
+     },
+     "rules": [
+      {
+       "name": "exec-into-container-v1",
+       "status": "failed",
+       "subStatus": "",
+       "paths": [
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[1].rules[0].resources[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[1].rules[0].verbs[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[1].rules[0].apiGroups[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[0].subjects[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[0].roleRef.name",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        }
+       ]
+      }
+     ],
+     "severity": "Medium",
+     "evidence": [
+      {
+       "path": "relatedObjects[1].rules[0].resources[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[1].rules[0].verbs[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[1].rules[0].apiGroups[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[0].subjects[0]",
+       "value": "{\"kind\":\"ServiceAccount\",\"name\":\"shop\",\"namespace\":\"berite-k8s-lab\"}"
+      },
+      {
+       "path": "relatedObjects[0].roleRef.name",
+       "value": "shop-wildcard"
+      }
+     ]
+    },
+    {
+     "controlID": "C-0007",
+     "name": "Roles with delete capabilities",
+     "status": {
+      "status": "failed"
+     },
+     "rules": [
+      {
+       "name": "rule-excessive-delete-rights-v1",
+       "status": "failed",
+       "subStatus": "",
+       "paths": [
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[1].rules[0].resources[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[1].rules[0].verbs[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[1].rules[0].apiGroups[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[0].subjects[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[0].roleRef.name",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        }
+       ]
+      }
+     ],
+     "severity": "Medium",
+     "evidence": [
+      {
+       "path": "relatedObjects[1].rules[0].resources[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[1].rules[0].verbs[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[1].rules[0].apiGroups[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[0].subjects[0]",
+       "value": "{\"kind\":\"ServiceAccount\",\"name\":\"shop\",\"namespace\":\"berite-k8s-lab\"}"
+      },
+      {
+       "path": "relatedObjects[0].roleRef.name",
+       "value": "shop-wildcard"
+      }
+     ]
+    },
+    {
+     "controlID": "C-0035",
+     "name": "Administrative Roles",
+     "status": {
+      "status": "failed"
+     },
+     "rules": [
+      {
+       "name": "rule-list-all-cluster-admins-v1",
+       "status": "failed",
+       "subStatus": "",
+       "paths": [
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[1].rules[0].resources[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[1].rules[0].verbs[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[1].rules[0].apiGroups[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[0].subjects[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/berite-k8s-lab/ServiceAccount/shop/rbac.authorization.k8s.io/v1/berite-k8s-lab/Role/shop-wildcard/rbac.authorization.k8s.io/v1/berite-k8s-lab/RoleBinding/shop-wildcard",
+         "reviewPath": "relatedObjects[0].roleRef.name",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        }
+       ]
+      }
+     ],
+     "severity": "Medium",
+     "evidence": [
+      {
+       "path": "relatedObjects[1].rules[0].resources[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[1].rules[0].verbs[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[1].rules[0].apiGroups[0]",
+       "value": "*"
+      },
+      {
+       "path": "relatedObjects[0].subjects[0]",
+       "value": "{\"kind\":\"ServiceAccount\",\"name\":\"shop\",\"namespace\":\"berite-k8s-lab\"}"
+      },
+      {
+       "path": "relatedObjects[0].roleRef.name",
+       "value": "shop-wildcard"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "resourceID": "/v1/berite-k8s-lab/ConfigMap/kube-root-ca.crt",
+   "controls": [
+    {
+     "controlID": "C-0012",
+     "name": "Applications credentials in configuration files",
+     "status": {
+      "status": "passed"
+     },
+     "rules": [
+      {
+       "controlConfigurations": {
+        "sensitiveKeyNames": [
+         "aws_secret_access_key",
+         "azure_batchai_storage_key",
+         "azure_batch_key",
+         "secret",
+         "key",
+         "password",
+         "pwd",
+         "token",
+         "jwt",
+         "bearer",
+         "credential"
+        ],
+        "sensitiveKeyNamesAllowed": [],
+        "sensitiveValues": [
+         "BEGIN \\w+ PRIVATE KEY",
+         "PRIVATE KEY",
+         "eyJhbGciO",
+         "JWT",
+         "Bearer",
+         "_key_",
+         "_secret_",
+         "AKIA[0-9A-Z]{16}",
+         "ghp_[0-9A-Za-z]{36}",
+         "AIza[0-9A-Za-z\\-_]{35}",
+         "xox[baprs]-[0-9A-Za-z]{10,48}"
+        ],
+        "sensitiveValuesAllowed": []
+       },
+       "name": "rule-credentials-configmap",
+       "status": "passed",
+       "subStatus": ""
+      }
+     ],
+     "severity": "High"
+    },
+    {
+     "controlID": "C-0260",
+     "name": "Missing network policy",
+     "status": {
+      "status": "passed"
+     },
+     "rules": [
+      {
+       "name": "ensure_network_policy_configured_in_labels",
+       "status": "passed",
+       "subStatus": ""
+      }
+     ],
+     "severity": "Medium"
+    }
+   ]
+  },
+  {
+   "resourceID": "apps/v1/berite-k8s-lab/Deployment/shop-good",
+   "controls": [
+    {
+     "controlID": "C-0012",
+     "name": "Applications credentials in configuration files",
+     "status": {
+      "status": "passed"
+     },
+     "rules": [
+      {
+       "controlConfigurations": {
+        "sensitiveKeyNames": [
+         "aws_secret_access_key",
+         "azure_batchai_storage_key",
+         "azure_batch_key",
+         "secret",
+         "key",
+         "password",
+         "pwd",
+         "token",
+         "jwt",
+         "bearer",
+         "credential"
+        ],
+        "sensitiveKeyNamesAllowed": [],
+        "sensitiveValues": [
+         "BEGIN \\w+ PRIVATE KEY",
+         "PRIVATE KEY",
+         "eyJhbGciO",
+         "JWT",
+         "Bearer",
+         "_key_",
+         "_secret_",
+         "AKIA[0-9A-Z]{16}",
+         "ghp_[0-9A-Za-z]{36}",
+         "AIza[0-9A-Za-z\\-_]{35}",
+         "xox[baprs]-[0-9A-Za-z]{10,48}"
+        ],
+        "sensitiveValuesAllowed": []
+       },
+       "name": "rule-credentials-in-env-var",
+       "status": "passed",
+       "subStatus": ""
+      }
+     ],
+     "severity": "High"
+    },
+    {
+     "controlID": "C-0013",
+     "name": "Non-root containers",
+     "status": {
+      "status": "passed"
+     },
+     "rules": [
+      {
+       "name": "non-root-containers",
+       "status": "passed",
+       "subStatus": ""
+      }
+     ],
+     "severity": "Medium"
+    },
+    {
+     "controlID": "C-0017",
+     "name": "Immutable container filesystem",
+     "status": {
+      "status": "passed"
+     },
+     "rules": [
+      {
+       "name": "immutable-container-filesystem",
+       "status": "passed",
+       "subStatus": ""
+      }
+     ],
+     "severity": "Low"
+    },
+    {
+     "controlID": "C-0057",
+     "name": "Privileged container",
+     "status": {
+      "status": "passed"
+     },
+     "rules": [
+      {
+       "name": "rule-privilege-escalation",
+       "status": "passed",
+       "subStatus": ""
+      }
+     ],
+     "severity": "High"
+    },
+    {
+     "controlID": "C-0260",
+     "name": "Missing network policy",
+     "status": {
+      "status": "failed"
+     },
+     "rules": [
+      {
+       "name": "ensure_network_policy_configured_in_labels",
+       "status": "failed",
+       "subStatus": ""
+      }
+     ],
+     "severity": "Medium"
+    }
+   ]
+  },
+  {
+   "resourceID": "apps/v1/berite-k8s-lab/Deployment/shop-weak",
+   "controls": [
+    {
+     "controlID": "C-0012",
+     "name": "Applications credentials in configuration files",
+     "status": {
+      "status": "passed"
+     },
+     "rules": [
+      {
+       "controlConfigurations": {
+        "sensitiveKeyNames": [
+         "aws_secret_access_key",
+         "azure_batchai_storage_key",
+         "azure_batch_key",
+         "secret",
+         "key",
+         "password",
+         "pwd",
+         "token",
+         "jwt",
+         "bearer",
+         "credential"
+        ],
+        "sensitiveKeyNamesAllowed": [],
+        "sensitiveValues": [
+         "BEGIN \\w+ PRIVATE KEY",
+         "PRIVATE KEY",
+         "eyJhbGciO",
+         "JWT",
+         "Bearer",
+         "_key_",
+         "_secret_",
+         "AKIA[0-9A-Z]{16}",
+         "ghp_[0-9A-Za-z]{36}",
+         "AIza[0-9A-Za-z\\-_]{35}",
+         "xox[baprs]-[0-9A-Za-z]{10,48}"
+        ],
+        "sensitiveValuesAllowed": []
+       },
+       "name": "rule-credentials-in-env-var",
+       "status": "passed",
+       "subStatus": ""
+      }
+     ],
+     "severity": "High"
+    },
+    {
+     "controlID": "C-0013",
+     "name": "Non-root containers",
+     "status": {
+      "status": "failed"
+     },
+     "rules": [
+      {
+       "name": "non-root-containers",
+       "status": "failed",
+       "subStatus": "",
+       "paths": [
+        {
+         "resourceID": "apps/v1/berite-k8s-lab/Deployment/shop-weak",
+         "fixPath": {
+          "path": "spec.template.spec.containers[0].securityContext.runAsUser",
+          "value": "1000"
+         }
+        },
+        {
+         "resourceID": "apps/v1/berite-k8s-lab/Deployment/shop-weak",
+         "fixPath": {
+          "path": "spec.template.spec.containers[0].securityContext.runAsGroup",
+          "value": "1000"
+         }
+        }
+       ]
+      }
+     ],
+     "severity": "Medium"
+    },
+    {
+     "controlID": "C-0017",
+     "name": "Immutable container filesystem",
+     "status": {
+      "status": "failed"
+     },
+     "rules": [
+      {
+       "name": "immutable-container-filesystem",
+       "status": "failed",
+       "subStatus": "",
+       "paths": [
+        {
+         "resourceID": "apps/v1/berite-k8s-lab/Deployment/shop-weak",
+         "fixPath": {
+          "path": "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem",
+          "value": "true"
+         }
+        }
+       ]
+      }
+     ],
+     "severity": "Low"
+    },
+    {
+     "controlID": "C-0057",
+     "name": "Privileged container",
+     "status": {
+      "status": "failed"
+     },
+     "rules": [
+      {
+       "name": "rule-privilege-escalation",
+       "status": "failed",
+       "subStatus": "",
+       "paths": [
+        {
+         "resourceID": "apps/v1/berite-k8s-lab/Deployment/shop-weak",
+         "deletePath": "spec.template.spec.containers[0].securityContext.capabilities.add[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "apps/v1/berite-k8s-lab/Deployment/shop-weak",
+         "deletePath": "spec.template.spec.containers[0].securityContext.privileged",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        }
+       ]
+      }
+     ],
+     "severity": "High",
+     "evidence": [
+      {
+       "path": "spec.template.spec.containers[0].securityContext.capabilities.add[0]",
+       "value": "SYS_ADMIN"
+      },
+      {
+       "path": "spec.template.spec.containers[0].securityContext.privileged",
+       "value": "true"
+      }
+     ]
+    },
+    {
+     "controlID": "C-0260",
+     "name": "Missing network policy",
+     "status": {
+      "status": "failed"
+     },
+     "rules": [
+      {
+       "name": "ensure_network_policy_configured_in_labels",
+       "status": "failed",
+       "subStatus": ""
+      }
+     ],
+     "severity": "Medium"
+    }
+   ]
+  },
+  {
+   "resourceID": "/kube-system/ServiceAccount/cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRole/system:controller:cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRoleBinding/system:controller:cronjob-controller",
+   "controls": [
+    {
+     "controlID": "C-0002",
+     "name": "Prevent containers from allowing command execution",
+     "status": {
+      "status": "passed"
+     },
+     "rules": [
+      {
+       "name": "exec-into-container-v1",
+       "status": "passed",
+       "subStatus": ""
+      }
+     ],
+     "severity": "Medium"
+    },
+    {
+     "controlID": "C-0007",
+     "name": "Roles with delete capabilities",
+     "status": {
+      "status": "failed",
+      "subStatus": "w/exceptions"
+     },
+     "rules": [
+      {
+       "name": "rule-excessive-delete-rights-v1",
+       "status": "failed",
+       "subStatus": "",
+       "paths": [
+        {
+         "resourceID": "/kube-system/ServiceAccount/cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRole/system:controller:cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRoleBinding/system:controller:cronjob-controller",
+         "reviewPath": "relatedObjects[1].rules[1].resources[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/kube-system/ServiceAccount/cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRole/system:controller:cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRoleBinding/system:controller:cronjob-controller",
+         "reviewPath": "relatedObjects[1].rules[1].verbs[1]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/kube-system/ServiceAccount/cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRole/system:controller:cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRoleBinding/system:controller:cronjob-controller",
+         "reviewPath": "relatedObjects[1].rules[1].apiGroups[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/kube-system/ServiceAccount/cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRole/system:controller:cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRoleBinding/system:controller:cronjob-controller",
+         "reviewPath": "relatedObjects[0].subjects[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/kube-system/ServiceAccount/cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRole/system:controller:cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRoleBinding/system:controller:cronjob-controller",
+         "reviewPath": "relatedObjects[0].roleRef.name",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/kube-system/ServiceAccount/cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRole/system:controller:cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRoleBinding/system:controller:cronjob-controller",
+         "reviewPath": "relatedObjects[1].rules[4].resources[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/kube-system/ServiceAccount/cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRole/system:controller:cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRoleBinding/system:controller:cronjob-controller",
+         "reviewPath": "relatedObjects[1].rules[4].verbs[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/kube-system/ServiceAccount/cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRole/system:controller:cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRoleBinding/system:controller:cronjob-controller",
+         "reviewPath": "relatedObjects[1].rules[4].apiGroups[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/kube-system/ServiceAccount/cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRole/system:controller:cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRoleBinding/system:controller:cronjob-controller",
+         "reviewPath": "relatedObjects[0].subjects[0]",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        },
+        {
+         "resourceID": "/kube-system/ServiceAccount/cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRole/system:controller:cronjob-controller/rbac.authorization.k8s.io/v1//ClusterRoleBinding/system:controller:cronjob-controller",
+         "reviewPath": "relatedObjects[0].roleRef.name",
+         "fixPath": {
+          "path": "",
+          "value": ""
+         }
+        }
+       ],
+       "exception": [
+        {
+         "guid": "",
+         "name": "exclude-kube-system-service-accounts-32",
+         "attributes": {
+          "systemException": true
+         },
+         "policyType": "postureExceptionPolicy",
+         "actions": [
+          "alertOnly"
+         ],
+         "resources": [
+          {
+           "designatorType": "Attributes",
+           "attributes": {
+            "kind": "ServiceAccount",
+            "name": "cronjob-controller",
+            "namespace": "kube-system"
+           }
+          }
+         ],
+         "posturePolicies": [
+          {
+           "frameworkName": ""
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "severity": "Medium",
+     "evidence": [
+      {
+       "path": "relatedObjects[1].rules[1].resources[0]",
+       "value": "jobs"
+      },
+      {
+       "path": "relatedObjects[1].rules[1].verbs[1]",
+       "value": "delete"
+      },
+      {
+       "path": "relatedObjects[1].rules[1].apiGroups[0]",
+       "value": "batch"
+      },
+      {
+       "path": "relatedObjects[0].subjects[0]",
+       "value": "{\"kind\":\"ServiceAccount\",\"name\":\"cronjob-controller\",\"namespace\":\"kube-system\"}"
+      },
+      {
+       "path": "relatedObjects[0].roleRef.name",
+       "value": "system:controller:cronjob-controller"
+      },
+      {
+       "path": "relatedObjects[1].rules[4].resources[0]",
+       "value": "pods"
+      },
+      {
+       "path": "relatedObjects[1].rules[4].verbs[0]",
+       "value": "delete"
+      },
+      {
+       "path": "relatedObjects[1].rules[4].apiGroups[0]",
+       "value": "\"\""
+      }
+     ]
+    },
+    {
+     "controlID": "C-0035",
+     "name": "Administrative Roles",
+     "status": {
+      "status": "passed"
+     },
+     "rules": [
+      {
+       "name": "rule-list-all-cluster-admins-v1",
+       "status": "passed",
+       "subStatus": ""
+      }
+     ],
+     "severity": "Medium"
+    }
+   ]
+  }
+ ],
+ "resources": [
+  {
+   "resourceID": "apps/v1/berite-k8s-lab/Deployment/shop-weak",
+   "object": {
+    "kind": "Deployment",
+    "spec": {
+     "env": [
+      {
+       "name": "DB_PASSWORD",
+       "value": "planted-in-the-object"
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

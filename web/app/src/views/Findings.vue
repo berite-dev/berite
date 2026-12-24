@@ -319,7 +319,7 @@ async function back() {
     <template v-else-if="findings && !findings.length && !scans.length">
       <div class="panel empty">
         <strong>No findings yet</strong>
-        <p>Scan a repository, a web app or a cloud account, and its secrets, vulnerable dependencies, IaC misconfigurations, license issues, web vulnerabilities, code issues and cloud misconfigurations show up here.</p>
+        <p>Scan a repository, a web app, a cloud account or a Kubernetes cluster, and its secrets, vulnerable dependencies, IaC misconfigurations, license issues, web vulnerabilities, code issues and cloud misconfigurations show up here.</p>
         <p><a class="btn primary" href="#/scans">Start your first scan</a></p>
       </div>
     </template>
@@ -521,10 +521,10 @@ async function back() {
               </template>
               <!-- the resource in full here; the row shows it without account and region -->
               <template v-else-if="selected.kind === 'cloud'">
-                <dt>Service</dt><dd class="mono">{{ selected.service || '—' }}</dd>
+                <dt>{{ selected.asset === 'kubernetes' ? 'Category' : 'Service' }}</dt><dd class="mono">{{ selected.service || '—' }}</dd>
                 <dt>{{ cloud[2] }}</dt><dd class="mono">{{ selected.resource || '—' }}</dd>
                 <dt>{{ cloud[1] }}</dt><dd class="mono">{{ selected.repo }}</dd>
-                <dt>{{ cloud[3] }}</dt><dd class="mono">{{ selected.region || '—' }}</dd>
+                <dt>{{ cloud[3] }}</dt><dd class="mono">{{ selected.region || (selected.asset === 'kubernetes' ? 'none (cluster-wide)' : '—') }}</dd>
               </template>
               <!-- an image's certificate, key or algorithm: the description's lines as rows, the layer as the Layer row -->
               <template v-else-if="selected.kind === 'crypto'">

@@ -1,0 +1,67 @@
+# The read-only account of Berite's Kubernetes cluster scans (docs/use/kubernetes.md): apply it to the cluster you want
+# scanned, which need not be the one Berite runs on. It may only list what the checks read. Secrets are not among them,
+# so neither Berite nor its scanner can read one. ConfigMaps are: a check looks there for passwords left in plain text.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: berite-scan
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: berite-scan
+  namespace: berite-scan
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: berite-scan
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, namespaces, nodes, pods, serviceaccounts, services]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [daemonsets, deployments, replicasets, statefulsets]
+    verbs: [list]
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
+    verbs: [list]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [list]
+  - apiGroups: [policy] # only on clusters before 1.25
+    resources: [podsecuritypolicies]
+    verbs: [list]
+  - apiGroups: [cilium.io] # only read on clusters that run Cilium
+    resources: [ciliumclusterwidenetworkpolicies, ciliumnetworkpolicies]
+    verbs: [list]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterrolebindings, clusterroles, rolebindings, roles]
+    verbs: [list]
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [mutatingwebhookconfigurations, validatingwebhookconfigurations]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: berite-scan
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: berite-scan
+subjects:
+  - kind: ServiceAccount
+    name: berite-scan
+    namespace: berite-scan
+---
+# A token that lasts until this Secret is deleted: deleting it is how you revoke the access.
+apiVersion: v1
+kind: Secret
+type: kubernetes.io/service-account-token
+metadata:
+  name: berite-scan-token
+  namespace: berite-scan
+  annotations:
+    kubernetes.io/service-account.name: berite-scan

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-22
+revision_date: 2026-12-24
 ---
 
 # Cloud accounts
@@ -14,6 +14,8 @@ Each failed check on a resource becomes a `cloud` finding with the resource, acc
 | Azure | Available |
 | Google Cloud | Available |
 | OCI (Oracle Cloud) | Available |
+
+For a Kubernetes cluster, see [Kubernetes clusters](kubernetes.md).
 
 !!! warning "Tested against emulators only"
     We tested cloud scans against local emulators of AWS, Azure, Google Cloud and OCI, never a real account. A service an emulator can't answer shows up as a coverage gap, and its open findings stay open. A check of that service that passes in the same scan counts as to check by hand, not as passed, because the cloud scanner reads a failed call as an empty list.

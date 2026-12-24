@@ -88,7 +88,8 @@ const GAP_GROUPS = [
   // a file with inline Trivy ignore comments (its IaC findings stay open), or an IaC file Opengrep could not check
   // (it names the file type, and count = Opengrep's errors, as for code)
   { check: 'iac', id: 'gaps-iac-h', title: 'IaC not fully checked', one: 'ignore comment', many: 'ignore comments', eco: ['error', 'errors'], head: ['file', 'files'] },
-  // a cloud service Prowler could not (fully) read, per service and reason; count = its failed calls
+  // a cloud service Prowler could not (fully) read, per service and reason; count = its failed calls. A cluster scan's
+  // (Kubescape) are per category of checks: count = its checks, examples = their names (CLUSTER below)
   { check: 'cloud', id: 'gaps-cloud-h', title: 'Cloud checks not run', one: 'failed call', many: 'failed calls', head: ['service', 'services'] },
   // bad or over-broad lines, or a file too large/unreadable (count 1), so "problem" rather than "line"
   { check: 'ignore_file', id: 'gaps-ignore-h', title: '.beriteignore not fully applied', one: 'problem', many: 'problems' },
@@ -101,13 +102,14 @@ const GAP_GROUPS = [
   // catch-all, last: a check this app doesn't know yet still shows, so a new backend gap can't vanish
   { check: '*', id: 'gaps-other-h', title: 'Other checks not run', one: 'problem', many: 'problems', head: ['problem', 'problems'] },
 ]
+const CLUSTER = { title: 'Cluster checks not run', one: 'check', many: 'checks', head: null }
 const KNOWN_CHECKS = new Set(GAP_GROUPS.map((grp) => grp.check))
 const gapCheck = (g) => (KNOWN_CHECKS.has(g.check ?? 'vulnerabilities') ? g.check ?? 'vulnerabilities' : '*')
-const gapGroups = computed(() => GAP_GROUPS.map((grp) => {
+const gapGroups = computed(() => GAP_GROUPS.map((g) => (g.check === 'cloud' && scan.value?.cloud === 'kubernetes' ? { ...g, ...CLUSTER } : g)).map((grp) => {
   // a gap stored before the API cleaned its text can still hold hidden runes
   const gaps = (scan.value?.coverage_gaps ?? []).map((g) => ({ ...g, file: reveal(g.file), reason: reveal(g.reason), examples: g.examples.map(reveal) })).filter((g) => gapCheck(g) === grp.check).sort((a, b) => (b.file === '.') - (a.file === '.') || b.count - a.count) // a whole-scan gap (a tool that didn't run) first
   // a file Trivy and Opengrep both could not fully check is one file
-  const total = grp.check === 'cloud' ? new Set(gaps.map((g) => g.service)).size : grp.check === 'iac' ? new Set(gaps.map((g) => g.file)).size : grp.head ? gaps.length : gaps.reduce((n, g) => n + g.count, 0)
+  const total = grp.check === 'cloud' && grp.head ? new Set(gaps.map((g) => g.service)).size : grp.check === 'iac' ? new Set(gaps.map((g) => g.file)).size : grp.head ? gaps.length : gaps.reduce((n, g) => n + g.count, 0)
   return { ...grp, gaps, total }
 }).filter((grp) => grp.gaps.length))
 // "· 2 Python errors"; a group's `eco` words, if any, are for its gaps that name an ecosystem
@@ -213,13 +215,14 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
         <p v-for="parts in gapSentences(grp.gaps)" :key="parts.join('`')"><template v-for="(t, i) in parts" :key="i"><code v-if="i % 2">{{ t }}</code><template v-else>{{ t }}</template></template></p>
         <!-- per reason, then per service; a service whose checks reported nothing keeps its findings open -->
         <template v-if="grp.check === 'cloud'">
-          <p>These services could not be (fully) read, so their checks may have missed problems. Their open findings stay open until a scan reads them.</p>
+          <p v-if="grp.head">These services could not be (fully) read, so their checks may have missed problems. Their open findings stay open until a scan reads them.</p>
+          <p v-else>These checks did not run, or only in part, so they may have missed problems. Their open findings stay open until a scan runs them in full.</p>
           <div v-for="[reason, gs] in byReason(grp.gaps)" :key="reason" class="gap-reason">
             <h3>{{ cap(reason) }}.</h3>
             <p class="mono">{{ gs.map((g) => g.service).join(', ') }}</p>
             <!-- the failed calls per service; open when there are few, so 30+ "not emulated" services don't bury the page -->
             <details :open="gs.length <= 3">
-              <summary>Failed calls per service</summary>
+              <summary>{{ grp.head ? 'Failed calls per service' : 'Checks per category' }}</summary>
               <ul>
                 <li v-for="g in gs" :key="g.service">
                   <span><span class="mono">{{ g.service }}</span> <span class="muted">· {{ plural(g.count, grp.one, grp.many) }}</span></span>
@@ -263,7 +266,7 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
           </ul>
           <p v-if="scan && !done" class="muted note">{{ ['failed', 'canceled'].includes(scan.status) ? `A ${scan.status} scan has nothing to export.` : 'The exports are ready when the scan is done.' }}</p>
           <p v-else-if="scan?.target" class="muted note">No SBOM: a web app scan tests the running app, not the components it is built from.</p>
-          <p v-else-if="scan?.cloud" class="muted note">No SBOM: a cloud scan checks the account’s settings, not the components of any software.</p>
+          <p v-else-if="scan?.cloud" class="muted note">No SBOM: this scan checks the {{ scan.cloud === 'kubernetes' ? 'cluster' : 'account' }}’s settings, not the components of any software.</p>
           <p v-else-if="scan?.type === 'import'" class="muted note">No SBOM: an import brings in another tool’s findings, not the components of the code.</p>
           <p v-else-if="scan?.image" class="muted note">An image scan checks its packages for known vulnerabilities, its layers for secrets, its config for misconfigurations, and its certificates and keys. Licenses and code are not checked in images yet.</p>
           <p v-else-if="scan?.repo" class="muted note">Berite deleted the clone when the scan finished; the findings and these exports stay.</p>
@@ -281,7 +284,7 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
             <template v-if="scan?.cloud">
               <dt>Provider</dt><dd>{{ cloudName(scan.cloud) }}</dd>
               <dt>{{ CLOUDS[scan.cloud]?.[1] ?? 'Account' }}</dt><dd class="mono" :class="{ muted: !scan.cloud_accounts?.length }">{{ scan.cloud_accounts?.join(', ') || (scan.finished_at ? '—' : 'not known yet') }}</dd>
-              <!-- Prowler's own tally; MANUAL checks need a person to decide, so they never become findings -->
+              <!-- Prowler's or Kubescape's own tally; MANUAL checks need a person to decide, so they never become findings -->
               <template v-if="scan.cloud_results"><dt>Check results</dt><dd>{{ scan.cloud_results.fail.toLocaleString('en') }} failed, {{ scan.cloud_results.pass.toLocaleString('en') }} passed, {{ scan.cloud_results.manual.toLocaleString('en') }} to check by hand<template v-if="scan.cloud_results.muted">, {{ scan.cloud_results.muted.toLocaleString('en') }} muted</template></dd></template>
             </template>
             <dt>{{ scan?.type === 'import' ? 'Imported from' : 'Scanners' }}</dt><dd class="mono">{{ scan?.scanner.split(',').join(', ') ?? '' }}</dd>
@@ -304,7 +307,7 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
           <RouterLink v-if="repo && found?.length" :to="{ path: '/findings', query: { repo, status: 'all' } }">View all in Findings</RouterLink>
         </div>
         <p v-if="foundError" class="pad-x field-error" role="alert">{{ foundError }} <button class="link" type="button" @click="loadFound(scan.id)">Retry</button></p>
-        <p v-else-if="found && !found.length" class="pad-x muted">None. A later scan of this {{ scan.target ? 'URL' : scan.repo ? 'repository' : scan.image ? 'image' : scan.cloud ? 'account' : scan.sbom ? 'product' : 'directory' }} has seen them since, or this scan found nothing.</p>
+        <p v-else-if="found && !found.length" class="pad-x muted">None. A later scan of this {{ scan.target ? 'URL' : scan.repo ? 'repository' : scan.image ? 'image' : scan.cloud === 'kubernetes' ? 'cluster' : scan.cloud ? 'account' : scan.sbom ? 'product' : 'directory' }} has seen them since, or this scan found nothing.</p>
         <table v-else>
           <caption class="sr-only">Up to 8 of the findings this scan was the last to report, most severe first.</caption>
           <thead><tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col" class="c-loc">Location</th><th scope="col" class="c-src">Reported by</th></tr></thead>

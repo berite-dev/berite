@@ -62,6 +62,7 @@ nav = [
     ] },
     "use/web-apps.md",
     "use/cloud-accounts.md",
+    "use/kubernetes.md",
     "use/container-images.md",
     "use/crypto.md",
     "use/sbom-import.md",
