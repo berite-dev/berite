@@ -148,10 +148,11 @@ const (
 	kubeUnread     = "Kubescape could not read what these checks need from the cluster"
 	kubeNodes      = "these checks read the kubelet's settings on each node, which needs an agent in the cluster that Berite does not install"
 	kubeManaged    = "these checks ask the cloud provider's API of a managed cluster (EKS, GKE, AKS), which a cluster scan does not use"
+	kubePartly     = "part of the cluster's API did not answer, so these checks may have missed something (often a broken metrics-server: kubectl get apiservices)"
 	kubeNotStarted = "Kubescape did not run these checks"
 )
 
-var kubeReasons = []string{kubeDenied, kubeUnread, kubeNodes, kubeManaged, kubeNotStarted}
+var kubeReasons = []string{kubeDenied, kubeUnread, kubeNodes, kubeManaged, kubePartly, kubeNotStarted}
 
 // kubeReason is why a resource type (its group/version/resource) could not be read.
 func kubeReason(gvr, msg string) string {
@@ -276,7 +277,7 @@ func parseKubescape(r io.Reader, cluster string, add func(cloudReport) error) (o
 				case "passed", "failed":
 					ran++
 					if c.StatusInfo.SubStatus == "incompleteCoverage" {
-						why(id, kubeNotStarted)
+						why(id, kubePartly)
 					}
 				default:
 					why(id, kubeNotStarted)
@@ -356,6 +357,9 @@ func (k *kubeScan) results(dec *json.Decoder, add func(cloudReport) error) error
 			_, notRun := k.notRun[c.ControlID]
 			switch {
 			case c.Status.Status == "passed" && (notRun || c.Status.SubStatus == "incompleteCoverage"):
+				if !notRun { // the control failed on another object, so its summary does not say it
+					k.notRun[c.ControlID] = kubePartly
+				}
 				k.counts.Manual++
 				continue
 			case c.Status.Status == "passed":

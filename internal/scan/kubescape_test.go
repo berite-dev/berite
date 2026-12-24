@@ -321,6 +321,22 @@ func TestKubeLifecycle(t *testing.T) {
 		t.Errorf("a control that could not read pods: %v, %+v, gaps %s", err, sc, sc.CoverageGaps)
 	}
 
+	// part of the API did not answer: one object fails the control, so its summary says "failed", and the other's pass is
+	// marked incomplete on the result alone
+	json.Unmarshal([]byte(lab), &rep)
+	incomplete := false
+	for _, r := range rep["results"].([]any) {
+		for _, c := range r.(map[string]any)["controls"].([]any) {
+			if c := c.(map[string]any); c["controlID"] == "C-0035" && !incomplete && c["status"].(map[string]any)["status"] == "failed" && c["status"].(map[string]any)["subStatus"] != "w/exceptions" {
+				c["status"], incomplete = map[string]any{"status": "passed", "subStatus": "incompleteCoverage"}, true
+			}
+		}
+	}
+	sc, err = kubeRun(t, ctx, s, rebuild(t, rep))
+	if err != nil || !incomplete || *sc.FixedFindings != 0 || open("C-0035") != 2 || !strings.Contains(string(sc.CoverageGaps), "did not answer") {
+		t.Errorf("an incomplete pass: %v, %d open, gaps %s", err, open("C-0035"), sc.CoverageGaps)
+	}
+
 	// a report without that control at all, a cut one and none: nothing closes
 	delete(rep["summaryDetails"].(map[string]any)["controls"].(map[string]any), "C-0260")
 	for _, r := range rep["results"].([]any) {
