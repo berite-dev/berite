@@ -294,7 +294,8 @@ td.mono.n { white-space: nowrap; }
 @container canvas (max-width: 740px) {
   .start .seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; justify-self: stretch; overflow: hidden; background: var(--control); }
   .start .seg button { border: 0; border-radius: 0; background: var(--surface); white-space: normal; } /* 44px phone cells hold 2 lines */
-  .start .seg button:last-child:nth-child(3n + 1) { grid-column: 1 / -1; } /* a lone last mode takes its row, so no empty cells show the gap colour */
+  .start .seg button:last-child:nth-child(3n + 1) { grid-column: 1 / -1; } /* the last mode takes the rest of its row, so no empty cells show the gap colour */
+  .start .seg button:last-child:nth-child(3n + 2) { grid-column: span 2; }
   .start .seg button[aria-pressed="true"], .start .seg button:hover { background: var(--raised); }
 }
 @media (max-width: 700px) {
