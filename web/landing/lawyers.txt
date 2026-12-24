@@ -81,7 +81,7 @@ Vue Router 5.7.6
   URL:       https://router.vuejs.org/
   Used for:  page routing in the app UI (bundled into /app)
 
-Zensical 0.1.7 and zensical-ui 0.0.46
+Zensical 0.1.8 and zensical-ui 0.0.47
   Copyright: Copyright (c) 2025-2026 Zensical and contributors
   Licence:   MIT
              https://github.com/zensical/zensical/blob/master/LICENSE.md
