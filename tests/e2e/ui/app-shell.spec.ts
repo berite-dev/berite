@@ -92,8 +92,8 @@ test('the scans title row fits from 1440 px down to an 800 px canvas, rail open 
   await signIn(page, '#/scans');
   for (const open of [false, true]) {
     if (open) await page.getByRole('button', { name: 'Open menu' }).click();
-    // 856 and 984: an 800 px canvas with the rail closed and open; 1101: the first width with the form beside the title
-    for (const width of [1440, 1280, 1101, 984, 856]) {
+    // 856 and 984: an 800 px canvas with the rail closed and open; 1201: the first width with the form beside the title
+    for (const width of [1440, 1280, 1201, 1101, 984, 856]) {
       await page.setViewportSize({ width, height: 800 });
       const m = await page.evaluate(() => ({
         scroll: document.documentElement.scrollWidth,

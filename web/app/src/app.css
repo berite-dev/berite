@@ -281,22 +281,24 @@ td.mono.n { white-space: nowrap; }
 .btn.icon { width: 28px; height: 28px; padding: 0; }
 .btn.icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; }
 
-@container canvas (max-width: 980px) {
-  .title-row { flex-wrap: wrap; align-items: flex-start; }
+/* the form with its eight modes is ~1000px wide: without that plus the title, it goes under the title */
+@container canvas (max-width: 1080px) {
+  .title-row:has(.start) { flex-wrap: wrap; align-items: flex-start; }
   .start { width: 100%; }
   .start label { justify-self: start; }
-  .start .seg { grid-column: 1 / -1; } /* full-width form: the row starts at its left edge, so it fits at 768 */
+  .start .seg { grid-column: 1 / -1; } /* full-width form: the row starts at its left edge */
+}
+@container canvas (max-width: 980px) {
+  .title-row { flex-wrap: wrap; align-items: flex-start; }
   .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .kpis > div:nth-child(4) { border-left: 0; }
   .kpis > div:nth-child(n + 4) { border-top: 1px solid var(--border); }
   .c-wide { display: none; }
 }
-/* seven modes need ~732px in a row; below that 3 + 3 + 1 cells, the 1px gap draws the dividers */
-@container canvas (max-width: 740px) {
-  .start .seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; justify-self: stretch; overflow: hidden; background: var(--control); }
+/* eight modes need ~873px in a row; below that 4 + 4 cells (a phone: 3 + 3 + 2), the 1px gap draws the dividers */
+@container canvas (max-width: 880px) {
+  .start .seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; justify-self: stretch; overflow: hidden; background: var(--control); }
   .start .seg button { border: 0; border-radius: 0; background: var(--surface); white-space: normal; } /* 44px phone cells hold 2 lines */
-  .start .seg button:last-child:nth-child(3n + 1) { grid-column: 1 / -1; } /* the last mode takes the rest of its row, so no empty cells show the gap colour */
-  .start .seg button:last-child:nth-child(3n + 2) { grid-column: span 2; }
   .start .seg button[aria-pressed="true"], .start .seg button:hover { background: var(--raised); }
 }
 @media (max-width: 700px) {
@@ -304,6 +306,8 @@ td.mono.n { white-space: nowrap; }
   .start .input, .start .file { width: auto; }
   .start label { grid-column: 1 / -1; }
   .start .hint, .start .field-error, .start .seg { grid-column: 1 / -1; }
+  .start .seg { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .start .seg button:last-child { grid-column: span 2; } /* the eighth mode takes the rest of its row, so no empty cell shows the gap colour */
   .seg button { height: 44px; }
   .start .input { height: 44px; }
   .c-dir { display: none; }
