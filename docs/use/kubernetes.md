@@ -70,6 +70,8 @@ kubectl -n berite-scan delete secret berite-scan-token
           k8sCA: true
         ```
 
+The URL is the address `kubectl` uses, on a managed cluster too: `kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}'`.
+
 `BERITE_K8S_CLUSTER` is a name you choose. Findings are kept under it, so don't change it later.
 
 Then open **Scans** in the app, pick **Kubernetes cluster** and select **Start scan**. Or use the API (`$auth` is set as in [API → Authentication](../api/index.md#authentication)):
@@ -83,10 +85,10 @@ curl -s -H "$auth" -H 'Content-Type: application/json' -d '{"cloud":"kubernetes"
 - One cluster per Berite. The worker takes one set of the four settings.
 - Berite writes the scanner's kubeconfig itself and never takes yours, because a kubeconfig can name a program to run or turn certificate checks off.
 - What the scanner can reach. Kubescape runs in the same sandbox as the other scanners. Its only exit is `cloud-proxy`, which lets through exactly the host and port of `BERITE_K8S_URL`. It sends nothing to Kubescape's own service.
-- Checks that don't run show up as [coverage gaps](coverage-gaps.md), and their open findings stay open. The kubelet's own settings need an agent on each node, which Berite does not install. Four control plane checks ask the API of a managed cluster (EKS, GKE, AKS), which a cluster scan does not use.
+- Checks that don't run, or run without part of the cluster's API, show up as [coverage gaps](coverage-gaps.md), and their open findings stay open. The kubelet's own settings need an agent on each node, which Berite does not install. Four control plane checks ask the API of a managed cluster (EKS, GKE, AKS), which a cluster scan does not use.
 - No CIS benchmark. Most of its checks read files on the nodes, which needs that same agent.
 - Muted results are parts of Kubernetes that need what a rule forbids. The list is Kubescape's own.
 - A cluster scan has no waiting time between runs, so you can scan again right after a fix.
 
 !!! note "Tested on"
-    A one-node MicroK8s 1.37 cluster, with Berite installed on it by Helm. The Docker Compose setup and managed clusters (EKS, GKE, AKS) are not tested yet.
+    A one-node MicroK8s 1.37 cluster, with Berite installed on it by Helm. EKS, GKE, AKS and OKE clusters made with the [floci](https://github.com/floci-io) emulators, with Berite on Docker Compose. The emulators run k3s behind each cloud's API: a real managed cluster is not tested yet.
