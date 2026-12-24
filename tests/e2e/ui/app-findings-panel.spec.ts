@@ -199,7 +199,8 @@ test('FP-11 dragging a column edge moves width between its two columns only; it 
   await open(page);
   await expect(page.locator('.col-edge')).toHaveCount(4); // the last column has no edge
   const auto = await colWidths(page);
-  for (const [name, left, right, dx] of [['Finding', 'finding', 'location', -90], ['Location', 'location', 'source', 40], ['Severity', 'severity', 'finding', 50], ['Reported by', 'source', 'seen', 15]] as const) {
+  // each drag takes from a column with room: with the app's own font Reported by starts at its narrowest
+  for (const [name, left, right, dx] of [['Finding', 'finding', 'location', -90], ['Location', 'location', 'source', -40], ['Severity', 'severity', 'finding', 50], ['Reported by', 'source', 'seen', -15]] as const) {
     const before = await colWidths(page);
     await dragEdge(page, name, dx);
     await expect.poll(async () => (await colWidths(page))[left]).not.toBe(before[left]);
