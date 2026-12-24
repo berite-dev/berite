@@ -71,6 +71,7 @@ test('Scans list: the mode switch with its pressed state, the scan form and the 
         - button "Container image" [pressed=false]
         - button "Repository" [pressed=false]
         - button "Cloud account" [pressed=false]
+        - button "Kubernetes cluster" [pressed=false]
         - button "Import SARIF" [pressed=false]
         - button "Import SBOM" [pressed=false]
       - combobox "Directory"
