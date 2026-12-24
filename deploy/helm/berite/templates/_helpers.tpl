@@ -36,6 +36,7 @@ govulncheck: BERITE_GOVULNCHECK_IMAGE
 opengrep: BERITE_OPENGREP_IMAGE
 git: BERITE_GIT_IMAGE
 prowler: BERITE_PROWLER_IMAGE
+kubescape: BERITE_KUBESCAPE_IMAGE
 {{- if ne .Values.dast.artemis "off" }}
 artemis: BERITE_ARTEMIS_IMAGE
 {{- end }}

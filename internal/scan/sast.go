@@ -58,12 +58,12 @@ var (
 	gosec = scanner{
 		name:  "gosec",
 		title: "gosec",
-		image: "berite-gosec:2.30.0-b1",
+		image: "berite-gosec:2.31.0-b1",
 		cmd:   []string{"-fmt", "json", "-no-fail", "-nosec", "/src/..."},
 		env: []string{"HOME=/tmp", "TMPDIR=/tmp", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOTELEMETRY=off",
 			"GOFLAGS=-buildvcs=false", "GOCACHE=/tmp/gocache", "GOPATH=/tmp/gopath", "GOENV=off"},
 		kind:    "sast",
-		version: "2.30.0",
+		version: "2.31.0",
 	}
 	// Opengrep (LGPL-2.1, run as a separate process) with Berite's own rule pack only: /rules in the image, or
 	// BERITE_OPENGREP_RULES mounted there read-only. The repo can't switch a rule off: nosem comments and

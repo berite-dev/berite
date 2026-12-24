@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-22
+revision_date: 2026-12-24
 ---
 
 # Webhooks
@@ -80,12 +80,12 @@ Gitea and Forgejo also send the signature as `X-Hub-Signature-256` with a `sha25
 
 ## Chat commands
 
-Mattermost and Zulip post [chat commands](../use/chatops.md#commands) to two more routes. They don't take the API token either. Matrix has no route: the worker fetches its commands from the homeserver, and with `BERITE_CHAT=matrix` both routes answer `404 {"error":"not found"}`.
+Mattermost and Zulip post [chat commands](../use/chatops/index.md#commands) to two more routes. They don't take the API token either. Matrix has no route: the worker fetches its commands from the homeserver, and with `BERITE_CHAT=matrix` both routes answer `404 {"error":"not found"}`.
 
 | Route | Checks | Token setting |
 |---|---|---|
 | `POST /v1/hooks/mattermost` | `Authorization: Token <token>`, then the `trigger_id` Mattermost signs, against `BERITE_CHAT_SIGNING_KEY`: same user and channel, less than a minute old | `BERITE_CHAT_COMMAND_TOKEN` |
-| `POST /v1/hooks/zulip` | The `token` field of the JSON body. Zulip signs nothing, so [only your Zulip's address may reach it](../use/chatops.md#5-only-the-chat-server-may-reach-the-hook). | `BERITE_CHAT_COMMAND_TOKEN` |
+| `POST /v1/hooks/zulip` | The `token` field of the JSON body. Zulip signs nothing, so [only your Zulip's address may reach it](../use/chatops/index.md#only-the-chat-server-may-reach-the-hook). | `BERITE_CHAT_COMMAND_TOKEN` |
 
 Each exists only while `BERITE_CHAT` names its server and `BERITE_CHAT_COMMAND_TOKEN` is set. With `BERITE_CHAT=mattermost`:
 
@@ -117,7 +117,7 @@ $ curl -s -X POST -H 'Content-Type: application/json' -d '{"token":"00","data":"
 | `413` | The body is over 1 MiB |
 | `429` | Zulip, with `Retry-After`: 4 other Zulip or signed-webhook bodies were being read for the 5 seconds this one waited |
 
-Add the chat hooks to your reverse proxy as in [Only the chat server may reach the hook](../use/chatops.md#5-only-the-chat-server-may-reach-the-hook), each with its own matcher, not in the `@hooks` list above.
+Add the chat hooks to your reverse proxy as in [Only the chat server may reach the hook](../use/chatops/index.md#only-the-chat-server-may-reach-the-hook), each with its own matcher, not in the `@hooks` list above.
 
 !!! warning "Not verified yet"
     For GitHub, only the `404` answer was run for these docs; a signed delivery from it hasn't been tested end to end here. For GitLab, a local GitLab CE 19.6.3 container delivered push and merge request events to `/v1/hooks/gitlab` and got `202` and `204`, and `401 {"error":"bad token"}` with a wrong secret token. For Gitea, a local Gitea 28.4 container delivered push and pull request events to `/v1/hooks/gitea` and got `202` and `204`, and the `401` above was run. For Forgejo, a local Forgejo 17.0.2 container did the same, and a delivery signed with only the `X-Forgejo-*` headers got `204`.

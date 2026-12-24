@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-22
+revision_date: 2026-12-24
 ---
 
 # Cloud accounts
@@ -15,8 +15,12 @@ Each failed check on a resource becomes a `cloud` finding with the resource, acc
 | Google Cloud | Available |
 | OCI (Oracle Cloud) | Available |
 
+For a Kubernetes cluster, see [Kubernetes clusters](kubernetes.md).
+
 !!! warning "Tested against emulators only"
     We tested cloud scans against local emulators of AWS, Azure, Google Cloud and OCI, never a real account. A service an emulator can't answer shows up as a coverage gap, and its open findings stay open. A check of that service that passes in the same scan counts as to check by hand, not as passed, because the cloud scanner reads a failed call as an empty list.
+
+    We ran the setup commands on this page against the same emulators, with [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) 2.44.8, [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli) 2.94.1, [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk) 596.0.2 and [OCI CLI](https://docs.oracle.com/en-us/iaas/Content/API/SDKDocs/cliinstall.htm) 3.99.1. An emulator doesn't have your organization's own rules, so a real account can still refuse one of them.
 
 ## Give Berite read-only access to AWS
 
@@ -30,9 +34,6 @@ aws iam create-access-key --user-name berite-audit
 ```
 
 `SecurityAudit` and `ViewOnlyAccess` read settings only. They can't read the objects in your buckets or the values of your secrets, and they can't change anything. A few Prowler checks need more than that; without it they show up as coverage gaps that say "access denied", never as passes.
-
-!!! warning "Not verified yet"
-    The IAM commands above are standard AWS CLI calls but haven't been run as part of these docs.
 
 To scan several accounts, or to keep the key itself powerless, give the user only `sts:AssumeRole` on a role that has the two policies, and set `BERITE_AWS_ROLE_ARN` to that role.
 
@@ -51,9 +52,6 @@ The first command prints `appId`, `password` and `tenant`. Put them in `.env` as
 
 Berite scans every subscription the service principal can read. The two roles read settings only and can't change anything. The Entra ID checks also need read-only Microsoft Graph permissions, listed in [Prowler's Azure guide](https://docs.prowler.com/user-guide/providers/azure/authentication). Without them, those checks show up as coverage gaps, never as passes.
 
-!!! warning "Not verified yet"
-    The commands above are standard Azure CLI calls but haven't been run as part of these docs.
-
 ## Give Berite read-only access to Google Cloud
 
 Create a service account for Berite only, with the `roles/viewer` and `roles/iam.securityReviewer` roles on each project to scan, and a JSON key for it. Never use an owner or editor.
@@ -65,12 +63,11 @@ gcloud projects add-iam-policy-binding <project-id> --member serviceAccount:beri
 gcloud iam service-accounts keys create berite-gcp.json --iam-account berite-audit@<project-id>.iam.gserviceaccount.com
 ```
 
+If the last command fails with `Key creation is not allowed on this service account`, or with an error that names `disableServiceAccountKeyCreation`, your organization blocks service account keys. Google turns that rule on by default for organizations created on or after May 3, 2024. An organization policy administrator has to [exempt the project](https://docs.cloud.google.com/iam/docs/keys-create-delete#allow-creation) first.
+
 Keep the key file outside the repository, with mode `0400` and owned by `SCAN_UID`, and put its absolute path in `.env` as `BERITE_GCP_CREDENTIALS_FILE`. Compose mounts it read-only into the worker and the Prowler container.
 
 Berite scans every project the service account can read. A service whose API is turned off in a project shows up as a coverage gap that says the API is disabled, never as a pass.
-
-!!! warning "Not verified yet"
-    The commands above are standard Google Cloud CLI calls but haven't been run as part of these docs.
 
 ## Give Berite read-only access to OCI
 
@@ -89,10 +86,10 @@ Save the six tenancy-level statements from the "Required Permissions" section of
 ]
 ```
 
-Then create the user, the group and the policy:
+Then create the user, the group and the policy. Set the CLI to the tenancy's home region, the only one where OCI accepts these commands. Tenancies with identity domains require an email for each user, and no other user can have the same one:
 
 ```sh
-oci iam user create --name berite-audit --description "Berite cloud scans"
+oci iam user create --name berite-audit --description "Berite cloud scans" --email <email>
 oci iam group create --name berite-audit --description "Read-only access for Berite"
 oci iam group add-user --group-id <group-ocid> --user-id <user-ocid>
 oci iam policy create --compartment-id <tenancy-ocid> --name berite-audit --description "Read-only access for Berite" --statements file://berite-audit-policy.json
@@ -118,9 +115,6 @@ BERITE_OCI_REGION=us-ashburn-1
 ```
 
 Set all four or none. Berite works out the key's fingerprint itself, so there is no fingerprint setting. Compose mounts the key read-only into the worker and the Prowler container. Berite scans every compartment of the tenancy, in every region the tenancy is subscribed to. If any compartment can't be read for a service (a policy that leaves it out, or throttling), that service's open findings all stay open for that scan, also in the compartments that answered, and the service shows up as a [coverage gap](coverage-gaps.md). A report that names another tenancy fails the scan with `scanner_failed`.
-
-!!! warning "Not verified yet"
-    The `oci` commands above are standard OCI CLI calls but haven't been run as part of these docs. The `openssl` commands and the `.env` settings were checked against an OCI emulator.
 
 ## Turn it on
 

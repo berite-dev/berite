@@ -20,6 +20,7 @@ images:
   git: {repository: registry.example.test/berite/berite-git, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000011"}
   prowler: {repository: registry.example.test/berite/berite-prowler, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000012"}
   betterleaks: {repository: registry.example.test/berite/berite-betterleaks, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000013"}
+  kubescape: {repository: registry.example.test/berite/berite-kubescape, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000014"}
 kubeAPI:
   cidrs: [192.0.2.10/32]
   ports: [6443]
@@ -28,11 +29,11 @@ git: {enabled: true, gitlabURL: "https://gitlab.example.test", giteaURL: ""}
 openproject: {enabled: true, url: "https://openproject.example.test"}
 chat: {server: mattermost, url: "https://chat.example.test", alertBot: "", alertChannel: "", signingKey: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEexample", channels: [aaaaaaaaaaaaaaaaaaaaaaaaaa], users: [bbbbbbbbbbbbbbbbbbbbbbbbbb]}
 taiga: {enabled: true, url: "https://taiga.example.test:8443"}
-cloud: {enabled: true, providers: [aws], emulators: [{namespace: cloud-lab, podSelector: {app: emulator}, port: 4566}]}
+cloud: {enabled: true, providers: [aws, kubernetes], k8sURL: "https://kubernetes.default.svc", k8sCluster: ci, emulators: [{namespace: cloud-lab, podSelector: {app: emulator}, port: 4566}]}
 ai: {enabled: true, baseURL: "http://ai.example.test:11434/v1", model: example-model}
 dast:
   artemis: detect
   targets:
     - {url: "http://shop.dast-lab.svc.cluster.local:3000", namespace: dast-lab, podSelector: {app: shop}, port: 3000}
 scanRoot: {existingClaim: berite-scan-root}
-files: {gitCA: true, openprojectCA: true, chatCA: true, taigaCA: true, gcpCredentials: true}
+files: {gitCA: true, openprojectCA: true, chatCA: true, taigaCA: true, gcpCredentials: true, k8sToken: true, k8sCA: true}

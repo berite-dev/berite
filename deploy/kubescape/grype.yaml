@@ -1,0 +1,12 @@
+# grype ignore list for berite-kubescape:4.0.23-b1 (grype ... -c deploy/kubescape/grype.yaml). Named advisories in Go
+# modules of the official release binary, in code a cluster scan never runs: Berite only runs `kubescape scan framework`
+# against an API server, never its image scan, and there is no Docker socket in the sandbox. Recheck on every Kubescape
+# bump. One entry per advisory + module version, so a new advisory in these modules fails the gate again.
+ignore:
+  # github.com/docker/docker: all three are flaws of the Docker daemon (authorization plugins, docker cp); this is a
+  # client library for reading images. Fixed in 29.x, which moved to github.com/moby/moby.
+  - { vulnerability: GO-2026-4887, package: { name: github.com/docker/docker, version: "v28.5.2+incompatible" } } # High CVE-2026-34040
+  - { vulnerability: GHSA-x86f-5xw2-fm2r, package: { name: github.com/docker/docker, version: "v28.5.2+incompatible" } } # High CVE-2026-41567
+  - { vulnerability: GHSA-rg2x-37c3-w2rh, package: { name: github.com/docker/docker, version: "v28.5.2+incompatible" } } # High CVE-2026-42306
+  # github.com/blakesmith/ar: a crafted .deb hangs its reader; only an image scan opens packages. No fixed release.
+  - { vulnerability: GHSA-8r27-mm5g-38ww, package: { name: github.com/blakesmith/ar, version: "v0.0.0-20190502131153-809d4375e1fb" } } # High

@@ -919,6 +919,7 @@ func (s *Service) cleanup(id int64) {
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "tmp"))
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "layers"))             // the unpacked image, secrets included
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "prowler"))            // Prowler's report and log
+		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "kubescape"))          // Kubescape's report: whole cluster objects, passwords in env values included
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "vue"))                // the script blocks of Vue components
 		tmps, _ := filepath.Glob(filepath.Join(s.BlobDir, "scans", n, ".tmp-*")) // writeFile's, if an attempt died mid-write
 		for _, t := range tmps {

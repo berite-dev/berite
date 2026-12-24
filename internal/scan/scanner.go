@@ -77,11 +77,11 @@ var (
 	osv = scanner{
 		name:    "osv-scanner",
 		title:   "OSV-Scanner",
-		image:   "ghcr.io/google/osv-scanner:v2.8.0@sha256:ac5adadd5ad1bedcb2b09b68f7955084237754dbcc2cb77220fdb05d3d71cb7e",
+		image:   "ghcr.io/google/osv-scanner:v2.8.1@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612",
 		cmd:     []string{"scan", "source", "--offline", "--verbosity", "error", "--format", "json", "-L", "/in/sbom.cdx.json"},
 		env:     []string{"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/db", "TMPDIR=/tmp"},
 		kind:    "dependency",
-		version: "2.8.0",
+		version: "2.8.1",
 		exits:   []int{1, 128},
 	}
 )
@@ -131,7 +131,7 @@ func (f *stdlibFix) flush() error {
 }
 
 // sarifTools is every scanner that produces findings, in the order of a SARIF result's properties.sources.
-var sarifTools = []*scanner{&gitleaks, &betterleaks, &grype, &osv, &trivy, &grant, &zap, &nuclei, &artemis, &artemisInject, &bandit, &gosec, &opengrep, &prowler}
+var sarifTools = []*scanner{&gitleaks, &betterleaks, &grype, &osv, &trivy, &grant, &zap, &nuclei, &artemis, &artemisInject, &bandit, &gosec, &opengrep, &prowler, &kubescape}
 
 // SandboxImages is every image a sandbox can run: per scanner name the override in images (BERITE_*_IMAGE, as the
 // worker and dbupdate read them) or else the default. docker-guard creates containers from these only.

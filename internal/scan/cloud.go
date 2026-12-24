@@ -30,7 +30,7 @@ import (
 )
 
 // cloudNames are the providers POST /v1/scans {"cloud": …} takes.
-var cloudNames = []string{"aws", "azure", "gcp", "oci"}
+var cloudNames = []string{"aws", "azure", "gcp", "oci", k8s}
 
 // prowler is the cloud posture scanner: Prowler 5.55.0 (Apache-2.0), our own build (deploy/prowler);
 // BERITE_PROWLER_IMAGE overrides it. No registry in the name, so a missing image fails the scan instead of pulling
@@ -85,9 +85,10 @@ type CloudAccount struct {
 	Direct bool
 	// Config: OCI's config file (OCIDs, key fingerprint, the key's path in the sandbox), written to the report dir for
 	// each run because Prowler takes OCI credentials only from such a file; the key itself stays a read-only mount.
-	Config string
-	// Account: OCI's configured tenancy. Prowler writes each result's account; a report naming another tenancy fails
-	// the scan, so it can never close that tenancy's findings.
+	// Kubernetes: the kubeconfig, the same way (its token stays a mount). ConfigFile is its name in the report dir.
+	Config, ConfigFile string
+	// Account: OCI's configured tenancy, or the cluster's name. The report names it too; one naming another fails
+	// the scan, so it can never close that account's findings.
 	Account string
 }
 
@@ -124,6 +125,7 @@ var cloudVars = map[string]string{
 	"azure": "BERITE_AZURE_TENANT_ID, BERITE_AZURE_CLIENT_ID and BERITE_AZURE_CLIENT_SECRET",
 	"gcp":   "BERITE_GCP_CREDENTIALS_FILE",
 	"oci":   "BERITE_OCI_TENANCY_ID, BERITE_OCI_USER_ID, BERITE_OCI_KEY_FILE and BERITE_OCI_REGION",
+	k8s:     "BERITE_K8S_URL, BERITE_K8S_CLUSTER, BERITE_K8S_TOKEN_FILE and BERITE_K8S_CA_FILE",
 }
 
 var roleARN = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}$`)
@@ -298,8 +300,8 @@ func ParseClouds(getenv func(string) string) (map[string]*CloudAccount, error) {
 		a := &CloudAccount{Args: []string{"--oci-config-file", "/out/oci.config", "--log-level", "WARNING"},
 			Mounts:  []docker.Mount{{Type: "bind", Source: keyFile, Target: "/creds/oci.pem", ReadOnly: true}},
 			Hosts:   []string{"*.oraclecloud.com"}, // = cloud-proxy's oci allow-list (TestOutboundProxies)
-			Account: tenancy,
-			Config:  fmt.Sprintf("[DEFAULT]\nuser=%s\nfingerprint=%s\nkey_file=/creds/oci.pem\ntenancy=%s\nregion=%s\n", user, fp, tenancy, region)}
+			Account: tenancy, ConfigFile: "oci.config",
+			Config: fmt.Sprintf("[DEFAULT]\nuser=%s\nfingerprint=%s\nkey_file=/creds/oci.pem\ntenancy=%s\nregion=%s\n", user, fp, tenancy, region)}
 		if ociEndpoint != "" {
 			// https only, like Azure: the signed requests never go over plain HTTP
 			h := endpointHost(ociEndpoint, "https")
@@ -317,6 +319,12 @@ func ParseClouds(getenv func(string) string) (map[string]*CloudAccount, error) {
 			a.Mounts = append(a.Mounts, docker.Mount{Type: "bind", Source: ociCA, Target: "/creds/oci-ca.pem", ReadOnly: true})
 		}
 		out["oci"] = a
+	}
+	kube, err := parseKube(getenv)
+	if err != nil {
+		return nil, err
+	} else if kube != nil {
+		out[k8s] = kube
 	}
 	return out, nil
 }
@@ -338,7 +346,7 @@ func (s *Service) ReportClouds(ctx context.Context) error {
 	return nil
 }
 
-// createCloud handles POST /v1/scans {"cloud": "aws" | "azure" | "gcp" | "oci"}: 400 unless the worker reported that
+// createCloud handles POST /v1/scans {"cloud": "aws" | "azure" | "gcp" | "oci" | "kubernetes"}: 400 unless the worker reported that
 // provider configured. The provider is the scan's path and its findings' asset.
 func (s *Service) createCloud(w http.ResponseWriter, r *http.Request, provider string, other bool) {
 	if other {
@@ -346,7 +354,7 @@ func (s *Service) createCloud(w http.ResponseWriter, r *http.Request, provider s
 		return
 	}
 	if !slices.Contains(cloudNames, provider) {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "cloud must be aws, azure, gcp or oci"})
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "cloud must be aws, azure, gcp, oci or kubernetes"})
 		return
 	}
 	var on bool
@@ -361,8 +369,13 @@ func (s *Service) createCloud(w http.ResponseWriter, r *http.Request, provider s
 	if err == nil {
 		err = pgx.BeginFunc(r.Context(), s.Pool, func(tx pgx.Tx) error {
 			// One queued or running scan per provider (the worker has one account per provider), and none within
-			// CloudMinInterval of the last finished one, so a token can't sweep the account back to back. Concurrent
+			// CloudMinInterval of the last finished one, so a token can't sweep the account back to back (a cluster
+			// scan is a few list calls and what you run after each fix, so it has no such pause). Concurrent
 			// requests take turns (47 = this lock's key space).
+			pause := s.CloudMinInterval
+			if provider == k8s {
+				pause = 0
+			}
 			if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(47, hashtext($1))`, provider); err != nil {
 				return err
 			}
@@ -374,11 +387,11 @@ func (s *Service) createCloud(w http.ResponseWriter, r *http.Request, provider s
 			if err := tx.QueryRow(r.Context(), `SELECT coalesce(extract(epoch FROM max(finished_at) + $2::float8 * interval '1 second' - now()), -1)
 				-- a run that reached the account counts, even if it did not finish
 				FROM scan WHERE cloud = $1 AND (status = 'done' OR status IN ('canceled', 'failed') AND started_at IS NOT NULL)`,
-				provider, s.CloudMinInterval.Seconds()).Scan(&wait); err != nil || wait > 0 {
+				provider, pause.Seconds()).Scan(&wait); err != nil || wait > 0 {
 				return err
 			}
 			status = "queued"
-			id, err = s.enqueue(r.Context(), tx, provider, prowler.name, false, nil, nil, nil, nil, nil, &provider, "")
+			id, err = s.enqueue(r.Context(), tx, provider, cloudScanner(provider).name, false, nil, nil, nil, nil, nil, &provider, "")
 			return err
 		})
 	}
@@ -605,7 +618,7 @@ var gcpAPIServices = map[string][]string{
 	"cloudresourcemanager": {"cloudresourcemanager", "iam", "cloudstorage", "accesscontextmanager"},
 }
 
-var cloudEco = map[string]string{"aws": "AWS", "azure": "Azure", "gcp": "GCP", "oci": "OCI"}
+var cloudEco = map[string]string{"aws": "AWS", "azure": "Azure", "gcp": "GCP", "oci": "OCI", k8s: "Kubernetes"}
 
 // pyStr is a value as Python's repr writes a str or None: '…' or "…" with backslash escapes.
 const pyStr = `(?:None|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")`
@@ -890,7 +903,7 @@ func secretsOut(msg string, c *CloudAccount) string {
 	return msg
 }
 
-// runCloud is the cloud scan of provider: Prowler in a sandbox on BERITE_CLOUD_NETWORK (internal; the cloud API
+// runCloud is the cloud scan of provider: Prowler (a cluster: Kubescape, kubescape.go) in a sandbox on BERITE_CLOUD_NETWORK (internal; the cloud API
 // is reached through BERITE_CLOUD_PROXY or an emulator on that network), its FAIL results upserted as cloud findings,
 // its errors as coverage gaps. A finding is fixed when its check ran in its region and no longer fails there; where a
 // check reported nothing and it or its service errored, its open findings stay open (never a silent pass).
@@ -903,7 +916,8 @@ func (s *Service) runCloud(ctx context.Context, scanID int64, provider string) e
 		return &classErr{"cloud_network", fmt.Errorf("BERITE_CLOUD_NETWORK %q must exist and be internal (%v)", s.CloudNetwork, err)}
 	}
 	blob := filepath.Join(s.BlobDir, "scans", strconv.FormatInt(scanID, 10))
-	out := filepath.Join(blob, "prowler")
+	pr := *cloudScanner(provider)
+	out := filepath.Join(blob, pr.name)
 	if err := os.MkdirAll(blob, 0o750); err != nil {
 		return err
 	}
@@ -913,7 +927,7 @@ func (s *Service) runCloud(ctx context.Context, scanID int64, provider string) e
 	}
 	defer os.RemoveAll(out)
 	if c.Config != "" { // no secret in it; 0o644 so a root worker's sandbox user can read it
-		if err := os.WriteFile(filepath.Join(out, "oci.config"), []byte(c.Config), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(out, c.ConfigFile), []byte(c.Config), 0o644); err != nil {
 			return err
 		}
 	}
@@ -924,13 +938,15 @@ func (s *Service) runCloud(ctx context.Context, scanID int64, provider string) e
 			return err
 		}
 	}
-	pr := prowler
-	pr.cmd = slices.Concat([]string{cmp.Or(prowlerProvider[provider], provider)}, prowler.cmd, c.Args)
-	pr.env = slices.Concat(prowler.env, c.Env)
+	pids := int64(0) // the usual cap
+	if provider != k8s {
+		pr.cmd, pids = slices.Concat([]string{cmp.Or(prowlerProvider[provider], provider)}, pr.cmd, c.Args), prowlerPids
+	}
+	pr.env = slices.Concat(pr.env, c.Env)
 	if s.CloudProxy != "" && !c.Direct {
 		pr.env = append(pr.env, "HTTPS_PROXY="+s.CloudProxy, "HTTP_PROXY="+s.CloudProxy, "https_proxy="+s.CloudProxy, "http_proxy="+s.CloudProxy)
 	}
-	spec := docker.Spec{User: user, Network: s.CloudNetwork, Pids: prowlerPids, Hosts: hostOf(s.CloudProxy),
+	spec := docker.Spec{User: user, Network: s.CloudNetwork, Pids: pids, Hosts: hostOf(s.CloudProxy),
 		Mounts: slices.Concat([]docker.Mount{{Type: "bind", Source: out, Target: "/out"}, docker.Tmp}, c.Mounts)}
 	if c.Direct {
 		spec.Hosts = c.Hosts // an emulator's endpoint (tests)
@@ -944,6 +960,9 @@ func (s *Service) runCloud(ctx context.Context, scanID int64, provider string) e
 	steps(ctx).end(pr.title)
 	if err := s.saving(ctx, scanID); err != nil {
 		return err
+	}
+	if provider == k8s {
+		return s.kubeResults(ctx, scanID, c.Account, out)
 	}
 	return s.cloudResults(ctx, scanID, provider, out)
 }

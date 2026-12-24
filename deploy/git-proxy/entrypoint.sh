@@ -17,6 +17,7 @@
 #              gcp   <1 label>.googleapis.com: oauth2, www (API discovery), <service>
 #              oci   <service>.<region>.[oci.|ocp.]oraclecloud.com for the oci SDK clients Prowler 5.50.0 creates,
 #                    <vault>-management.kms.<region> (a vault's keys), idcs-<32 hex>.identity (identity domains)
+#              kubernetes  exactly BERITE_K8S_URL's host:port, for Kubescape: that cluster's API server
 #   ai       = the worker's AI calls: only BERITE_AI_BASE_URL's host:port, as plain-HTTP requests for an http:// URL or
 #              as CONNECT for an https:// one (never both). Empty = deny everything. It never gets the API key.
 # Matching is case-insensitive on the whole request target, so plain-HTTP requests ("http://…", except ai's own rule),
@@ -26,6 +27,21 @@ esc() { printf %s "$1" | sed 's/\./\\./g'; }
 role=${BERITE_PROXY_ROLE:-}
 ports=443
 timeout=120
+allow=
+# forge VAR URL: one more CONNECT target, URL's host:port (https://<host>[:port], nothing else)
+forge() {
+  u=${2%/}
+  case "$u" in https://*) ;; *) echo "git-proxy: $1 must be https://<host>[:port]" >&2; exit 1 ;; esac
+  hp=${u#https://}
+  host=${hp%:*}
+  p=443
+  case "$hp" in *:*) p=${hp##*:} ;; esac
+  case "$host" in "" | *[!A-Za-z0-9.-]* | .* | *.) echo "git-proxy: bad host in $1" >&2; exit 1 ;; esac
+  case "$p" in "" | *[!0-9]*) echo "git-proxy: bad port in $1" >&2; exit 1 ;; esac
+  echo "^$(esc "$host"):$p\$" >> /tmp/filter
+  allow="$allow $host:$p"
+  case " $ports " in *" $p "*) ;; *) ports="$ports $p" ;; esac
+}
 case "$role" in
   clone) gh=github.com ;;
   feedback) gh=api.github.com ;;
@@ -92,25 +108,12 @@ elif [ "$role" = cloud ]; then
           "^(cloudguard-cp-api|events|filestorage|functions|identity|logging|query)\\.$r\\.oci\\.oraclecloud\\.com:443\$" \
           "^(analytics|integration)\\.$r\\.ocp\\.oraclecloud\\.com:443\$" "^$l-management\\.kms\\.$r\\.oraclecloud\\.com:443\$" \
           '^idcs-[0-9a-f]{32}\.identity\.oraclecloud\.com:443$' ;;
-      *) echo "git-proxy: BERITE_CLOUD_PROVIDERS: unknown provider '$p' (aws, azure, gcp, oci)" >&2; exit 1 ;;
+      kubernetes) forge BERITE_K8S_URL "${BERITE_K8S_URL:-}" ;;
+      *) echo "git-proxy: BERITE_CLOUD_PROVIDERS: unknown provider '$p' (aws, azure, gcp, oci, kubernetes)" >&2; exit 1 ;;
     esac >> /tmp/filter
   done
   allow="$(tr '\n' ' ' < /tmp/filter)"
 else
-  # forge VAR URL: one more CONNECT target, URL's host:port (https://<host>[:port], nothing else)
-  forge() {
-    u=${2%/}
-    case "$u" in https://*) ;; *) echo "git-proxy: $1 must be https://<host>[:port]" >&2; exit 1 ;; esac
-    hp=${u#https://}
-    host=${hp%:*}
-    p=443
-    case "$hp" in *:*) p=${hp##*:} ;; esac
-    case "$host" in "" | *[!A-Za-z0-9.-]* | .* | *.) echo "git-proxy: bad host in $1" >&2; exit 1 ;; esac
-    case "$p" in "" | *[!0-9]*) echo "git-proxy: bad port in $1" >&2; exit 1 ;; esac
-    echo "^$(esc "$host"):$p\$" >> /tmp/filter
-    allow="$allow $host:$p"
-    case " $ports " in *" $p "*) ;; *) ports="$ports $p" ;; esac
-  }
   echo "^$(esc "$gh"):443\$" > /tmp/filter
   allow="$gh:443"
   forge BERITE_GITLAB_URL "${BERITE_GITLAB_URL:-https://gitlab.com}"

@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -261,13 +262,15 @@ func TestOutboundProxies(t *testing.T) {
 	vars := map[string]string{"BERITE_AWS_ACCESS_KEY_ID": "a", "BERITE_AWS_SECRET_ACCESS_KEY": "b", "BERITE_AZURE_TENANT_ID": "t",
 		"BERITE_AZURE_CLIENT_ID": "c", "BERITE_AZURE_CLIENT_SECRET": "s", "BERITE_GCP_CREDENTIALS_FILE": key, "BERITE_OCI_TENANCY_ID": ociTenancy,
 		"BERITE_OCI_USER_ID": "ocid1.user.oc1..a", "BERITE_OCI_KEY_FILE": ociKey, "BERITE_OCI_REGION": "us-ashburn-1"}
-	clouds, err := ParseClouds(func(k string) string { return vars[k] })
-	if err != nil || len(clouds) != 4 {
+	k8sEnv := kubeEnv(t, t.TempDir(), "made-up.token", nil)
+	clouds, err := ParseClouds(func(k string) string { return cmp.Or(vars[k], k8sEnv(k)) })
+	if err != nil || len(clouds) != 5 {
 		t.Fatal(err, clouds)
 	}
 	for _, p := range cloudNames {
 		d := outbound(nil, nil, map[string][]string{p: clouds[p].Hosts}, nil)
-		same(p, listed(d, cloudEco[p]+" cloud"), filter("BERITE_PROXY_ROLE=cloud", "BERITE_CLOUD_PROVIDERS="+p))
+		feature := cloudEco[p] + " cl" // "AWS cloud scans …", "Kubernetes cluster scans …"
+		same(p, listed(d, feature), filter("BERITE_PROXY_ROLE=cloud", "BERITE_CLOUD_PROVIDERS="+p, "BERITE_K8S_URL="+k8sEnv("BERITE_K8S_URL")))
 	}
 	// OCI's lines (ERE, matched case-insensitively against CONNECT's host:port): the SDK's per-region service hosts,
 	// a vault's management host and identity domains; no other name under oraclecloud.com

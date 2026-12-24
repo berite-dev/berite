@@ -18,9 +18,10 @@ rule pack's own tests), offline, under the default-deny like every pod here.
   "opengrep" (list "scan" "--test" "--strict" "/rules")
   "git" (list "git" "--version")
   "prowler" (list "--help")
+  "kubescape" (list "version")
   "artemis" (list "--check")
 -}}
-{{- $memory := dict "zap" "128Mi" "artemis" "256Mi" "opengrep" "512Mi" "prowler" "256Mi" -}}
+{{- $memory := dict "zap" "128Mi" "artemis" "256Mi" "opengrep" "512Mi" "prowler" "256Mi" "kubescape" "256Mi" -}}
 {{- range $key, $_ := include "berite.scanners" . | fromYaml }}
 ---
 apiVersion: v1

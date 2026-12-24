@@ -9,7 +9,7 @@ test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
-const MODES = ['Directory', 'Web app URL', 'Container image', 'Repository', 'Cloud account', 'Import SARIF', 'Import SBOM'];
+const MODES = ['Directory', 'Web app URL', 'Container image', 'Repository', 'Cloud account', 'Kubernetes cluster', 'Import SARIF', 'Import SBOM'];
 // a closed select keeps this much beside its text for the arrow; an option in a group is indented in the list
 const ARROW = 24;
 const GROUP_INDENT = 16;
@@ -92,8 +92,8 @@ test('the scans title row fits from 1440 px down to an 800 px canvas, rail open 
   await signIn(page, '#/scans');
   for (const open of [false, true]) {
     if (open) await page.getByRole('button', { name: 'Open menu' }).click();
-    // 856 and 984: an 800 px canvas with the rail closed and open; 1101: the first width with the form beside the title
-    for (const width of [1440, 1280, 1101, 984, 856]) {
+    // 856 and 984: an 800 px canvas with the rail closed and open; 1201: the first width with the form beside the title
+    for (const width of [1440, 1280, 1201, 1101, 984, 856]) {
       await page.setViewportSize({ width, height: 800 });
       const m = await page.evaluate(() => ({
         scroll: document.documentElement.scrollWidth,

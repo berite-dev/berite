@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-24
 ---
 
 # What Berite checks
@@ -9,12 +9,12 @@ Berite doesn't write its own scanners. It runs well-known open-source ones, each
 | Kind | In the app | Scanners | What it finds |
 |---|---|---|---|
 | `secret` | Secrets | Gitleaks 8.30.1, Betterleaks 2.0.3 | Passwords, API keys and tokens in your files, and in each layer and the config of a [container image](container-images.md#secrets-and-settings) |
-| `dependency` | Dependencies | Syft 1.58.0, then Grype 0.124.0 and OSV-Scanner 2.8.0 | Known vulnerabilities in the packages you use. Syft lists the packages, the other two match them against vulnerability data. |
+| `dependency` | Dependencies | Syft 1.58.0, then Grype 0.124.0 and OSV-Scanner 2.8.1 | Known vulnerabilities in the packages you use. Syft lists the packages, the other two match them against vulnerability data. |
 | `license` | Licenses | Grant 0.8.1 | Packages under a license you don't allow |
 | `iac` | IaC | Trivy 0.77.0, Opengrep 2.2.0 (Berite's rules for Dockerfiles, Terraform and YAML) | Risky settings in Terraform, Kubernetes, Dockerfiles and similar files, and in a container image's config (a root user, no health check) |
-| `sast` | Code | Bandit 1.9.4 (Python), gosec 2.30.0 (Go), Opengrep 2.2.0 (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin, Scala, PHP, C#, Visual Basic, Apex, Python, Go, C, C++, Swift, Dart, Elixir, Solidity, Lua, Clojure, Crystal, Julia, OCaml, R, Hack, Move, Circom, shell scripts, package.json, HTML templates, HTML, XML, Vue) | Risky code: injection, weak crypto, unsafe deserialization; unsafe template output, HTML and Android or Maven settings |
+| `sast` | Code | Bandit 1.9.4 (Python), gosec 2.31.0 (Go), Opengrep 2.2.0 (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin, Scala, PHP, C#, Visual Basic, Apex, Python, Go, C, C++, Swift, Dart, Elixir, Solidity, Lua, Clojure, Crystal, Julia, OCaml, R, Hack, Move, Circom, shell scripts, package.json, HTML templates, HTML, XML, Vue) | Risky code: injection, weak crypto, unsafe deserialization; unsafe template output, HTML and Android or Maven settings |
 | `dast` | DAST | ZAP 2.17.1, Nuclei 3.11.1, optionally Artemis 4.0.0 | Problems a running web app shows from the outside; with Artemis, also exposed files and, if you turn them on, injection flaws. Off by default, see [Web apps](web-apps.md). |
-| `cloud` | Cloud | Prowler 5.55.0 | Risky settings in a cloud account, see [Cloud accounts](cloud-accounts.md) |
+| `cloud` | Cloud | Prowler 5.55.0, or Kubescape 4.0.23 for a Kubernetes cluster | Risky settings in a cloud account or a running cluster, see [Cloud accounts](cloud-accounts.md) and [Kubernetes clusters](kubernetes.md) |
 | `crypto` | Crypto | Trivy 0.77.0 | Private keys, weak keys and expired or expiring certificates in a container image, see [Crypto findings](crypto.md) |
 
 An [imported SBOM](sbom-import.md) gets only the `dependency` and `license` checks: Grype and OSV-Scanner match its components, Grant reads its licenses. The SBOM already lists the packages, so Syft only converts it for the SPDX export, and there are no files for the other checks.

@@ -163,6 +163,111 @@ test('FP-06 a list narrowed under 600px shows two-line rows; a 390 phone has the
   await noHScroll(page);
 });
 
+test('FP-06b Location shows a cluster object whole, and grows with the list', async ({ page }) => {
+  await stub(page);
+  const f = { ...FINDINGS[0], asset: 'kubernetes', kind: 'cloud', purl: null, file: null, account: 'made-up-cluster', region: 'kube-system', resource: 'Deployment/hostpath-provisioner', description: 'Deployment/hostpath-provisioner fails "Made-up check"', scanner: 'kubescape', rule_id: 'C-0000', sources: [{ scanner: 'kubescape', rule_id: 'C-0000' }] };
+  await page.route(/\/v1\/findings(\?|$)/, (r: Route) => r.fulfill({ json: { findings: /status=open/.test(r.request().url()) ? [f] : [] } }));
+  await signIn(page);
+  await ready(page);
+  const loc = page.locator('[data-id="1"] .c-loc');
+  await expect(loc).toBeHidden(); // no room beside the detail at 1280: the detail names it
+  const widths = [];
+  for (const width of [1440, 2200]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(loc).toContainText('Deployment/hostpath-provisioner');
+    for (const s of await loc.locator('.mono').all()) expect(await s.evaluate((e) => e.scrollWidth - e.clientWidth), `cut at ${width}`).toBeLessThanOrEqual(0);
+    widths.push((await loc.locator('.mono').first().boundingBox())!.width);
+  }
+  expect(widths[1]).toBeGreaterThan(widths[0]);
+});
+
+const edge = (page: Page, name: string) => page.getByRole('separator', { name: `Width of the ${name} column` });
+const colWidths = (page: Page) => page.locator('.list thead th').evaluateAll((ths) => Object.fromEntries((ths as HTMLElement[]).filter((t) => t.offsetWidth).map((t) => [t.dataset.col, t.offsetWidth]))) as Promise<Record<string, number>>;
+// polled: after a resize the widths follow in the next frame
+const listFits = (page: Page) => expect.poll(() => page.locator('.list').evaluate((e) => e.scrollWidth - e.clientWidth), 'no sideways scroll in the list').toBeLessThanOrEqual(0);
+async function dragEdge(page: Page, name: string, dx: number) {
+  const b = (await edge(page, name).boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + dx, b.y + b.height / 2, { steps: 6 });
+  await page.mouse.up();
+}
+const near = (got: number, want: number, what: string) => expect(Math.abs(got - want), `${what}: ${got}, want ${want}`).toBeLessThanOrEqual(2);
+
+test('FP-11 dragging a column edge moves width between its two columns only; it survives a reload; a double-click undoes it', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await open(page);
+  await expect(page.locator('.col-edge')).toHaveCount(4); // the last column has no edge
+  const auto = await colWidths(page);
+  // each drag takes from a column with room: with the app's own font Reported by starts at its narrowest
+  for (const [name, left, right, dx] of [['Finding', 'finding', 'location', -90], ['Location', 'location', 'source', -40], ['Severity', 'severity', 'finding', 50], ['Reported by', 'source', 'seen', -15]] as const) {
+    const before = await colWidths(page);
+    await dragEdge(page, name, dx);
+    await expect.poll(async () => (await colWidths(page))[left]).not.toBe(before[left]);
+    const after = await colWidths(page);
+    const moved = after[left] - before[left];
+    expect(Math.sign(moved)).toBe(Math.sign(dx));
+    for (const k of Object.keys(before)) near(after[k], before[k] + (k === left ? moved : k === right ? -moved : 0), `${name} edge, ${k}`);
+    await expect(edge(page, name)).toHaveAttribute('aria-valuenow', String(after[left]));
+    await expect(edge(page, name)).toBeFocused();
+    await listFits(page);
+  }
+  expect(await page.locator('style, [style]').count(), 'the widths need no inline style (APP-CSP)').toBe(0);
+  expect(await page.evaluate(() => getSelection()!.toString()), 'no text selected by the drag').toBe('');
+  const kept = await colWidths(page);
+  await page.reload();
+  await ready(page);
+  await expect.poll(async () => (await colWidths(page)).location).toBe(kept.location);
+  for (const [k, w] of Object.entries(await colWidths(page))) near(w, kept[k], `after a reload, ${k}`);
+  await edge(page, 'Location').dblclick();
+  await expect.poll(async () => (await colWidths(page)).location).toBe(auto.location);
+  expect(await colWidths(page)).toEqual(auto);
+  expect(await page.evaluate(() => localStorage.getItem('berite.columns'))).toBeNull();
+});
+
+test('FP-12 column edges by keyboard: arrows, Home and End stop at the narrowest columns, Enter is automatic again', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await open(page);
+  const e = edge(page, 'Location');
+  const auto = await colWidths(page);
+  await e.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(async () => (await colWidths(page)).location).toBeLessThan(auto.location - 15);
+  await page.keyboard.press('Home');
+  await expect(e).toHaveAttribute('aria-valuenow', (await e.getAttribute('aria-valuemin'))!);
+  await page.keyboard.press('End');
+  await expect(e).toHaveAttribute('aria-valuenow', (await e.getAttribute('aria-valuemax'))!);
+  await listFits(page);
+  await axe0(page, 'columns moved');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => colWidths(page)).toEqual(auto);
+});
+
+test('FP-13 kept widths fit a narrower list, the Status column and a phone; a broken value is ignored', async ({ page }) => {
+  await page.addInitScript(() => { if (!sessionStorage.getItem('fp')) { sessionStorage.setItem('fp', '1'); localStorage.setItem('berite.columns', '{"severity":300,"finding":300,"location":700,"source":300,"seen":300}'); } });
+  await page.setViewportSize({ width: 1900, height: 800 });
+  await open(page);
+  for (const width of [1900, 1440, 1280, 1180, 1000, 720, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(async () => (await colWidths(page)).finding ?? 200, `Finding at ${width}`).toBeGreaterThanOrEqual(198);
+    await listFits(page);
+    await noHScroll(page);
+  }
+  await expect(page.locator('.col-edge')).toHaveCount(0); // a phone's two columns size themselves
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await page.getByRole('combobox', { name: 'Status' }).selectOption('all');
+  await expect(edge(page, 'Last seen')).toBeVisible(); // Status is the last column now
+  await expect.poll(async () => (await colWidths(page)).finding).toBeGreaterThanOrEqual(198);
+  await listFits(page);
+  for (const bad of ['nope', '5', '{"location":"x"}', '[]']) {
+    await page.evaluate((v) => localStorage.setItem('berite.columns', v), bad);
+    await page.reload();
+    await ready(page);
+    await expect(page.locator('.list tbody tr').first()).toBeVisible();
+    await listFits(page);
+  }
+});
+
 test('FP-07 a 900px window stacks the detail: no divider and no Expand', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 800 });
   await open(page);

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-24
 ---
 
 # Use Berite
@@ -32,7 +32,7 @@ Everything you can do in the app, you can also do with the [API](../api/index.md
 - [Findings](findings.md), [Triage](triage.md) and [Coverage gaps](coverage-gaps.md): reading and working through the results.
 - [AI assist](ai-assist.md): ask a model you choose to explain a finding, suggest a fix or give a triage hint.
 - Project management: [Send to OpenProject](openproject.md) turns a finding into a work package in an OpenProject project, and [Send to Taiga](taiga.md) into an issue in a Taiga project.
-- [Chat alerts and commands](chatops.md): an alert in Mattermost, Zulip or Matrix when a scan finds new critical or high findings, and scan status from chat.
+- [Chat alerts and commands](chatops/index.md): an alert in Mattermost, Zulip or Matrix when a scan finds new critical or high findings, and scan status from chat.
 - [Exports](exports.md): SBOM and SARIF files.
 - [Repositories and pull requests](repositories/index.md) ([GitHub](repositories/github.md), [GitLab](repositories/gitlab.md), [Gitea](repositories/gitea.md), [Forgejo](repositories/forgejo.md)), [Web apps](web-apps.md), [Cloud accounts](cloud-accounts.md), [Container images](container-images.md) and [Scheduled rescans](rescans.md).
 - [Import an SBOM](sbom-import.md): check the components of software you can't scan yourself.

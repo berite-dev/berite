@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-22
+revision_date: 2026-12-24
 ---
 
 # Troubleshooting
@@ -137,20 +137,20 @@ Read it with `docker compose logs worker` (or `api`), fix `.env`, and run `docke
 | `BERITE_CHAT: want mattermost, zulip or matrix, or empty for no chat` | Use one of those three words. |
 | `BERITE_CHAT_URL is required with BERITE_CHAT: the chat server's https://<host>[:port]` | Set the chat server's URL. |
 | `BERITE_CHAT_URL: want https://<host>[:port] (no path, no credentials)` | Use `https://`, the chat server's host and a port from 1 to 65535 or none, for example `https://chat.example.org`. A chat server under a sub-path isn't supported. |
-| `BERITE_CHAT_ALERT_TOKEN: want …` | Mattermost: only the 26 characters at the end of the webhook's URL, not the whole URL. Zulip: the incoming webhook bot's API key. Matrix: the bot's access token from [its login](../use/chatops.md#2-the-bots-access-token). |
+| `BERITE_CHAT_ALERT_TOKEN: want …` | Mattermost: only the 26 characters at the end of the webhook's URL, not the whole URL. Zulip: the incoming webhook bot's API key. Matrix: the bot's access token from [its login](../use/chatops/matrix.md#2-the-bots-access-token). |
 | `BERITE_CHAT_COMMAND_TOKEN: want …` | Mattermost: the slash command's token. Zulip: the `token=` line of the outgoing webhook bot's zuliprc, not its API key. |
 | `BERITE_CHAT_COMMAND_TOKEN: Matrix needs no command token: …` | Empty it: on Matrix, `BERITE_CHAT_ALERT_TOKEN` also reads commands. |
 | `BERITE_CHAT_ALERT_BOT is required with BERITE_CHAT_ALERT_TOKEN on Zulip: …` / `BERITE_CHAT_ALERT_CHANNEL is required …` | Set the bot's email and the channel's name too. |
 | `BERITE_CHAT_ALERT_BOT: want the bot's email, e.g. berite-alerts-bot@chat.example.org` | Copy the whole email from the bot's row in Zulip. |
 | `BERITE_CHAT_ALERT_CHANNEL is for Zulip: …` / `BERITE_CHAT_ALERT_BOT is for Zulip: …` | Mattermost: a webhook posts only to its own channel, so empty both. Matrix: Berite posts as the bot the token belongs to, so empty `BERITE_CHAT_ALERT_BOT`. |
-| `BERITE_CHAT_ALERT_CHANNEL: want the alert room's id, like !abc123:example.org (Element: Room settings, Advanced)` | Matrix: the room's id, which starts with `!`, not its name or its `#` address: [where to find it](../use/chatops.md#4-a-room-without-encryption). |
+| `BERITE_CHAT_ALERT_CHANNEL: want the alert room's id, like !abc123:example.org (Element: Room settings, Advanced)` | Matrix: the room's id, which starts with `!`, not its name or its `#` address: [where to find it](../use/chatops/matrix.md#4-a-room-without-encryption). |
 | `BERITE_CHAT_CHANNELS is required with BERITE_CHAT_COMMAND_TOKEN: …` | List the ids of the channels commands may come from. |
-| `BERITE_CHAT_CHANNELS: want a comma list of …` / `BERITE_CHAT_USERS: want a comma list of …` | Use ids, not names: [where to find them](../use/chatops.md#set-it-up). Matrix user ids are in lower case, like `@alice:example.org`. |
-| `BERITE_CHAT_SIGNING_KEY is required with BERITE_CHAT_COMMAND_TOKEN on Mattermost: …` / `BERITE_CHAT_SIGNING_KEY: want Mattermost's AsymmetricSigningPublicKey …` | Copy `AsymmetricSigningPublicKey` from the URL in the message: [step 3](../use/chatops.md#3-commands-a-slash-command). |
+| `BERITE_CHAT_CHANNELS: want a comma list of …` / `BERITE_CHAT_USERS: want a comma list of …` | Use ids, not names: [where to find them](../use/chatops/index.md#set-it-up). Matrix user ids are in lower case, like `@alice:example.org`. |
+| `BERITE_CHAT_SIGNING_KEY is required with BERITE_CHAT_COMMAND_TOKEN on Mattermost: …` / `BERITE_CHAT_SIGNING_KEY: want Mattermost's AsymmetricSigningPublicKey …` | Copy `AsymmetricSigningPublicKey` from the URL in the message: [step 3](../use/chatops/mattermost.md#3-commands-a-slash-command). |
 | `BERITE_CHAT_SIGNING_KEY is for Mattermost: …` | Empty it: Zulip signs nothing, and a Matrix homeserver sets each command's sender itself. |
 | `BERITE_CHAT_CA_FILE: want the absolute path of a PEM CA file the worker can read` | Give the absolute path of a file that starts with `-----BEGIN CERTIFICATE-----`. |
 
-A send to OpenProject that fails says why in the app; see [Send to OpenProject → Troubleshooting](../use/openproject.md#troubleshooting). The same goes for Taiga: [Send to Taiga → Troubleshooting](../use/taiga.md#troubleshooting). A chat alert or command that fails: see [Chat alerts and commands → Troubleshooting](../use/chatops.md#troubleshooting).
+A send to OpenProject that fails says why in the app; see [Send to OpenProject → Troubleshooting](../use/openproject.md#troubleshooting). The same goes for Taiga: [Send to Taiga → Troubleshooting](../use/taiga.md#troubleshooting). A chat alert or command that fails: see [Chat alerts and commands → Troubleshooting](../use/chatops/index.md#troubleshooting).
 
 `docker compose up` itself stops early when a required value is missing, with a message such as `set BERITE_API_TOKEN in .env`.
 

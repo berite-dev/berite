@@ -1,8 +1,8 @@
-# Berite's OSV-Scanner image: upstream ghcr.io/google/osv-scanner:v2.8.0 is 480 MB of Alpine + a Go toolchain
+# Berite's OSV-Scanner image: upstream ghcr.io/google/osv-scanner:v2.8.1 is 480 MB of Alpine + a Go toolchain
 # (grype: 4 critical + 39 high). This is the same Apache-2.0 release built with our Go toolchain into distroless
 # static. Not included: the `go` toolchain upstream ships for Go call analysis (off in Berite's offline scans).
-# Build: docker compose build osv-scanner (or: docker build -t berite-osv-scanner:2.8.0-b1 deploy/osv-scanner)
-# Gate:  grype docker:berite-osv-scanner:2.8.0-b1 --fail-on high
+# Build: docker compose build osv-scanner (or: docker build -t berite-osv-scanner:2.8.1-b1 deploy/osv-scanner)
+# Gate:  grype docker:berite-osv-scanner:2.8.1-b1 --fail-on high
 # Pins: base images by digest; OSV-Scanner + its deps by version, verified by `go get` against sum.golang.org.
 
 # berite-exec, the entrypoint's first word: on Kubernetes it sends stdout and stderr to files (a copy of
@@ -58,7 +58,7 @@ EOF
 RUN go telemetry off && go build -trimpath -ldflags="-s -w" -o /berite-exec /src/main.go
 
 FROM golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001 AS build
-ARG OSV_VERSION=v2.8.0
+ARG OSV_VERSION=v2.8.1
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
 WORKDIR /src

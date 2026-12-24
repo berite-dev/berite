@@ -16,7 +16,7 @@ func TestDockerfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	scanners := []string{"artemis", "bandit", "betterleaks", "git", "gitleaks", "gosec", "govulncheck", "grant", "grype",
-		"nuclei", "opengrep", "osv-scanner", "prowler", "syft", "trivy", "zap"}
+		"kubescape", "nuclei", "opengrep", "osv-scanner", "prowler", "syft", "trivy", "zap"}
 	ep := regexp.MustCompile(`(?m)^ENTRYPOINT \["/berite-exec"[],]`)
 	for _, n := range scanners {
 		b, err := os.ReadFile(filepath.Join("..", "..", "deploy", n, "Dockerfile"))

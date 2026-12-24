@@ -18,7 +18,7 @@ import (
 	"github.com/berite-dev/berite/internal/kube"
 )
 
-// The Kubernetes runner's pods for the call sites that carry credentials (every cloud provider's Prowler run, a
+// The Kubernetes runner's pods for the call sites that carry credentials (every cloud provider's Prowler run, a cluster's Kubescape run, a
 // clone with a token and a CA) hold none of them: env values and key files go only into the per-run Secret, which
 // the worker can create and delete but never read back, and anyone with `get pods` can read a pod spec.
 func TestKubePodsHoldNoCredentials(t *testing.T) {
@@ -28,7 +28,7 @@ func TestKubePodsHoldNoCredentials(t *testing.T) {
 		os.MkdirAll(d, 0o755)
 	}
 	fake := func(what string) string { return "fake-" + what + "-" + rand.Text() } // made at run time, never real
-	awsKey, azSecret, gcpKey, gitToken := fake("aws"), fake("azure"), fake("gcp"), fake("git")
+	awsKey, azSecret, gcpKey, gitToken, k8sToken := fake("aws"), fake("azure"), fake("gcp"), fake("git"), fake("k8s")
 	gcpFile := filepath.Join(files, "gcp.json")
 	os.WriteFile(gcpFile, []byte(`{"type":"service_account","token_uri":"https://oauth2.googleapis.com/token","private_key":"`+gcpKey+`"}`), 0o400)
 	ociTmp, _ := ociKeyFile(t)
@@ -39,13 +39,16 @@ func TestKubePodsHoldNoCredentials(t *testing.T) {
 	caPEM, _ := os.ReadFile(ca)
 	gitCA := filepath.Join(files, "git-ca.pem")
 	os.WriteFile(gitCA, caPEM, 0o444)
+	k8sFile := filepath.Join(files, "k8s-token")
+	os.WriteFile(k8sFile, []byte(k8sToken), 0o400)
 	env := map[string]string{"BERITE_AWS_ACCESS_KEY_ID": "AKIAFAKEFAKEFAKEFAKE", "BERITE_AWS_SECRET_ACCESS_KEY": awsKey,
 		"BERITE_AZURE_TENANT_ID": "t", "BERITE_AZURE_CLIENT_ID": "c", "BERITE_AZURE_CLIENT_SECRET": azSecret,
 		"BERITE_GCP_CREDENTIALS_FILE": gcpFile, "BERITE_OCI_TENANCY_ID": ociTenancy,
 		"BERITE_OCI_USER_ID":  "ocid1.user.oc1..fakeuser000000000000000000000000000000000000000000000000000000",
-		"BERITE_OCI_KEY_FILE": ociFile, "BERITE_OCI_REGION": "us-ashburn-1"}
+		"BERITE_OCI_KEY_FILE": ociFile, "BERITE_OCI_REGION": "us-ashburn-1",
+		"BERITE_K8S_URL": "https://kubernetes.default.svc", "BERITE_K8S_CLUSTER": "lab", "BERITE_K8S_TOKEN_FILE": k8sFile, "BERITE_K8S_CA_FILE": gitCA}
 	clouds, err := ParseClouds(func(k string) string { return env[k] })
-	if err != nil || len(clouds) != 4 {
+	if err != nil || len(clouds) != 5 {
 		t.Fatalf("ParseClouds: %d, %v", len(clouds), err)
 	}
 
@@ -89,13 +92,13 @@ func TestKubePodsHoldNoCredentials(t *testing.T) {
 		t.Error("clone: no error from a sandbox without output")
 	}
 
-	if len(pods) != 5 || len(secrets) != 5 {
-		t.Fatalf("%d pods, %d Secrets; want 5 each", len(pods), len(secrets))
+	if len(pods) != 6 || len(secrets) != 6 {
+		t.Fatalf("%d pods, %d Secrets; want 6 each", len(pods), len(secrets))
 	}
 	all := bytes.Join(secrets, nil)
 	gcpBody, _ := os.ReadFile(gcpFile)
 	for _, c := range []struct{ cred, secret string }{{awsKey, awsKey}, {azSecret, azSecret}, {gcpKey, string(gcpBody)},
-		{string(ociPEM), string(ociPEM)}, {gitToken, ""}} {
+		{string(ociPEM), string(ociPEM)}, {k8sToken, k8sToken}, {gitToken, ""}} {
 		b64 := base64.StdEncoding.EncodeToString([]byte(c.cred))
 		for _, p := range pods {
 			if bytes.Contains(p, []byte(c.cred[:min(len(c.cred), 40)])) || bytes.Contains(p, []byte(b64)) {

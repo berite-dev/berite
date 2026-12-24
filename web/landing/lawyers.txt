@@ -5,7 +5,7 @@ Thank you. Berite is built on software and data that other people made
 and chose to share. This file names them, says what Berite uses each one
 for, and carries the notices their licences ask for.
 
-Last updated: 2026-12-09
+Last updated: 2026-12-24
 Questions or corrections: hello@berite.dev
 
 
@@ -40,48 +40,48 @@ Go 1.27.5
              katana, gosec and govulncheck builds; the gosec and govulncheck
              images carry the Go toolchain itself
 
-pgx 5.11.0
+pgx 5.13.0
   Copyright: Copyright (c) 2013-2021 Jack Christensen
   Licence:   MIT
-             https://github.com/jackc/pgx/blob/v5.11.0/LICENSE
+             https://github.com/jackc/pgx/blob/v5.13.0/LICENSE
   URL:       https://github.com/jackc/pgx
   Used for:  the PostgreSQL driver and connection pool
 
-pgpassfile 1.0.0, pgservicefile (2024-06-06), puddle 2.2.2
+pgpassfile 1.0.0, pgservicefile (2024-06-06), puddle 2.2.4
   Copyright: Copyright (c) 2019 Jack Christensen (pgpassfile);
              Copyright (c) 2020 Jack Christensen (pgservicefile);
              Copyright (c) 2018 Jack Christensen (puddle)
   Licence:   MIT
              https://github.com/jackc/pgpassfile/blob/v1.0.0/LICENSE
              https://github.com/jackc/pgservicefile/blob/master/LICENSE
-             https://github.com/jackc/puddle/blob/v2.2.2/LICENSE
+             https://github.com/jackc/puddle/blob/v2.2.4/LICENSE
   URL:       https://github.com/jackc
   Used for:  parts of pgx: password file, service file, connection pool
 
-golang.org/x/text 0.41.0, golang.org/x/sync 0.22.0
+golang.org/x/text 0.45.0, golang.org/x/sync 0.25.0
   Copyright: Copyright 2009 The Go Authors
   Licence:   BSD-3-Clause
-             https://github.com/golang/text/blob/v0.41.0/LICENSE
-             https://github.com/golang/sync/blob/v0.22.0/LICENSE
+             https://github.com/golang/text/blob/v0.45.0/LICENSE
+             https://github.com/golang/sync/blob/v0.25.0/LICENSE
   URL:       https://pkg.go.dev/golang.org/x/text
   Used for:  text encoding and concurrency helpers that pgx uses
 
-Vue 3.5.47
+Vue 3.5.48
   Copyright: Copyright (c) 2018-present, Yuxi (Evan) You and Vue
              contributors
   Licence:   MIT
-             https://github.com/vuejs/core/blob/v3.5.47/LICENSE
+             https://github.com/vuejs/core/blob/v3.5.48/LICENSE
   URL:       https://vuejs.org/
   Used for:  the app UI (bundled into /app)
 
-Vue Router 5.7.0
+Vue Router 5.7.6
   Copyright: Copyright (c) 2019-present Eduardo San Martin Morote
   Licence:   MIT
-             https://github.com/vuejs/router/blob/v5.7.0/LICENSE
+             https://github.com/vuejs/router/blob/v5.7.6/LICENSE
   URL:       https://router.vuejs.org/
   Used for:  page routing in the app UI (bundled into /app)
 
-Zensical 0.1.6 and zensical-ui 0.0.45
+Zensical 0.1.8 and zensical-ui 0.0.47
   Copyright: Copyright (c) 2025-2026 Zensical and contributors
   Licence:   MIT
              https://github.com/zensical/zensical/blob/master/LICENSE.md
@@ -178,10 +178,10 @@ Grype 0.124.0
   Used for:  matching that SBOM against known vulnerabilities; we build it
              from source. We also use it to check our own images.
 
-OSV-Scanner 2.8.0
+OSV-Scanner 2.8.1
   Copyright: Google LLC
   Licence:   Apache-2.0
-             https://github.com/google/osv-scanner/blob/v2.8.0/LICENSE
+             https://github.com/google/osv-scanner/blob/v2.8.1/LICENSE
   URL:       https://github.com/google/osv-scanner
   Used for:  matching the same SBOM against OSV.dev data; we build it from
              source
@@ -222,10 +222,10 @@ Python packages in the Bandit image
   Licences as published on https://pypi.org (checked 2026-10-28).
   Used for:  Bandit's configuration, plugins and output
 
-gosec 2.30.0
+gosec 2.31.0
   Copyright: The gosec authors (securego)
   Licence:   Apache-2.0
-             https://github.com/securego/gosec/blob/v2.30.0/LICENSE.txt
+             https://github.com/securego/gosec/blob/v2.31.0/LICENSE.txt
   URL:       https://github.com/securego/gosec
   Used for:  finding security problems in Go code, with its default
              rules; we build it from source into our own image, with the
@@ -370,6 +370,23 @@ Python packages in the Artemis image
   Licence files: in the image, in each package's .dist-info folder under
   /usr/local/lib/python3.13/site-packages
   Used for:  running Artemis, its task queue and its database migrations
+
+Kubescape 4.0.23
+  Copyright: The Kubescape authors (a CNCF project)
+  Licence:   Apache-2.0
+             https://github.com/kubescape/kubescape/blob/v4.0.23/LICENSE
+  URL:       https://github.com/kubescape/kubescape
+  Used for:  read-only checks of the Kubernetes cluster you connect; we copy
+             the upstream release binary into our own image
+
+Kubescape regolibrary 2.0.39
+  Copyright: The Kubescape authors (a CNCF project)
+  Licence:   Apache-2.0
+             https://github.com/kubescape/regolibrary/blob/v2.0.39/LICENSE
+  URL:       https://github.com/kubescape/regolibrary
+  Used for:  the rules Kubescape runs (NSA, MITRE and ClusterScan), its
+             exceptions and its fix texts; we ship them in that image, and
+             reword the fix texts that name Kubescape's exceptions
 
 Prowler 5.55.0
   Copyright: Prowler (prowler-cloud) and contributors

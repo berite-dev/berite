@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-08
+revision_date: 2026-12-24
 ---
 
 # Scans
@@ -44,6 +44,10 @@ In the app, open **Scans**, pick what to scan, fill in the field and select **St
     <a href="../assets/screens/scan-start-cloud-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-cloud-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-start-cloud-dark.webp#only-dark" alt="The Start scan form with Cloud account selected and AWS chosen as the provider"></picture></a>
 
     The AWS account, Azure subscriptions, Google Cloud projects or OCI tenancy of the worker's read-only credentials, see [Cloud accounts](cloud-accounts.md).
+
+=== "Kubernetes cluster"
+
+    The cluster the worker has a read-only token for, see [Kubernetes clusters](kubernetes.md).
 
 === "Import SBOM"
 

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-24
 ---
 
 # Configuration
@@ -89,7 +89,7 @@ Dormant until you set them. Read [Repositories and pull requests](../use/reposit
 | `BERITE_GITEA_TOKEN` | worker | empty | Access token of Berite's Gitea or Forgejo user, for private clones and pull request feedback. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GITEA_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the Gitea or Forgejo webhook. Empty: `/v1/hooks/gitea` answers `404`. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GIT_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your GitLab's, Gitea's or Forgejo's HTTPS certificate, for example `/etc/berite/git-ca.pem`. Covers both: put both CAs in the file if they differ. Needs `BERITE_GITLAB_URL` or `BERITE_GITEA_URL`. Trusted only for the hosts in those two settings, next to the public CAs; github.com, the vulnerability data update and cloud scans never trust it. For gitlab.com, leave `BERITE_GITLAB_URL` empty, or gitlab.com trusts the CA too. Certificates only: a file that also holds a private key is refused. The path must be plain, without `..` or `.`. Compose mounts it read-only at the same path, and a path that doesn't exist stops `docker compose up`. See [A private certificate authority](../use/repositories/index.md#a-private-certificate-authority). |
-| `BERITE_PUBLIC_URL` | api, worker | empty | The URL your team opens Berite at. Pull request statuses and comments, and [chat alerts and replies](../use/chatops.md), link to `<url>/app/#/scans/<id>`, and [OpenProject work packages](../use/openproject.md) and [Taiga issues](../use/taiga.md) to `<url>/app/#/findings?f=<id>&status=all`. |
+| `BERITE_PUBLIC_URL` | api, worker | empty | The URL your team opens Berite at. Pull request statuses and comments, and [chat alerts and replies](../use/chatops/index.md), link to `<url>/app/#/scans/<id>`, and [OpenProject work packages](../use/openproject.md) and [Taiga issues](../use/taiga.md) to `<url>/app/#/findings?f=<id>&status=all`. |
 | `BERITE_REPO_MAX_BYTES` | worker | `2147483648` (2 GiB) | Largest repository tree a scan checks out, and the most a folder scan copies of the files Git tracks. Bigger fails with `repo_too_large`. |
 | `BERITE_REPO_MAX_FILES` | worker | `300000` | Most files a scanned repository may have. More fails with `repo_too_large`. |
 | `BERITE_GIT_NETWORK` | worker, docker-guard | `berite_git` | The internal Docker network clone containers join. Compose creates it. |
@@ -115,7 +115,9 @@ Off until you set credentials. Read [Cloud accounts](../use/cloud-accounts.md) f
 | `BERITE_OCI_KEY_FILE` | worker, docker-guard | empty (off) | Absolute path of that user's API private key: PEM, RSA, not encrypted, mode `0400`, owned by `SCAN_UID`. Berite works out the fingerprint from it. |
 | `BERITE_OCI_ENDPOINT_URL` | worker | empty (real OCI) | An OCI-compatible API on the cloud network, for tests against an emulator, for example `https://floci-oci:4599`. HTTPS only: signed requests never go over plain HTTP. Needs the four OCI settings above. |
 | `BERITE_OCI_CA_FILE` | worker, docker-guard | empty | Absolute path of the PEM file of that emulator's CA, for example `/etc/berite/floci-oci-ca.pem`. Only with `BERITE_OCI_ENDPOINT_URL`. OCI scans then trust this CA instead of the public ones; no other scan does. |
-| `BERITE_CLOUD_MIN_INTERVAL` | api | `1h` | No new cloud scan of a provider within this long after its last one finished; `0` turns it off. Not passed by Compose. |
+| `BERITE_K8S_URL`, `BERITE_K8S_CLUSTER` | worker, cloud-proxy | empty (off) | The API server of the [Kubernetes cluster](../use/kubernetes.md) to scan, for example `https://10.0.0.5:6443`, and the name its findings are kept under. Set these two and the two files below, or none. |
+| `BERITE_K8S_TOKEN_FILE`, `BERITE_K8S_CA_FILE` | worker, docker-guard | empty (off) | Absolute paths of a read-only service account token (mode `0400`, owned by `SCAN_UID`) and of the cluster's CA certificate (PEM). |
+| `BERITE_CLOUD_MIN_INTERVAL` | api | `1h` | No new cloud scan of a provider within this long after its last one finished; `0` turns it off. Cluster scans don't wait. Not passed by Compose. |
 | `BERITE_CLOUD_NETWORK` | worker, docker-guard | `berite_cloud` | The internal Docker network the cloud scanner joins. Compose creates it. |
 | `BERITE_CLOUD_PROXY` | worker | `http://cloud-proxy:3128` in Compose | The allow-list proxy the cloud scanner goes through. A provider with an endpoint setting doesn't use it. |
 
@@ -173,7 +175,7 @@ Send to Taiga uses the same worker connection as Send to OpenProject: a worker `
 
 ## Chat
 
-Off until you set `BERITE_CHAT`. Then Berite posts an alert to one Mattermost or Zulip channel, or one Matrix room, when a scan finds new critical or high findings, and answers `status` and `scan` commands from the channels or rooms you list. Read [Chat alerts and commands](../use/chatops.md) first: it needs a webhook and a slash command (Mattermost), two bots (Zulip) or a bot account and an unencrypted room (Matrix), and, for Zulip, a reverse proxy rule.
+Off until you set `BERITE_CHAT`. Then Berite posts an alert to one Mattermost or Zulip channel, or one Matrix room, when a scan finds new critical or high findings, and answers `status` and `scan` commands from the channels or rooms you list. Read [Chat alerts and commands](../use/chatops/index.md) first: it needs a webhook and a slash command (Mattermost), two bots (Zulip) or a bot account and an unencrypted room (Matrix), and, for Zulip, a reverse proxy rule.
 
 The worker reaches the chat server only through `git-api-proxy`, which lets through the host and port of `BERITE_CHAT_URL` and nothing else. Turn it on with `chat` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,chat`; `git` and `openproject` start it too. Mattermost and Zulip commands come in through your reverse proxy at `/v1/hooks/mattermost` or `/v1/hooks/zulip`, so the api needs no way out. On Matrix nothing comes in: the worker reads the listed rooms from the homeserver, through `git-api-proxy` too.
 
@@ -194,7 +196,7 @@ The worker reaches the chat server only through `git-api-proxy`, which lets thro
 
 Alerts run on the worker's third database connection, which OpenProject also uses: a worker `DATABASE_URL` of your own needs `pool_max_conns=4` or more.
 
-**What leaves your machine:** for each scan with new critical or high findings, one message with the scan id, what was scanned, and the severity, title and location of at most 5 of them, plus a link to Berite. Command replies carry a repository scan's state and counts. On Matrix the worker also asks the homeserver for the listed rooms' new messages. Never code, evidence, descriptions or secrets. The full list is in [What's sent](../use/chatops.md#whats-sent). The host is listed in [What leaves your network](outbound.md).
+**What leaves your machine:** for each scan with new critical or high findings, one message with the scan id, what was scanned, and the severity, title and location of at most 5 of them, plus a link to Berite. Command replies carry a repository scan's state and counts. On Matrix the worker also asks the homeserver for the listed rooms' new messages. Never code, evidence, descriptions or secrets. The full list is in [What's sent](../use/chatops/index.md#whats-sent). The host is listed in [What leaves your network](outbound.md).
 
 ## Scanner images
 
@@ -206,11 +208,11 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_BETTERLEAKS_IMAGE` | `berite-betterleaks:2.0.3-b1` |
 | `BERITE_SYFT_IMAGE` | `berite-syft:1.58.0-b1` |
 | `BERITE_GRYPE_IMAGE` | `berite-grype:0.124.0-b1` (also used by `dbupdate`) |
-| `BERITE_OSV_IMAGE` | `berite-osv-scanner:2.8.0-b1` |
+| `BERITE_OSV_IMAGE` | `berite-osv-scanner:2.8.1-b1` |
 | `BERITE_TRIVY_IMAGE` | `berite-trivy:0.77.0` |
 | `BERITE_GRANT_IMAGE` | `berite-grant:0.8.1-b1` |
 | `BERITE_BANDIT_IMAGE` | `berite-bandit:1.9.4-b2` |
-| `BERITE_GOSEC_IMAGE` | `berite-gosec:2.30.0-b1` |
+| `BERITE_GOSEC_IMAGE` | `berite-gosec:2.31.0-b1` |
 | `BERITE_OPENGREP_IMAGE` | `berite-opengrep:2.2.0-b1` |
 | `BERITE_GOVULNCHECK_IMAGE` | `berite-govulncheck:1.11.0` |
 | `BERITE_ZAP_IMAGE` | `berite-zap:2.17.1-b2` |
@@ -218,6 +220,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_ARTEMIS_IMAGE` | `berite-artemis:4.0.0-b7` (built only with `artemis` in `COMPOSE_PROFILES`) |
 | `BERITE_GIT_IMAGE` | `berite-git:2.56.1` |
 | `BERITE_PROWLER_IMAGE` | `berite-prowler:5.55.0-b1` |
+| `BERITE_KUBESCAPE_IMAGE` | `berite-kubescape:4.0.23-b1` |
 
 `BERITE_OPENGREP_RULES` (worker, not passed by Compose) mounts a folder of code rules over the image's own, for rule development; see [Adding a code rule](../contribute/rules.md).
 
@@ -258,6 +261,7 @@ Every value is checked by the chart's `values.schema.json`; the defaults are in 
 | `cloud.enabled`, `cloud.providers` | Starts `cloud-proxy` for those providers, like the Compose profile `cloud`. |
 | `cloud.awsEndpointURL`, `cloud.azureEndpointURL`, `cloud.gcpEndpointURL`, `cloud.ociEndpointURL` | `BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BERITE_GCP_ENDPOINT_URL`, `BERITE_OCI_ENDPOINT_URL` |
 | `cloud.ociRegion` | `BERITE_OCI_REGION` |
+| `cloud.k8sURL`, `cloud.k8sCluster` | `BERITE_K8S_URL`, `BERITE_K8S_CLUSTER` |
 | `cloud.emulators` | The pods an emulator runs in, which cloud scans may reach. |
 | `ai.enabled` | Starts `ai-proxy`, like the Compose profile `ai`. |
 | `ai.baseURL`, `ai.model`, `ai.monthlyTokens`, `ai.timeout`, `ai.prNotes` | `BERITE_AI_BASE_URL`, `BERITE_AI_MODEL`, `BERITE_AI_MONTHLY_TOKENS`, `BERITE_AI_TIMEOUT`, `BERITE_AI_PR_NOTES` |
