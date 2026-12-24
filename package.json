@@ -4,7 +4,7 @@
   "description": "Commit-message checks for the Berite repository. Not part of the product.",
   "license": "AGPL-3.0-only",
   "devDependencies": {
-    "@commitlint/cli": "21.2.4",
-    "@commitlint/config-conventional": "21.2.4"
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0"
   }
 }

@@ -30,14 +30,14 @@ x-images: &images
   BERITE_BETTERLEAKS_IMAGE: ${BERITE_BETTERLEAKS_IMAGE:-berite-betterleaks:2.0.3-b1}
   BERITE_SYFT_IMAGE: ${BERITE_SYFT_IMAGE:-berite-syft:1.58.0-b1}
   BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-berite-grype:0.124.0-b1}
-  BERITE_OSV_IMAGE: ${BERITE_OSV_IMAGE:-berite-osv-scanner:2.8.0-b1}
+  BERITE_OSV_IMAGE: ${BERITE_OSV_IMAGE:-berite-osv-scanner:2.8.1-b1}
   BERITE_TRIVY_IMAGE: ${BERITE_TRIVY_IMAGE:-berite-trivy:0.77.0}
   BERITE_GRANT_IMAGE: ${BERITE_GRANT_IMAGE:-berite-grant:0.8.1-b1}
   BERITE_ZAP_IMAGE: ${BERITE_ZAP_IMAGE:-berite-zap:2.17.1-b2}
   BERITE_NUCLEI_IMAGE: ${BERITE_NUCLEI_IMAGE:-berite-nuclei:3.11.1-b1}
   BERITE_ARTEMIS_IMAGE: ${BERITE_ARTEMIS_IMAGE:-berite-artemis:4.0.0-b7}
   BERITE_BANDIT_IMAGE: ${BERITE_BANDIT_IMAGE:-berite-bandit:1.9.4-b2}
-  BERITE_GOSEC_IMAGE: ${BERITE_GOSEC_IMAGE:-berite-gosec:2.30.0-b1}
+  BERITE_GOSEC_IMAGE: ${BERITE_GOSEC_IMAGE:-berite-gosec:2.31.0-b1}
   BERITE_OPENGREP_IMAGE: ${BERITE_OPENGREP_IMAGE:-berite-opengrep:2.2.0-b1}
   BERITE_GOVULNCHECK_IMAGE: ${BERITE_GOVULNCHECK_IMAGE:-berite-govulncheck:1.11.0}
   BERITE_GIT_IMAGE: ${BERITE_GIT_IMAGE:-berite-git:2.56.1}
@@ -155,7 +155,7 @@ services:
   osv-scanner:
     <<: *scanner
     build: deploy/osv-scanner
-    image: berite-osv-scanner:2.8.0-b1
+    image: berite-osv-scanner:2.8.1-b1
     command: [--version]
   # Trivy config (iac, offline on dbupdate's checks bundle) + Grant (license, on the scan's SBOM).
   # Trivy: upstream static binary on distroless (upstream is Alpine: OS-package CVEs); Grant: own build, bumped deps.
@@ -206,7 +206,7 @@ services:
   gosec:
     <<: *scanner
     build: deploy/gosec
-    image: berite-gosec:2.30.0-b1
+    image: berite-gosec:2.31.0-b1
     command: [-version]
   # Go reachability: govulncheck + the same slimmed Go toolchain as gosec, distroless. -version would ask
   # vuln.go.dev for the DB date when online; network none here, so it only prints. Scans use dbupdate's govulndb/.

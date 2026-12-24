@@ -4,8 +4,8 @@
 # testdata, docs, vet/cgo/cover tools) on distroless static.
 # The worker runs it offline (GOPROXY=off, GOTOOLCHAIN=local, GOCACHE on its tmpfs); modules missing from a vendor/ dir
 # become a `code` coverage gap.
-# Build: docker compose build gosec (or: docker build -t berite-gosec:2.30.0-b1 deploy/gosec)
-# Gate:  grype docker:berite-gosec:2.30.0-b1 --fail-on high
+# Build: docker compose build gosec (or: docker build -t berite-gosec:2.31.0-b1 deploy/gosec)
+# Gate:  grype docker:berite-gosec:2.31.0-b1 --fail-on high
 # Pins: base images by digest; gosec + its deps by version, verified by the go command against go.sum / sum.golang.org.
 
 # berite-exec, the entrypoint's first word: on Kubernetes it sends stdout and stderr to files (a copy of
@@ -61,7 +61,7 @@ EOF
 RUN go telemetry off && go build -trimpath -ldflags="-s -w" -o /berite-exec /src/main.go
 
 FROM golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001 AS build
-ARG GOSEC_VERSION=v2.30.0
+ARG GOSEC_VERSION=v2.31.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 RUN go telemetry off
 # No cache mounts: every build on the builder shares an id-less cache, so another project could plant code in it.

@@ -14,13 +14,13 @@
   },
   "dependencies": {
     "vue": "3.5.48",
-    "vue-router": "5.7.5"
+    "vue-router": "5.7.6"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "6.1.2",
     "eslint": "10.17.0",
     "eslint-plugin-vuejs-accessibility": "2.6.3",
-    "vite": "8.4.4",
+    "vite": "8.4.6",
     "vue-eslint-parser": "10.5.1"
   }
 }
