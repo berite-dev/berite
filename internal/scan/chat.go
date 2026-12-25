@@ -219,14 +219,11 @@ func (s *Service) chatAlert(ctx context.Context, scanID int64) (string, error) {
 		if err := f.scan(s.Pool.QueryRow(ctx, `SELECT `+findingCols+` FROM finding f WHERE f.id = $1`, t.id)); err != nil {
 			return "", err
 		}
-		sev, title := f.Severity, f.Title
+		sev := f.Severity
 		if t.back {
 			sev += " (back)"
 		}
-		if f.PURL != nil && *f.PURL != "" {
-			title += " (" + *f.PURL + ")"
-		}
-		fmt.Fprintf(&b, "| %s | %s | %s |\n", sev, mdText(title, 120), mdText(opLocation(&f), 120))
+		fmt.Fprintf(&b, "| %s | %s | %s |\n", sev, mdText(findingTitle(f.Kind, f.RuleID, f.Title, deref(f.PURL)), 120), mdText(opLocation(&f), 120))
 	}
 	if n > len(tops) {
 		fmt.Fprintf(&b, "\nand %d more.\n", n-len(tops)) // a blank line first: a text line right after a table is one more row

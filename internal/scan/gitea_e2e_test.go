@@ -193,13 +193,22 @@ func forgeE2E(t *testing.T, kind, image string) {
 	if sc2.Status != "done" || *sc2.Commit != prSHA || sc2.PR == nil || *sc2.PR != pr.Number || byKind(sc2)["secret"] != 1 {
 		t.Errorf("PR scan: %+v %s", sc2, sc2.ByKind)
 	}
-	// What the forge shows on the PR: the bot's status on the head and exactly one comment by the bot.
+	// What the forge shows on the PR: the bot's status on the head (its list keeps the pending one the scan started with,
+	// checked and left out here) and exactly one comment by the bot.
 	feedback := func(sha string) (states []string, comments []string) {
 		t.Helper()
 		var st []struct{ Status, Context, Description string }
 		api("GET", "/repos/"+owner+"/app/commits/"+sha+"/statuses", owner, ownerPW, nil, &st)
+		pending := 0
 		for _, x := range st {
+			if x.Status == "pending" {
+				pending++
+				continue
+			}
 			states = append(states, x.Context+":"+x.Status+":"+x.Description)
+		}
+		if pending != 1 {
+			t.Errorf("%d pending statuses on %s, want 1: %+v", pending, sha, st)
 		}
 		var cs []struct {
 			Body string

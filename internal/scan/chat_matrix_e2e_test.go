@@ -254,7 +254,7 @@ rc_invites: {per_room: {per_second: 100, burst_count: 100}, per_user: {per_secon
 	links := regexp.MustCompile(`<a href="([^"]*)"`).FindAllStringSubmatch(fb, -1)
 	if a["msgtype"] != "m.notice" || a["format"] != "org.matrix.custom.html" || len(links) != 1 || links[0][1] != fmt.Sprintf("https://berite.example.org/app/#/scans/%d", sc) ||
 		strings.Contains(fb, "<img") || !strings.HasPrefix(body, fmt.Sprintf("[Berite scan %d] **5 new critical or high findings** in […]", sc)) ||
-		strings.Contains(body, c.relayIP) || strings.Contains(body, "@") || !strings.Contains(fb, "<td><code>@channel @all @here @alice @mallory</code></td>") ||
+		strings.Contains(body, c.relayIP) || strings.Contains(body, "@") || !strings.Contains(fb, "<td><code>rule-1: @channel @all @here @alice @mallory</code></td>") ||
 		!strings.Contains(fb, "&lt;img src=http://"+c.relayIP) {
 		t.Errorf("alert:\nbody %q\nformatted_body %q", body, fb)
 	}

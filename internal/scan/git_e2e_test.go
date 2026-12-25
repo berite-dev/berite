@@ -205,7 +205,7 @@ func TestRepoScanE2E(t *testing.T) {
 			open, lodash, onMain, repoURL)
 	}
 	fake.mu.Lock()
-	if len(fake.statuses) != 1 || fake.statuses[0]["sha"] != prSHA || fake.statuses[0]["state"] != "failure" || fake.creates != 1 || fake.edits != 0 ||
+	if len(fake.statuses) != 2 || fake.statuses[0]["state"] != "pending" || fake.statuses[1]["sha"] != prSHA || fake.statuses[1]["state"] != "failure" || fake.creates != 1 || fake.edits != 0 ||
 		len(fake.comments) != 1 || !strings.Contains(fake.comments[0].Body, "| high | secret | `aws-access-token` | `config.py:1` |") || fake.bad != 0 {
 		t.Errorf("feedback: statuses %+v, %d created, %d edited, comments %+v, %d bad", fake.statuses, fake.creates, fake.edits, fake.comments, fake.bad)
 	}

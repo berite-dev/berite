@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -185,6 +186,60 @@ func TestRunDenied(t *testing.T) {
 		}
 		gone(t, f, cfg)
 	}
+}
+
+// Sandboxes that start at once race for the namespace's quota, and the API server answers the loser 409: only that create
+// is sent again. A quota that never settles and a name that exists still fail.
+func TestRunQuotaConflict(t *testing.T) {
+	const quota = `Operation cannot be fulfilled on resourcequotas "berite": the object has been modified; please apply your changes to the latest version and try again`
+	for _, tc := range []struct {
+		name, msg     string
+		refuse        int // how many creates of each kind get the 409
+		secrets, pods int // creates sent
+		ok            bool
+	}{
+		{"lost twice", quota, 2, 3, 3, true},
+		{"never settles", quota, 1 << 30, 6, 0, false},
+		{"name exists", `secrets "berite-sbx-w-x" already exists`, 1 << 30, 1, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, f, cfg := setup(t, "worker")
+			f.out = map[string]string{"stdout": "ok\n"}
+			f.status = func(string, int) string { return fmt.Sprintf(terminated, 0, "Completed") }
+			sent := map[string]int{}
+			f.fail = func(r *http.Request) (int, string) {
+				if r.Method != http.MethodPost {
+					return 0, ""
+				}
+				kind := path.Base(r.URL.Path)
+				if sent[kind]++; sent[kind] <= tc.refuse {
+					return http.StatusConflict, tc.msg
+				}
+				return 0, ""
+			}
+			_, _, err := c.Run(context.Background(), docker.Spec{Image: "i", User: "1:1"}, discard)
+			if (err == nil) != tc.ok || !tc.ok && !strings.Contains(err.Error(), tc.msg) || errors.Is(err, ErrDenied) ||
+				sent["secrets"] != tc.secrets || sent["pods"] != tc.pods {
+				t.Errorf("Run: %v after %v creates, want ok %v after %d Secret and %d pod creates", err, sent, tc.ok, tc.secrets, tc.pods)
+			}
+			gone(t, f, cfg)
+		})
+	}
+
+	c, f, cfg := setup(t, "worker") // a canceled scan doesn't wait for its next try
+	c.poll = time.Hour
+	f.fail = func(r *http.Request) (int, string) {
+		if r.Method == http.MethodPost {
+			return http.StatusConflict, quota
+		}
+		return 0, ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, _, err := c.Run(ctx, docker.Spec{Image: "i", User: "1:1"}, discard); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("canceled while waiting: %v", err)
+	}
+	gone(t, f, cfg)
 }
 
 // A sandbox can leave a dir it made undeletable (mkdir x; touch x/y; chmod 000 x). Once its pod and Secret are gone

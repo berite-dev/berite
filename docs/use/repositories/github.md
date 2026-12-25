@@ -1,13 +1,13 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-25
 ---
 
 # GitHub
 
 Berite clones repositories from github.com. With a webhook, it scans every push and pull request, and sets a commit status and a comment on each pull request. [Repositories and pull requests](index.md) says what the check and the comment show.
 
-!!! warning "Not verified yet"
-    The commit status and the comment need a real repository with a token and a public webhook URL. We haven't run that end to end for these docs. Of the webhook, only the `404` answer was run; a signed delivery from GitHub hasn't been tested end to end here. AI hints in the comment were run against a fake GitHub API and a fake model only.
+!!! warning "Tested without a public webhook URL"
+    We ran the token, the webhook's signed push and pull request events, the commit status and the comment on a private github.com repository, with Berite on Kubernetes. GitHub's own command-line tool relayed the events (`gh webhook forward`), so a delivery to a public URL through a reverse proxy isn't tested. Neither are pull requests from forks. AI hints in the comment were run against a fake GitHub API and a fake model only.
 
 ## 1. A token for Berite
 

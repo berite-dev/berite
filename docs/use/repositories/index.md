@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-22
+revision_date: 2026-12-25
 ---
 
 # Repositories and pull requests
@@ -26,8 +26,8 @@ Each branch, tag or pull request keeps its own findings, so a scan of one never 
 
 When a webhook reports a pull request (GitHub, Gitea) or merge request (GitLab), Berite scans it and, if it has a token for that provider:
 
-- sets one commit status named `berite`: failed when the change brings a new critical or high finding that the default branch doesn't have, passed otherwise;
-- keeps one summary comment up to date with the open and new findings by severity, and the top 5 new ones.
+- sets one commit status named `berite`: pending while the scan runs (GitLab: running), then failed when the change brings a new critical or high finding that the default branch doesn't have, passed otherwise;
+- keeps one summary comment up to date with the open and new findings by severity, and the top 5 new ones. A dependency finding starts with its advisory, for example `CVE-2021-23337`.
 
 If posting them fails, for example because the provider can't be reached or its rate limit is used up, Berite tries again up to 7 times over about an hour: 30 s later, then after twice as long each time. A token the provider refuses (401 or 403) is not retried.
 
@@ -41,8 +41,8 @@ If a code scanner's results are missing from the scan (its report went over a li
 
 To set this up, your administrator publishes the webhook routes, sets a webhook secret and adds the webhook in GitHub, GitLab, Gitea or Forgejo. See [Webhooks](../../api/webhooks.md), and the page of your provider: [GitHub](github.md#4-the-webhook), [GitLab](gitlab.md#4-the-webhook), [Gitea](gitea.md#4-the-webhook) or [Forgejo](forgejo.md#4-the-webhook).
 
-!!! warning "Not verified yet"
-    For GitHub, the commit status and the comment need a real repository with a token and a public webhook URL. We haven't run that end to end for these docs. For GitLab, Gitea and Forgejo we ran it against a local GitLab, Gitea and Forgejo; see [GitLab](gitlab.md#on-a-merge-request), [Gitea](gitea.md#on-a-pull-request) and [Forgejo](forgejo.md#on-a-pull-request).
+!!! warning "How we tested this"
+    For GitHub, we ran it on a private github.com repository, with GitHub's command-line tool relaying the events instead of a public webhook URL; see [GitHub](github.md). For GitLab, Gitea and Forgejo we ran it against a local GitLab, Gitea and Forgejo; see [GitLab](gitlab.md#on-a-merge-request), [Gitea](gitea.md#on-a-pull-request) and [Forgejo](forgejo.md#on-a-pull-request).
 
 ### AI hints in the comment
 

@@ -46,6 +46,19 @@ func TestGitAPIRateLimit(t *testing.T) {
 	}
 }
 
+func TestFindingTitle(t *testing.T) {
+	for _, c := range [][5]string{
+		{"dependency", "CVE-2020-1747", "Improper Input Validation in PyYAML", "pkg:pypi/pyyaml@5.3", "CVE-2020-1747: Improper Input Validation in PyYAML (pkg:pypi/pyyaml@5.3)"},
+		{"dependency", "CVE-2020-1747", "CVE-2020-1747", "pkg:pypi/pyyaml@5.3", "CVE-2020-1747 (pkg:pypi/pyyaml@5.3)"}, // no title: the id stands in, once
+		{"license", "denied-license", "GPL-3.0-only", "pkg:npm/x@1", "GPL-3.0-only (pkg:npm/x@1)"},
+		{"sast", "B602", "Request data reaches a shell command", "", "Request data reaches a shell command"},
+	} {
+		if got := findingTitle(c[0], c[1], c[2], c[3]); got != c[4] {
+			t.Errorf("findingTitle(%q, %q, %q, %q) = %q, want %q", c[0], c[1], c[2], c[3], got, c[4])
+		}
+	}
+}
+
 // mdSafe leaves model text plain in all four providers' Markdown: nothing that formats, links, embeds, pings or
 // references, no hidden or reordering characters, at most n runes.
 func TestMdSafe(t *testing.T) {

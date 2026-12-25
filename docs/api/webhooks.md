@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-25
 ---
 
 # Webhooks
@@ -119,5 +119,5 @@ $ curl -s -X POST -H 'Content-Type: application/json' -d '{"token":"00","data":"
 
 Add the chat hooks to your reverse proxy as in [Only the chat server may reach the hook](../use/chatops/index.md#only-the-chat-server-may-reach-the-hook), each with its own matcher, not in the `@hooks` list above.
 
-!!! warning "Not verified yet"
-    For GitHub, only the `404` answer was run for these docs; a signed delivery from it hasn't been tested end to end here. For GitLab, a local GitLab CE 19.6.3 container delivered push and merge request events to `/v1/hooks/gitlab` and got `202` and `204`, and `401 {"error":"bad token"}` with a wrong secret token. For Gitea, a local Gitea 28.4 container delivered push and pull request events to `/v1/hooks/gitea` and got `202` and `204`, and the `401` above was run. For Forgejo, a local Forgejo 17.0.2 container did the same, and a delivery signed with only the `X-Forgejo-*` headers got `204`.
+!!! warning "How we tested this"
+    For GitHub, push and pull request events from a private github.com repository reached `/v1/hooks/github` through GitHub's own `gh webhook forward`, not a public URL, and got `202`. An unsigned or wrongly signed event got `401`, and a repeated delivery `duplicate`. For GitLab, a local GitLab CE 19.6.3 container delivered push and merge request events to `/v1/hooks/gitlab` and got `202` and `204`, and `401 {"error":"bad token"}` with a wrong secret token. For Gitea, a local Gitea 28.4 container delivered push and pull request events to `/v1/hooks/gitea` and got `202` and `204`, and the `401` above was run. For Forgejo, a local Forgejo 17.0.2 container did the same, and a delivery signed with only the `X-Forgejo-*` headers got `204`.

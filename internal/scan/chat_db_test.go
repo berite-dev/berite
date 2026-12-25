@@ -132,8 +132,8 @@ func TestChatAlert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := "[Berite scan " + strconv.FormatInt(sc, 10) + "] **7 new critical or high findings** in `app`\n\n| Severity | Finding | Where |\n|---|---|---|\n| critical | `@channel"
-	if !strings.HasPrefix(text, head) || !strings.Contains(text, "|\n| high (back) | `@channel") || strings.Count(text, "| critical | `@channel") != 4 ||
+	head := "[Berite scan " + strconv.FormatInt(sc, 10) + "] **7 new critical or high findings** in `app`\n\n| Severity | Finding | Where |\n|---|---|---|\n| critical | `rule-1: @channel"
+	if !strings.HasPrefix(text, head) || !strings.Contains(text, "|\n| high (back) | `rule-1: @channel") || strings.Count(text, "| critical | `rule-1: @channel") != 4 ||
 		!strings.HasSuffix(text, "` | `b.js:2` |\n\nand 2 more.\n\n[Open scan "+strconv.FormatInt(sc, 10)+" in Berite](https://berite.example.org/app/#/scans/"+strconv.FormatInt(sc, 10)+")") {
 		t.Errorf("alert:\n%s", text)
 	}

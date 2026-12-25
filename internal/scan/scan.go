@@ -781,6 +781,9 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	if err != nil {
 		return fmt.Errorf("scan %d: %w", p.ScanID, err)
 	}
+	if pr != nil {
+		s.startFeedback(ctx, p.ScanID)
+	}
 	// Every attempt starts its progress at 0 of the type's checks; the ticker is the heartbeat. Each write
 	// also reads the cancel flag and stops the attempt (its sandbox is removed as docker.Run returns).
 	actx, stop := context.WithCancelCause(ctx)

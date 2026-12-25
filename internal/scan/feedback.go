@@ -38,6 +38,32 @@ var gitHTTP = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.
 // one summary comment on the PR/MR, edited by later scans of it. A failure is logged and never fails the scan.
 func (s *Service) feedback(ctx context.Context, scanID int64) { s.sendFeedback(ctx, scanID, false) }
 
+// startFeedback sets a starting PR/MR scan's commit status to pending, so the PR/MR shows the scan is on its way. A newer
+// scan of the commit owns its status. Best effort: a failure is only logged, since the result's status follows.
+func (s *Service) startFeedback(ctx context.Context, scanID int64) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var provider, repoURL, sha string
+	var pr int
+	err := s.Pool.QueryRow(ctx, `SELECT r.provider, r.url, s.ref, s.pr FROM scan s JOIN repo r ON r.id = s.repo_id WHERE s.id = $1 AND s.pr IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = s.repo_id AND n.pr = s.pr AND n.id > s.id AND coalesce(n.commit_sha, n.ref) = s.ref)`,
+		scanID).Scan(&provider, &repoURL, &sha, &pr)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return
+	}
+	if err == nil {
+		h := s.host(provider)
+		if h.Token == "" || !shaRe.MatchString(sha) {
+			return
+		}
+		err = s.postStatus(ctx, h, fullName(repoURL), sha, pr, "pending", "Berite is scanning this commit", s.scanLink(scanID))
+	}
+	// a scan's second attempt: GitLab refuses to set running twice
+	if err != nil && !strings.Contains(err.Error(), "Cannot transition status") {
+		slog.Warn("PR/MR pending status not posted", "scan", scanID, "err", err)
+	}
+}
+
 // FeedbackJob retries a failed PR/MR feedback on the integrations queue worker: {"scan_id": N, "hints": bool}.
 const FeedbackJob = "pr.feedback"
 
@@ -124,55 +150,27 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64, hints bool) er
 	if sha == nil || !shaRe.MatchString(*sha) {
 		return errors.New("no commit sha to post a status on")
 	}
-	link := ""
-	if s.PublicURL != "" {
-		link = strings.TrimSuffix(s.PublicURL, "/") + "/app/#/scans/" + strconv.FormatInt(scanID, 10)
-	}
+	link := s.scanLink(scanID)
 	state, desc, body, err := s.summary(ctx, scanID, status, errClass, *sha, link)
 	if err != nil {
 		return err
 	}
 
 	repo, n := fullName(repoURL), strconv.Itoa(pr)
-	st := map[string]string{"state": state, "description": desc}
-	if link != "" {
-		st["target_url"] = link
-	}
 	// Paths are concatenated, not formatted: GitLab's project id is the path-escaped full name (g%2Fp). Gitea's API is
 	// GitHub's shape under /api/v1.
-	var statusPath, listPath, editPath, editMethod, createPath string
-	fork := false
+	var listPath, editPath, editMethod, createPath string
 	if provider != "gitlab" {
-		st["context"] = "berite"
-		statusPath = "/repos/" + repo + "/statuses/" + *sha
 		createPath = "/repos/" + repo + "/issues/" + n + "/comments"
 		listPath, editPath, editMethod = createPath+"?per_page=100", "/repos/"+repo+"/issues/comments/", http.MethodPatch
 	} else {
-		p := "/projects/" + url.PathEscape(repo)
-		st["name"], st["state"] = "berite", map[string]string{"success": "success", "failure": "failed", "error": "failed"}[state]
-		statusPath = p + "/statuses/" + *sha
-		createPath = p + "/merge_requests/" + n + "/notes"
+		createPath = "/projects/" + url.PathEscape(repo) + "/merge_requests/" + n + "/notes"
 		listPath, editPath, editMethod = createPath+"?per_page=100&sort=asc", createPath+"/", http.MethodPut
-		// GitLab files a status without a ref under a branch holding the commit, and refuses it when none does (a
-		// fork's MR): an MR inside the project names its branch. A failed lookup only leaves GitLab to guess.
-		var mr struct {
-			ProjectID       int64  `json:"project_id"`
-			SourceProjectID int64  `json:"source_project_id"`
-			SourceBranch    string `json:"source_branch"`
-		}
-		if !hints && s.gitAPI(ctx, h, http.MethodGet, p+"/merge_requests/"+n, nil, &mr) == nil && mr.SourceBranch != "" {
-			if fork = mr.SourceProjectID != mr.ProjectID; !fork {
-				st["ref"] = mr.SourceBranch
-			}
-		}
 	}
-	// A refused status still gets the comment; its error is returned last, so a retry still runs, except for a fork's
-	// commit: GitLab gives the same answer each time.
+	// A refused status still gets the comment; its error is returned last, so a retry still runs.
 	var stErr error
 	if !hints {
-		if stErr = s.gitAPI(ctx, h, http.MethodPost, statusPath, st, nil); stErr != nil && fork {
-			stErr = fmt.Errorf("%w: a fork's commit: %w", queue.ErrNoRetry, stErr)
-		}
+		stErr = s.postStatus(ctx, h, repo, *sha, pr, state, desc, link)
 		if newer {
 			return stErr // the comment belongs to the PR/MR's newest scan: an older one ending late must not overwrite it
 		}
@@ -227,6 +225,58 @@ func (s *Service) postFeedback(ctx context.Context, scanID int64, hints bool) er
 	return cmp.Or(s.askHints(ctx, scanID), stErr)
 }
 
+// postStatus sets the commit status berite on a PR/MR's commit; state is GitHub's word for it.
+func (s *Service) postStatus(ctx context.Context, h *GitHost, repo, sha string, pr int, state, desc, link string) error {
+	st := map[string]string{"state": state, "description": desc}
+	if link != "" {
+		st["target_url"] = link
+	}
+	if h.Name != "gitlab" {
+		st["context"] = "berite"
+		return s.gitAPI(ctx, h, http.MethodPost, "/repos/"+repo+"/statuses/"+sha, st, nil)
+	}
+	p := "/projects/" + url.PathEscape(repo)
+	st["name"], st["state"] = "berite", map[string]string{"pending": "running", "success": "success", "failure": "failed", "error": "failed"}[state]
+	// GitLab files a status without a ref under a branch holding the commit, and refuses it when none does (a
+	// fork's MR): an MR inside the project names its branch. A failed lookup only leaves GitLab to guess.
+	var mr struct {
+		ProjectID       int64  `json:"project_id"`
+		SourceProjectID int64  `json:"source_project_id"`
+		SourceBranch    string `json:"source_branch"`
+	}
+	fork := false
+	if s.gitAPI(ctx, h, http.MethodGet, p+"/merge_requests/"+strconv.Itoa(pr), nil, &mr) == nil && mr.SourceBranch != "" {
+		if fork = mr.SourceProjectID != mr.ProjectID; !fork {
+			st["ref"] = mr.SourceBranch
+		}
+	}
+	err := s.gitAPI(ctx, h, http.MethodPost, p+"/statuses/"+sha, st, nil)
+	if err != nil && fork { // no retry: GitLab gives the same answer each time
+		return fmt.Errorf("%w: a fork's commit: %w", queue.ErrNoRetry, err)
+	}
+	return err
+}
+
+// scanLink is the scan's page in the app; "" without BERITE_PUBLIC_URL.
+func (s *Service) scanLink(scanID int64) string {
+	if s.PublicURL == "" {
+		return ""
+	}
+	return strings.TrimSuffix(s.PublicURL, "/") + "/app/#/scans/" + strconv.FormatInt(scanID, 10)
+}
+
+// findingTitle is a finding's title in a PR/MR comment or a chat alert. A dependency's starts with its advisory id: two
+// advisories of one package can share a title.
+func findingTitle(kind, ruleID, title, purl string) string {
+	if kind == "dependency" && !strings.Contains(title, ruleID) {
+		title = ruleID + ": " + title
+	}
+	if purl != "" {
+		title += " (" + purl + ")"
+	}
+	return title
+}
+
 // askHints asks for a triage of each of the scan's top 5 new open findings (AIAsk's request: a stored answer is
 // reused). When none was queued, no job will edit the comment, so it is edited now.
 func (s *Service) askHints(ctx context.Context, scanID int64) error {
@@ -256,7 +306,7 @@ func (s *Service) askHints(ctx context.Context, scanID int64) error {
 // topNew (SQL; $1 scan, $2 severities, $3 status) is the scan's top 5 new findings of a status, open ones or those
 // .beriteignore ignored, by severity.
 const topNew = `SELECT f.id, severity, kind, title, CASE WHEN kind = 'dast' THEN coalesce(url, '') ELSE file END,
-	coalesce(line, 0), coalesce(purl, '') FROM finding f
+	coalesce(line, 0), coalesce(purl, ''), rule_id FROM finding f
 	WHERE last_seen_scan_id = $1 AND status = $3 AND (status = 'open' OR ignored_reason = 'ignore_file') AND ` + notOnBase + `
 	ORDER BY array_position($2::text[], severity), id LIMIT 5`
 
@@ -503,12 +553,10 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 		}
 		var list []top
 		var t top
-		var purl string
+		var purl, ruleID string
 		var line int
-		if _, err := pgx.ForEachRow(rows, []any{&t.id, &t.sev, &t.kind, &t.title, &t.where, &line, &purl}, func() error {
-			if purl != "" {
-				t.title += " (" + purl + ")"
-			}
+		if _, err := pgx.ForEachRow(rows, []any{&t.id, &t.sev, &t.kind, &t.title, &t.where, &line, &purl, &ruleID}, func() error {
+			t.title = findingTitle(t.kind, ruleID, t.title, purl)
 			if line > 0 {
 				t.where += ":" + strconv.Itoa(line)
 			}
@@ -535,7 +583,7 @@ func (s *Service) summary(ctx context.Context, scanID int64, status string, errC
 			b.WriteString("\n|---|---|---|---|\n")
 		}
 		for _, t := range list {
-			fmt.Fprintf(&b, "| %s | %s | %s | %s |", t.sev, t.kind, mdText(t.title, 120), mdText(t.where, 80))
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |", t.sev, t.kind, mdText(t.title, 140), mdText(t.where, 80))
 			if hints != nil {
 				b.WriteString(" " + hints[t.id] + " |")
 			}
