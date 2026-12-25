@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-25
 ---
 
 # Troubleshooting
@@ -15,6 +15,8 @@ docker compose logs worker --since 1h
 ```
 
 Some failures are retried automatically; while a retry is pending, the scan is `queued` again with `error` saying why. The classes marked "no retry" fail at once, because retrying can't help.
+
+An import, or a rescan of an imported SBOM, that waits for its retry ends `canceled` instead when a newer import finished in the meantime, because the older file would mark the newer one's findings fixed; see [Imports](../api/imports.md).
 
 | Error | What happened | What to do |
 |---|---|---|

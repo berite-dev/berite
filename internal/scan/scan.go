@@ -757,8 +757,19 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	var repoID *int64
 	var pr *int
 	var untracked bool
-	// saving_at stays set from an earlier attempt: a scan that wrote anything is never canceled
-	err := s.Pool.QueryRow(ctx, `UPDATE scan SET status = 'running', started_at = now(), finished_at = NULL, error = NULL
+	// An upload (or a rescan of its stored copy) retried after a newer one finished would fix what that one found: it
+	// ends canceled, like a PR/MR's scans of older commits. A SARIF import fixes only its own tools' findings.
+	tag, err := s.Pool.Exec(ctx, `UPDATE scan SET status = 'canceled', error = 'canceled', finished_at = now()
+		WHERE id = $1 AND status IN ('queued', 'running') AND type IN ('import', 'sbom') AND EXISTS (SELECT 1 FROM scan n
+			WHERE n.path = scan.path AND n.id > scan.id AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type = scan.type AND n.status = 'done'
+			AND (n.type = 'sbom' OR string_to_array(n.scanner, ',') && $2::text[]))`, p.ScanID, p.Tools)
+	if err != nil {
+		return fmt.Errorf("scan %d: %w", p.ScanID, err)
+	} else if tag.RowsAffected() > 0 {
+		slog.Info("a newer import of the same asset finished first", "id", p.ScanID)
+	}
+	// saving_at stays set from an earlier attempt: no cancel request ends a scan that wrote anything
+	err = s.Pool.QueryRow(ctx, `UPDATE scan SET status = 'running', started_at = now(), finished_at = NULL, error = NULL
 		WHERE id = $1 AND status IN ('queued', 'running') RETURNING path, include_untracked, target, ref, repo_id, pr, type, image, cloud, scanner`, p.ScanID).Scan(&path, &untracked, &target, &ref, &repoID, &pr, &typ, &image, &cloud, &names)
 	// canceled while queued, or a job delivered again after its scan ended: it ends here, never run
 	if errors.Is(err, pgx.ErrNoRows) {

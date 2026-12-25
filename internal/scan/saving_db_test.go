@@ -103,3 +103,61 @@ func TestSavingKept(t *testing.T) {
 		t.Errorf("retry: %s, saving %v, %d findings; want done, saving, 2", st, saving, findings())
 	}
 }
+
+// TestImportRetrySuperseded with the shipped grants: a SARIF import whose first attempt failed is retried after a newer
+// import of the same tool on that asset finished. It ends canceled, writes nothing and fixes nothing of the newer one's;
+// a newer import of another tool or on another branch doesn't stop it. Needs DATABASE_URL.
+func TestImportRetrySuperseded(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := dbService(t, root)
+	ws, broken := *s, *s
+	ws.Pool = rolePool(t, ctx, "berite_worker")
+	broken.Pool, broken.BlobDir = ws.Pool, filepath.Join(root, "not-a-dir")
+	if err := os.WriteFile(broken.BlobDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, tool, ref, old, oldFinding, newFinding string }{
+		{"same tool", "t", "HEAD", "canceled", "fixed", "open"},
+		{"another tool", "u", "HEAD", "done", "open", "open"},
+		{"another branch", "t", "dev", "done", "open", "open"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			app := filepath.Join(root, c.name)
+			add := func(tool, ref, file string) (id int64, job []byte) {
+				if err := s.Pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, type, ref) VALUES ($1, 'import', 'import', $2) RETURNING id", app, ref).Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.Pool.Exec(ctx, `INSERT INTO import_result VALUES ($1, $2, 'r', 't', 'd', $3, 1, 's', $4, 'low', 'low', '{}', '{}')`,
+					id, tool, file, app+file); err != nil {
+					t.Fatal(err)
+				}
+				return id, fmt.Appendf(nil, `{"scan_id":%d,"tools":[%q]}`, id, tool)
+			}
+			status := func(q string, arg any) (st string) {
+				if err := s.Pool.QueryRow(ctx, q, arg).Scan(&st); err != nil {
+					t.Fatal(err)
+				}
+				return st
+			}
+			old, oldJob := add("t", "HEAD", "old.py")
+			if err := broken.RunJob(ctx, oldJob); err == nil || status("SELECT status FROM scan WHERE id = $1", old) != "queued" {
+				t.Fatalf("first attempt: %v, want an error and a pending retry", err)
+			}
+			_, newJob := add(c.tool, c.ref, "new.py")
+			if err := ws.RunJob(ctx, newJob); err != nil {
+				t.Fatal(err)
+			}
+			if err := ws.RunJob(ctx, oldJob); err != nil {
+				t.Fatalf("retry: %v", err)
+			}
+			const finding = "SELECT status FROM finding WHERE key = $1"
+			st, was, is := status("SELECT status FROM scan WHERE id = $1", old), status(finding, s.fingerprint(app+"old.py")), status(finding, s.fingerprint(app+"new.py"))
+			if st != c.old || was != c.oldFinding || is != c.newFinding {
+				t.Errorf("retried import %s, its finding %s, the newer import's %s; want %s, %s, %s", st, was, is, c.old, c.oldFinding, c.newFinding)
+			}
+			if n := status("SELECT count(*)::text FROM import_result WHERE scan_id = $1", old); n != "0" {
+				t.Errorf("%s staged results left", n)
+			}
+		})
+	}
+}
