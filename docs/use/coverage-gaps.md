@@ -11,70 +11,227 @@ In the app, open a scan. Its gaps are in panels under the counts, one per kind o
 <a href="../assets/screens/scan-gaps-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-gaps-mobile-light.webp 1.5x"><img src="../assets/screens/scan-gaps-light.webp#only-light" alt="The coverage gap panels of a juice-shop scan: two package.json files whose dependencies were not checked because there is no lockfile, and GitHub workflow files whose licenses were not checked"></picture></a>
 <a href="../assets/screens/scan-gaps-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-gaps-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-gaps-dark.webp#only-dark" alt="The coverage gap panels of a juice-shop scan: two package.json files whose dependencies were not checked because there is no lockfile, and GitHub workflow files whose licenses were not checked"></picture></a>
 
-With the API, they are the scan's `coverage_gaps` in `GET /v1/scans/{id}`:
+Findings in a file or service with a gap stay as they were. Berite won't mark them fixed just because nothing was checked.
 
-```json
-{
-  "file": "requirements.txt",
-  "check": "vulnerabilities",
-  "ecosystem": "PyPI",
-  "count": 1,
-  "examples": ["flask"],
-  "reason": "not in the SBOM with an exact version (a plain == pin), so it was not matched against the vulnerability data",
-  "fix": "pin"
-}
-```
-
-Here `flask` had no exact version, so nobody could say which flask is installed or whether it is vulnerable.
-
-A scan keeps about 64 KB of gaps. Past that, the rest of each check's file gaps become one "Whole scan" gap (`file` `.`) whose `count` adds up theirs and whose `reason` says how many files it stands for. Open IaC findings in the files a folded `iac` gap stands for still stay open.
+A gap that isn't about one file is listed as **Whole scan**. For the JSON, see [In the API](#in-the-api).
 
 ## Kinds of gap
 
-| `check` | What wasn't checked | Usual fix |
+Select a title to see every case and what to do about it.
+
+| In the app | What it means | What to do first |
 |---|---|---|
-| `vulnerabilities` | Declared dependencies without an exact version, for example a `package.json` without a lockfile or a `requirements.txt` line without `==` <br>Also a lockfile Berite found no package in (a merge conflict, a syntax error, or only development packages) while the manifest next to it declares some or can't be read either; its earlier findings stay open. `npm-shrinkwrap.json` or `pylock.toml` alone doesn't count as a lockfile <br>Also one "Whole scan" gap when a tree has over 8 MB of manifest and lockfile paths: none of them is checked for gaps, and earlier dependency findings stay open <br>Also, for an image or tree on an end-of-life Linux distribution (for example Ubuntu 18.04 or Debian 10), one gap with `file: "."`, `ecosystem` set to the distribution (`"ubuntu 18.04"`, in lower case; Alpine by its branch, `"alpine 3.18"`) and `count` set to its OS packages (deb, apk, rpm; npm, PyPI and other language packages use their own advisories and aren't counted): they were checked, but the distribution no longer publishes security fixes or advisories, so newer vulnerabilities in them stay unknown. Package URLs that name the distribution without a release (`distro=debian`) give no such gap, since the release can't be told <br>For an [imported SBOM](sbom-import.md), a "Whole scan" gap for its components without a package URL ("has no package URL, so it was not matched by package name and version"), and one for all the package URL types no vulnerability data here covers, such as `pkg:generic` (`ecosystem` is the type, or `mixed` when there are several; the examples read `type/name`) | Pin the version (`fix: "pin"`) or commit a lockfile (`fix: "lockfile"`). For a lockfile with no package in it, repair it or create it again. For an end-of-life distribution (`fix: ""`), move to a supported release, for example a newer base image. For an imported SBOM, ask its maker for one with package URLs |
-| `licenses` | A lockfile with no license data, such as `yarn.lock`, `go.mod` or `requirements.txt`, or an imported SBOM with no license data at all <br>Also one "Whole scan" gap when Grant's reports were too big to hold ("Grant's report was over 16 MB to hold"): Grant's results are missing from that scan, and its open license findings stay open | None in Berite for most formats; the file doesn't carry licenses. For `go.mod`, `fix` names the step: set `BERITE_GO_MODCACHE` (see below), or, when it is set, run `go mod download` so the modules are in the cache. For Grant's report over 16 MB, scan smaller folders |
-| `code` | A Python file Bandit couldn't parse, a file Opengrep skips by its name (`*.min.js`, whatever it holds), a `node_modules` folder (third-party packages, left out on purpose: one gap per folder), a Go package gosec couldn't load (if it couldn't load any of the Go code, the gap is "Whole scan" and gosec's results are missing), Ruby inside templates and `Rakefile`s, PHP inside Blade templates and in `.inc` or `.php5`-style files, Scala scripts and sbt builds (`.sc`, `.sbt`), C# and Visual Basic inside Razor views and Web Forms pages, C# scripts (`.csx`, `.cake`) and `.ashx`/`.asmx` handlers, Visualforce pages and components (`.page` and `.component` files with the `-meta.xml` file Salesforce writes next to them), C++ in `.H`, `.h++` and Arduino `.ino` files, Elixir inside EEx and HEEx templates (`.eex`, `.heex`, `.leex`), Lua inside nginx configs (`content_by_lua_block` and the other `*_by_lua` directives), the code inside other templates (Jinja, Nunjucks, Twig, Liquid, Handlebars, Mustache, EJS and Go template files: only the template and HTML rules read them), a Vue component whose script blocks Berite couldn't read (over 1 MB, not a regular file, a `lang` other than JavaScript or TypeScript) or that Opengrep could parse only in part, or a code scanner whose report went over Berite's limit (32 MB or 20,000 findings), or whose report had one very long flagged line ("Bandit's report had a string over 1 MB" or "a value over 4 MB"), or a tree with too many file names for Opengrep to list ("Opengrep's file list was over 8 MB"): all its results are missing from that scan, and its earlier findings stay open | Fix the syntax error. For a Go package whose modules are missing, vendor them, or follow `fix` (see below). For a report over the limit, keep `BERITE_SAST_MIN_SEVERITY` at `medium` or higher. For Opengrep's file list, scan smaller folders |
-| `reachability` | A Go module govulncheck couldn't load offline, or whose govulncheck report went over 32 MB, or had a string over 1 MB or a value over 4 MB | Vendor its dependencies (`go mod vendor`), or follow `fix` (see below) |
-| `iac` | A file with an inline Trivy or tfsec ignore comment, such as `#trivy:ignore:AVD-AWS-0107` or `#tfsec:ignore:aws-ec2-no-public-ingress-sgr`, anywhere on a line as Trivy reads it (Terraform JSON, `.tf.json` and `.tofu.json`, included), or a file over 4 MB, which Berite can't check for them (`count` 0). `count` is the number of such comments, `examples` are the first 5. Trivy skips the misconfigurations they name, and anyone who can commit to the repo can add one, so Berite keeps the file's open IaC findings open, and new ones in it may be missing. Some comments hide findings in other files too: one on the first line of a Terraform `module` block or on the line above it covers the module's own files, and one in a file with Helm helpers (`define`) or in `values.yaml` can end up in any template. Then Trivy's open findings stay open in every file, and the gap's reason says so. On a pull or merge request, such a gap makes the commit status `error` and the comment names the file <br>For a container image, the gap is at `image config`: an inline ignore comment in the image history (a `RUN … # trivy:ignore:…` line), or a history Trivy can't parse, so no image config check ran. The classic builder drops quotes from the history, so `LABEL description="My app image"` is enough. Its open IaC findings stay open <br>A Dockerfile, Terraform or YAML file Opengrep couldn't check or read only in part (over 1 MB, a parse error, not valid UTF-8): `ecosystem` names the file type (`Dockerfile`, `Terraform`, `YAML`) and `examples` say why. The file's open Opengrep findings stay open; Trivy's findings there are not affected, and such a gap doesn't change a pull or merge request's status <br>A Dockerfile, YAML or JSON file that had Trivy findings and is now missing from Trivy's results, as happens on a syntax error (`count` 0): its open findings stay open, and on a pull or merge request the commit status is `error`. A Terraform file Trivy couldn't read does the same for its whole folder, because Trivy checks a folder as one: a typo in `variables.tf` can hide a finding in `main.tf`. Findings in other folders that depend on the broken file can still be marked fixed <br>Also one "Whole scan" gap when Trivy's report went over 32 MB or 20,000 findings, or had a string over 1 MB or one check over 4 MB ("Trivy's report was over 32 MB"): all of Trivy's results are missing from that scan, and its open findings stay open | Remove the comment. For an image history Trivy can't parse, build with BuildKit or write the label without spaces. To accept a finding, ignore it in Berite instead (`.beriteignore` or [Triage](triage.md)). For a file Opengrep couldn't check or Trivy couldn't read, fix its syntax or split it. If the file no longer holds any infrastructure code, ignore its old findings. For Trivy's report over the limit, scan smaller folders |
-| `ignore_file` | `.beriteignore` lines that were not applied: a pattern that matches half or more of the scanned files (`*`, `*.*`) in a file that differs from the default branch's, `/`, a line Berite can't read, or the whole file when it is over 64 KiB, binary or a symlink | Name the folders or files to ignore, see [Triage](triage.md#lines-that-are-not-applied) |
-| `vex` | A repository VEX file that was not applied: not OpenVEX or CycloneDX VEX (CSAF, for example), over 1 MiB, a symlink or a folder in `.vex/`; the example says why <br>Also one "Whole scan" gap when statements said `not_affected` or `fixed` for malware, which VEX never ignores; `count` is the malware findings that stay open | Fix or convert the file, see [VEX](vex.md#files-in-the-repository). For malware, nothing: remove the package |
-| `cloud` | A cloud service the scanner couldn't read, with the error, such as `AccessDeniedException`, or a Google Cloud service whose API is turned off in the project ("sqladmin API disabled") | Grant the read-only policies in [Cloud accounts](cloud-accounts.md). For a turned-off API, nothing: that service isn't in use there |
-| `cloud` on a cluster scan | Checks that did not run, per category: the kubelet's settings, a managed cluster's API, or something the token may not list | Apply the account in [Kubernetes clusters](kubernetes.md). For the kubelet and managed cluster checks, nothing: Berite does not run them. |
-| `crypto` | An image's certificates and keys, when the crypto check failed or couldn't read what it found; one "Whole scan" gap. The image's open crypto findings stay open (for files it got nothing from, only those at them) <br>Also one "Whole scan" gap when the crypto inventory is over 8 MB as CycloneDX: it is left out of the SBOM export, and the crypto findings were checked as usual | Scan again; see [Crypto findings](crypto.md#when-the-check-cant-run). For an inventory over 8 MB, nothing: only the export lacks it |
-| `secrets` | Every file of a folder, repository or image, for one of the two secret scanners; one "Whole scan" gap per scanner, with that scanner in `scanner` (`gitleaks` or `betterleaks`) and in `reason`. `examples` says why: `killed at its memory limit` when it ran out of memory (for example on one huge file full of tokens), or `scan incomplete` when Betterleaks ran longer than 5 minutes (for example on a huge zip in the repository) or said itself that its scan is incomplete, or `report over its read budget` when it reported more secrets than Berite reads back in one scan (8 GiB of files). That scanner's results (past the read budget, the rest of them) are left out and its open secret findings stay open; the other scanner's results count, and the other checks ran. On a pull or merge request, it makes the commit status `error`. A gap from before Betterleaks has no `scanner`: it is Gitleaks' | Find the file that blows up the secret scan (one huge file, or a huge archive for `scan incomplete`), remove it or move it out of the repository, and scan again |
-| `dast` | Pages of a web app ZAP did not reach: its crawl stops after one minute, and a large or slow site needs longer. One "Whole scan" gap. ZAP's open findings stay open; Nuclei and Artemis don't use that crawl, so findings only they reported are handled as usual | Scan again when the site answers faster. On a site too large for one minute the gap comes back with every scan, so check its old ZAP findings yourself and ignore the ones that are gone |
+| [Vulnerabilities not checked](#vulnerabilities-not-checked) | Some dependencies have no exact version, or no complete vulnerability data | Pin the versions or commit a lockfile |
+| [Licenses not checked](#licenses-not-checked) | A file lists packages but not their licenses | Nothing for most formats. For Go, set up the module cache |
+| [Code not checked](#code-not-checked) | A code scanner skipped a file or read only part of it | Fix the syntax error, if there is one |
+| [Reachability not checked](#reachability-not-checked) | Berite can't tell whether your Go code calls the vulnerable code | Run `go mod vendor` in the module |
+| [IaC not fully checked](#iac-not-fully-checked) | A comment hides findings, or a scanner couldn't read an infrastructure file | Remove the comment or fix the file |
+| [Cloud checks not run](#cloud-checks-not-run) | The scanner couldn't read a cloud service | Grant the read-only policies |
+| [Cluster checks not run](#cluster-checks-not-run) | Some checks of a Kubernetes cluster did not run | Apply the read-only account |
+| [.beriteignore not fully applied](#beriteignore-not-fully-applied) | Some lines, or the whole file, were not applied | Name the folders or files to ignore |
+| [VEX not fully applied](#vex-not-fully-applied) | A VEX file or statement was not applied | Fix or convert the file |
+| [Crypto not fully checked](#crypto-not-fully-checked) | An image's certificates and keys were not all checked | Scan again |
+| [Secrets not fully checked](#secrets-not-fully-checked) | One of the two secret scanners didn't finish | Move the huge file or archive out of the repository |
+| [Web app not fully checked](#web-app-not-fully-checked) | ZAP did not reach every page | Scan again when the site answers faster |
+| [Other checks not run](#other-checks-not-run) | A kind of gap the app has no panel for | Read the reason in the panel |
 
-In the app, secrets gaps are in the panel **Secrets not fully checked**, one row per scanner. When Betterleaks didn't finish, its row reads "Betterleaks did not finish its scan, so it did not check every file for secrets and its earlier secret findings stay open", with the example `scan incomplete`. If Gitleaks has no row of its own, it checked every file in that scan, and its results count. See [Troubleshooting](../run/troubleshooting.md#secrets-not-fully-checked).
+### Vulnerabilities not checked
 
-For Rust, an `.rs` file that Opengrep can parse only in part gets a `code` gap, and its earlier findings stay open. Berite leaves Cargo's build output and vendored crates out of the code check: `target/` and `vendor/` next to a `Cargo.toml`, and `.cargo/`. One Rust `code` gap names these folders, and findings already in them stay open.
+| What happened | What to do |
+|---|---|
+| A dependency has no exact version, for example a `requirements.txt` line without `==` | Pin the version |
+| A manifest such as `package.json` has no lockfile. `npm-shrinkwrap.json` or `pylock.toml` alone doesn't count as one | Commit a lockfile |
+| Berite found no package in a lockfile (a merge conflict, a syntax error, or only development packages), while the manifest next to it declares some or can't be read either. The lockfile's earlier findings stay open | Repair the lockfile or create it again |
+| An image, folder or repository is on an end-of-life Linux distribution, for example Ubuntu 18.04 or Debian 10. Its OS packages (deb, apk, rpm) were checked, but newer vulnerabilities in them stay unknown | Move to a supported release, for example a newer base image |
+| Components of an [imported SBOM](sbom-import.md) have no package URL: "has no package URL, so it was not matched by package name and version" | Ask the SBOM's maker for one with package URLs |
+| Components of an imported SBOM have a package URL type that no vulnerability data here covers, such as `pkg:generic` | Nothing in Berite |
+| Whole scan: a tree has over 8 MB of manifest and lockfile paths. None of them is checked for gaps, and earlier dependency findings stay open | Nothing in Berite: the limit isn't a setting |
 
-For Java, Kotlin and Scala, a file that Opengrep can parse only in part gets a `code` gap too, and its earlier findings stay open. This happens with some newer syntax, such as Kotlin's explicit backing fields or type annotations on Java varargs.
+An end-of-life distribution no longer publishes security fixes or advisories. npm, PyPI and other language packages use their own advisories, so this gap doesn't count them. Package URLs that name the distribution without a release (`distro=debian`) give no such gap, because Berite can't tell the release.
 
-The same holds for C#, Visual Basic and Apex, for example with some newer C# syntax or Apex DML that runs in user mode (`update as user`). Opengrep reads every `.cls` file as Apex, so a LaTeX class file can show up as an Apex gap.
+### Licenses not checked
 
-The same holds for Hack, Move and Circom, for example a Sui Move `abort` without an error code, an Aptos cast written after a closing bracket (`(x << 16) as u64`), or a Circom hex number in some positions. A Hack file with the `.php` extension shows up as a PHP gap. Opengrep reads `.hh` files as Hack, but Berite's Hack rules skip them, because most `.hh` files are C++ headers.
+| What happened | What to do |
+|---|---|
+| A lockfile has no license data, such as `yarn.lock` or `requirements.txt` | Nothing in Berite for most formats: the file doesn't carry licenses |
+| A `go.mod` has no license data | Set `BERITE_GO_MODCACHE`. If it is set, run `go mod download` so the modules are in the cache. See [Go modules](#go-modules-and-the-module-cache) |
+| An imported SBOM has no license data at all | Nothing in Berite |
+| Whole scan: "Grant's report was over 16 MB to hold". Grant's results are missing from the scan, and its open license findings stay open | Scan smaller folders |
 
-For Python and Go, Opengrep reads `.py`, `.pyi` and `.go` files and executable scripts that start with a `#!` line naming python; a file it can parse only in part gets a `code` gap, and its earlier findings stay open. It leaves vendored Go modules (`vendor/` next to a `go.mod`) out on purpose: one Go `code` gap names the folder, and findings already in it stay open.
+### Code not checked
 
-C, C++, Swift and Dart files get such gaps more often: Opengrep reads C and C++ without running the preprocessor, so a file that uses its own macros in odd places (a format macro next to a string, a calling-convention macro) is parsed only in part. Swift macros such as `#expect` and some newer Swift and Dart syntax do the same.
+If all of a scanner's results are missing from a scan, that scanner's earlier findings stay open.
 
-Opengrep has no Objective-C parser and reads `.h` files as C. The headers it can parse only in part in a folder with `.m` or `.mm` files get one Objective-C `code` gap per folder, and their earlier findings stay open. Berite leaves CocoaPods dependencies (`Pods/` next to a `Podfile`) out of the code check: one CocoaPods `code` gap names these folders, and findings already in them stay open.
+| What happened | What to do |
+|---|---|
+| Bandit couldn't parse a Python file | Fix the syntax error |
+| Opengrep could parse a file only in part, or doesn't read that type of file | Fix the syntax error, if there is one. If not, nothing in Berite: see [By language](#by-language) |
+| Opengrep skips a file by its name: `*.min.js`, whatever it holds | Nothing in Berite |
+| A `node_modules` folder is left out on purpose, because it holds third-party packages. There is one gap per folder | Nothing |
+| gosec couldn't load a Go package. If it couldn't load any of the Go code, the gap is "Whole scan" and all of gosec's results are missing | If modules are missing, vendor them or follow the gap's fix. See [Go modules](#go-modules-and-the-module-cache) |
+| Whole scan: a scanner's report went over 32 MB or 20,000 findings. All its results are missing | Keep `BERITE_SAST_MIN_SEVERITY` at `medium` or higher |
+| Whole scan: a scanner's report had one very long flagged line ("Bandit's report had a string over 1 MB" or "a value over 4 MB"). All its results are missing | Nothing in Berite: the limits aren't settings |
+| Whole scan: "Opengrep's file list was over 8 MB", because the tree has too many file names. All its results are missing | Scan smaller folders |
 
-Elixir, Solidity and Lua files get them too: Opengrep parses some newer Solidity only in part (named mapping parameters, `assembly ("memory-safe")`), and it doesn't parse a `.lua` file that starts with a `#!` line at all. Each is a `code` gap for that file.
+#### By language
 
-Clojure, Crystal, Julia, OCaml and R files get them too: Opengrep parses a Crystal named argument called `as` (`db.query_one(sql, as: String)`) and the short block form `&.[key]` only in part, and Dream templates (`.eml.ml`) mix HTML into OCaml: each such file is a `code` gap. Opengrep doesn't read executable scripts that start with `#!/usr/bin/env Rscript`, `julia` or `bb`: they are a `code` gap too.
+A file that Opengrep can parse only in part gets a gap, and its earlier findings stay open. C, C++, Swift and Dart files get such gaps more often than others.
 
-For Vue, Opengrep has no parser for single-file components (`.vue`). Berite copies each component's `<script>` and `<script setup>` blocks out before the scan, as JavaScript or TypeScript by their `lang`, so the JavaScript and TypeScript rules check them, data flow included, and report on the component's own lines. The templates are read only by Berite's Vue rules, as text. A script block with a `src` attribute is not copied: the file it names is checked on its own. A component whose scripts Berite couldn't copy (over 1 MB, not a regular file, a `lang` such as `coffee`) or that Opengrep could parse only in part, skipped (minified) or stopped on gets a gap of its own, and its earlier findings stay open.
+| Language | Not checked, or only in part |
+|---|---|
+| Apex | In part: DML that runs in user mode (`update as user`). <br>Opengrep reads every `.cls` file as Apex, so a LaTeX class file can show up as an Apex gap |
+| C, C++ | In part: files that use their own macros in odd places, such as a format macro next to a string or a calling-convention macro. Opengrep doesn't run the preprocessor |
+| C++ | Not at all: `.H`, `.h++` and Arduino `.ino` files |
+| C#, Visual Basic | In part: files with syntax Opengrep doesn't know, such as some newer C# syntax. <br>Not at all: code inside Razor views and Web Forms pages, C# scripts (`.csx`, `.cake`), `.ashx` and `.asmx` handlers |
+| Circom | In part: a hex number in some positions |
+| Clojure | In part: files Opengrep can't fully parse. <br>Not at all: executable scripts that start with `#!/usr/bin/env bb` |
+| CocoaPods | Left out on purpose: `Pods/` next to a `Podfile`. One CocoaPods gap names these folders, and findings already in them stay open |
+| Crystal | In part: a named argument called `as` (`db.query_one(sql, as: String)`) and the short block form `&.[key]` |
+| Elixir | In part: files Opengrep can't fully parse. <br>Not at all: Elixir inside EEx and HEEx templates (`.eex`, `.heex`, `.leex`) |
+| Go | In part: `.go` files Opengrep can't fully parse. <br>Left out on purpose: vendored modules (`vendor/` next to a `go.mod`). One Go gap names the folder, and findings already in it stay open |
+| Hack | In part: files Opengrep can't fully parse. One with the `.php` extension shows up as a PHP gap. <br>Not by the Hack rules: `.hh` files. Opengrep reads them as Hack, but most are C++ headers |
+| Java, Kotlin | In part: some newer syntax, such as Kotlin's explicit backing fields or type annotations on Java varargs |
+| Julia, R | In part: files Opengrep can't fully parse. <br>Not at all: executable scripts that start with `#!/usr/bin/env julia` or `#!/usr/bin/env Rscript` |
+| Lua | In part: files Opengrep can't fully parse. <br>Not at all: `.lua` files that start with a `#!` line, and Lua inside nginx configs (`content_by_lua_block` and the other `*_by_lua` directives) |
+| Move | In part: a Sui Move `abort` without an error code, or an Aptos cast after a closing bracket (`(x << 16) as u64`) |
+| Objective-C | In part or not at all: headers in a folder with `.m` or `.mm` files, because Opengrep has no Objective-C parser and reads `.h` files as C. One gap per folder, and their earlier findings stay open |
+| OCaml | In part: files Opengrep can't fully parse, such as Dream templates (`.eml.ml`), which mix HTML into OCaml |
+| PHP | In part: PHP inside Blade templates. <br>Not at all: files with an extension like `.inc` or `.php5` |
+| Python | In part: `.py` and `.pyi` files, and executable scripts that start with a `#!` line naming python, when Opengrep can't fully parse them |
+| Ruby | Not at all: Ruby inside templates, and `Rakefile`s |
+| Rust | In part: `.rs` files Opengrep can't fully parse. <br>Left out on purpose: Cargo's build output and vendored crates (`target/` and `vendor/` next to a `Cargo.toml`, and `.cargo/`). One Rust gap names these folders, and findings already in them stay open |
+| Scala | In part: some newer syntax. <br>Not at all: Scala scripts and sbt builds (`.sc`, `.sbt`) |
+| Solidity | In part: some newer syntax, such as named mapping parameters and `assembly ("memory-safe")` |
+| Swift, Dart | In part: Swift macros such as `#expect`, and some newer Swift and Dart syntax |
+| Templates | In part: Jinja, Nunjucks, Twig, Liquid, Handlebars, Mustache, EJS and Go template files. Only the template and HTML rules read them, not the code inside |
+| Visualforce | In part: `.page` and `.component` files with the `-meta.xml` file Salesforce writes next to them |
+| Vue | In part: the template, which only Berite's Vue rules read, as text. <br>Not at all, or in part: components whose scripts Berite couldn't copy or Opengrep couldn't fully read, see below |
 
-`unchecked_dependencies` on the scan counts only the `vulnerabilities` gaps.
+Opengrep has no parser for Vue's single-file components (`.vue`). Berite copies each component's `<script>` and `<script setup>` blocks out before the scan, as JavaScript or TypeScript by their `lang`. The JavaScript and TypeScript rules then check them, data flow included, and report on the component's own lines. A script block with a `src` attribute is not copied: the file it names is checked on its own.
 
-One scanner can list up to 5,000 files with a gap. Past that, the rest become one "Whole scan" gap that counts them, and that scanner's earlier findings all stay open.
+A Vue component gets a gap, and its earlier findings stay open, when:
 
-On a pull or merge request, Berite's comment names the `code` and `vulnerabilities` gaps the default branch doesn't have, under **Left unchecked by this change**: the first 5, then how many more there are. They don't change the commit status. A gap the default branch already has isn't named again, even when the change edits that file or folder.
+- Berite couldn't copy its scripts: over 1 MB, not a regular file, or a `lang` other than JavaScript or TypeScript, such as `coffee`
+- Opengrep could parse them only in part, skipped them (minified) or stopped on them
 
-Findings in a file or service with a gap stay as they were. Berite won't mark them fixed just because nothing was checked.
+### Reachability not checked
+
+[Reachability](checks.md#reachability-for-go) says whether your Go code calls the vulnerable code of a dependency.
+
+| What happened | What to do |
+|---|---|
+| govulncheck couldn't load a Go module offline | Vendor its dependencies (`go mod vendor`), or follow the gap's fix. See [Go modules](#go-modules-and-the-module-cache) |
+| govulncheck's report on a module went over 32 MB, or had a string over 1 MB or a value over 4 MB | Nothing in Berite: the limits aren't settings |
+
+### IaC not fully checked
+
+IaC is infrastructure as code: Terraform, Dockerfiles, Kubernetes YAML and the like. An inline Trivy or tfsec ignore comment, such as `#trivy:ignore:AVD-AWS-0107` or `#tfsec:ignore:aws-ec2-no-public-ingress-sgr`, makes Trivy skip the misconfigurations it names. Anyone who can commit to the repository can add one. So Berite keeps the file's open IaC findings open, and new ones in it may be missing. Some comments hide findings in other files too. The gap's reason then says so.
+
+To accept a finding, don't use such a comment. Ignore the finding in Berite instead, with `.beriteignore` or in [Triage](triage.md).
+
+| What happened | What to do |
+|---|---|
+| A file has an ignore comment, anywhere on a line as Trivy reads it. Terraform JSON (`.tf.json` and `.tofu.json`) is included | Remove the comment |
+| An ignore comment is on the first line of a Terraform `module` block or on the line above it. It covers the module's own files too, so Trivy's open findings stay open in every file | Remove the comment |
+| An ignore comment is in `values.yaml` or in a file with Helm helpers (`define`). It can end up in any template, so Trivy's open findings stay open in every file | Remove the comment |
+| A file is over 4 MB, so Berite can't check it for ignore comments. Its open IaC findings stay open, and new ones may be missing | Split the file |
+| Opengrep couldn't check a Dockerfile, Terraform or YAML file, or only in part: over 1 MB, a parse error, or not valid UTF-8. The file's open Opengrep findings stay open. Trivy's findings there are not affected | Fix its syntax or split it |
+| A Dockerfile, YAML or JSON file had Trivy findings and is now missing from Trivy's results, as happens on a syntax error. Its open findings stay open | Fix its syntax or split it. If it no longer holds any infrastructure code, ignore its old findings |
+| Trivy couldn't read a Terraform file. The open findings in its whole folder stay open, because Trivy checks a folder as one: a typo in `variables.tf` can hide a finding in `main.tf` | Fix its syntax or split it |
+| Image: the image history has an ignore comment (a `RUN … # trivy:ignore:…` line). The gap is at `image config`, and the image's open IaC findings stay open | Remove the comment |
+| Image: Trivy can't parse the image history, so no image config check ran. The gap is at `image config`, and the image's open IaC findings stay open | Build with BuildKit, or write the label without spaces. The classic builder drops quotes from the history, so `LABEL description="My app image"` is enough to cause this |
+| Whole scan: Trivy's report went over a limit, for example "Trivy's report was over 32 MB". All of Trivy's results are missing from the scan, and its open findings stay open | Scan smaller folders |
+
+When Trivy can't read a Terraform file, findings in other folders that depend on that file can still be marked fixed.
+
+The limits of Trivy's report are 32 MB, 20,000 findings, 1 MB for one string and 4 MB for one check.
+
+### Cloud checks not run
+
+| What happened | What to do |
+|---|---|
+| The scanner couldn't read a cloud service. The gap has the error, such as `AccessDeniedException` | Grant the read-only policies in [Cloud accounts](cloud-accounts.md) |
+| A Google Cloud service's API is turned off in the project ("sqladmin API disabled") | Nothing: that service isn't in use there |
+
+### Cluster checks not run
+
+The gaps are listed per category of checks.
+
+| What happened | What to do |
+|---|---|
+| The token may not list something the checks need | Apply the account in [Kubernetes clusters](kubernetes.md#give-berite-read-only-access) |
+| The checks read the kubelet's settings | Nothing: Berite does not run them |
+| The checks ask a managed cluster's API | Nothing: Berite does not run them |
+
+### .beriteignore not fully applied
+
+[Triage](triage.md#lines-that-are-not-applied) has the details.
+
+| What happened | What to do |
+|---|---|
+| A pattern matches half or more of the scanned files (`*`, `*.*`), in a file that differs from the default branch's | Name the folders or files to ignore |
+| A line is `/` | Name the folders or files to ignore |
+| Berite can't read a line | Correct the line |
+| The whole file is over 64 KiB, binary or a symlink, so none of it was applied | Use a regular text file of at most 64 KiB |
+
+### VEX not fully applied
+
+[VEX](vex.md#files-in-the-repository) has the rules for files in the repository.
+
+| What happened | What to do |
+|---|---|
+| A VEX file in the repository is not OpenVEX or CycloneDX VEX (CSAF, for example) | Convert the file |
+| A VEX file is over 1 MiB, a symlink, or a folder in `.vex/`. The gap says which | Fix the file |
+| Whole scan: statements said `not_affected` or `fixed` for malware, which VEX never ignores | Nothing in the VEX file: remove the package |
+
+### Crypto not fully checked
+
+| What happened | What to do |
+|---|---|
+| Whole scan: the crypto check of an image's certificates and keys failed, or couldn't read what it found. The image's open crypto findings stay open. If only some files gave nothing, only the findings at those files do | Scan again. See [Crypto findings](crypto.md#when-the-check-cant-run) |
+| Whole scan: the crypto inventory is over 8 MB as CycloneDX. It is left out of the SBOM export. The crypto findings were checked as usual | Nothing: only the export lacks it |
+
+### Secrets not fully checked
+
+Berite checks every file of a folder, repository or image with two secret scanners, Gitleaks and Betterleaks. The panel has one row for each scanner that didn't finish. That scanner's results are left out, and its open secret findings stay open. The other scanner's results count, and the other checks ran.
+
+| What happened | What to do |
+|---|---|
+| "killed at its memory limit": the scanner ran out of memory, for example on one huge file full of tokens | Find that file, remove it or move it out of the repository, and scan again |
+| "scan incomplete": Betterleaks ran longer than 5 minutes, for example on a huge zip in the repository, or said itself that its scan is incomplete | Find the huge archive, remove it or move it out of the repository, and scan again |
+| "report over its read budget": the scanner reported more secrets than Berite reads back in one scan (8 GiB of files). Only the results past that point are left out | Find the huge file, remove it or move it out of the repository, and scan again |
+
+With "scan incomplete", the row reads "Betterleaks did not finish its scan, so it did not check every file for secrets and its earlier secret findings stay open". If Gitleaks has no row of its own, it checked every file in that scan. See also [Troubleshooting](../run/troubleshooting.md#secrets-not-fully-checked).
+
+### Web app not fully checked
+
+| What happened | What to do |
+|---|---|
+| Whole scan: ZAP did not reach every page. Its crawl stops after one minute, and a large or slow site needs longer. ZAP's open findings stay open | Scan again when the site answers faster |
+| The site is too large for one minute, so the gap comes back with every scan | Check its old ZAP findings yourself and ignore the ones that are gone |
+
+Nuclei and Artemis don't use that crawl, so findings only they reported are handled as usual.
+
+### Other checks not run
+
+This panel is for a kind of gap the app doesn't know, so that none is hidden. Each row gives the reason.
+
+## Pull and merge requests
+
+Some gaps turn the commit status into an error, because the change could hide a problem. Others don't change it, and only some of those are named in Berite's comment.
+
+| Gap | Commit status | In the comment |
+|---|---|---|
+| Secrets: a secret scanner didn't finish | `error` | Named under **Not checked** |
+| Code: all of a scanner's results are missing | `error` | Named under **Not checked** |
+| IaC: an ignore comment, a file over 4 MB, a file Trivy couldn't read, or Trivy's report over a limit | `error` | Named under **Not checked**, with the file if it is about one |
+| Any other code gap, and every vulnerabilities gap | No change | Named under **Left unchecked by this change**, if the default branch doesn't have it |
+| IaC: a file Opengrep couldn't check | No change | Not named |
+| Licenses, reachability, `.beriteignore` and VEX | No change | Not named |
+
+GitLab shows `error` as `failed`. Cloud, cluster, crypto and web app gaps come from other kinds of scans. [Pull and merge request checks](repositories/index.md#pull-and-merge-request-checks) explains the status and the comment.
+
+**Left unchecked by this change** names the first 5 gaps, then how many more there are. A gap the default branch already has isn't named again, even when the change edits that file or folder.
 
 ## Go modules and the module cache
 
@@ -95,3 +252,57 @@ With it set, a module that still has a gap needs modules that aren't in the cach
 The `licenses` gap of such a `go.mod` then has the reason "these Go modules are not in the Go module cache (or it holds no license file for them), so their licenses were not checked". Berite doesn't report a Go module without a license file as a license finding: it can't tell that apart from a module missing from the cache.
 
 Go files outside any module, with no `go.mod` in their folder or a folder above it, are checked by gosec too. The module cache doesn't help there: a folder whose files import more than the standard library gets a `code` gap without a `fix` until you add a `go.mod`. A folder gosec can't load at all, for example with two packages in it, gets a `code` gap as well, and its earlier findings stay open.
+
+## In the API
+
+The gaps are the scan's `coverage_gaps` in `GET /v1/scans/{id}`:
+
+```json
+{
+  "file": "requirements.txt",
+  "check": "vulnerabilities",
+  "ecosystem": "PyPI",
+  "count": 1,
+  "examples": ["flask"],
+  "reason": "not in the SBOM with an exact version (a plain == pin), so it was not matched against the vulnerability data",
+  "fix": "pin"
+}
+```
+
+Here `flask` had no exact version, so nobody could say which flask is installed or whether it is vulnerable.
+
+| Field | Meaning |
+|---|---|
+| `file` | The file or folder with the gap. `.` is "Whole scan" in the app. Empty for a cloud or cluster gap |
+| `check` | The kind of gap, see the next table |
+| `ecosystem` | What the gap is about: a package ecosystem, a language, a file type, a Linux distribution or a cloud provider. Can be empty |
+| `count` | How many things the gap stands for, for example dependencies, errors or files |
+| `examples` | Up to 5 names or messages |
+| `reason` | Why it was not checked |
+| `fix` | `pin` (pin the version), `lockfile` (commit a lockfile), a sentence for a [Go gap](#go-modules-and-the-module-cache), or empty |
+| `scanner` | Only on `secrets` gaps: the scanner whose results are missing |
+| `service` | Only on `cloud` gaps: the cloud service, or the category of cluster checks |
+
+Each `check` value links to its panel's section:
+
+| `check` | Details |
+|---|---|
+| [`vulnerabilities`](#vulnerabilities-not-checked) | The scan's `unchecked_dependencies` counts only these gaps |
+| `vulnerabilities`, end-of-life distribution | `file` is `.`, `fix` is empty and `count` is the number of OS packages. `ecosystem` is the distribution in lower case, such as `ubuntu 18.04`, and for Alpine its branch, `alpine 3.18` |
+| `vulnerabilities`, imported SBOM | `file` is `.`. For package URL types without vulnerability data, `ecosystem` is the type, or `mixed` when there are several, and the examples read `type/name` |
+| [`licenses`](#licenses-not-checked) | For `go.mod`, `fix` names the step |
+| [`code`](#code-not-checked) | `ecosystem` is the language, or a group such as `Templates` or `CocoaPods`. For a Go package with missing modules, `fix` names the step |
+| [`reachability`](#reachability-not-checked) | For a module govulncheck couldn't load, `fix` names the step |
+| [`iac`](#iac-not-fully-checked), from Trivy | `count` is the number of ignore comments and `examples` are the first 5. `count` is 0 for a file over 4 MB or one Trivy couldn't read. `file` is `image config` for an image's history |
+| [`iac`](#iac-not-fully-checked), from Opengrep | `ecosystem` is the file type (`Dockerfile`, `Terraform` or `YAML`), and `examples` say why |
+| [`cloud`](#cloud-checks-not-run) | A [cluster scan](#cluster-checks-not-run) has `cloud` gaps too. `examples` has the failed calls, or the names of the cluster checks |
+| [`ignore_file`](#beriteignore-not-fully-applied) | `examples` has the lines that were not applied, or what is wrong with the file |
+| [`vex`](#vex-not-fully-applied) | `examples` says why the file was not applied. For malware, `file` is `.` and `count` is the malware findings that stay open |
+| [`crypto`](#crypto-not-fully-checked) | `file` is `.` |
+| [`secrets`](#secrets-not-fully-checked) | `file` is `.`. `scanner` is `gitleaks` or `betterleaks`, and `reason` names it too. `examples` says why, such as `scan incomplete`. A gap from before Betterleaks has no `scanner`: it is Gitleaks' |
+| [`dast`](#web-app-not-fully-checked) | `file` is `.` |
+
+## Limits
+
+- **64 KB of gaps per scan.** A scan keeps about that much. Past it, the rest of each check's file gaps become one "Whole scan" gap (`file` `.`). Its `count` adds up theirs, and its `reason` says how many files it stands for. Open IaC findings in the files a folded `iac` gap stands for still stay open.
+- **5,000 files per scanner.** One scanner can list up to 5,000 files with a gap. Past that, the rest become one "Whole scan" gap that counts them, and that scanner's earlier findings all stay open.
