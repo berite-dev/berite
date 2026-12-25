@@ -1442,6 +1442,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 
 	// 5. Licenses: Grant on the same SBOM (no second catalog), Berite's policy. Fingerprint: asset + versionless purl + license.
 	var licGaps []coverageGap
+	var unsure []int64 // earlier findings this scan can't call fixed
 	grantOver := false // Grant's reports were over maxGrantHeld: Grant is blind for the scan
 	if !depOOM {
 		f, err := os.Open(sbom)
@@ -1485,7 +1486,11 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 				return err
 			}
 		}
-		if depGaps, err = coverageGaps(ctx, droot, idx); err != nil {
+		var unknown unknownVersions
+		if depGaps, unknown, err = coverageGaps(ctx, droot, idx); err != nil {
+			return err
+		}
+		if unsure, err = s.unsureFindings(ctx, asset+suffix, unknown); err != nil {
 			return err
 		}
 	}
@@ -1563,6 +1568,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		return err
 	}
 	if err := s.keepOSVOpen(ctx, scanID, asset+suffix, osvGaps); err != nil {
+		return err
+	}
+	if _, err := s.Pool.Exec(ctx, "UPDATE finding SET last_seen_scan_id = $1 WHERE id = ANY($2) AND status = 'open' AND last_seen_scan_id <> $1", scanID, unsure); err != nil {
 		return err
 	}
 	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif"), eolGaps...); err != nil {
@@ -1733,6 +1741,23 @@ func (s *Service) keepOSVOpen(ctx context.Context, scanID int64, asset string, o
 		WHERE f.asset = $2 AND f.kind = 'dependency' AND f.status = 'open' AND f.last_seen_scan_id <> $1
 		AND EXISTS (SELECT 1 FROM finding_source fs WHERE fs.finding_id = f.id AND fs.scanner = $3)`, scanID, asset, osv.name)
 	return err
+}
+
+// unsureFindings lists the earlier dependency and license findings on asset that stay open while unreported, as unknown
+// covers their package. Read before the upserts, so unknown is not held through the code scan; an ignored one is
+// listed too, as this scan's .beriteignore may still reopen it.
+func (s *Service) unsureFindings(ctx context.Context, asset string, unknown unknownVersions) (ids []int64, err error) {
+	rows, _ := s.Pool.Query(ctx, `SELECT id, file, coalesce(purl, '') FROM finding
+		WHERE asset = $1 AND kind IN ('dependency', 'license') AND status <> 'fixed'`, asset)
+	var id int64
+	var file, purl string
+	_, err = pgx.ForEachRow(rows, []any{&id, &file, &purl}, func() error {
+		if unknown.covers(file, purl) {
+			ids = append(ids, id)
+		}
+		return nil
+	})
+	return ids, err
 }
 
 // up is one finding report for upsertFinding; "" / 0 / nil fields are stored as NULL / {} (sourceID "" = ruleID).

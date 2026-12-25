@@ -15,6 +15,7 @@ func TestUncheckedRequirements(t *testing.T) {
 	// extras, markers, spaces or hashes. It leaves out "==x,!=y", "(==x)", wildcards, ranges, names and URLs.
 	sbom := map[string]bool{"flask": true, "pyyaml": true, "foo": true, "requests": true, "pywin32": true, "certifi": true,
 		"zope-interface": true, "a": true, "g": true}
+	skip := func(string) {}
 	for _, c := range []struct {
 		name, in    string
 		count, urls int
@@ -38,16 +39,24 @@ func TestUncheckedRequirements(t *testing.T) {
 		{"more than 5: count all, 5 examples", "a\nb\nc\nd\ne\nf\ng==1\n", 5, 0, []string{"b", "c", "d", "e", "f"}},
 		{"CRLF", "a==1\r\nb>=2\r\n", 1, 0, []string{"b"}},
 	} {
-		n, urls, ex, err := uncheckedRequirements(strings.NewReader(c.in), sbom)
+		n, urls, ex, err := uncheckedRequirements(strings.NewReader(c.in), sbom, skip)
 		if err != nil || n != c.count || urls != c.urls || !slices.Equal(ex, c.examples) {
 			t.Errorf("%s: %d %d %q %v, want %d %d %q", c.name, n, urls, ex, err, c.count, c.urls, c.examples)
 		}
 	}
-	if n, _, _, _ := uncheckedRequirements(strings.NewReader("flask==3.0.2\n"), nil); n != 1 { // no SBOM entry, no check
+	if n, _, _, _ := uncheckedRequirements(strings.NewReader("flask==3.0.2\n"), nil, skip); n != 1 { // no SBOM entry, no check
 		t.Errorf("pin missing from the SBOM: %d, want 1", n)
 	}
-	if _, _, _, err := uncheckedRequirements(strings.NewReader(strings.Repeat("a \\\n", 30000)), nil); err == nil {
+	if _, _, _, err := uncheckedRequirements(strings.NewReader(strings.Repeat("a \\\n", 30000)), nil, skip); err == nil {
 		t.Error("endless continuation accepted")
+	}
+	// noVersion gets each unchecked line's package, past the 5 examples and not redacted.
+	var names []string
+	uncheckedRequirements(strings.NewReader("flask==3.0.2\nZope.Event>=5\nx[y] ; python_version < \"3\"\nMy_Pkg @ https://u:p@example.org/z.whl\n"+
+		"-e git+ssh://git@example.org/t/repo.git@feature/x#subdirectory=s&egg=Egg_Name[a]\ngit+https://example.org/t/Some-Repo.git@feature/x\n"+
+		"--editable=../libs/local.lib/\nhttps://example.org/a/ruamel.yaml-0.18.6.tar.gz?sig=1#sha256=0\n./w/typing_extensions-4.1-py3-none-any.whl\n-e ..\n"), sbom, func(n string) { names = append(names, n) })
+	if want := []string{"zope-event", "x", "my-pkg", "egg-name", "some-repo", "local-lib", "ruamel-yaml", "typing-extensions", ""}; !slices.Equal(names, want) {
+		t.Errorf("names without a version %q, want %q", names, want)
 	}
 	// The fix hint fits the lines: no "pin" advice when only URL / -e lines are unchecked.
 	for _, c := range []struct{ in, fix, reason string }{
@@ -55,13 +64,13 @@ func TestUncheckedRequirements(t *testing.T) {
 		{"-e git+https://example.org/z.git#egg=z\n", "", urlReason},
 		{"requests>=2\n-e ../x\n", "pin", uncheckedReason + "; 1 of them are URL, path or -e installs, which have no version to pin"},
 	} {
-		if g, _ := requirementsGap(strings.NewReader(c.in), nil); g.Fix != c.fix || g.Reason != c.reason {
+		if g, _ := requirementsGap(strings.NewReader(c.in), nil, skip); g.Fix != c.fix || g.Reason != c.reason {
 			t.Errorf("%q: fix %q reason %q", c.in, g.Fix, g.Reason)
 		}
 	}
 }
 
-// readSBOM keeps versioned PyPI components per file (every syft:location), unresolved pom.xml dependencies and
+// readSBOM keeps versioned PyPI and Maven components per file (every syft:location), unresolved pom.xml dependencies and
 // Grant's package id → purl.
 func TestReadSBOM(t *testing.T) {
 	sbom := `{"bomFormat":"CycloneDX","components":[
@@ -77,10 +86,11 @@ func TestReadSBOM(t *testing.T) {
 	  {"name":"x","version":"${x.version}","purl":"pkg:maven/g/x@%24%7Bx.version%7D","properties":[{"name":"syft:location:0:path","value":"/m/pom.xml"}]},
 	  {"name":"/src/server/requirements.txt","type":"file"}]}`
 	idx, err := readSBOM(strings.NewReader(sbom))
-	got := idx.pypi
-	if err != nil || len(got) != 2 || len(got["server/requirements.txt"]) != 2 || !got["server/requirements.txt"]["zope-interface"] ||
-		!got["server/requirements.txt"]["flask"] || len(got["requirements-dev.txt"]) != 1 || !got["requirements-dev.txt"]["flask"] {
-		t.Errorf("pypi = %v, %v", got, err)
+	got := idx.versioned
+	if err != nil || len(got) != 3 || len(got["server/requirements.txt"]) != 2 || !got["server/requirements.txt"]["zope-interface"] ||
+		!got["server/requirements.txt"]["flask"] || len(got["requirements-dev.txt"]) != 1 || !got["requirements-dev.txt"]["flask"] ||
+		len(got["m/pom.xml"]) != 1 || !got["m/pom.xml"]["org.apache.commons:commons-lang3"] {
+		t.Errorf("versioned = %v, %v", got, err)
 	}
 	if !slices.Equal(idx.maven["m/pom.xml"], []string{"junit:junit", "org.slf4j:slf4j-api", "g:x"}) || len(idx.maven) != 1 {
 		t.Errorf("maven = %v", idx.maven)
@@ -138,7 +148,7 @@ func TestCoverageGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	got, _ := coverageGaps(context.Background(), root, sbomIndex{pypi: map[string]map[string]bool{"server/requirements.txt": {"pyyaml": true}, "pinned/requirements.txt": {"a": true}},
+	got, _, _ := coverageGaps(context.Background(), root, sbomIndex{versioned: map[string]map[string]bool{"server/requirements.txt": {"pyyaml": true}, "pinned/requirements.txt": {"a": true}},
 		maven: map[string][]string{"m/pom.xml": {"junit:junit"}}, located: map[string]bool{"ok/yarn.lock": true}})
 	files := []string{}
 	for _, g := range got {
@@ -174,7 +184,7 @@ func TestCoverageGaps(t *testing.T) {
 	}
 	empty, _ := os.OpenRoot(t.TempDir())
 	defer empty.Close()
-	if g, _ := coverageGaps(context.Background(), empty, sbomIndex{}); g == nil || len(g) != 0 { // [] in the API, never null, for a done scan
+	if g, _, _ := coverageGaps(context.Background(), empty, sbomIndex{}); g == nil || len(g) != 0 { // [] in the API, never null, for a done scan
 		t.Errorf("no manifests: %#v", g)
 	}
 }
@@ -248,7 +258,7 @@ func TestCoverageGapsHeld(t *testing.T) {
 	}
 	root, _ := os.OpenRoot(dir)
 	defer root.Close()
-	gaps, err := coverageGaps(context.Background(), root, sbomIndex{})
+	gaps, _, err := coverageGaps(context.Background(), root, sbomIndex{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,11 +269,16 @@ func TestCoverageGapsHeld(t *testing.T) {
 }
 
 // Past maxHeldPaths bytes of held manifest, lockfile and lookup paths the walk gives one blind "." gap, so every
-// dependency finding stays open: many long folder names, and one manifest at the bottom of a deep chain (its lockfile
-// lookup holds a key per folder above it).
+// dependency finding stays open: many long folder names, one manifest at the bottom of a deep chain (its lockfile
+// lookup holds a key per folder above it), and many packages without a version in one file.
 func TestCoverageGapsHeldPaths(t *testing.T) {
 	defer func(n int) { maxHeldPaths = n }(maxHeldPaths)
-	wide, deep := t.TempDir(), t.TempDir()
+	wide, deep, names := t.TempDir(), t.TempDir(), t.TempDir()
+	var reqs strings.Builder
+	for i := range 200 {
+		fmt.Fprintf(&reqs, "p%d\n", i)
+	}
+	os.WriteFile(filepath.Join(names, "requirements.txt"), []byte(reqs.String()), 0o600)
 	for i := range 20 {
 		d := filepath.Join(wide, fmt.Sprintf("%s%02d", strings.Repeat("g", 200), i))
 		os.Mkdir(d, 0o700)
@@ -278,10 +293,10 @@ func TestCoverageGapsHeldPaths(t *testing.T) {
 	for _, c := range []struct {
 		dir string
 		max int
-	}{{wide, 1000}, {deep, 10_000}} {
+	}{{wide, 1000}, {deep, 10_000}, {names, 10_000}} {
 		maxHeldPaths = c.max
 		root, _ := os.OpenRoot(c.dir)
-		gaps, err := coverageGaps(context.Background(), root, sbomIndex{})
+		gaps, _, err := coverageGaps(context.Background(), root, sbomIndex{})
 		root.Close()
 		if err != nil || len(gaps) != 1 || gaps[0].File != "." || !gaps[0].blind || gaps[0].Check != "vulnerabilities" {
 			t.Errorf("cap %d: %v %+v", c.max, err, gaps)
