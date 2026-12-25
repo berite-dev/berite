@@ -49,7 +49,7 @@ x-images: &images
 x-app: &app
   <<: *hardening
   build: .
-  image: &berite ${BERITE_REGISTRY-}berite:0.12.1 # x-release-please-version
+  image: &berite ${BERITE_REGISTRY-}berite:0.13.0 # x-release-please-version
   # Idle RSS 14.5 MB, peak 17.8 MB with 2000 findings: 64 MiB is ~3.5x peak;
   # GOMEMLIMIT makes the GC work harder before the kernel OOM-kills.
   mem_limit: 64m

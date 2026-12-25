@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.0](https://github.com/berite-dev/berite/compare/v0.12.1...v0.13.0) (2026-12-25)
+
+
+### Features
+
+* **images:** publish ARM64 images and let Compose download them ([#222](https://github.com/berite-dev/berite/issues/222)) ([024b39b](https://github.com/berite-dev/berite/commit/024b39b83152df3a48f3c9f13b8edce38b642360))
+
+
+### Bug Fixes
+
+* **scan:** keep findings open that a scan did not check again ([#223](https://github.com/berite-dev/berite/issues/223)) ([235c778](https://github.com/berite-dev/berite/commit/235c778a291d5f19773d1c3dc1f2813f5f8847a2))
+
 ## [0.12.1](https://github.com/berite-dev/berite/compare/v0.12.0...v0.12.1) (2026-12-25)
 
 
