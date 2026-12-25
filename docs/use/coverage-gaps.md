@@ -11,7 +11,7 @@ In the app, open a scan. Its gaps are in panels under the counts, one per kind o
 <a href="../assets/screens/scan-gaps-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-gaps-mobile-light.webp 1.5x"><img src="../assets/screens/scan-gaps-light.webp#only-light" alt="The coverage gap panels of a juice-shop scan: two package.json files whose dependencies were not checked because there is no lockfile, and GitHub workflow files whose licenses were not checked"></picture></a>
 <a href="../assets/screens/scan-gaps-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-gaps-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-gaps-dark.webp#only-dark" alt="The coverage gap panels of a juice-shop scan: two package.json files whose dependencies were not checked because there is no lockfile, and GitHub workflow files whose licenses were not checked"></picture></a>
 
-Findings in a file or service with a gap stay as they were. Berite won't mark them fixed just because nothing was checked.
+Findings in a file or service with a gap stay as they were. Berite won't mark them fixed just because nothing was checked. The few exceptions are named in their section.
 
 A gap that isn't about one file is listed as **Whole scan**. For the JSON, see [In the API](#in-the-api).
 
@@ -23,7 +23,7 @@ Select a title to see every case and what to do about it.
 |---|---|---|
 | [Vulnerabilities not checked](#vulnerabilities-not-checked) | Some dependencies have no exact version, or no complete vulnerability data | Pin the versions or commit a lockfile |
 | [Licenses not checked](#licenses-not-checked) | A file lists packages but not their licenses | Nothing for most formats. For Go, set up the module cache |
-| [Code not checked](#code-not-checked) | A code scanner skipped a file or read only part of it | Fix the syntax error, if there is one |
+| [Code not checked](#code-not-checked) | A code scanner skipped a file, read only part of it or did not finish | Fix the syntax error, if there is one |
 | [Reachability not checked](#reachability-not-checked) | Berite can't tell whether your Go code calls the vulnerable code | Run `go mod vendor` in the module |
 | [IaC not fully checked](#iac-not-fully-checked) | A comment hides findings, or a scanner couldn't read an infrastructure file | Remove the comment or fix the file |
 | [Cloud checks not run](#cloud-checks-not-run) | The scanner couldn't read a cloud service | Grant the read-only policies |
@@ -40,12 +40,20 @@ Select a title to see every case and what to do about it.
 | What happened | What to do |
 |---|---|
 | A dependency has no exact version, for example a `requirements.txt` line without `==` | Pin the version |
+| A `requirements.txt` line installs from a URL, a path or with `-e`: "Installed from a URL, a path or in editable mode (-e), so there is no version to match against the vulnerability data". Your own project (`-e .`) isn't counted | Nothing in Berite. If the package is also on PyPI, you can pin that release with `==` instead |
+| A dependency in a `pom.xml` has no exact version: "No resolved version (missing, set by a parent POM or BOM, an undefined property or a range), so it was not matched against the vulnerability data" | Write the exact version in that `pom.xml` |
 | A manifest such as `package.json` has no lockfile. `npm-shrinkwrap.json` or `pylock.toml` alone doesn't count as one | Commit a lockfile |
 | Berite found no package in a lockfile (a merge conflict, a syntax error, or only development packages), while the manifest next to it declares some or can't be read either. The lockfile's earlier findings stay open | Repair the lockfile or create it again |
 | An image, folder or repository is on an end-of-life Linux distribution, for example Ubuntu 18.04 or Debian 10. Its OS packages (deb, apk, rpm) were checked, but newer vulnerabilities in them stay unknown | Move to a supported release, for example a newer base image |
 | Components of an [imported SBOM](sbom-import.md) have no package URL: "has no package URL, so it was not matched by package name and version" | Ask the SBOM's maker for one with package URLs |
 | Components of an imported SBOM have a package URL type that no vulnerability data here covers, such as `pkg:generic` | Nothing in Berite |
+| "OSV-Scanner failed on this scan, so these packages were matched against Grype's vulnerability data only". OSV-Scanner's earlier findings stay open | Run `docker compose run --rm dbupdate` and scan again. If the gap comes back, look for `osv-scanner failed` in [the worker's log](../run/troubleshooting.md#a-scan-failed). If it ran out of memory, scan smaller folders |
+| Whole scan: "The dependency catalog (Syft) ran out of memory, so no dependency or license was checked and earlier findings stay open". The scan has no SBOM to download | Find the file that causes it, such as a huge lockfile or a JAR that unpacks to gigabytes. Remove it or move it out of the repository, and scan again. Or scan smaller folders |
 | Whole scan: a tree has over 8 MB of manifest and lockfile paths. None of them is checked for gaps, and earlier dependency findings stay open | Nothing in Berite: the limit isn't a setting |
+
+If a `requirements.txt` has URL, path or `-e` lines and also other lines without an exact version, one gap covers both. Its message is the one about exact versions, and ends with how many lines are URL, path or `-e` installs.
+
+When a package loses its exact version, for example because `flask==0.12` becomes `flask` or a lockfile is deleted, its earlier findings are marked fixed. Berite no longer sees the version they were about.
 
 An end-of-life distribution no longer publishes security fixes or advisories. npm, PyPI and other language packages use their own advisories, so this gap doesn't count them. Package URLs that name the distribution without a release (`distro=debian`) give no such gap, because Berite can't tell the release.
 
@@ -56,7 +64,10 @@ An end-of-life distribution no longer publishes security fixes or advisories. np
 | A lockfile has no license data, such as `yarn.lock` or `requirements.txt` | Nothing in Berite for most formats: the file doesn't carry licenses |
 | A `go.mod` has no license data | Set `BERITE_GO_MODCACHE`. If it is set, run `go mod download` so the modules are in the cache. See [Go modules](#go-modules-and-the-module-cache) |
 | An imported SBOM has no license data at all | Nothing in Berite |
+| Whole scan: "The dependency catalog (Syft) ran out of memory, so no dependency or license was checked and earlier findings stay open" | Find the file that causes it, see [Vulnerabilities not checked](#vulnerabilities-not-checked) |
 | Whole scan: "Grant's report was over 16 MB to hold". Grant's results are missing from the scan, and its open license findings stay open | Scan smaller folders |
+
+When a file had license data before and has none now, for example because `BERITE_GO_MODCACHE` is no longer set, its earlier license findings are marked fixed.
 
 ### Code not checked
 
@@ -68,7 +79,12 @@ If all of a scanner's results are missing from a scan, that scanner's earlier fi
 | Opengrep could parse a file only in part, or doesn't read that type of file | Fix the syntax error, if there is one. If not, nothing in Berite: see [By language](#by-language) |
 | Opengrep skips a file by its name: `*.min.js`, whatever it holds | Nothing in Berite |
 | A `node_modules` folder is left out on purpose, because it holds third-party packages. There is one gap per folder | Nothing |
+| HAML and Slim templates: "Opengrep has no HAML or Slim parser: these templates (and the Ruby inside them) were not checked". There is one gap per folder | Nothing in Berite |
+| Scripts without a file extension: "Opengrep did not check these extension-less scripts (a #! line it does not recognise, or not executable), so their earlier findings stay open". There is one gap per folder and language | Make the script executable, or use a `#!` line Opengrep reads, such as `#!/usr/bin/env node` instead of `#!/bin/env node`. For a tool it doesn't know, such as `bun`, nothing in Berite |
+| gosec couldn't check the types in a Go package, because a module it needs isn't there: "gosec could not type-check this package offline". Only some of its checks ran. Earlier findings from the others are marked fixed | Vendor the missing modules or follow the gap's fix. See [Go modules](#go-modules-and-the-module-cache) |
 | gosec couldn't load a Go package. If it couldn't load any of the Go code, the gap is "Whole scan" and all of gosec's results are missing | If modules are missing, vendor them or follow the gap's fix. See [Go modules](#go-modules-and-the-module-cache) |
+| Whole scan: "gosec found no Go package it could load (no .go files outside vendor folders, or none for this platform), so no Go code was checked". gosec's earlier findings are marked fixed | Nothing, if the folder has no Go code of its own. For code that builds only on another platform, such as Windows, nothing in Berite: gosec runs on Linux |
+| Whole scan: "Opengrep did not finish (still running after 10m0s), so no file was checked by it and earlier findings stay open". If it ran out of memory, the gap says "killed at its memory limit" instead | Scan smaller folders. That also helps you find the file that causes it, which the gap can't name. The 10 minutes and the 1 GiB of memory aren't settings |
 | Whole scan: a scanner's report went over 32 MB or 20,000 findings. All its results are missing | Keep `BERITE_SAST_MIN_SEVERITY` at `medium` or higher |
 | Whole scan: a scanner's report had one very long flagged line ("Bandit's report had a string over 1 MB" or "a value over 4 MB"). All its results are missing | Nothing in Berite: the limits aren't settings |
 | Whole scan: "Opengrep's file list was over 8 MB", because the tree has too many file names. All its results are missing | Scan smaller folders |
@@ -116,12 +132,14 @@ A Vue component gets a gap, and its earlier findings stay open, when:
 
 ### Reachability not checked
 
-[Reachability](checks.md#reachability-for-go) says whether your Go code calls the vulnerable code of a dependency.
+[Reachability](checks.md#reachability-for-go) says whether your Go code calls the vulnerable code of a dependency. A module with a gap keeps its dependency findings, but they have no verdict.
 
 | What happened | What to do |
 |---|---|
 | govulncheck couldn't load a Go module offline | Vendor its dependencies (`go mod vendor`), or follow the gap's fix. See [Go modules](#go-modules-and-the-module-cache) |
 | govulncheck's report on a module went over 32 MB, or had a string over 1 MB or a value over 4 MB | Nothing in Berite: the limits aren't settings |
+| Whole scan: "More Go modules than Berite checks per scan (20): reachability was not checked for these". The gap names the first folder left out | Scan folders with at most 20 Go modules each. For a repository, nothing in Berite: the limit isn't a setting |
+| Whole scan: "The Go vulnerability DB is missing, empty or out of date (run `berite dbupdate`), so reachability was not checked". Out of date means over 30 days old | Run `docker compose run --rm dbupdate`, then scan again. See [Vulnerability data](../run/vulnerability-data.md) |
 
 ### IaC not fully checked
 
@@ -150,8 +168,14 @@ The limits of Trivy's report are 32 MB, 20,000 findings, 1 MB for one string and
 
 | What happened | What to do |
 |---|---|
-| The scanner couldn't read a cloud service. The gap has the error, such as `AccessDeniedException` | Grant the read-only policies in [Cloud accounts](cloud-accounts.md) |
+| "Access denied: the scanner's credentials may not read this". The gap has the error, such as `AccessDeniedException` | Grant the read-only policies in [Cloud accounts](cloud-accounts.md) |
 | A Google Cloud service's API is turned off in the project ("sqladmin API disabled") | Nothing: that service isn't in use there |
+| "The cloud API does not support a call these checks need (not offered in that region or partition, or not emulated)" | Nothing in Berite |
+| "The service's API endpoint could not be reached (network, proxy allow-list or a region that is not enabled)" | Check the server's internet access, then scan again. If the region isn't enabled, or `cloud-proxy` doesn't [let the host through](../run/outbound.md#every-destination), nothing in Berite |
+| "The service's answer could not be read by Prowler" | If the error is about throttling, such as `ThrottlingException`, scan again later. Otherwise nothing in Berite |
+| "The check itself failed in Prowler, so it reported nothing" | Nothing in Berite |
+| "Prowler dropped a result of this check it could not read, so its earlier findings stay open" | Nothing in Berite |
+| "Prowler's error log could not be read in full, so any check here may have failed unseen: its earlier findings stay open". Every service in the scan gets this gap | Scan again. If the gap comes back, nothing in Berite. The gap names the cause |
 
 ### Cluster checks not run
 
@@ -162,6 +186,9 @@ The gaps are listed per category of checks.
 | The token may not list something the checks need | Apply the account in [Kubernetes clusters](kubernetes.md#give-berite-read-only-access) |
 | The checks read the kubelet's settings | Nothing: Berite does not run them |
 | The checks ask a managed cluster's API | Nothing: Berite does not run them |
+| "Part of the cluster's API did not answer, so these checks may have missed something (often a broken metrics-server: kubectl get apiservices)" | Run `kubectl get apiservices`, repair the API service that isn't available, then scan again |
+| "Kubescape could not read what these checks need from the cluster" | Scan again. If the gap comes back, nothing in Berite |
+| "Kubescape did not run these checks" | Nothing in Berite |
 
 ### .beriteignore not fully applied
 
@@ -182,6 +209,7 @@ The gaps are listed per category of checks.
 |---|---|
 | A VEX file in the repository is not OpenVEX or CycloneDX VEX (CSAF, for example) | Convert the file |
 | A VEX file is over 1 MiB, a symlink, or a folder in `.vex/`. The gap says which | Fix the file |
+| "More than 32 VEX files: the rest were not read". Findings that only those files ignored are open again | Put your statements into at most 32 files. `.openvex.json` counts as one |
 | Whole scan: statements said `not_affected` or `fixed` for malware, which VEX never ignores | Nothing in the VEX file: remove the package |
 
 ### Crypto not fully checked
@@ -223,13 +251,15 @@ Some gaps turn the commit status into an error, because the change could hide a 
 | Gap | Commit status | In the comment |
 |---|---|---|
 | Secrets: a secret scanner didn't finish | `error` | Named under **Not checked** |
-| Code: all of a scanner's results are missing | `error` | Named under **Not checked** |
+| Code: all of a scanner's results are missing, for example because Opengrep did not finish | `error` | Named under **Not checked** |
 | IaC: an ignore comment, a file over 4 MB, a file Trivy couldn't read, or Trivy's report over a limit | `error` | Named under **Not checked**, with the file if it is about one |
-| Any other code gap, and every vulnerabilities gap | No change | Named under **Left unchecked by this change**, if the default branch doesn't have it |
+| Any other code gap, and every vulnerabilities gap. That includes "gosec found no Go package" and Syft out of memory | No change | Named under **Left unchecked by this change**, if the default branch doesn't have it |
 | IaC: a file Opengrep couldn't check | No change | Not named |
 | Licenses, reachability, `.beriteignore` and VEX | No change | Not named |
 
 GitLab shows `error` as `failed`. Cloud, cluster, crypto and web app gaps come from other kinds of scans. [Pull and merge request checks](repositories/index.md#pull-and-merge-request-checks) explains the status and the comment.
+
+When Syft runs out of memory, the check can pass although no dependency was checked. The comment then says `dependencies: all files`, unless the default branch has a "Whole scan" gap for dependencies too.
 
 **Left unchecked by this change** names the first 5 gaps, then how many more there are. A gap the default branch already has isn't named again, even when the change edits that file or folder.
 
@@ -304,5 +334,5 @@ Each `check` value links to its panel's section:
 
 ## Limits
 
-- **64 KB of gaps per scan.** A scan keeps about that much. Past it, the rest of each check's file gaps become one "Whole scan" gap (`file` `.`). Its `count` adds up theirs, and its `reason` says how many files it stands for. Open IaC findings in the files a folded `iac` gap stands for still stay open.
+- **64 KB of gaps per scan.** A scan keeps about that much. Past it, the rest of each check's file gaps become one "Whole scan" gap (`file` `.`). `iac` gaps get one per `ecosystem`: files Opengrep couldn't check are grouped by file type (`Dockerfile`, `Terraform`, `YAML`) and don't change a pull or merge request's status. Trivy's group has an empty `ecosystem` and makes the status an `error`. The `count` of such a gap adds up the ones it stands for, and its `reason` says how many files that is. Open IaC findings in the files a folded `iac` gap stands for still stay open.
 - **5,000 files per scanner.** One scanner can list up to 5,000 files with a gap. Past that, the rest become one "Whole scan" gap that counts them, and that scanner's earlier findings all stay open.
