@@ -24,7 +24,7 @@ import (
 // licenses it could not check.
 type coverageGap struct {
 	File      string   `json:"file"`              // relative to the scanned dir; "" for cloud
-	Check     string   `json:"check"`             // "vulnerabilities", "licenses", "code" (a file or package dir SAST could not fully check), "secrets" (a secrets scanner out of memory or unfinished) or "cloud"
+	Check     string   `json:"check"`             // "vulnerabilities", "licenses", "code" (a file or package dir SAST could not fully check), "secrets" (a secrets scanner out of memory or unfinished), "dast" (ZAP's crawl cut short) or "cloud"
 	Scanner   string   `json:"scanner,omitempty"` // secrets: the scanner (gitleaks, betterleaks) whose results are missing
 	Service   string   `json:"service,omitempty"` // cloud: the provider's service (s3, ec2, …) whose checks could not read (all of) its data
 	Ecosystem string   `json:"ecosystem"`         // cloud: AWS, Azure or GCP
@@ -32,7 +32,7 @@ type coverageGap struct {
 	Examples  []string `json:"examples"` // first ≤ 5 names, file order
 	Reason    string   `json:"reason"`
 	Fix       string   `json:"fix"` // "pin": exact versions would fix it; "lockfile": a lockfile would; "": nothing to pin (URLs, -e); Go gaps a module cache would close: a sentence (goFix)
-	blind     bool     // code: the scanner did not check File at all; vulnerabilities: a lockfile with no package. Its earlier findings stay open
+	blind     bool     // code: the scanner did not check File at all; vulnerabilities: a lockfile with no package. Its earlier findings stay open. iac: File's ignore reaches other files, so Trivy's stay open in all
 }
 
 const (

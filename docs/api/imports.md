@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-03
+revision_date: 2026-12-25
 ---
 
 # Imports
@@ -20,6 +20,8 @@ $ curl -s -H "$auth" -H 'Content-Type: text/plain' --data-binary @bom.xml http:/
 ```
 
 Berite takes one upload at a time, imports and [VEX uploads](vex.md) together. Another one during an upload answers `429` with `Retry-After`.
+
+An older file never replaces a newer one. When an import fails and waits for its retry, and a newer import of the same product, or from the same tool into the same place, finishes first, the older import ends `canceled` and changes nothing more. A SARIF file with results from several tools ends this way when the newer import shares one of them; to get the other tools' results, import them again.
 
 ## SARIF
 

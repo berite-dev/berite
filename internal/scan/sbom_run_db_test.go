@@ -416,6 +416,87 @@ func TestSBOMStaleBlob(t *testing.T) {
 	}
 }
 
+// TestSBOMRetrySuperseded: an SBOM import, and a scheduled rescan of a stored SBOM, whose first attempt failed are
+// retried after a newer SBOM of the product finished. Both end canceled and leave the newer SBOM's findings open. Needs
+// DATABASE_URL, BERITE_VULNDB_DIR, Docker and the scanner images.
+func TestSBOMRetrySuperseded(t *testing.T) {
+	s, ctx := e2eService(t, t.TempDir())
+	tag := "bretry-" + randHex(4)
+	asset := "sbom://" + tag
+	t.Cleanup(func() {
+		c := context.Background()
+		s.Pool.Exec(c, "DELETE FROM finding WHERE asset = $1", asset)
+		s.Pool.Exec(c, "DELETE FROM job WHERE payload->>'scan_id' IN (SELECT id::text FROM scan WHERE path = $1)", asset)
+		s.Pool.Exec(c, "DELETE FROM scan WHERE path = $1", asset)
+	})
+	broken := *s // its scan dir can't be made
+	broken.BlobDir = filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(broken.BlobDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// queued is the product's newest scan and its job, taken off the queue to run here
+	queued := func() (id int64, job []byte) {
+		t.Helper()
+		if err := s.Pool.QueryRow(ctx, `DELETE FROM job j USING scan s WHERE j.payload->>'scan_id' = s.id::text AND s.path = $1 RETURNING s.id, j.payload`,
+			asset).Scan(&id, &job); err != nil {
+			t.Fatal(err)
+		}
+		return id, job
+	}
+	upload := func(name, version string) (int64, []byte) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/v1/imports?name="+tag, strings.NewReader(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"`+
+			name+`","version":"`+version+`","purl":"pkg:npm/`+name+`@`+version+`","licenses":[{"license":{"id":"MIT"}}]}]}`))
+		r.Header.Set("Content-Type", "application/vnd.cyclonedx+json")
+		w := httptest.NewRecorder()
+		if s.Import(w, r); w.Code != http.StatusAccepted {
+			t.Fatalf("import: %d %s", w.Code, w.Body)
+		}
+		return queued()
+	}
+	status := func(id int64) (st string) {
+		s.Pool.QueryRow(ctx, "SELECT status FROM scan WHERE id = $1", id).Scan(&st)
+		return st
+	}
+	open := func(name string) (n int) {
+		s.Pool.QueryRow(ctx, "SELECT count(*) FROM finding WHERE asset = $1 AND status = 'open' AND purl LIKE 'pkg:npm/' || $2 || '@%'", asset, name).Scan(&n)
+		return n
+	}
+	// overtaken fails old's first attempt, runs a newer SBOM listing only name@version, then retries old
+	overtaken := func(what string, old int64, oldJob []byte, name, version string) {
+		t.Helper()
+		if err := broken.RunJob(ctx, oldJob); err == nil || status(old) != "queued" {
+			t.Fatalf("%s, first attempt: %v, scan %s; want an error and a pending retry", what, err, status(old))
+		}
+		id, job := upload(name, version)
+		if err := s.RunJob(ctx, job); err != nil || status(id) != "done" {
+			t.Fatalf("newer SBOM: %v, scan %s", err, status(id))
+		}
+		want := open(name)
+		if err := s.RunJob(ctx, oldJob); err != nil {
+			t.Fatalf("%s, retry: %v", what, err)
+		}
+		if st, got := status(old), open(name); want == 0 || got != want || st != "canceled" {
+			t.Errorf("%s: retry ended %s, %d of the newer SBOM's %d findings open; want canceled, all of them", what, st, got, want)
+		}
+		if _, err := os.Stat(filepath.Join(s.BlobDir, "scans", strconv.FormatInt(old, 10))); !os.IsNotExist(err) {
+			t.Errorf("%s: scan dir left: %v", what, err)
+		}
+	}
+	old, oldJob := upload("minimist", "1.2.5")
+	overtaken("import", old, oldJob, "lodash", "4.17.20")
+
+	s.Pool.Exec(ctx, "UPDATE scan SET finished_at = now() - interval '2 hours' WHERE path = $1", asset)
+	if _, err := s.Rescan(ctx, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	old, oldJob = queued()
+	if !bytes.Contains(oldJob, []byte(`"from"`)) {
+		t.Fatalf("job %s is no rescan", oldJob)
+	}
+	overtaken("rescan", old, oldJob, "minimist", "1.2.5")
+}
+
 // TestSBOMScanRealShapes: shapes from real image SBOMs. Trivy's CycloneDX gives a scoped npm package and a Maven
 // artifact a group: each matches as itself, never as its unscoped (or other-group) namesake. Syft's SPDX of a Debian
 // image describes the image by an oci purl with %2F and gives libc6 a 749-character licence expression: it imports,

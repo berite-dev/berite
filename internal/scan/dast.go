@@ -189,6 +189,8 @@ func originOf(raw string) (origin, path string) {
 // but counted with the dropped ones. A run with no request or over a tenth of them dropped exits 3
 // (scanner_incomplete): a site that is down must not look clean. https goes through a CONNECT tunnel, where the proxy
 // can't see the answers, so for https the same tenth rule runs on the status codes ZAP itself counts (statsd).
+// A crawl stopped at its minute ends with the same report, output and exit code as a finished one; only zap.log tells
+// them apart, so the wrapper prints zapCrawled for a finished one (runDAST).
 // The image has no registry: compose builds it (deploy/zap), it is never pulled.
 var zap = scanner{
 	name:  "zap",
@@ -306,12 +308,18 @@ case "$3" in https:*)
 	if [ "$a" = 0 ] || [ $((d * 10)) -gt "$a" ]; then echo "$d of the target's $a answers to ZAP were 502, 503 or 504" >&2; exit 3; fi
 esac
 [ "${z:-2}" = 2 ] || exit "$z"
+if grep -q 'Spider scanning complete: true' /home/zap/.ZAP/zap.log; then echo "` + zapCrawled + `" >&2; fi
 cat /zap/wrk/report.json`, "sh"},
 	env:     []string{"HOME=/home/zap"},
 	kind:    "dast",
 	version: "2.17.1",
 	failed:  func(exit int, _ string) string { return map[int]string{3: "scanner_incomplete"}[exit] }, // the target did not answer
 }
+
+const (
+	zapCrawled   = "crawl finished"
+	zapCutReason = "ZAP did not finish its one-minute crawl, so it did not check every page and its earlier findings stay open"
+)
 
 // Detection-only Nuclei: a template runs only if one of its tags is a detection tag, none is an attack tag
 // (second filter), and dbupdate kept it (pruneTemplates). The two lists are also what pruneTemplates checks.
@@ -1244,6 +1252,11 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 		{Type: "bind", Source: filepath.Join(dast, "zap-addons"), Target: "/addons", ReadOnly: true}, docker.Tmp,
 		{Type: "tmpfs", Target: "/home/zap", TmpfsOptions: &docker.Tmpfs{Mode: 0o1777}},
 		{Type: "tmpfs", Target: "/zap/wrk", TmpfsOptions: &docker.Tmpfs{Mode: 0o1777}}}}
+	var zapCut bool
+	zp.done = func(stderr string) error { // no such line, for whatever reason: not known to be finished
+		zapCut = !slices.Contains(strings.Split(stderr, "\n"), zapCrawled)
+		return nil
+	}
 	steps(ctx).start(zp.title)
 	if err := s.sandboxed(ctx, &zp, spec, capped(parseZAP, add)); err != nil {
 		return err
@@ -1304,12 +1317,13 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 		tpls.Close()
 	}
 
-	return s.saveDAST(ctx, scanID, origin, reps)
+	return s.saveDAST(ctx, scanID, origin, reps, zapCut)
 }
 
 // saveDAST merges reps into findings of origin, saves them on the origin's root (a finding is one per origin, whatever
 // path the scan started from; finish lets only a scan of the target that saw one last fix it) and ends the scan.
-func (s *Service) saveDAST(ctx context.Context, scanID int64, origin string, reps []dastReport) error {
+// zapCut: ZAP's crawl was cut short, so what it reported earlier may be on a page it did not reach and stays open.
+func (s *Service) saveDAST(ctx context.Context, scanID int64, origin string, reps []dastReport, zapCut bool) error {
 	found, raw := mergeDAST(origin, reps)
 	batch := s.dastBatch(scanID, origin, found)
 	if err := s.saving(ctx, scanID); err != nil {
@@ -1318,6 +1332,13 @@ func (s *Service) saveDAST(ctx context.Context, scanID int64, origin string, rep
 	if err := s.Pool.SendBatch(ctx, batch).Close(); err != nil {
 		return err
 	}
+	var gaps []coverageGap
+	if zapCut {
+		gaps = []coverageGap{{File: ".", Check: "dast", Count: 1, Examples: []string{}, Reason: zapCutReason}}
+		if err := s.keepOpen(ctx, scanID, origin+"/", map[string][]string{zap.name: {"."}}); err != nil {
+			return err
+		}
+	}
 	blob := filepath.Join(s.BlobDir, "scans", strconv.FormatInt(scanID, 10))
 	if err := os.MkdirAll(blob, 0o750); err != nil {
 		return err
@@ -1325,5 +1346,5 @@ func (s *Service) saveDAST(ctx context.Context, scanID int64, origin string, rep
 	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif")); err != nil {
 		return err
 	}
-	return s.finish(ctx, scanID, origin+"/", raw, nil, nil)
+	return s.finish(ctx, scanID, origin+"/", raw, nil, gaps)
 }

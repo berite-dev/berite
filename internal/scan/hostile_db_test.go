@@ -99,6 +99,56 @@ func TestTrivyIgnoreE2E(t *testing.T) {
 	}
 }
 
+// TestTrivyIgnoreReachE2E: a commit that only adds an inline Trivy ignore in one file makes the real Trivy drop another
+// file's findings: above a Terraform module call the module's own, in a Helm helper the templates'. They stay open, with
+// an iac gap at the file with the ignore; once the ignore is gone, a real fix closes them. Needs DATABASE_URL,
+// BERITE_VULNDB_DIR and Docker.
+func TestTrivyIgnoreReachE2E(t *testing.T) {
+	root := t.TempDir()
+	s, _ := e2eService(t, root)
+	for _, c := range []struct {
+		name, at, before, after, hit, fixed string // at: the file that gets the ignore; hit: the file with the findings; fixed: hit without them
+		files                               map[string]string
+	}{
+		{"module", "main.tf", "module \"m\" {\n  source = \"./modules/m\"\n}\n", "# trivy:ignore:*\nmodule \"m\" {\n  source = \"./modules/m\"\n}\n",
+			"modules/m/main.tf", "locals {\n  a = 1\n}\n", map[string]string{"modules/m/main.tf": "resource \"aws_s3_bucket\" \"b\" {\n  bucket = \"x\"\n}\n"}},
+		{"helm", "templates/_helpers.tpl", "{{- define \"c.note\" -}}\n# note\n{{- end }}\n", "{{- define \"c.note\" -}}\n# trivy:ignore:*\n{{- end }}\n",
+			"templates/pod.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: p\n", map[string]string{"Chart.yaml": "apiVersion: v2\nname: c\nversion: 0.1.0\n",
+				"templates/pod.yaml": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\nspec:\n  containers:\n    {{- include \"c.note\" . | nindent 4 }}\n" +
+					"    - name: a\n      image: nginx:1.27\n      securityContext:\n        privileged: true\n"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo := filepath.Join(root, c.name)
+			writeFiles(t, repo, c.files)
+			scan := func(file, body string) (sc scanRow, open int) {
+				t.Helper()
+				writeFiles(t, repo, map[string]string{file: body})
+				if sc = runScan(t, jobCtx(t), s, repo, true); sc.Status != "done" {
+					t.Fatalf("scan: %+v", sc)
+				}
+				return sc, trivyOpen(t, s, repo, c.hit)
+			}
+			_, before := scan(c.at, c.before)
+			if before == 0 {
+				t.Fatalf("no Trivy finding in %s", c.hit)
+			}
+			sc, open := scan(c.at, c.after)
+			var gaps []coverageGap
+			json.Unmarshal(sc.CoverageGaps, &gaps)
+			if open != before || *sc.FixedFindings != 0 {
+				t.Errorf("an ignore in %s: %d of %d findings of %s open, %d fixed", c.at, open, before, c.hit, *sc.FixedFindings)
+			}
+			if !slices.ContainsFunc(gaps, func(g coverageGap) bool { return g.File == c.at && g.Check == "iac" && g.Reason == trivyReachReason }) {
+				t.Errorf("gaps %+v, want one at %s", gaps, c.at)
+			}
+			writeFiles(t, repo, map[string]string{c.hit: c.fixed})
+			if _, open := scan(c.at, c.before); open != 0 {
+				t.Errorf("without the ignore, %d fixed findings of %s stay open", open, c.hit)
+			}
+		})
+	}
+}
+
 // trivyOpen counts the open iac findings Trivy is a source of in file of asset.
 func trivyOpen(t *testing.T, s *Service, asset, file string) (n int) {
 	t.Helper()

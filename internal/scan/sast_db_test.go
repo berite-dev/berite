@@ -493,6 +493,51 @@ func TestSASTScanE2E(t *testing.T) {
 	}
 }
 
+// TestSASTLooseGoE2E: gosec also checks Go files outside any module, next to a module or in a tree without one, so a
+// go.mod that goes away closes no finding. A loose folder it can't load is a blind gap (no module cache hint: the go
+// command reads the cache only for a module), and its findings are fixed once it loads again without them. Needs
+// DATABASE_URL, BERITE_VULNDB_DIR, Docker and the gosec and Opengrep images.
+func TestSASTLooseGoE2E(t *testing.T) {
+	root := t.TempDir()
+	s, _ := e2eService(t, root)
+	s.Images["gosec"], s.Images["opengrep"] = os.Getenv("BERITE_GOSEC_IMAGE"), os.Getenv("BERITE_OPENGREP_IMAGE")
+	s.OpengrepRules, _ = filepath.Abs("testdata/merge/rules-js") // no Go rules: a finding is gosec's alone
+	app := filepath.Join(root, "app")
+	// deliberately vulnerable fixture text for the scanner; never run
+	bad := "package main\n\nimport (\n\t\"os\"\n\t\"os/exec\"\n)\n\nfunc main() { _ = exec.Command(os.Args[1]).Run() }\n"
+	writeFiles(t, app, map[string]string{"mod/go.mod": "module example.test/mod\n\ngo 1.22\n", "mod/main.go": bad, "tools/main.go": bad})
+	check := func(step string, fixed bool, want, wantGaps map[string]string) {
+		t.Helper()
+		sc := runScan(t, jobCtx(t), s, app, true)
+		got := map[string]string{} // file → status of its G204
+		for _, r := range sastRows(t, jobCtx(t), s.Pool, app) {
+			if r.sources == "gosec:G204" {
+				got[r.file] = r.status
+			}
+		}
+		var all []coverageGap
+		json.Unmarshal(sc.CoverageGaps, &all)
+		gaps := map[string]string{}
+		for _, g := range all {
+			if g.Check == "code" {
+				gaps[g.File] = g.Reason + g.Fix
+			}
+		}
+		if sc.Status != "done" || (*sc.FixedFindings > 0) != fixed || !maps.Equal(got, want) || !maps.Equal(gaps, wantGaps) {
+			t.Errorf("%s: %s, %d fixed, G204 %v, code gaps %v; want fixed %t, %v, %v", step, sc.Status, *sc.FixedFindings, got, gaps, fixed, want, wantGaps)
+		}
+	}
+	both := map[string]string{"mod/main.go": "open", "tools/main.go": "open"}
+	check("a module and a loose folder", false, both, map[string]string{})
+	os.Remove(filepath.Join(app, "mod", "go.mod"))
+	check("no go.mod left", false, both, map[string]string{})
+	// two packages in one folder: gosec loads neither
+	writeFiles(t, app, map[string]string{"tools/main.go": "package main\n\nfunc main() {}\n", "tools/b.go": "package other\n"})
+	check("a loose folder gosec can't load", false, both, map[string]string{"tools": gosecLoadGap})
+	os.Remove(filepath.Join(app, "tools", "b.go"))
+	check("it loads again, the call gone", true, map[string]string{"mod/main.go": "open", "tools/main.go": "fixed"}, map[string]string{})
+}
+
 // nrCounts reads sast_not_reported with a null tool entry (its results are missing) as 0.
 type nrCounts struct {
 	Count  int            `json:"count"`

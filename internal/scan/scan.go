@@ -40,7 +40,7 @@ import (
 const JobKind = "scan.run"
 
 // scanners is stored in scan.scanner: every scan runs all of them on the asset (bandit/gosec only when the tree has
-// Python files / a go.mod, opengrep only with JavaScript/TypeScript files, govulncheck only with a go.mod).
+// Python files / Go code, opengrep only with JavaScript/TypeScript files, govulncheck only with a go.mod).
 const scanners = "gitleaks,betterleaks,syft,grype,osv-scanner,trivy,grant,bandit,gosec,opengrep,govulncheck"
 
 // Kinds are the finding kinds a scan produces, the values GET /v1/findings?kind= accepts.
@@ -757,8 +757,19 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	var repoID *int64
 	var pr *int
 	var untracked bool
-	// saving_at stays set from an earlier attempt: a scan that wrote anything is never canceled
-	err := s.Pool.QueryRow(ctx, `UPDATE scan SET status = 'running', started_at = now(), finished_at = NULL, error = NULL
+	// An upload (or a rescan of its stored copy) retried after a newer one finished would fix what that one found: it
+	// ends canceled, like a PR/MR's scans of older commits. A SARIF import fixes only its own tools' findings.
+	tag, err := s.Pool.Exec(ctx, `UPDATE scan SET status = 'canceled', error = 'canceled', finished_at = now()
+		WHERE id = $1 AND status IN ('queued', 'running') AND type IN ('import', 'sbom') AND EXISTS (SELECT 1 FROM scan n
+			WHERE n.path = scan.path AND n.id > scan.id AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type = scan.type AND n.status = 'done'
+			AND (n.type = 'sbom' OR string_to_array(n.scanner, ',') && $2::text[]))`, p.ScanID, p.Tools)
+	if err != nil {
+		return fmt.Errorf("scan %d: %w", p.ScanID, err)
+	} else if tag.RowsAffected() > 0 {
+		slog.Info("a newer import of the same asset finished first", "id", p.ScanID)
+	}
+	// saving_at stays set from an earlier attempt: no cancel request ends a scan that wrote anything
+	err = s.Pool.QueryRow(ctx, `UPDATE scan SET status = 'running', started_at = now(), finished_at = NULL, error = NULL
 		WHERE id = $1 AND status IN ('queued', 'running') RETURNING path, include_untracked, target, ref, repo_id, pr, type, image, cloud, scanner`, p.ScanID).Scan(&path, &untracked, &target, &ref, &repoID, &pr, &typ, &image, &cloud, &names)
 	// canceled while queued, or a job delivered again after its scan ended: it ends here, never run
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -1478,7 +1489,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 			return err
 		}
 	}
-	// 6. SAST: Bandit on Python files, gosec on Go modules; what they could not check at all stays open. Opengrep's
+	// 6. SAST: Bandit on Python files, gosec on Go files; what they could not check at all stays open. Opengrep's
 	// reports on IaC files join Trivy's findings (spans).
 	sastRaw, codeGaps, blind, notReported, err := s.runSAST(ctx, asset, suffix, dir, filepath.Join(blob, "vue"), user, droot, checkDir, spans, queueUpsert)
 	if err != nil {
@@ -1540,6 +1551,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	}
 	blind[tv.name] = append(blind[tv.name], tfOpen...)
 	for _, g := range iacGaps {
+		if g.blind { // its ignore hides findings in other files too
+			g.File = "."
+		}
 		blind[tv.name] = append(blind[tv.name], g.File)
 	}
 	for _, g := range secretGaps {

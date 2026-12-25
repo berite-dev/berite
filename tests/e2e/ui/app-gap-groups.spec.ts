@@ -8,12 +8,15 @@ const T0 = '2026-12-07T08:00:00Z';
 // internal/scan secretsOOMReason and the Betterleaks "scan incomplete" reason
 const OOM = 'Gitleaks ran out of memory, so it checked no file for secrets and its earlier secret findings stay open';
 const INCOMPLETE = 'Betterleaks did not finish its scan, so it did not check every file for secrets and its earlier secret findings stay open';
+// internal/scan zapCutReason
+const CUT = 'ZAP did not finish its one-minute crawl, so it did not check every page and its earlier findings stay open';
 const NEW = 'Newtool could not read 3 files, so they were not checked';
 const SCAN = { id: 1, path: 'glrepo', status: 'done', type: 'scan', scanner: 'gitleaks,betterleaks', created_at: T0, started_at: T0, finished_at: T0,
   findings: 0, new_findings: 0, fixed_findings: 0, raw_findings: 0, dup_ratio: null,
   coverage_gaps: [
     { file: '.', check: 'secrets', scanner: 'gitleaks', ecosystem: '', count: 1, examples: ['killed at its memory limit'], reason: OOM },
     { file: '.', check: 'secrets', scanner: 'betterleaks', ecosystem: '', count: 1, examples: ['scan incomplete'], reason: INCOMPLETE },
+    { file: '.', check: 'dast', ecosystem: '', count: 1, examples: [], reason: CUT },
     { file: 'lib/a.bin', check: 'no-such-check-yet', ecosystem: '', count: 3, examples: ['a.bin'], reason: NEW },
     { file: 'app.py', check: 'code', ecosystem: 'Python', count: 2, examples: ['syntax error'], reason: 'Bandit could not parse it' },
     { file: 'package-lock.json', check: 'vulnerabilities', ecosystem: 'npm', count: 1, examples: [], reason: 'no package found in this lockfile' },
@@ -38,12 +41,13 @@ test('GG-01 each secrets scanner\'s gap shows under "Secrets not fully checked" 
   await expect(rows.nth(1)).toContainText('Whole scan');
   await expect(rows.nth(1)).toContainText(`${INCOMPLETE}.`);
   await expect(rows.nth(1)).toContainText('scan incomplete');
+  await expect(page.getByRole('region', { name: 'Web app not fully checked: 1 problem' }).locator('li')).toContainText(`${CUT}.`);
   const other = page.getByRole('region', { name: 'Other checks not run: 1 problem' });
   await expect(other.getByRole('heading', { level: 2 })).toBeVisible();
   await expect(other.locator('li .mono')).toHaveText('lib/a.bin');
   await expect(other.locator('li')).toContainText(`${NEW}.`);
   // the known groups keep their order; the catch-all comes last
-  await expect(page.locator('section.gaps h2')).toHaveText(['Vulnerabilities not checked: 1 dependency', 'Code not checked: 1 place', 'Secrets not fully checked: 2 problems', 'Other checks not run: 1 problem']);
+  await expect(page.locator('section.gaps h2')).toHaveText(['Vulnerabilities not checked: 1 dependency', 'Code not checked: 1 place', 'Secrets not fully checked: 2 problems', 'Web app not fully checked: 1 problem', 'Other checks not run: 1 problem']);
   // a gap with no names (an unreadable manifest) must not end in ", and 1 more"
   await expect(page.locator('section.gaps li').first()).toHaveText(/no package found in this lockfile\.\s*$/i);
   await expect(page.locator('dt:text-is("Scanners") + dd')).toHaveText('gitleaks, betterleaks');
