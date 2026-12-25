@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.13.1](https://github.com/berite-dev/berite/compare/v0.13.0...v0.13.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **scan:** don't fail a pull request for folded opengrep gaps ([#227](https://github.com/berite-dev/berite/issues/227)) ([c6faa43](https://github.com/berite-dev/berite/commit/c6faa435c8dce8d0673ef2bfbffd53ee74a9f468))
+
+
+### Documentation
+
+* **coverage:** add the gap cases the page did not explain ([#228](https://github.com/berite-dev/berite/issues/228)) ([805e4ea](https://github.com/berite-dev/berite/commit/805e4ea158098e6365515a77a0ac1a58b5a1a25f))
+* **coverage:** give each kind of gap its own short table ([#225](https://github.com/berite-dev/berite/issues/225)) ([186b61f](https://github.com/berite-dev/berite/commit/186b61f592264f685d781f265c4538c70525919a))
+
 ## [0.13.0](https://github.com/berite-dev/berite/compare/v0.12.1...v0.13.0) (2026-12-25)
 
 
