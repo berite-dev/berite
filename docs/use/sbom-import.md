@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-05
+revision_date: 2026-12-25
 ---
 
 # Import an SBOM
@@ -97,7 +97,7 @@ A component is matched by its package URL (`pkg:npm/lodash@4.17.20`). What can't
 
 - A component without a package URL: here `vendor-sdk`, so `without_purl` is 1. In the app, the SBOM line adds "(1 without a package URL, not checked)".
 - A package URL type no vulnerability data here covers, such as `pkg:generic`.
-- An SBOM with no license data at all: one `licenses` gap.
+- An SBOM with no license data at all: one `licenses` gap. If the product's last SBOM had license data, the license findings of components that are still listed stay open.
 
 With licenses on only some components, there is no gap; each component without one gets a low "No license found" finding instead.
 

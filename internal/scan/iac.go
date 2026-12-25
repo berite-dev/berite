@@ -175,20 +175,28 @@ type trivyLog struct {
 var trivyParseError = regexp.MustCompile(`^\S+	ERROR	\[terraform parser\] Error parsing file	.*?\bfile_path=("(?:[^"\\]|\\.)*")`)
 
 func (l *trivyLog) Write(p []byte) (int, error) {
-	for rest, more := p, true; more; {
-		var part []byte
-		part, rest, more = bytes.Cut(rest, []byte("\n"))
-		l.line = append(l.line, part[:min(len(part), 32<<10-len(l.line))]...)
-		if !more {
-			break
-		}
-		if m := trivyParseError.FindSubmatch(l.line); m != nil {
+	return logLines(&l.line, p, func(line []byte) {
+		if m := trivyParseError.FindSubmatch(line); m != nil {
 			f, _ := strconv.Unquote(string(m[1]))
 			if f = strings.TrimPrefix(f, trivyRepo+"/"); len(l.tf[path.Dir(f)]) > 0 && len(l.bad) <= maxHeldGaps {
 				l.bad[f] = true
 			}
 		}
-		l.line = l.line[:0]
+	})
+}
+
+// logLines is the Write of a log reader: it calls each with every line that p ends, up to its first 32 KB; line holds
+// the start of the current one between calls.
+func logLines(line *[]byte, p []byte, each func([]byte)) (int, error) {
+	for rest, more := p, true; more; {
+		var part []byte
+		part, rest, more = bytes.Cut(rest, []byte("\n"))
+		*line = append(*line, part[:min(len(part), 32<<10-len(*line))]...)
+		if !more {
+			break
+		}
+		each(*line)
+		*line = (*line)[:0]
 	}
 	return len(p), nil
 }
