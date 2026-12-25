@@ -724,7 +724,7 @@ func (f *forgeRun) checkPath(webURL, token string, requests func() []string, pro
 // proxy production gets.
 func gitProxyImage(t *testing.T) string {
 	b, err := os.ReadFile(filepath.Join("..", "..", "compose.yaml"))
-	m := regexp.MustCompile(`(?m)^\s+image: (berite-git-proxy:\S+)$`).FindSubmatch(b)
+	m := regexp.MustCompile(`(?m)^\s+image: (?:\$\{BERITE_REGISTRY-\})?(berite-git-proxy:\S+)$`).FindSubmatch(b)
 	if err != nil || m == nil {
 		t.Fatalf("no berite-git-proxy image in compose.yaml (%v)", err)
 	}

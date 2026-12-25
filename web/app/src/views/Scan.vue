@@ -235,7 +235,7 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
           </div>
         </template>
         <ul v-else>
-          <li v-for="g in grp.gaps" :key="g.file + g.reason">
+          <li v-for="g in grp.gaps" :key="g.file + g.ecosystem + g.reason">
             <span v-if="g.file === '.'">Whole scan<span v-if="g.ecosystem" class="muted"> · {{ g.ecosystem }}</span></span>
             <span v-else><span class="mono">{{ g.file }}</span> <span class="muted">· {{ gapCount(g, grp) }}</span></span>
             <span>{{ g.reason[0].toUpperCase() + g.reason.slice(1) }}.</span>

@@ -332,6 +332,107 @@ func TestPRStatusIaCGap(t *testing.T) {
 	}
 }
 
+// Folded gaps, from the scanners' lists to the posted status: a fold of files only Opengrep couldn't check leaves the
+// status alone; one that stands for a gap of Trivy's makes it an error, and that file's open finding stays open.
+func TestPRStatusFoldedIaCGaps(t *testing.T) {
+	s, ctx, owner := gitDBService(t)
+	token, project := "fake-"+randHex(16), owner+"/app"
+	f := fakeForge(t, "github", token, project, 5)
+	h := s.host("github")
+	h.API, h.Token = f.URL, token
+	repo := "https://github.com/" + project
+	asset := repo + "#pr/5"
+	var repoID int64
+	s.Pool.QueryRow(ctx, `INSERT INTO repo (provider, url) VALUES ('github', $1) RETURNING id`, repo).Scan(&repoID)
+	var skipped []string
+	for i := range 900 {
+		skipped = append(skipped, fmt.Sprintf(`{"path": "/src/a%03d/%s", "reason": "exceeded_size_limit"}`, i, []string{"Dockerfile", "main.tf", "app.yaml"}[i%3]))
+	}
+	var og []coverageGap
+	if err := parseOpengrep(strings.NewReader(`{"results": [], "errors": [], "paths": {"skipped": [`+strings.Join(skipped, ",")+`]}}`),
+		func(sastReport) {}, func(g coverageGap) { og = append(og, g) }, nil); err != nil || len(og) != len(skipped) {
+		t.Fatalf("%d Opengrep gaps, want %d: %v", len(og), len(skipped), err)
+	}
+	for _, tc := range []struct {
+		name           string
+		ignores        int // files with an inline Trivy ignore, z.tf the last
+		state, finding string
+	}{
+		{"only Opengrep's", 0, "success", "fixed"},
+		{"one of Trivy's", 1, "error", "open"},
+		{"a fold of Trivy's own", 600, "error", "open"}, // trivyIgnoreGaps folds first, so no gap names z.tf
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for i := range tc.ignores {
+				name := strconv.Itoa(i) + ".tf"
+				if i == tc.ignores-1 {
+					name = "z.tf"
+				}
+				os.WriteFile(filepath.Join(dir, name), []byte("#trivy:ignore:aws-ec2-no-public-ingress-sgr\n"), 0o600)
+			}
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			tv, err := trivyIgnoreGaps(ctx, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scan := func() (id int64) {
+				sha := randHex(20)
+				if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, repo_id, ref, commit_sha, pr, status) VALUES ($1, $2, $3, $4, $4, 5, 'running')
+					RETURNING id`, repo, scanners, repoID, sha).Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				return id
+			}
+			u := up{key: s.fingerprint(key("iac", asset, tc.name)), kind: "iac", scanner: "trivy", ruleID: "AWS-0107", title: "t", file: "z.tf", line: 1, severity: "low"}
+			if _, err := s.Pool.Exec(ctx, upsertFinding, upArgs(u, asset, scan())...); err != nil {
+				t.Fatal(err)
+			}
+			id := scan()
+			var blind []string // as the scan does: the files of Trivy's gaps
+			for _, g := range tv {
+				blind = append(blind, g.File)
+			}
+			if err := s.keepOpen(ctx, id, asset, map[string][]string{"trivy": blind}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.finish(ctx, id, asset, 0, nil, slices.Concat(og, tv)); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.postFeedback(ctx, id, false); err != nil {
+				t.Fatal(err)
+			}
+			var stored []coverageGap
+			var finding string
+			if err := s.Pool.QueryRow(ctx, `SELECT coverage_gaps, (SELECT status FROM finding WHERE key = $2) FROM scan WHERE id = $1`, id, u.key).Scan(&stored, &finding); err != nil {
+				t.Fatal(err)
+			}
+			total, folds := 0, []string{}
+			for _, g := range stored {
+				total += g.Count
+				if g.File == "." {
+					folds = append(folds, fmt.Sprintf("%q %s", g.Ecosystem, g.Reason))
+				}
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			st := f.statuses[len(f.statuses)-1]
+			if b, _ := json.Marshal(stored); st["state"] != tc.state || finding != tc.finding || len(folds) == 0 || total != len(og)+tc.ignores || len(b) > maxGapsJSON {
+				t.Errorf("status %s (%s), want %s; finding %s, want %s; %d bytes, count %d, folds %q",
+					st["state"], st["description"], tc.state, finding, tc.finding, len(b), total, folds)
+			}
+			// Trivy's fold counts its own gaps alone, so the comment's number is right
+			if one := `"" ` + fmt.Sprintf(moreGapsReason, 1); tc.ignores == 1 && !slices.Contains(folds, one) {
+				t.Errorf("folds %q, want %q", folds, one)
+			}
+		})
+	}
+}
+
 // finish stores at most about maxGapsJSON of gaps, whatever the scan found; the migration trims rows stored before.
 func TestFinishCapsGaps(t *testing.T) {
 	root := t.TempDir()
