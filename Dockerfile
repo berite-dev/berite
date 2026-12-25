@@ -45,6 +45,5 @@ COPY --from=docs /src/web/landing/docs/ /web/docs/
 ENV BERITE_HTTP_ADDR=0.0.0.0:8080 BERITE_WEB_DIR=/web
 USER 65532:65532
 EXPOSE 8080
-HEALTHCHECK --interval=60s --start-interval=2s --start-period=20s --timeout=5s --retries=3 CMD ["/berite", "healthcheck"]
 ENTRYPOINT ["/berite"]
 CMD ["api"]

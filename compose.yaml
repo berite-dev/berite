@@ -129,8 +129,6 @@ services:
       BERITE_DOCKER_SOCKET: /run/docker-proxy-migrate/docker.sock # that one call, through docker-proxy only
     volumes:
       - docker-proxy-migrate:/run/docker-proxy-migrate:ro
-    healthcheck:
-      disable: true
 
   # One-shot: builds the scanner image the worker starts and checks that it runs.
   scanner:
@@ -430,12 +428,19 @@ services:
     volumes:
       - vulndb:${BERITE_VULNDB_DIR}
       - docker-guard-dbupdate:/run/docker-guard-dbupdate:ro
-    healthcheck:
-      disable: true
 
   api:
     <<: *app
     command: [api]
+    # here, not in the Dockerfile: migrate, dbupdate and the worker would have to disable it, and `up --wait` of some
+    # Compose versions (2.38 for one, docker/compose#13522) fails on a disabled one
+    healthcheck:
+      test: [CMD, /berite, healthcheck]
+      interval: 60s
+      start_interval: 2s
+      start_period: 20s
+      timeout: 5s
+      retries: 3
     environment:
       DATABASE_URL: postgres://berite_api:${POSTGRES_API_PASSWORD}@db:5432/berite?sslmode=disable&pool_max_conns=4
       GOMEMLIMIT: 48MiB
@@ -645,8 +650,6 @@ services:
       - { type: bind, source: "${BERITE_OPENPROJECT_CA_FILE:-/dev/null}", target: "${BERITE_OPENPROJECT_CA_FILE:-/run/berite-no-openproject-ca}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_CHAT_CA_FILE:-/dev/null}", target: "${BERITE_CHAT_CA_FILE:-/run/berite-no-chat-ca}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_TAIGA_CA_FILE:-/dev/null}", target: "${BERITE_TAIGA_CA_FILE:-/run/berite-no-taiga-ca}", read_only: true, bind: { create_host_path: false } }
-    healthcheck:
-      disable: true # no HTTP listener in the worker role; "berite healthcheck" only probes /healthz
 
 networks:
   default:

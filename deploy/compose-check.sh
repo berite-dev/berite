@@ -29,6 +29,8 @@ dc pull -q
 dc up -d --wait --no-build || { dc ps -a; dc logs --tail 20; exit 1; }
 curl -fsS http://127.0.0.1:8080/readyz
 echo
-dc ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' | sort | tee "$work/ps"
-if grep -E 'exited [1-9]' "$work/ps"; then echo "compose-check: a one-shot failed" >&2; exit 1; fi
+# docker inspect, not `dc ps --format`: Compose 2.20 can't parse a template there
+docker inspect --format '{{.Name}} {{.State.Status}} {{.State.ExitCode}}' $(dc ps -aq) >"$work/ps"
+sort "$work/ps"
+if grep -vE ' (running|exited) 0$' "$work/ps"; then echo "compose-check: the containers above failed" >&2; exit 1; fi
 docker image inspect --format '{{.Architecture}}' $(dc config --images | sort -u) | sort | uniq -c

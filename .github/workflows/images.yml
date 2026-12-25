@@ -37,6 +37,7 @@ jobs:
   build:
     name: Build images (${{ matrix.arch }})
     strategy:
+      fail-fast: false # a failure on one CPU must not hide the other's result
       matrix:
         include:
           - { arch: amd64, runner: ubuntu-24.04 }
