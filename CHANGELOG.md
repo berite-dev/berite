@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.1](https://github.com/berite-dev/berite/compare/v0.12.0...v0.12.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **scan:** mark pull requests pending and retry refused sandboxes ([#220](https://github.com/berite-dev/berite/issues/220)) ([081e30c](https://github.com/berite-dev/berite/commit/081e30ca5dc9fe7d71992b2d1a1215ad8f681777))
+
 ## [0.12.0](https://github.com/berite-dev/berite/compare/v0.11.6...v0.12.0) (2026-12-24)
 
 
