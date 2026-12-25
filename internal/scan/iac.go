@@ -126,8 +126,15 @@ func parseTrivy(r io.Reader, add func(iacReport), seen func(string)) (checks int
 // word starting with the token counts, in a comment or not. The token is the gap example.
 var trivyIgnore = regexp.MustCompile(`(?m)(?:^|[\s\v\x{85}\p{Z}])[#/*]*((?:trivy|tfsec):[\w:*.,/-]{0,100})`)
 
+// trivyReach matches a file whose inline ignore also hides what Trivy reports in other files: one on the first line of
+// a Terraform module call or the line above it covers the module's own files (in JSON any, as its lines say little),
+// and Trivy renders one in a file with Helm helpers into the templates that include them.
+var trivyReach = regexp.MustCompile(`(?:trivy|tfsec):.*(?:\n(?:.*\*/)?|\*/)[ \t]*module[\s"/]|` +
+	`(?m:^)(?:\x{feff}|.*\*/)?[ \t]*module[\s"/].*(?:trivy|tfsec):|"module"\s*:|\{\{-?\s*define\b`)
+
 const (
 	trivyIgnoreReason = "has an inline Trivy ignore word, so Trivy may hide misconfigurations in it: its earlier findings stay open, and new ones may be missing"
+	trivyReachReason  = "has an inline Trivy ignore word on a Terraform module call or in Helm helpers or values, so Trivy may hide misconfigurations in other files too: Trivy's earlier findings stay open in every file, and new ones may be missing"
 	trivyBigReason    = "is over 4 MB, so Berite could not check it for inline Trivy ignore comments: its earlier findings stay open, and new ones may be missing"
 	trivyUnreadReason = "is missing from Trivy's results, so Trivy could not read it (a syntax error?) or it holds no infrastructure code any more: its earlier findings stay open"
 	trivyTFReason     = "is a Terraform file Trivy could not read (a syntax error?): earlier findings in its folder stay open"
@@ -189,8 +196,8 @@ func (l *trivyLog) Write(p []byte) (int, error) {
 // trivyIgnoreGaps lists the files under root (.git skipped) that Trivy reads as IaC and that can hold comments, or
 // Terraform JSON, with an inline Trivy ignore comment (one iac gap per file, count = its comments) or over
 // maxManifest bytes (count 0, since Trivy reads all of it). Their files are blind for Trivy, so nothing in them turns
-// fixed; past capGaps' budget the rest fold into one "." gap, and then Trivy is blind for the whole scan. It stops
-// when ctx ends.
+// fixed (every file, if the gap's ignore reaches others: blind); past capGaps' budget the rest fold into one "." gap,
+// and then Trivy is blind for the whole scan. It stops when ctx ends.
 func trivyIgnoreGaps(ctx context.Context, root *os.Root) ([]coverageGap, error) {
 	var gaps []coverageGap
 	size, folded, foldedCount := 2, 0, 0 // capGaps' budget, applied during the walk: past it a gap is only counted
@@ -225,6 +232,7 @@ func trivyIgnoreGaps(ctx context.Context, root *os.Root) ([]coverageGap, error) 
 		b, _ := io.ReadAll(io.LimitReader(f, maxManifest+1))
 		f.Close()
 		if len(b) > maxManifest {
+			// shortcut: an ignore on a module call in such a file still closes the module's findings; make the gap blind if one turns up
 			add(coverageGap{File: p, Check: "iac", Examples: []string{}, Reason: trivyBigReason})
 			return nil
 		}
@@ -232,6 +240,9 @@ func trivyIgnoreGaps(ctx context.Context, root *os.Root) ([]coverageGap, error) 
 			return nil
 		}
 		if g := ignoreGap(p, b); g.Count > 0 {
+			if name == "values.yaml" || trivyReach.Match(b) {
+				g.Reason, g.blind = trivyReachReason, true
+			}
 			add(g)
 		}
 		return nil

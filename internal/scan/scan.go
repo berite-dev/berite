@@ -1551,6 +1551,9 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	}
 	blind[tv.name] = append(blind[tv.name], tfOpen...)
 	for _, g := range iacGaps {
+		if g.blind { // its ignore hides findings in other files too
+			g.File = "."
+		}
 		blind[tv.name] = append(blind[tv.name], g.File)
 	}
 	for _, g := range secretGaps {

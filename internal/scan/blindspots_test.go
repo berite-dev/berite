@@ -150,6 +150,50 @@ func TestTrivyIgnoreGapsTerraformJSON(t *testing.T) {
 	}
 }
 
+// TestTrivyIgnoreReach: where an inline ignore also hides what Trivy reports in other files, as Trivy 0.77.0 applies it:
+// on the first line of a Terraform module call or the line above, in a file with Helm helpers and in a chart's values.
+// Such a gap keeps every file's findings open; an ignore anywhere else only its own file's.
+func TestTrivyIgnoreReach(t *testing.T) {
+	const ig, call = "# trivy:ignore:*\n", "module \"m\" {\n  source = \"./m\"\n}\n"
+	for _, c := range []struct {
+		name, file, body string
+		reach            bool
+	}{
+		{"above", "main.tf", ig + call, true},
+		{"above, tfsec", "main.tofu", "#tfsec:ignore:*\n\t" + call, true},
+		{"above, CRLF", "main.tf", strings.ReplaceAll(ig+call, "\n", "\r\n"), true},
+		{"above, bare label", "main.tf", ig + strings.Replace(call, `"m"`, "m", 1), true},
+		{"above, comments around", "main.tf", "/* why\ntrivy:ignore:*\n*/ " + strings.Replace(call, " ", "/* c */", 1), true},
+		{"after code on the line above", "main.tf", "locals {\n} # trivy:ignore:*\n" + call, true},
+		{"on its line", "main.tf", strings.Replace(call, "{", "{ # trivy:ignore:*", 1), true},
+		{"on its line, byte order mark", "main.tf", "\ufeff" + strings.Replace(call, "{", "{ # trivy:ignore:*", 1), true},
+		{"on its line, before it", "main.tf", "/* trivy:ignore:* */ " + call, true},
+		{"JSON", "main.tf.json", `{"module": {"m": {"source": "./m", "//": " trivy:ignore:* "}}}`, true},
+		{"Helm helper", "templates/_helpers.tpl", "{{- define \"c.note\" -}}\n" + ig + "{{- end }}\n", true},
+		{"Helm helper in YAML", "templates/_note.yaml", "{{ define \"c.note\" }}\n" + ig + "{{- end }}\n", true},
+		{"Helm values", "values.yaml", "note: \" trivy:ignore:* \"\n", true},
+		{"on another block", "main.tf", ig + "resource \"aws_s3_bucket\" \"b\" {\n}\n\n" + call, false},
+		{"inside the call", "main.tf", strings.Replace(call, "  source", "  "+ig+"  source", 1), false},
+		{"a blank line between", "main.tf", ig + "\n" + call, false},
+		{"after the call", "main.tf", call + ig, false},
+		{"the word module in a comment", "main.tf", "# trivy:ignore:* the module needs it\nresource \"aws_s3_bucket\" \"b\" {\n}\n", false},
+		{"JSON without a module", "main.tf.json", `{"resource": {"aws_s3_bucket": {"b": {"bucket": "x trivy:ignore:* y"}}}}`, false},
+		{"a manifest", "templates/pod.yaml", ig + "kind: Pod\n", false},
+	} {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{c.file: c.body})
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gaps, err := trivyIgnoreGaps(t.Context(), root)
+		root.Close()
+		if err != nil || len(gaps) != 1 || gaps[0].File != c.file || gaps[0].blind != c.reach || (gaps[0].Reason == trivyReachReason) != c.reach {
+			t.Errorf("%s: gaps %+v, err %v; want one at %s, reaching other files: %v", c.name, gaps, err, c.file, c.reach)
+		}
+	}
+}
+
 // TestTrivyIgnoreUnicodeSpaces: Trivy trims Unicode spaces off each word of a line, so a token after one (in the
 // word or at the line's start) is an ignore, and an iac gap.
 func TestTrivyIgnoreUnicodeSpaces(t *testing.T) {

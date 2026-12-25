@@ -32,7 +32,7 @@ type coverageGap struct {
 	Examples  []string `json:"examples"` // first ≤ 5 names, file order
 	Reason    string   `json:"reason"`
 	Fix       string   `json:"fix"` // "pin": exact versions would fix it; "lockfile": a lockfile would; "": nothing to pin (URLs, -e); Go gaps a module cache would close: a sentence (goFix)
-	blind     bool     // code: the scanner did not check File at all; vulnerabilities: a lockfile with no package. Its earlier findings stay open
+	blind     bool     // code: the scanner did not check File at all; vulnerabilities: a lockfile with no package. Its earlier findings stay open. iac: File's ignore reaches other files, so Trivy's stay open in all
 }
 
 const (
