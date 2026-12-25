@@ -40,7 +40,7 @@ import (
 const JobKind = "scan.run"
 
 // scanners is stored in scan.scanner: every scan runs all of them on the asset (bandit/gosec only when the tree has
-// Python files / a go.mod, opengrep only with JavaScript/TypeScript files, govulncheck only with a go.mod).
+// Python files / Go code, opengrep only with JavaScript/TypeScript files, govulncheck only with a go.mod).
 const scanners = "gitleaks,betterleaks,syft,grype,osv-scanner,trivy,grant,bandit,gosec,opengrep,govulncheck"
 
 // Kinds are the finding kinds a scan produces, the values GET /v1/findings?kind= accepts.
@@ -1489,7 +1489,7 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 			return err
 		}
 	}
-	// 6. SAST: Bandit on Python files, gosec on Go modules; what they could not check at all stays open. Opengrep's
+	// 6. SAST: Bandit on Python files, gosec on Go files; what they could not check at all stays open. Opengrep's
 	// reports on IaC files join Trivy's findings (spans).
 	sastRaw, codeGaps, blind, notReported, err := s.runSAST(ctx, asset, suffix, dir, filepath.Join(blob, "vue"), user, droot, checkDir, spans, queueUpsert)
 	if err != nil {

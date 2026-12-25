@@ -35,7 +35,7 @@ import (
 	"github.com/berite-dev/berite/internal/web"
 )
 
-// SAST: Bandit on Python files and gosec on Go modules, the tools' default rule sets, nothing filtered. Images have
+// SAST: Bandit on Python files and gosec on Go files, the tools' default rule sets, nothing filtered. Images have
 // no registry (like gitleaks): we build them (deploy/), they are never pulled.
 // The repo can't switch a check off (as for gitleaks): Bandit reads no .bandit file (--ini /dev/null) and
 // ignores `# nosec`; gosec ignores `#nosec` (-nosec) and reads a config only with -conf.
@@ -292,7 +292,7 @@ const (
 	gosecLoadGap    = "gosec could not load this package (offline: a module or Go version it needs is not available), so none of its files was checked"
 	gosecTreeGap    = "gosec could not load the Go code (an error without a package, e.g. its compiler was killed), so none of its files was checked"
 	gosecTypesGap   = "gosec could not type-check this package offline (module dependencies are not downloaded): its AST rules ran, its SSA-based checks did not, and type-based rules may miss findings"
-	gosecNoPackages = "gosec found a go.mod but no Go package it could load (no .go files, or none for this platform), so no Go code was checked"
+	gosecNoPackages = "gosec found no Go package it could load (no .go files outside vendor folders, or none for this platform), so no Go code was checked"
 	maxGapExamples  = 5
 )
 
@@ -395,7 +395,8 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 	return err
 }
 
-// sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod (gosec runs) and a code (codeEcosystem)
+// sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod or a .go file (gosec runs: it also loads
+// folders outside any module, and leaves _test.go files out) and a code (codeEcosystem)
 // or IaC (iacEcosystem) file outside node_modules (Opengrep runs), lists the files the rules can't read or read only
 // in part (ERB, Blade, Razor, Web Forms, Visualforce and EEx/HEEx templates and Vue components: template or
 // Vue rules only, runSAST copies the components' script blocks out for the JavaScript and TypeScript rules; .rake/.ru/Rakefile,
@@ -408,7 +409,7 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 // shell scripts to their ecosystem; Opengrep reads them only if it knows their #! line (unreadScripts). over: the
 // listed names passed maxTargetBytes, so every list is nil and Opengrep must not run (a PR author picks the file
 // count and path length).
-func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []string, scripts map[string]string, over bool) {
+func sastTargets(root *os.Root) (py, golang, og bool, unparsed, invalid, skip []string, scripts map[string]string, over bool) {
 	scripts = map[string]string{}
 	var others []string // entries named like a skip dir but not skipped: an --exclude pattern matching them would hide them
 	held := 0
@@ -438,8 +439,8 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 			case !d.Type().IsRegular():
 			case strings.HasSuffix(p, ".py"):
 				py = true
-			case d.Name() == "go.mod":
-				gomod = true
+			case d.Name() == "go.mod" || path.Ext(p) == ".go" && !strings.HasSuffix(p, "_test.go"):
+				golang = true
 			case unparsedCode(p) || phpInclude(root, p) || visualforce(root, p) || nginxLua(root, p):
 				og = true
 				add(&unparsed, p)
@@ -483,9 +484,9 @@ func sastTargets(root *os.Root) (py, gomod, og bool, unparsed, invalid, skip []s
 		}
 	}
 	if over {
-		return py, gomod, og, nil, nil, nil, nil, true
+		return py, golang, og, nil, nil, nil, nil, true
 	}
-	return py, gomod, og, unparsed, invalid, kept, scripts, false
+	return py, golang, og, unparsed, invalid, kept, scripts, false
 }
 
 // maxTargetBytes bounds the names sastTargets lists (about 2x that live in runSAST): the worker has 64 MiB. A var for
@@ -1316,7 +1317,7 @@ func (s *Service) mergedFiles(ctx context.Context, asset string) (map[string]map
 // files are iac findings, joined to this scan's Trivy findings in trivy (file → spans) and never under the threshold.
 func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user string, droot *os.Root, checkDir func() error,
 	trivy map[string][]iacSpan, upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, nr *sastNotReported, err error) {
-	py, gomod, og, unparsed, invalid, rustSkip, scripts, over := sastTargets(droot)
+	py, golang, og, unparsed, invalid, rustSkip, scripts, over := sastTargets(droot)
 	var vues []string // Vue components: their script blocks go to vueDir for the JavaScript and TypeScript rules
 	unparsed = slices.DeleteFunc(unparsed, func(p string) bool {
 		if path.Ext(p) == ".vue" {
@@ -1416,7 +1417,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 		parse func(io.Reader, func(sastReport), func(coverageGap)) error
 	}{{&bd, py, "Python", func(r io.Reader, add func(sastReport), gap func(coverageGap)) error {
 		return parseBandit(r, add, gap, banditTotal)
-	}}, {&gosec, gomod, "Go", parseGosec}, {&ogs, og, "Code", parseOG}} {
+	}}, {&gosec, golang, "Go", parseGosec}, {&ogs, og, "Code", parseOG}} {
 		if !t.on {
 			unseen(t.sc.name)
 			if t.sc == &ogs {
@@ -1472,8 +1473,11 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 			parseGap = func(g coverageGap) { ogGaps = append(ogGaps, g) }
 		case &gosec:
 			sc = s.goModCache(gosec, &spec)
+			mods := goModules(droot)
 			parseGap = func(g coverageGap) {
-				if g.Reason == gosecTypesGap || g.Reason == gosecLoadGap { // a missing module: the cache would close it
+				// a missing module: the cache would close it, but the go command reads the cache only inside a module
+				if (g.Reason == gosecTypesGap || g.Reason == gosecLoadGap) &&
+					slices.ContainsFunc(mods, func(m string) bool { return m == "." || m == g.File || strings.HasPrefix(g.File, m+"/") }) {
 					g.Fix = s.goFix()
 				}
 				addGap(g)
@@ -1518,7 +1522,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 		case errors.As(err, &oc):
 			drop(fmt.Sprintf(capGapReason, t.sc.title, oc.what), oc.what)
 		case t.sc == &gosec && err != nil && strings.Contains(err.Error(), "No packages found"):
-			// A go.mod without a Go package gosec can load (no .go file, or none for this platform) makes gosec
+			// A tree without a Go package gosec can load (only a go.mod, or .go files only in vendor/) makes gosec
 			// exit 1; nothing was checked, so say so instead of failing the scan
 			reps = nil
 			addGap(coverageGap{File: ".", Check: "code", Ecosystem: "Go", Count: 1, Examples: []string{"No packages found"}, Reason: gosecNoPackages})

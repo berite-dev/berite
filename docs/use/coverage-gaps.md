@@ -92,3 +92,5 @@ With it set, a module that still has a gap needs modules that aren't in the cach
 ```
 
 The `licenses` gap of such a `go.mod` then has the reason "these Go modules are not in the Go module cache (or it holds no license file for them), so their licenses were not checked". Berite doesn't report a Go module without a license file as a license finding: it can't tell that apart from a module missing from the cache.
+
+Go files outside any module, with no `go.mod` in their folder or a folder above it, are checked by gosec too. The module cache doesn't help there: a folder whose files import more than the standard library gets a `code` gap without a `fix` until you add a `go.mod`. A folder gosec can't load at all, for example with two packages in it, gets a `code` gap as well, and its earlier findings stay open.

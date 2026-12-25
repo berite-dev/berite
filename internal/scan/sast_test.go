@@ -644,6 +644,15 @@ func TestSASTTargets(t *testing.T) {
 		t.Error("app.tsx not seen")
 	}
 	os.Remove(filepath.Join(dir, "app.tsx"))
+	// gosec needs no go.mod, only a file it checks: it leaves tests out
+	os.WriteFile(filepath.Join(dir, "x_test.go"), nil, 0o600)
+	if _, golang, _, _, _, _, _, _ := sastTargets(open()); golang {
+		t.Error("x_test.go alone runs gosec")
+	}
+	os.WriteFile(filepath.Join(dir, "x.go"), nil, 0o600)
+	if _, golang, _, _, _, _, _, _ := sastTargets(open()); !golang {
+		t.Error("x.go without a go.mod does not run gosec")
+	}
 	os.WriteFile(filepath.Join(dir, "user.rb"), nil, 0o600)
 	if _, _, og, unparsed, _, _, _, _ := sastTargets(open()); !og || len(unparsed) != 0 {
 		t.Errorf("user.rb: %v %v", og, unparsed)
