@@ -1,7 +1,9 @@
-# Builds every image the Helm chart runs with deploy/helm/push-images.sh, pushes them to ghcr.io/berite-dev and uploads
-# the digests file to the release as berite-images.yaml (helm install ... -f berite-images.yaml). Called by release.yml
-# when a release is created; run it by hand to republish a tag. Repository variable IMAGE_REGISTRY sends the images
-# elsewhere (a fork, a local test registry) and then skips the upload.
+# Builds every Berite image for amd64 and ARM64 with deploy/helm/push-images.sh, pushes them to ghcr.io/berite-dev and
+# uploads the digests file to the release as berite-images.yaml (helm install ... -f berite-images.yaml). Compose pulls
+# the same images by tag (BERITE_REGISTRY). Called by release.yml when a release is created; run it by hand to republish
+# a tag. Repository variable IMAGE_REGISTRY sends the images elsewhere (a fork, a local test registry) and then skips
+# the upload. A pull request that changes an image builds them all too, into a registry on the runner, and starts
+# Berite from it.
 name: Images
 
 on:
@@ -16,20 +18,65 @@ on:
         description: Release tag to build, e.g. v0.7.1
         type: string
         required: true
+  pull_request:
+    paths:
+      - Dockerfile
+      - compose.yaml
+      - deploy/**
+      - '!deploy/helm/berite/**'
+      - '!deploy/sites/**'
+      - .github/workflows/images.yml
 
 permissions:
   contents: read
 
+env:
+  REGISTRY: ${{ github.event_name == 'pull_request' && 'localhost:5000/berite' || vars.IMAGE_REGISTRY || 'ghcr.io/berite-dev' }}
+
 jobs:
-  images:
-    name: Build and push images
-    runs-on: ubuntu-24.04
+  build:
+    name: Build images (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write # pushes to ghcr.io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }} # a release tag only, never a branch
+          persist-credentials: false
+      - name: Log in to ghcr.io
+        if: startsWith(env.REGISTRY, 'ghcr.io/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf %s "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Start a registry
+        if: github.event_name == 'pull_request'
+        run: docker run -d -p 127.0.0.1:5000:5000 registry:3@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
+      - name: Build and push
+        env:
+          TAG_ARCH: ${{ github.event_name != 'pull_request' && matrix.arch || '' }}
+        run: sh deploy/helm/push-images.sh images.yaml && cat images.yaml
+      - name: Install with Compose from those images
+        if: github.event_name == 'pull_request'
+        run: sh deploy/compose-check.sh "$REGISTRY/"
+
+  publish:
+    name: Publish images
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: write # uploads berite-images.yaml to the release
       packages: write # pushes to ghcr.io
     env:
-      REGISTRY: ${{ vars.IMAGE_REGISTRY || 'ghcr.io/berite-dev' }}
       TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,8 +88,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: printf %s "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: Build and push
-        run: sh deploy/helm/push-images.sh berite-images.yaml && cat berite-images.yaml
+      - name: Join the amd64 and ARM64 images
+        run: MERGE_ARCHES="amd64 arm64" sh deploy/helm/push-images.sh berite-images.yaml && cat berite-images.yaml
       - name: Upload berite-images.yaml to the release
         if: vars.IMAGE_REGISTRY == ''
         env:

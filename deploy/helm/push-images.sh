@@ -1,10 +1,13 @@
 #!/bin/sh
-# Builds Berite's images (the repo's Dockerfile and every deploy/*/Dockerfile the chart uses), pushes them to your
-# registry and writes their digests into a values file the chart reads. Each release runs it for ghcr.io/berite-dev
+# Builds Berite's images (the repo's Dockerfile and every deploy/*/Dockerfile), pushes them to your registry and
+# writes the digests of those the chart uses into a values file it reads. Each release runs it for ghcr.io/berite-dev
 # (.github/workflows/images.yml); use it yourself for your own registry.
 #
 #   REGISTRY=registry.example.com/berite sh deploy/helm/push-images.sh [values-file]
 #   helm install berite deploy/helm/berite -n berite -f <values-file> ...
+#
+# One image for several CPUs: run it on a machine of each with TAG_ARCH=<name>, which adds -<name> to every tag, then
+# once anywhere with MERGE_ARCHES="<name> <name>", which builds nothing and joins those tags under the plain one.
 #
 # Tags come from compose.yaml (berite-<dir>:<tag>) and the Dockerfile's VERSION, so a rebuilt image gets the same
 # tag as on compose; the chart only uses the digest. Needs: docker (with buildx) logged in to $REGISTRY.
@@ -20,10 +23,18 @@ trap 'rm -f "$tmp"' EXIT
 
 # push <values key> <image name> <tag> <docker build args...>: builds, pushes, appends the digest to $tmp
 push() {
-	key=$1 name=$2 tag=$3
+	key=$1 name=$2 tag=$3${TAG_ARCH:+-$TAG_ARCH}
 	shift 3
 	ref=$REGISTRY/$name
 	echo "== $ref:$tag" >&2
+	if [ -n "${MERGE_ARCHES:-}" ]; then
+		set --
+		for arch in $MERGE_ARCHES; do set -- "$@" "$ref:$tag-$arch"; done
+		docker buildx imagetools create -t "$ref:$tag" "$@" >/dev/null
+		digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$ref:$tag")
+		write
+		return
+	fi
 	# the source label links each ghcr.io package to the repository
 	docker build -q --label org.opencontainers.image.source=https://github.com/berite-dev/berite -t "$ref:$tag" "$@" >/dev/null
 	# ghcr.io can answer 404 to the check Docker sends right after a layer upload, and Docker never retries that one
@@ -36,10 +47,17 @@ push() {
 		n=$((n + 1))
 	done
 	digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref:$tag" | sed -n "s|^$ref@||p" | head -n 1)
+	write
+}
+
+# write: appends push's $key, $ref and $digest to $tmp
+write() {
 	case $digest in
 	sha256:????????????????????????????????????????????????????????????????) ;;
 	*) echo "push-images: no digest for $ref:$tag after the push" >&2 && exit 1 ;;
 	esac
+	# docker-proxy only exists for the Docker socket, which Berite on Kubernetes doesn't have: Compose pulls it by tag
+	[ "$key" = dockerProxy ] && return
 	printf '  %s:\n    repository: %s\n    digest: %s\n' "$key" "$ref" "$digest" >>"$tmp"
 }
 
@@ -49,8 +67,6 @@ push berite berite "$version" .
 for f in deploy/*/Dockerfile; do
 	d=${f#deploy/}
 	d=${d%/Dockerfile}
-	# docker-proxy only exists for the Docker socket, which Berite on Kubernetes doesn't have
-	[ "$d" = docker-proxy ] && continue
 	tag=$(grep -oE "berite-$d:[A-Za-z0-9._-]+" compose.yaml | head -n 1 | cut -d: -f2)
 	[ -n "$tag" ] || { echo "push-images: no berite-$d:<tag> in compose.yaml" >&2 && exit 1; }
 	# values keys are camelCase: osv-scanner -> osvScanner, git-proxy -> gitProxy

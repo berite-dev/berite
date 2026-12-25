@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-25
 ---
 
 # Configuration
@@ -32,7 +32,8 @@ You set these once during the [install](install.md).
 | `SCAN_UID`, `SCAN_GID` | The user and group the `worker`, `dbupdate` and `docker-guard` run as: the owner of `BERITE_SCAN_ROOT`. Never root. |
 | `DOCKER_GID` | The group that owns the Docker socket (`stat -c %g /var/run/docker.sock`). Only `docker-guard` and `docker-proxy` get it. |
 | `DOCKER_SOCKET` | Host path of the Docker socket. Default `/var/run/docker.sock`; for rootless Docker, `$XDG_RUNTIME_DIR/docker.sock`. |
-| `COMPOSE_PROFILES` | Turns on optional proxies: `git` for [repository scans](../use/repositories/index.md), `cloud` for [cloud accounts](../use/cloud-accounts.md), `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), `taiga` for [Send to Taiga](#taiga), `chat` for [chat alerts](#chat), comma-separated for more than one (`git,cloud,ai`). |
+| `BERITE_REGISTRY` | Where Compose gets Berite's images: `ghcr.io/berite-dev/` in `.env.example`, with the slash at the end. Empty: Compose [builds them](install.md#build-the-images-yourself). |
+| `COMPOSE_PROFILES` | Turns on optional parts: `git` for [repository scans](../use/repositories/index.md), `cloud` for [cloud accounts](../use/cloud-accounts.md) and [clusters](../use/kubernetes.md) with their scanners, `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), `taiga` for [Send to Taiga](#taiga), `chat` for [chat alerts](#chat), comma-separated for more than one (`git,cloud,ai`). |
 
 ## Server
 
@@ -200,7 +201,7 @@ Alerts run on the worker's third database connection, which OpenProject also use
 
 ## Scanner images
 
-The worker starts these images for each scan, and `docker-guard` starts no others. Compose builds them and sets each variable for both, so you only change them when you build your own image. Each must match the image of the Compose service with the same scanner name. The worker never pulls an image: a missing one fails the scan with `sandbox_error`.
+The worker starts these images for each scan, and `docker-guard` starts no others. Compose downloads or builds them and sets each variable for both, so you only change them when you build your own image. With `BERITE_REGISTRY` set, each default below starts with it. Each must match the image of the Compose service with the same scanner name. The worker never pulls an image: a missing one fails the scan with `sandbox_error`.
 
 | Setting | Compose default |
 |---|---|
@@ -217,10 +218,10 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_GOVULNCHECK_IMAGE` | `berite-govulncheck:1.11.0` |
 | `BERITE_ZAP_IMAGE` | `berite-zap:2.17.1-b2` |
 | `BERITE_NUCLEI_IMAGE` | `berite-nuclei:3.11.1-b1` |
-| `BERITE_ARTEMIS_IMAGE` | `berite-artemis:4.0.0-b7` (built only with `artemis` in `COMPOSE_PROFILES`) |
+| `BERITE_ARTEMIS_IMAGE` | `berite-artemis:4.0.0-b7` (only with `artemis` in `COMPOSE_PROFILES`) |
 | `BERITE_GIT_IMAGE` | `berite-git:2.56.1` |
-| `BERITE_PROWLER_IMAGE` | `berite-prowler:5.55.0-b1` |
-| `BERITE_KUBESCAPE_IMAGE` | `berite-kubescape:4.0.23-b1` |
+| `BERITE_PROWLER_IMAGE` | `berite-prowler:5.55.0-b1` (only with `cloud` in `COMPOSE_PROFILES`) |
+| `BERITE_KUBESCAPE_IMAGE` | `berite-kubescape:4.0.23-b1` (only with `cloud` in `COMPOSE_PROFILES`) |
 
 `BERITE_OPENGREP_RULES` (worker, not passed by Compose) mounts a folder of code rules over the image's own, for rule development; see [Adding a code rule](../contribute/rules.md).
 

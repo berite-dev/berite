@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-25
 ---
 
 # Install with Helm
@@ -19,7 +19,7 @@ cd berite
 curl -fsSLO "https://github.com/berite-dev/berite/releases/download/$tag/berite-images.yaml"
 ```
 
-The images are on `ghcr.io/berite-dev`, for linux/amd64. For ARM64 nodes or your own registry, build them yourself: see [Your own images](#your-own-images).
+The images are on `ghcr.io/berite-dev`, for linux/amd64 and, after 0.12.1, linux/arm64. For your own registry, or ARM64 nodes on an older release, build them yourself: see [Your own images](#your-own-images).
 
 ## 2. Create the namespace
 
@@ -218,10 +218,18 @@ Next: [Use Berite](../../use/index.md) to learn what the findings mean.
 
 ## Your own images
 
-Build every image yourself instead when your nodes can't pull from `ghcr.io`, run on ARM64, or you install from a checkout that isn't a release. `deploy/helm/push-images.sh` builds each image, pushes it to your registry and writes their digests into a file the chart reads, in place of the release's `berite-images.yaml`. It needs Docker with buildx, logged in to the registry your nodes pull from:
+Build every image yourself instead when your nodes can't pull from `ghcr.io`, or you install from a checkout that isn't a release. `deploy/helm/push-images.sh` builds each image, pushes it to your registry and writes their digests into a file the chart reads, in place of the release's `berite-images.yaml`. It needs Docker with buildx, logged in to the registry your nodes pull from:
 
 ```sh
 REGISTRY=registry.example.com/berite sh deploy/helm/push-images.sh berite-images.yaml
 ```
 
 Then go on with step 2. Each run pushes new digests, so every scanner pod's image changes on the next upgrade, even when nothing in it did.
+
+The images are for the CPU of the machine that built them. For nodes with both, run the script on one machine of each with `TAG_ARCH` set, then join the two, which builds nothing:
+
+```sh
+TAG_ARCH=amd64 REGISTRY=registry.example.com/berite sh deploy/helm/push-images.sh   # on the amd64 machine
+TAG_ARCH=arm64 REGISTRY=registry.example.com/berite sh deploy/helm/push-images.sh   # on the ARM64 machine
+MERGE_ARCHES="amd64 arm64" REGISTRY=registry.example.com/berite sh deploy/helm/push-images.sh berite-images.yaml
+```

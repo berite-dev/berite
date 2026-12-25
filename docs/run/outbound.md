@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-25
 ---
 
 # What leaves your network
@@ -28,6 +28,7 @@ All of them are HTTPS on port 443 unless a port is named.
 | The host and port of `BERITE_TAIGA_URL` | The `worker`'s [Send to Taiga](../use/taiga.md) calls, through `git-api-proxy` | `COMPOSE_PROFILES=taiga` (or `git` or `openproject`), `BERITE_TAIGA_URL` and `BERITE_TAIGA_TOKEN` | Off |
 | The host and port of `BERITE_CHAT_URL` (your Mattermost, Zulip or Matrix homeserver) | The `worker`'s [chat alerts](../use/chatops/index.md), and on Matrix its command reading, through `git-api-proxy`. Mattermost and Zulip commands come in through your reverse proxy; the api makes no call out. | `COMPOSE_PROFILES=chat` (or `git` or `openproject`), `BERITE_CHAT`, `BERITE_CHAT_URL` and `BERITE_CHAT_ALERT_TOKEN` | Off |
 | The sources the Dockerfiles pin: Docker Hub, `gcr.io`, `ghcr.io`, `pypi.org` and `files.pythonhosted.org`, `dl-cdn.alpinelinux.org`, `proxy.golang.org`, `registry.npmjs.org`, GitHub release downloads and source archives (`codeload.github.com`) | Your Docker daemon and the build steps | `docker compose build` or `up --build` | Only when you build |
+| `ghcr.io` and `pkg-containers.githubusercontent.com`, for Berite's own images | Your Docker daemon | `docker compose pull`, or `up` when an image is missing | With `BERITE_REGISTRY=ghcr.io/berite-dev/` |
 
 An endpoint setting (`BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BERITE_GCP_ENDPOINT_URL` or `BERITE_OCI_ENDPOINT_URL`) is for an emulator container on `BERITE_CLOUD_NETWORK`, for tests. That provider's scans reach it directly, never through `cloud-proxy`. Nothing outside that network can be reached: a real cloud endpoint or an S3-compatible store on your LAN fails the scan with `cloud_unreachable`. But every container attached to that network can be reached by those scans, so attach only the emulators. A host Prowler still has built in fails there instead of going out: Azure scans look up the tenant name on `graph.microsoft.com`, which shows up as a coverage gap on `azure_provider`. `GET /v1/outbound` lists only the endpoint hosts; with the Azure, GCP and OCI emulator settings of the [Configuration](configuration.md#cloud-accounts) examples:
 

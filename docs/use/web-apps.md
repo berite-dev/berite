@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-23
+revision_date: 2026-12-25
 ---
 
 # Web apps
@@ -78,9 +78,9 @@ On our test app, the `detect` run took 30 to 50 seconds and about 420 requests, 
 
 To turn it on, in Berite's `.env`:
 
-1. Add `artemis` to `COMPOSE_PROFILES` (for example `COMPOSE_PROFILES=artemis`, or `COMPOSE_PROFILES=git,artemis`). Compose then builds its image.
+1. Add `artemis` to `COMPOSE_PROFILES` (for example `COMPOSE_PROFILES=artemis`, or `COMPOSE_PROFILES=git,artemis`). Compose then downloads or builds its image.
 2. Set `BERITE_DAST_ARTEMIS=detect` (or `inject`).
-3. Run `docker compose up -d --build` in Berite's folder.
+3. Run `docker compose up -d` in Berite's folder.
 
 !!! warning "Not verified yet"
     These steps weren't run on our fresh test install; the Artemis runs above were.

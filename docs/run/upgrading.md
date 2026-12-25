@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-13
+revision_date: 2026-12-25
 ---
 
 # Upgrading
@@ -27,14 +27,16 @@ We tested steps 2 to 4 on an upgrade from 0.5.3 to 0.5.5, which went through [Up
     diff <(grep -o '^[A-Z_]*=' .env.example | sort) <(grep -o '^[A-Z_]*=' .env | sort)
     ```
 
-4. Rebuild the images and restart:
+4. Download the new images and restart:
 
     ```sh
-    docker compose build --pull --no-cache
+    docker compose pull
     docker compose up -d --wait
     ```
 
-    `--no-cache` rebuilds every image from scratch, so they get the newest operating-system security fixes. This takes as long as the first install (about 15 to 20 minutes). Without it, Docker reuses the package layers it built last time, even with `--pull`.
+    This needs `BERITE_REGISTRY=ghcr.io/berite-dev/` in `.env`, which installs from 0.12.1 or earlier don't have yet. If you [build the images yourself](install.md#build-the-images-yourself), run `docker compose build --pull --no-cache` in place of `docker compose pull`. `--no-cache` rebuilds every image from scratch, so they get the newest operating-system security fixes. This takes as long as the first build (about 15 to 20 minutes). Without it, Docker reuses the package layers it built last time, even with `--pull`.
+
+    The cloud scanner's image is only updated with `cloud` in `COMPOSE_PROFILES`, and the one of Artemis only with `artemis`.
 
 5. Update the vulnerability data, since a new version can pin newer data:
 
@@ -48,7 +50,7 @@ The database volume is named after the PostgreSQL major version (`pg19`). A data
 
 ## Upgrade to PostgreSQL 19
 
-Berite moved from PostgreSQL 18 (volume `pg18`) to PostgreSQL 19 (volume `pg19`). If `docker volume ls` lists a volume ending in `_pg18`, do this once, in place of the steps above. A new install starts on 19 and can skip this section. Berite is down meanwhile, for a few minutes plus the image build.
+Berite moved from PostgreSQL 18 (volume `pg18`) to PostgreSQL 19 (volume `pg19`). If `docker volume ls` lists a volume ending in `_pg18`, do this once, in place of the steps above. A new install starts on 19 and can skip this section. Berite is down meanwhile, for a few minutes plus the image download or build.
 
 If you skip it, nothing is lost, but Berite starts on a new, empty database: see [Berite shows no scans after an upgrade](troubleshooting.md#berite-shows-no-scans-after-an-upgrade).
 
@@ -75,10 +77,10 @@ Steps 1 to 3 run on the version you have now, before you get the new one.
     ```
 
 4. Get the new version and compare `.env.example` with your `.env`, as in steps 2 and 3 at the top of this page.
-5. Build the new images:
+5. Download the new images, or build them, as in step 4 at the top of this page:
 
     ```sh
-    docker compose build --pull --no-cache
+    docker compose pull
     ```
 
 6. Start PostgreSQL 19 on the new, empty `pg19` volume and create the database roles:

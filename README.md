@@ -26,13 +26,14 @@ Needs Docker Engine 26+ with Compose 2.20.2+, and about 7 GB of free disk for th
 
 ```sh
 git clone https://github.com/berite-dev/berite.git && cd berite
+git checkout "$(git describe --tags --abbrev=0)"   # the newest release
 cp .env.example .env && chmod 600 .env
 # fill in .env: the four POSTGRES_*PASSWORD values (openssl rand -hex 24 each),
 #   BERITE_API_TOKEN and BERITE_FINGERPRINT_KEY (openssl rand -hex 32 each; back up the fingerprint key),
 #   BERITE_SCAN_ROOT, SCAN_UID/SCAN_GID, DOCKER_GID, BERITE_VULNDB_DIR, BERITE_BLOB_DIR
 set -a; . ./.env; set +a
 mkdir -p "$BERITE_VULNDB_DIR" "$BERITE_BLOB_DIR" && chmod 750 "$BERITE_VULNDB_DIR" "$BERITE_BLOB_DIR"
-docker compose up -d --build --wait
+docker compose up -d --wait
 docker compose run --rm dbupdate   # vulnerability data, needed before the first scan
 ```
 

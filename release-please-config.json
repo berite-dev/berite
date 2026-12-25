@@ -18,7 +18,7 @@
   ],
   "packages": {
     ".": {
-      "extra-files": ["Dockerfile", "README.md", "docs/index.md", "web/landing/index.html", {"type": "generic", "path": "deploy/helm/berite/Chart.yaml"}]
+      "extra-files": ["Dockerfile", "README.md", "docs/index.md", "web/landing/index.html", {"type": "generic", "path": "deploy/helm/berite/Chart.yaml"}, {"type": "generic", "path": "compose.yaml"}]
     }
   }
 }

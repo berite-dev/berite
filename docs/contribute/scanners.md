@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-25
 ---
 
 # Adding a scanner
@@ -8,7 +8,7 @@ Each scanner Berite runs is a value of the `scanner` type in `internal/scan/`: i
 
 ## What a new scanner needs
 
-1. **An image** in `deploy/<tool>/Dockerfile`. Pin every download by version and checksum, run as a non-root user, and keep the image small; most of ours are distroless. The worker never pulls images, so compose must build it.
+1. **An image** in `deploy/<tool>/Dockerfile`. Pin every download by version and checksum, run as a non-root user, and keep the image small; most of ours are distroless. The worker never pulls images, so compose must download or build it.
 2. **A compose service** in `compose.yaml` that builds the image and runs a quick self-check at `up`, like the other scanners.
 3. **A `scanner` value** in `internal/scan/`, and an image setting, `BERITE_<TOOL>_IMAGE`, read in `cmd/berite/main.go`.
 4. No network. Code scanners get none. If the tool updates itself or phones home, switch that off in `env`, the way Syft and Grype do. Data it needs comes from `dbupdate`, read-only.
