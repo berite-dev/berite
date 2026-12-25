@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	mrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -156,11 +157,11 @@ func (c *Client) Run(ctx context.Context, s docker.Spec, stdout func(io.Reader) 
 	if err := os.Chmod(dir, 0o777); err != nil { // Mkdir applies the umask
 		return 0, "", err
 	}
-	if err := c.do(ctx, http.MethodPost, c.path("secrets", ""), secret, nil); err != nil {
-		return 0, "", fmt.Errorf("create sandbox secret: %w", denied(err))
+	if err := c.create(ctx, "secrets", secret); err != nil {
+		return 0, "", fmt.Errorf("create sandbox secret: %w", err)
 	}
-	if err := c.do(ctx, http.MethodPost, c.path("pods", ""), pod, nil); err != nil {
-		return 0, "", fmt.Errorf("create sandbox pod: %w", denied(err))
+	if err := c.create(ctx, "pods", pod); err != nil {
+		return 0, "", fmt.Errorf("create sandbox pod: %w", err)
 	}
 	exit, reason, err := c.wait(ctx, name)
 	if err != nil {
@@ -647,6 +648,25 @@ func denied(err error) error {
 		return fmt.Errorf("%w: %w", ErrDenied, err)
 	}
 	return err
+}
+
+// create posts obj. Sandboxes that start at once all update the namespace's quota; the API server answers 409 to the one
+// that loses that race, before it stores anything, so that create is sent again, up to 5 times in about 3 to 6 seconds.
+// A name that exists is a 409 too, and final.
+func (c *Client) create(ctx context.Context, kind string, obj any) error {
+	for try := 0; ; try++ {
+		err := c.do(ctx, http.MethodPost, c.path(kind, ""), obj, nil)
+		var e *apiError
+		if try == 5 || !errors.As(err, &e) || e.status != http.StatusConflict || !strings.Contains(e.msg, "resourcequotas") {
+			return denied(err)
+		}
+		wait := c.poll / 10 << try
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait + mrand.N(wait)): // jitter, so the losers don't meet again
+		}
+	}
 }
 
 func notFound(err error) bool {

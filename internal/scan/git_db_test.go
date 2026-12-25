@@ -112,6 +112,10 @@ func fakeForge(t *testing.T, provider, token, project string, pr int) *forge {
 		var in map[string]string
 		json.NewDecoder(r.Body).Decode(&in)
 		in["sha"] = r.PathValue("sha")
+		if n := len(f.statuses); n > 0 && in["state"] == "running" && f.statuses[n-1]["state"] == "running" && f.statuses[n-1]["sha"] == in["sha"] { // GitLab's own answer
+			http.Error(w, `{"message":"Cannot transition status via :run from :running (Reason(s): Status cannot transition via \"run\")"}`, http.StatusBadRequest)
+			return
+		}
 		f.statuses = append(f.statuses, in)
 		w.WriteHeader(http.StatusCreated)
 		w.Write([]byte(`{}`))
@@ -601,9 +605,11 @@ func TestFeedback(t *testing.T) {
 				file: "x|y](http://evil.example)", line: 3, severity: "high"}
 			dep := up{key: randHex(8), kind: "dependency", scanner: "grype", ruleID: "CVE-2021-23337", title: "Command injection in lodash",
 				file: "package-lock.json", severity: "medium", purl: "pkg:npm/lodash@4.17.15"}
+			twin := dep // another advisory of the package, with the same title
+			twin.key, twin.ruleID = randHex(8), "GHSA-aaaa-bbbb-cccc"
 
 			// Without a token: nothing is sent.
-			id1, _ := scan("done", []up{hostile, dep})
+			id1, _ := scan("done", []up{hostile, dep, twin})
 			s.feedback(ctx, id1)
 			if len(f.statuses)+f.creates+f.bad != 0 {
 				t.Fatalf("no token, but the fake got %d statuses, %d comments, %d bad", len(f.statuses), f.creates, f.bad)
@@ -616,10 +622,11 @@ func TestFeedback(t *testing.T) {
 				body = f.comments[2].Body
 			}
 			f.mu.Unlock()
-			for _, want := range []string{summaryMarker + "\n", "**2 open findings, 2 new.**", "| Open | 0 | 1 | 1 | 0 | 0 |", "| New | 0 | 1 | 1 | 0 | 0 |",
-				"By kind: dependency 1 · secret 1",
+			for _, want := range []string{summaryMarker + "\n", "**3 open findings, 3 new.**", "| Open | 0 | 1 | 2 | 0 | 0 |", "| New | 0 | 1 | 2 | 0 | 0 |",
+				"By kind: dependency 2 · secret 1",
 				"| high | secret | `<img src=x onerror=alert(1)> @alice` | `x\\|y](http://evil.example):3` |",
-				"| medium | dependency | `Command injection in lodash (pkg:npm/lodash@4.17.15)` | `package-lock.json` |",
+				"| medium | dependency | `CVE-2021-23337: Command injection in lodash (pkg:npm/lodash@4.17.15)` | `package-lock.json` |",
+				"| medium | dependency | `GHSA-aaaa-bbbb-cccc: Command injection in lodash (pkg:npm/lodash@4.17.15)` | `package-lock.json` |",
 				fmt.Sprintf("[Scan %d in Berite](https://berite.example/app/#/scans/%d)", id1, id1)} {
 				if !strings.Contains(body, want) {
 					t.Errorf("summary lacks %q:\n%s", want, body)
@@ -656,7 +663,7 @@ func TestFeedback(t *testing.T) {
 			}
 			st := f.statuses
 			if st[0]["state"] != fail || st[0][name] != "berite" || st[0]["target_url"] != fmt.Sprintf("https://berite.example/app/#/scans/%d", id1) ||
-				st[0]["description"] != "2 new (1 critical/high), 2 open" || st[1]["state"] != ok || st[1]["sha"] != sha2 ||
+				st[0]["description"] != "3 new (1 critical/high), 3 open" || st[1]["state"] != ok || st[1]["sha"] != sha2 ||
 				st[1]["description"] != "0 new (0 critical/high), 1 open" || st[2]["state"] != errState || st[2]["sha"] != sha3 {
 				t.Errorf("statuses: %+v", st)
 			}
