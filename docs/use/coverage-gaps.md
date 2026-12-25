@@ -40,20 +40,20 @@ Select a title to see every case and what to do about it.
 | What happened | What to do |
 |---|---|
 | A dependency has no exact version, for example a `requirements.txt` line without `==` | Pin the version |
-| A `requirements.txt` line installs from a URL, a path or with `-e`: "Installed from a URL, a path or in editable mode (-e), so there is no version to match against the vulnerability data". Your own project (`-e .`) isn't counted | Nothing in Berite. If the package is also on PyPI, you can pin that release with `==` instead |
-| A dependency in a `pom.xml` has no exact version: "No resolved version (missing, set by a parent POM or BOM, an undefined property or a range), so it was not matched against the vulnerability data" | Write the exact version in that `pom.xml` |
+| A `requirements.txt` line installs from a URL, a path or with `-e`: "Installed from a URL, a path or in editable mode (-e), so there is no version to match against the vulnerability data and its earlier findings stay open". Your own project (`-e .`) isn't counted | Nothing in Berite. If the package is also on PyPI, you can pin that release with `==` instead |
+| A dependency in a `pom.xml` has no exact version: "No resolved version (missing, set by a parent POM or BOM, an undefined property or a range), so it was not matched against the vulnerability data and its earlier findings stay open" | Write the exact version in that `pom.xml` |
 | A manifest such as `package.json` has no lockfile. `npm-shrinkwrap.json` or `pylock.toml` alone doesn't count as one | Commit a lockfile |
-| Berite found no package in a lockfile (a merge conflict, a syntax error, or only development packages), while the manifest next to it declares some or can't be read either. The lockfile's earlier findings stay open | Repair the lockfile or create it again |
+| Berite found no package in a lockfile (a merge conflict, a syntax error, or only development packages), while the manifest next to it, or one in a folder below that uses this lockfile, declares some or can't be read either. The lockfile's earlier findings stay open | Repair the lockfile or create it again |
 | An image, folder or repository is on an end-of-life Linux distribution, for example Ubuntu 18.04 or Debian 10. Its OS packages (deb, apk, rpm) were checked, but newer vulnerabilities in them stay unknown | Move to a supported release, for example a newer base image |
 | Components of an [imported SBOM](sbom-import.md) have no package URL: "has no package URL, so it was not matched by package name and version" | Ask the SBOM's maker for one with package URLs |
 | Components of an imported SBOM have a package URL type that no vulnerability data here covers, such as `pkg:generic` | Nothing in Berite |
 | "OSV-Scanner failed on this scan, so these packages were matched against Grype's vulnerability data only". OSV-Scanner's earlier findings stay open | Run `docker compose run --rm dbupdate` and scan again. If the gap comes back, look for `osv-scanner failed` in [the worker's log](../run/troubleshooting.md#a-scan-failed). If it ran out of memory, scan smaller folders |
 | Whole scan: "The dependency catalog (Syft) ran out of memory, so no dependency or license was checked and earlier findings stay open". The scan has no SBOM to download | Find the file that causes it, such as a huge lockfile or a JAR that unpacks to gigabytes. Remove it or move it out of the repository, and scan again. Or scan smaller folders |
-| Whole scan: a tree has over 8 MB of manifest and lockfile paths. None of them is checked for gaps, and earlier dependency findings stay open | Nothing in Berite: the limit isn't a setting |
+| Whole scan: a tree has over 8 MB of manifest and lockfile paths and names of packages without a version. None of them is checked for gaps, and earlier dependency findings stay open | Nothing in Berite: the limit isn't a setting |
 
 If a `requirements.txt` has URL, path or `-e` lines and also other lines without an exact version, one gap covers both. Its message is the one about exact versions, and ends with how many lines are URL, path or `-e` installs.
 
-When a package loses its exact version, for example because `flask==0.12` becomes `flask` or a lockfile is deleted, its earlier findings are marked fixed. Berite no longer sees the version they were about.
+When a package loses its exact version, for example because `flask==0.12` becomes `flask` or a lockfile is deleted, its earlier findings stay open. They turn fixed once the package is gone, or its version is known again and safe. [Fixed means "could have seen it"](findings.md#fixed-means-could-have-seen-it) has the details.
 
 An end-of-life distribution no longer publishes security fixes or advisories. npm, PyPI and other language packages use their own advisories, so this gap doesn't count them. Package URLs that name the distribution without a release (`distro=debian`) give no such gap, because Berite can't tell the release.
 
