@@ -232,8 +232,8 @@ const maxGapsJSON = 64 << 10
 const moreGapsReason = "and %d more gaps like the ones listed: Berite does not list them all, to keep the scan small"
 
 // capGaps keeps the whole-scan (".") gaps, then the per-file ones, in order while the JSON fits in maxGapsJSON (less
-// room for the folds); the rest fold into one "." gap per check whose count adds up theirs. A "." gap is sized by
-// the input too (an SBOM's uploader), so it gets the budget first but not past it.
+// room for the folds); the rest fold into one "." gap per check (iac: and ecosystem) whose count adds up theirs. A "."
+// gap is sized by the input too (an SBOM's uploader), so it gets the budget first but not past it.
 func capGaps(gaps []coverageGap) []coverageGap {
 	for i := range gaps { // names from the tree: a NUL (\u0000) or invalid UTF-8 would make Postgres refuse the save
 		gaps[i].File, gaps[i].Reason = inert(gaps[i].File), inert(gaps[i].Reason) // a reason can quote source (Opengrep)
@@ -254,17 +254,21 @@ func capGaps(gaps []coverageGap) []coverageGap {
 		}
 	}
 	out := []coverageGap{}
-	folds := map[string]int{} // check → index in out
-	files := map[int]int{}    // index in out → gaps folded into it
+	folds := map[[2]string]int{} // check, ecosystem → index in out
+	files := map[int]int{}       // index in out → gaps folded into it
 	for k, g := range gaps {
 		if keep[k] {
 			out = append(out, g)
 			continue
 		}
-		i, ok := folds[g.Check]
+		by := [2]string{g.Check}
+		if g.Check == "iac" { // one without an ecosystem is Trivy's and makes a PR/MR's status an error, Opengrep's must not
+			by[1] = g.Ecosystem
+		}
+		i, ok := folds[by]
 		if !ok {
-			i, folds[g.Check] = len(out), len(out)
-			out = append(out, coverageGap{File: ".", Check: g.Check, Examples: []string{}})
+			i, folds[by] = len(out), len(out)
+			out = append(out, coverageGap{File: ".", Check: g.Check, Ecosystem: by[1], Examples: []string{}})
 		}
 		out[i].Count += g.Count
 		files[i]++
