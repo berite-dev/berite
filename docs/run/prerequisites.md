@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-22
+revision_date: 2026-12-25
 ---
 
 # Prerequisites
@@ -10,7 +10,7 @@ With Docker Compose, Berite runs on one Linux server with Docker. You need shell
 
 | | Minimum | Why |
 |---|---|---|
-| CPU | x86_64 (amd64) or ARM64 (aarch64), 2 cores | Every image builds for both, on the server itself, so each server gets the images of its own CPU. Each scanner container gets up to 2 CPUs. |
+| CPU | x86_64 (amd64) or ARM64 (aarch64), 2 cores | Every image is published for both, and Docker picks the one of the server's CPU. Each scanner container gets up to 2 CPUs. |
 | Memory | 2 GB; 6 GB for cloud scans | Scanners run one at a time, each capped at 1 GiB. Grype is capped at 2 GiB and only gets near 1 GiB on very large images. The cloud scanner and Artemis are capped at 4 GiB. The database, `api` and `worker` together are capped at under 400 MiB. |
 | Disk | 20 GB free | See below. |
 
@@ -18,7 +18,7 @@ Disk space, as measured on a fresh install:
 
 | What | Size |
 |---|---|
-| Docker images (Berite, 14 scanner images, 2 proxy images, PostgreSQL) | about 4.5 GB, of which 1.5 GB is the cloud scanner |
+| Docker images (Berite, the scanners, PostgreSQL) | about 3.5 GB; 2.5 GB more with `cloud` in `COMPOSE_PROFILES`, 0.4 GB more with `artemis` |
 | Vulnerability data (`BERITE_VULNDB_DIR`) | 3.6 GB, and up to 7 GB while an update runs |
 | Scan results (`BERITE_BLOB_DIR`) | a few KB to a few MB per scan, kept until you delete them |
 | Database | grows with findings; a few MB for a small team |
@@ -44,7 +44,7 @@ Run one `worker` per database, as the shipped `compose.yaml` does. Two workers t
 
 - Linux with **Docker Engine 26 or later** and the **Docker Compose plugin 2.20.2 or later** (`docker compose`, not `docker-compose`). `docker-guard` hands folders to the scanners as volume subpaths, which need Engine 26 (Docker API 1.45). Older Compose versions refuse `compose.yaml`'s healthcheck `start_interval`. Berite is tested with Docker Engine 29.10 and Compose 5.7.
 - `git` to get the source, and `openssl` to make passwords and keys.
-- Internet access from the server, once for building the images and daily for vulnerability data. A server without internet access works too; see [Air-gapped installs](vulnerability-data.md#air-gapped-installs).
+- Internet access from the server, once for the images and daily for vulnerability data. A server without internet access works too; see [Air-gapped installs](vulnerability-data.md#air-gapped-installs).
 
 Check your versions:
 

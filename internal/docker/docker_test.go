@@ -71,7 +71,7 @@ func TestRunMissingImageNoPull(t *testing.T) {
 	go srv.Serve(ln)
 	defer srv.Close()
 	_, _, err = New(sock).Run(context.Background(), Spec{Image: "berite-missing:0"}, func(io.Reader) error { return nil })
-	if err == nil || err.Error() != "scanner image berite-missing:0 not built; run docker compose build" {
+	if err == nil || err.Error() != "scanner image berite-missing:0 is missing; run docker compose up -d with its profile (cloud, artemis) in COMPOSE_PROFILES" {
 		t.Fatalf("err = %v", err)
 	}
 	mu.Lock()
@@ -81,7 +81,7 @@ func TestRunMissingImageNoPull(t *testing.T) {
 	}
 	// The real engine: create 404s on a missing image (the API itself never pulls), so the same error.
 	_, _, err = New("/var/run/docker.sock").Run(context.Background(), Spec{Image: "berite-missing-demo-12:0"}, func(io.Reader) error { return nil })
-	if err == nil || err.Error() != "scanner image berite-missing-demo-12:0 not built; run docker compose build" {
+	if err == nil || err.Error() != "scanner image berite-missing-demo-12:0 is missing; run docker compose up -d with its profile (cloud, artemis) in COMPOSE_PROFILES" {
 		t.Fatalf("real docker: err = %v", err)
 	}
 }

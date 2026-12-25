@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-25
 ---
 
 # AI assist
@@ -50,7 +50,7 @@ AI assist works with any endpoint that speaks the OpenAI Chat Completions API: a
 
 1. In `.env`, add `ai` to your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,ai` if you also scan repositories, or `COMPOSE_PROFILES=ai` if there is no such line yet. Don't add a second `COMPOSE_PROFILES` line: only the last one counts, so it would turn the others off. This starts `ai-proxy`, the worker's only way to the model.
 2. Set `BERITE_AI_BASE_URL` and `BERITE_AI_MODEL`, as in one of the examples below.
-3. Run `docker compose up -d --build` in Berite's folder.
+3. Run `docker compose up -d` in Berite's folder.
 
 The settings, their defaults and the timeout are in [Configuration → AI assist](../run/configuration.md#ai-assist).
 
@@ -107,7 +107,7 @@ The ports are each server's default. `<host>` is the machine's name or IPv4 addr
 
     `<ollama-host>` is that machine's name or IPv4 address; when Ollama runs on Berite's own machine, use its LAN address. Ollama needs no key. Over `http://`, the request travels unencrypted, so keep a plain-HTTP endpoint on this machine or your own network.
 
-6. Run `docker compose up -d --build`, open a finding and select **Explain**. The first answer takes longer while Ollama loads the model.
+6. Run `docker compose up -d`, open a finding and select **Explain**. The first answer takes longer while Ollama loads the model.
 
 ### A hosted model
 

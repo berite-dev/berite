@@ -303,7 +303,7 @@ func (c *Client) create(ctx context.Context, s Spec) (string, error) {
 	// be a missing network, so the image is inspected before blaming it.
 	if e, ok := err.(*apiError); ok && e.status == http.StatusNotFound {
 		if _, ierr := c.ImageID(ctx, s.Image); errors.Is(ierr, ErrNoImage) {
-			return "", fmt.Errorf("scanner image %s not built; run docker compose build", s.Image)
+			return "", fmt.Errorf("scanner image %s is missing; run docker compose up -d with its profile (cloud, artemis) in COMPOSE_PROFILES", s.Image)
 		}
 	}
 	return out.Id, err

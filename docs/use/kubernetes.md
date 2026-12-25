@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-25
 ---
 
 # Kubernetes clusters
@@ -51,8 +51,8 @@ kubectl -n berite-scan delete secret berite-scan-token
         BERITE_K8S_CA_FILE=/etc/berite/k8s-ca.pem
         ```
 
-    3. Add `cloud` to `COMPOSE_PROFILES`. This starts `cloud-proxy`, the scanner's only way out.
-    4. Run `docker compose up -d --build`.
+    3. Add `cloud` to `COMPOSE_PROFILES`. This adds the scanner's image and starts `cloud-proxy`, its only way out.
+    4. Run `docker compose up -d`.
 
 === "Kubernetes (Helm)"
 

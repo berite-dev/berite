@@ -1,10 +1,10 @@
 ---
-revision_date: 2026-12-07
+revision_date: 2026-12-25
 ---
 
 # Install with Docker Compose
 
-This page takes you from an empty server to a first scan. Most of the time goes into building images and downloading vulnerability data. For a Kubernetes cluster, see [Install with Helm](helm/install.md) instead.
+This page takes you from an empty server to a first scan. Most of the time goes into downloading images and vulnerability data. For a Kubernetes cluster, see [Install with Helm](helm/install.md) instead.
 
 Run every command as the user who will own the code you scan. The `worker` runs as that user, never as root.
 
@@ -13,7 +13,10 @@ Run every command as the user who will own the code you scan. The `worker` runs 
 ```sh
 git clone https://github.com/berite-dev/berite.git
 cd berite
+git checkout "$(git describe --tags --abbrev=0)"
 ```
+
+The last line picks the newest release. Its images are published for amd64 and ARM64, about half an hour after the release itself.
 
 ## 2. Create the settings file
 
@@ -36,6 +39,8 @@ Open `.env` in an editor and set these values. The rest can stay as they are for
 | `BERITE_VULNDB_DIR` | An absolute path for the vulnerability data, for example `/home/you/berite-data/vulndb`. Needs up to 7 GB. |
 | `BERITE_BLOB_DIR` | An absolute path for scan results, for example `/home/you/berite-data/blobs`. |
 
+`BERITE_REGISTRY` is already set, so Berite's images are downloaded. To build them yourself instead, see [Build the images yourself](#build-the-images-yourself).
+
 [Configuration](configuration.md) explains every other setting.
 
 ## 3. Create the folders
@@ -57,10 +62,10 @@ Do this before step 4. If a folder is missing when Berite starts, Docker creates
 Berite uses port 8080 on `127.0.0.1`. If another program uses that port, or Berite already runs on this server, read [Port 8080 is in use](troubleshooting.md#port-8080-is-in-use) first.
 
 ```sh
-docker compose up -d --build --wait
+docker compose up -d --wait
 ```
 
-The first run builds the Berite image and every scanner image. This takes about 15 to 20 minutes (17 minutes on an 8-core test machine) and downloads about 4.5 GB. Later builds take about a minute. When the command returns, the long-running services are healthy and each scanner image has passed a quick self-check:
+The first run downloads the Berite image and the scanner images, about 0.9 GB. When the command returns, the long-running services are healthy and each scanner image has passed a quick self-check:
 
 ```console
 $ docker compose ps --format '{{.Service}}\t{{.Status}}'
@@ -115,6 +120,16 @@ docker compose stop        # stop, keep everything
 docker compose up -d --wait  # start again
 ```
 
+## Build the images yourself
+
+Empty `BERITE_REGISTRY` in `.env` (`BERITE_REGISTRY=`) and add `--build`:
+
+```sh
+docker compose up -d --build --wait
+```
+
+This builds every image from the Dockerfiles in `deploy/`, which pin each download by version and checksum. The first build takes about 15 to 20 minutes (17 minutes on an 8-core test machine) and downloads about 4.5 GB; later ones take about a minute. Do the same on a checkout that isn't a release: its images aren't published. For your own registry, push the images with [`push-images.sh`](helm/install.md#your-own-images) and set `BERITE_REGISTRY` to its address, with a slash at the end.
+
 ## What runs
 
 | Service | What it does |
@@ -123,7 +138,7 @@ docker compose up -d --wait  # start again
 | `worker` | Takes scans from the queue and runs the scanners, one container per scanner. |
 | `db` | PostgreSQL 19. Holds scans, findings and the job queue. Not reachable from outside the project. |
 | `dbupdate` | Downloads vulnerability data. You run it by hand or from cron; `up` never starts it. |
-| Scanner images | Built by Compose on the first start; the worker starts them for each scan. |
+| Scanner images | Downloaded or built by Compose on the first start; the worker starts them for each scan. The cloud scanner and Artemis come only with their profile in [`COMPOSE_PROFILES`](configuration.md#required). |
 | `git-proxy`, `git-api-proxy`, `cloud-proxy`, `ai-proxy` | Allow-list proxies for repository, OpenProject, Taiga, cloud and AI traffic. Off until you turn those features on. |
 | `docker-guard` | The only service with the Docker socket. The `worker` and `dbupdate` reach Docker through it. |
 | `docker-proxy` | Lets the `api` look up local images for image scans, and `migrate` check for a PostgreSQL 18 volume, and nothing else. |

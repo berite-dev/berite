@@ -5,8 +5,10 @@
 #   C5 no secret value in any rendered pod spec, and the chart renders no Secret
 #   D1 dbupdate mounts only its own sandboxes' out dirs of berite-blobs
 #   M5 every Pod field in those schemas is classified in pod-fields.txt
-#   V1 Chart.yaml's version and appVersion are the release in .release-please-manifest.json
+#   V1 Chart.yaml's version and appVersion, and compose.yaml's berite image, are the release in
+#      .release-please-manifest.json
 #   P1 push-images.sh retries a push the registry refuses, 3 times at most (a fake docker, no registry)
+#   P2 push-images.sh joins every image's per-CPU tags, and lists only the chart's images (same fake docker)
 # Needs helm, kubeconform, jq, curl. Usage: sh deploy/helm/check.sh
 set -eu
 
@@ -26,6 +28,8 @@ for key in version appVersion; do
 	got=$(sed -n "s/^$key: \"\{0,1\}\([^\" ]*\)\"\{0,1\} *# x-release-please-version\$/\1/p" "$chart/Chart.yaml")
 	[ "$got" = "$release" ] || { echo "V1: Chart.yaml $key is '$got' (without its marker?), release is $release" >&2; exit 1; }
 done
+grep -q "berite:$release # x-release-please-version\$" "$here/../../compose.yaml" ||
+	{ echo "V1: compose.yaml's berite image is not $release (or lost its marker)" >&2; exit 1; }
 
 echo "== P1 push-images.sh retries a refused push, and gives up after 3"
 # a fake docker: build and inspect work; berite-bandit's push is refused the first $P1_FAILS times ("unknown blob")
@@ -39,6 +43,11 @@ push) case $3 in */berite-bandit:*)
 	[ "$n" -ge "$P1_FAILS" ] || { echo "unknown blob" >&2; exit 1; } ;;
 	esac ;;
 inspect) echo "${4%:*}@sha256:0000000000000000000000000000000000000000000000000000000000000000" ;;
+buildx) case $3 in
+	create) echo "$5 $6 $7" >>"$P2" ;;
+	inspect) echo sha256:1111111111111111111111111111111111111111111111111111111111111111 ;;
+	esac ;;
+build) [ -z "${P2:-}" ] || exit 1 ;;
 esac
 EOF
 printf '#!/bin/sh\n' >"$tmp/bin/sleep"
@@ -49,6 +58,15 @@ p1 2 || { echo "P1: 2 refused pushes, then one that works, must pass" >&2; cat "
 	{ echo "P1: want 3 pushes of berite-bandit and a retry line" >&2; exit 1; }
 if p1 3; then echo "P1: 3 refused pushes must fail" >&2; exit 1; fi
 [ "$(cat "$tmp/n")" -eq 3 ] || { echo "P1: want exactly 3 pushes before giving up, got $(cat "$tmp/n")" >&2; exit 1; }
+
+echo "== P2 push-images.sh joins the images of each CPU"
+PATH=$tmp/bin:$PATH P2=$tmp/p2 MERGE_ARCHES="amd64 arm64" REGISTRY=p2.example/berite sh "$here/push-images.sh" "$tmp/p2.yaml" 2>/dev/null
+dockerfiles=$(ls "$here"/../*/Dockerfile | wc -l) # + the repo's own = every image; the chart uses all but docker-proxy
+[ "$(grep -cE '^(p2.example/berite/berite[a-z-]*:[^ ]+) \1-amd64 \1-arm64$' "$tmp/p2")" -eq $((dockerfiles + 1)) ] ||
+	{ echo "P2: want $((dockerfiles + 1)) joined images:" >&2; cat "$tmp/p2" >&2; exit 1; }
+[ "$(grep -c 'digest: sha256:1111' "$tmp/p2.yaml")" -eq "$dockerfiles" ] && ! grep -q docker-proxy "$tmp/p2.yaml" ||
+	{ echo "P2: want the $dockerfiles images the chart uses:" >&2; cat "$tmp/p2.yaml" >&2; exit 1; }
+helm template berite "$chart" -n berite -f "$values" -f "$tmp/p2.yaml" >/dev/null
 
 echo "== C1 helm lint --strict"
 helm lint --strict "$chart" -f "$values"

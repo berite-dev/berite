@@ -187,10 +187,11 @@
     <figure class="frag frag-term" data-ui aria-labelledby="term-cap">
       <figcaption id="term-cap" class="demo">Demo data</figcaption>
 <pre class="term"><code><span class="p">$</span> git clone https://github.com/berite-dev/berite.git &amp;&amp; cd berite
+<span class="p">$</span> git checkout "$(git describe --tags --abbrev=0)"
 <span class="p">$</span> cp .env.example .env &amp;&amp; chmod 600 .env
 <span class="c"># edit .env: database passwords, BERITE_API_TOKEN, BERITE_FINGERPRINT_KEY, BERITE_SCAN_ROOT</span>
 <span class="p">$</span> set -a; . ./.env; set +a
-<span class="p">$</span> docker compose up -d --build --wait
+<span class="p">$</span> docker compose up -d --wait
 <span class="p">$</span> docker compose run --rm dbupdate
 <span class="p">$</span> auth="Authorization: Bearer $BERITE_API_TOKEN"
 <span class="p">$</span> curl -s -H "$auth" -H 'Content-Type: application/json' \

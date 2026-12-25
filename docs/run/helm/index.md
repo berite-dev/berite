@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-25
 ---
 
 # Run on Kubernetes
@@ -32,7 +32,7 @@ The chart also makes the NetworkPolicies, two admission policies, the ServiceAcc
 - A `ReadWriteOnce` StorageClass with about 35 Gi free on one node. Berite's pods that share data run on one node. Claim sizes aren't limits on hostPath or local-path storage, so a scanner could fill the node's disk: use a StorageClass that enforces capacity, or a node for Berite alone.
 - The kubelet's `podPidsLimit` at 1024 or more on that node.
 - No PriorityClass with `globalDefault: true`. The cluster would put it on every scanner pod, the admission policy refuses any priority class, and no scan would start. `kubectl get priorityclass` must show `GLOBAL-DEFAULT false` for every class.
-- Nodes that can pull from `ghcr.io` (linux/amd64), or your own registry with images you build: see [Your own images](install.md#your-own-images).
+- Nodes that can pull from `ghcr.io` (linux/amd64, and linux/arm64 after 0.12.1), or your own registry with images you build: see [Your own images](install.md#your-own-images).
 - `helm`, `kubectl`, `git` and `openssl` on your machine.
 
 On MicroK8s, turn on these three add-ons, as root or as a member of the `microk8s` group, one command each. Without `rbac`, every account in the cluster can read every Secret.

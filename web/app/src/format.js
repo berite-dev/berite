@@ -281,7 +281,7 @@ const ERRORS = {
   image_too_large: 'The image is over the size or file limit (BERITE_IMAGE_MAX_BYTES, BERITE_IMAGE_MAX_FILES; 8\u00a0GiB and 500,000 files by default), so it was not scanned. Raise the limits or scan a smaller image.',
   image_unsupported: 'A layer of this image is compressed with zstd or is damaged, so Berite can’t read it and nothing was scanned. Rebuild the image with gzip layers, then scan again.',
   cloud_not_configured: 'The worker has no credentials for this cloud provider or cluster, so nothing was checked. Set them on the worker (see “Cloud accounts” or “Kubernetes clusters” in the docs), restart it, then scan again.',
-  cloud_network: 'The cloud scan network (BERITE_CLOUD_NETWORK) is missing or not internal, so the scanner did not start. Fix that on the worker, then scan again.',
+  cloud_network: 'The cloud scan network (BERITE_CLOUD_NETWORK) is missing or not internal, so the scanner did not start. Add cloud to COMPOSE_PROFILES, run docker compose up -d, then scan again.',
   cloud_unreachable: 'The scanner could not reach the API of the cloud provider or cluster, or its certificate didn’t match, so nothing was checked. Check the address and the CA file on the worker, and that cloud-proxy runs, then scan again.',
   sbom_missing: 'The stored SBOM this rescan re-matches is gone, so nothing was checked. Import the product’s SBOM again.',
   cloud_auth: 'The cloud provider or the cluster rejected the worker’s credentials, or they have expired. Renew them on the worker, restart it, then scan again.',

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-25
 ---
 
 # Cloud accounts
@@ -119,8 +119,8 @@ Set all four or none. Berite works out the key's fingerprint itself, so there is
 ## Turn it on
 
 1. Put the credentials of each provider in `.env`, as in the sections above.
-2. Add `cloud` to `COMPOSE_PROFILES` (`COMPOSE_PROFILES=cloud`, or `git,cloud` if you also scan repositories). This starts `cloud-proxy`, the scanner's only way out.
-3. Run `docker compose up -d --build`. The first build of the Prowler image takes a few minutes.
+2. Add `cloud` to `COMPOSE_PROFILES` (`COMPOSE_PROFILES=cloud`, or `git,cloud` if you also scan repositories). This adds the scanner's image, about 2 GB, and starts `cloud-proxy`, its only way out.
+3. Run `docker compose up -d`. The first time, it downloads or builds the image, so it takes a few minutes.
 4. In the app, open **Scans**, pick **Cloud account**, choose the provider and select **Start scan**.
 
 <a href="../assets/screens/scan-start-cloud-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-cloud-mobile-light.webp 1.5x"><img src="../assets/screens/scan-start-cloud-light.webp#only-light" alt="The Start scan form with Cloud account selected and AWS chosen as the provider"></picture></a>
