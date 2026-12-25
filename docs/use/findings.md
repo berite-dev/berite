@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-25
 ---
 
 # Findings
@@ -141,7 +141,7 @@ A scan marks a finding fixed only if it could have seen it. Some examples:
 
 - A scan of tracked files never fixes a finding in an untracked file.
 - A scan of the `feature` branch never fixes a finding on `main`. Each branch, tag or pull request keeps its own findings.
-- A web app scan fixes findings only after Nuclei and Artemis ran all their checks, and only findings that every scanner which reported them checked again: turning Artemis or its injection checks off leaves their findings open.
+- A web app scan fixes findings only after Nuclei and Artemis ran all their checks, and only findings that every scanner which reported them checked again: turning Artemis or its injection checks off leaves their findings open. When ZAP's one-minute crawl was cut short, its findings stay open too, and the scan shows a `dast` [coverage gap](coverage-gaps.md).
 - A cloud service the scanner couldn't read keeps its open findings open.
 - A code finding two scanners reported stays open while either still reports it. It is fixed only when both ran on its file and neither reports it.
 - The same holds for an IaC finding Trivy and Opengrep both reported. A file Opengrep couldn't check (an `iac` [coverage gap](coverage-gaps.md)) keeps its open Opengrep findings open, and never fixes a Trivy finding.

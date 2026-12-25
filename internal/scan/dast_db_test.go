@@ -539,7 +539,7 @@ func TestDASTOriginAsset(t *testing.T) {
 		if err := pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, target) VALUES ($1, 'zap,nuclei', $1) RETURNING id", origin+c.path).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.saveDAST(ctx, id, origin, c.reps); err != nil {
+		if err := s.saveDAST(ctx, id, origin, c.reps, false); err != nil {
 			t.Fatal(err)
 		}
 		var assets []string
@@ -575,7 +575,7 @@ func TestDASTOriginAsset(t *testing.T) {
 		if err := pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, target) VALUES ($1, 'zap,nuclei', $1) RETURNING id", origin+c.path).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.saveDAST(ctx, id, origin, nil); err != nil {
+		if err := s.saveDAST(ctx, id, origin, nil, false); err != nil {
 			t.Fatal(err)
 		}
 		var asset, status string
@@ -595,6 +595,66 @@ func TestDASTOriginAsset(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT array_agg(path ORDER BY path) FROM scan WHERE starts_with(path, $1) AND status = 'queued'", origin).Scan(&queued); err != nil ||
 		!slices.Equal(queued, []string{origin + "/", origin + "/admin/", origin + "/shop/"}) {
 		t.Errorf("rescans queued for %q (%v), want /, /admin/ and /shop/", queued, err)
+	}
+}
+
+// A scan whose ZAP crawl was cut short leaves what ZAP reported earlier open, alone or with Nuclei, with a dast gap, and
+// still fixes Nuclei's own findings. It does not take over what ZAP saw from another target of the origin: the next
+// whole scan of / fixes its own findings, never /admin/'s. Needs a throwaway Postgres.
+func TestDASTCrawlCut(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	origin := "http://cut-" + randHex(6) + ":80"
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM finding WHERE starts_with(asset, $1)", origin)
+		pool.Exec(context.Background(), "DELETE FROM scan WHERE starts_with(path, $1)", origin)
+	})
+	s := &Service{Pool: pool, BlobDir: t.TempDir(), DASTTargets: []string{origin}}
+	admin := dastReport{scanner: "zap", ruleID: "10011", url: origin + "/admin/", severity: "low"}
+	root := []dastReport{{scanner: "zap", ruleID: "10010", url: origin + "/last", severity: "low"},
+		{scanner: "zap", ruleID: "10038-1", url: origin + "/", severity: "medium"},
+		{scanner: "nuclei", ruleID: "http-missing-security-headers:content-security-policy", url: origin + "/", severity: "info"},
+		{scanner: "nuclei", ruleID: "tech-detect:nginx", url: origin + "/", severity: "info"}}
+	for i, c := range []struct {
+		path string
+		reps []dastReport
+		cut  bool
+		want string // statuses of ZAP's root and admin findings, the merged header, Nuclei's
+	}{
+		{"/admin/", []dastReport{admin}, false, "open"},
+		{"/", root, false, "open open open open"},
+		{"/", nil, true, "open open open fixed"},
+		{"/", nil, false, "fixed open fixed fixed"},
+		{"/admin/", nil, false, "fixed fixed fixed fixed"},
+	} {
+		var id int64
+		if err := pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, target) VALUES ($1, 'zap,nuclei', $1) RETURNING id", origin+c.path).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.saveDAST(ctx, id, origin, c.reps, c.cut); err != nil {
+			t.Fatal(err)
+		}
+		var status string
+		var gaps []coverageGap
+		if err := pool.QueryRow(ctx, `SELECT (SELECT string_agg(status, ' ' ORDER BY rule_id) FROM finding WHERE asset = $1),
+			(SELECT coverage_gaps FROM scan WHERE id = $2)`, origin+"/", id).Scan(&status, &gaps); err != nil {
+			t.Fatal(err)
+		}
+		if gap := len(gaps) == 1 && gaps[0].Check == "dast" && gaps[0].Reason == zapCutReason; status != c.want || gap != c.cut || !c.cut && len(gaps) > 0 {
+			t.Errorf("scan %d of %s (cut %t): %s, gaps %+v; want %s", i+1, c.path, c.cut, status, gaps, c.want)
+		}
 	}
 }
 
@@ -1063,4 +1123,67 @@ func TestDASTTargetDownE2E(t *testing.T) {
 	dockerAPI(t, ctx, "DELETE", "/containers/"+app+"?force=true", nil, nil)
 	start("HEADERS=0", "DOWN=pages", tlsEnv)
 	failed("https app down behind its own proxy (every page but the first 503)", func(context.Context) {})
+}
+
+// crawlApp serves the crawl test's target from the ZAP image's Python: / links /last, which sets a cookie without
+// HttpOnly unless COOKIE=0. BIG=1: / links ten pages instead, each answers after 2 s and links ten more, and only pages
+// far past what ZAP reaches in its minute link /last.
+const crawlApp = `import http.server as s, os, re, time
+class R(s.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        big, page = os.environ['BIG'] == '1', re.fullmatch('/p/([0-9]+)', self.path)
+        n = int(page[1]) if page else 0
+        if page:
+            time.sleep(2)
+        links = ['/p/%d' % i for i in range(10 * n + 1, 10 * n + 11)] if big else []
+        links += ['/last'] if not big or n > 1000 else []
+        self.send_response(200 if page or self.path in ('/', '/last') else 404)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        if self.path == '/last' and os.environ['COOKIE'] == '1':
+            self.send_header('Set-Cookie', 'seen=1; SameSite=Lax')
+        self.end_headers()
+        if page or self.path == '/':
+            self.wfile.write(('<html><body>' + ' '.join('<a href="%s">x</a>' % l for l in links) + '</body></html>').encode())
+s.ThreadingHTTPServer(('', 8080), R).serve_forever()`
+
+// TestDASTCrawlCutE2E: ZAP finds a cookie without HttpOnly on a small site. The site grows past ZAP's one-minute crawl
+// and the page with the cookie is not reached: the finding stays open and the scan has a dast gap. Then the site is
+// small again without the cookie: the crawl finishes, the finding is fixed and there is no gap. Needs DATABASE_URL,
+// BERITE_VULNDB_DIR with dast/ from dbupdate and the Docker socket; about 4 minutes.
+func TestDASTCrawlCutE2E(t *testing.T) {
+	s, _ := e2eService(t, t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute) // e2eService's 8 minutes fit two scans
+	defer cancel()
+	network, _ := dastNetwork(t, ctx)
+	app := fmt.Sprintf("berite-dast-crawl-%d", os.Getpid())
+	target := "http://" + app + ":8080/"
+	t.Cleanup(func() {
+		s.Pool.Exec(context.Background(), "DELETE FROM finding WHERE asset = $1", target)
+		s.Pool.Exec(context.Background(), "DELETE FROM scan WHERE path = $1", target)
+	})
+	s.DASTTargets, s.DASTNetwork, s.DASTRate, s.DASTMaxRequests = []string{"http://" + app + ":8080"}, network, 500, 500*120
+	s.Root = ""
+	for _, c := range []struct {
+		name, big, cookie, status string
+		cut                       bool
+	}{
+		{"small site", "0", "1", "open", false},
+		{"crawl cut before the page", "1", "1", "open", true},
+		{"small site, cookie gone", "0", "0", "fixed", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dockerAPI(t, ctx, "POST", "/containers/create?name="+app, map[string]any{"Image": zap.image, "Entrypoint": []string{"python3", "-c", crawlApp},
+				"Env": []string{"BIG=" + c.big, "COOKIE=" + c.cookie}, "Labels": map[string]string{"io.berite.test": "1"},
+				"HostConfig": map[string]any{"NetworkMode": network}}, nil)
+			t.Cleanup(func() { dockerAPI(t, context.Background(), "DELETE", "/containers/"+app+"?force=true", nil, nil) })
+			dockerAPI(t, ctx, "POST", "/containers/"+app+"/start", nil, nil)
+			sc := runDASTScan(t, ctx, s, target)
+			var status string
+			s.Pool.QueryRow(ctx, "SELECT status FROM finding WHERE asset = $1 AND rule_id = '10010'", target).Scan(&status)
+			if cut := strings.Contains(string(sc.CoverageGaps), "did not finish its one-minute crawl"); sc.Status != "done" || status != c.status || cut != c.cut {
+				t.Errorf("scan %s, cookie finding %q, gaps %s; want done, %q, crawl gap %t", sc.Status, status, sc.CoverageGaps, c.status, c.cut)
+			}
+		})
+	}
 }

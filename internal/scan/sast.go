@@ -1611,7 +1611,8 @@ func opengrepScanned(listed map[string]bool, unread map[string]string) func(stri
 }
 
 // keepOpen marks the open findings of scanner in blind paths (files, or package dirs; "." = all) as seen by this
-// scan, so a scan that could not check them does not fix them. A merged finding counts for each of its scanners.
+// scan, so a scan that could not check them does not fix them. A merged finding counts for each of its scanners. A
+// dast finding another target saw last is left alone: marked as seen here, this target's next scan would fix it.
 func (s *Service) keepOpen(ctx context.Context, scanID int64, asset string, blind map[string][]string) error {
 	for sc, paths := range blind {
 		for i, p := range paths { // a tree's raw name: Postgres refuses invalid UTF-8, a scanner's report has U+FFFD
@@ -1620,7 +1621,8 @@ func (s *Service) keepOpen(ctx context.Context, scanID int64, asset string, blin
 		if _, err := s.Pool.Exec(ctx, `UPDATE finding f SET last_seen_scan_id = $1
 			WHERE asset = $2 AND status = 'open' AND last_seen_scan_id <> $1
 			AND (scanner = $3 OR EXISTS (SELECT 1 FROM finding_source fs WHERE fs.finding_id = f.id AND fs.scanner = $3))
-			AND EXISTS (SELECT 1 FROM unnest($4::text[]) p WHERE p IN ('.', file) OR starts_with(file, p || '/'))`,
+			AND EXISTS (SELECT 1 FROM unnest($4::text[]) p WHERE p IN ('.', file) OR starts_with(file, p || '/'))
+			AND (kind <> 'dast' OR (SELECT target FROM scan WHERE id = f.last_seen_scan_id) = (SELECT target FROM scan WHERE id = $1))`,
 			scanID, asset, sc, paths); err != nil {
 			return err
 		}
