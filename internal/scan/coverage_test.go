@@ -149,7 +149,7 @@ func TestCoverageGaps(t *testing.T) {
 	}
 	defer root.Close()
 	got, _, _ := coverageGaps(context.Background(), root, sbomIndex{versioned: map[string]map[string]bool{"server/requirements.txt": {"pyyaml": true}, "pinned/requirements.txt": {"a": true}},
-		maven: map[string][]string{"m/pom.xml": {"junit:junit"}}, located: map[string]bool{"ok/yarn.lock": true}})
+		maven: map[string][]string{"m/pom.xml": {"junit:junit"}}, located: map[string]bool{"ok/yarn.lock": true, "ws/package-lock.json": true}})
 	files := []string{}
 	for _, g := range got {
 		files = append(files, g.File)
@@ -189,6 +189,80 @@ func TestCoverageGaps(t *testing.T) {
 	}
 }
 
+// A lockfile Syft found no package in is one blind gap when a manifest in a folder below it declares packages and none
+// of the lockfiles covering that manifest was read; the reason names the manifest.
+func TestCoverageGapsWorkspace(t *testing.T) {
+	const npm, two, broken = `{"dependencies":{"x":"1"}}`, `{"dependencies":{"x":"1","y":"1"}}`, "<<<<<<< HEAD\n"
+	const py = "[project]\ndependencies = [\"x\"]\n"
+	type tree map[string]string
+	for _, c := range []struct {
+		name string
+		tree tree
+		read string   // the lockfile Syft found a package in
+		want []string // "<file> <count> <what the reason says about the manifest>"
+	}{
+		{"one below declares", tree{"package.json": "{}", "package-lock.json": broken, "packages/a/package.json": npm}, "",
+			[]string{"package-lock.json 1 packages/a/package.json declares some"}},
+		{"two below declare", tree{"package.json": "{}", "package-lock.json": broken, "packages/a/package.json": npm, "packages/b/package.json": two}, "",
+			[]string{"package-lock.json 1 packages/a/package.json declares some"}},
+		{"two folders up", tree{"w/Cargo.toml": "[workspace]\n", "w/Cargo.lock": broken, "w/deep/a/Cargo.toml": "[dependencies]\nx = \"1\"\n"}, "",
+			[]string{"w/Cargo.lock 1 w/deep/a/Cargo.toml declares some"}},
+		{"one below not read to its end", tree{"package-lock.json": broken, "packages/a/package.json": broken}, "",
+			[]string{"package-lock.json 1 packages/a/package.json may declare some"}},
+		{"repaired", tree{"package.json": "{}", "package-lock.json": "{}", "packages/a/package.json": npm}, "package-lock.json", nil},
+		{"another kind read beside it", tree{"package-lock.json": broken, "pnpm-lock.yaml": "x", "packages/a/package.json": npm}, "pnpm-lock.yaml", nil},
+		{"another one read below it", tree{"package-lock.json": broken, "packages/a/yarn.lock": "x", "packages/a/package.json": npm}, "packages/a/yarn.lock", nil},
+		{"another one read for one of two", tree{"package-lock.json": broken, "a/yarn.lock": "x", "a/package.json": npm, "b/package.json": two}, "a/yarn.lock",
+			[]string{"package-lock.json 2 b/package.json declares some"}},
+		{"nothing declared", tree{"package.json": "{}", "package-lock.json": broken, "packages/a/package.json": "{}"}, "", nil},
+		// apps/a comes first in the walk
+		{"the top declares too", tree{"package.json": two, "package-lock.json": broken, "apps/a/package.json": npm}, "",
+			[]string{"package-lock.json 2 package.json declares some"}},
+		{"broken in two folders", tree{"package-lock.json": broken, "a/yarn.lock": broken, "a/package.json": npm, "b/package.json": npm}, "",
+			[]string{"a/yarn.lock 1 package.json declares some", "package-lock.json 1 a/package.json declares some"}},
+		{"requirements.txt above", tree{"requirements.txt": "", "svc/pyproject.toml": py}, "", nil},
+		{"and a broken poetry.lock, for two manifests", tree{"requirements.txt": "", "poetry.lock": broken, "svc/pyproject.toml": py, "svc/setup.cfg": "[options]\ninstall_requires =\n    x\n"}, "",
+			[]string{"poetry.lock 1 svc/pyproject.toml declares some"}},
+		{"another ecosystem below", tree{"Cargo.lock": broken, "web/package.json": npm, "web/yarn.lock": "x"}, "web/yarn.lock", nil},
+		// Syft names each byte that is not UTF-8 as U+FFFD, and a symlink's target
+		{"read in a folder named in GBK", tree{"\xc4\xe3/package-lock.json": "{}", "\xc4\xe3/packages/a/package.json": npm}, "\uFFFD\uFFFD/package-lock.json", nil},
+		{"broken in a folder named in GBK", tree{"\xc4\xe3/package-lock.json": broken, "\xc4\xe3/packages/a/package.json": npm}, "",
+			[]string{"\uFFFD\uFFFD/package-lock.json 1 \uFFFD\uFFFD/packages/a/package.json declares some"}},
+		{"read through a symlink", tree{"w/yarn.lock": "-> ../locks/w.lock", "locks/w.lock": "x", "w/a/package.json": npm}, "locks/w.lock", nil},
+		{"broken behind a symlink", tree{"w/yarn.lock": "-> ../locks/w.lock", "locks/w.lock": broken, "w/a/package.json": npm}, "",
+			[]string{"w/yarn.lock 1 w/a/package.json declares some"}},
+		{"only packages of the workspace declared", tree{"pnpm-lock.yaml": "x", "packages/a/package.json": `{"dependencies":{"b":"workspace:*"}}`}, "", nil},
+	} {
+		dir := t.TempDir()
+		for f, body := range c.tree {
+			os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o700)
+			if target, ok := strings.CutPrefix(body, "-> "); ok {
+				os.Symlink(target, filepath.Join(dir, f))
+				continue
+			}
+			os.WriteFile(filepath.Join(dir, f), []byte(body), 0o600)
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gaps, _, err := coverageGaps(context.Background(), root, sbomIndex{located: map[string]bool{c.read: true}})
+		root.Close()
+		var got []string
+		for _, g := range gaps {
+			_, says, _ := strings.Cut(g.Reason, ") while ")
+			says, _, _ = strings.Cut(says, " some")
+			got = append(got, fmt.Sprintf("%s %d %s some", g.File, g.Count, says))
+			if !g.blind || g.Fix != "" || g.Check != "vulnerabilities" || !strings.HasPrefix(g.Reason, "no package found in this lockfile") {
+				t.Errorf("%s: %+v", c.name, g)
+			}
+		}
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, gaps %q, want %q", c.name, err, got, c.want)
+		}
+	}
+}
+
 // Declared dependencies per manifest format, on sample manifest files.
 func TestManifestDeps(t *testing.T) {
 	for _, c := range []struct {
@@ -197,6 +271,7 @@ func TestManifestDeps(t *testing.T) {
 	}{
 		{"package.json", `{"name":"app","dependencies":{"lodash":"^4.17.0","express":"~4.18.0"},"devDependencies":{"jest":"^29.0.0"},` +
 			`"optionalDependencies":{"lodash":"^4"},"scripts":{"test":"jest"}}`, []string{"lodash", "express", "jest"}},
+		{"package.json", `{"dependencies":{"local":"workspace:^1","x":"1","odd":{"a":["workspace:"]}}}`, []string{"x", "odd"}},
 		{"composer.json", `{"require":{"php":">=8.1","ext-json":"*","monolog/monolog":"^3.0"},"require-dev":{"phpunit/phpunit":"^10"}}`,
 			[]string{"monolog/monolog", "phpunit/phpunit"}},
 		{"Gemfile", "source \"https://rubygems.org\"\ngem \"rails\", \"~> 7.1\"\ngem 'puma'\n  gem(\"pg\")\n# gem \"x\"\ngemspec\n", []string{"rails", "puma", "pg"}},
@@ -270,21 +345,33 @@ func TestCoverageGapsHeld(t *testing.T) {
 
 // Past maxHeldPaths bytes of held manifest, lockfile and lookup paths the walk gives one blind "." gap, so every
 // dependency finding stays open: many long folder names, one manifest at the bottom of a deep chain (its lockfile
-// lookup holds a key per folder above it), and many packages without a version in one file.
+// lookup holds a key per folder above it), many packages without a version in one file, the same few in many files, and
+// a broken lockfile in every folder above a manifest.
 func TestCoverageGapsHeldPaths(t *testing.T) {
 	defer func(n int) { maxHeldPaths = n }(maxHeldPaths)
-	wide, deep, names := t.TempDir(), t.TempDir(), t.TempDir()
+	wide, deep, names, files, locks := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	var reqs strings.Builder
 	for i := range 200 {
 		fmt.Fprintf(&reqs, "p%d\n", i)
 	}
 	os.WriteFile(filepath.Join(names, "requirements.txt"), []byte(reqs.String()), 0o600)
 	for i := range 20 {
+		os.WriteFile(filepath.Join(files, fmt.Sprintf("requirements%d.txt", i)), []byte("a\nb\nc\n"), 0o600)
+	}
+	d := locks
+	for range 20 {
+		d = filepath.Join(d, "d")
+		os.Mkdir(d, 0o700)
+		os.WriteFile(filepath.Join(d, "Gemfile.lock"), nil, 0o600)
+	}
+	os.Mkdir(filepath.Join(d, "d"), 0o700)
+	os.WriteFile(filepath.Join(d, "d", "Gemfile"), []byte("gem \"rails\"\n"), 0o600)
+	for i := range 20 {
 		d := filepath.Join(wide, fmt.Sprintf("%s%02d", strings.Repeat("g", 200), i))
 		os.Mkdir(d, 0o700)
 		os.WriteFile(filepath.Join(d, "Gemfile"), []byte("gem \"rails\"\n"), 0o600)
 	}
-	d := deep
+	d = deep
 	for range 100 {
 		d = filepath.Join(d, "dddddddddd")
 	}
@@ -293,10 +380,10 @@ func TestCoverageGapsHeldPaths(t *testing.T) {
 	for _, c := range []struct {
 		dir string
 		max int
-	}{{wide, 1000}, {deep, 10_000}, {names, 10_000}} {
+	}{{wide, 1000}, {deep, 10_000}, {names, 10_000}, {files, 5000}, {locks, 8000}} {
 		maxHeldPaths = c.max
 		root, _ := os.OpenRoot(c.dir)
-		gaps, _, err := coverageGaps(context.Background(), root, sbomIndex{})
+		gaps, _, err := coverageGaps(context.Background(), root, sbomIndex{versioned: map[string]map[string]bool{"x": {"a": true, "b": true, "c": true}}})
 		root.Close()
 		if err != nil || len(gaps) != 1 || gaps[0].File != "." || !gaps[0].blind || gaps[0].Check != "vulnerabilities" {
 			t.Errorf("cap %d: %v %+v", c.max, err, gaps)

@@ -74,18 +74,20 @@ var maxHeldPaths = 8 << 20
 // unknownVersions is what a tree declares without a version the scan could check: an earlier finding on it that is no
 // longer reported may not be fixed.
 type unknownVersions struct {
-	names map[string]bool            // depNames of the requirements and pom.xml dependencies without an exact version
+	// file → depNames of its requirements or pom.xml dependencies without an exact version, if some file has one; "" →
+	// those no file has one of
+	names map[string]map[string]bool
 	dirs  map[string]bool            // lockManifests key \0 dir: at or below dir, one declares packages and no lockfile Syft read covers it
 	locks map[string]bool            // the lockfiles still there
 	known map[string]map[string]bool // sbomIndex.versioned
 }
 
-// covers reports whether an earlier finding on purl in file must stay open: its package is still declared without a
-// version (anywhere, unless file itself has one now), or file is a deleted lockfile of a manifest that still declares
-// packages. shortcut: a finding has one file, so a second one that had the package too and lost its version is not
+// covers reports whether an earlier finding on purl in file must stay open: its package is declared without a version in
+// file, or anywhere while no file has one, or file is a deleted lockfile of a manifest that still declares packages.
+// shortcut: a finding has one file, so a second one that had the package too and lost its version is not
 // noticed once the first has a safe one; store every file of a finding if that matters.
 func (u unknownVersions) covers(file, purl string) bool {
-	if n := depName(purl); u.names[n] && !u.known[file][n] {
+	if n := depName(purl); u.names[""][n] || u.names[file][n] && !u.known[file][n] {
 		return true
 	}
 	if u.locks[file] {
@@ -100,8 +102,8 @@ func (u unknownVersions) covers(file, purl string) bool {
 }
 
 // coverageGaps walks the dir the scanners saw for manifests with dependencies they did not check: requirements
-// files against the SBOM, lockfile-less manifests of other ecosystems, lockfiles next to them the SBOM has no
-// package from (blind) and pom.xml dependencies Syft could not
+// files against the SBOM, lockfile-less manifests of other ecosystems, lockfiles next to them (or above them, if none
+// that covers them was read) the SBOM has no package from (blind) and pom.xml dependencies Syft could not
 // resolve. One entry per file, up to maxHeldGaps (heldGaps). A file that cannot be read is logged. Lockfiles are noted in the same walk, so a deep
 // tree costs one pass and not a lookup per ancestor; it stops when ctx ends. Past maxHeldPaths it is one blind "."
 // gap, so every dependency finding stays open; else unknown says which do. shortcut: os.Root opens each dir from the
@@ -109,7 +111,7 @@ func (u unknownVersions) covers(file, purl string) bool {
 func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) (gaps []coverageGap, unknown unknownVersions, err error) {
 	var files []string         // manifests, in walk order
 	locks := map[string]bool{} // every lockfile path
-	size := 0                  // bytes of the strings in files, locks, memo and unknown
+	size := 0                  // bytes of files, locks, memo, exact, above and unknown
 	tooMany := []coverageGap{{File: ".", Check: "vulnerabilities", Count: 1, Examples: []string{}, blind: true,
 		Reason: fmt.Sprintf("over %d MB of manifest and lockfile paths and package names without a version, so Berite did not check them: earlier findings stay open", maxHeldPaths>>20)}}
 	err = walkRoot(root, ".", func(p string, d fs.DirEntry, err error) error {
@@ -124,7 +126,13 @@ func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) (gaps []cov
 		case d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules"):
 			return fs.SkipDir
 		case lockNames[d.Name()]:
-			locks[p], size = true, size+len(p)
+			f := reported(p)
+			locks[f], size = true, size+len(f)
+			if d.Type()&fs.ModeSymlink != 0 { // Syft names its target
+				if t, err := root.Readlink(p); err == nil && idx.located[reported(path.Join(path.Dir(p), t))] {
+					idx.located[f] = true
+				}
+			}
 		}
 		name, ext := d.Name(), path.Ext(d.Name())
 		if _, ok := lockManifests[name]; d.Type().IsRegular() && (ok || name == "pom.xml" || ext == ".csproj" || ext == ".fsproj" ||
@@ -139,24 +147,42 @@ func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) (gaps []cov
 	held := heldGaps{list: []coverageGap{}} // a tree can hold a manifest in every folder
 	memo := map[string]bool{}
 	emptyGap := map[string]bool{} // lockfiles with a gap already (pyproject.toml and setup.cfg share theirs)
-	unknown = unknownVersions{names: map[string]bool{}, dirs: map[string]bool{}, locks: locks, known: idx.versioned}
-	noVersion := func(name string) {
-		if name != "" && !unknown.names[name] && size <= maxHeldPaths {
-			unknown.names[strings.Clone(name)] = true // name may be part of a long line
-			size += 64 + len(name)                    // 64: a map entry, as names are short and many
+	var above []coverageGap       // on lockfiles in a folder above the manifest
+	unknown = unknownVersions{names: map[string]map[string]bool{}, dirs: map[string]bool{}, locks: locks, known: idx.versioned}
+	exact := map[string]bool{} // the depNames some file has an exact version of
+	for _, names := range idx.versioned {
+		for n := range names {
+			exact[n] = true
 		}
 	}
-	for _, p := range files {
+	size += 64 * len(exact) // 64: a map entry, as names are short and many
+	for _, file := range files {
 		if err := ctx.Err(); err != nil {
 			return nil, unknown, err
 		}
 		if size > maxHeldPaths {
 			break
 		}
+		p := reported(file)
+		noVersion := func(name string) {
+			f := ""
+			if exact[name] {
+				f = p
+			}
+			if name == "" || unknown.names[f][name] || size > maxHeldPaths {
+				return
+			}
+			if unknown.names[f] == nil {
+				unknown.names[f] = map[string]bool{}
+				size += 256 + len(f) // 256: a small map
+			}
+			unknown.names[f][strings.Clone(name)] = true // name may be part of a long line
+			size += 64 + len(name)
+		}
 		name := path.Base(p)
 		switch ext := path.Ext(name); {
 		case strings.Contains(name, "requirements") && ext == ".txt":
-			if g, _ := readGap(root, p, func(r io.Reader) (coverageGap, error) { return requirementsGap(r, idx.versioned[p], noVersion) }); g.Count > 0 {
+			if g, _ := readGap(root, file, func(r io.Reader) (coverageGap, error) { return requirementsGap(r, idx.versioned[p], noVersion) }); g.Count > 0 {
 				held.add(g)
 			}
 		case name == "pom.xml":
@@ -175,21 +201,24 @@ func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) (gaps []cov
 			if !ok {
 				continue
 			}
-			// A lockfile here Syft found no package in (a merge conflict, a syntax error) checked nothing. A
+			// A lockfile Syft found no package in (a merge conflict, a syntax error) checked nothing. A
 			// requirements.txt is checked line by line above.
-			var empty []string
-			for _, l := range m.locks {
-				if lp := path.Join(path.Dir(p), l); locks[lp] && !idx.located[lp] && !emptyGap[lp] && l != "requirements.txt" {
-					empty = append(empty, lp)
+			emptyIn := func(dir string) (empty []string) {
+				for _, l := range m.locks {
+					if lp := path.Join(dir, l); locks[lp] && !idx.located[lp] && !emptyGap[lp] && l != "requirements.txt" {
+						empty = append(empty, lp)
+					}
 				}
+				return empty
 			}
+			empty := emptyIn(path.Dir(p))
 			found := len(empty) == 0 && hasLock(locks, memo, &size, name, path.Dir(p), m.locks)
 			// read: Syft has packages from one of them, so what a deleted one of another kind listed is really gone
 			read := (found || len(empty) > 0) && hasLock(idx.located, memo, &size, "read "+name, path.Dir(p), m.locks)
 			if found && read || size > maxHeldPaths { // past the cap neither answer counts
 				continue
 			}
-			g, err := readGap(root, p, func(r io.Reader) (coverageGap, error) {
+			g, err := readGap(root, file, func(r io.Reader) (coverageGap, error) {
 				names, err := m.deps(r)
 				return coverageGap{Ecosystem: m.ecosystem, Count: len(names), Examples: slices.Clone(names[:min(5, len(names))])}, err // a copy, not all the names
 			})
@@ -198,31 +227,42 @@ func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) (gaps []cov
 			if g.Count == 0 && err == nil {
 				continue
 			}
+			declares := " declares some"
+			if err != nil {
+				g.Ecosystem, g.Count, declares = m.ecosystem, max(g.Count, 1), " may declare some (it could not be read to its end)"
+			}
+			emptyGapOn := func(lp, manifest string) coverageGap {
+				return coverageGap{File: lp, Ecosystem: g.Ecosystem, Count: g.Count, Examples: g.Examples, Reason: fmt.Sprintf(emptyLockReason, manifest+declares), blind: true}
+			}
 			if !read {
-				for d := strings.ToValidUTF8(path.Dir(p), "\uFFFD"); size <= maxHeldPaths; d = path.Dir(d) { // as a finding's file is stored
+				for d := path.Dir(p); size <= maxHeldPaths; d = path.Dir(d) {
 					k := name + "\x00" + d
 					if unknown.dirs[k] {
-						break
+						break // and so the lockfiles from d up have their gaps
 					}
 					unknown.dirs[k], size = true, size+len(k)
+					if d == path.Dir(p) {
+						continue
+					}
+					for _, lp := range emptyIn(d) {
+						above, size = append(above, emptyGapOn(lp, p)), size+512+len(p) // 512: a gap and its reason, which holds p
+					}
 				}
 			}
-			if found {
-				continue
-			}
-			declares := path.Base(p) + " declares some"
-			if err != nil {
-				g.Ecosystem, g.Count, declares = m.ecosystem, max(g.Count, 1), path.Base(p)+" may declare some (it could not be read to its end)"
-			}
-			if len(empty) == 0 {
+			if !found && len(empty) == 0 {
 				g.Fix, g.Reason = "lockfile", fmt.Sprintf(noLockReason, strings.Join(m.locks, ", "))
 				held.add(g)
 			}
 			for _, lp := range empty {
 				emptyGap[lp] = true
-				g.File, g.blind, g.Reason = lp, true, fmt.Sprintf(emptyLockReason, declares)
-				held.add(g)
+				held.add(emptyGapOn(lp, path.Base(p)))
 			}
+		}
+	}
+	for _, g := range above { // last, so a manifest beside the lockfile names its own packages
+		if !emptyGap[g.File] {
+			emptyGap[g.File] = true
+			held.add(g)
 		}
 	}
 	if size > maxHeldPaths {
@@ -233,6 +273,9 @@ func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) (gaps []cov
 	}
 	return held.list, unknown, nil
 }
+
+// reported is p as Syft's JSON, and so a finding, names it: each byte that is not UTF-8 is one U+FFFD.
+func reported(p string) string { return string([]rune(p)) }
 
 // lockNames is every lockfile name in lockManifests.
 var lockNames = func() map[string]bool {
@@ -611,8 +654,8 @@ func addName(names []string, seen map[string]bool, name string) []string {
 }
 
 // jsonDeps lists the member names of the given top-level objects (package.json "dependencies" …, composer.json
-// "require" …), in file order. Composer platform requirements (php, ext-json: no "/") are not packages. A listed key
-// that holds no object is an error; the names read before it are kept.
+// "require" …), in file order. Composer platform requirements (php, ext-json: no "/") and packages of the same tree
+// ("workspace:*") are not listed. A listed key that holds no object is an error; the names read before it are kept.
 func jsonDeps(keys ...string) func(io.Reader) ([]string, error) {
 	return func(r io.Reader) ([]string, error) {
 		var names []string
@@ -623,10 +666,12 @@ func jsonDeps(keys ...string) func(io.Reader) ([]string, error) {
 				return jsonstream.Skip(dec)
 			}
 			return jsonstream.Object(dec, func(name string) error {
-				if keys[0] != "require" || strings.Contains(name, "/") {
+				var spec json.RawMessage
+				err := dec.Decode(&spec)
+				if !strings.HasPrefix(string(spec), `"workspace:`) && (keys[0] != "require" || strings.Contains(name, "/")) {
 					names = addName(names, seen, name)
 				}
-				return jsonstream.Skip(dec)
+				return err
 			})
 		})
 		return names, err

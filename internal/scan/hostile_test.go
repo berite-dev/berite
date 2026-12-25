@@ -361,10 +361,11 @@ func TestCoverageGapsDeep(t *testing.T) {
 	if took := time.Since(start); err != nil || took > 5*time.Second { // about 2 s here; a Stat per ancestor took over a minute
 		t.Errorf("err %v, took %s", err, took)
 	}
-	if len(gaps) != 49 || slices.ContainsFunc(gaps, func(g coverageGap) bool {
+	// the empty Cargo.lock is one gap, once for the 10 manifests that rely on it
+	if len(gaps) != 50 || !strings.HasSuffix(gaps[49].File, "/Cargo.lock") || slices.ContainsFunc(gaps[:49], func(g coverageGap) bool {
 		return !strings.HasSuffix(g.File, "/package.json") || strings.Contains(g.File, "/s0/")
 	}) {
-		t.Errorf("%d gaps, want the 49 lockfile-less package.json: %+v", len(gaps), gaps[:min(3, len(gaps))])
+		t.Errorf("%d gaps, want the 49 lockfile-less package.json and Cargo.lock: %+v", len(gaps), gaps[:min(3, len(gaps))])
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

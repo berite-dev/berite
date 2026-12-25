@@ -74,6 +74,79 @@ func TestBrokenLockfileE2E(t *testing.T) {
 	}
 }
 
+// Workspaces with one lockfile at the top, whose own manifest declares nothing: healthy ones have no gap, a broken
+// lockfile is one gap and keeps its findings open, a repaired one without the vulnerable package fixes them. Needs what
+// TestDependencyScanE2E needs.
+func TestBrokenWorkspaceLockE2E(t *testing.T) {
+	root := t.TempDir()
+	s, ctx := e2eService(t, root)
+	repo := filepath.Join(root, "app")
+	write := func(name, s string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o700)
+		os.WriteFile(filepath.Join(repo, name), []byte(s), 0o600)
+	}
+	npm := func(name, version string) string {
+		return `{"name":"fx","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"fx","version":"1.0.0","workspaces":["packages/*"]},` +
+			`"node_modules/a":{"resolved":"packages/a","link":true},"packages/a":{"version":"1.0.0","dependencies":{"` + name + `":"*"}},"node_modules/` + name +
+			`":{"version":"` + version + `","resolved":"https://registry.npmjs.org/` + name + `/-/` + name + `-` + version + `.tgz"}}}`
+	}
+	cargo := func(name, version string) string {
+		return "version = 3\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\ndependencies = [\n \"" + name + "\",\n]\n\n[[package]]\nname = \"" + name + "\"\nversion = \"" +
+			version + "\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+	}
+	uv := func(name, version string) string {
+		return "version = 1\nrequires-python = \">=3.12\"\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\nsource = { editable = \"packages/a\" }\ndependencies = [{ name = \"" + name +
+			"\" }]\n\n[[package]]\nname = \"" + name + "\"\nversion = \"" + version + "\"\nsource = { registry = \"https://pypi.org/simple\" }\n"
+	}
+	const top = `{"name":"fx","version":"1.0.0","private":true,"workspaces":["packages/*"]}`
+	write("npm/package.json", top)
+	write("npm/packages/a/package.json", `{"name":"a","version":"1.0.0","dependencies":{"lodash":"*"}}`)
+	write("caf\xe9/package.json", top)
+	write("caf\xe9/packages/a/package.json", `{"name":"a","version":"1.0.0","dependencies":{"minimist":"*"}}`)
+	write("cargo/Cargo.toml", "[workspace]\nmembers = [\"crates/net/a\"]\n")
+	write("cargo/crates/net/a/Cargo.toml", "[package]\nname = \"a\"\nversion = \"0.1.0\"\n\n[dependencies]\nregex = \"1\"\n")
+	write("uv/pyproject.toml", "[project]\nname = \"fx\"\nversion = \"0.1.0\"\ndependencies = []\n\n[tool.uv.workspace]\nmembers = [\"packages/*\"]\n")
+	write("uv/packages/a/pyproject.toml", "[project]\nname = \"a\"\nversion = \"0.1.0\"\ndependencies = [\"jinja2\"]\n")
+	check := func(what, status string, wantGaps ...string) {
+		t.Helper()
+		sc := runScan(t, ctx, s, repo, false)
+		var gaps []coverageGap
+		json.Unmarshal(sc.CoverageGaps, &gaps)
+		var files []string
+		for _, g := range gaps {
+			if g.Check == "vulnerabilities" {
+				files = append(files, g.File)
+			}
+		}
+		slices.Sort(files)
+		got := depStatus(t, ctx, s, repo)
+		t.Logf("%s: %v\ngaps %q", what, got, files)
+		if sc.Status != "done" || !slices.Equal(files, wantGaps) {
+			t.Errorf("%s: status %s, gaps %q, want %q", what, sc.Status, files, wantGaps)
+		}
+		for _, p := range []string{"npm/lodash", "npm/minimist", "cargo/regex", "pypi/jinja2"} {
+			if got[p] != status {
+				t.Errorf("%s: %s is %q, want %q", what, p, got[p], status)
+			}
+		}
+	}
+	locks := func(edit func(string) string, npm1, npm2, crate, py [2]string) {
+		write("npm/package-lock.json", edit(npm(npm1[0], npm1[1])))
+		write("caf\xe9/package-lock.json", edit(npm(npm2[0], npm2[1])))
+		write("cargo/Cargo.lock", edit(cargo(crate[0], crate[1])))
+		write("uv/uv.lock", edit(uv(py[0], py[1])))
+	}
+	same := func(s string) string { return s }
+	conflict := func(s string) string { return "<<<<<<< HEAD\n" + s + "\n=======\n" + s + "\n>>>>>>> fix\n" }
+
+	locks(same, [2]string{"lodash", "4.17.15"}, [2]string{"minimist", "0.0.8"}, [2]string{"regex", "1.5.4"}, [2]string{"jinja2", "2.10"})
+	check("healthy, vulnerable", "open")
+	locks(conflict, [2]string{"lodash", "4.17.15"}, [2]string{"minimist", "0.0.8"}, [2]string{"regex", "1.5.4"}, [2]string{"jinja2", "2.10"})
+	check("broken", "open", "caf\uFFFD/package-lock.json", "cargo/Cargo.lock", "npm/package-lock.json", "uv/uv.lock")
+	locks(same, [2]string{"is-number", "7.0.0"}, [2]string{"is-number", "7.0.0"}, [2]string{"itoa", "1.0.11"}, [2]string{"idna", "3.10"})
+	check("repaired without the vulnerable package", "fixed")
+}
+
 // funcBox is a Sandbox whose scanners print what the func returns for their spec.
 type funcBox func(docker.Spec) string
 
@@ -171,6 +244,42 @@ func TestUnknownVersionKeepsOpen(t *testing.T) {
 			{"Gemfile": "gem \"x\"\n"}}, []string{"npm/di=fixed", "npm/di=fixed"}},
 		{"a folder named in Latin-1", []tree{{"caf\xe9/package.json": npm, "caf\xe9/package-lock.json": "{}", "sbom": "caf\uFFFD/package-lock.json pkg:npm/dj@1.0"},
 			{"caf\xe9/package.json": npm}}, []string{"npm/dj=open", "npm/dj=open"}},
+		{"upgraded in a folder named in Latin-1", []tree{{"caf\xe9/package.json": npm, "caf\xe9/package-lock.json": "{}", "sbom": "caf\uFFFD/package-lock.json pkg:npm/dn@1.0"},
+			{"caf\xe9/package.json": npm, "caf\xe9/package-lock.json": "{}", "sbom": "caf\uFFFD/package-lock.json pkg:npm/dn@2.0"}}, []string{"npm/dn=fixed", "npm/dn=fixed"}},
+		{"broken lockfile in a folder named in GBK", []tree{{"\xc4\xe3/package.json": npm, "\xc4\xe3/package-lock.json": "{}", "sbom": "\uFFFD\uFFFD/package-lock.json pkg:npm/do@1.0"},
+			{"\xc4\xe3/package.json": npm, "\xc4\xe3/package-lock.json": "<<<<<<< HEAD\n"}}, []string{"npm/do=open", "npm/do=open"}},
+		// the package is also named without a version in a second file, or loses its version in one of two
+		{"installed copy upgraded", []tree{{"requirements.txt": "ea\n", "sbom": "v/ea-1.0.dist-info/METADATA pkg:pypi/ea@1.0"},
+			{"requirements.txt": "ea\n", "sbom": "v/ea-2.0.dist-info/METADATA pkg:pypi/ea@2.0"}}, []string{"pypi/ea=fixed", "pypi/ea=fixed"}},
+		{"jar replaced", []tree{{"pom.xml": "<project/>", "sbom": "pom.xml pkg:maven/org.x/eb\nlib/eb-1.0.jar pkg:maven/org.x/eb@1.0"},
+			{"pom.xml": "<project/>", "sbom": "pom.xml pkg:maven/org.x/eb\nlib/eb-2.0.jar pkg:maven/org.x/eb@2.0"}}, []string{"maven/org.x/eb=fixed", "maven/org.x/eb=fixed"}},
+		{"another kind of lockfile", []tree{{"pyproject.toml": py, "poetry.lock": "x\n", "docs/requirements.txt": "ec\n", "sbom": "poetry.lock pkg:pypi/ec@1.0"},
+			{"pyproject.toml": py, "uv.lock": "x\n", "docs/requirements.txt": "ec\n", "sbom": "uv.lock pkg:pypi/ec@2.0"}}, []string{"pypi/ec=fixed", "pypi/ec=fixed"}},
+		{"requirements.txt moved, safe there", []tree{{"requirements.txt": "ed==1.0\n", "docs/requirements.txt": "ed\n", "sbom": "requirements.txt pkg:pypi/ed@1.0"},
+			{"backend/requirements.txt": "ed==2.0\n", "docs/requirements.txt": "ed\n", "sbom": "backend/requirements.txt pkg:pypi/ed@2.0"}}, []string{"pypi/ed=fixed", "pypi/ed=fixed"}},
+		{"line moved to another file, safe there", []tree{{"requirements.txt": "ee==1.0\n", "docs/requirements.txt": "ee\n", "sbom": "requirements.txt pkg:pypi/ee@1.0"},
+			{"requirements.txt": "# none\n", "requirements-dev.txt": "ee==2.0\n", "docs/requirements.txt": "ee\n", "sbom": "requirements-dev.txt pkg:pypi/ee@2.0"}}, []string{"pypi/ee=fixed", "pypi/ee=fixed"}},
+		{"installed copy gone, no version anywhere, then one", []tree{{"requirements.txt": "ef\n", "sbom": "v/ef-1.0.dist-info/METADATA pkg:pypi/ef@1.0"},
+			{"requirements.txt": "ef\n"}, {"requirements.txt": "ef\n", "sbom": "v/ef-2.0.dist-info/METADATA pkg:pypi/ef@2.0"}}, []string{"pypi/ef=open", "pypi/ef=fixed"}},
+		{"its own file lost the version, another has a safe one", []tree{{"a/requirements.txt": "eg==1.0\n", "b/requirements.txt": "eg==2.0\n", "sbom": "a/requirements.txt pkg:pypi/eg@1.0\nb/requirements.txt pkg:pypi/eg@2.0"},
+			{"a/requirements.txt": "eg\n", "b/requirements.txt": "eg==2.0\n", "sbom": "b/requirements.txt pkg:pypi/eg@2.0"}}, []string{"pypi/eg=open", "pypi/eg=open"}},
+		{"the same with poms", []tree{{"a/pom.xml": "<project/>", "b/pom.xml": "<project/>", "sbom": "a/pom.xml pkg:maven/org.x/eh@1.0\nb/pom.xml pkg:maven/org.x/eh@2.0"},
+			{"a/pom.xml": "<project/>", "b/pom.xml": "<project/>", "sbom": "a/pom.xml pkg:maven/org.x/eh\nb/pom.xml pkg:maven/org.x/eh@2.0"}}, []string{"maven/org.x/eh=open", "maven/org.x/eh=open"}},
+		{"the same in a folder named in Latin-1", []tree{{"caf\xe9/requirements.txt": "ei==1.0\n", "b/requirements.txt": "ei==2.0\n", "sbom": "caf\uFFFD/requirements.txt pkg:pypi/ei@1.0\nb/requirements.txt pkg:pypi/ei@2.0"},
+			{"caf\xe9/requirements.txt": "ei\n", "b/requirements.txt": "ei==2.0\n", "sbom": "b/requirements.txt pkg:pypi/ei@2.0"}}, []string{"pypi/ei=open", "pypi/ei=open"}},
+		// TestCoverageGapsWorkspace has the gaps of these
+		{"broken lockfile above, then repaired", []tree{{"package.json": "{}", "package-lock.json": "{}", "packages/a/package.json": npm, "packages/b/package.json": npm, "sbom": "package-lock.json pkg:npm/fa@1.0\npackage-lock.json pkg:npm/fa-transitive@1.0"},
+			{"package.json": "{}", "package-lock.json": "<<<<<<< HEAD\n", "packages/a/package.json": npm, "packages/b/package.json": npm},
+			{"package.json": "{}", "package-lock.json": "{}", "packages/a/package.json": npm, "packages/b/package.json": npm, "sbom": "package-lock.json pkg:npm/other@2.0"}},
+			[]string{"npm/fa=open npm/fa-transitive=open", "npm/fa=fixed npm/fa-transitive=fixed"}},
+		{"broken lockfile, two folders up", []tree{{"Cargo.toml": "[workspace]\n", "Cargo.lock": "x\n", "crates/deep/a/Cargo.toml": "[dependencies]\nfb = \"1\"\n", "sbom": "Cargo.lock pkg:cargo/fb@1.0"},
+			{"Cargo.toml": "[workspace]\n", "Cargo.lock": "<<<<<<< HEAD\n", "crates/deep/a/Cargo.toml": "[dependencies]\nfb = \"1\"\n"}}, []string{"cargo/fb=open", "cargo/fb=open"}},
+		{"broken lockfile above, the top declares packages too", []tree{{"package.json": npm, "package-lock.json": "{}", "apps/a/package.json": npm, "sbom": "package-lock.json pkg:npm/fc@1.0"},
+			{"package.json": npm, "package-lock.json": "<<<<<<< HEAD\n", "apps/a/package.json": npm}}, []string{"npm/fc=open", "npm/fc=open"}},
+		{"broken lockfile above, another one read", []tree{{"package.json": "{}", "package-lock.json": "{}", "packages/a/package.json": npm, "sbom": "package-lock.json pkg:npm/fd@1.0"},
+			{"package.json": "{}", "package-lock.json": "<<<<<<< HEAD\n", "packages/a/package.json": npm, "packages/a/yarn.lock": "x\n", "sbom": "packages/a/yarn.lock pkg:npm/fd@2.0"}}, []string{"npm/fd=fixed", "npm/fd=fixed"}},
+		{"broken lockfile above, nothing declared", []tree{{"package.json": "{}", "package-lock.json": "{}", "packages/a/package.json": npm, "sbom": "package-lock.json pkg:npm/fe@1.0"},
+			{"package.json": "{}", "package-lock.json": "<<<<<<< HEAD\n", "packages/a/package.json": "{}"}}, []string{"npm/fe=fixed", "npm/fe=fixed"}},
 	}
 	root, vdb := t.TempDir(), t.TempDir()
 	s, ctx := dbService(t, root)
@@ -302,8 +411,15 @@ func TestUnknownVersionE2E(t *testing.T) {
 	write("gone/package-lock.json", lock("y18n@4.0.0"))
 	write("none/package.json", manifest("ansi-regex"))
 	write("none/package-lock.json", lock("ansi-regex@5.0.0"))
+	installed := func(version string) { // a copy in a virtualenv, while requirements.txt never has a version
+		d := "venv/.venv/lib/python3.12/site-packages/werkzeug-" + version + ".dist-info/"
+		write(d+"METADATA", "Metadata-Version: 2.1\nName: Werkzeug\nVersion: "+version+"\nLicense: BSD-3-Clause\n")
+		write(d+"RECORD", "werkzeug/__init__.py,,\n")
+	}
+	write("venv/requirements.txt", "werkzeug\n")
+	installed("0.15.2")
 	want := map[string]string{}
-	for _, p := range []string{"pypi/flask", "pypi/jinja2", "pypi/requests", "pypi/django", "pypi/pyyaml", "pypi/urllib3",
+	for _, p := range []string{"pypi/flask", "pypi/jinja2", "pypi/requests", "pypi/django", "pypi/pyyaml", "pypi/urllib3", "pypi/werkzeug",
 		"maven/org.apache.logging.log4j/log4j-core", "maven/org.apache.commons/commons-text",
 		"npm/minimist", "npm/lodash", "npm/ini", "npm/y18n", "npm/ansi-regex"} {
 		want[p] = "open"
@@ -319,7 +435,9 @@ func TestUnknownVersionE2E(t *testing.T) {
 		"packages:\n  ini@1.3.8:\n    resolution: {integrity: sha512-aaaa}\nsnapshots:\n  ini@1.3.8: {}\n")
 	os.Remove(filepath.Join(repo, "gone", "package.json"))
 	write("none/package.json", `{"name":"fx","version":"1.0.0"}`)
-	for _, p := range []string{"pypi/pyyaml", "pypi/urllib3", "maven/org.apache.commons/commons-text", "npm/ini", "npm/y18n", "npm/ansi-regex"} {
+	os.RemoveAll(filepath.Join(repo, "venv", ".venv"))
+	installed("99.0.0")
+	for _, p := range []string{"pypi/pyyaml", "pypi/urllib3", "pypi/werkzeug", "maven/org.apache.commons/commons-text", "npm/ini", "npm/y18n", "npm/ansi-regex"} {
 		want[p] = "fixed"
 	}
 	check("unknown versions", want)
