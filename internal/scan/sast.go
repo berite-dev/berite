@@ -295,6 +295,8 @@ const (
 	gosecTypesGap   = "gosec could not type-check this package offline (module dependencies are not downloaded): its AST rules ran, its SSA-based checks did not (nor in packages that import this one), and type-based rules may miss findings, so earlier findings they can't see stay open"
 	gosecNoPackages = "gosec found no Go package it could load (no .go files outside vendor folders, or none for this platform), so no Go code was checked"
 	maxGapExamples  = 5
+	// not "gosec could not …": untypedFindings reads those as missing modules
+	gosecMemoryGap = "gosec ran out of memory during this scan, which may be why it could not fully check this package (a missing Go module in something it imports looks the same): its AST rules ran, its SSA-based checks did not, so earlier findings of those checks stay open"
 )
 
 // parseGosec streams gosec's JSON report. Its "Golang errors" (file or package → errors) become one gap per package
@@ -1502,15 +1504,18 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 		}
 		var ogGaps []coverageGap // opengrep's own, kept back until it finished
 		parseGap := addGap
+		var killed bool            // gosec lost a process at the memory limit and went on
+		named := map[string]bool{} // the dirs gosec's report has an error for
 		sc := t.sc
 		switch t.sc {
 		case &ogs:
 			parseGap = func(g coverageGap) { ogGaps = append(ogGaps, g) }
 		case &gosec:
 			sc = s.goModCache(gosec, &spec)
-			spec.Stderr = goLog
+			spec.Stderr, spec.OOMKilled = goLog, &killed
 			mods := goModules(droot)
 			parseGap = func(g coverageGap) {
+				named[g.File] = true
 				// a missing module: the cache would close it, but the go command reads the cache only inside a module
 				if (g.Reason == gosecTypesGap || g.Reason == gosecLoadGap) &&
 					slices.ContainsFunc(mods, func(m string) bool { return m == "." || m == g.File || strings.HasPrefix(g.File, m+"/") }) {
@@ -1572,6 +1577,13 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 			// missing, as with drop, so a PR/MR gets error
 			lose()
 		default:
+			if killed { // gosec's report doesn't say so: the packages only its log names get the gap
+				for _, d := range slices.Sorted(maps.Keys(goLog.untyped)) {
+					if !named[d] {
+						addGap(coverageGap{File: d, Check: "code", Ecosystem: t.eco, Count: 1, Examples: []string{"killed at its memory limit"}, Reason: gosecMemoryGap})
+					}
+				}
+			}
 			ogGaps, headers := objcHeaderGaps(droot, ogGaps)
 			if len(headers) > 0 {
 				blind[t.sc.name] = append(blind[t.sc.name], headers...)
@@ -1705,6 +1717,7 @@ func (s *Service) untypedFindings(ctx context.Context, scanID int64, asset strin
 		return nil, err
 	}
 	now := map[string]coverageGap{}
+	// not the memory gap: gosec's AST rules lose nothing then, as it reads the source of what did not compile
 	for _, g := range gaps {
 		if g.Reason == gosecTypesGap || g.Reason == gosecLoadGap {
 			now[inert(g.File)] = g // as the stored ones

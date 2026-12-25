@@ -163,7 +163,8 @@ func cannedService(t *testing.T, out func(docker.Spec) string) (*Service, contex
 }
 
 // gosecOut is a report and log of gosec 2.31.0 on dir: per package, what its step says ("rule file:line" lines, and in
-// gap "own[:<module>,…]" for missing imports of its own or "via" for one in a package it imports, which only the log tells).
+// gap "own[:<module>,…]" for missing imports of its own or "via" for one in a package it imports, which only the log tells;
+// "killed" is that log too, in a run that lost a compiler process at the memory limit).
 func gosecOut(sp docker.Spec, dir string, pkgs map[string]map[string]string) string {
 	issues, errs := []any{}, map[string]any{}
 	var log strings.Builder
@@ -186,6 +187,9 @@ func gosecOut(sp docker.Spec, dir string, pkgs map[string]map[string]string) str
 			}
 			errs[abs+"/a.go"] = es
 		}
+		if gap == "killed" && sp.OOMKilled != nil {
+			*sp.OOMKilled = true
+		}
 		if gap != "" {
 			log.WriteString("[gosec] 2026/12/25 17:34:39 Error building the SSA representation of the package p: package p has type errors, skipping SSA analysis, no ssa result\n")
 		}
@@ -198,12 +202,14 @@ func gosecOut(sp docker.Spec, dir string, pkgs map[string]map[string]string) str
 }
 
 // Earlier gosec findings stay open where the scan can't tell they are fixed because a Go module is missing: gosec then
-// skips its SSA checks in the package and in all that import it, and its AST rules miss code that uses the module.
+// skips its SSA checks in the package and in all that import it, and its AST rules miss code that uses the module. An SSA
+// check's stay open too where a process of gosec's was killed at the memory limit, which the report doesn't say and a gap
+// must.
 // All others are fixed as before. Whole scans with canned scanner reports, one folder to scan per case.
 func TestUntypedGoKeepsOpen(t *testing.T) {
 	const run, lib, open = "package p\n\nfunc F() { exec.Command(os.Args[1]).Run() }\n", "package p\n\nfunc F() {\n\tlib.Do()\n}\n", "package p\n\nfunc F(p string) {\n\tos.Open(p)\n}\n"
 	pw := "package p\n\nvar pass" + "word = \"" + randHex(12) + "\"\n"
-	type pkg = map[string]string                                            // file → content; "gosec": its findings, "gap": "own" or "via"
+	type pkg = map[string]string                                            // file → content; "gosec": its findings, "gap": "own", "via" or "killed"
 	type tree = map[string]pkg                                              // dir → package
 	clean := strings.Replace(open, "	os", "	p = filepath.Clean(p)\n	os", 1) // fixes the finding on another line
 	many := func(p pkg) tree {                                              // p in a repository with more Go gaps than a scan stores
@@ -267,6 +273,21 @@ func TestUntypedGoKeepsOpen(t *testing.T) {
 			{"p": {"a.go": lib, "gap": "via"}, "q": {"a.go": lib, "gap": "own"}, "tools": vendored}}, "open open"},
 		{"AST rule on the module's own code, more gaps than a scan stores in other code", []tree{{"p": {"a.go": lib, "gosec": "G104 a.go:4"}, "js": js},
 			{"p": {"a.go": lib, "gap": "own"}, "js": js}}, "open open"},
+		{"SSA check, out of memory", []tree{{"p": {"a.go": run, "gosec": "G702 a.go:3"}}, {"p": {"a.go": run, "gap": "killed"}}}, "open open"},
+		{"SSA check, out of memory, then enough and code fixed", []tree{{".": {"a.go": run, "gosec": "G702 a.go:3"}}, {".": {"a.go": lib, "gap": "killed"}}, {".": {"a.go": lib}}}, "open fixed"},
+		{"AST rule, fixed on another line while out of memory, then enough", []tree{{"p": {"a.go": open, "gosec": "G304 a.go:4"}}, {"p": {"a.go": clean, "gap": "killed"}},
+			{"p": {"a.go": clean}}}, "fixed fixed"},
+		{"AST rule, out of memory in every scan, fixed on another line", []tree{{"p": {"a.go": open, "gosec": "G304 a.go:4", "gap": "killed"}},
+			{"p": {"a.go": clean, "gap": "killed"}}}, "fixed fixed"},
+		{"AST rule, code removed while out of memory", []tree{{"p": {"a.go": open, "gosec": "G304 a.go:4"}}, {"p": {"a.go": lib, "gap": "killed"}}}, "fixed fixed"},
+		{"AST rule, out of memory once, always without the module of an imported package, fixed on another line", []tree{{"p": {"a.go": open, "gosec": "G304 a.go:4", "gap": "via"}, "q": {"a.go": lib, "gap": "own"}},
+			{"p": {"a.go": clean, "gap": "killed"}, "q": {"a.go": lib, "gap": "own"}}, {"p": {"a.go": clean, "gap": "via"}, "q": {"a.go": lib, "gap": "own"}}}, "fixed fixed"},
+		{"AST rule, always without its own module, fixed on another line as another package runs out of memory", []tree{{"p": {"a.go": open, "gosec": "G304 a.go:4", "gap": "own"}, "q": {"a.go": lib}},
+			{"p": {"a.go": clean, "gap": "own"}, "q": {"a.go": lib, "gap": "killed"}}}, "fixed fixed"},
+		{"AST rule on a module's own code, seen while out of memory, then the module is missing in an imported package", []tree{{"p": {"a.go": lib, "gosec": "G104 a.go:4", "gap": "killed"}, "q": {"a.go": lib}},
+			{"p": {"a.go": lib, "gap": "via"}, "q": {"a.go": lib, "gap": "own"}}}, "open open"},
+		{"AST rule, out of memory, more Go gaps than a scan stores before", []tree{many(pkg{"a.go": open, "gosec": "G304 a.go:4", "gap": "via"}),
+			{"zz": {"a.go": clean, "gap": "killed"}}}, "fixed fixed"},
 		// the known limits of sameGaps: these two are fixed too early
 		{"limit: AST rule, module missing in an imported package, another package had a gap before", []tree{{"p": {"a.go": lib, "gosec": "G104 a.go:4"}, "q": {"a.go": lib}, "r": {"a.go": lib, "gap": "own"}},
 			{"p": {"a.go": lib, "gap": "via"}, "q": {"a.go": lib, "gap": "own"}, "r": {"a.go": lib, "gap": "own"}}}, "fixed fixed"},
@@ -294,8 +315,28 @@ func TestUntypedGoKeepsOpen(t *testing.T) {
 					}
 				}
 			}
-			if sc := runScan(t, ctx, s, dir, true); sc.Status != "done" {
+			sc := runScan(t, ctx, s, dir, true)
+			if sc.Status != "done" {
 				t.Fatalf("%s, scan %d: %+v", c.name, n+1, sc)
+			}
+			// a memory gap for each package only the log tells of, and none in a scan with enough memory
+			var memory, wantMemory []string
+			var gaps []coverageGap
+			json.Unmarshal(sc.CoverageGaps, &gaps)
+			for _, g := range gaps {
+				if strings.Contains(g.Reason, "out of memory") {
+					memory = append(memory, g.Check+" "+g.File)
+				}
+			}
+			killed := func(p string) bool { return now[p]["gap"] == "killed" }
+			dirs := slices.Sorted(maps.Keys(now))
+			for _, p := range dirs {
+				if slices.ContainsFunc(dirs, killed) && (killed(p) || now[p]["gap"] == "via") {
+					wantMemory = append(wantMemory, "code "+p)
+				}
+			}
+			if !slices.Equal(memory, wantMemory) {
+				t.Errorf("%s, scan %d: memory gaps %q, want %q", c.name, n+1, memory, wantMemory)
 			}
 			var status string
 			if err := s.Pool.QueryRow(ctx, "SELECT string_agg(status, '+') FROM finding WHERE asset = $1 AND scanner = 'gosec'", dir).Scan(&status); err != nil {
@@ -526,6 +567,80 @@ func TestLostLicenseSBOM(t *testing.T) {
 			}
 		}
 	}
+}
+
+// gosecBox runs gosec's image for real; the other scanners are funcBox's.
+type gosecBox struct {
+	funcBox
+	docker *docker.Client
+	image  string
+}
+
+func (b gosecBox) Run(ctx context.Context, sp docker.Spec, stdout func(io.Reader) error) (int, string, error) {
+	if sp.Image == b.image {
+		return b.docker.Run(ctx, sp, stdout)
+	}
+	return b.funcBox.Run(ctx, sp, stdout)
+}
+
+// TestGosecOutOfMemoryE2E: the real gosec with too little memory to compile a vendored module. It exits 0 and its report
+// doesn't say so: the package that imports the module gets a gap and its findings stay open, until a scan with enough
+// memory. gosec itself killed fails the scan as scanner_oom and closes nothing. Needs the gosec image.
+func TestGosecOutOfMemoryE2E(t *testing.T) {
+	image := cmp.Or(os.Getenv("BERITE_GOSEC_IMAGE"), gosec.image)
+	needImage(t, image)
+	s, ctx, root := cannedService(t, func(docker.Spec) string { return "" })
+	s.Images = map[string]string{"gosec": image}
+	s.Sandbox = gosecBox{s.Sandbox.(funcBox), docker.New("/var/run/docker.sock"), image}
+	defer func(n int64) { gosec.memory = n }(gosec.memory)
+	const lib, run = "package big\n\n// Do does nothing.\nfunc Do() error { return nil }\n", "\t_ = exec.Command(os.Args[1]).Run()\n"
+	var big strings.Builder // compiling it takes about 900 MiB
+	big.WriteString(lib)
+	for i := range 60 {
+		fmt.Fprintf(&big, "\nfunc f%d(m map[string]int, s []string) (x int) {\n", i)
+		for j := range 400 {
+			fmt.Fprintf(&big, "\tif m[s[%d]] > %d {\n\t\tx += m[s[x%%7]] * len(s[%d])\n\t}\n", j%50, j, (j+3)%50)
+		}
+		big.WriteString("\treturn x\n}\n")
+	}
+	app := filepath.Join(root, "app")
+	user := "package user\n\nimport (\n\t\"os\"\n\t\"os/exec\"\n\n\t\"example.test/big\"\n)\n\nfunc F() {\n" + run + "\tbig.Do()\n}\n"
+	writeFiles(t, app, map[string]string{
+		"go.mod":                         "module example.test/app\n\ngo 1.22\n\nrequire example.test/big v1.0.0\n",
+		"vendor/modules.txt":             "# example.test/big v1.0.0\n## explicit; go 1.22\nexample.test/big\n",
+		"vendor/example.test/big/big.go": lib,
+		"user/user.go":                   user,
+		"std/std.go":                     "package std\n\nimport (\n\t\"os\"\n\t\"os/exec\"\n)\n\nfunc F() {\n" + run + "}\n",
+	})
+	check := func(what, wantStatus, wantGaps, want string) {
+		t.Helper()
+		var id int64
+		if err := s.Pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, include_untracked) VALUES ($1, $2, true) RETURNING id", app, scanners).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		err := s.RunJob(ctx, fmt.Appendf(nil, `{"scan_id":%d}`, id))
+		var status, gaps, got string
+		if err := s.Pool.QueryRow(ctx, `SELECT concat_ws(' ', status, error), (SELECT coalesce(string_agg((g->>'file') || ': ' || (g->>'reason'), ', '), '')
+			FROM jsonb_array_elements(coverage_gaps) g WHERE g->>'check' = 'code' AND g->>'reason' LIKE '%gosec%'),
+			(SELECT string_agg(rule_id || ' ' || file || ' ' || status, ', ' ORDER BY file, rule_id) FROM finding
+			WHERE asset = path AND scanner = 'gosec' AND rule_id IN ('G104', 'G702')) FROM scan WHERE id = $1`, id).Scan(&status, &gaps, &got); err != nil {
+			t.Fatal(err)
+		}
+		if status != wantStatus || gaps != wantGaps || got != want {
+			t.Errorf("%s: %s (%v)\n got %s\nwant %s\ngaps %q, want %q", what, status, err, got, want, gaps, wantGaps)
+		}
+	}
+	const all = "G702 std/std.go open, G104 user/user.go open, G702 user/user.go open"
+	check("enough memory", "done", "", all)
+	gosec.memory = 400 << 20
+	check("the lower limit, nothing big to compile", "done", "", all)
+	writeFiles(t, app, map[string]string{"vendor/example.test/big/big.go": big.String()})
+	check("a compiler process killed", "done", "user: "+gosecMemoryGap, all)
+	gosec.memory = 60 << 20
+	check("gosec killed", "failed scanner_oom", "", all)
+	gosec.memory = 2 << 30
+	writeFiles(t, app, map[string]string{"user/user.go": strings.Replace(user, run, "\t_, _ = os.Args, exec.ErrDot\n", 1)})
+	check("enough memory again, one fixed", "done", "", strings.Replace(all, "G702 user/user.go open", "G702 user/user.go fixed", 1))
 }
 
 // Past maxHeldPaths of package folders gosec had no types for, every gosec finding stays open.

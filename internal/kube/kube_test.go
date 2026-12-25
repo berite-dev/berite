@@ -333,6 +333,14 @@ func TestRunOOM(t *testing.T) {
 		t.Fatalf("Run = %d, %v; want ErrOOMKilled", exit, err)
 	}
 	gone(t, f, cfg)
+	// a killed child the tool survived: only Spec.OOMKilled says so
+	for reason, want := range map[string]bool{"OOMKilled": true, "Completed": false} {
+		f.status = func(string, int) string { return fmt.Sprintf(terminated, 0, reason) }
+		var killed bool
+		if exit, _, err := c.Run(context.Background(), docker.Spec{Image: "i", User: "1:1", OOMKilled: &killed}, discard); exit != 0 || err != nil || killed != want {
+			t.Errorf("exit 0, %s: Run = %d, %v, OOMKilled %v", reason, exit, err, killed)
+		}
+	}
 }
 
 func TestRunUnschedulable(t *testing.T) {

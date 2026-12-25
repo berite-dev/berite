@@ -104,6 +104,9 @@ type Spec struct {
 	Hosts []string
 	// Stderr, if set, gets all of the tool's stderr; Run returns only its tail.
 	Stderr io.Writer
+	// OOMKilled, if set, becomes true when the kernel killed a child of the tool at the memory limit and the tool still
+	// exited 0; any other such kill is ErrOOMKilled.
+	OOMKilled *bool
 }
 
 // Internal reports whether the named network is `internal` (no route off its bridge), the precondition for
@@ -210,24 +213,28 @@ func (c *Client) Run(ctx context.Context, s Spec, stdout func(io.Reader) error) 
 		if errors.Is(perr, io.EOF) || errors.Is(perr, io.ErrUnexpectedEOF) {
 			c.do(ctx, http.MethodPost, "/containers/"+id+"/wait", nil, &w)
 		}
-		return w.StatusCode, dm.stderr.String(), c.oom(ctx, id, w.StatusCode, perr) // deferred force-remove kills it
+		return w.StatusCode, dm.stderr.String(), c.oom(ctx, id, w.StatusCode, s.OOMKilled, perr) // deferred force-remove kills it
 	}
 	if err := c.do(ctx, http.MethodPost, "/containers/"+id+"/wait", nil, &w); err != nil {
 		return 0, dm.stderr.String(), err
 	}
-	return w.StatusCode, dm.stderr.String(), c.oom(ctx, id, w.StatusCode, nil)
+	return w.StatusCode, dm.stderr.String(), c.oom(ctx, id, w.StatusCode, s.OOMKilled, nil)
 }
 
 // ErrOOMKilled: the kernel killed the container at its memory limit.
 var ErrOOMKilled = errors.New("killed at the container's memory limit")
 
 // oom returns ErrOOMKilled if the stopped container failed because the kernel killed it (or a child, e.g. Opengrep's
-// core: exit 2) at its memory limit, else err.
-func (c *Client) oom(ctx context.Context, id string, exit int, err error) error {
+// core: exit 2) at its memory limit, else err. A killed child the tool survived (exit 0) sets killed, if given.
+func (c *Client) oom(ctx context.Context, id string, exit int, killed *bool, err error) error {
 	var st struct{ State struct{ OOMKilled bool } }
-	if exit != 0 && c.do(ctx, http.MethodGet, "/containers/"+id+"/json", nil, &st) == nil && st.State.OOMKilled {
+	if exit == 0 && killed == nil || c.do(ctx, http.MethodGet, "/containers/"+id+"/json", nil, &st) != nil || !st.State.OOMKilled {
+		return err
+	}
+	if exit != 0 {
 		return ErrOOMKilled
 	}
+	*killed = true
 	return err
 }
 

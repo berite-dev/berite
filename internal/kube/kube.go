@@ -192,6 +192,10 @@ func (c *Client) Run(ctx context.Context, s docker.Spec, stdout func(io.Reader) 
 	if exit != 0 && reason == "OOMKilled" {
 		return exit, stderr, docker.ErrOOMKilled
 	}
+	// only where the kubelet sets singleProcessOOMKill: by default one kill at the limit ends the whole container
+	if reason == "OOMKilled" && s.OOMKilled != nil {
+		*s.OOMKilled = true
+	}
 	return exit, stderr, perr
 }
 
