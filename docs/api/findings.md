@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-18
+revision_date: 2026-12-25
 ---
 
 # Findings
@@ -13,7 +13,13 @@ revision_date: 2026-12-18
 | `status` | `open`, `fixed`, `ignored` or `all` |
 | `kind` | `secret`, `dependency`, `iac`, `license`, `dast`, `sast`, `cloud`, `crypto` or `all` |
 | `reachable` | `true`, `false` or `unknown` (Go reachability; every non-Go finding is `unknown`) |
+| `kev` | `true`: only findings whose vulnerability is known to be exploited |
 | `scan` | A scan id: only the findings that scan saw last (their `last_seen_scan_id`), not those a later scan of the same asset saw again. An unknown id gives an empty list; anything but a whole number from 1 up is `400 {"error":"scan must be a positive integer"}` |
+| `like` | A finding's id: only the findings of the same problem, see [Places of a problem](#places-of-a-problem) |
+| `asset` | The exact `asset` of a finding. Write a `#` in it as `%23`, see [Copies in pull requests](#copies-in-pull-requests) |
+| `account` | The exact `account` of a cloud finding. Every AWS account has the asset `aws`, so this is how you pick one |
+| `via` | `mcp`: only what an agent ignored or restored over [MCP](../use/mcp.md). `vex`: only what a [VEX](vex.md) statement ignored |
+| `sort` | `risk`: highest risk first, findings without a risk score last |
 | `limit`, `before` | Paging, see [Requests](index.md#requests) |
 
 ```sh
@@ -78,6 +84,149 @@ An unknown filter value answers `400` and names the allowed ones:
 {"error":"kind must be secret, dependency, iac, license, dast, sast, cloud, crypto or all"}
 ```
 
+A `like`, `asset` or `account` that no finding has gives an empty list. These values answer `400`:
+
+| Answer | Why |
+|---|---|
+| `400 {"error":"like must be a positive integer"}` | `like` is not a whole number from 1 up |
+| `400 {"error":"asset and account must be UTF-8 text without NUL"}` | `asset` or `account` has bytes that are not text |
+| `400 {"error":"via must be mcp or vex"}` | `via` has another value |
+
+The MCP tool `list_findings` doesn't take `like`, `asset`, `account` or `via`.
+
+## List problems
+
+`GET /v1/findings/groups` returns one row per problem instead of one per finding. A **problem** is a group of findings that one piece of work closes, such as all vulnerabilities of one package, or one code rule in every file that breaks it. A **place** is one finding in that group.
+
+For example, two folders use `requests` 2.19.0, which has five known vulnerabilities. That is one problem, `requests`, with ten places. One upgrade in each folder closes all ten.
+
+Each secret is a problem of its own, because you have to replace each one.
+
+The call takes every filter of [List findings](#list-findings). The filters choose places, and a row counts only the places that match. Without `status`, places with any status count. It has one filter more, and `limit` works differently:
+
+| Parameter | Values |
+|---|---|
+| `severity` | `critical`, `high`, `medium`, `low` or `info`: only problems whose highest severity is this one |
+| `limit` | How many problems to return, 1 to 1000, default 100. There are no pages, and `before` changes nothing: raise `limit` or add a filter to see the rest |
+
+The highest severity comes first, then known exploited problems, then the newest place. With `sort=risk`, the highest risk comes first.
+
+```sh
+curl -s -H "$auth" 'http://127.0.0.1:8080/v1/findings/groups?status=open&kind=dependency'
+```
+
+```json
+{
+  "total": {"groups": 1, "places": 10, "critical": 0, "high": 1, "medium": 0, "low": 0, "info": 0},
+  "pr_copies": 0,
+  "assets": [
+    {"asset": "/home/you/code/billing", "account": null, "places": 6, "mcp_ignored": 0},
+    {"asset": "/home/you/code/shop", "account": null, "places": 6, "mcp_ignored": 0},
+    {"asset": "https://github.com/acme/shop#pr/7", "account": null, "places": 3, "mcp_ignored": 0},
+    {"asset": "https://github.com/acme/shop", "account": null, "places": 2, "mcp_ignored": 0}
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "kind": "dependency",
+      "title": "requests",
+      "severity": "high",
+      "places": 10,
+      "assets": 2,
+      "rules": 5,
+      "fixable": 5,
+      "open": 10,
+      "ignored": 0,
+      "fixed": 0,
+      "newest": "2026-12-25T20:41:48.008362Z",
+      "kev": false,
+      "epss": 0.06925,
+      "risk": 5.1937500000000005,
+      "reachable": 0,
+      "not_reachable": 0,
+      "fixed_in": [],
+      "place": {
+        "id": 1,
+        "asset": "/home/you/code/shop",
+        "account": null,
+        "rule_id": "CVE-2018-18074",
+        "file": "requirements.txt",
+        "line": null,
+        "purl": "pkg:pypi/requests@2.19.0",
+        "license": null,
+        "url": null,
+        "method": null,
+        "resource": null
+      }
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `total` | The number of problems (`groups`), their places, and the problems by severity. `severity` and `limit` don't change it |
+| `pr_copies` | How many findings were left out as [copies in pull requests](#copies-in-pull-requests) |
+| `assets` | The assets with findings of that `status`, for a filter menu. No other filter changes this list. `places` counts all those findings, copies in pull requests too, and `mcp_ignored` counts the ones an agent ignored. An asset with ignored findings is always listed, so its `places` can be 0 |
+
+Each row in `groups`:
+
+| Field | Meaning |
+|---|---|
+| `id` | The oldest finding of the problem that matches the filters, whatever its status. A problem has no id of its own, so other filters can give another `id` |
+| `title` | The package's name for a dependency, else the title of the finding in `place`. At most 300 characters |
+| `severity`, `epss`, `risk` | The highest of its places. `epss` and `risk` are `null` if no place has one |
+| `kev` | `true` if any place is known to be exploited, `null` if no place is rated |
+| `places`, `assets` | The number of places, and the number of assets they are in. A pull request counts as its repository |
+| `rules`, `fixable` | The number of different `rule_id`s (for a dependency, its vulnerabilities), and how many of them have a version that fixes them |
+| `open`, `ignored`, `fixed` | Its places by status, whatever `status` you ask for |
+| `newest` | When Berite first saw the newest place |
+| `reachable`, `not_reachable` | The number of places that Go reachability found reachable, and not reachable. The other places have no result |
+| `fixed_in` | The versions that fix it, if they are the same for every place, else empty |
+| `place` | Its oldest place that matches, with the fields that say where it is. Texts from the scan are cut at 500 characters; `GET /v1/findings/{id}` has them in full |
+
+| Answer | Why |
+|---|---|
+| `400 {"error":"severity must be critical, high, medium, low or info"}` | `severity` has another value |
+| `400 {"error":"limit must be an integer 1-1000"}` | `limit` is too low or too high |
+| `503 {"error":"the list took too long: filter by asset or kind"}` | The list wasn't ready after 25 seconds. Berite makes one of these lists at a time, and the next ones wait |
+
+### Places of a problem
+
+`GET /v1/findings?like=<id>` lists the places of the problem that a finding belongs to. The id of any of its places works. Send the same filters as for the problems, without `severity`, and you get the places that the row counted.
+
+```console
+$ curl -s -H "$auth" 'http://127.0.0.1:8080/v1/findings?like=1&status=open&limit=2' | jq -c '.findings[] | {id, asset, rule_id, status}'
+{"id":23,"asset":"/home/you/code/billing","rule_id":"CVE-2026-25645","status":"open"}
+{"id":21,"asset":"/home/you/code/billing","rule_id":"CVE-2024-35195","status":"open"}
+```
+
+### Copies in pull requests
+
+An open pull or merge request repeats the findings of its repository. While the repository has the same finding open or ignored, the one in the pull request is a copy, not a place. Berite leaves copies out of the problems and out of `like`, and `pr_copies` says how many.
+
+A finding that only the pull request has is a place. So is one that the repository has already fixed.
+
+Here, pull request 7 repeats two findings of its repository and adds one. The problem has three places, and two copies are left out:
+
+```console
+$ curl -s -H "$auth" 'http://127.0.0.1:8080/v1/findings/groups?status=open&like=27' | jq -c '{places: .total.places, pr_copies}'
+{"places":3,"pr_copies":2}
+```
+
+To see the copies, ask for the pull request by its asset, `<repository>#pr/<number>`. Then all its findings count, and `pr_copies` is 0:
+
+```console
+$ curl -s -G -H "$auth" -d status=open --data-urlencode 'asset=https://github.com/acme/shop#pr/7' http://127.0.0.1:8080/v1/findings | jq -c '.findings[] | {id, asset, file}'
+{"id":31,"asset":"https://github.com/acme/shop#pr/7","file":"src/coupon.js"}
+{"id":30,"asset":"https://github.com/acme/shop#pr/7","file":"src/search.js"}
+{"id":29,"asset":"https://github.com/acme/shop#pr/7","file":"src/cart.js"}
+```
+
+`--data-urlencode` writes the `#` as `%23`. With a plain `#`, curl drops the rest of the URL, and you get the repository's findings without an error.
+
+`GET /v1/findings` without `like` lists copies like any other finding.
+
 ## Get a finding
 
 `GET /v1/findings/{id}` returns one finding with its triage: the same object as one item of the list.
@@ -123,6 +272,51 @@ To restore it, send `{"status":"open"}`. It goes back to open, or to fixed if no
 |---|---|
 | `400 {"error":"reason must be false_positive or accepted_risk"}` | Ignored without a valid reason |
 | `404 {"error":"not found"}` | No such finding |
+
+## Ignore or restore several findings
+
+`PATCH /v1/findings` makes the same change to up to 1,000 findings. Send their `ids` with the `status`, `reason` and `note` you would send for one. This ignores one vulnerability in two folders:
+
+```sh
+curl -s -X PATCH -H "$auth" -H 'Content-Type: application/json' \
+  -d '{"ids":[1,15],"status":"ignored","reason":"accepted_risk","note":"upgrade planned for January"}' \
+  http://127.0.0.1:8080/v1/findings
+```
+
+```json
+{"changed":2}
+```
+
+`changed` is the number of findings that changed. It can be lower than the number of ids, because the call leaves some findings as they are:
+
+| `status` | Changes | Leaves alone |
+|---|---|---|
+| `ignored` | Open findings | Fixed findings, and ignored ones: they keep their reason and note |
+| `open` | Findings that a person or an agent ignored. They go back to open, or to fixed as [above](#ignore-or-restore-a-finding) | Open and fixed findings, and those that `.beriteignore` or a [VEX](vex.md) statement ignored |
+
+An unknown id is skipped, and an id you send twice counts once in `changed`. To change the reason or note of an ignored finding, use the call for one finding.
+
+**A place found later starts open.** The call takes ids, never a problem. To ignore a whole problem, get its open places with [`like`](#places-of-a-problem) and send their ids. If a later scan finds the problem in a new place, that place is open and the problem is back in the list. Here, three places were ignored before a scan found a fourth:
+
+```console
+$ curl -s -H "$auth" 'http://127.0.0.1:8080/v1/findings/groups?status=open&like=11' | jq -c '.groups[] | {id, places, open, ignored}'
+{"id":11,"places":1,"open":1,"ignored":3}
+```
+
+The call is all or nothing. After any of these errors, no finding has changed:
+
+| Answer | Why |
+|---|---|
+| `400 {"error":"ids must be a list of 1 to 1000 positive integers"}` | No ids, more than 1,000, or one that is not a whole number from 1 up. An id you send twice counts twice here |
+| `400 {"error":"status must be ignored or open"}` | `status` is missing or has another value |
+| `400 {"error":"reason must be false_positive or accepted_risk"}` | Ignored without a valid reason |
+| `400 {"error":"reason and note apply only when ignoring"}` | A `reason` or `note` with `"status":"open"` |
+| `400 {"error":"note must be at most 500 characters"}` | The note is too long |
+| `400 {"error":"note must not contain NUL"}` | The note has a NUL character (`\u0000`) |
+| `400 {"error":"the body must be at most 64 KiB"}` | The body is too big. 1,000 ids with the longest note fit |
+| `400 {"error":"invalid JSON body"}` | The body isn't that JSON |
+| `409 {"error":"a scan is saving some of these findings and nothing was changed: try again"}` | A scan was still saving these findings after half a second. Send the request again; after a big scan it can take a minute until it works |
+| `415 {"error":"Content-Type must be application/json"}` | The body isn't sent as JSON |
 
 ## AI assist
 

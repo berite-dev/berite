@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-27
+revision_date: 2026-12-25
 ---
 
 # Connect a coding agent (MCP)
@@ -35,7 +35,7 @@ In `read` mode, agents see only the first six tools.
 | `list_repos` | The repositories Berite may clone, and which providers have a token and a webhook. | read |
 | `list_scans` | Scans, newest first, with status, finding counts and progress. | read |
 | `get_scan` | One scan: counts, what it couldn't check, and progress. | read |
-| `list_findings` | Findings, with the same filters as the [API](../api/findings.md#list-findings), for example `status=open` and `sort=risk`. | read |
+| `list_findings` | Findings, with the filters `status`, `kind`, `reachable`, `kev`, `scan` and `sort` of the [API](../api/findings.md#list-findings), for example `status=open` and `sort=risk`. | read |
 | `get_finding` | One finding, with its triage. | read |
 | `get_fix_context` | What Berite knows to fix one finding: rule, CWE, file and line, the redacted snippet, the fix hint, and for a dependency the versions that fix it. It never reads your files; the agent already has your checkout. | read |
 | `start_scan` | Starts a scan, with the same options as the [API](../api/scans.md#start-a-scan). | on |

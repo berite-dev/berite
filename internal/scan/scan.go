@@ -521,72 +521,139 @@ func (f *findingRow) scan(row pgx.Row) error {
 		&f.KEV, &f.KEVRansomware, &f.KEVAdded, &f.EPSS, &f.EPSSPercentile, &f.Risk)
 }
 
+// findingFilter is what GET /v1/findings and GET /v1/findings/groups select findings by. One function reads it for both, so
+// a problem's number of places and the list of them always agree.
+type findingFilter struct {
+	sort  string
+	where string // SQL on finding f, status left out: " AND …"
+	args  []any  // the caller's own, then status, then where's
+	like  bool   // where keeps one problem's findings
+	copy  string // SQL on finding f: it is no place of a problem (prCopy)
+	added bool   // like, asset, account or via is set: with them there are 1,536 mixes of filters, without 64
+}
+
+// readFilter checks the parameters both lists take; a bad one → 400 already written, ok = false. args are the caller's
+// own SQL arguments ($1 …); status is the one after them.
+func readFilter(w http.ResponseWriter, r *http.Request, args ...any) (f findingFilter, ok bool) {
+	status, kind, reach := r.URL.Query().Get("status"), r.URL.Query().Get("kind"), r.URL.Query().Get("reachable")
+	kev, sort := r.URL.Query().Get("kev"), r.URL.Query().Get("sort")
+	if !slices.Contains([]string{"", "all", "open", "fixed", "ignored"}, status) {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "status must be open, fixed, ignored or all"})
+		return f, false
+	}
+	if kind != "" && kind != "all" && !slices.Contains(Kinds, kind) {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "kind must be " + strings.Join(Kinds, ", ") + " or all"})
+		return f, false
+	}
+	if !slices.Contains([]string{"", "true", "false", "unknown"}, reach) {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "reachable must be true, false or unknown"})
+		return f, false
+	}
+	if kev != "" && kev != "true" {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "kev must be true"})
+		return f, false
+	}
+	if sort != "" && sort != "risk" {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "sort must be risk"})
+		return f, false
+	}
+	var ids [2]int64
+	for i, name := range []string{"scan", "like"} {
+		if v := r.URL.Query().Get(name); v != "" {
+			id, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || id < 1 {
+				web.JSON(w, http.StatusBadRequest, map[string]string{"error": name + " must be a positive integer"})
+				return f, false
+			}
+			ids[i] = id
+		}
+	}
+	asset, account, via := r.URL.Query().Get("asset"), r.URL.Query().Get("account"), r.URL.Query().Get("via")
+	if v := asset + " " + account; !utf8.ValidString(v) || strings.ContainsRune(v, 0) { // Postgres refuses either in text
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "asset and account must be UTF-8 text without NUL"})
+		return f, false
+	}
+	if !slices.Contains([]string{"", "mcp", "vex"}, via) {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "via must be mcp or vex"})
+		return f, false
+	}
+	f = findingFilter{sort: sort, args: append(args, status), like: ids[1] > 0, copy: prCopy,
+		added: ids[1] > 0 || asset+account+via != ""}
+	and := func(cond string, arg any) { // cond ends where its argument goes
+		f.args = append(f.args, arg)
+		f.where += " AND " + cond + "$" + strconv.Itoa(len(f.args))
+	}
+	if kind != "" && kind != "all" { // a plain predicate, so even a generic plan walks finding_kind_id for one kind
+		and("f.kind = ", kind)
+	}
+	switch reach { // unknown = no verdict: Go findings govulncheck couldn't decide and every non-Go finding
+	case "true", "false":
+		f.where += " AND f.reachable = " + reach
+	case "unknown":
+		f.where += " AND f.reachable IS NULL"
+	}
+	if kev == "true" {
+		f.where += " AND f.kev"
+	}
+	if ids[0] > 0 { // what that scan saw last: the findings no later scan of the asset has seen since
+		and("f.last_seen_scan_id = ", ids[0])
+	}
+	if f.like {
+		and("(f.kind, "+problemKey+") = (SELECT f.kind, "+problemKey+" FROM finding f WHERE f.id = ", ids[1])
+		f.where += ")"
+	}
+	if asset != "" { // asked for by name, a PR/MR shows all its findings
+		and("f.asset = ", asset)
+		f.copy = "false"
+	}
+	if account != "" {
+		and("f.account = ", account)
+	}
+	switch via {
+	case "mcp":
+		f.where += " AND " + byMCP
+	case "vex":
+		f.where += " AND f.ignored_reason = 'vex'"
+	}
+	return f, true
+}
+
+// uncached are a query's arguments that keep it from staying prepared on the connection, where each mix of filters would
+// take 0.3 MB of the database's 256 MB.
+func uncached(args []any) []any { return append([]any{pgx.QueryExecModeDescribeExec}, args...) }
+
 // Findings handles GET /v1/findings?limit=100&before=<id>&status=open|fixed|ignored|all&kind=secret|dependency|iac|license|dast|sast|cloud|crypto|all
 // &reachable=true|false|unknown&kev=true&sort=risk, newest first, each with the scanners that reported it. No status/kind
 // or "all" = every one; no reachable = every one, unreachable included (nothing is hidden by default).
 // kev=true keeps findings in CISA KEV; sort=risk orders by risk (highest first, not rated last), then newest
-// first, and before is then the last row's id (the cursor is that row's risk + id).
+// first, and before is then the last row's id (the cursor is that row's risk + id). like=<id> keeps the places of the
+// problem that finding belongs to (Groups), asset= and account= those of one asset, via=mcp|vex what an agent or VEX triaged.
 func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
 	limit, before, ok := page(w, r)
 	if !ok {
 		return
 	}
-	status, kind, reach := r.URL.Query().Get("status"), r.URL.Query().Get("kind"), r.URL.Query().Get("reachable")
-	kev, sort := r.URL.Query().Get("kev"), r.URL.Query().Get("sort")
-	if !slices.Contains([]string{"", "all", "open", "fixed", "ignored"}, status) {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "status must be open, fixed, ignored or all"})
+	filter, ok := readFilter(w, r, before, limit)
+	if !ok {
 		return
 	}
-	if kind != "" && kind != "all" && !slices.Contains(Kinds, kind) {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "kind must be " + strings.Join(Kinds, ", ") + " or all"})
-		return
-	}
-	if !slices.Contains([]string{"", "true", "false", "unknown"}, reach) {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "reachable must be true, false or unknown"})
-		return
-	}
-	if kev != "" && kev != "true" {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "kev must be true"})
-		return
-	}
-	if sort != "" && sort != "risk" {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "sort must be risk"})
-		return
-	}
-	var scanID int64
-	if v := r.URL.Query().Get("scan"); v != "" {
-		if id, err := strconv.ParseInt(v, 10, 64); err == nil && id > 0 {
-			scanID = id
-		} else {
-			web.JSON(w, http.StatusBadRequest, map[string]string{"error": "scan must be a positive integer"})
-			return
-		}
-	}
-	q, args := `SELECT `+findingCols+` FROM finding f WHERE ($3 IN ('', 'all') OR f.status = $3)`, []any{before, limit, status}
+	q := `SELECT ` + findingCols + ` FROM finding f WHERE ($3 IN ('', 'all') OR f.status = $3)`
 	order := ` ORDER BY f.id DESC`
-	if sort == "risk" { // nulls last via -1 (risk is 0–100); a cursor row that is gone ends the list
+	if filter.sort == "risk" { // nulls last via -1 (risk is 0–100); a cursor row that is gone ends the list
 		// shortcut: no index, so a seq scan + top-N sort (26 ms on 50k findings); index (coalesce(risk, -1) DESC, id DESC) past ~1M
 		q += ` AND ($1::bigint = 9223372036854775807 OR (coalesce(f.risk, -1), f.id) < (SELECT coalesce(b.risk, -1), b.id FROM finding b WHERE b.id = $1))`
 		order = ` ORDER BY coalesce(f.risk, -1) DESC, f.id DESC`
 	} else {
 		q += ` AND f.id < $1`
 	}
-	if kind != "" && kind != "all" { // a plain predicate, so even a generic plan walks finding_kind_id for one kind
-		q, args = q+` AND f.kind = $4`, append(args, kind)
+	if filter.like {
+		q += " AND NOT (" + filter.copy + ")"
 	}
-	switch reach { // unknown = no verdict: Go findings govulncheck couldn't decide and every non-Go finding
-	case "true", "false":
-		q += ` AND f.reachable = ` + reach
-	case "unknown":
-		q += ` AND f.reachable IS NULL`
+	args := filter.args
+	if filter.added { // the others stay prepared: planning an ordinary list every time makes it 0.3 ms slower
+		args = uncached(args)
 	}
-	if kev == "true" {
-		q += ` AND f.kev`
-	}
-	if scanID > 0 { // what that scan saw last: the findings no later scan of the asset has seen since
-		q, args = q+` AND f.last_seen_scan_id = $`+strconv.Itoa(len(args)+1), append(args, scanID)
-	}
-	rows, err := s.Pool.Query(r.Context(), q+order+` LIMIT $2`, args...)
+	rows, err := s.Pool.Query(r.Context(), q+filter.where+order+` LIMIT $2`, args...)
 	if err != nil {
 		slog.Error("list findings", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
@@ -617,6 +684,33 @@ func (s *Service) Finding(w http.ResponseWriter, r *http.Request) {
 	web.JSON(w, http.StatusOK, &f)
 }
 
+// triage is the change PATCH /v1/findings/{id} and PATCH /v1/findings make.
+type triage struct{ Status, Reason, Note string }
+
+// bad says what is wrong with the change, "" = nothing.
+func (in triage) bad() string {
+	switch {
+	case in.Status != "ignored" && in.Status != "open":
+		return "status must be ignored or open"
+	case in.Status == "open" && (in.Reason != "" || in.Note != ""):
+		return "reason and note apply only when ignoring"
+	case in.Status == "ignored" && in.Reason != "false_positive" && in.Reason != "accepted_risk":
+		return "reason must be false_positive or accepted_risk"
+	case utf8.RuneCountInString(in.Note) > 500:
+		return "note must be at most 500 characters"
+	case strings.ContainsRune(in.Note, 0): // Postgres text cannot hold NUL
+		return "note must not contain NUL"
+	}
+	return ""
+}
+
+// setTriage (SQL; $2 status, $3 reason, $4 note) is that change on the findings the condition appended to it picks by $1.
+const setTriage = `UPDATE finding f SET
+	status = CASE WHEN $2 = 'ignored' THEN 'ignored'
+		WHEN f.status = 'ignored' THEN CASE WHEN f.fixed_at IS NOT NULL THEN 'fixed' ELSE 'open' END ELSE f.status END,
+	ignored_reason = NULLIF($3, ''), ignored_note = NULLIF($4, ''), ignored_at = CASE WHEN $2 = 'ignored' THEN now() END
+	WHERE `
+
 // Triage handles PATCH /v1/findings/{id} {"status": "ignored"|"open", "reason": …, "note": …}. Ignoring needs a
 // reason (false_positive | accepted_risk) and takes an optional note (≤ 500 characters); "open" restores an ignored
 // finding to the status it had before (fixed_at set = it was fixed and no scan has seen it since, see upsertFinding)
@@ -631,35 +725,18 @@ func (s *Service) Triage(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 		return
 	}
-	var in struct{ Status, Reason, Note string }
+	var in triage
 	// 8 KiB: 500 characters fit however they are escaped (500 emoji as \u surrogate pairs ≈ 6 KB)
 	if err := web.DecodeJSON(w, r, &in, 8<<10); err != nil {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
 		return
 	}
-	bad := ""
-	switch {
-	case in.Status != "ignored" && in.Status != "open":
-		bad = "status must be ignored or open"
-	case in.Status == "open" && (in.Reason != "" || in.Note != ""):
-		bad = "reason and note apply only when ignoring"
-	case in.Status == "ignored" && in.Reason != "false_positive" && in.Reason != "accepted_risk":
-		bad = "reason must be false_positive or accepted_risk"
-	case utf8.RuneCountInString(in.Note) > 500:
-		bad = "note must be at most 500 characters"
-	case strings.ContainsRune(in.Note, 0): // Postgres text cannot hold NUL
-		bad = "note must not contain NUL"
-	}
-	if bad != "" {
+	if bad := in.bad(); bad != "" {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": bad})
 		return
 	}
 	var f findingRow
-	err = f.scan(s.Pool.QueryRow(r.Context(), `UPDATE finding f SET
-		status = CASE WHEN $2 = 'ignored' THEN 'ignored'
-			WHEN f.status = 'ignored' THEN CASE WHEN f.fixed_at IS NOT NULL THEN 'fixed' ELSE 'open' END ELSE f.status END,
-		ignored_reason = NULLIF($3, ''), ignored_note = NULLIF($4, ''), ignored_at = CASE WHEN $2 = 'ignored' THEN now() END
-		WHERE f.id = $1 RETURNING `+findingCols, id, in.Status, in.Reason, in.Note))
+	err = f.scan(s.Pool.QueryRow(r.Context(), setTriage+`f.id = $1 RETURNING `+findingCols, id, in.Status, in.Reason, in.Note))
 	if errors.Is(err, pgx.ErrNoRows) {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
