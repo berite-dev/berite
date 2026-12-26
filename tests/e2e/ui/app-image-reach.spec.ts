@@ -152,18 +152,18 @@ test('Reachability filter: Any by default = every finding; Reachable / Not reach
   }
   // detail of a reachable and a not-reachable finding
   for (const f of [want.true[0], want.false[0]]) {
-    await page.goto(`/app/#/findings?status=all&f=${f.id}`);
+    await page.goto(`/app/#/findings?view=all&status=all&f=${f.id}`);
     await expect(detail(page).getByRole('heading', { level: 2 })).toHaveText(f.title);
     await expect(dd(detail(page), 'Reachability')).toContainText(f.reachable ? 'Reachable: govulncheck found a call path' : 'Not reachable: govulncheck found no call');
     if (OUT) await page.screenshot({ path: `${OUT}/image-reach-${f.reachable}-1280.png`, fullPage: true });
   }
   // unknown: no Reachability line at all (no guess)
-  await page.goto(`/app/#/findings?status=all&f=${want.unknown[0].id}`);
+  await page.goto(`/app/#/findings?view=all&status=all&f=${want.unknown[0].id}`);
   await expect(detail(page).getByRole('heading', { level: 2 })).toHaveText(want.unknown[0].title);
   await expect(dd(detail(page), 'Reachability')).toHaveCount(0);
   await axe0(page, 'finding detail');
   await page.setViewportSize({ width: 375, height: 800 });
-  await page.goto('/app/#/findings?status=all&reachable=false');
+  await page.goto('/app/#/findings?view=all&status=all&reachable=false');
   await ready(page);
   await noHScroll(page);
   await axe0(page, 'findings reachable=false 375');

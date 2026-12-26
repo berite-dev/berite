@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-10
+revision_date: 2026-12-26
 ---
 
 # What is Berite?
@@ -8,11 +8,11 @@ Berite runs open-source security scanners for you, on your own server, and merge
 
 You point it at a folder of code, a Git repository, a container image, a web app or a cloud account. Berite starts the scanners that fit, each one in its own locked-down container, and collects what they report. When two scanners find the same problem, you see one finding that names both of them. When you scan again, Berite tells you what is new, what you fixed and what came back.
 
-<a href="assets/screens/hero-light.webp"><picture><source media="(max-width: 600px)" srcset="assets/screens/hero-mobile-light.webp 1.5x"><img src="assets/screens/hero-light.webp#only-light" alt="The Berite app: open findings counted by severity, the filters, the list of findings with the scanners that reported them, and the details of a dependency finding merged from two scanners"></picture></a>
-<a href="assets/screens/hero-dark.webp"><picture><source media="(max-width: 600px)" srcset="assets/screens/hero-mobile-dark.webp 1.5x"><img src="assets/screens/hero-dark.webp#only-dark" alt="The Berite app: open findings counted by severity, the filters, the list of findings with the scanners that reported them, and the details of a dependency finding merged from two scanners"></picture></a>
+<a href="assets/screens/hero-light.webp"><picture><source media="(max-width: 600px)" srcset="assets/screens/hero-mobile-light.webp 1.5x"><img src="assets/screens/hero-light.webp#only-light" alt="The Berite app: open problems counted by severity, the Filters button, the list of problems with how many places each is in, and the places of a vulnerable package, grouped by CVE"></picture></a>
+<a href="assets/screens/hero-dark.webp"><picture><source media="(max-width: 600px)" srcset="assets/screens/hero-mobile-dark.webp 1.5x"><img src="assets/screens/hero-dark.webp#only-dark" alt="The Berite app: open problems counted by severity, the Filters button, the list of problems with how many places each is in, and the places of a vulnerable package, grouped by CVE"></picture></a>
 
 !!! info "Status"
-    Berite is at version 0.14.0. It's early, so expect rough edges and breaking changes before 1.0. Features that don't exist yet are marked **Planned** or **Coming soon**. <!-- x-release-please-version -->
+    Berite is at version 0.15.0. It's early, so expect rough edges and breaking changes before 1.0. Features that don't exist yet are marked **Planned** or **Coming soon**. <!-- x-release-please-version -->
 
 ## Choose your path
 

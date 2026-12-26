@@ -1,10 +1,12 @@
 <script setup>
-import { ref, computed, watch, watchEffect, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, watchEffect, onMounted, onUpdated, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, all, triage, getRepos, usePoll } from '../api.js'
-import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal, VERDICTS, focusId } from '../format.js'
+import { api, all, triage, getRepos, usePoll, apiDown } from '../api.js'
+import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal, VERDICTS, focusId, problemFacts } from '../format.js'
+import { useProblems, isCloud, MOST } from '../problems.js'
 import AiAnswer from '../components/AiAnswer.vue'
 import OpenProject from '../components/OpenProject.vue'
+import Places from '../components/Places.vue'
 import Taiga from '../components/Taiga.vue'
 
 // the severity cards: DAST's info findings get one too, so the cards add up to the list
@@ -20,12 +22,14 @@ const limit = ref(100)
 
 // open and ignored first (the default view; the count of MCP ignores reads ignored), fixed only once the view asks for it
 async function load() {
+  if (problems.value) return // the problems list reads its own
   const want = ['open', 'ignored', ...(['fixed', 'all'].includes(q.value.status) ? ['fixed'] : [])].filter((s) => !got.value.includes(s))
   error.value = '' // first: after a failed fixed load the open view has nothing left to load
   if (!want.length) return
   if (!got.value.length) getRepos().catch(() => {}) // without it a self-hosted host reads as GitLab
   try {
     const [s, ...f] = await Promise.all([got.value.length ? scans.value : all('/v1/scans', 'scans'), ...want.map((st) => all(`/v1/findings?status=${st}`, 'findings'))])
+    if (problems.value) return // the reader has switched views meanwhile
     scans.value = s
     // by id: a finding restored to fixed here is already in the list when the fixed ones arrive
     store.value = [...new Map([...store.value, ...f.flat()].map((x) => [x.id, x])).values()]
@@ -55,9 +59,17 @@ const widthSheet = new CSSStyleSheet()
 document.adoptedStyleSheets = [...document.adoptedStyleSheets, widthSheet]
 onUnmounted(() => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== widthSheet) })
 const workW = ref(0)
-const ro = new ResizeObserver(([e]) => { workW.value = e.contentRect.width })
+const ro = new ResizeObserver(([e]) => { workW.value = e.contentRect.width; onScroll() })
 watch(work, (el, old) => { if (old) ro.unobserve(old); if (el) ro.observe(el) })
 onUnmounted(() => ro.disconnect())
+// a problem's places end at the window's edge however far the page is scrolled, so their Ignore button is always in sight
+const placesTop = ref(16)
+function onScroll() { if (work.value) placesTop.value = Math.max(16, Math.min(innerHeight - 256, Math.round(work.value.getBoundingClientRect().top))) }
+onMounted(() => { addEventListener('scroll', onScroll, { passive: true }); addEventListener('resize', onScroll) })
+onUnmounted(() => { removeEventListener('scroll', onScroll); removeEventListener('resize', onScroll) })
+// what stands above the list moves it too: the filters, the summary's lines and the messages, all drawn here, and App.vue's one
+onUpdated(onScroll)
+watch(apiDown, onScroll, { flush: 'post' })
 const detailMax = computed(() => Math.max(DETAIL_MIN, Math.floor(workW.value) - 436)) // the list keeps 420px + the divider
 // the width on screen: the CSS clamps a stored width to the room left, and the splitter must announce that one
 const detailNow = computed(() => Math.min(detailMax.value, Math.max(DETAIL_MIN, detailW.value)))
@@ -83,7 +95,7 @@ function keyDetail(e) {
 async function expand() {
   expanded.value = true
   await nextTick()
-  document.getElementById('detail-title')?.focus()
+  document.getElementById(selected.value ? 'detail-title' : 'places-title')?.focus()
 }
 
 // The list's columns: dragging the edge between two (or the arrow keys on it) moves width from one to the other, so the
@@ -91,8 +103,9 @@ async function expand() {
 // Finding on screen, the browser sizes them. Text wraps in a column dragged narrow. No-drag way to a cut text (WCAG 2.5.7): the row's detail has it whole.
 const COLS = { severity: ['Severity', 88, ''], finding: ['Finding', 200, ''], location: ['Location', 110, 'c-loc'], source: ['Reported by', 94, 'c-src'],
   seen: ['Last seen', 110, 'c-seen n'], status: ['Status', 80, 'c-status'] } // name, narrowest px, class
-const colMin = (k) => COLS[k][1]
-const cols = computed(() => Object.entries(COLS).filter(([k]) => k !== 'status' || q.value.status !== 'open'))
+const PROBLEM_COLS = { severity: COLS.severity, finding: ['Problem', 200, ''], places: ['Places', 110, 'c-places'], newest: ['Newest place', 116, 'c-newest n'] }
+const colMin = (k) => (COLS[k] ?? PROBLEM_COLS[k])[1]
+const cols = computed(() => (problems.value ? Object.entries(PROBLEM_COLS) : Object.entries(COLS).filter(([k]) => k !== 'status' || q.value.status !== 'open')))
 const colStore = ref(null) // px by column, as the reader left them
 try { colStore.value = JSON.parse(localStorage.getItem('berite.columns')) } catch { /* not ours: automatic */ }
 const head = ref(null)
@@ -114,7 +127,7 @@ const colFit = computed(() => {
   const scale = Math.min(1, room / (extra.reduce((a, b) => a + b, 0) || 1))
   return ks.map((k, i) => [k, Math.floor(colMin(k) + extra[i] * scale)])
 })
-watchEffect(() => widthSheet.replaceSync(`.work { --detail-w: ${detailW.value}px; }`
+watchEffect(() => widthSheet.replaceSync(`.work { --detail-w: ${detailW.value}px; } #places { --detail-top: ${placesTop.value}px; }`
   + (colFit.value ?? []).map(([k, w]) => `.list.sized th[data-col="${k}"] { width: ${w}px; }`).join('')))
 // column → the one after it on screen; the last has no edge, nor have the two columns of a narrow list
 const colNext = computed(() => { const ks = Object.keys(colNow.value); return ks.length < 3 ? {} : Object.fromEntries(ks.slice(0, -1).map((k, i) => [k, ks[i + 1]])) })
@@ -146,9 +159,111 @@ const q = computed(() => {
 watch(() => q.value.status, load)
 function setQ(patch) {
   const next = { ...route.query, ...patch }
+  if (patch.f === '' && !('p' in patch)) next.p = '' // a filter that closes the finding closes the problem too
   for (const k of Object.keys(next)) if (next[k] === '' || next[k] == null) delete next[k]
   if (Object.keys(patch).some((k) => k !== 'f')) limit.value = 100 // a new filter or order starts at the first page
   return router.replace({ query: next })
+}
+
+// ---- one row per problem (the default) or per finding (?view=all). ?p= is the problem whose places are shown, by any of
+// its findings' ids; ?f= a finding, in both views
+const problems = computed(() => q.value.view !== 'all')
+const { data, error: listError, slow, loading, limit: asked, assets: menu, load: reload, more, problem } = useProblems(q, problems, wide, scans)
+// The filter menus stand in one row while the content area is wide enough, which the open navigation narrows too. Else they
+// fold behind a button that says how many aren't at their default, so a filtered list never passes for the whole one.
+// The 20px between the two limits are more than a scrollbar: one that comes or goes with the switch can't undo it.
+const folded = ref(true)
+watch(workW, (w) => { if (w < 1100) folded.value = true; else if (w >= 1120) folded.value = false })
+const menusOpen = ref(false)
+const menusSet = computed(() => ['repo', 'kind', 'reachable', 'kev', 'via', 'sort'].filter((k) => q.value[k]).length + (q.value.status !== 'open') + !problems.value)
+watch(slow, (s) => { if (s) menusOpen.value = true }) // they are the way out
+watch(folded, (f) => { // the focus survives the switch
+  if (f && document.activeElement.closest('#menus')) menusOpen.value = true
+  if (!f && document.activeElement.id === 'unfold') nextTick(() => document.querySelector('#menus select').focus())
+})
+const total = computed(() => data.value?.total)
+const loaded = computed(() => !!(problems.value ? total.value : findings.value)) // of the view that is on
+const listShown = computed(() => loaded.value || !listError.value) // a ticket's finding opens even when the list took too long
+/** 100 more rows; the button keeps the focus, and once it is gone the first new row has it. */
+async function showMore() {
+  if (loading.value) return // aria-disabled, not disabled
+  const n = data.value.groups.length
+  await more()
+  await nextTick()
+  if (document.activeElement === document.body) document.querySelectorAll('.list [data-id] .rowbtn')[n]?.focus()
+}
+const shownStatus = computed(() => new URLSearchParams(data.value?.filters).get('status') ?? 'open') // of the rows on screen
+const matching = computed(() => (q.value.sev ? total.value?.[q.value.sev] : total.value?.groups) ?? 0)
+const picked = computed(() => menu.value.find((a) => a.label === q.value.repo) ?? menu.value.find((a) => a.shared === q.value.repo))
+const labelOf = (f) => menu.value.find((a) => a.asset === f.asset && (a.account ?? null) === (f.account ?? null))?.label ?? assetOf({ ...f, kind: isCloud(f) ? 'cloud' : '' }, scans.value)
+watch(problems, () => { store.value = []; got.value = []; error.value = ''; load() }) // each view reads its own list, so a change in one shows in the other
+// the finding of ?f= (a link in a ticket), by its id: the list has no findings
+const openError = ref('')
+const opening = computed(() => problems.value && !!q.value.f && !selected.value && !openError.value)
+watch([() => q.value.f, problems], async ([id, on]) => {
+  openError.value = ''
+  if (!on || !id || store.value.some((x) => String(x.id) === id)) return
+  try {
+    const f = await (await api(`/v1/findings/${encodeURIComponent(id)}`)).json()
+    if (q.value.f === id && problems.value) store.value = [f]
+  } catch (e) {
+    if (e.status !== 401 && q.value.f === id) openError.value = e.status === 404 ? `There is no finding ${id}.` : `Couldn't load finding ${id}: ${e.message}.`
+  }
+}, { immediate: true })
+const problemRows = computed(() => {
+  const rows = data.value?.groups ?? []
+  const named = rows.map((g) => reveal(findingTitle(g)))
+  const twins = named.reduce((m, t) => m.set(t, (m.get(t) ?? 0) + 1), new Map())
+  const out = rows.map((g, i) => {
+    const facts = problemFacts(g, shownStatus.value, twins.get(named[i]) > 1)
+    // a single place says where it is, several say how many and in what
+    const [places, inWhat] = g.places === 1 ? [where({ ...g.place, kind: g.kind }) || '—', reveal(labelOf(g.place))] : [plural(g.places, 'place'), inWords(g)]
+    return { ...g, title: named[i], facts, where: places, inWhat, name: `${[named[i], ...facts.map(([t]) => t), places].join(', ')} in ${inWhat}` }
+  })
+  const n = out.reduce((m, r) => m.set(r.name, (m.get(r.name) ?? 0) + 1), new Map())
+  return out.map((r) => (n.get(r.name) > 1 ? { ...r, name: `${r.name}, finding ${r.id}` } : r)) // two keys on one line of one file
+})
+function pin() { if (problem.value && q.value.p !== problem.value.pid) return setQ({ p: problem.value.pid }) } // the first row's places stay when the list changes
+async function pickProblem(g) {
+  await setQ({ p: String(g.id), f: '' })
+  if (!wide.value) window.scrollTo(0, 0)
+  focusId('places-title')
+}
+async function openPlace(f) {
+  store.value = [f]
+  await setQ({ p: problem.value.pid, f: String(f.id) })
+  if (!wide.value) window.scrollTo(0, 0)
+  focusId('detail-title')
+}
+const placesPanel = ref(null)
+let wanted = null // the focus waits for a panel that is still being read: a place's id, or '' for its heading
+watch(placesPanel, (p) => {
+  if (!p || wanted === null) return
+  if ([document.body, document.getElementById('main')].includes(document.activeElement)) p.show(wanted) // else the reader has moved on
+  wanted = null
+})
+/** Without a filter; the panel is built anew, so the button that had the focus is gone. */
+function showAll() {
+  wanted = ''
+  setQ({ repo: '', kind: '', sev: '', reachable: '', kev: '', via: '', scan: '', status: 'all', p: problem.value.pid })
+}
+/** Back from a finding to the places of its problem, or from those to the list, with focus on where the reader came from. */
+async function backProblem() {
+  const id = q.value.f
+  if (id) {
+    await setQ({ f: '', p: q.value.p || id }) // any of its findings names a problem
+    await nextTick()
+    const place = document.querySelector(`[data-place="${CSS.escape(id)}"]`)
+    if (place) place.focus()
+    else if (placesPanel.value) placesPanel.value.show(id)
+    else { wanted = id; document.getElementById('main').focus() }
+    return
+  }
+  const row = problem.value.row?.id // ?p= may be any of its findings
+  if (expanded.value) expanded.value = false
+  else if (!wide.value) await setQ({ p: '' })
+  await nextTick()
+  ;(document.querySelector(`.list [data-id="${row}"] .rowbtn`) ?? document.getElementById('main'))?.focus()
 }
 
 // a fresh memo each run, so the labels still follow gitHosts once GET /v1/repos answers
@@ -166,16 +281,17 @@ const scoped = computed(() => rows.value.filter((r) =>
   (!q.value.reachable || reachKey(r) === q.value.reachable) && (q.value.kev !== 'true' || r.kev === true) &&
   (q.value.via === 'vex' ? r.ignored_reason === 'vex' : q.value.via !== 'mcp' || viaMcp(r)) && (q.value.status === 'all' || r.status === q.value.status)))
 // security: a mass ignore by an agent must not just vanish from the open view; counted over every finding
-const mcpIgnored = computed(() => rows.value.filter((r) => viaMcp(r) === 'ignored').length)
+const mcpIgnored = computed(() => (problems.value ? menu.value.reduce((n, a) => n + a.mcp_ignored, 0) : rows.value.filter((r) => viaMcp(r) === 'ignored').length))
 const counts = computed(() => Object.fromEntries(LEDGER.map((s) => [s, scoped.value.filter((r) => r.severity === s).length])))
 // sort=risk: Grype's risk first, not rated (null) last, then the default order
 const byRisk = (a, b) => (q.value.sort === 'risk' ? (b.risk ?? -1) - (a.risk ?? -1) : 0)
 const shown = computed(() => scoped.value.filter((r) => !q.value.sev || r.severity === q.value.sev)
   .sort((a, b) => byRisk(a, b) || sevRank(a.severity) - sevRank(b.severity) || b.last_seen.localeCompare(a.last_seen) || b.id - a.id))
 const visible = computed(() => shown.value.slice(0, limit.value))
-const selected = computed(() => (q.value.f ? rows.value.find((r) => String(r.id) === q.value.f) : wide.value ? shown.value[0] : null) ?? null)
-// a filter or another finding is about the list, so Expand gives way to it (a triage keeps both and stays expanded)
-watch([() => Object.entries(route.query).filter(([k]) => k !== 'f').join(), () => selected.value?.id], () => { expanded.value = false })
+const selected = computed(() => (q.value.f ? rows.value.find((r) => String(r.id) === q.value.f) : wide.value && !problems.value ? shown.value[0] : null) ?? null)
+// a filter or another finding is about the list, so Expand gives way to it (a triage keeps both and stays expanded);
+// a problem and its places share the panel, so opening a place stays expanded too
+watch([() => Object.entries(route.query).filter(([k]) => !['f', 'p'].includes(k)).join(), () => (problems.value ? problem.value?.pid : selected.value?.id)], () => { expanded.value = false })
 
 // a deep link (?f=) to a row past the first page: show enough pages to include it, so it is selected and Back can focus it
 watch(() => shown.value.findIndex((r) => String(r.id) === q.value.f), (i) => {
@@ -186,16 +302,29 @@ watch(() => shown.value.findIndex((r) => String(r.id) === q.value.f), (i) => {
 
 // a DAST finding's asset is a target (a URL), not a repository; a cloud finding's is a cloud account; an image scan's
 // is the image ref (a scan's `image`); an SBOM import's is sbom://<product>
-const SCOPES = [['repository', 'repositories'], ['target', 'targets'], ['cloud account', 'cloud accounts'], ['image', 'images'], ['SBOM product', 'SBOM products']]
+const SCOPES = [['repository', 'repositories'], ['target', 'targets'], ['cloud account', 'cloud accounts'], ['image', 'images'], ['SBOM product', 'SBOM products'], ['cluster', 'clusters']] // cluster: only in the problems list
 const images = computed(() => new Set(scans.value.map((s) => s.image).filter(Boolean)))
+const targets = computed(() => new Set(scans.value.map((s) => s.target).filter(Boolean)))
 const scopeOf = (r) => (r.kind === 'dast' ? 1 : r.kind === 'cloud' ? 2 : r.kind === 'crypto' || images.value.has(r.asset) ? 3 : r.asset.startsWith('sbom://') ? 4 : 0)
+const scopeOfAsset = (a) => (a.asset === 'kubernetes' ? 5 : isCloud(a) ? 2 : targets.value.has(a.asset) ? 1 : scopeOf(a))
 const scopeWord = (k) => SCOPES[k][0].replace(/^./, (c) => c.toUpperCase())
 const assets = (rs, k) => new Set(rs.filter((r) => scopeOf(r) === k).map((r) => r.repo)).size
-const present = computed(() => { const k = SCOPES.map((_, i) => i).filter((i) => assets(rows.value, i)); return k.length ? k : [0] })
+// the assets of a list of findings (or of the menu), counted per scope; a pull request counts as its repository
+const perScope = (list) => { const m = SCOPES.map(() => new Set()); for (const a of list) m[scopeOfAsset(a)].add(`${a.asset.split('#pr/')[0]} ${a.account ?? ''}`); return m.map((s) => s.size) }
+const inScope = computed(() => perScope(menu.value.filter((a) => a.places)))
+const present = computed(() => { const k = SCOPES.map((_, i) => i).filter((i) => (problems.value ? inScope.value[i] : assets(rows.value, i))); return k.length ? k : [0] })
 const words = (xs, and) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} ${and} ${xs.at(-1)}` : xs[0])
+const spread = (sizes) => words(SCOPES.map(([one, many], k) => sizes[k] && plural(sizes[k], one, many)).filter(Boolean), 'and') ?? ''
+/** A problem's assets in words, "2 images": from all its places, or from its row, whose count doesn't say which they are, so a possible mix is "assets". */
+const inWords = (g, places) => {
+  if (places) return spread(perScope(places))
+  const k = g.assets === 1 || ['dast', 'cloud', 'crypto', 'sast'].includes(g.kind) ? scopeOfAsset({ ...g.place, kind: g.kind }) : present.value.length === 1 ? present.value[0] : -1
+  return plural(g.assets, ...(SCOPES[k] ?? ['asset']))
+}
 // one kind names it; mixed kinds get the neutral word, as five kinds would not fit the filter's label
-const scopeLabel = computed(() => (present.value.length > 1 ? 'Asset' : scopeWord(present.value[0])))
-const scopeAll = computed(() => `All ${present.value.length > 1 ? 'assets' : SCOPES[present.value[0]][1]}`)
+const mixed = computed(() => present.value.length > 1 || (problems.value && !menu.value.length)) // no assets yet: not known
+const scopeLabel = computed(() => (mixed.value ? 'Asset' : scopeWord(present.value[0])))
+const scopeAll = computed(() => `All ${mixed.value ? 'assets' : SCOPES[present.value[0]][1]}`)
 
 const statusWord = { open: 'open', fixed: 'fixed', ignored: 'ignored', all: '' }
 const summary = computed(() => {
@@ -205,6 +334,16 @@ const summary = computed(() => {
   const top = LEDGER.find((s) => counts.value[s])
   return `${[n.toLocaleString('en'), statusWord[q.value.status], n === 1 ? 'finding' : 'findings'].filter(Boolean).join(' ')} ${scope}` +
     (top ? `; the most severe is ${top}.` : '.')
+})
+// "9 problems in 64 open places across 4 repositories and 1 cluster". The assets follow only the status filter, so any
+// other filter leaves them out
+const problemSummary = computed(() => {
+  const t = total.value, word = statusWord[shownStatus.value]
+  if (!t) return ''
+  if (!t.groups) return `No ${[word, 'problems'].filter(Boolean).join(' ')}${data.value.filters === `status=${shownStatus.value}` ? '' : ' match these filters'}.`
+  const across = spread(inScope.value)
+  const scope = data.value.repo ? ` in ${reveal(picked.value?.label ?? data.value.repo)}` : data.value.filters === `status=${shownStatus.value}` && across ? ` across ${across}` : ''
+  return `${plural(t.groups, 'problem')} in ${plural(t.places, [word, 'place'].filter(Boolean).join(' '))}${scope}; the most severe is ${LEDGER.find((s) => t[s])}.`
 })
 
 const sourcesText = (f) => (f.sources.length > 1 ? `${f.sources.length} sources` : f.sources[0]?.scanner ?? f.scanner)
@@ -270,6 +409,7 @@ async function setStatus(body) {
     const next = await triage(id, body)
     await setQ({ f: String(id) }) // first: the status filter may hide it now, and the detail must stay on it
     store.value = store.value.map((x) => (x.id === id ? next : x))
+    if (problems.value) { reload(); placesPanel.value?.reload() }
     form.value = null
     triageDone.value = next.status === 'ignored' ? `Ignored as ${REASONS[next.ignored_reason]}. Later scans keep it ignored.` : `Restored. It is ${next.status} again.`
     focusId(next.status === 'ignored' ? 'restore-btn' : 'ignore-btn')
@@ -338,6 +478,7 @@ async function pick(f) {
 }
 // Back to findings, or Esc in the detail: focus returns to the picked row; a wide screen keeps the finding open
 async function back() {
+  if (problems.value) return backProblem()
   const id = String(selected.value?.id)
   if (expanded.value) {
     expanded.value = false // the list is back in the DOM only once it has rendered
@@ -351,13 +492,20 @@ async function back() {
 </script>
 
 <template>
-  <div :class="{ 'has-detail': selected && !wide }">
+  <div :class="{ 'has-detail': (selected || problem || opening) && !wide }">
     <div class="title-row">
       <div>
         <h1>Findings</h1>
         <p class="sub">
-          <template v-if="findings">{{ summary }}</template>
-          <span v-else-if="!error" class="skel" />
+          <template v-if="loaded">{{ problems ? problemSummary : summary }}</template>
+          <span v-else-if="!error && !listError" class="skel" />
+        </p>
+        <p v-if="problems && data?.pr_copies" class="sub">{{ data.pr_copies === 1 ? '1 more finding is a copy of one of these in an open pull request.' : `${data.pr_copies.toLocaleString('en')} more findings are copies of these in open pull requests.` }}
+          <button class="link" type="button" @click="setQ({ view: 'all', f: '' })">Show every finding</button>
+        </p>
+        <!-- no control sets it, so a link with ?scan= says what it hides -->
+        <p v-if="problems && q.scan" class="sub">Only findings that <RouterLink :to="`/scans/${q.scan}`">scan {{ q.scan }}</RouterLink> was the last to see.
+          <button class="link" type="button" @click="setQ({ scan: '', f: '' })">Show all</button>
         </p>
         <p v-if="mcpIgnored" class="sub">{{ plural(mcpIgnored, 'finding') }} ignored over MCP by an agent.
           <button class="link" type="button" @click="setQ({ repo: '', kind: '', sev: '', reachable: '', kev: '', via: 'mcp', status: 'ignored', f: '' })">Show {{ mcpIgnored === 1 ? 'it' : 'them' }}</button>
@@ -368,7 +516,7 @@ async function back() {
     <p v-if="error" class="banner" role="alert">{{ error }} <button class="link" type="button" @click="load">Retry</button></p>
 
     <!-- no scans: fixed findings aren't loaded in the open view, so an empty list alone doesn't mean none yet -->
-    <template v-else-if="findings && !findings.length && !scans.length">
+    <template v-else-if="loaded && !scans.length && !(problems ? menu.length || total.groups : findings.length)">
       <div class="panel empty">
         <strong>No findings yet</strong>
         <p>Scan a repository, a web app, a cloud account or a Kubernetes cluster, and its secrets, vulnerable dependencies, IaC misconfigurations, license issues, web vulnerabilities, code issues and cloud misconfigurations show up here.</p>
@@ -377,88 +525,110 @@ async function back() {
     </template>
 
     <template v-else>
+      <!-- the filters stay under it: they are the way out of a list that took too long -->
+      <p v-if="listError" class="banner" role="alert">{{ listError }} <button class="link" type="button" @click="reload">Retry</button></p>
+      <p v-if="openError" class="banner" role="alert">{{ openError }}</p>
       <div class="ledger" role="group" aria-label="Filter by severity">
         <button type="button" :aria-pressed="!q.sev" @click="setQ({ sev: '' })">
           <span class="label">All</span>
-          <span v-if="findings" class="value">{{ scoped.length.toLocaleString('en') }}</span>
+          <span v-if="loaded" class="value">{{ (problems ? total.groups : scoped.length).toLocaleString('en') }}</span>
+          <span v-else-if="listError" class="value zero">—</span>
           <span v-else class="skel short" />
         </button>
         <button v-for="s in LEDGER" :key="s" type="button" :aria-pressed="q.sev === s"
           @click="setQ({ sev: q.sev === s ? '' : s })">
           <span class="label">{{ s[0].toUpperCase() + s.slice(1) }}</span>
-          <span v-if="findings" class="value" :class="counts[s] ? sevClass(s) : 'zero'">{{ counts[s].toLocaleString('en') }}</span>
+          <span v-if="loaded" class="value" :class="(problems ? total : counts)[s] ? sevClass(s) : 'zero'">{{ (problems ? total : counts)[s].toLocaleString('en') }}</span>
+          <span v-else-if="listError" class="value zero">—</span>
           <span v-else class="skel short" />
         </button>
       </div>
 
-      <div class="filters">
-        <label class="filter">{{ scopeLabel }}
-          <select class="select" :value="q.repo" @change="setQ({ repo: $event.target.value, f: '' })">
-            <option value="">{{ scopeAll }}</option>
-            <option v-for="[r, n] in repos" :key="r" :value="r">{{ r }} ({{ n }})</option>
-          </select>
-        </label>
-        <label class="filter">Kind
-          <select class="select" :value="q.kind" @change="setQ({ kind: $event.target.value, f: '' })">
-            <option value="">All kinds</option>
-            <option value="secret">Secrets</option>
-            <option value="dependency">Dependencies</option>
-            <option value="iac">IaC</option>
-            <option value="license">Licenses</option>
-            <option value="dast">DAST</option>
-            <option value="sast">Code</option>
-            <option value="cloud">Cloud</option>
-            <option value="crypto">Crypto</option>
-          </select>
-        </label>
-        <!-- govulncheck's verdict on Go dependency findings; the default lists every finding -->
-        <label class="filter">Reachability
-          <select class="select" :value="q.reachable" @change="setQ({ reachable: $event.target.value, f: '' })">
-            <option value="">Any</option>
-            <option value="true">Reachable</option>
-            <option value="false">Not reachable</option>
-            <option value="unknown">Unknown</option>
-          </select>
-        </label>
-        <!-- CISA KEV entries only; the API's ?kev=true -->
-        <label class="filter">Exploits
-          <select class="select" :value="q.kev" @change="setQ({ kev: $event.target.value, f: '' })">
-            <option value="">Any</option>
-            <option value="true">Known exploited</option>
-          </select>
-        </label>
-        <label class="filter">Status
-          <select class="select" :value="q.status" @change="setQ({ status: $event.target.value, f: '' })">
-            <option value="open">Open</option>
-            <option value="fixed">Fixed</option>
-            <option value="ignored">Ignored</option>
-            <option value="all">Any status</option>
-          </select>
-        </label>
-        <!-- findings an agent ignored or restored over MCP (the note's "[via MCP] " mark), or that a VEX statement ignores -->
-        <label class="filter">Triage
-          <select class="select" :value="q.via" @change="setQ({ via: $event.target.value, f: '' })">
-            <option value="">Any</option>
-            <option value="mcp">Via MCP</option>
-            <option value="vex">Ignored by VEX</option>
-          </select>
-        </label>
-        <!-- the default stays most severe first; ?sort=risk as the API spells it -->
-        <label class="filter">Order
-          <select class="select" :value="q.sort" @change="setQ({ sort: $event.target.value })">
-            <option value="">Most severe first</option>
-            <option value="risk">Most urgent first</option>
-          </select>
-        </label>
+      <div class="filters" :class="{ folded }">
+        <button v-if="folded" id="unfold" class="btn unfold" type="button" aria-controls="menus" :aria-expanded="menusOpen" @click="menusOpen = !menusOpen">{{ menusSet ? `Filters (${menusSet})` : 'Filters' }}</button>
+        <div id="menus" :hidden="folded && !menusOpen">
+          <label v-if="problems" class="filter">{{ scopeLabel }}
+            <select class="select" :value="picked?.label ?? q.repo" @change="setQ({ repo: $event.target.value, f: '' })">
+              <option value="">{{ scopeAll }}</option>
+              <option v-if="q.repo && !picked" :value="q.repo">{{ reveal(q.repo) }}</option>
+              <option v-for="a in menu.filter((x) => x.places || x === picked)" :key="a.label" :value="a.label">{{ reveal(a.label) }} ({{ a.places.toLocaleString('en') }})</option>
+            </select>
+          </label>
+          <label v-else class="filter">{{ scopeLabel }}
+            <select class="select" :value="q.repo" @change="setQ({ repo: $event.target.value, f: '' })">
+              <option value="">{{ scopeAll }}</option>
+              <option v-for="[r, n] in repos" :key="r" :value="r">{{ r }} ({{ n }})</option>
+            </select>
+          </label>
+          <label class="filter">Kind
+            <select class="select" :value="q.kind" @change="setQ({ kind: $event.target.value, f: '' })">
+              <option value="">All kinds</option>
+              <option value="secret">Secrets</option>
+              <option value="dependency">Dependencies</option>
+              <option value="iac">IaC</option>
+              <option value="license">Licenses</option>
+              <option value="dast">DAST</option>
+              <option value="sast">Code</option>
+              <option value="cloud">Cloud</option>
+              <option value="crypto">Crypto</option>
+            </select>
+          </label>
+          <!-- govulncheck's verdict on Go dependency findings; the default lists every finding -->
+          <label class="filter">Reachability
+            <select class="select" :value="q.reachable" @change="setQ({ reachable: $event.target.value, f: '' })">
+              <option value="">Any</option>
+              <option value="true">Reachable</option>
+              <option value="false">Not reachable</option>
+              <option value="unknown">Unknown</option>
+            </select>
+          </label>
+          <!-- CISA KEV entries only; the API's ?kev=true -->
+          <label class="filter">Exploits
+            <select class="select" :value="q.kev" @change="setQ({ kev: $event.target.value, f: '' })">
+              <option value="">Any</option>
+              <option value="true">Known exploited</option>
+            </select>
+          </label>
+          <label class="filter">Status
+            <select class="select" :value="q.status" @change="setQ({ status: $event.target.value, f: '' })">
+              <option value="open">Open</option>
+              <option value="fixed">Fixed</option>
+              <option value="ignored">Ignored</option>
+              <option value="all">Any status</option>
+            </select>
+          </label>
+          <!-- findings an agent ignored or restored over MCP (the note's "[via MCP] " mark), or that a VEX statement ignores -->
+          <label class="filter">Triage
+            <select class="select" :value="q.via" @change="setQ({ via: $event.target.value, f: '' })">
+              <option value="">Any</option>
+              <option value="mcp">Via MCP</option>
+              <option value="vex">Ignored by VEX</option>
+            </select>
+          </label>
+          <!-- the default stays most severe first; ?sort=risk as the API spells it -->
+          <label class="filter">Order
+            <select class="select" :value="q.sort" @change="setQ({ sort: $event.target.value })">
+              <option value="">Most severe first</option>
+              <option value="risk">Most urgent first</option>
+            </select>
+          </label>
+          <label class="filter">View
+            <select class="select" :value="problems ? '' : 'all'" @change="setQ({ view: $event.target.value, f: '' })">
+              <option value="">Problems</option>
+              <option value="all">Every finding</option>
+            </select>
+          </label>
+        </div>
         <p class="count" aria-live="polite">
-          <template v-if="findings">{{ shown.length ? `1–${visible.length} of ${shown.length.toLocaleString('en')}` : 'None' }}</template>
+          <template v-if="problems">{{ loading ? 'Loading…' : !total ? '' : problemRows.length ? `1–${problemRows.length.toLocaleString('en')} of ${matching.toLocaleString('en')}` : 'None' }}</template>
+          <template v-else-if="findings">{{ shown.length ? `1–${visible.length} of ${shown.length.toLocaleString('en')}` : 'None' }}</template>
         </p>
       </div>
 
-      <div ref="work" class="work" :class="{ full: expanded && selected }">
-        <div class="list panel" :class="{ sized: colFit }">
+      <div ref="work" class="work" :class="{ full: (expanded || !listShown) && (selected || problem) }">
+        <div v-if="listShown" class="list panel" :class="{ sized: colFit }" :aria-busy="problems && loading ? 'true' : null">
           <table>
-            <caption class="sr-only">Findings, {{ q.sort === 'risk' ? 'most urgent' : 'most severe' }} first. Choose one to see its details.</caption>
+            <caption class="sr-only">{{ problems ? 'Problems' : 'Findings' }}, {{ q.sort === 'risk' ? 'most urgent' : 'most severe' }} first. Choose one to see its {{ problems ? 'places' : 'details' }}.</caption>
             <thead>
               <tr ref="head">
                 <th v-for="[k, [name, , cls]] in cols" :key="k" v-col scope="col" :class="cls" :data-col="k" :aria-labelledby="`col-${k}`">
@@ -471,8 +641,28 @@ async function back() {
                 </th>
               </tr>
             </thead>
-            <tbody v-if="!findings">
+            <tbody v-if="!loaded">
               <tr v-for="i in 8" :key="i"><td colspan="6"><span class="skel" /><span class="skel short" /></td></tr>
+            </tbody>
+            <tbody v-else-if="problems">
+              <tr v-for="g in problemRows" :key="g.id" :data-id="g.id" :class="{ 'is-selected': problem?.row?.id === g.id }" @click="pickProblem(g)">
+                <td><span class="sev" :class="sevClass(g.severity)">{{ g.severity }}</span></td>
+                <td>
+                  <button class="rowbtn" type="button" :aria-label="g.name" :aria-current="problem?.row?.id === g.id ? 'true' : null" @click.stop="pickProblem(g)">{{ g.title }}</button>
+                  <span class="sub mono"><template v-for="([t, cls], i) in g.facts" :key="i">{{ i ? ' · ' : '' }}<span :class="cls">{{ t }}</span></template></span>
+                  <span class="sub mono phone">{{ g.where }} · {{ g.inWhat }} · <span class="nobr">newest {{ when(g.newest).slice(0, 10) }}</span></span>
+                </td>
+                <td class="c-places">
+                  <span class="mono" :class="{ tail: g.places === 1 && !g.place.purl && g.kind !== 'cloud' }" :title="g.places === 1 ? g.where : null"><bdi>{{ g.places === 1 ? g.where : g.places.toLocaleString('en') }}</bdi></span>
+                  <span class="sub">{{ g.inWhat }}</span>
+                </td>
+                <td class="c-newest n"><span class="mono">{{ when(g.newest).slice(0, 10) }}</span></td>
+              </tr>
+              <tr v-if="!problemRows.length">
+                <td colspan="4" class="empty">No problems match these filters.
+                  <button class="link" type="button" @click="setQ({ repo: '', kind: '', sev: '', reachable: '', kev: '', via: '', scan: '', status: 'all', f: '' })">Show all</button>
+                </td>
+              </tr>
             </tbody>
             <tbody v-else>
               <tr v-for="f in visible" :key="f.id" :data-id="f.id" :class="{ 'is-selected': selected?.id === f.id }" @click="pick(f)">
@@ -509,20 +699,38 @@ async function back() {
               </tr>
             </tbody>
           </table>
-          <div v-if="shown.length > limit" class="more">
+          <div v-if="problems && loaded && matching > problemRows.length" class="more">
+            <button v-if="data.limit < MOST" class="btn" type="button" :aria-disabled="loading" @click="showMore">{{ loading && asked > data.limit ? 'Loading…' : `Show ${Math.min(100, matching - problemRows.length)} more` }}</button>
+            <p v-else class="hint">These are the first {{ problemRows.length.toLocaleString('en') }} problems. Pick an asset, a kind or a severity to see the others.</p>
+          </div>
+          <div v-if="!problems && shown.length > limit" class="more">
             <button class="btn" type="button" @click="limit += 100">Show {{ Math.min(100, shown.length - limit) }} more</button>
           </div>
         </div>
 
         <!-- the WAI-ARIA window splitter: drag it, or focus it and use the arrow keys (Home and End: narrowest, widest) -->
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a focusable separator with a value is the ARIA splitter widget; the plugin counts every separator as static -->
-        <div v-if="selected && wide && !expanded" class="resizer" role="separator" tabindex="0" aria-orientation="vertical"
-          aria-label="Width of the finding details" aria-controls="detail" :aria-valuenow="detailNow" :aria-valuetext="`${detailNow} pixels`"
+        <div v-if="(selected || problem) && wide && !expanded && listShown" class="resizer" role="separator" tabindex="0" aria-orientation="vertical"
+          aria-label="Width of the finding details" :aria-controls="selected ? 'detail' : 'places'" :aria-valuenow="detailNow" :aria-valuetext="`${detailNow} pixels`"
           :aria-valuemin="DETAIL_MIN" :aria-valuemax="detailMax" @pointerdown="dragDetail" @keydown="keyDetail"><span class="grip" /></div>
 
+        <!-- a problem's places; hidden, not removed, while one of them is open, so Back finds the ticks -->
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Esc anywhere in the panel (heading, tick boxes, buttons) bubbles up here to close it -->
+        <aside v-if="problem" id="places" class="detail" aria-labelledby="places-title" :hidden="!!selected || opening" @keydown.esc="back">
+          <button v-if="!wide || expanded" class="link back" type="button" @click="back">Back to findings</button>
+          <div class="detail-top">
+            <span v-if="problem.row" class="sev" :class="sevClass(problem.row.severity)">{{ problem.row.severity }}</span>
+            <button v-if="wide && !expanded" class="btn expand" type="button" @click="expand">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5l-5 5M6.5 13.5h-4v-4M2.5 13.5l5-5"/></svg>Expand
+            </button>
+          </div>
+          <Places :key="`${problem.pid}?${problem.filters}`" ref="placesPanel" :problem="problem" :label-of="labelOf" :in-words="inWords" :changed="reload"
+            @open="openPlace" @pin="pin" @all="showAll" />
+        </aside>
+        <div v-if="opening" class="detail"><span class="skel" /><span class="skel short" /></div>
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Esc anywhere in the detail (heading, links, buttons) bubbles up here to close it -->
         <aside v-if="selected" id="detail" class="detail" aria-labelledby="detail-title" @keydown.esc="back">
-          <button v-if="!wide || expanded" class="link back" type="button" @click="back">Back to findings</button>
+          <button v-if="problems || !wide || expanded" class="link back" type="button" @click="back">Back to {{ problems ? 'the places' : 'findings' }}</button>
           <div class="detail-top">
             <span class="sev" :class="sevClass(selected.severity)">{{ selected.severity }}</span>
             <button v-if="wide && !expanded" class="btn expand" type="button" @click="expand">

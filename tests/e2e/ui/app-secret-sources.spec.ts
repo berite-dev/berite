@@ -28,13 +28,13 @@ test('SS-01 a secret both scanners found lists both sources; a Betterleaks-only 
   await expect(both.locator('.tag', { hasText: 'sources' })).toHaveText('2 sources');
   await expect(page.locator('[data-id="2"]')).toContainText('betterleaks');
 
-  await page.goto('/app/#/findings?kind=secret&f=1');
+  await page.goto('/app/#/findings?view=all&kind=secret&f=1');
   const detail = page.locator('aside.detail');
   await expect(detail.getByRole('heading', { level: 3, name: 'Merged from 2 sources' })).toBeVisible();
   await expect(detail.locator('ul.sources li')).toHaveText([/betterleaks\s*github-pat/, /gitleaks\s*github-pat/]);
   await axe0(page, 'two-source secret');
 
-  await page.goto('/app/#/findings?kind=secret&f=2');
+  await page.goto('/app/#/findings?view=all&kind=secret&f=2');
   await expect(detail.getByRole('heading', { level: 3, name: 'Source', exact: true })).toBeVisible();
   await expect(detail.locator('ul.sources li')).toHaveText([/betterleaks\s*generic-password/]);
   await expect(detail.locator('.sev')).toHaveText('low');

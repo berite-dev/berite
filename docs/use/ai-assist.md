@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-26
 ---
 
 # AI assist
@@ -10,7 +10,7 @@ AI assist is off by default. Your administrator turns it on.
 
 ## The three buttons
 
-Open a finding in **Findings**. The buttons are under **AI assist**, below the finding's sources:
+In **Findings**, select a problem, then a place. The buttons are under **AI assist**, below the finding's sources:
 
 | Button | What you get |
 |---|---|

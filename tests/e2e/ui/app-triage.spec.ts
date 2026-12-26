@@ -51,7 +51,7 @@ const focusedId = (page: Page) => page.evaluate(() => document.activeElement?.id
 
 /** Keyboard only: Scans link → Directory → Enter; waits for the live line. */
 async function keyboardScan(page: Page, path: string) {
-  await page.goto('/app/#/findings');
+  await page.goto('/app/#/findings?view=all');
   await tabTo(page, page.getByRole('link', { name: 'Scans', exact: true }));
   await page.keyboard.press('Enter');
   await tabTo(page, page.getByLabel('Directory'));
@@ -73,7 +73,7 @@ test('triage, keyboard only: ignore both secrets as false positive → rescan ke
   const note = 'QA: PEM marker string / CI dummy value';
 
   // sign in by keyboard
-  await page.goto(`/app/#/findings?repo=${REPO}&kind=secret`);
+  await page.goto(`/app/#/findings?view=all&repo=${REPO}&kind=secret`);
   await tabTo(page, page.getByLabel('API token'));
   await page.keyboard.type(TOKEN);
   await page.keyboard.press('Enter');
@@ -139,7 +139,7 @@ test('triage, keyboard only: ignore both secrets as false positive → rescan ke
   expect(ignored.every((f) => f.ignored_reason === 'false_positive' && f.ignored_note === note && f.ignored_at)).toBe(true);
 
   // the Ignored status filter, chosen by keyboard (type-ahead on the select)
-  await page.goto(`/app/#/findings?repo=${REPO}`);
+  await page.goto(`/app/#/findings?view=all&repo=${REPO}`);
   await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
   await tabTo(page, page.getByRole('combobox', { name: /^Status/ })); // getByLabel would also match rows named "…status…"
   await page.keyboard.press('i');
@@ -160,7 +160,7 @@ test('triage, keyboard only: ignore both secrets as false positive → rescan ke
   expect(after.map((f) => [f.id, f.ignored_at, f.last_seen_scan_id])).toEqual(ignored.map((f) => [f.id, f.ignored_at, scan.id]));
 
   // restore both (keyboard), from the Ignored list
-  await page.goto(`/app/#/findings?repo=${REPO}&status=ignored`);
+  await page.goto(`/app/#/findings?view=all&repo=${REPO}&status=ignored`);
   await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
   for (const s of secrets) {
     await page.locator('#main').focus().catch(() => {}); // start each Tab walk from the top
@@ -177,7 +177,7 @@ test('triage, keyboard only: ignore both secrets as false positive → rescan ke
   }
   expect((await mine(page)).filter((f) => f.kind === 'secret').map((f) => [f.status, f.ignored_reason, f.ignored_note, f.ignored_at]))
     .toEqual([['open', null, null, null], ['open', null, null, null]]);
-  await page.goto(`/app/#/findings?repo=${REPO}&status=ignored`);
+  await page.goto(`/app/#/findings?view=all&repo=${REPO}&status=ignored`);
   await expect(page.locator('.filters .count')).toHaveText('None');
 });
 
@@ -190,7 +190,7 @@ test('fix versions: every dependency row and detail shows fixed_in; an empty lis
   for (const f of deps) {
     await expect(page.locator(`tr[data-id="${f.id}"] .sub`).first())
       .toContainText(f.fixed_in.length ? `Fixed in ${f.fixed_in[0]}` : 'No fix known yet');
-    await page.goto(`/app/#/findings?repo=${REPO}&kind=dependency&status=all&f=${f.id}`);
+    await page.goto(`/app/#/findings?view=all&repo=${REPO}&kind=dependency&status=all&f=${f.id}`);
     await expect(page.locator('aside.detail dt:text-is("Fixed in") + dd')).toHaveText(f.fixed_in.length ? f.fixed_in.join(', ') : 'No fix known yet');
   }
   await axe0(page, 'dependency detail with Fixed in');
@@ -204,7 +204,7 @@ test('fix versions: every dependency row and detail shows fixed_in; an empty lis
     for (const x of body.findings) if (x.id === id) x.fixed_in = [];
     await route.fulfill({ response: res, json: body });
   });
-  await page.goto(`/app/#/findings?repo=${REPO}&kind=dependency&status=all&f=${id}`);
+  await page.goto(`/app/#/findings?view=all&repo=${REPO}&kind=dependency&status=all&f=${id}`);
   await page.reload();
   await expect(page.locator('aside.detail dt:text-is("Fixed in") + dd')).toHaveText('No fix known yet');
   await expect(page.locator(`tr[data-id="${id}"] .sub`).first()).toContainText('No fix known yet');
@@ -265,7 +265,7 @@ test('a deep link to a row past the first 100 selects it', async ({ page }) => {
   const first = new Set(await page.locator('tbody tr[data-id]').evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-id')))));
   expect(first.size).toBe(100);
   const far = all.find((f) => !first.has(f.id))!;
-  await page.goto(`/app/#/findings?status=all&f=${far.id}`);
+  await page.goto(`/app/#/findings?view=all&status=all&f=${far.id}`);
   const row = page.locator(`tr[data-id="${far.id}"]`);
   await expect(row).toHaveClass(/is-selected/);
   await expect(row.locator('.rowbtn')).toHaveAttribute('aria-current', 'true');

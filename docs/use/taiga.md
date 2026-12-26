@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-26
 ---
 
 # Send to Taiga
@@ -10,7 +10,7 @@ It is off until your administrator [sets it up](#set-it-up). It works with a sel
 
 ## Send a finding
 
-1. Open a finding in **Findings**. The **Taiga** section is below the finding's sources, after **OpenProject**.
+1. In **Findings**, select a problem, then a place. The **Taiga** section is below the finding's sources, after **OpenProject**.
 2. Pick a **Project**. The list has every project where Berite's Taiga user may add issues. Berite preselects the project the last finding from the same repository or target went to, or the only project there is.
 3. Select **Send to Taiga**. The button says **Sending…** while the worker creates the issue; it took 1 to 2 seconds in our tests.
 

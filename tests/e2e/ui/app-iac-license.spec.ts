@@ -87,17 +87,17 @@ test('kind filter: ?kind=iac|license|all deep links, combinable with status + se
 
   // combined with a severity in the URL
   const crit = iac.filter((f) => f.severity === 'critical');
-  await page.goto('/app/#/findings?kind=iac&status=all&sev=critical');
+  await page.goto('/app/#/findings?view=all&kind=iac&status=all&sev=critical');
   await ready(page);
   if (crit.length) await expect(count(page)).toHaveText(new RegExp(` of ${crit.length}$`));
   else await expect(count(page)).toHaveText('None');
 
-  await page.goto('/app/#/findings?kind=license&status=all');
+  await page.goto('/app/#/findings?view=all&kind=license&status=all');
   await ready(page);
   await expect(kindBox(page)).toHaveValue('license');
   await expect(count(page)).toHaveText(new RegExp(` of ${all.filter((f) => f.kind === 'license').length}$`));
 
-  await page.goto('/app/#/findings?kind=all&status=all');
+  await page.goto('/app/#/findings?view=all&kind=all&status=all');
   await ready(page);
   await expect(kindBox(page)).toHaveValue('');
   await expect(count(page)).toHaveText(new RegExp(` of ${all.length.toLocaleString('en')}$`));
@@ -135,12 +135,12 @@ test('IaC detail: check id, file:line, resource, what is wrong, resolution, refe
   // a Dockerfile check has no line and no resource: Location is the file alone, no empty Resource row
   const ds = iac.find((x) => !x.line && !x.resource);
   if (ds) {
-    await page.goto(`/app/#/findings?kind=iac&status=all&f=${ds.id}`);
+    await page.goto(`/app/#/findings?view=all&kind=iac&status=all&f=${ds.id}`);
     await expect(dd(page, 'Location')).toHaveText(ds.file!);
     await expect(detail(page).locator('dt:text-is("Resource")')).toHaveCount(0);
   }
   await page.setViewportSize({ width: 375, height: 800 });
-  await page.goto(`/app/#/findings?kind=iac&status=all&f=${f!.id}`);
+  await page.goto(`/app/#/findings?view=all&kind=iac&status=all&f=${f!.id}`);
   await expect(dd(page, 'Check')).toHaveText(f!.rule_id);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll at 375').toBeLessThanOrEqual(0);
   await axe0(page, 'IaC detail 375');
@@ -166,7 +166,7 @@ test('license detail: deny-list hit (medium) and no license (low), purl, lockfil
   await axe0(page, 'license detail (denied)');
   if (OUT) await page.screenshot({ path: `${OUT}/kinds-license-denied-1280.png`, fullPage: true });
 
-  await page.goto(`/app/#/findings?kind=license&f=${unknown!.id}`);
+  await page.goto(`/app/#/findings?view=all&kind=license&f=${unknown!.id}`);
   await expect(dd(page, 'License')).toHaveText('No license found');
   await expect(dd(page, 'Why')).toContainText('lists this package without a license');
   await axe0(page, 'license detail (unknown)');

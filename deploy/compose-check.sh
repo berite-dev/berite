@@ -26,7 +26,7 @@ dc() { docker compose --env-file "$work/.env" "$@"; }
 trap 'dc down -v >/dev/null 2>&1; rm -r "$work"' EXIT
 
 # docker-guard refuses an image it doesn't know by that exact name, so no service may name a scanner image differently
-if dc --profile update config | grep -E '^ +BERITE_[A-Z]+_IMAGE:' | sort -u | awk '{print $1}' | uniq -d | grep .; then
+if dc --profile update config | grep -oE 'BERITE_[A-Z]+_IMAGE: .*' | sort -u | cut -d: -f1 | uniq -d | grep .; then
 	echo "compose-check: the services above get different values for these images" >&2
 	exit 1
 fi

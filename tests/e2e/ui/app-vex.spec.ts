@@ -116,6 +116,7 @@ test('VEX inside an imported SBOM: the scan line, the malware gap, the chip and 
   // "Show it": the ignored one, with its chip and the row's status
   await line.getByRole('link', { name: 'Show it' }).click();
   await expect(page).toHaveURL(/via=vex/);
+  await page.getByRole('combobox', { name: 'View' }).selectOption('all'); // the link opens the problems list; its filters stay
   await ready(page);
   const rows = page.locator('tbody tr[data-id]');
   await expect(rows).toHaveCount(1);
@@ -132,7 +133,7 @@ test('VEX inside an imported SBOM: the scan line, the malware gap, the chip and 
   await everyLook(page, 'vex-ignored-detail');
 
   // affected: open, the action shown, still ignorable by hand
-  await page.goto(`/app/#/findings?status=all&repo=${encodeURIComponent(`sbom://${name}`)}&f=${affected.id}`);
+  await page.goto(`/app/#/findings?view=all&status=all&repo=${encodeURIComponent(`sbom://${name}`)}&f=${affected.id}`);
   await ready(page);
   await vexRow(page).toBe('Affected “argv comes from the request” Action: update From acme psirt, document v1 in the imported SBOM · 2026-11-28');
   await expect(dd(page, 'Status')).toHaveText('open');
@@ -140,13 +141,13 @@ test('VEX inside an imported SBOM: the scan line, the malware gap, the chip and 
   await expect(page.locator(`tbody tr[data-id="${affected.id}"] .tag`, { hasText: /^VEX$/ })).toHaveCount(0); // the chip is for ignored ones
   await everyLook(page, 'vex-affected-detail');
   // under investigation: open, the status alone
-  await page.goto(`/app/#/findings?status=all&repo=${encodeURIComponent(`sbom://${name}`)}&f=${triage.id}`);
+  await page.goto(`/app/#/findings?view=all&status=all&repo=${encodeURIComponent(`sbom://${name}`)}&f=${triage.id}`);
   await ready(page);
   await vexRow(page).toBe('Under investigation From acme psirt, document v1 in the imported SBOM · 2026-11-28');
   // the malware statement: shown, and said to be refused
   const malware = fs.find((x) => x.rule_id === 'GHSA-5h8r-gv8j-cx9h');
   expect(malware?.status, 'malware stays open whatever the VEX says').toBe('open');
-  await page.goto(`/app/#/findings?status=all&repo=${encodeURIComponent(`sbom://${name}`)}&f=${malware!.id}`);
+  await page.goto(`/app/#/findings?view=all&status=all&repo=${encodeURIComponent(`sbom://${name}`)}&f=${malware!.id}`);
   await ready(page);
   await vexRow(page).toBe('Not affected · false_positive Not applied: VEX never ignores malware. From acme psirt, document v1 in the imported SBOM · 2026-11-28');
 });
@@ -201,7 +202,7 @@ test('VEX documents panel: upload, a refused upload at the field, the delete con
   await everyLook(page, 'vex-panel');
 
   // the finding names the upload and how to restore it
-  await page.goto(`/app/#/findings?status=all&repo=${encodeURIComponent(asset)}&f=${minimist.id}`);
+  await page.goto(`/app/#/findings?view=all&status=all&repo=${encodeURIComponent(asset)}&f=${minimist.id}`);
   await ready(page);
   await vexRow(page).toBe('Not affected · inline_mitigations_already_exist “argv is parsed from constants only” From vendor psirt, document v1 · 2026-12-01');
   await expect(page.locator('.triage .hint').first()).toContainText('or upload a newer version without it, and it reopens at once.');
@@ -243,7 +244,7 @@ test('VEX from a repo file: the scan line counts the file, the detail names it a
   await expect(page.getByRole('heading', { name: 'VEX not fully applied: 1 problem' })).toBeVisible();
   await expect(page.locator('.vex-tree')).toContainText('.openvex.json');
 
-  await page.goto(`/app/#/findings?status=ignored&f=${f!.id}`);
+  await page.goto(`/app/#/findings?view=all&status=ignored&f=${f!.id}`);
   await ready(page);
   await vexRow(page).toBe('Not affected · vulnerable_code_not_in_execute_path “_.template is never called” From .openvex.json · 2026-11-30');
   await expect(page.locator('.triage .hint').first()).toHaveText('Change or delete the VEX statement to restore it: edit .openvex.json, and the next scan reopens it.');

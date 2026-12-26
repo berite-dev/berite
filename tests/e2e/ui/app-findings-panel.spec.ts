@@ -24,6 +24,7 @@ async function stub(page: Page) {
   await page.route(/\/v1\/repos(\?|$)/, (r: Route) => r.fulfill({ json: { repos: [{ id: 1, url: REPO }], providers: [] } }));
   await page.route(/\/v1\/scans(\?|$)/, (r: Route) => r.fulfill({ json: { scans: [{ id: 7, repo: REPO, ref: 'main', kind: 'repo', status: 'done', created_at: T(21) }] } }));
   await page.route(/\/v1\/findings(\?|$)/, (r: Route) => r.fulfill({ json: { findings: /status=open/.test(r.request().url()) ? FINDINGS : [] } }));
+  await page.route(/\/v1\/findings\/groups\?/, (r: Route) => r.fulfill({ json: { total: { groups: 0, places: 0, critical: 0, high: 0, medium: 0, low: 0, info: 0 }, pr_copies: 0, assets: [], groups: [] } })); // the problems list: FP-10 passes through it
 }
 async function open(page: Page, path = '#/findings') {
   await stub(page);
@@ -295,7 +296,9 @@ test('FP-10 after a failed load of Fixed, the Findings link shows Open without t
   const banner = page.getByRole('alert').filter({ hasText: /^Couldn't load findings/ });
   await status.selectOption('fixed');
   await expect(banner).toBeVisible(); // it takes the list's place, filters too
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Findings' }).click(); // back to Open
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Findings' }).click(); // back to Open, as problems
+  await expect(banner).toBeHidden();
+  await page.getByRole('combobox', { name: 'View' }).selectOption('all');
   await expect(banner).toBeHidden();
   await expect(page.locator('tbody .rowbtn')).toHaveCount(FINDINGS.length);
   await status.selectOption('fixed');

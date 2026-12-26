@@ -10,8 +10,9 @@ export async function axNodes(root: Locator) {
     ({ role, name: name ? (JSON.parse(q ? name.replace(/''/g, "'") : name) as string) : '' }));
 }
 
-/** Opens the app at a hash route and signs in through the token prompt, like a person would. */
+/** Opens the app at a hash route and signs in through the token prompt, like a person would. A Findings route opens the list of every finding, unless it has a `view`. */
 export async function signIn(page: Page, path = '#/findings') {
+  if (path.startsWith('#/findings') && !path.includes('view=')) path += `${path.includes('?') ? '&' : '?'}view=all`;
   await page.goto(`/app/${path}`);
   await page.getByLabel('API token').fill(TOKEN);
   await page.getByRole('button', { name: 'Sign in' }).click();
