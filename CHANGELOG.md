@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/berite-dev/berite/compare/v0.15.0...v0.15.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **compose:** let dbupdate use the downloaded grype image ([#236](https://github.com/berite-dev/berite/issues/236)) ([0b10c13](https://github.com/berite-dev/berite/commit/0b10c1387ef392a9757e55c3f5dde1666ff02bd8))
+
 ## [0.15.0](https://github.com/berite-dev/berite/compare/v0.14.0...v0.15.0) (2026-12-26)
 
 
