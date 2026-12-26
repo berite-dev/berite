@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/berite-dev/berite/compare/v0.14.0...v0.15.0) (2026-12-26)
+
+
+### Features
+
+* **app:** show one row per problem on the findings page ([#234](https://github.com/berite-dev/berite/issues/234)) ([35bb557](https://github.com/berite-dev/berite/commit/35bb557a08477d3d118d64c6715a113965212d4d))
+
 ## [0.14.0](https://github.com/berite-dev/berite/compare/v0.13.1...v0.14.0) (2026-12-26)
 
 
