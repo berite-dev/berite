@@ -423,7 +423,7 @@ services:
     pids_limit: 64
     environment:
       BERITE_VULNDB_DIR: ${BERITE_VULNDB_DIR}
-      BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-berite-grype:0.124.0-b1}
+      BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-${BERITE_REGISTRY-}berite-grype:0.124.0-b1}
       BERITE_DOCKER_SOCKET: /run/docker-guard-dbupdate/docker.sock # Docker only through docker-guard, its own socket
     volumes:
       - vulndb:${BERITE_VULNDB_DIR}

@@ -25,6 +25,12 @@ EOF
 dc() { docker compose --env-file "$work/.env" "$@"; }
 trap 'dc down -v >/dev/null 2>&1; rm -r "$work"' EXIT
 
+# docker-guard refuses an image it doesn't know by that exact name, so no service may name a scanner image differently
+if dc --profile update config | grep -E '^ +BERITE_[A-Z]+_IMAGE:' | sort -u | awk '{print $1}' | uniq -d | grep .; then
+	echo "compose-check: the services above get different values for these images" >&2
+	exit 1
+fi
+
 dc pull -q
 dc up -d --wait --no-build || { dc ps -a; dc logs --tail 20; exit 1; }
 curl -fsS http://127.0.0.1:8080/readyz
