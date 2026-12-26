@@ -61,12 +61,30 @@ h3 { font-size: var(--fs-small); line-height: 18px; font-weight: 500; color: var
 .ledger button[aria-pressed="true"] .label { color: var(--text); }
 .ledger button[aria-pressed="true"]::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: -1px; height: 2px; background: var(--brand); }
 
-/* ---------- filters ---------- */
-.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 8px; }
+/* ---------- filters: one row while the content area has room for it, else a button opens them as an even grid (`folded` in
+   Findings.vue). The labels stand beside the menus where that fits, from about an 1860px window on, or above them ---------- */
+.filters { display: flex; align-items: center; gap: 8px 16px; margin-bottom: 8px; }
+#menus:not([hidden]) { display: contents; }
 .filter { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-small); }
 .select, .input { height: var(--control-h); padding: 0 10px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: var(--fs-body); }
 .select { max-width: 280px; }
-.filters .count { margin-left: auto; color: var(--muted); font-size: var(--fs-small); }
+.filter:first-child, .filter:first-child .select { flex: 0 1 auto; min-width: 0; } /* a long asset name is what gives way */
+.filters .count { margin-left: auto; color: var(--muted); font-size: var(--fs-small); white-space: nowrap; }
+@container canvas (max-width: 1739px) {
+  .filters:not(.folded) { display: block; }
+  .filters:not(.folded) #menus { display: flex; gap: 8px; }
+  .filters:not(.folded) .select { padding: 0 8px; font-size: var(--fs-small); }
+  .filters:not(.folded) .count { margin: 4px 0 0; } /* under the row, so it takes none of its width */
+  .filters .filter { display: grid; grid-template-columns: minmax(0, auto); gap: 4px; }
+  .filters .filter + .filter { flex: none; }
+}
+.filters.folded { flex-wrap: wrap; }
+.btn.unfold { height: 44px; }
+.unfold::before { content: ""; border: 4px solid transparent; border-left: 6px solid; border-right: 0; } /* the marker of a problem's groups */
+.unfold[aria-expanded="true"]::before { border: 4px solid transparent; border-top: 6px solid; border-bottom: 0; }
+.folded #menus:not([hidden]) { display: grid; order: 1; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; width: 100%; }
+.folded .select { width: 100%; max-width: none; }
+@container canvas (max-width: 719px) { .folded #menus:not([hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); } } /* four would cut "Most severe first" */
 
 /* ---------- buttons ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: var(--control-h); padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); color: var(--text); font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer; transition: transform 120ms; }
@@ -100,8 +118,11 @@ tbody tr:hover .rowbtn { text-decoration: underline; text-underline-offset: 3px;
 /* between the stacked layout and ~1176 px, beside the detail rail Location shrank to an empty column under a clipped header; the detail shows it */
 @container canvas (min-width: 981px) and (max-width: 1175px) { .work .c-loc { display: none; } }
 .work td .sub { overflow-wrap: anywhere; }
-.c-loc .mono { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c-loc .tail { direction: rtl; text-align: left; } /* a long path is cut at its start, so file:line stays visible; <bdi> keeps the text LTR */
+/* Places of the problems list: a count, or the one place, cut at its start like a Location */
+.c-places { width: 190px; max-width: 190px; }
+.c-newest { white-space: nowrap; }
+:is(.c-loc, .c-places) .mono { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.c-loc, .c-places) .tail { direction: rtl; text-align: left; } /* a long path is cut at its start, so file:line stays visible; <bdi> keeps the text LTR */
 .c-loc.cloud .mono { direction: ltr; white-space: normal; overflow-wrap: anywhere; } /* "Deployment/web" means nothing half cut: it wraps */
 .c-src { white-space: nowrap; }
 td .sub.phone { display: none; }
@@ -118,7 +139,7 @@ td .sub.phone { display: none; }
 .tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: 1px solid var(--control); border-radius: 4px; font-family: var(--mono); font-size: var(--fs-small); white-space: nowrap; }
 
 /* ---------- detail panel ---------- */
-.detail { position: sticky; top: 16px; max-height: calc(100svh - 32px); overflow: auto; padding: 4px 4px 20px 8px; } /* a rail on the ground beside the list, not a card */
+.detail { position: sticky; top: 16px; max-height: calc(100svh - var(--detail-top, 16px) - 16px); overflow: auto; padding: 4px 4px 20px 8px; } /* a rail on the ground beside the list, not a card */
 .detail h2 { margin: 8px 0 16px; overflow-wrap: anywhere; }
 .detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
 .detail dt { color: var(--muted); font-size: var(--fs-small); line-height: 20px; }
@@ -148,8 +169,8 @@ td .sub.phone { display: none; }
 .resizer:hover .grip, .resizer:active .grip { border-color: var(--brand); }
 /* columns the reader dragged: their widths hold, and text wraps in a narrow one instead of running into the next */
 .list.sized table { table-layout: fixed; }
-.list.sized .c-loc { max-width: none; }
-.list.sized :is(.c-src, .c-seen, .c-seen .sub) { white-space: normal; overflow-wrap: anywhere; }
+.list.sized :is(.c-loc, .c-places) { max-width: none; }
+.list.sized :is(.c-src, .c-seen, .c-newest, .c-seen .sub) { white-space: normal; overflow-wrap: anywhere; }
 /* a column's right edge: the same 24px target and rule as the divider, in the header only */
 .list th { position: relative; }
 .col-edge { position: absolute; z-index: 1; inset: 0 -12px 0 auto; width: 24px; cursor: col-resize; touch-action: none; user-select: none; }
@@ -162,7 +183,7 @@ td .sub.phone { display: none; }
 .work.full .detail { position: static; max-height: none; max-width: 1100px; overflow: visible; }
 /* a list narrowed by a wide detail: its rows go two-line like a phone's, so no column is cut off */
 @container list (max-width: 600px) {
-  .c-loc, .c-src, .c-seen, .c-status { display: none; }
+  .c-loc, .c-src, .c-seen, .c-status, .c-places, .c-newest { display: none; }
   td .sub.phone { display: block; }
 }
 /* a 55-character rule id breaks instead of widening the table past the panel (16px at a 1280 window's default width);
@@ -212,12 +233,8 @@ td .sub.phone { display: none; }
   .ledger { grid-template-columns: repeat(3, minmax(0, 1fr)); } /* All + 5 severities in 2 rows of 3: the list starts higher */
   .ledger button:nth-child(4) { border-left: 0; }
   .ledger button:nth-child(n + 4) { border-top: 1px solid var(--border); }
-  .filters { display: grid; grid-template-columns: 1fr 1fr; }
-  .filter { display: grid; gap: 4px; }
-  .filter:first-child { grid-column: 1 / -1; }
   .select { max-width: none; width: 100%; height: 44px; }
-  .filters .count { margin: 0; align-self: end; line-height: 44px; text-align: right; } /* beside Order, so the list starts a row higher */
-  .c-loc, .c-src, .c-seen, .c-status { display: none; }
+  .c-loc, .c-src, .c-seen, .c-status, .c-places, .c-newest { display: none; }
   td .sub.phone { display: block; }
   .has-detail .list { display: none; }
   .btn { height: 44px; }
@@ -357,6 +374,52 @@ textarea.input { display: block; width: 100%; height: auto; padding: 8px 10px; f
 .radio { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
 .radio input { width: 16px; height: 16px; margin: 0; accent-color: var(--brand); }
 .ignore .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---------- the places of a problem (Places.vue): the marker, the tick box, then the name, as one row that folds ---------- */
+.detail[hidden] { display: none; }
+#places { padding-bottom: 0; } /* the bar below sticks to the panel's edge, not 20px above it with a row showing under it */
+.places { margin-top: 20px; padding-bottom: 20px; }
+.places input { width: 16px; height: 16px; margin: 0; accent-color: var(--brand); flex: none; }
+.places .all { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.places .tick { display: grid; flex: none; place-items: center; width: 24px; min-height: 28px; cursor: pointer; } /* a 24px target (WCAG 2.5.8) around the 16px box */
+.places .g { position: relative; display: flex; align-items: flex-start; gap: 4px; padding: 4px 0 4px 14px; border-top: 1px solid var(--rule); }
+.places .fold { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; padding: 4px 0; border: 0; background: none; text-align: left; cursor: pointer; overflow-wrap: anywhere; } /* its first line is level with the tick box */
+.places .fold::before { content: ""; position: absolute; left: 1px; top: 14px; border: 4px solid transparent; border-left: 6px solid var(--muted); border-right: 0; }
+.places .fold[aria-expanded="true"]::before { left: 0; top: 16px; border: 4px solid transparent; border-top: 6px solid var(--muted); border-bottom: 0; }
+.places .fold .mono { min-width: 0; }
+.places .fold .sub { margin-left: auto; color: var(--muted); font-size: var(--fs-small); text-align: right; }
+.places .fold:hover .mono { text-decoration: underline; text-underline-offset: 3px; }
+.place { display: flex; align-items: flex-start; gap: 4px; padding: 6px 0 6px 14px; border-top: 1px solid var(--rule); }
+.place .tick { min-height: 20px; }
+.place > span { min-width: 0; }
+.place .rowbtn { font-weight: 400; }
+.place .rowbtn:hover { text-decoration: underline; text-underline-offset: 3px; }
+.place .sub { display: block; color: var(--muted); font-size: var(--fs-small); line-height: 18px; overflow-wrap: anywhere; }
+.places > * + :is(p:not(:empty), form) { margin-top: 8px; }
+.places p .btn { margin-left: 8px; }
+.places .hint { font-size: var(--fs-small); line-height: 18px; }
+/* the button that says how many, and what came of it, stay in sight under a long list; it takes no room while it is empty */
+.bar { position: sticky; bottom: 0; background: var(--bg); }
+.bar:has(.actions, p:not(:empty)) { padding: 10px 0; border-top: 1px solid var(--border); }
+.bar .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.bar .field-error:empty { display: block; } /* the live region stays in the accessibility tree */
+.bar :is(p, .hint) { font-size: var(--fs-small); line-height: 18px; }
+.bar p:not(:empty) { margin-bottom: 8px; }
+/* WCAG 2.4.11: what has the focus is never under the bar, in the rail or on the page; with a message the bar is up to 6 lines taller */
+html:has(.bar .actions), .detail:has(.bar .actions) { scroll-padding-bottom: 100px; }
+html:has(.bar p:not(:empty)), .detail:has(.bar p:not(:empty)) { scroll-padding-bottom: 190px; }
+@container canvas (max-width: 980px) { #places { overflow: visible; } } /* stacked, the page scrolls, so the bar sticks to the window */
+@media (max-width: 700px) {
+  .bar { bottom: 56px; } /* above the navigation */
+  html:has(.bar .actions) { scroll-padding-bottom: 156px; }
+  html:has(.bar p:not(:empty)) { scroll-padding-bottom: 240px; }
+  .places .all { min-height: 44px; }
+  .places .fold { padding: 12px 0; }
+  .places .g .tick, .place .tick { width: 32px; min-height: 44px; }
+  .place { align-items: center; }
+  .places .fold::before { top: 22px; }
+  .places .fold[aria-expanded="true"]::before { top: 24px; }
+}
 
 /* ---------- coverage gaps: a warning, so a caution dot, never the danger colour ---------- */
 .gaps { margin-bottom: var(--gap); }

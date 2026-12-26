@@ -69,7 +69,7 @@ test('image scan: the crypto inventory line, the crypto count, the CBOM export t
   await everyLook(page, 'crypto-scan');
 
   // the Kind filter: Crypto lists the open crypto findings, each row says its kind
-  await page.goto('/app/#/findings');
+  await page.goto('/app/#/findings?view=all');
   await ready(page);
   const kind = page.getByRole('combobox', { name: /^Kind/ });
   await kind.selectOption({ label: 'Crypto' });
@@ -104,7 +104,7 @@ test('crypto finding detail: certificate, key and key algorithm rows with path, 
 
   // a key algorithm: its name, parameters and security level
   const weak = pick(fs, 'weak-key', '/app/weak.key');
-  await page.goto(`/app/#/findings?kind=crypto&status=all&f=${weak.id}`);
+  await page.goto(`/app/#/findings?view=all&kind=crypto&status=all&f=${weak.id}`);
   await ready(page);
   await expect(dd(page, 'Asset')).toHaveText('Key algorithm');
   await expect(dd(page, 'Algorithm')).toHaveText(/^RSA-1024 /);
@@ -113,7 +113,7 @@ test('crypto finding detail: certificate, key and key algorithm rows with path, 
   await expect(dd(page, 'Path')).toHaveText('/app/weak.key');
   // a private key: the key, and no confidence row for a key the image ships outside a test folder
   const key = pick(fs, 'private-key', '/app/server.key');
-  await page.goto(`/app/#/findings?kind=crypto&status=all&f=${key.id}`);
+  await page.goto(`/app/#/findings?view=all&kind=crypto&status=all&f=${key.id}`);
   await ready(page);
   await expect(dd(page, 'Asset')).toHaveText('Private key');
   await expect(dd(page, 'Key')).toHaveText(/^RSA-2048 private key$/);
@@ -121,7 +121,7 @@ test('crypto finding detail: certificate, key and key algorithm rows with path, 
   // a key in a dependency's test folder: low confidence, said why
   const fixture = fs.find((f) => f.file.startsWith('/app/node_modules/x/test/fixtures/'));
   expect(fixture?.confidence, 'a key under a dependency test folder').toBe('low');
-  await page.goto(`/app/#/findings?kind=crypto&status=all&f=${fixture!.id}`);
+  await page.goto(`/app/#/findings?view=all&kind=crypto&status=all&f=${fixture!.id}`);
   await ready(page);
   await expect(dd(page, 'Confidence')).toHaveText('Low: found only in a dependency’s test folder, so it is likely test data.');
   await everyLook(page, 'crypto-detail-key');

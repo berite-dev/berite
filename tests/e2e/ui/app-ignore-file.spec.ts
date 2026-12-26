@@ -83,6 +83,7 @@ test('Status = Ignored lists the file-ignored rows with their reason; Open lists
     await expect(phone ? row.locator('.sub.phone') : row.locator('.c-status .sub')).toBeVisible();
     if (phone) await expect(row.locator('.sub.phone')).toContainText('ignored by .beriteignore');
   });
+  await page.getByRole('button', { name: /^Filters/ }).click(); // still at phone width, where the menus are folded
   await page.getByLabel('Status').selectOption('open');
   await ready(page);
   for (const id of ids) await expect(page.locator(`tr[data-id="${id}"]`)).toHaveCount(0);

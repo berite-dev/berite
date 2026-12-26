@@ -25,7 +25,8 @@ export async function api(path, init = {}) {
   let res
   try {
     res = await fetch(path, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token.value}` } })
-  } catch {
+  } catch (e) {
+    if (init.signal?.aborted) throw e // the page dropped this request itself
     await checkReady()
     throw new ApiError(0, 'Berite is not reachable')
   }
@@ -58,6 +59,12 @@ export async function all(path, field, size = 1000, until = 0) {
     if (p.length < size || p.at(-1).id <= until) return out
     before = p.at(-1).id
   }
+}
+
+/** GET /v1/findings/groups: one row per problem, with the totals and the assets for the filter menu. */
+export async function getProblems(query, signal) {
+  const res = await api(`/v1/findings/groups?${query}`, { signal })
+  return res.json().catch((e) => { throw signal?.aborted ? e : new ApiError(res.status, 'the list arrived cut off') })
 }
 
 /** Reads the scans in the ref `scans` that may have changed: the new ones and every live one (pages of 20), and keeps its older rows as they were. */
@@ -106,6 +113,11 @@ export const deleteVex = (id) => api(`/v1/vex/${id}`, { method: 'DELETE' })
 export const triage = async (id, body) => (await api(`/v1/findings/${id}`, {
   method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })).json()
+
+/** PATCH /v1/findings: the same change to 1 to 1,000 findings, all or nothing; returns how many changed. */
+export const triageMany = async (ids, body) => (await (await api('/v1/findings', {
+  method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, ...body }),
+})).json()).changed
 
 /** Saves an authenticated export (SBOM, SARIF) as a file; a plain link can't send the bearer header. */
 export async function download(path, name) {

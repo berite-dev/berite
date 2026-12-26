@@ -261,7 +261,7 @@ test('Gitea: provider row, column, URL hint, twin names and #n pull requests com
   await page.goto('/app/#/scans/14');
   await expect(page.locator('main')).toContainText('BERITE_GITEA_TOKEN');
 
-  await page.goto('/app/#/findings');
+  await page.goto('/app/#/findings?view=all');
   await expect(page.locator('tr[data-id="1"]')).toContainText(/acme\/app #12\s·\sGitea/);
 
   list = { repos: [], providers };

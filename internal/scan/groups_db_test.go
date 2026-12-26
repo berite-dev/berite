@@ -477,21 +477,25 @@ func TestGroupsNoKey(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
 	defer slog.SetDefault(old)
-	gone, cancel := context.WithCancel(t.Context())
-	cancel()
+	closed, err := pgxpool.NewWithConfig(t.Context(), s.Pool.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
 	body := fmt.Sprintf(`{"ids":[%d],"status":"ignored","reason":"false_positive"}`, ids["key"])
-	for _, ctx := range []context.Context{t.Context(), gone} { // gone: the database call fails and is logged
+	for _, pool := range []*pgxpool.Pool{s.Pool, closed} { // closed: the database call fails and is logged
+		s.Pool = pool
 		for _, q := range []string{"/v1/findings/groups?limit=1000", "/v1/findings/groups?" + like(ids["key"]), "/v1/findings?" + like(ids["key"])} {
 			w, h := httptest.NewRecorder(), s.Groups
 			if strings.HasPrefix(q, "/v1/findings?") {
 				h = s.Findings
 			}
-			h(w, httptest.NewRequestWithContext(ctx, "GET", q, nil))
-			if strings.Contains(w.Body.String(), stored) || w.Code != map[bool]int{true: 200, false: 500}[ctx.Err() == nil] {
+			h(w, httptest.NewRequest("GET", q, nil))
+			if strings.Contains(w.Body.String(), stored) || w.Code != map[bool]int{true: 200, false: 500}[pool != closed] {
 				t.Errorf("%s: %d %s", q, w.Code, w.Body)
 			}
 		}
-		w, r := httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "PATCH", "/v1/findings", strings.NewReader(body))
+		w, r := httptest.NewRecorder(), httptest.NewRequest("PATCH", "/v1/findings", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		s.TriageMany(w, r)
 		if strings.Contains(w.Body.String(), stored) {
@@ -543,6 +547,12 @@ func TestGroupsSlots(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	time.Sleep(500 * time.Millisecond) // the other seven would have their connections by now
+	dropped, drop := context.WithCancel(ctx)
+	drop()
+	w := httptest.NewRecorder()
+	if s.Groups(w, httptest.NewRequestWithContext(dropped, "GET", "/v1/findings/groups", nil)); w.Body.Len() > 0 {
+		t.Errorf("a request the page dropped is answered as an error: %s", w.Body)
+	}
 	c, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	if err := pool.Ping(c); err != nil {

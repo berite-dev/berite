@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-18
+revision_date: 2026-12-26
 ---
 
 # Send to OpenProject
@@ -10,7 +10,7 @@ It is off until your administrator [sets it up](#set-it-up). It works with OpenP
 
 ## Send a finding
 
-1. Open a finding in **Findings**. The **OpenProject** section is below the finding's sources.
+1. In **Findings**, select a problem, then a place. The **OpenProject** section is below the finding's sources.
 2. Pick a **Project**. The list has every active project where Berite's OpenProject user may add work packages. Berite preselects the project the last finding from the same repository or target went to, or the only project there is.
 3. Select **Send to OpenProject**. The button says **Sending…** while the worker creates the work package; it took 1 to 3 seconds in our tests.
 

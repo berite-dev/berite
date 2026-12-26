@@ -87,7 +87,7 @@ test('DF-01 flow 1 on a real repo: token → start scan → live status → scan
     await dl.saveAs(join(OUT, dl.suggestedFilename()));
   }
   // the findings of this repo: no Go stdlib false positives
-  await page.goto(`/app/#/findings?repo=${REPO}&status=all`);
+  await page.goto(`/app/#/findings?view=all&repo=${REPO}&status=all`);
   await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
   await expect(page.locator('tbody')).not.toContainText('stdlib');
   const mine = (await apiFindings(page)).filter((f) => f.asset === `${ROOT}/${REPO}`);
@@ -214,7 +214,7 @@ test('DF-06 fix a planted secret → "fixed"; put it back → "reopened"', async
   const s2 = await uiScan(page, RESCAN);
   expect(s2.line).toMatch(/: 0 open findings, 0 new\.$/);
   await expect(page.locator(`tr:has(a:text-is("Scan ${s2.id}")) td`).nth(5)).toHaveText('1'); // Fixed column
-  await page.goto(`/app/#/findings?repo=${RESCAN}&status=fixed&f=${planted.id}`);
+  await page.goto(`/app/#/findings?view=all&repo=${RESCAN}&status=fixed&f=${planted.id}`);
   await expect(page.locator('aside.detail')).toContainText('fixed');
   await expect(page.locator(`tr[data-id="${planted.id}"] .c-status`)).toContainText('fixed');
   await axe0(page, 'findings, status fixed (Status column)');
@@ -223,7 +223,7 @@ test('DF-06 fix a planted secret → "fixed"; put it back → "reopened"', async
   const s3 = await uiScan(page, RESCAN);
   const back = (await mine()).filter((f) => !known.has(f.id) && f.status === 'open');
   expect(back.map((f) => f.id), 'the same finding comes back, not a new one').toEqual([planted.id]);
-  await page.goto(`/app/#/findings?repo=${RESCAN}&status=all&f=${planted.id}`);
+  await page.goto(`/app/#/findings?view=all&repo=${RESCAN}&status=all&f=${planted.id}`);
   const detail = page.locator('aside.detail');
   await expect(detail).toBeVisible();
   test.info().annotations.push({ type: 'reopen', description: `scan ${s3.id}: "${s3.line}"; detail: ${(await detail.innerText()).replace(/\s+/g, ' ')}` });
@@ -306,7 +306,7 @@ test('DF-10 idle: 0 requests for 20 s on every view', async ({ page }) => {
     .scans.find((s: { status: string; path: string | null }) => s.status === 'done' && !!s.path && !s.path.startsWith('/') /* a DAST scan has path null */).id;
   await signIn(page);
   expect(urls.filter((u) => u.includes('/v1/')), "positive control: the log sees the app's API calls").not.toEqual([]);
-  for (const route of ['#/findings', '#/findings?status=all&f=', '#/scans', `#/scans/${doneId}`]) {
+  for (const route of ['#/findings', '#/findings?view=all', '#/findings?view=all&status=all&f=', '#/scans', `#/scans/${doneId}`]) {
     await page.goto(`/app/${route}`);
     await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
     await page.waitForTimeout(1500);
@@ -368,7 +368,7 @@ test('DF-13 CSP on every view, 0 violations; no inline script/style; the token i
   await signIn(page);
   const doneId = (await (await page.request.get('/v1/scans?limit=100', { headers: auth })).json())
     .scans.find((s: { status: string; path: string | null }) => s.status === 'done' && !!s.path && !s.path.startsWith('/') /* a DAST scan has path null */).id;
-  for (const route of ['#/findings?status=all', '#/scans', `#/scans/${doneId}`]) {
+  for (const route of ['#/findings', '#/findings?view=all&status=all', '#/scans', `#/scans/${doneId}`]) {
     await page.goto(`/app/${route}`);
     await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
     expect(await page.locator('style, [style]').count(), `inline style on ${route}`).toBe(0);
@@ -397,7 +397,7 @@ test('DF-14 every control has a screen-reader name (accessibility tree), 1280 + 
     const views: [string, () => Promise<void>][] = [
       ['sign-in', async () => { await expect(page.getByLabel('API token')).toBeVisible(); }],
       ['findings', async () => { await signIn(page, '#/findings'); }],
-      ['finding detail', async () => { await page.goto('/app/#/findings?status=all'); await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 }); await page.locator('tbody .rowbtn').first().click(); }],
+      ['finding detail', async () => { await page.goto('/app/#/findings?view=all&status=all'); await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 }); await page.locator('tbody .rowbtn').first().click(); }],
       ['scans', async () => { await page.goto('/app/#/scans'); }],
       ['scan detail', async () => { await page.goto(`/app/#/scans/${doneId}`); }],
     ];
@@ -451,6 +451,10 @@ test('DF-15 keyboard only, flow 1: token → Scans → start a scan → its deta
   await tabTo(page.getByRole('link', { name: 'View all in Findings' }));
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Findings' })).toBeVisible();
+  await tabTo(page.getByRole('combobox', { name: 'View' })); // the link opens the problems list; its filters stay
+  await page.keyboard.type('Every');
+  await expect(page).toHaveURL(/view=all/);
+  await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
   const row = page.locator('tbody .rowbtn').nth(1);
   await tabTo(row);
   const title = await row.innerText();

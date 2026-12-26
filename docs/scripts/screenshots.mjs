@@ -56,7 +56,7 @@ const S = {
   get crypto() { return scan((s) => s.crypto?.private_keys, 'an image scan with private keys in its crypto inventory') },
   get pr() { return scan((s) => s.pr, 'a pull request') },
 }
-// Which finding each detail shot opens: the first row on screen that passes the test (so it is visible in the list).
+// Which finding each detail shot opens: the first, most severe on top, that passes the test.
 const F = {
   dependency: (f) => f.kind === 'dependency' && f.sources.length > 1 && f.fixed_in?.length,
   sast: (f) => f.kind === 'sast' && f.snippet,
@@ -72,15 +72,22 @@ const F = {
   crypto: (f) => f.rule_id === 'berite.crypto.cert-expiring',
 }
 const byId = new Map(findings.map((f) => [String(f.id), f]))
-const select = (test, then) => async (p) => {
+// In "Every finding" (view=all): select the first row on screen that passes.
+const select = (test) => async (p) => {
   await p.locator('.list tbody tr[data-id]').first().waitFor()
   const ids = await p.locator('.list tbody tr[data-id]').evaluateAll((rs) => rs.map((r) => r.dataset.id))
   const id = ids.find((i) => test(byId.get(i))) ?? fail(`no row on screen passes ${test}`)
   await p.locator(`tr[data-id="${id}"] .rowbtn`).click()
-  if (then) await then(p)
 }
+// In the list of problems: the query the app has after a reader selected the finding's problem, then the finding among its places.
+const place = (test, status = 'open') => {
+  const { id } = pick((f) => f.status === status && test(f), `${status}, ${test}`)
+  return `p=${id}&f=${id}`
+}
+// At both widths the filters are behind a button.
+const unfold = (p) => p.locator('#unfold').click()
 
-const detail = ['.detail .sev', '.detail dl'] // a finding's title down to its last field, without the list next to it
+const detail = ['#detail .sev', '#detail dl'] // a finding's title down to its last field, without the list next to it
 const start = (mode, value) => async (p) => {
   await p.getByRole('group', { name: 'What to scan' }).getByRole('button', { name: mode, exact: true }).click()
   if (value) await p.locator('#scan-path, #scan-ref').fill(value)
@@ -88,24 +95,31 @@ const start = (mode, value) => async (p) => {
 // name: [route, crop (the first match of each selector; their union is kept, plus a 16 px margin), prepare, phone crop if not the same]
 // The shots that use S are getters, so they look up their scan only when taken.
 const SHOTS = {
-  get hero() { return [`/findings?repo=${S.code.path}`, null, select(F.dependency)] },
-  'findings-list': ['/findings', ['.title-row', '.filters', '.list tbody tr:nth-child(8)'], null, ['.title-row', '.filters', '.list tbody tr:nth-child(3)']],
-  get 'finding-dependency'() { return [`/findings?kind=dependency&repo=${encodeURIComponent(S.image.image)}`, detail, select(F.dependency)] },
-  'finding-code': ['/findings?kind=sast', detail, select(F.sast)],
-  'finding-secret': ['/findings?kind=secret', detail, select(F.secret)],
-  // the list's "2 sources" tag next to the details down to their sources (the phone shows only the details)
-  'finding-secret-sources': ['/findings?kind=secret', ['.list thead', '.detail .sev', '.detail .sources'], select(F.secretSources)],
-  'finding-dast': ['/findings?kind=dast', detail, select(F.dast)],
-  'finding-cloud': ['/findings?kind=cloud', detail, select(F.cloud)],
-  'finding-cloud-gcp': ['/findings?kind=cloud', detail, select(F.gcp)],
-  reachability: ['/findings?kind=dependency&reachable=true', ['.filters', ...detail], select(F.reachable)],
-  'triage-ignore': ['/findings?kind=secret', ['.list thead', '.detail .triage'], select(F.secret, async (p) => {
+  hero: ['/findings', null],
+  'findings-list': ['/findings', ['.title-row', '.filters', '.list tbody tr:nth-child(6)'], unfold, ['.title-row', '.filters', '.list tbody tr:nth-child(3)']],
+  // the package in the most assets, with two of its places ticked
+  'finding-places': ['/findings', ['.list thead', '#places'], async (p) => {
+    const { groups } = await api('/v1/findings/groups?status=open&kind=dependency')
+    const g = groups.sort((a, b) => b.assets - a.assets)[0] ?? fail('no open dependency problem')
+    await p.locator(`tr[data-id="${g.id}"] .rowbtn`).click()
+    for (const i of [1, 2]) await p.locator('#places .place input').nth(i).check()
+  }],
+  get 'finding-dependency'() { return [`/findings?view=all&kind=dependency&repo=${encodeURIComponent(S.image.image)}`, detail, select(F.dependency)] },
+  'finding-code': ['/findings?view=all&kind=sast', detail, select(F.sast)],
+  'finding-secret': ['/findings?view=all&kind=secret', detail, select(F.secret)],
+  // the list's "2 sources" tag, which only "Every finding" has, next to the details down to their sources (the phone shows only the details)
+  'finding-secret-sources': ['/findings?view=all&kind=secret', ['.list thead', '#detail .sev', '#detail .sources'], select(F.secretSources)],
+  'finding-dast': ['/findings?view=all&kind=dast', detail, select(F.dast)],
+  'finding-cloud': ['/findings?view=all&kind=cloud', detail, select(F.cloud)],
+  'finding-cloud-gcp': ['/findings?view=all&kind=cloud', detail, select(F.gcp)],
+  get reachability() { return [`/findings?kind=dependency&reachable=true&${place(F.reachable)}`, ['.filters', ...detail], unfold] },
+  get 'triage-ignore'() { return [`/findings?kind=secret&${place(F.secret)}`, ['.list thead', '#detail .triage'], async (p) => {
     await p.locator('#ignore-btn').click()
     await p.locator('#reason-fp').check()
     await p.locator('#ignore-note').fill('Test fixture in the demo app')
-  })],
-  'triage-restore': ['/findings?status=ignored', ['.filters', '.detail .triage'], select(F.ignored)],
-  'triage-ignore-file': ['/findings?status=ignored', ['.filters', '.detail .triage'], select(F.ignoreFile)],
+  }] },
+  get 'triage-restore'() { return [`/findings?status=ignored&${place(F.ignored, 'ignored')}`, ['.filters', '#detail .triage'], unfold] },
+  get 'triage-ignore-file'() { return [`/findings?status=ignored&${place(F.ignoreFile, 'ignored')}`, ['.filters', '#detail .triage'], unfold] },
   'scan-start-directory': ['/scans', ['.title-row'], start('Directory', 'nodegoat')],
   'scan-start-repository': ['/scans', ['.title-row'], start('Repository', 'master')],
   get 'scan-start-image'() { return ['/scans', ['.title-row'], start('Container image', S.image.image)] },
@@ -128,9 +142,9 @@ const SHOTS = {
   get 'scan-vex'() { return [`/scans/${S.vex.id}`, ['section[aria-labelledby="gaps-vex-h"]', 'p.unreported']] },
   // the panel sits under the findings table, below 2400 px on a phone: a taller viewport keeps it above the fixed bar
   get 'scan-vex-docs'() { return [`/scans/${S.vex.id}`, ['.vexdocs'], (p) => p.setViewportSize({ width: p.viewportSize().width, height: 4000 })] },
-  'finding-vex': ['/findings?status=ignored&via=vex', [...detail, '.detail .triage'], select(F.vex)],
+  'finding-vex': ['/findings?view=all&status=ignored&via=vex', [...detail, '#detail .triage'], select(F.vex)],
   get 'scan-crypto'() { return [`/scans/${S.crypto.id}`, ['.kpis', 'p.unreported']] },
-  'finding-crypto': ['/findings?kind=crypto', detail, select(F.crypto)],
+  'finding-crypto': ['/findings?view=all&kind=crypto', detail, select(F.crypto)],
   repos: ['/repos', ['.title-row', '.list']],
   network: ['/network', ['.title-row', '.note']],
 }
@@ -150,9 +164,7 @@ for (const scheme of ['dark', 'light']) for (const [suffix, width, height, devic
     if (only.length && !only.includes(name)) continue
     const [route, deskCrop, prepare, phoneCrop] = SHOTS[name]
     const crop = (suffix && phoneCrop) || deskCrop
-    // the uncropped hero shows the whole list; below 1140 its Location column is too narrow for its header
-    const w = name === 'hero' && !suffix ? 1140 : width
-    await page.setViewportSize({ width: w, height: crop ? 2400 : height }) // tall: nothing scrolls inside the app
+    await page.setViewportSize({ width, height: crop ? 2400 : height }) // tall: nothing scrolls inside the app
     await page.goto('about:blank') // a hash-only change would keep the last screen's state
     await page.goto(`${base}/app/#${route}`)
     await page.waitForLoadState('networkidle')

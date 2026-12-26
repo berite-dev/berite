@@ -161,6 +161,9 @@ func (s *Service) Groups(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the list took too long: filter by asset or kind"})
 		return
 	}
+	if r.Context().Err() != nil { // the page dropped this request for a newer one: nobody to answer, nothing to log
+		return
+	}
 	if err != nil {
 		slog.Error("list problems", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})

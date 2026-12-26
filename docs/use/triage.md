@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-26
 ---
 
 # Triage
@@ -8,7 +8,7 @@ Not every finding needs a fix. A test fixture with a fake key is a false positiv
 
 ## Ignore a finding
 
-1. Open the finding in **Findings**.
+1. In **Findings**, select the problem, then the place.
 2. Select **Ignore…**.
 3. Pick **False positive** or **Accepted risk**, and add a note of up to 500 characters if you like.
 4. Select **Ignore finding**.
@@ -26,9 +26,31 @@ curl -s -X PATCH -H "$auth" -H 'Content-Type: application/json' \
   http://127.0.0.1:8080/v1/findings/1
 ```
 
+## Ignore several places at once
+
+One problem can be in many places, such as a vulnerable package in several repositories. You can ignore some or all of them together.
+
+1. In **Findings**, select the problem. Its places open on the right.
+2. Tick the places you want to ignore. **Select all** ticks every place, and the box of a vulnerability or a repository ticks the places under it.
+3. Select **Ignore…**. The button counts what you ticked, for example **Ignore 2 places…**.
+4. Pick **False positive** or **Accepted risk**, and add a note if you like. Both apply to every place you ticked.
+5. Select **Ignore 2 places**.
+
+<a href="../assets/screens/finding-places-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-places-mobile-light.webp 1.5x"><img src="../assets/screens/finding-places-light.webp#only-light" alt="The places of the lodash problem, grouped by CVE. Under the first CVE, billing and shop are ticked and the image shop-api:1.6.0 is not. The button below says Ignore 2 places, with the hint: A new place always starts open"></picture></a>
+<a href="../assets/screens/finding-places-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-places-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-places-dark.webp#only-dark" alt="The places of the lodash problem, grouped by CVE. Under the first CVE, billing and shop are ticked and the image shop-api:1.6.0 is not. The button below says Ignore 2 places, with the hint: A new place always starts open"></picture></a>
+
+**A new place always starts open.** You ignore places, never the problem itself. If a later scan finds the problem in a new place, the problem is in the list with that place, and a tag such as **2 ignored** counts the ignored ones.
+
+If a problem has more than 200 places, the page loads the newest 200 first, and the box says **Select the 200 loaded places**. To tick the others too, load them first with the button below the places, for example **Load 50 more**.
+
+A fixed place has no box. Neither has one that [`.beriteignore`](#ignore-whole-folders-with-beriteignore) or a [VEX statement](#ignored-by-a-vex-statement) ignored.
+
+With the API, see [Ignore or restore several findings](../api/findings.md#ignore-or-restore-several-findings).
+
 ## Undo it
 
-In **Findings**, set **Status** to **Ignored**, open the finding and select **Restore**.
+1. In **Findings**, set **Status** to **Ignored** and select the problem. In a narrower window, **Status** is behind the **Filters** button.
+2. Tick the places and select **Restore**. To see the reason and the note first, select a place: its details have a **Restore** button too.
 
 <a href="../assets/screens/triage-restore-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/triage-restore-mobile-light.webp 1.5x"><img src="../assets/screens/triage-restore-light.webp#only-light" alt="An ignored finding with its reason and note, and the Restore button"></picture></a>
 <a href="../assets/screens/triage-restore-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/triage-restore-mobile-dark.webp 1.5x"><img src="../assets/screens/triage-restore-dark.webp#only-dark" alt="An ignored finding with its reason and note, and the Restore button"></picture></a>
@@ -71,7 +93,7 @@ The last line that matches wins. Unlike Git, `!` also takes a file back out of a
 
 The file applies to code (`sast`), IaC, dependency and license findings whose file matches. They become ignored with the reason `ignore_file` and a note naming the pattern and its line, for example `rules/js/ (line 5)`. Like any ignored finding, they don't count in the scan's numbers. The scan reports how many the file ignored (`ignore_file` in [the scan's JSON](../api/scans.md#get-a-scan)), so a reviewer can spot a mass ignore.
 
-To see them, set **Status** to **Ignored** in **Findings** and open one. Its status reads **ignored by .beriteignore**, **Pattern** shows the line that matched, and a hint replaces the **Restore** button.
+To see them, set **Status** to **Ignored** in **Findings**, select a problem, then a place. Its status reads **ignored by .beriteignore**, **Pattern** shows the line that matched, and a hint replaces the **Restore** button.
 
 <a href="../assets/screens/triage-ignore-file-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/triage-ignore-file-mobile-light.webp 1.5x"><img src="../assets/screens/triage-ignore-file-light.webp#only-light" alt="A code finding in tests/fixtures with status ignored by .beriteignore, pattern tests/fixtures/ (line 2), and the hint Edit .beriteignore to restore it instead of a Restore button"></picture></a>
 <a href="../assets/screens/triage-ignore-file-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/triage-ignore-file-mobile-dark.webp 1.5x"><img src="../assets/screens/triage-ignore-file-dark.webp#only-dark" alt="A code finding in tests/fixtures with status ignored by .beriteignore, pattern tests/fixtures/ (line 2), and the hint Edit .beriteignore to restore it instead of a Restore button"></picture></a>
@@ -112,7 +134,7 @@ The app has no **Restore** button for these findings. Restoring one with the API
 
 A VEX document from a vendor or your team can say that a vulnerability doesn't affect a package, or that it is fixed. Berite then ignores the matching dependency findings with the reason `vex`, from a `.openvex.json` or `.vex/` file in the repository, an uploaded document or an imported SBOM. See [VEX](vex.md).
 
-Their status reads **ignored by VEX**, and the list shows a **VEX** tag. To list them, set **Triage** to **Ignored by VEX** and **Status** to **Ignored**. Like `.beriteignore`, there is no **Restore** button: change the statement instead.
+Their status reads **ignored by VEX**. To list them, set **Triage** to **Ignored by VEX** and **Status** to **Ignored**. Like `.beriteignore`, there is no **Restore** button: change the statement instead.
 
 VEX is applied before `.beriteignore`, so a statement can take over a finding that the file ignores; the file never takes one VEX ignored. Findings you ignored by hand are never touched by VEX.
 
