@@ -39,9 +39,6 @@ A URL that isn't on the allow-list is refused before any request is sent. With a
 
 The scanners send requests only to the target's origin (scheme, host and port). When the app redirects somewhere else, another host or another port on the same host, that request is refused inside the scanner's sandbox and never sent.
 
-!!! warning "Not verified yet"
-    The web app scan steps on this page weren't run on our fresh test install; only the "DAST disabled" answer was.
-
 ## Keep the network clean
 
 Before each scan, Berite checks the DAST network. If a running container there isn't on the allow-list, the scan fails with `dast_network`. Put only scan targets on it.
@@ -82,8 +79,7 @@ To turn it on:
 2. Run `docker compose up -d` in Berite's folder.
 3. If the vulnerability data comes from a Berite version without this setting, run `docker compose run --rm dbupdate`. Until then, scans with active checks fail with `vulndb_stale`.
 
-!!! warning "Not verified yet"
-    These steps weren't run on our fresh test install; the scan above ran on Berite built from source.
+On Kubernetes, set `dast.nuclei: active` in your values file and upgrade: see [Turn on a feature](../run/helm/settings.md#turn-on-a-feature).
 
 An active finding is one per site and template, whatever path the payload went to. Only a scan that ran the active checks can fix it: going back to `detect` leaves these findings open.
 
