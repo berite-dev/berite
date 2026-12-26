@@ -505,12 +505,14 @@ type findingRow struct {
 	Risk           *float64 `json:"risk"`            // Grype's 0–100 risk (EPSS × severity, KEV raises it)
 }
 
-const findingCols = `f.id, f.asset, f.kind, f.scanner, f.rule_id, f.title, f.file, f.line, f.purl,
+// left() cuts rows stored before maxText and maxField: Postgres then reads only the start of a long text.
+const findingCols = `f.id, f.asset, f.kind, f.scanner, f.rule_id, left(f.title, 32768), left(f.file, 8192), f.line, left(f.purl, 8192),
 	f.severity, f.status, f.first_seen, f.last_seen, f.last_seen_scan_id, f.fixed_at, f.reopened_at, f.reopen_count, f.fixed_in,
 	f.ignored_reason, f.ignored_note, f.ignored_at, ` + fingerprintCol + `,
 	(SELECT coalesce(json_agg(json_build_object('scanner', s.scanner, 'rule_id', s.rule_id) ORDER BY s.scanner), '[]')
-		FROM finding_source s WHERE s.finding_id = f.id), f.aliases, f.vex, f.description, f.resource, f.resolution, f.refs, f.license,
-	f.url, f.method, f.parameter, f.evidence, f.cwe, f.snippet, f.confidence, f.reachable, f.account, f.region, f.service, f.compliance,
+		FROM finding_source s WHERE s.finding_id = f.id), f.aliases, f.vex, left(f.description, 32768), left(f.resource, 8192), f.resolution,
+	f.refs, left(f.license, 8192), f.url, f.method, left(f.parameter, 8192), f.evidence, f.cwe, f.snippet, f.confidence, f.reachable,
+	f.account, f.region, f.service, f.compliance,
 	f.kev, f.kev_ransomware, to_char(f.kev_added, 'YYYY-MM-DD'), f.epss, f.epss_percentile, f.risk`
 
 func (f *findingRow) scan(row pgx.Row) error {
@@ -637,12 +639,12 @@ func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q := `SELECT ` + findingCols + ` FROM finding f WHERE ($3 IN ('', 'all') OR f.status = $3)`
-	order := ` ORDER BY f.id DESC`
+	q := `SELECT f.id, coalesce(f.risk, -1) AS by_risk FROM finding f WHERE ($3 IN ('', 'all') OR f.status = $3)`
+	order := ` ORDER BY id DESC`
 	if filter.sort == "risk" { // nulls last via -1 (risk is 0–100); a cursor row that is gone ends the list
 		// shortcut: no index, so a seq scan + top-N sort (26 ms on 50k findings); index (coalesce(risk, -1) DESC, id DESC) past ~1M
 		q += ` AND ($1::bigint = 9223372036854775807 OR (coalesce(f.risk, -1), f.id) < (SELECT coalesce(b.risk, -1), b.id FROM finding b WHERE b.id = $1))`
-		order = ` ORDER BY coalesce(f.risk, -1) DESC, f.id DESC`
+		order = ` ORDER BY by_risk DESC, id DESC`
 	} else {
 		q += ` AND f.id < $1`
 	}
@@ -653,7 +655,8 @@ func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
 	if filter.added { // the others stay prepared: planning an ordinary list every time makes it 0.3 ms slower
 		args = uncached(args)
 	}
-	rows, err := s.Pool.Query(r.Context(), q+filter.where+order+` LIMIT $2`, args...)
+	// the ids of the page first: findingCols then reads (and cuts) this page's rows only, not every row the sort sees
+	rows, err := s.Pool.Query(r.Context(), `SELECT `+findingCols+` FROM (`+q+filter.where+order+` LIMIT $2) p JOIN finding f USING (id)`+order, args...)
 	if err != nil {
 		slog.Error("list findings", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
@@ -1693,10 +1696,10 @@ func (s *Service) licenseUp(asset, purl string, l licHit) up {
 		ruleID: l.rule, title: title, file: l.file, severity: l.severity, purl: purl, license: lic}
 }
 
-// upserter queues finding upserts of scan scanID on asset (keys get suffix); flush sends them, 1,000 per batch, in one
-// transaction. Nothing is sent before flush, which runs after saving (so a canceled scan wrote no finding). The queue
-// waits in an unlinked file under BlobDir, not in memory: 20,000 findings under ~3 KB paths alone are over the
-// worker's 64 MiB.
+// upserter queues finding upserts of scan scanID on asset (keys get suffix); flush sends them, 1,000 or about 1 MiB per
+// batch, in one transaction. Nothing is sent before flush, which runs after saving (so a canceled scan wrote no
+// finding). The queue waits in an unlinked file under BlobDir, not in memory: 20,000 findings under ~3 KB paths alone
+// are over the worker's 64 MiB.
 func (s *Service) upserter(ctx context.Context, scanID int64, suffix, asset string) (queue func(up) error, flush func() error) {
 	var f *os.File
 	var w *bufio.Writer
@@ -1717,18 +1720,28 @@ func (s *Service) upserter(ctx context.Context, scanID int64, suffix, asset stri
 		// One transaction: a save that fails partway keeps none of the scan's findings, never half of them.
 		// shortcut: VEX, .beriteignore and finish commit on their own after it; give the whole save one transaction to close that.
 		return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-			batch := &pgx.Batch{}
+			batch, size := &pgx.Batch{}, 0
 			for i := range n {
 				var args []any
 				if err := dec.Decode(&args); err != nil {
 					return err
 				}
 				batch.Queue(upsertFinding, args...)
-				if batch.Len() == 1000 || i == n-1 {
+				for _, a := range args {
+					switch a := a.(type) {
+					case string:
+						size += len(a)
+					case []string:
+						for _, v := range a {
+							size += len(v) + 16
+						}
+					}
+				}
+				if batch.Len() == 1000 || size >= 1<<20 || i == n-1 { // a batch is held whole, and once more while it is sent
 					if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 						return err
 					}
-					batch = &pgx.Batch{}
+					batch, size = &pgx.Batch{}, 0
 				}
 			}
 			return nil
@@ -1880,12 +1893,40 @@ type up struct {
 	versions                                                          []string // dependency: every installed version merged in; nil = NULL
 }
 
-// upArgs are upsertFinding's arguments for u, reported on asset by scan scanID.
+// The most a finding stores of each text: names, paths and messages come from the scanned content, and lists, scans
+// and exports read the rows back. findingCols and applyVEX cut rows stored before these limits at the same length.
+const (
+	// characters of a path, package URL, name or license: Linux's longest path fits, and any package a VEX statement can
+	// name (maxSBOMRef bytes, three times that percent-encoded), so a cut one is never a package VEX knows
+	maxField = 8 << 10
+	maxText  = 32 << 10 // characters of a title, description or fix: a joined iac message (maxIaCDesc and a long title) fits
+	maxList  = 1 << 20  // bytes of a list's values: the ids of every Oracle Linux advisory together fit
+)
+
+// capList keeps the first values of list that fit in maxList.
+func capList(list []string) []string {
+	size := 0
+	for i, v := range list {
+		if size += len(v) + 1; size > maxList {
+			return list[:i:i]
+		}
+	}
+	return list
+}
+
+// upArgs are upsertFinding's arguments for u, reported on asset by scan scanID, each text within its limit. The keys
+// stay as they are: they were made from the whole texts, so findings whose texts are cut alike stay apart.
 func upArgs(u up, asset string, scanID int64) []any {
-	return []any{u.key, asset, u.kind, u.scanner, u.ruleID, u.title, u.file, u.line, u.severity, u.purl, scanID,
-		cmp.Or(u.sourceID, u.ruleID), u.fixedIn, u.description, u.resource, u.resolution, u.refs, u.license,
-		u.url, u.method, u.parameter, u.evidence, u.cwe, u.snippet, u.confidence, u.reachable, u.account, u.region, u.service, u.compliance,
-		u.exploit.kev, u.exploit.ransomware, u.exploit.added, u.exploit.epss, u.exploit.pct, u.exploit.risk, u.aliases, u.srcKey, u.versions}
+	versions := capList(u.versions)
+	if len(versions) < len(u.versions) { // "" is a version no VEX version or range covers, so the ones left out aren't either
+		versions = append(versions, "")
+	}
+	return []any{u.key, asset, u.kind, u.scanner, cut(u.ruleID, maxRuleID), cut(u.title, maxText), cut(u.file, maxField), u.line, u.severity,
+		cut(u.purl, maxField), scanID, cut(cmp.Or(u.sourceID, u.ruleID), maxRuleID), capList(u.fixedIn), cut(u.description, maxText),
+		cut(u.resource, maxField), cut(u.resolution, maxText), capList(u.refs), cut(u.license, maxField),
+		cut(u.url, maxField), cut(u.method, maxField), cut(u.parameter, maxField), u.evidence, capList(u.cwe), u.snippet, u.confidence, u.reachable,
+		cut(u.account, maxField), cut(u.region, maxField), cut(u.service, maxField), u.compliance,
+		u.exploit.kev, u.exploit.ransomware, u.exploit.added, u.exploit.epss, u.exploit.pct, u.exploit.risk, capList(u.aliases), u.srcKey, versions}
 }
 
 // finish closes a successful scan of path. Anything open that the scan could have seen but no longer reports is
