@@ -33,6 +33,7 @@ cloud: {enabled: true, providers: [aws, kubernetes], k8sURL: "https://kubernetes
 ai: {enabled: true, baseURL: "http://ai.example.test:11434/v1", model: example-model}
 dast:
   artemis: detect
+  nuclei: active
   targets:
     - {url: "http://shop.dast-lab.svc.cluster.local:3000", namespace: dast-lab, podSelector: {app: shop}, port: 3000}
 scanRoot: {existingClaim: berite-scan-root}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -397,7 +398,7 @@ func TestCheckDAST(t *testing.T) {
 		}, "vulndb_stale", "old"},
 	} {
 		c.setup()
-		err := CheckDAST(dir, 48*time.Hour, now)
+		err := CheckDAST(dir, 48*time.Hour, now, false)
 		var ce *classErr
 		got := "ok"
 		if errors.As(err, &ce) {
@@ -468,6 +469,8 @@ func TestAttacks(t *testing.T) {
 		{"command", head + strings.Replace(get, "/status", "/?c=$(id)", 1), true},
 		{"login", head + strings.Replace(get, "/status", "/login?user=admin&password=admin", 1), true},
 		{"payload file", head + get + "    payloads:\n      p: helpers/payloads/command-injection.txt\n", true},
+		{"other port", head + strings.Replace(get, "{{BaseURL}}", "{{BaseURL}}:9091", 1), true},
+		{"other port in a raw request", head + "http:\n  - raw:\n      - |\n        @Host: http://{{Host}}:8081\n        GET / HTTP/1.1\n        Host: {{Hostname}}\n", true},
 	} {
 		if got := attacks([]byte(c.tpl)); got != c.want {
 			t.Errorf("%s: attacks = %v\n%s", c.name, got, requestText(c.tpl))
@@ -477,11 +480,116 @@ func TestAttacks(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "keep.yaml"), []byte(head+get), 0o644)
 	os.WriteFile(filepath.Join(dir, "drop.yaml"), []byte(head+strings.Replace(get, "GET", "DELETE", 1)), 0o644)
 	os.WriteFile(filepath.Join(dir, "notes.md"), []byte("method: POST"), 0o644)
-	if n, err := pruneTemplates(dir); n != 1 || err != nil {
+	if n, err := pruneTemplates(dir, t.TempDir()); n != 1 || err != nil {
 		t.Errorf("pruned %d, %v", n, err)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 2 {
 		t.Errorf("left %v", left)
+	}
+}
+
+// What dbupdate keeps for an active run: attack templates that stay on the target and don't stop or wipe it. The rest of
+// what it takes out of the detection templates is deleted.
+func TestActiveTemplate(t *testing.T) {
+	head := "id: x\ninfo:\n  name: X\n  description: see https://vendor.test/advisory\n  tags: cve,lfi\n"
+	get := "http:\n  - method: GET\n    path:\n      - \"{{BaseURL}}/?f=../../../../etc/passwd\"\n"
+	path := func(p string) string { return head + strings.Replace(get, "/?f=../../../../etc/passwd", p, 1) }
+	for _, c := range []struct {
+		name, tpl string
+		want      bool
+	}{
+		{"path traversal", head + get, true},
+		{"POST", head + strings.Replace(get, "GET", "POST", 1), true},
+		{"the target's own URL as a value", path("/?next={{RootURL}}&enc=https%3A%2F%2F{{Hostname}}"), true},
+		{"file and php URLs", path("/?a=file:///etc/passwd&b=php://filter/x"), true},
+		{"private address", path("/?ip=127.0.0.1&gw=10.0.0.1&any=0.0.0.0"), true},
+		{"dos tag", strings.Replace(head, "lfi", "dos", 1) + get, false},
+		{"intrusive tag under metadata", strings.Replace(head, "  tags:", "  metadata:\n    tags: intrusive\n  tags:", 1) + get, false},
+		{"default login", strings.Replace(head, "lfi", "default-login", 1) + get, false},
+		{"network protocol", head + strings.Replace(get, "http:", "tcp:", 1), false},
+		{"code next to http", head + get + "code:\n  - engine: [sh]\n", false},
+		{"fuzzing", head + get + "    fuzzing:\n      - part: query\n", false},
+		{"other port", head + strings.Replace(get, "{{BaseURL}}", "http://{{Host}}:8080", 1), false},
+		{"literal host", path("/?u=http://example.com/x"), false},
+		{"encoded host", path("/?x=%22https%3A%2F%2Fexample.com"), false},
+		{"twice encoded host", path("/?x=http%253A%252F%252Fexample.com"), false},
+		{"other scheme", path("/?x=ldap://example.com/o"), false},
+		{"public address", path("/?ip=8.8.8.8"), false},
+		{"callback", path("/?u={{interactsh-url}}"), false},
+		{"deletes files", path("/?c=;rm+-rf+/tmp/x"), false},
+		{"drops a table", path("/?q=1;DROP TABLE users"), false},
+	} {
+		if got := activeTemplate([]byte(c.tpl)); got != c.want {
+			t.Errorf("%s: activeTemplate = %v\n%s", c.name, got, c.tpl)
+		}
+	}
+
+	dir, active := t.TempDir(), t.TempDir()
+	os.Mkdir(filepath.Join(dir, "http"), 0o755)
+	os.WriteFile(filepath.Join(dir, "http", "detect.yaml"), []byte("id: x\ninfo:\n  tags: tech\nhttp:\n  - method: GET\n    path: [\"{{BaseURL}}\"]\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "http", "attack.yaml"), []byte(head+get), 0o644)
+	os.WriteFile(filepath.Join(dir, "http", "dos.yaml"), []byte(strings.Replace(head, "lfi", "dos", 1)+get), 0o644)
+	if n, err := pruneTemplates(dir, active); n != 2 || err != nil {
+		t.Errorf("pruned %d, %v", n, err)
+	}
+	for d, want := range map[string]string{dir: "detect.yaml", active: "attack.yaml"} {
+		if got, _ := filepath.Glob(filepath.Join(d, "http", "*")); len(got) != 1 || filepath.Base(got[0]) != want {
+			t.Errorf("%v, want only %s", got, want)
+		}
+	}
+}
+
+// An active scan needs the attack templates as dbupdate recorded them; any other scan runs without them, so data an
+// older dbupdate wrote still serves it.
+func TestCheckDASTActive(t *testing.T) {
+	dir, now := t.TempDir(), time.Now()
+	os.WriteFile(filepath.Join(dir, "updated"), []byte(now.UTC().Format(time.RFC3339)), 0o600)
+	fakeDAST(t, dir, minTemplates, 0, nucleiTemplatesRelease, true)
+	check := func(name string, active bool, class, cause string) {
+		t.Helper()
+		err := CheckDAST(dir, time.Hour, now, active)
+		var ce *classErr
+		if class == "" && err != nil || class != "" && (!errors.As(err, &ce) || ce.class != class || !strings.Contains(err.Error(), cause)) {
+			t.Errorf("%s: %v, want %q %q", name, err, class, cause)
+		}
+	}
+	check("older data, detect", false, "", "")
+	check("older data, active", true, "vulndb_stale", "no attack templates")
+
+	dast := filepath.Join(dir, "dast")
+	os.MkdirAll(filepath.Join(dast, "nuclei-active"), 0o755)
+	tpl := filepath.Join(dast, "nuclei-active", "a.yaml")
+	os.WriteFile(tpl, []byte("id: a"), 0o644)
+	var meta dastMeta
+	b, _ := os.ReadFile(filepath.Join(dast, "metadata.json"))
+	json.Unmarshal(b, &meta)
+	meta.Active = 1
+	meta.ActiveTree, _ = treeDigest(filepath.Join(dast, "nuclei-active"))
+	b, _ = json.Marshal(meta)
+	os.WriteFile(filepath.Join(dast, "metadata.json"), b, 0o644)
+	check("active", true, "", "")
+	os.WriteFile(tpl, []byte("id: b"), 0o644)
+	check("attack template edited after dbupdate", true, "vulndb_missing", "attack templates do not match")
+}
+
+// An attack's path holds its payload, often random and not always a valid URL: every report of one template on the
+// site is one finding, and none is dropped.
+func TestParseNucleiActive(t *testing.T) {
+	line := func(path string) string {
+		return `{"template-id":"generic-lfi","info":{"name":"LFI","severity":"high"},"matched-at":"http://app:8080` + path + `"}` + "\n"
+	}
+	var reps []dastReport
+	if err := parseNucleiActive(strings.NewReader(line("/.%%32%65/etc/passwd")+line("/a7f3/etc/passwd%")+line("/a%2Fb?x=1 2")),
+		func(r dastReport) { reps = append(reps, r) }); err != nil || len(reps) != 3 {
+		t.Fatalf("%d reports, %v", len(reps), err)
+	}
+	if got := reps[0].url + " " + reps[2].url; got != "http://app:8080/.%25%32%65/etc/passwd http://app:8080/a%2Fb?x=1%202" {
+		t.Errorf("urls %s", got)
+	}
+	found, raw := mergeDAST("http://app:8080", reps)
+	if raw != 3 || len(found) != 1 || found[0].template != "*" || found[0].class != "nuclei-active:generic-lfi" ||
+		len(found[0].sources) != 1 || found[0].sources[0].scanner != "nuclei-active" {
+		t.Errorf("raw %d, %+v", raw, found)
 	}
 }
 
@@ -561,6 +669,34 @@ func TestDASTArtemisMode(t *testing.T) {
 		err := s.runDAST(context.Background(), 1, "http://app:8080/", c.names)
 		var ce *classErr
 		if refused := errors.As(err, &ce) && ce.class == "dast_artemis"; refused != c.refused || err == nil {
+			t.Errorf("%q running %s: %v, want refused %t", c.mode, c.names, err, c.refused)
+		}
+	}
+}
+
+// Same for BERITE_DAST_NUCLEI and the active run, which comes last whatever Artemis runs are on.
+func TestDASTNucleiMode(t *testing.T) {
+	for _, c := range []struct{ nuclei, artemis, want string }{
+		{"", "", "zap,nuclei"}, {"detect", "off", "zap,nuclei"}, {"active", "off", "zap,nuclei,nuclei-active"},
+		{"active", "inject", "zap,nuclei,artemis,artemis-inject,nuclei-active"},
+	} {
+		if got := (&Service{DASTNuclei: c.nuclei, DASTArtemis: c.artemis}).dastNames(); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+	for _, c := range []struct {
+		mode, names string
+		refused     bool
+	}{
+		{"", "zap,nuclei,nuclei-active", true},
+		{"detect", "zap,nuclei,nuclei-active", true},
+		{"active", "zap,nuclei,nuclei-active", false},
+		{"active", "zap,nuclei", false},
+	} {
+		s := &Service{DASTTargets: []string{"http://app:8080"}, DASTNuclei: c.mode}
+		err := s.runDAST(context.Background(), 1, "http://app:8080/", c.names)
+		var ce *classErr
+		if refused := errors.As(err, &ce) && ce.class == "dast_nuclei"; refused != c.refused || err == nil {
 			t.Errorf("%q running %s: %v, want refused %t", c.mode, c.names, err, c.refused)
 		}
 	}

@@ -1,12 +1,12 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-26
 ---
 
 # Web apps
 
 A web app scan (DAST) looks at a running app from the outside, the way a visitor would. It is **off by default**, because it sends real requests to the app.
 
-It only looks. ZAP 2.17.1 follows links for a minute with GET requests, never submits a form, and applies passive rules. Nuclei 3.11.1 runs detection templates only; templates that send attacks, log in, upload files or change state are removed when the vulnerability data is downloaded. On a small app that is about 6,500 GET requests, roughly 2 minutes. It still asks for paths like `/.env` or admin pages, so **scan only apps you own or have written permission to test**. A third scanner, Artemis, is optional; its injection checks are the one part that sends attacks, see [Artemis](#artemis).
+By default it only looks. ZAP 2.17.1 follows links for a minute with GET requests, never submits a form, and applies passive rules. Nuclei 3.11.1 runs detection templates only; templates that send attacks, log in, upload files or change state are taken out when the vulnerability data is downloaded. On a small app that is about 6,500 GET requests, roughly 2 minutes. It still asks for paths like `/.env` or admin pages, so **scan only apps you own or have written permission to test**. Two parts send attacks, and both are off until you turn them on: [Nuclei's active checks](#nucleis-active-checks) and the injection checks of an optional third scanner, [Artemis](#artemis).
 
 ## Turn it on
 
@@ -56,6 +56,36 @@ One finding per origin, URL path, parameter and issue. `/item/42` and `/item/43`
 <a href="../assets/screens/finding-dast-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-dast-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-dast-dark.webp#only-dark" alt="A web app finding on juice-shop: the URL, method and redacted evidence from the response"></picture></a>
 
 With the API: `GET /v1/findings?kind=dast`.
+
+## Nuclei's active checks
+
+With `BERITE_DAST_NUCLEI=active`, every web app scan ends with a second Nuclei run. It sends the exploit requests of about 3,700 templates for known vulnerabilities, such as path traversal, SQL injection, cross-site scripting and remote code execution, and reports the ones the app answers like a vulnerable product would. The default, `detect`, leaves this run out.
+
+!!! danger "The active checks attack the app"
+    They send exploit payloads, also with POST, PUT and DELETE requests. They can create accounts or files, and change or delete data. Use them only on a disposable test copy of an app you own.
+
+The templates look for known flaws in known products, such as WordPress plugins, routers and admin panels. They rarely find a bug in code you wrote yourself: for that, use the [code checks](checks.md) or [Artemis](#artemis)' injection checks.
+
+Berite leaves out templates that:
+
+- are marked as denial of service, intrusive, brute force, default login, credential stuffing, file upload or fuzzing;
+- need a callback server, or name another host, a public IP address or another port;
+- contain a command that deletes files or database tables.
+
+Berite finds these by the template's tags and text, so a template that hides what it does can slip through.
+
+On OWASP Juice Shop 20.5.0 the active run took just under 2 minutes and about 7,000 requests, and the whole scan 4 minutes 42 seconds. It reported one informational finding, because Juice Shop isn't one of the products the templates know. The run adds up to one window of `BERITE_DAST_MAX_REQUESTS` / `BERITE_DAST_RATE` seconds (10 minutes by default) to a scan, so raise `BERITE_SCAN_TIMEOUT` if yours fail with `timeout`. A scan with active checks gets one attempt: if it fails, or the worker stops during it, it is not retried, so the payloads never go out twice in one scan. A scheduled rescan (`BERITE_RESCAN_INTERVAL`) does send them again.
+
+To turn it on:
+
+1. In Berite's `.env`, set `BERITE_DAST_NUCLEI=active`.
+2. Run `docker compose up -d` in Berite's folder.
+3. If the vulnerability data comes from a Berite version without this setting, run `docker compose run --rm dbupdate`. Until then, scans with active checks fail with `vulndb_stale`.
+
+!!! warning "Not verified yet"
+    These steps weren't run on our fresh test install; the scan above ran on Berite built from source.
+
+An active finding is one per site and template, whatever path the payload went to. Only a scan that ran the active checks can fix it: going back to `detect` leaves these findings open.
 
 ## Artemis
 

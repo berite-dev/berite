@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-26
 ---
 
 # What Berite checks
@@ -13,7 +13,7 @@ Berite doesn't write its own scanners. It runs well-known open-source ones, each
 | `license` | Licenses | Grant 0.8.1 | Packages under a license you don't allow |
 | `iac` | IaC | Trivy 0.77.0, Opengrep 2.2.0 (Berite's rules for Dockerfiles, Terraform and YAML) | Risky settings in Terraform, Kubernetes, Dockerfiles and similar files, and in a container image's config (a root user, no health check) |
 | `sast` | Code | Bandit 1.9.4 (Python), gosec 2.31.0 (Go), Opengrep 2.2.0 (JavaScript, TypeScript, Ruby, Rust, Java, Kotlin, Scala, PHP, C#, Visual Basic, Apex, Python, Go, C, C++, Swift, Dart, Elixir, Solidity, Lua, Clojure, Crystal, Julia, OCaml, R, Hack, Move, Circom, shell scripts, package.json, HTML templates, HTML, XML, Vue) | Risky code: injection, weak crypto, unsafe deserialization; unsafe template output, HTML and Android or Maven settings |
-| `dast` | DAST | ZAP 2.17.1, Nuclei 3.11.1, optionally Artemis 4.0.0 | Problems a running web app shows from the outside; with Artemis, also exposed files and, if you turn them on, injection flaws. Off by default, see [Web apps](web-apps.md). |
+| `dast` | DAST | ZAP 2.17.1, Nuclei 3.11.1, optionally Artemis 4.0.0 | Problems a running web app shows from the outside; if you turn them on, also known vulnerabilities checked with exploit payloads (Nuclei), and exposed files and injection flaws (Artemis). Off by default, see [Web apps](web-apps.md). |
 | `cloud` | Cloud | Prowler 5.55.0, or Kubescape 4.0.23 for a Kubernetes cluster | Risky settings in a cloud account or a running cluster, see [Cloud accounts](cloud-accounts.md) and [Kubernetes clusters](kubernetes.md) |
 | `crypto` | Crypto | Trivy 0.77.0 | Private keys, weak keys and expired or expiring certificates in a container image, see [Crypto findings](crypto.md) |
 

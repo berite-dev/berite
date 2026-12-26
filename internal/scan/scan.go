@@ -68,10 +68,11 @@ type Service struct {
 	GoModCache string
 	Tool       sarif.Tool // tool.driver of the SARIF export: Berite's name, version, source URL (as /v1/meta)
 	// DAST. DASTTargets (api + worker): canonical origins from BERITE_DAST_TARGETS, empty = DAST off. DASTArtemis
-	// (api + worker): BERITE_DAST_ARTEMIS, one of ArtemisModes ("" = off). Worker only: the internal docker network
+	// (api + worker): BERITE_DAST_ARTEMIS, one of ArtemisModes ("" = off). DASTNuclei (api + worker):
+	// BERITE_DAST_NUCLEI, one of NucleiModes ("" = detect). Worker only: the internal docker network
 	// the scanners join, the requests per second and per scanner run of Nuclei and Artemis.
 	DASTTargets               []string
-	DASTArtemis               string
+	DASTArtemis, DASTNuclei   string
 	DASTNetwork               string
 	DASTRate, DASTMaxRequests int
 	// Git providers (git.go). GitHub, GitLab, Gitea: both roles (Host checks repo URLs; Gitea's "" = off); tokens in the
@@ -210,8 +211,8 @@ func (s *Service) enqueue(ctx context.Context, db interface {
 			return queue.Enqueue(ctx, tx, JobKind, map[string]any{"scan_id": id, "base": base})
 		}
 		enq := queue.Enqueue
-		if target != nil && slices.Contains(strings.Split(names, ","), artemisInject.name) {
-			enq = queue.EnqueueOnce // a retry, or a re-claim after a worker died, would send the injection payloads again
+		if target != nil && slices.ContainsFunc(strings.Split(names, ","), func(n string) bool { return n == artemisInject.name || n == nucleiActive.name }) {
+			enq = queue.EnqueueOnce // a retry, or a re-claim after a worker died, would send the attack payloads again
 		}
 		return enq(ctx, tx, JobKind, map[string]int64{"scan_id": id})
 	})
@@ -925,7 +926,7 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 		// a retry cannot fix these (or the error says so itself: deterministic clone failures)
 		if errors.Is(err, queue.ErrNoRetry) {
 			status = "failed"
-		} else if strings.HasPrefix(class, "vulndb_") || slices.Contains([]string{"path_rejected", "target_rejected", "dast_network", "dast_artemis", "request_cap",
+		} else if strings.HasPrefix(class, "vulndb_") || slices.Contains([]string{"path_rejected", "target_rejected", "dast_network", "dast_artemis", "dast_nuclei", "request_cap",
 			"scanner_oom", "scanner_incomplete", "scanner_failed", "repo_deleted", "repo_rejected", "git_network", "git_unsupported", "image_missing", "image_too_large", "image_unsupported", "sbom_missing",
 			"cloud_not_configured", "cloud_network", "cloud_auth", "cloud_unreachable", "sandbox_denied"}, class) ||
 			class == "timeout" && target != nil { // a dast retry repeats its requests (and active checks) and hits the same limit
@@ -1938,8 +1939,8 @@ func upArgs(u up, asset string, scanID int64) []any {
 // other scan never fixes
 // an imported (non-Bandit, non-gosec) sast finding, nor a Bandit/gosec one under BERITE_SAST_MIN_SEVERITY (not
 // reported, so left as it is). A dast scan fixes a finding only if every scanner that reported it ran (scan.scanner):
-// the Artemis runs are opt-in, so switching one off must not close its findings, and only if a scan of the same
-// target saw it last: findings are per origin, but each target sees its own pages.
+// the Artemis and active Nuclei runs are opt-in, so switching one off must not close its findings, and only if a scan
+// of the same target saw it last: findings are per origin, but each target sees its own pages.
 func (s *Service) finish(ctx context.Context, scanID int64, path string, raw int, tracked []string, gaps []coverageGap) error {
 	below := []string{}
 	for sev := range severityRank {

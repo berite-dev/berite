@@ -250,6 +250,7 @@
           }
         },
         "artemis": {"enum": ["off", "detect", "inject"]},
+        "nuclei": {"enum": ["detect", "active"]},
         "rate": {"type": "string", "pattern": "^[0-9]+$"},
         "maxRequests": {"type": "string", "pattern": "^[0-9]+$"}
       }

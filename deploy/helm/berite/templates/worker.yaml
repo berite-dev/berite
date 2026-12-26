@@ -98,6 +98,7 @@ spec:
             - {name: BERITE_SAST_MIN_SEVERITY, value: {{ $v.worker.sastMinSeverity | quote }}}
             - {name: BERITE_DAST_TARGETS, value: {{ include "berite.dastTargets" . | quote }}}
             - {name: BERITE_DAST_ARTEMIS, value: {{ $v.dast.artemis | quote }}}
+            - {name: BERITE_DAST_NUCLEI, value: {{ $v.dast.nuclei | quote }}}
             - {name: BERITE_DAST_NETWORK, value: dast}
             - {name: BERITE_DAST_RATE, value: {{ $v.dast.rate | quote }}}
             - {name: BERITE_DAST_MAX_REQUESTS, value: {{ $v.dast.maxRequests | quote }}}

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-26
 ---
 
 # Configuration
@@ -70,10 +70,11 @@ Off by default. Read [Web apps](../use/web-apps.md) before you turn it on.
 | Setting | Service | Default | What it does |
 |---|---|---|---|
 | `BERITE_DAST_TARGETS` | api, worker | empty (off) | Origins (`scheme://host[:port]`) a web app scan may target, comma-separated. Set the same value for both services. |
+| `BERITE_DAST_NUCLEI` | api, worker | `detect` | `detect`, or `active` to also send exploit payloads for known vulnerabilities, which can change or delete data: test copies only. Set the same value for both services. See [Web apps](../use/web-apps.md#nucleis-active-checks). |
 | `BERITE_DAST_ARTEMIS` | api, worker | `off` | Which Artemis runs a web app scan gets: `off`, `detect` (exposed files, version control folders, directory listings) or `inject` (also SQL injection, path traversal and command injection probes). Set the same value for both services; it also needs `artemis` in `COMPOSE_PROFILES`. See [Web apps](../use/web-apps.md#artemis). |
 | `BERITE_DAST_NETWORK` | worker, docker-guard | `berite_dast` | The internal Docker network the web app scanners and their targets join. Compose creates it. |
-| `BERITE_DAST_RATE` | worker | `50` | Requests per second of Nuclei and of each Artemis run. |
-| `BERITE_DAST_MAX_REQUESTS` | worker | `30000` | Requests per run of Nuclei and of each Artemis run: each gets this many divided by `BERITE_DAST_RATE` seconds. Over it, the scan fails with `request_cap`. |
+| `BERITE_DAST_RATE` | worker | `50` | Requests per second of each Nuclei and Artemis run. |
+| `BERITE_DAST_MAX_REQUESTS` | worker | `30000` | Requests per Nuclei and Artemis run: each gets this many divided by `BERITE_DAST_RATE` seconds. Over it, the scan fails with `request_cap`. |
 
 ## Repositories and pull requests
 
@@ -267,7 +268,7 @@ Every value is checked by the chart's `values.schema.json`; the defaults are in 
 | `ai.enabled` | Starts `ai-proxy`, like the Compose profile `ai`. |
 | `ai.baseURL`, `ai.model`, `ai.monthlyTokens`, `ai.timeout`, `ai.prNotes` | `BERITE_AI_BASE_URL`, `BERITE_AI_MODEL`, `BERITE_AI_MONTHLY_TOKENS`, `BERITE_AI_TIMEOUT`, `BERITE_AI_PR_NOTES` |
 | `dast.targets` | `BERITE_DAST_TARGETS`, and the pods web app scans may reach. |
-| `dast.artemis`, `dast.rate`, `dast.maxRequests` | `BERITE_DAST_ARTEMIS`, `BERITE_DAST_RATE`, `BERITE_DAST_MAX_REQUESTS` |
+| `dast.nuclei`, `dast.artemis`, `dast.rate`, `dast.maxRequests` | `BERITE_DAST_NUCLEI`, `BERITE_DAST_ARTEMIS`, `BERITE_DAST_RATE`, `BERITE_DAST_MAX_REQUESTS` |
 | `files.*` | The `BERITE_*_FILE` settings, from Secret `berite-files`: see [Add a file](helm/settings.md#add-a-file). |
 | `images.*` | The `BERITE_*_IMAGE` settings, as `repository@digest`. |
 | `sandbox.userNamespaces` | `BERITE_SANDBOX_USERNS`: every scanner pod runs in its own user namespace (`hostUsers: false`). Needs containerd 2.0 or later, Linux 6.3 or later and idmap mounts. |
