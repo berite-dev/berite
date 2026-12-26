@@ -119,7 +119,7 @@ test('DAST detail: URL, method, parameter, evidence as plain text (never rendere
   await axe0(page, 'DAST detail 1280');
   if (OUT) await page.screenshot({ path: `${OUT}/dast-detail-1280.png`, fullPage: true });
   await page.setViewportSize({ width: 375, height: 800 });
-  await page.goto(`/app/#/findings?kind=dast&status=all&f=${f!.id}`);
+  await page.goto(`/app/#/findings?view=all&kind=dast&status=all&f=${f!.id}`);
   await expect(dd(page, 'URL')).toHaveText(f!.url!);
   await noHScroll(page);
   await axe0(page, 'DAST detail 375');
@@ -138,16 +138,16 @@ test('kind filter: ?kind=dast deep link (+ severity, status), counts equal the A
   expect(new Set((await page.locator('tbody .rowbtn + .sub').allInnerTexts()).map((t) => t.split(' ')[0]))).toEqual(new Set(['dast']));
   for (const sev of ['medium', 'info']) {
     const n = all.filter((f) => f.severity === sev).length;
-    await page.goto(`/app/#/findings?kind=dast&status=all&sev=${sev}`);
+    await page.goto(`/app/#/findings?view=all&kind=dast&status=all&sev=${sev}`);
     await ready(page);
     if (n) await expect(count(page)).toHaveText(new RegExp(` of ${n}$`));
     else await expect(count(page)).toHaveText('None');
   }
   const open = all.filter((f) => f.status === 'open').length;
-  await page.goto('/app/#/findings?kind=dast');
+  await page.goto('/app/#/findings?view=all&kind=dast');
   await ready(page);
   await expect(count(page)).toHaveText(new RegExp(` of ${open}$`));
-  await page.goto('/app/#/findings?status=all');
+  await page.goto('/app/#/findings?view=all&status=all');
   await ready(page);
   await expect(kindBox(page).locator('option', { hasText: 'DAST' })).toHaveAttribute('value', 'dast');
   await kindBox(page).selectOption('dast');

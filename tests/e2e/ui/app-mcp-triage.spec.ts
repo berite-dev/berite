@@ -95,6 +95,9 @@ test('scan page: count of its findings ignored over MCP, linking to them', async
   await p.getByRole('link', { name: 'Show it' }).click();
   await ready(page);
   await expect(page).toHaveURL(/via=mcp/);
+  await page.getByRole('combobox', { name: 'View' }).selectOption('all'); // the link opens the problems list; the filters stay
+  await ready(page);
+  await expect(page).toHaveURL(/via=mcp/);
   expect(await ids(page)).toEqual([1]);
 });
 
@@ -109,7 +112,7 @@ test('layout + screenshots at 1440 and 390, dark and light', async ({ page }) =>
       if (OUT) await page.screenshot({ path: `${OUT}/mcp-${w}-${colorScheme}.png`, fullPage: true });
     }
   }
-  await page.goto('/app/#/findings');
+  await page.goto('/app/#/findings?view=all');
   await ready(page);
   await noHScroll(page);
   if (OUT) await page.screenshot({ path: `${OUT}/mcp-home-390.png` });

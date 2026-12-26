@@ -34,7 +34,7 @@ function urlPath(f) {
 /** Where a finding lives: file:line for code, package@version for a dependency, method + URL path for DAST. */
 // the UI word for kind `sast` is "Code"; every other kind shows as the API spells it
 export const kindName = (k) => ({ sast: 'Code', cloud: 'Cloud', crypto: 'Crypto' }[k] ?? k)
-export const where = (f) => (f.kind === 'dast' ? urlPath(f) : f.kind === 'cloud' ? shortResource(f.resource) : f.purl ? pkg(f.purl) : f.line && f.file ? `${reveal(f.file)}:${f.line}` : reveal(f.file) || '')
+export const where = (f) => reveal(f.kind === 'dast' ? urlPath(f) : f.kind === 'cloud' ? shortResource(f.resource) : f.purl ? pkg(f.purl) : f.line && f.file ? `${f.file}:${f.line}` : f.file) || ''
 
 // format, default-ignorable and variation-selector runes, controls and U+2028/9; tab and newline stay (the API's gap text keeps them)
 const HIDDEN = /(?![\t\n])[\p{Cc}\p{Cf}\p{DI}\p{VS}\u2028\u2029]/gu
@@ -219,6 +219,30 @@ export function rowNote(f) {
   // a missing-header rule id already ends in its header
   if (f.kind === 'dast') return f.parameter && !f.rule_id.endsWith(`:${f.parameter}`) ? `parameter ${f.parameter}` : ''
   return f.kind === 'iac' ? f.resource ?? '' : ''
+}
+
+/** A purl without its version and qualifiers: a problem covers every version of its package. */
+export const packageUrl = (purl) => reveal((purl ?? '').split(/[?#]/)[0].replace(/@[^@/]*$/, ''))
+
+/** "3 open, 17 ignored, 5 fixed": a problem's places by status, without the zeros. */
+export const tally = (g) => ['open', 'ignored', 'fixed'].filter((s) => g[s]).map((s) => `${g[s].toLocaleString('en')} ${s}`).join(', ')
+
+/**
+ * A problem row's facts as [text, class], in the row's order. `status` is the list's status filter; `twin`: another row
+ * has the same name (openssl of Debian and of Alpine), so the package URL tells them apart.
+ */
+export function problemFacts(g, status = 'open', twin = false) {
+  const dep = g.kind === 'dependency', rule = reveal(g.place.rule_id), n = (x) => x.toLocaleString('en')
+  return [
+    [kindName(g.kind)],
+    dep && twin && [packageUrl(g.place.purl)],
+    g.kev && ['Known exploited', 'tag kev'],
+    g.epss != null && [epssText(g), 'nobr'],
+    g.reachable ? [g.places === 1 ? 'Reachable' : `Reachable in ${n(g.reachable)} of ${n(g.places)}`, 'tag'] : g.not_reachable === g.places && ['Not reachable', 'nobr'],
+    dep ? [plural(g.rules, 'vulnerability', 'vulnerabilities'), 'nobr'] : g.kind === 'cloud' ? [`Check: ${rule}`] : g.kind !== 'license' && g.title !== rule && [rule],
+    dep && [g.fixed_in.length ? `Fixed in ${reveal(g.fixed_in[0])}` : !g.fixable ? 'No fix known yet' : g.rules === 1 ? 'fix available' : `fix for ${g.fixable === g.rules ? 'all' : n(g.fixable)}`, 'nobr'],
+    status !== 'open' ? [tally(g)] : g.ignored > 0 && [`${n(g.ignored)} ignored`, 'tag'],
+  ].filter(Boolean)
 }
 
 /** A scan's open findings per kind (findings_by_kind), e.g. "2 secrets, 13 dependencies"; zero kinds are left out. */

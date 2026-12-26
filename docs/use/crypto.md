@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-21
+revision_date: 2026-12-26
 ---
 
 # Crypto findings
@@ -46,7 +46,7 @@ An image scan shows its crypto findings in the **Open findings** count and one l
 <a href="../assets/screens/scan-crypto-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-crypto-mobile-light.webp 1.5x"><img src="../assets/screens/scan-crypto-light.webp#only-light" alt="An image scan: 8 open findings, of them 1 secret, 2 IaC and 5 crypto findings, 3 fixed by this scan. Below the counts: Crypto inventory: 3 certificates, 5 keys (3 private), 5 algorithms, 1 trust-store certificate not checked"></picture></a>
 <a href="../assets/screens/scan-crypto-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-crypto-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-crypto-dark.webp#only-dark" alt="An image scan: 8 open findings, of them 1 secret, 2 IaC and 5 crypto findings, 3 fixed by this scan. Below the counts: Crypto inventory: 3 certificates, 5 keys (3 private), 5 algorithms, 1 trust-store certificate not checked"></picture></a>
 
-In **Findings**, set **Kind** to **Crypto**. A certificate's details show its subject, issuer and dates; a key's show its type and size, and a weak key or DSA finding also its security level. Both show the path and the layer of the image. A certificate or key found at several paths is one finding, with the other paths under **Also at**.
+In **Findings**, set **Kind** to **Crypto**, then select a problem and one of its places. A certificate's details show its subject, issuer and dates; a key's show its type and size, and a weak key or DSA finding also its security level. Both show the path and the layer of the image. A certificate or key found at several paths is one finding, with the other paths under **Also at**.
 
 <a href="../assets/screens/finding-crypto-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-crypto-mobile-light.webp 1.5x"><img src="../assets/screens/finding-crypto-light.webp#only-light" alt="A low crypto finding: Certificate CN=soon.shop.internal expires on 2027-01-10, with its rule, the asset Certificate, subject, issuer, valid from 2026-12-21 until 2027-01-10, the path /app/tls/soon.crt, the layer, the resolution and the image"></picture></a>
 <a href="../assets/screens/finding-crypto-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-crypto-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-crypto-dark.webp#only-dark" alt="A low crypto finding: Certificate CN=soon.shop.internal expires on 2027-01-10, with its rule, the asset Certificate, subject, issuer, valid from 2026-12-21 until 2027-01-10, the path /app/tls/soon.crt, the layer, the resolution and the image"></picture></a>

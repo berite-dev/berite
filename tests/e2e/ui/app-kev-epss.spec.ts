@@ -162,13 +162,13 @@ test('screenshots: list with badges + detail at 1440 and 390, dark and light', a
     for (const colorScheme of ['dark', 'light'] as const) {
       await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
       if (w === 390) {
-        await page.goto('/app/#/findings?kind=dependency&sort=risk');
+        await page.goto('/app/#/findings?view=all&kind=dependency&sort=risk');
         await ready(page);
         await page.screenshot({ path: `${OUT}/list-${w}-${colorScheme}.png`, fullPage: true });
         await row(page, 11).locator('.rowbtn').click();
         await page.screenshot({ path: `${OUT}/detail-${w}-${colorScheme}.png`, fullPage: true });
       } else {
-        await page.goto('/app/#/findings?kind=dependency&sort=risk&f=11');
+        await page.goto('/app/#/findings?view=all&kind=dependency&sort=risk&f=11');
         await ready(page);
         await page.screenshot({ path: `${OUT}/list-detail-${w}-${colorScheme}.png` });
       }

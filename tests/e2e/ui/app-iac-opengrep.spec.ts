@@ -51,7 +51,7 @@ test('IO-01 Opengrep-only and merged IaC findings show code, CWE, confidence and
   await axe0(page, 'Opengrep IaC detail');
   if (OUT) await page.screenshot({ path: `${OUT}/iac-opengrep-only-1280.png`, fullPage: true });
 
-  await page.goto('/app/#/findings?kind=iac&status=all&f=3');
+  await page.goto('/app/#/findings?view=all&kind=iac&status=all&f=3');
   await expect(dd(page, 'Code').locator('pre')).toHaveText('USER root');
   await expect(dd(page, 'CWE')).toHaveText('CWE-250');
   await expect(dd(page, 'Confidence')).toHaveText('medium');
@@ -61,14 +61,14 @@ test('IO-01 Opengrep-only and merged IaC findings show code, CWE, confidence and
   await axe0(page, 'merged IaC detail');
   if (OUT) await page.screenshot({ path: `${OUT}/iac-merged-1280.png`, fullPage: true });
 
-  await page.goto('/app/#/findings?kind=iac&status=all&f=1');
+  await page.goto('/app/#/findings?view=all&kind=iac&status=all&f=1');
   await expect(dd(page, 'Check')).toHaveText('DS-0002');
   for (const dt of ['CWE', 'Confidence', 'Code', 'Reported by']) await expect(detail(page).locator(`dt:text-is("${dt}")`)).toHaveCount(0);
   await expect(detail(page).getByRole('heading', { name: 'Source', exact: true })).toBeVisible();
   if (OUT) await page.screenshot({ path: `${OUT}/iac-trivy-only-1280.png`, fullPage: true });
 
   await page.setViewportSize({ width: 375, height: 800 });
-  await page.goto('/app/#/findings?kind=iac&status=all&f=3');
+  await page.goto('/app/#/findings?view=all&kind=iac&status=all&f=3');
   await expect(dd(page, 'Code').locator('pre')).toHaveText('USER root');
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no horizontal scroll at 375').toBeLessThanOrEqual(0);
   if (OUT) await page.screenshot({ path: `${OUT}/iac-merged-375.png`, fullPage: true });

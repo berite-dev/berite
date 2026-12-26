@@ -29,6 +29,7 @@ async function doneScanId(page: Page, needSbom = true) {
 }
 
 const VIEWS: [string, (page: Page) => Promise<string>][] = [
+  ['problems', async () => '#/findings?view=problems'],
   ['findings', async () => '#/findings'],
   ['finding detail', async () => '#/findings?status=all&f='], // f= empty: wide screens open the first row
   ['scans', async () => '#/scans'],
@@ -98,6 +99,10 @@ test('APP-KBD keyboard only: sign in → Scans → a scan → Download SBOM → 
   await tabTo(page.getByRole('link', { name: 'Findings', exact: true }), 'Shift+Tab');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Findings' })).toBeVisible();
+  await tabTo(page.getByRole('combobox', { name: 'View' })); // the link opens the problems list
+  await page.keyboard.type('Every');
+  await expect(page).toHaveURL(/view=all/);
+  await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
   const second = page.locator('tbody .rowbtn').nth(1);
   await tabTo(second);
   const title = await second.innerText();

@@ -1,12 +1,30 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-26
 ---
 
 # Findings
 
 A finding is one problem in one place: a vulnerable package in a lockfile, a secret on a line, a missing header on a web app. When several scanners report the same problem, Berite keeps one finding and lists every scanner under its sources.
 
-In the app, open **Findings** and select a finding. Its details open on the right, with the scanners it was merged from under **Merged from**. Drag the divider between the list and the details to widen them, or focus it and use the arrow keys (this browser keeps the width). The columns of the list work the same way: drag the edge between two column names, or focus it and use the arrow keys, and double-click it (or press Enter) to go back to automatic widths. **Expand** shows the finding alone at full width, and **Back to findings** or Esc brings the list back. Under **Merged from**, if your administrator turned it on, [AI assist](ai-assist.md) can explain the finding, suggest a fix or give a triage hint.
+In the app, **Findings** shows one row per problem and how many places it is in. A vulnerable package is one row, however many vulnerabilities it has and however many repositories and images use it. Each secret has its own row, because you have to replace each one.
+
+1. Select a problem. Its places open on the right, or instead of the list on a phone. A package's places are grouped by vulnerability, all others by where they were found, such as the repository.
+2. Select a place. The details of that finding open, with the scanners it was merged from under **Merged from**. **Back to the places** returns to the problem.
+
+<a href="../assets/screens/finding-places-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-places-mobile-light.webp 1.5x"><img src="../assets/screens/finding-places-light.webp#only-light" alt="The list of problems with lodash selected. On the right: 23 places, 6 vulnerabilities in 3 repositories and 1 image. The places are grouped by CVE, two of them are ticked, and the button says Ignore 2 places"></picture></a>
+<a href="../assets/screens/finding-places-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-places-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-places-dark.webp#only-dark" alt="The list of problems with lodash selected. On the right: 23 places, 6 vulnerabilities in 3 repositories and 1 image. The places are grouped by CVE, two of them are ticked, and the button says Ignore 2 places"></picture></a>
+
+To ignore some or all places of a problem, tick them, see [Triage](triage.md#ignore-several-places-at-once).
+
+To see one row per finding, set **View** to **Every finding**. That list also says which scanners reported a finding and when a scan last saw it.
+
+A finding that an open pull request shares with its repository is a copy, and the list of problems doesn't count it. A line above the list says how many copies there are, and **Show every finding** next to it lists them too. To see only what one pull request has, pick it under **Asset**.
+
+Drag the divider next to the list to make the right side wider, or focus it and use the arrow keys (this browser keeps the width). The columns of the list work the same way: drag the edge between two column names, or focus it and use the arrow keys, and double-click it (or press Enter) to go back to automatic widths. **Expand** shows the right side alone at full width, and **Back to findings** or Esc brings the list back. From a finding's details, you go back to its places first.
+
+Under **Merged from**, if your administrator turned it on, [AI assist](ai-assist.md) can explain the finding, suggest a fix or give a triage hint.
+
+What the details show depends on the kind of finding:
 
 === "Dependency"
 
@@ -40,7 +58,7 @@ In the app, open **Findings** and select a finding. Its details open on the righ
 
     See [Crypto findings](crypto.md).
 
-With the API, `GET /v1/findings`. For example, Grype reported the requests 2.19.0 problem as `GHSA-x84v-xcm2-53pg` and OSV-Scanner as `PYSEC-2018-28`. Both are the same CVE, so Berite shows one finding:
+With the API, `GET /v1/findings` lists every finding, and [`GET /v1/findings/groups`](../api/findings.md#list-problems) lists the problems. For example, Grype reported the requests 2.19.0 problem as `GHSA-x84v-xcm2-53pg` and OSV-Scanner as `PYSEC-2018-28`. Both are the same CVE, so Berite shows one finding:
 
 ```json
 {
@@ -95,16 +113,16 @@ IaC findings have no severity threshold: Opengrep's are stored at every severity
 
 ### Secrets from two scanners
 
-Gitleaks and Betterleaks often find the same secret. When both report the same secret in the same file, Berite keeps one finding with both scanners under `sources`, each with its own rule id, at the higher of their two severities. In the app, **Reported by** in the list says **2 sources**, and the details list both under **Merged from 2 sources**. Two sources mean two scanners agree that this is a secret; it is still one secret to remove or rotate.
+Gitleaks and Betterleaks often find the same secret. When both report the same secret in the same file, Berite keeps one finding with both scanners under `sources`, each with its own rule id, at the higher of their two severities. In the app, the details list both under **Merged from 2 sources**. With **View** set to **Every finding**, **Reported by** in the list says **2 sources**. Two sources mean two scanners agree that this is a secret; it is still one secret to remove or rotate.
 
 A secret only one of them finds lists that scanner alone, for example `betterleaks` for a made-up password that Gitleaks' rules skip, at medium or low. [What Berite checks](checks.md#secrets) explains the two scanners.
 
 Now and then a Betterleaks finding's file has `REDACTED` in place of a folder or file name, such as `app/REDACTED/models/user_test.rb`. Betterleaks hides a found value everywhere it appears, its file path included. When that value, often a made-up one such as `admin`, is also part of a path and Berite can't tell which file it was, the finding keeps that path. Search the repository for the rest of the path to find the file.
 
-<a href="../assets/screens/finding-secret-sources-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-secret-sources-mobile-light.webp 1.5x"><img src="../assets/screens/finding-secret-sources-light.webp#only-light" alt="Secret findings: github-pat and aws-access-token in the shop folder, each reported by 2 sources, above others reported by one scanner. The github-pat details, without the secret, end with Merged from 2 sources: betterleaks github-pat and gitleaks github-pat"></picture></a>
-<a href="../assets/screens/finding-secret-sources-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-secret-sources-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-secret-sources-dark.webp#only-dark" alt="Secret findings: github-pat and aws-access-token in the shop folder, each reported by 2 sources, above others reported by one scanner. The github-pat details, without the secret, end with Merged from 2 sources: betterleaks github-pat and gitleaks github-pat"></picture></a>
+<a href="../assets/screens/finding-secret-sources-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-secret-sources-mobile-light.webp 1.5x"><img src="../assets/screens/finding-secret-sources-light.webp#only-light" alt="Secrets in Every finding: aws-access-token and github-pat, each reported by 2 sources, above two generic-password findings reported by betterleaks. The aws-access-token details, without the secret, end with Merged from 2 sources: betterleaks aws-access-token and gitleaks aws-access-token"></picture></a>
+<a href="../assets/screens/finding-secret-sources-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-secret-sources-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-secret-sources-dark.webp#only-dark" alt="Secrets in Every finding: aws-access-token and github-pat, each reported by 2 sources, above two generic-password findings reported by betterleaks. The aws-access-token details, without the secret, end with Merged from 2 sources: betterleaks aws-access-token and gitleaks aws-access-token"></picture></a>
 
-With the API, that finding is:
+With the API, a `github-pat` finding from both scanners is:
 
 ```json
 {
@@ -154,10 +172,18 @@ A scan marks a finding fixed only if it could have seen it. Some examples:
 
 ## Filter the list
 
-In **Findings**, select a severity in the row of counts at the top, or **All** for every severity, and filter by asset, kind, reachability, exploits, status and triage above the list. **Triage** set to **Ignored by VEX**, with **Status** set to **Ignored**, lists the findings a [VEX](vex.md) statement ignored. When nothing matches, **Show all** clears the filters. The filters stay in the page's URL, so you can share a filtered list.
+In **Findings**, select a severity in the row of counts at the top, or **All** for every severity. The counts are problems, and a problem counts at its highest severity. In **Every finding**, they are findings.
 
-<a href="../assets/screens/findings-list-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/findings-list-mobile-light.webp 1.5x"><img src="../assets/screens/findings-list-light.webp#only-light" alt="The Findings page: open findings counted by severity after an All card, the Asset, Kind, Reachability, Exploits, Status, Triage and Order filters above a list of open findings with severity, location and the scanners that reported them"></picture></a>
-<a href="../assets/screens/findings-list-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/findings-list-mobile-dark.webp 1.5x"><img src="../assets/screens/findings-list-dark.webp#only-dark" alt="The Findings page: open findings counted by severity after an All card, the Asset, Kind, Reachability, Exploits, Status, Triage and Order filters above a list of open findings with severity, location and the scanners that reported them"></picture></a>
+Above the list, filter by asset, kind, reachability, exploits, status and triage. A problem's row then counts only the places that match. **Order** puts the most severe or the most urgent problems first, and **View** switches between **Problems** and **Every finding**.
+
+In a narrower window, these menus are behind a **Filters** button. It says how many are set, for example **Filters (2)**. Where these docs tell you to set a filter, select that button first.
+
+**Triage** set to **Ignored by VEX**, with **Status** set to **Ignored**, lists what a [VEX](vex.md) statement ignored. When nothing matches, **Show all** clears the filters. The filters stay in the page's URL, so you can share a filtered list.
+
+If the list takes too long, the page asks you to pick a kind or an asset. That makes the list shorter.
+
+<a href="../assets/screens/findings-list-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/findings-list-mobile-light.webp 1.5x"><img src="../assets/screens/findings-list-light.webp#only-light" alt="The Findings page: open problems counted by severity after an All card, the open Filters button with the Asset, Kind, Reachability, Exploits, Status, Triage, Order and View menus, and the list of problems with their severity and places"></picture></a>
+<a href="../assets/screens/findings-list-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/findings-list-mobile-dark.webp 1.5x"><img src="../assets/screens/findings-list-dark.webp#only-dark" alt="The Findings page: open problems counted by severity after an All card, the open Filters button with the Asset, Kind, Reachability, Exploits, Status, Triage, Order and View menus, and the list of problems with their severity and places"></picture></a>
 
 The API takes the same filters as query parameters, for example `GET /v1/findings?kind=dependency&status=open`. See [Findings](../api/findings.md).
 

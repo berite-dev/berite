@@ -67,13 +67,13 @@ test('Code kind filter: ?kind=sast deep link, label "Code", count = API, combina
   await expect(kindBox(page).locator('option:checked')).toHaveText('Code');
   await expect(count(page)).toHaveText(new RegExp(` of ${sast.length.toLocaleString('en')}$`));
   const high = sast.filter((f) => f.severity === 'high');
-  await page.goto('/app/#/findings?kind=sast&status=all&sev=high');
+  await page.goto('/app/#/findings?view=all&kind=sast&status=all&sev=high');
   await ready(page);
   await expect(count(page)).toHaveText(high.length ? new RegExp(` of ${high.length.toLocaleString('en')}$`) : /None/);
   // a row: file:line in the location column
   const f = sast.find((x) => x.file && x.line && x.asset === `${ROOT}/${FX}` && x.status === 'open')!;
   // the asset filter keeps the list short whatever else the stack holds: axe over thousands of rows times out
-  await page.goto(`/app/#/findings?kind=sast&status=all&repo=${encodeURIComponent(FX)}&f=${f.id}`);
+  await page.goto(`/app/#/findings?view=all&kind=sast&status=all&repo=${encodeURIComponent(FX)}&f=${f.id}`);
   const row = page.locator('tbody tr', { has: page.locator('[aria-current="true"]') });
   await expect(row.locator('.c-loc')).toContainText(`${f.file}:${f.line}`);
   await axe0(page, 'findings kind=sast');
@@ -102,14 +102,14 @@ test('Code detail: rule, file:line, CWE links, confidence, snippet and hostile S
   // an imported result whose message and snippet carry HTML: literal text, no element made from it
   const evil = mine.find((f) => /<script>|<img/.test(f.description ?? '') && f.snippet);
   test.skip(!evil, 'no imported finding with HTML in its message');
-  await page.goto(`/app/#/findings?kind=sast&status=all&repo=${encodeURIComponent(FX)}&f=${evil!.id}`);
+  await page.goto(`/app/#/findings?view=all&kind=sast&status=all&repo=${encodeURIComponent(FX)}&f=${evil!.id}`);
   await expect(detail(page).getByRole('heading', { level: 2 })).toHaveText(evil!.title);
   await expect(detail(page)).toContainText('<script>');
   expect(await detail(page).locator('script, img, iframe, a[href^="javascript"]').count(), 'no element from SARIF text').toBe(0);
   await expect(dd(page, 'Reported by')).toHaveText(evil!.sources.map((s) => s.scanner).join(', '));
   await axe0(page, 'imported detail');
   await page.setViewportSize({ width: 375, height: 800 });
-  await page.goto(`/app/#/findings?kind=sast&status=all&repo=${encodeURIComponent(FX)}&f=${b!.id}`);
+  await page.goto(`/app/#/findings?view=all&kind=sast&status=all&repo=${encodeURIComponent(FX)}&f=${b!.id}`);
   await expect(dd(page, 'Rule')).toHaveText(b!.rule_id);
   await noHScroll(page);
   await axe0(page, 'Bandit detail 375');

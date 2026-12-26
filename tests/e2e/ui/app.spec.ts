@@ -83,6 +83,7 @@ test('APP-02 start a scan → live status → scan detail → SBOM + SARIF → f
   if (await page.getByRole('link', { name: 'View all in Findings' }).count()) {
     await page.getByRole('link', { name: 'View all in Findings' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Findings' })).toBeVisible();
+    await page.getByRole('combobox', { name: 'View' }).selectOption('all'); // the link opens the problems list; its filters stay
     // the asset filter: "Repository" on a stack of directories only, "Asset" once images or targets are in it too (APP-06)
     await expect(page.getByRole('combobox', { name: /^(Repository|Asset)\b/ })).toHaveValue(SCAN_PATH);
     await page.locator('tbody .rowbtn').first().click();

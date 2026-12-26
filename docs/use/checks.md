@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-26
 ---
 
 # What Berite checks
@@ -35,8 +35,8 @@ Berite never asks Betterleaks to check whether a key it found still works, which
 
 For Go modules, govulncheck 1.11.0 checks whether your code calls the vulnerable function of a dependency. The finding then says **Reachable** or **Not reachable**. Other findings have no verdict. In **Findings**, the **Reachability** filter shows only one verdict; the finding's details say what govulncheck found.
 
-<a href="../assets/screens/reachability-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/reachability-mobile-light.webp 1.5x"><img src="../assets/screens/reachability-light.webp#only-light" alt="The Findings page filtered to reachable dependency findings: a golang.org/x/text finding in go-demo tagged Reachable, with its details saying govulncheck found a call path"></picture></a>
-<a href="../assets/screens/reachability-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/reachability-mobile-dark.webp 1.5x"><img src="../assets/screens/reachability-dark.webp#only-dark" alt="The Findings page filtered to reachable dependency findings: a golang.org/x/text finding in go-demo tagged Reachable, with its details saying govulncheck found a call path"></picture></a>
+<a href="../assets/screens/reachability-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/reachability-mobile-light.webp 1.5x"><img src="../assets/screens/reachability-light.webp#only-light" alt="The Findings page filtered to reachable dependency findings: the golang.org/x/text problem in go-demo tagged Reachable, and the details of its finding saying govulncheck found a call path"></picture></a>
+<a href="../assets/screens/reachability-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/reachability-mobile-dark.webp 1.5x"><img src="../assets/screens/reachability-dark.webp#only-dark" alt="The Findings page filtered to reachable dependency findings: the golang.org/x/text problem in go-demo tagged Reachable, and the details of its finding saying govulncheck found a call path"></picture></a>
 
 With the API: `GET /v1/findings?kind=dependency&reachable=true` (or `false`, `unknown`).
 
