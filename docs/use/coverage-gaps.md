@@ -62,12 +62,12 @@ An end-of-life distribution no longer publishes security fixes or advisories. np
 | What happened | What to do |
 |---|---|
 | A lockfile has no license data, such as `yarn.lock` or `requirements.txt` | Nothing in Berite for most formats: the file doesn't carry licenses |
-| A `go.mod` has no license data | Set `BERITE_GO_MODCACHE`. If it is set, run `go mod download` so the modules are in the cache. See [Go modules](#go-modules-and-the-module-cache) |
+| A `go.mod` has no license data. Earlier license findings of the packages it still lists stay open | Set `BERITE_GO_MODCACHE`. If it is set, run `go mod download` so the modules are in the cache. See [Go modules](#go-modules-and-the-module-cache) |
 | An imported SBOM has no license data at all | Nothing in Berite |
 | Whole scan: "The dependency catalog (Syft) ran out of memory, so no dependency or license was checked and earlier findings stay open" | Find the file that causes it, see [Vulnerabilities not checked](#vulnerabilities-not-checked) |
 | Whole scan: "Grant's report was over 16 MB to hold". Grant's results are missing from the scan, and its open license findings stay open | Scan smaller folders |
 
-When a file had license data before and has none now, for example because `BERITE_GO_MODCACHE` is no longer set, its earlier license findings are marked fixed.
+When a file had license data before and has none now, for example because `BERITE_GO_MODCACHE` is no longer set, its earlier license findings stay open as long as it still lists the package.
 
 ### Code not checked
 
@@ -81,7 +81,8 @@ If all of a scanner's results are missing from a scan, that scanner's earlier fi
 | A `node_modules` folder is left out on purpose, because it holds third-party packages. There is one gap per folder | Nothing |
 | HAML and Slim templates: "Opengrep has no HAML or Slim parser: these templates (and the Ruby inside them) were not checked". There is one gap per folder | Nothing in Berite |
 | Scripts without a file extension: "Opengrep did not check these extension-less scripts (a #! line it does not recognise, or not executable), so their earlier findings stay open". There is one gap per folder and language | Make the script executable, or use a `#!` line Opengrep reads, such as `#!/usr/bin/env node` instead of `#!/bin/env node`. For a tool it doesn't know, such as `bun`, nothing in Berite |
-| gosec couldn't check the types in a Go package, because a module it needs isn't there: "gosec could not type-check this package offline". Only some of its checks ran. Earlier findings from the others are marked fixed | Vendor the missing modules or follow the gap's fix. See [Go modules](#go-modules-and-the-module-cache) |
+| gosec couldn't check the types in a Go package, because a module it needs isn't there: "gosec could not type-check this package offline". Some of its checks don't run on that package, nor on packages that import it, and their earlier findings stay open | Vendor the missing modules or follow the gap's fix. See [Go modules](#go-modules-and-the-module-cache) |
+| "gosec ran out of memory during this scan, which may be why it could not fully check this package". Some of its checks didn't run there, and their earlier findings stay open. A missing Go module in something the package imports looks the same | Scan again, or scan a smaller folder. The memory limit isn't a setting |
 | gosec couldn't load a Go package. If it couldn't load any of the Go code, the gap is "Whole scan" and all of gosec's results are missing | If modules are missing, vendor them or follow the gap's fix. See [Go modules](#go-modules-and-the-module-cache) |
 | Whole scan: "gosec found no Go package it could load (no .go files outside vendor folders, or none for this platform), so no Go code was checked". gosec's earlier findings are marked fixed | Nothing, if the folder has no Go code of its own. For code that builds only on another platform, such as Windows, nothing in Berite: gosec runs on Linux |
 | Whole scan: "Opengrep did not finish (still running after 10m0s), so no file was checked by it and earlier findings stay open". If it ran out of memory, the gap says "killed at its memory limit" instead | Scan smaller folders. That also helps you find the file that causes it, which the gap can't name. The 10 minutes and the 1 GiB of memory aren't settings |

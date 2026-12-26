@@ -828,7 +828,7 @@ var grypeOnly = map[string]bool{"apk": true, "deb": true, "rpm": true}
 const (
 	noPURLReason        = "has no package URL, so it was not matched by package name and version (by its CPE at most, if it has one)"
 	purlTypeReason      = "no vulnerability database here matches this package URL type, so these were not matched by package name and version (by their CPE at most)"
-	sbomNoLicenseReason = "this SBOM has no license data, so the licenses of its components were not checked"
+	sbomNoLicenseReason = "this SBOM has no license data, so the licenses of its components were not checked and their earlier license findings stay open"
 	sbomDropWarning     = "This SBOM lists %d components, the last one listed %d. Findings missing from it were marked fixed."
 )
 
@@ -893,7 +893,8 @@ func (s *Service) runSBOM(ctx context.Context, scanID int64, asset string, from 
 	}
 	steps(ctx).end(gr.title)
 	// A copy stored before the product was written as a file has Grant list the product: it is no package of itself
-	hits, licGaps := licenseFindings(reps, map[string]bool{"": inv.licensed}, s.LicenseDeny, map[string]bool{"\x00" + doc.Product: true})
+	hasData := map[string]bool{"": inv.licensed}
+	hits, licGaps := licenseFindings(reps, hasData, s.LicenseDeny, map[string]bool{"\x00" + doc.Product: true})
 	for i := range licGaps {
 		licGaps[i].File, licGaps[i].Ecosystem, licGaps[i].Reason = ".", "", sbomNoLicenseReason // the whole SBOM, not Grant's file and package type
 	}
@@ -906,13 +907,41 @@ func (s *Service) runSBOM(ctx context.Context, scanID int64, asset string, from 
 	// Licence hits are queued with their purls from a second read of the stored SBOM: holding every hit's upsert and
 	// purl at once costs a big SBOM's worker its memory. Grant names a scoped npm package @scope/name and gives a
 	// Maven groupId apart, so both are keyed group/name@version, as sbomInventory reads them.
-	byKey := map[string][]licHit{}
-	for _, l := range hits {
+	nameKey := func(l licReport) string {
 		k := l.name + "@" + l.version
 		if l.group != "" {
 			k = l.group + "/" + k
 		}
+		return k
+	}
+	byKey := map[string][]licHit{}
+	for _, l := range hits {
+		k := nameKey(l.licReport)
 		byKey[k] = append(byKey[k], l)
+	}
+	var unsure []int64 // license findings of components this SBOM lists without one
+	if len(licGaps) > 0 {
+		names, listed := newListedLicenses(), newListedLicenses()
+		for _, l := range reps {
+			names.add("", nameKey(l), l, hasData)
+			listed.add(".", "pkg:generic/"+nameKey(l), l, hasData) // as put below for one without a purl
+		}
+		if f, err = os.Open(sbom); err != nil {
+			return err
+		}
+		_, err = sbomInventory(f, func(key, purl string) error {
+			if names.lost("", key) {
+				listed.add(".", purl, licReport{}, nil)
+			}
+			return nil
+		})
+		f.Close()
+		if err != nil {
+			return err
+		}
+		if unsure, err = s.unsureFindings(ctx, asset, []string{"license"}, listed.lost); err != nil {
+			return err
+		}
 	}
 	put := func(purl string, ls []licHit) error {
 		for _, l := range ls {
@@ -953,6 +982,9 @@ func (s *Service) runSBOM(ctx context.Context, scanID int64, asset string, from 
 		return err
 	}
 	if err := s.keepOSVOpen(ctx, scanID, asset, osvGaps); err != nil {
+		return err
+	}
+	if err := s.keepUnsure(ctx, scanID, unsure); err != nil {
 		return err
 	}
 	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif"), eolGaps...); err != nil {

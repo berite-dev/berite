@@ -86,15 +86,18 @@ func TestRunMissingImageNoPull(t *testing.T) {
 	}
 }
 
-// A sandbox killed at its 1 GiB limit is ErrOOMKilled (the scan is not retried); a plain exit 137 is not.
+// A sandbox killed at its 1 GiB limit is ErrOOMKilled (the scan is not retried); a plain exit 137 is not. A killed child
+// its parent survives (exit 0) is no error but sets Spec.OOMKilled.
 // Needs the Docker socket and the berite-zap image (for python3), like the DAST e2e test.
 func TestRunOOM(t *testing.T) {
 	c, drain := New("/var/run/docker.sock"), func(r io.Reader) error { _, err := io.Copy(io.Discard, r); return err }
 	if _, err := c.ImageID(context.Background(), "berite-zap:2.17.1-b2"); err != nil {
 		t.Skip("berite-zap:2.17.1-b2 is not on this host (docker compose build makes it):", err)
 	}
+	var killed bool
 	run := func(cmd ...string) (int, error) {
-		exit, _, err := c.Run(context.Background(), Spec{Image: "berite-zap:2.17.1-b2", User: "1000:1000", Cmd: cmd}, drain)
+		killed = false
+		exit, _, err := c.Run(context.Background(), Spec{Image: "berite-zap:2.17.1-b2", User: "1000:1000", Cmd: cmd, OOMKilled: &killed}, drain)
 		return exit, err
 	}
 	if exit, err := run("python3", "-c", "x = bytearray(3 << 30)"); !errors.Is(err, ErrOOMKilled) {
@@ -102,6 +105,12 @@ func TestRunOOM(t *testing.T) {
 	}
 	if exit, err := run("sh", "-c", "exit 137"); exit != 137 || err != nil {
 		t.Errorf("plain exit 137: exit %d, %v", exit, err)
+	}
+	if exit, err := run("sh", "-c", "python3 -c 'x = bytearray(3 << 30)'; exit 0"); exit != 0 || err != nil || !killed {
+		t.Errorf("a killed child: exit %d, %v, OOMKilled %v", exit, err, killed)
+	}
+	if exit, err := run("sh", "-c", "python3 -c 'x = bytearray(3 << 20)'; exit 0"); exit != 0 || err != nil || killed {
+		t.Errorf("enough memory: exit %d, %v, OOMKilled %v", exit, err, killed)
 	}
 }
 

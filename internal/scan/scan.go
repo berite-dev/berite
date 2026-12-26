@@ -1545,6 +1545,15 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		steps(ctx).end(gr.title)
 		var hits []licHit
 		hits, licGaps = licenseFindings(reps, idx.licensed, s.LicenseDeny, ownPackages(droot, reps))
+		if len(licGaps) > 0 {
+			listed := newListedLicenses()
+			for _, l := range reps {
+				listed.add(l.file, licensePURL(idx.purlOf(l), l), l, idx.licensed)
+			}
+			if unsure, err = s.unsureFindings(ctx, asset+suffix, []string{"license"}, listed.lost); err != nil {
+				return err
+			}
+		}
 		if grantOver {
 			what := fmt.Sprintf("report was over %d MB to hold", maxGrantHeld>>20)
 			licGaps = append(licGaps, coverageGap{File: ".", Check: "licenses", Count: 1, Examples: []string{what}, Reason: fmt.Sprintf(capGapReason, gr.title, what)})
@@ -1567,13 +1576,15 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 		if depGaps, unknown, err = coverageGaps(ctx, droot, idx); err != nil {
 			return err
 		}
-		if unsure, err = s.unsureFindings(ctx, asset+suffix, unknown); err != nil {
+		ids, err := s.unsureFindings(ctx, asset+suffix, []string{"dependency", "license"}, unknown.covers)
+		if err != nil {
 			return err
 		}
+		unsure = append(unsure, ids...)
 	}
 	// 6. SAST: Bandit on Python files, gosec on Go files; what they could not check at all stays open. Opengrep's
 	// reports on IaC files join Trivy's findings (spans).
-	sastRaw, codeGaps, blind, notReported, err := s.runSAST(ctx, asset, suffix, dir, filepath.Join(blob, "vue"), user, droot, checkDir, spans, queueUpsert)
+	sastRaw, codeGaps, blind, untyped, notReported, err := s.runSAST(ctx, asset, suffix, dir, filepath.Join(blob, "vue"), user, droot, checkDir, spans, queueUpsert)
 	if err != nil {
 		return err
 	}
@@ -1647,7 +1658,11 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	if err := s.keepOSVOpen(ctx, scanID, asset+suffix, osvGaps); err != nil {
 		return err
 	}
-	if _, err := s.Pool.Exec(ctx, "UPDATE finding SET last_seen_scan_id = $1 WHERE id = ANY($2) AND status = 'open' AND last_seen_scan_id <> $1", scanID, unsure); err != nil {
+	ids, err := s.untypedFindings(ctx, scanID, asset+suffix, droot, untyped, codeGaps)
+	if err != nil {
+		return err
+	}
+	if err := s.keepUnsure(ctx, scanID, append(unsure, ids...)); err != nil {
 		return err
 	}
 	if err := s.writeSARIF(ctx, scanID, filepath.Join(blob, "findings.sarif"), eolGaps...); err != nil {
@@ -1661,14 +1676,19 @@ func (s *Service) run(ctx context.Context, scanID int64, asset, src string, untr
 	return s.finish(ctx, scanID, asset+suffix, raw, tracked, slices.Concat(secretGaps, depGaps, osvGaps, eolGaps, licGaps, codeGaps, reachGaps, vexGaps, ignoreGaps, iacGaps))
 }
 
+// licensePURL is purl, the SBOM's of the package Grant reported as l. shortcut: a package missing from the SBOM index gets
+// a rough purl; Grant reads that same SBOM, so it is not expected.
+func licensePURL(purl string, l licReport) string {
+	return cmp.Or(purl, "pkg:"+l.typ+"/"+l.name+"@"+l.version)
+}
+
 // licenseUp is the license finding of policy hit l on asset; purl is the package's from the SBOM ("" = unknown).
 func (s *Service) licenseUp(asset, purl string, l licHit) up {
 	lic, title := cmp.Or(l.license, "unknown"), "No license found for "+l.name
 	if l.rule == "license-denied" {
 		title = l.license + " is on the license deny list (" + l.name + ")"
 	}
-	// shortcut: a package missing from the SBOM index gets a rough purl; Grant reads that same SBOM, so it is not expected.
-	purl = cmp.Or(purl, "pkg:"+l.typ+"/"+l.name+"@"+l.version)
+	purl = licensePURL(purl, l.licReport)
 	return up{key: s.fingerprint(key("license", asset, versionless(purl), lic)), kind: "license", scanner: grant.name,
 		ruleID: l.rule, title: title, file: l.file, severity: l.severity, purl: purl, license: lic}
 }
@@ -1820,21 +1840,27 @@ func (s *Service) keepOSVOpen(ctx context.Context, scanID int64, asset string, o
 	return err
 }
 
-// unsureFindings lists the earlier dependency and license findings on asset that stay open while unreported, as unknown
-// covers their package. Read before the upserts, so unknown is not held through the code scan; an ignored one is
+// unsureFindings lists the earlier findings of kinds on asset that stay open while unreported, as covers says of their
+// file and package. Read before the upserts, so what covers needs is not held through the code scan; an ignored one is
 // listed too, as this scan's .beriteignore may still reopen it.
-func (s *Service) unsureFindings(ctx context.Context, asset string, unknown unknownVersions) (ids []int64, err error) {
+func (s *Service) unsureFindings(ctx context.Context, asset string, kinds []string, covers func(file, purl string) bool) (ids []int64, err error) {
 	rows, _ := s.Pool.Query(ctx, `SELECT id, file, coalesce(purl, '') FROM finding
-		WHERE asset = $1 AND kind IN ('dependency', 'license') AND status <> 'fixed'`, asset)
+		WHERE asset = $1 AND kind = ANY($2) AND status <> 'fixed'`, asset, kinds)
 	var id int64
 	var file, purl string
 	_, err = pgx.ForEachRow(rows, []any{&id, &file, &purl}, func() error {
-		if unknown.covers(file, purl) {
+		if covers(file, purl) {
 			ids = append(ids, id)
 		}
 		return nil
 	})
 	return ids, err
+}
+
+// keepUnsure marks the open ones of the findings ids as seen by the scan, so it does not fix them.
+func (s *Service) keepUnsure(ctx context.Context, scanID int64, ids []int64) error {
+	_, err := s.Pool.Exec(ctx, "UPDATE finding SET last_seen_scan_id = $1 WHERE id = ANY($2) AND status = 'open' AND last_seen_scan_id <> $1", scanID, ids)
+	return err
 }
 
 // up is one finding report for upsertFinding; "" / 0 / nil fields are stored as NULL / {} (sourceID "" = ruleID).

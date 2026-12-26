@@ -45,7 +45,7 @@ const (
 	goFixSetCache = "Set BERITE_GO_MODCACHE (worker and docker-guard) to a Go module cache that holds this module's dependencies, for example the path `go env GOMODCACHE` prints, then scan again"
 	goFixDownload = "Run `go mod download` in this module on the host whose module cache BERITE_GO_MODCACHE points at, then scan again"
 	// a license gap of Go modules while the cache is on: Syft found no license file for them in it
-	goLicenseMissingReason = "these Go modules are not in the Go module cache (or it holds no license file for them), so their licenses were not checked"
+	goLicenseMissingReason = "these Go modules are not in the Go module cache (or it holds no license file for them), so their licenses were not checked and their earlier license findings stay open"
 )
 
 func (s *Service) goFix() string {

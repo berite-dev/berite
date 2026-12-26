@@ -54,12 +54,13 @@ var (
 	// gosec needs the go command (go/packages) at run time. Offline: no module or toolchain download (GOPROXY=off,
 	// GOTOOLCHAIN=local), so a module's dependencies are missing unless vendored and type-checking fails where they
 	// are used; gosec still runs its AST rules there and reports the type errors ("Golang errors"), which become
-	// coverage gaps (gosecGaps).
+	// coverage gaps (gosecGaps). -concurrency 1: its log then tells which package an error is about (gosecLog); on the
+	// sandbox's 2 CPUs that is no slower, as the go command gosec waits for uses both.
 	gosec = scanner{
 		name:  "gosec",
 		title: "gosec",
 		image: "berite-gosec:2.31.0-b1",
-		cmd:   []string{"-fmt", "json", "-no-fail", "-nosec", "/src/..."},
+		cmd:   []string{"-fmt", "json", "-no-fail", "-nosec", "-concurrency", "1", "/src/..."},
 		env: []string{"HOME=/tmp", "TMPDIR=/tmp", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOTELEMETRY=off",
 			"GOFLAGS=-buildvcs=false", "GOCACHE=/tmp/gocache", "GOPATH=/tmp/gopath", "GOENV=off"},
 		kind:    "sast",
@@ -291,9 +292,11 @@ const (
 	banditReason    = "Bandit could not parse this file, so it was not checked"
 	gosecLoadGap    = "gosec could not load this package (offline: a module or Go version it needs is not available), so none of its files was checked"
 	gosecTreeGap    = "gosec could not load the Go code (an error without a package, e.g. its compiler was killed), so none of its files was checked"
-	gosecTypesGap   = "gosec could not type-check this package offline (module dependencies are not downloaded): its AST rules ran, its SSA-based checks did not, and type-based rules may miss findings"
+	gosecTypesGap   = "gosec could not type-check this package offline (module dependencies are not downloaded): its AST rules ran, its SSA-based checks did not (nor in packages that import this one), and type-based rules may miss findings, so earlier findings they can't see stay open"
 	gosecNoPackages = "gosec found no Go package it could load (no .go files outside vendor folders, or none for this platform), so no Go code was checked"
 	maxGapExamples  = 5
+	// not "gosec could not …": untypedFindings reads those as missing modules
+	gosecMemoryGap = "gosec ran out of memory during this scan, which may be why it could not fully check this package (a missing Go module in something it imports looks the same): its AST rules ran, its SSA-based checks did not, so earlier findings of those checks stay open"
 )
 
 // parseGosec streams gosec's JSON report. Its "Golang errors" (file or package → errors) become one gap per package
@@ -393,6 +396,38 @@ func parseGosec(r io.Reader, add func(sastReport), gap func(coverageGap)) error 
 		gap(*byDir[d])
 	}
 	return err
+}
+
+// gosecSSA are gosec's checks that work on a package's SSA form (analyzers/analyzerslist.go at v2.31.0), which gosec
+// builds only if the package and all it imports type-check. TestGosecChecks fails when an upgrade changes the list.
+var gosecSSA = strings.Fields("G113 G115 G118 G119 G120 G121 G122 G123 G124 G407 G408 G409 G602 " +
+	"G701 G702 G703 G704 G705 G706 G707 G708 G709 G710")
+
+// gosecLog reads gosec's log (stderr) for the packages an SSA check did not run on: the report names one with a type
+// error of its own, but not those that import it, nor one that uses a module whose own dependency is missing.
+type gosecLog struct {
+	dir     string          // of the package gosec is at
+	untyped map[string]bool // dirs, "." = the root
+	size    int             // bytes in untyped; past maxHeldPaths the rest is left out
+	line    []byte
+}
+
+var gosecLogLine = regexp.MustCompile(`^\[gosec\] \S+ \S+ (?:Import directory: /src/?(.*)|Error (?:building the SSA representation of the package|running analyzer) .*)$`)
+
+func (l *gosecLog) Write(p []byte) (int, error) {
+	return logLines(&l.line, p, func(line []byte) {
+		if m := gosecLogLine.FindSubmatch(line); m != nil && m[1] != nil {
+			l.dir = cmp.Or(string(m[1]), ".")
+		} else if m != nil {
+			l.add(l.dir)
+		}
+	})
+}
+
+func (l *gosecLog) add(dir string) {
+	if !l.untyped[dir] && l.size <= maxHeldPaths {
+		l.untyped[dir], l.size = true, l.size+64+len(dir) // 64: a map entry
+	}
 }
 
 // sastTargets reports whether the tree has a .py file (Bandit runs), a go.mod or a .go file (gosec runs: it also loads
@@ -1315,8 +1350,9 @@ func (s *Service) mergedFiles(ctx context.Context, asset string) (map[string]map
 // are kept (keepOpen), never fixed by this scan. The scan's findings live on asset+suffix (a PR head: "#pr/<n>").
 // Reports of different scanners on one weakness at one line become one finding (sastMerger); Opengrep's reports on IaC
 // files are iac findings, joined to this scan's Trivy findings in trivy (file → spans) and never under the threshold.
+// untyped are the dirs of the Go packages gosec did not fully check (gosecLog).
 func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user string, droot *os.Root, checkDir func() error,
-	trivy map[string][]iacSpan, upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, nr *sastNotReported, err error) {
+	trivy map[string][]iacSpan, upsert func(up) error) (raw int, gaps []coverageGap, blind map[string][]string, untyped map[string]bool, nr *sastNotReported, err error) {
 	py, golang, og, unparsed, invalid, rustSkip, scripts, over := sastTargets(droot)
 	var vues []string // Vue components: their script blocks go to vueDir for the JavaScript and TypeScript rules
 	unparsed = slices.DeleteFunc(unparsed, func(p string) bool {
@@ -1332,7 +1368,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 	// or Opengrep not listing the file) keeps it open there, as if blind
 	merged, err := s.mergedFiles(ctx, asset+suffix)
 	if err != nil {
-		return 0, nil, nil, nil, err
+		return 0, nil, nil, nil, nil, err
 	}
 	unseen := func(tool string) {
 		for f := range merged[tool] {
@@ -1351,6 +1387,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 		})
 	}
 	m := sastMerger{seed: maphash.MakeSeed(), at: map[sastSpot][]string{}, trivy: trivy}
+	goLog := &gosecLog{untyped: map[string]bool{}}
 	blind = map[string][]string{}
 	nr = &sastNotReported{ByTool: map[string]*int{"bandit": new(int), "gosec": new(int), "opengrep": new(int)}, Min: s.sastMin()}
 	if over { // too many names to list: Opengrep skips this scan, as drop() does over a cap
@@ -1379,7 +1416,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 	if len(vues) > 0 {
 		n, g, err := vueScripts(droot, vues, vueDir, cmp.Or(s.RepoMaxBytes, 2<<30), cmp.Or(s.RepoMaxFiles, 300_000))
 		if err != nil {
-			return 0, nil, nil, nil, err
+			return 0, nil, nil, nil, nil, err
 		}
 		if vueGaps, vueRead = g, n > 0; vueRead {
 			ogs.cmd = append(slices.Clip(ogs.cmd), "/vue")
@@ -1422,7 +1459,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 			unseen(t.sc.name)
 			if t.sc == &ogs {
 				if err := unreadGaps(); err != nil {
-					return 0, nil, nil, nil, err
+					return 0, nil, nil, nil, nil, err
 				}
 			}
 			steps(ctx).skip(t.sc.title)
@@ -1467,18 +1504,25 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 		}
 		var ogGaps []coverageGap // opengrep's own, kept back until it finished
 		parseGap := addGap
+		var killed bool            // gosec lost a process at the memory limit and went on
+		named := map[string]bool{} // the dirs gosec's report has an error for
 		sc := t.sc
 		switch t.sc {
 		case &ogs:
 			parseGap = func(g coverageGap) { ogGaps = append(ogGaps, g) }
 		case &gosec:
 			sc = s.goModCache(gosec, &spec)
+			spec.Stderr, spec.OOMKilled = goLog, &killed
 			mods := goModules(droot)
 			parseGap = func(g coverageGap) {
+				named[g.File] = true
 				// a missing module: the cache would close it, but the go command reads the cache only inside a module
 				if (g.Reason == gosecTypesGap || g.Reason == gosecLoadGap) &&
 					slices.ContainsFunc(mods, func(m string) bool { return m == "." || m == g.File || strings.HasPrefix(g.File, m+"/") }) {
 					g.Fix = s.goFix()
+				}
+				if g.Reason == gosecTypesGap {
+					goLog.add(g.File)
 				}
 				addGap(g)
 			}
@@ -1527,12 +1571,19 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 			reps = nil
 			addGap(coverageGap{File: ".", Check: "code", Ecosystem: "Go", Count: 1, Examples: []string{"No packages found"}, Reason: gosecNoPackages})
 		case err != nil:
-			return 0, nil, nil, nil, err
+			return 0, nil, nil, nil, nil, err
 		case t.sc == &gosec && slices.Contains(blind["gosec"], "."):
 			// gosec could not load the whole tree (its blind "." gap from the parse says why): its results are
 			// missing, as with drop, so a PR/MR gets error
 			lose()
 		default:
+			if killed { // gosec's report doesn't say so: the packages only its log names get the gap
+				for _, d := range slices.Sorted(maps.Keys(goLog.untyped)) {
+					if !named[d] {
+						addGap(coverageGap{File: d, Check: "code", Ecosystem: t.eco, Count: 1, Examples: []string{"killed at its memory limit"}, Reason: gosecMemoryGap})
+					}
+				}
+			}
 			ogGaps, headers := objcHeaderGaps(droot, ogGaps)
 			if len(headers) > 0 {
 				blind[t.sc.name] = append(blind[t.sc.name], headers...)
@@ -1548,7 +1599,7 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 				}
 				unseen(t.sc.name)
 				if err := unreadGaps(); err != nil {
-					return 0, nil, nil, nil, err
+					return 0, nil, nil, nil, nil, err
 				}
 			}
 		}
@@ -1565,10 +1616,13 @@ func (s *Service) runSAST(ctx context.Context, asset, suffix, dir, vueDir, user 
 			}
 		}
 		if err := m.queue(ctx, s, t.sc.name, asset, suffix, reps[:n], upsert); err != nil {
-			return 0, nil, nil, nil, err
+			return 0, nil, nil, nil, nil, err
 		}
 	}
-	return raw, gaps, blind, nr, nil
+	if goLog.size > maxHeldPaths {
+		blind[gosec.name] = []string{"."}
+	}
+	return raw, gaps, blind, goLog.untyped, nr, nil
 }
 
 // unlistedFindings adds to unread every extension-less file of asset with open Opengrep code findings (a Dockerfile's
@@ -1628,6 +1682,119 @@ func (s *Service) keepOpen(ctx context.Context, scanID int64, asset string, blin
 		}
 	}
 	return nil
+}
+
+// untypedFindings lists gosec's open findings on asset that this scan did not report and can't call fixed, as gosec had
+// no types for their package (untyped): an SSA check's while its file is there; an AST rule's while its flagged lines are
+// there too, as it misses code that uses the missing module, unless the scan that last reported it had the same gaps:
+// without a module cache they are always there, and no finding would ever close. gaps are this scan's code gaps.
+func (s *Service) untypedFindings(ctx context.Context, scanID int64, asset string, root *os.Root, untyped map[string]bool, gaps []coverageGap) (ids []int64, err error) {
+	if len(untyped) == 0 {
+		return nil, nil
+	}
+	const unreported = `FROM finding f JOIN finding_source fs ON fs.finding_id = f.id AND fs.scanner = 'gosec'
+		WHERE f.asset = $1 AND f.status = 'open' AND f.last_seen_scan_id <> $2`
+	var id, last int64 // last: the scan that last reported the finding (keepOpen moves only the finding's own last_seen_scan_id)
+	var file, rule, snippet string
+	var g coverageGap
+	had := map[int64]map[string]coverageGap{} // such a scan → dir → gosec's gap there; "" = it had more than it lists (capGaps)
+	// The reason by its start, which older versions share. A fold (no ecosystem) comes last: it is about gosec only if
+	// some gap of gosec is listed, as Opengrep's come after those.
+	rows, _ := s.Pool.Query(ctx, `SELECT s.id, g - 'reason' FROM scan s, jsonb_array_elements(s.coverage_gaps) g
+		WHERE s.id IN (SELECT fs.last_seen_scan_id `+unreported+`) AND g->>'check' = 'code'
+		AND (g->>'reason' LIKE 'gosec could not %' OR g->>'ecosystem' = '') ORDER BY g->>'ecosystem' DESC`, asset, scanID)
+	if _, err := pgx.ForEachRow(rows, []any{&last, &g}, func() error {
+		switch {
+		case g.Ecosystem != "" && had[last] == nil:
+			had[last] = map[string]coverageGap{g.File: g}
+		case g.Ecosystem != "":
+			had[last][g.File] = g
+		case had[last] != nil:
+			had[last][""] = g
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	now := map[string]coverageGap{}
+	// not the memory gap: gosec's AST rules lose nothing then, as it reads the source of what did not compile
+	for _, g := range gaps {
+		if g.Reason == gosecTypesGap || g.Reason == gosecLoadGap {
+			now[inert(g.File)] = g // as the stored ones
+		}
+	}
+	// sameGaps reports whether the scan that last reported a finding in dir missed the same modules there. Its two
+	// shortcuts fix too early when code comes to depend on another missing module while a flagged line stays as it was.
+	sameGaps := func(dir string) bool {
+		then := had[last]
+		g, own := now[dir]
+		if !own {
+			// shortcut: dir imports a package with a gap, which one is not known, so any gap then counts as the same (and no
+			// gap now, a cached module without its own dependency); follow the imports if that fixes too much.
+			return len(now) == 0 || len(then) > 0
+		}
+		h, listed := then[dir]
+		if !listed {
+			// shortcut: a gap that scan left out looks like none, so it counts as the same; store all of gosec's dirs if that
+			// fixes too much.
+			_, more := then[""]
+			return more
+		}
+		if len(h.Examples) == maxGapExamples { // it may have had other errors too
+			return h.Count >= g.Count
+		}
+		return !slices.ContainsFunc(g.Examples, func(e string) bool { return !slices.Contains(h.Examples, inert(e)) })
+	}
+	var read, text string // the file text is from
+	var whole bool        // text is all of it, not cut or unreadable
+	rows, _ = s.Pool.Query(ctx, "SELECT f.id, f.file, fs.rule_id, fs.last_seen_scan_id, coalesce(f.snippet, '') "+unreported+" ORDER BY f.file", asset, scanID)
+	_, err = pgx.ForEachRow(rows, []any{&id, &file, &rule, &last, &snippet}, func() error {
+		dir, ssa := path.Dir(file), slices.Contains(gosecSSA, rule)
+		if !untyped[dir] || !ssa && sameGaps(dir) {
+			return nil
+		}
+		if fi, err := root.Stat(file); err != nil || !fi.Mode().IsRegular() {
+			return nil
+		}
+		if !ssa && file != read {
+			read, whole = file, false
+			if f, err := root.Open(file); err == nil {
+				b, err := io.ReadAll(io.LimitReader(f, maxGoFile+1))
+				f.Close()
+				text, whole = codeLines(inert(string(b))), err == nil && len(b) <= maxGoFile
+			}
+		}
+		if ssa || !whole || hasCode(text, snippet) {
+			ids = append(ids, id)
+		}
+		return nil
+	})
+	return ids, err
+}
+
+// maxGoFile caps how much of a file untypedFindings reads; the code of a finding in a bigger one, or in one it can't
+// read, counts as still there.
+const maxGoFile = 1 << 20
+
+// codeLines is code with each line's whitespace collapsed, as in a finding's fingerprint, between two line breaks.
+func codeLines(code string) string {
+	var b strings.Builder
+	for l := range strings.SplitSeq(code, "\n") {
+		b.WriteString("\n" + strings.Join(strings.Fields(l), " "))
+	}
+	return b.String() + "\n"
+}
+
+// hasCode reports whether text (codeLines of a file) has the lines of a finding's snippet, up to where that was cut or
+// redacted; a finding without one can't be looked up and counts as there.
+func hasCode(text, snippet string) bool {
+	code, _, redacted := strings.Cut(snippet, "[redacted")
+	code, cut := strings.CutSuffix(code, "…")
+	lines := codeLines(code)
+	if redacted || cut || snippet == "" {
+		lines = strings.TrimSuffix(lines, "\n")
+	}
+	return strings.Contains(text, lines)
 }
 
 // SARIF import.

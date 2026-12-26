@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"log/slog"
 	"os"
@@ -93,7 +94,7 @@ type licHit struct {
 	rule, severity string
 }
 
-const noLicenseDataReason = "this file has no license data, so the licenses of its packages were not checked"
+const noLicenseDataReason = "this file has no license data, so the licenses of its packages were not checked and their earlier license findings stay open"
 
 // licEcosystems names Grant's (Syft's) package types like the other coverage gaps do (OSV names); others stay as is.
 var licEcosystems = map[string]string{"npm": "npm", "python": "PyPI", "go-module": "Go", "rust-crate": "crates.io",
@@ -140,6 +141,43 @@ func licenseFindings(reps []licReport, hasData map[string]bool, deny []string, o
 		}
 	}
 	return hits, gaps
+}
+
+// listedLicenses is what a scan lists: each package, per file and in any file, and whether its license is known there.
+// The keys are hashed, as a path or a purl can be KBs.
+type listedLicenses struct {
+	seed maphash.Seed
+	at   map[uint64]licenseSeen
+}
+
+type licenseSeen struct{ known, unknown bool }
+
+func newListedLicenses() listedLicenses {
+	return listedLicenses{maphash.MakeSeed(), map[uint64]licenseSeen{}}
+}
+
+func (ls listedLicenses) key(file, purl string) uint64 {
+	return maphash.String(ls.seed, file+"\x00"+versionless(purl))
+}
+
+// add notes that file lists the package of l, whose purl is purl. Its license is known if Grant lists one (also from
+// another file's copy) or if hasData says a missing one means it has none, which a Go module's never does.
+func (ls listedLicenses) add(file, purl string, l licReport, hasData map[string]bool) {
+	known := !unknownLicense(l.license) || hasData[l.file] && l.typ != "go-module"
+	for _, k := range []uint64{ls.key(file, purl), ls.key("\x00", purl)} { // "\x00": in any file
+		v := ls.at[k]
+		ls.at[k] = licenseSeen{v.known || known, v.unknown || !known}
+	}
+}
+
+// lost reports whether an earlier license finding on purl in file must stay open: file still lists the package and
+// doesn't tell its license any more, or file doesn't list it (it was moved, replaced), another one does, and none tells.
+func (ls listedLicenses) lost(file, purl string) bool {
+	if v, ok := ls.at[ls.key(file, purl)]; ok {
+		return v.unknown
+	}
+	v := ls.at[ls.key("\x00", purl)]
+	return v.unknown && !v.known
 }
 
 // ownPackages reads the project's own packages from the npm lockfiles Grant reported on: the lock root,
