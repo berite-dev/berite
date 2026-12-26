@@ -162,6 +162,35 @@ func TestAPINotFound(t *testing.T) {
 	}
 }
 
+// GET /v1/findings/groups and PATCH /v1/findings need the token and check the request before any DB access.
+func TestGroupsRoutes(t *testing.T) {
+	mux := http.NewServeMux()
+	routeV1(mux, &scan.Service{}, func(h http.HandlerFunc) http.HandlerFunc {
+		return web.RequireHost([]string{"localhost"}, web.RequireToken("tok", h))
+	})
+	for _, c := range []struct {
+		method, path, auth string
+		code               int
+		body               string
+	}{
+		{"GET", "/v1/findings/groups", "", 401, `{"error":"unauthorized"}`},
+		{"PATCH", "/v1/findings", "Bearer wrong", 401, `{"error":"unauthorized"}`},
+		{"GET", "/v1/findings/groups?severity=x", "Bearer tok", 400, `{"error":"severity must be critical, high, medium, low or info"}`},
+		{"PATCH", "/v1/findings", "Bearer tok", 400, `{"error":"ids must be a list of 1 to 1000 positive integers"}`},
+	} {
+		r := httptest.NewRequest(c.method, "http://localhost"+c.path, strings.NewReader("{}"))
+		r.Header.Set("Content-Type", "application/json")
+		if c.auth != "" {
+			r.Header.Set("Authorization", c.auth)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != c.code || strings.TrimSpace(w.Body.String()) != c.body {
+			t.Errorf("%s %s (%q): %d %s", c.method, c.path, c.auth, w.Code, w.Body)
+		}
+	}
+}
+
 // PATCH /v1/findings/{id}: token, JSON only, 400 for a bad status/reason/note, 404 for an unknown id, 200 + the
 // finding; "open" clears the triage fields. Needs a throwaway Postgres (DATABASE_URL).
 func TestTriageRoute(t *testing.T) {

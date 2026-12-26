@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-25
 ---
 
 # API
@@ -24,7 +24,7 @@ There is one token per install, with full access. Treat it like a password. Two 
 
 - Send bodies as JSON with `Content-Type: application/json`. Anything else gets `415`.
 - The `Host` header must be one of `BERITE_ALLOWED_HOSTS` (by default `localhost`, `127.0.0.1` and `::1`), or you get `421`. Behind a reverse proxy, add your public hostname there.
-- Lists are newest first. Page with `limit` (1 to 1000, default 100) and `before` (an id): `?limit=50&before=120` returns up to 50 items with an id below 120.
+- Lists are newest first. Page with `limit` (1 to 1000, default 100) and `before` (an id): `?limit=50&before=120` returns up to 50 items with an id below 120. The [list of problems](findings.md#list-problems) is different: the highest severity comes first, and it has no pages.
 
 ## Errors
 
@@ -40,9 +40,11 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 | `400` | The request is invalid; the message says why, for example `{"error":"path does not exist"}` |
 | `401` | Missing or wrong token |
 | `404` | No such scan, finding, repository or route: `{"error":"not found"}` |
+| `409` | The request can't be done now; the message says why |
 | `415` | Wrong `Content-Type` |
 | `421` | `Host` not in `BERITE_ALLOWED_HOSTS` |
 | `429` | Too many at once; wait for the number of seconds in `Retry-After` |
+| `503` | Berite can't answer now; the message says why |
 
 ## Routes
 
@@ -55,8 +57,10 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 | [`GET /v1/scans/{id}/spdx`](scans.md#exports) | SPDX SBOM |
 | [`GET /v1/scans/{id}/sarif`](scans.md#exports) | SARIF findings |
 | [`GET /v1/findings`](findings.md#list-findings) | List findings |
+| [`GET /v1/findings/groups`](findings.md#list-problems) | List problems: findings that one piece of work closes, in one row |
 | [`GET /v1/findings/{id}`](findings.md#get-a-finding) | One finding |
 | [`PATCH /v1/findings/{id}`](findings.md#ignore-or-restore-a-finding) | Ignore or restore a finding |
+| [`PATCH /v1/findings`](findings.md#ignore-or-restore-several-findings) | Ignore or restore up to 1,000 findings |
 | [`POST /v1/findings/{id}/ai/{action}`](findings.md#ask) | Ask the model to explain, suggest a fix or give a triage hint |
 | [`GET /v1/findings/{id}/ai`](findings.md#answers) | The model's latest answers for a finding |
 | [`POST /v1/findings/{id}/openproject`](findings.md#send-a-finding) | Send a finding to OpenProject as a work package |

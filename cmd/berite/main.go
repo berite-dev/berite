@@ -620,6 +620,8 @@ func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) ht
 	mux.HandleFunc("GET /v1/scans/{id}/spdx", v1(svc.SPDX))
 	mux.HandleFunc("GET /v1/scans/{id}/sarif", v1(svc.SARIF))
 	mux.HandleFunc("GET /v1/findings", v1(svc.Findings))
+	mux.HandleFunc("PATCH /v1/findings", v1(svc.TriageMany))
+	mux.HandleFunc("GET /v1/findings/groups", v1(svc.Groups))
 	mux.HandleFunc("GET /v1/findings/{id}", v1(svc.Finding))
 	mux.HandleFunc("PATCH /v1/findings/{id}", v1(svc.Triage))
 	mux.HandleFunc("POST /v1/findings/{id}/ai/{action}", v1(svc.AIAsk))
