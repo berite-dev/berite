@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/berite-dev/berite/compare/v0.15.1...v0.16.0) (2026-12-26)
+
+
+### Features
+
+* **scan:** add opt-in Nuclei attack checks to web app scans ([#238](https://github.com/berite-dev/berite/issues/238)) ([f3b4fad](https://github.com/berite-dev/berite/commit/f3b4fad46c2e682f880c5f2c74ae2e7aebee9757))
+
 ## [0.15.1](https://github.com/berite-dev/berite/compare/v0.15.0...v0.15.1) (2026-12-26)
 
 
