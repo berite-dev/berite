@@ -840,7 +840,7 @@ func TestVEXUploadRacesScan(t *testing.T) {
 		body []byte
 	}
 	uploaded := make(chan result, 1)
-	race := &beforeQuery{match: "SELECT f.id, f.asset, f.title", hook: func() {
+	race := &beforeQuery{match: "SELECT f.id, f.asset, left(f.title", hook: func() {
 		go func() {
 			code, b := req(api.PostVEX, "POST", "/v1/vex?asset="+url.QueryEscape(asset), openVEXDoc("https://vendor.example/vex/race", 1, "2026-12-01T00:00:00Z",
 				ovStmt("CVE-2021-44906", "pkg:npm/minimist@1.2.5", "not_affected", `,"justification":"component_not_present"`)), map[string]string{"Content-Type": "application/openvex+json"})

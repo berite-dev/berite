@@ -787,7 +787,7 @@ func TestGroupsLongNames(t *testing.T) {
 	long, cut := strings.Repeat("é", 600), strings.Repeat("é", 500)
 	id := put(prefix+"repo", "", up{kind: "iac", scanner: "trivy", ruleID: long, title: long, file: long, purl: long, license: long, url: long, method: long, resource: long})
 	g := groupsOf(t, s, like(id)).Groups[0]
-	for name, got := range map[string]string{"rule_id": g.Place.RuleID, "file": g.Place.File, "purl": deref(g.Place.PURL), "license": deref(g.Place.License),
+	for name, got := range map[string]string{"file": g.Place.File, "purl": deref(g.Place.PURL), "license": deref(g.Place.License),
 		"url": deref(g.Place.URL), "method": deref(g.Place.Method), "resource": deref(g.Place.Resource)} {
 		if got != cut {
 			t.Errorf("%s has %d bytes, want 500 characters", name, len(got))

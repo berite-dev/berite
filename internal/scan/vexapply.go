@@ -191,7 +191,7 @@ func applyVEX(ctx context.Context, tx pgx.Tx, scanID int64, base, asset string, 
 	scope := `f.kind = 'dependency' AND (f.asset = $1 OR $2 AND (starts_with(f.asset, $1 || '#pr/') OR starts_with(f.asset, $1 || '@')))`
 	wide := scanID == 0 && strings.HasPrefix(base, "https://")
 	// The packages of the findings, and which of them a finding reports as malware (a MAL- id) on its asset.
-	rows, _ := tx.Query(ctx, `SELECT DISTINCT f.asset, coalesce(f.purl, ''), EXISTS (SELECT FROM unnest(ARRAY[f.rule_id] || f.aliases ||
+	rows, _ := tx.Query(ctx, `SELECT DISTINCT f.asset, coalesce(left(f.purl, 8192), ''), EXISTS (SELECT FROM unnest(ARRAY[f.rule_id] || f.aliases ||
 		ARRAY(SELECT s.rule_id FROM finding_source s WHERE s.finding_id = f.id)) id WHERE id ILIKE 'MAL-%') FROM finding f WHERE `+scope, asset, wide)
 	pkgs, malPkg := map[string]bool{}, map[string]bool{}
 	var fasset, fpurl string
@@ -246,7 +246,7 @@ func applyVEX(ctx context.Context, tx pgx.Tx, scanID int64, base, asset string, 
 	}
 	hit := make([]bool, len(all))
 
-	rows, _ = tx.Query(ctx, `SELECT f.id, f.asset, f.title, coalesce(f.purl, ''), f.rule_id,
+	rows, _ = tx.Query(ctx, `SELECT f.id, f.asset, left(f.title, 32768), coalesce(left(f.purl, 8192), ''), f.rule_id,
 		f.aliases || coalesce((SELECT array_agg(s.rule_id) FROM finding_source s WHERE s.finding_id = f.id), '{}'),
 		f.status, coalesce(f.ignored_reason, ''), $3 = 0 OR f.last_seen_scan_id = $3, f.vex, f.versions
 		FROM finding f WHERE `+scope, asset, wide, scanID)

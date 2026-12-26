@@ -21,7 +21,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -584,12 +583,22 @@ func parseProwler(r io.Reader, add func(cloudReport) error, seen func(cloudRepor
 	return n, nil
 }
 
-// cut shortens s to at most n runes.
+// cut shortens s to at most n runes. It copies only what it keeps: s can be megabytes.
 func cut(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
+	if len(s) <= n {
 		return s
 	}
-	return string([]rune(s)[:n-1]) + "…"
+	i, end := 0, 0
+	for at := range s {
+		switch i {
+		case n - 1:
+			end = at
+		case n:
+			return s[:end] + "…"
+		}
+		i++
+	}
+	return s
 }
 
 // Reasons of a check:"cloud" coverage gap: a service's checks could not read (all of) its data, so their results there
