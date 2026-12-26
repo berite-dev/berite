@@ -59,7 +59,7 @@ func planned(typ, names string, cloud, image, target, ref *string) int {
 	case image != nil:
 		return 8 // Image export, Syft, Gitleaks, Betterleaks, Trivy, Crypto inventory, Grype, OSV-Scanner
 	case target != nil:
-		return strings.Count(names, ",") + 1 // ZAP, Nuclei, then the Artemis runs it has
+		return strings.Count(names, ",") + 1 // ZAP, Nuclei, then the Artemis and active Nuclei runs it has
 	case ref != nil:
 		return 12
 	}

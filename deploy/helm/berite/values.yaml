@@ -142,6 +142,8 @@ dast:
   # Service's targetPort): NetworkPolicy sees the traffic after the Service is resolved to the pod.
   targets: []
   artemis: "off"
+  # detect | active: active also sends exploit payloads, which can change data (test instances only)
+  nuclei: detect
   rate: "50"
   maxRequests: "30000"
 

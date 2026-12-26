@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-26
 ---
 
 # Security model
@@ -89,6 +89,7 @@ NetworkPolicy can't block a pod from its own node, so a scanner pod can reach th
 - Keep `BERITE_SCAN_ROOT` writable only by people you trust. It is mounted into containers at the same path, and a folder swapped for a symlink at the wrong moment could point a scan elsewhere.
 - Prefer rootless Docker or Podman.
 - Scan only web apps you own or have written permission to test.
+- With `BERITE_DAST_NUCLEI=active`, Nuclei sends exploit payloads for known vulnerabilities, also with POST, PUT and DELETE requests, that can change or delete data: use it only on a disposable test copy of an app you own.
 - With `BERITE_DAST_ARTEMIS=inject`, Artemis sends SQL, path traversal and shell command payloads that can change or delete data: use it only on a disposable test copy of an app you own.
 - Give repository and cloud tokens the least access that works; see [Repositories](../use/repositories/index.md#tokens) and [Cloud accounts](../use/cloud-accounts.md).
 

@@ -31,25 +31,32 @@ import (
 )
 
 // DAST: ZAP baseline (passive) and Nuclei against a target whose origin is in BERITE_DAST_TARGETS, then the Artemis
-// runs BERITE_DAST_ARTEMIS turns on. All run in the usual sandbox, but on BERITE_DAST_NETWORK (an internal docker
-// network, checked before every scan) instead of no network, with their data (Nuclei templates, ZAP add-ons) from
-// `berite dbupdate`.
+// runs BERITE_DAST_ARTEMIS turns on and, with BERITE_DAST_NUCLEI=active, Nuclei's attack templates. All run in the
+// usual sandbox, but on BERITE_DAST_NETWORK (an internal docker network, checked before every scan) instead of no
+// network, with their data (Nuclei templates, ZAP add-ons) from `berite dbupdate`.
 
-// dastScanners is stored in scan.scanner for a dast scan with Artemis off; dastNames adds its runs.
+// dastScanners is stored in scan.scanner for a dast scan with every opt-in run off; dastNames adds those.
 const dastScanners = "zap,nuclei"
+
+// NucleiModes are the values of BERITE_DAST_NUCLEI; active adds the nucleiActive run.
+var NucleiModes = []string{"detect", "active"}
 
 // ArtemisModes are the values of BERITE_DAST_ARTEMIS; dastNames has the runs each one adds.
 var ArtemisModes = []string{"off", "detect", "inject"}
 
 // dastNames is what a dast scan created now runs, stored in scan.scanner; the worker runs exactly that list.
 func (s *Service) dastNames() string {
+	names := dastScanners
 	switch s.DASTArtemis {
 	case "detect":
-		return dastScanners + "," + artemis.name
+		names += "," + artemis.name
 	case "inject":
-		return dastScanners + "," + artemis.name + "," + artemisInject.name
+		names += "," + artemis.name + "," + artemisInject.name
 	}
-	return dastScanners
+	if s.DASTNuclei == "active" {
+		names += "," + nucleiActive.name
+	}
+	return names
 }
 
 // errDASTDisabled is the 400 for any target while BERITE_DAST_TARGETS is empty.
@@ -348,6 +355,25 @@ var nuclei = scanner{
 	done:    nucleiDone,
 }
 
+// nucleiActiveETags are the attack templates even an active run never gets: they stop the target, change it for good,
+// guess passwords (as Artemis' own rule), or need a callback server or -dast.
+const nucleiActiveETags = "dos,intrusive,bruteforce,brute-force,fuzz,oast,default-login,creds-stuffing,file-upload"
+
+// nucleiActive is Nuclei with the attack templates dbupdate set aside (activeTemplate), a run of its own so that only
+// scans that ran it fix its findings (finish). They send exploit payloads, also with POST, PUT and DELETE, so only
+// BERITE_DAST_NUCLEI=active runs them. /templates (the detection ones) is there for its helper files only.
+var nucleiActive = scanner{
+	name:  "nuclei-active",
+	title: "Nuclei active checks",
+	image: nuclei.image,
+	cmd: []string{"-t", "/active", "-ud", "/templates", "-duc", "-ni", "-dr", "-nmhe", "-pt", "http", "-etags", nucleiActiveETags,
+		"-jsonl", "-or", "-ot", "-rsr", "1048576", "-silent", "-nc", "-timeout", "10", "-retries", "0", "-stats", "-sj", "-si", "3600"},
+	env:     nuclei.env,
+	kind:    "dast",
+	version: nuclei.version,
+	done:    nucleiDone,
+}
+
 // nucleiDone fails a Nuclei run whose last stats line is missing, below 100 % or has errors for over a tenth of its
 // requests (a healthy target gives well under 1 %; one that is down, over 100 %): findings it did not get to must not
 // turn fixed. shortcut: a target that stops in the last tenth of the run passes; count errors per template to catch it.
@@ -518,6 +544,20 @@ func parseZAP(r io.Reader, add func(dastReport)) error {
 // curlMethod is the method in Nuclei's curl-command (-or drops the raw request).
 var curlMethod = regexp.MustCompile(`^curl -X '([A-Z]+)'`)
 
+// urlEscape matches the escapes of a URL and what url.Parse refuses in its path or query.
+var urlEscape = regexp.MustCompile(`%[0-9a-fA-F]{2}|[%\x00-\x20\x7f]`)
+
+// validURL escapes what url.Parse refuses: an attack's path may hold it on purpose (/.%%32%65/etc/passwd), and
+// mergeDAST drops a report whose URL does not parse.
+func validURL(s string) string {
+	return urlEscape.ReplaceAllStringFunc(s, func(m string) string {
+		if len(m) == 3 {
+			return m
+		}
+		return fmt.Sprintf("%%%02X", m[0])
+	})
+}
+
 // parseNuclei reads Nuclei's JSONL (one result per line). The raw response is never kept; the method comes from the
 // curl command.
 func parseNuclei(r io.Reader, add func(dastReport)) error {
@@ -561,9 +601,18 @@ func parseNuclei(r io.Reader, add func(dastReport)) error {
 			}
 		}
 		add(dastReport{scanner: "nuclei", ruleID: rule, title: title, description: strings.TrimSpace(res.Info.Description),
-			solution: strings.TrimSpace(res.Info.Remediation), severity: sev, url: res.MatchedAt, method: method,
+			solution: strings.TrimSpace(res.Info.Remediation), severity: sev, url: validURL(res.MatchedAt), method: method,
 			evidence: strings.Join(res.Extracted, ", "), refs: urlRe.FindAllString(string(res.Info.Reference), -1), tpl: res.TemplatePath})
 	}
+}
+
+// parseNucleiActive is parseNuclei for the nucleiActive run. One finding per site: an attack's path holds its payload,
+// often a random value, so per path every rescan would open a new finding.
+func parseNucleiActive(r io.Reader, add func(dastReport)) error {
+	return parseNuclei(r, func(rep dastReport) {
+		rep.scanner, rep.site = nucleiActive.name, true
+		add(rep)
+	})
 }
 
 // missingHeader maps ZAP alerts and Nuclei's http-missing-security-headers matchers that report one missing security
@@ -857,7 +906,7 @@ var (
 
 const maxEvidence = 500 // characters (finding.evidence CHECK)
 
-// Caps between a scanner and the worker (64 MiB): stdout per scanner, reports and their bytes per scan (2 to 4 runs
+// Caps between a scanner and the worker (64 MiB): stdout per scanner, reports and their bytes per scan (2 to 5 runs
 // share them), bytes per URL. Over the first three the scan fails, never a partial result.
 const (
 	maxDASTOutput  = 16 << 20
@@ -937,14 +986,16 @@ func scrub(s string) string {
 // Pinned DAST data (dbupdate): the nuclei-templates release tarball (sha256 = the release's own checksums file) and
 // ZAP's passive beta rules add-on for 2.17 (sha256 from ZapVersions-2.17.xml). Layout under BERITE_VULNDB_DIR:
 //
-//	dast/nuclei-templates/   the unpacked tarball, world-readable
+//	dast/nuclei-templates/   the unpacked tarball without its attack templates, world-readable
+//	dast/nuclei-active/      the attack templates an active run may send (activeTemplate)
 //	dast/zap-addons/         *.zap files ZAP loads at start
-//	dast/metadata.json       release, digest and template count (the guard compares against it)
+//	dast/metadata.json       release, digest and template counts (the guard compares against it)
 const (
 	nucleiTemplatesRelease = "v10.5.4"
 	nucleiTemplatesURL     = "https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/" + nucleiTemplatesRelease + ".tar.gz"
 	nucleiTemplatesSHA256  = "403b5f3f23386ff59f044f374206125f75d8f777af844c53af12e498a8dc88e2"
 	minTemplates           = 5000      // v10.5.4 has 14633 .yaml files; far fewer is damage
+	minActive              = 2000      // attack templates kept for an active run; far fewer means activeTemplate no longer fits
 	maxTemplates           = 256 << 20 // unpacked bytes; v10.5.4 is ~48 MB
 	zapAddon               = "pscanrulesBeta-beta-50.zap"
 	zapAddonURL            = "https://github.com/zaproxy/zap-extensions/releases/download/pscanrulesBeta-v50/" + zapAddon
@@ -956,25 +1007,58 @@ var zapAddonSHA256 = "a979f7cd5d8be10e0338b417e006ec1e2f6ec79101010d570ddb519989
 type dastMeta struct {
 	Release, Digest string
 	Templates       int    // .yaml files dbupdate kept
-	Pruned          int    // .yaml files pruneTemplates deleted
+	Pruned          int    // .yaml files pruneTemplates took out of nuclei-templates
 	Tree            string // treeDigest of nuclei-templates after pruning
+	Active          int    // of the pruned ones, the .yaml files in nuclei-active
+	ActiveTree      string // treeDigest of nuclei-active
 	DownloadedAt    time.Time
 }
 
-// Detection-only templates: besides the tag filters, dbupdate deletes every template that could attack,
+// Detection-only templates: besides the tag filters, dbupdate takes out every template that could attack,
 // change or leak from the target although its tags look harmless: a request other than GET/HEAD/OPTIONS, a literal
-// host (third-party APIs, callback hosts), an attack payload or payload file, or an attack tag on any tags: line
-// (Nuclei reads only info.tags). Payloads are looked for only in the request parts: info, matchers and
-// extractors describe what to look for, not what is sent.
+// host (third-party APIs, callback hosts), another port of the target's host, an attack payload or payload file, or an
+// attack tag on any tags: line (Nuclei reads only info.tags). Payloads are looked for only in the request parts: info,
+// matchers and extractors describe what to look for, not what is sent.
 var (
 	denyTagLine = regexp.MustCompile(`(?im)^\s*tags:.*\b(` + strings.ReplaceAll(nucleiETags, ",", "|") + `)\b`)
 	reqMethod   = regexp.MustCompile(`(?im)^\s*(?:-\s*)?method:\s*["']?([a-z]+)|^\s*(?:-\s*\|[+-]?\s*)?([A-Z]+) \S+ HTTP/`)
 	reqAttack   = regexp.MustCompile(`(?im)https?://[^{\s"'/]|^\s*host:\s*[^{\s]|etc/passwd|win\.ini|\.\./\.\./|%2e%2e[%/]|` +
 		`sleep\(|waitfor\s+delay|benchmark\(|\$\{jndi:|\$\((id|whoami|uname|cat|echo|sleep|curl|wget|nslookup|ping|printf|expr)\b|` +
-		`passw(or)?d=|pwd=|interactsh|oast\.|interact\.sh|burpcollaborator|dnslog|helpers/payloads/`)
+		`passw(or)?d=|pwd=|interactsh|oast\.|interact\.sh|burpcollaborator|dnslog|helpers/payloads/|` + otherPort)
 )
 
-// attacks reports whether a template is one pruneTemplates deletes.
+// otherPort is a request to a fixed port of the target's host. Nuclei puts it in place of the target's own port, also
+// after {{BaseURL}}, which already has one.
+const otherPort = `\{\{(Host|Hostname|BaseURL|RootURL)\}\}:\d`
+
+// Attack templates an active run may send: http only, none of the nucleiActiveETags on any tags: line, no other port
+// of the target's host, no literal host (also percent-encoded), public IP or callback host, and no payload that deletes
+// files or tables. The scanner's network has no way out, but the target can have one: a payload must not make it call a
+// third party. shortcut: patterns, so a payload that builds a host or a delete at run time passes; list its id here if
+// one turns up.
+var (
+	denyActiveTag = regexp.MustCompile(`(?im)^\s*tags:.*\b(` + strings.ReplaceAll(nucleiActiveETags, ",", "|") + `)\b`)
+	topHTTP       = regexp.MustCompile(`(?m)^http:`)
+	topOther      = regexp.MustCompile(`(?m)^(code|dns|file|headless|javascript|network|ssl|tcp|websocket|whois|workflows):`)
+	denyActiveReq = regexp.MustCompile(`(?im)(https?|wss?|ftp|ldaps?|rmi|gopher|dict)(:|%(25)*3a)(//|(%(25)*2f){2})[^{\s"'/]|` +
+		`^\s*host:\s*[^{\s]|^\s*(-\s*)?fuzzing:|interactsh|oast\.|interact\.sh|burpcollaborator|dnslog|` +
+		`\brm[\s+]|\b(drop|truncate)[\s+]+(table|database)|\bdelete[\s+]+from|uninstall|` + otherPort)
+	ipv4 = regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}\b`)
+)
+
+// activeTemplate reports whether an attack template goes to nuclei-active.
+func activeTemplate(tpl []byte) bool {
+	if !topHTTP.Match(tpl) || topOther.Match(tpl) || denyActiveTag.Match(tpl) {
+		return false
+	}
+	req := requestText(string(tpl))
+	return !denyActiveReq.MatchString(req) && !slices.ContainsFunc(ipv4.FindAllString(req, -1), func(s string) bool {
+		ip, err := netip.ParseAddr(s)
+		return err == nil && ip.IsGlobalUnicast() && !ip.IsPrivate()
+	})
+}
+
+// attacks reports whether a template is one pruneTemplates takes out of the detection templates.
 func attacks(tpl []byte) bool {
 	if denyTagLine.Match(tpl) {
 		return true
@@ -1009,8 +1093,9 @@ func requestText(tpl string) string {
 	return b.String()
 }
 
-// pruneTemplates deletes the templates under dir that attacks() flags and returns how many.
-func pruneTemplates(dir string) (n int, err error) {
+// pruneTemplates takes the templates that attacks() flags out of dir and returns how many: those an active run may
+// send (activeTemplate) move to the same path under active, the others are deleted.
+func pruneTemplates(dir, active string) (n int, err error) {
 	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() || !strings.HasSuffix(p, ".yaml") {
 			return err
@@ -1020,7 +1105,15 @@ func pruneTemplates(dir string) (n int, err error) {
 			return err
 		}
 		n++
-		return os.Remove(p)
+		if !activeTemplate(b) {
+			return os.Remove(p)
+		}
+		rel, _ := filepath.Rel(dir, p)
+		dst := filepath.Join(active, rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		return os.Rename(p, dst)
 	})
 	return n, err
 }
@@ -1065,8 +1158,8 @@ func updateDAST(ctx context.Context, hc *http.Client, dir string) error {
 	}
 	next, cur, old := filepath.Join(dir, "dast.new"), filepath.Join(dir, "dast"), filepath.Join(dir, "dast.old")
 	os.RemoveAll(next)
-	tpl, addons := filepath.Join(next, "nuclei-templates"), filepath.Join(next, "zap-addons")
-	for _, d := range []string{next, tpl, addons} {
+	tpl, active, addons := filepath.Join(next, "nuclei-templates"), filepath.Join(next, "nuclei-active"), filepath.Join(next, "zap-addons")
+	for _, d := range []string{next, tpl, active, addons} {
 		if err := os.Mkdir(d, 0o755); err != nil {
 			return err
 		}
@@ -1077,20 +1170,17 @@ func updateDAST(ctx context.Context, hc *http.Client, dir string) error {
 	if err := untar(archive, tpl, maxTemplates); err != nil {
 		return fmt.Errorf("nuclei templates: %w", err)
 	}
-	pruned, err := pruneTemplates(tpl)
+	pruned, err := pruneTemplates(tpl, active)
 	if err != nil {
 		return fmt.Errorf("nuclei templates: %w", err)
 	}
-	n, err := countFiles(tpl, ".yaml")
-	if err == nil && n < minTemplates {
-		err = fmt.Errorf("%d templates, want ≥ %d", n, minTemplates)
-	}
+	n, tree, err := countTree(tpl, minTemplates)
 	if err != nil {
 		return fmt.Errorf("nuclei templates: %w", err)
 	}
-	tree, err := treeDigest(tpl)
+	nActive, activeTree, err := countTree(active, minActive)
 	if err != nil {
-		return fmt.Errorf("nuclei templates: %w", err)
+		return fmt.Errorf("nuclei attack templates: %w", err)
 	}
 	addon := filepath.Join(addons, zapAddon)
 	if err := download(ctx, hc, zapAddonURL, addon, zapAddonSHA256); err != nil {
@@ -1100,7 +1190,7 @@ func updateDAST(ctx context.Context, hc *http.Client, dir string) error {
 		return err
 	}
 	meta, _ := json.Marshal(dastMeta{Release: nucleiTemplatesRelease, Digest: "sha256:" + nucleiTemplatesSHA256, Templates: n,
-		Pruned: pruned, Tree: tree, DownloadedAt: time.Now().UTC()})
+		Pruned: pruned, Tree: tree, Active: nActive, ActiveTree: activeTree, DownloadedAt: time.Now().UTC()})
 	if err := os.WriteFile(filepath.Join(next, "metadata.json"), meta, 0o644); err != nil {
 		return err
 	}
@@ -1114,14 +1204,27 @@ func updateDAST(ctx context.Context, hc *http.Client, dir string) error {
 	return os.RemoveAll(old)
 }
 
+// countTree counts the templates under dir (fewer than least is an error) and returns the dir's treeDigest.
+func countTree(dir string, least int) (n int, tree string, err error) {
+	if n, err = countFiles(dir, ".yaml"); err != nil {
+		return 0, "", err
+	}
+	if n < least {
+		return 0, "", fmt.Errorf("%d templates, want ≥ %d", n, least)
+	}
+	tree, err = treeDigest(dir)
+	return n, tree, err
+}
+
 // CheckDAST is the freshness guard of a dast scan: the dbupdate stamp (age, like CheckVulnDB) and dir/dast holding
-// the release this build pins, every template dbupdate counted and the add-on with its pinned sha256. A missing,
+// the release this build pins, every template dbupdate counted and the add-on with its pinned sha256; the attack
+// templates only for an active scan, so data from before they were kept still serves the others. A missing,
 // partial or old bundle fails the scan, so it never ends as `done` with fewer checks than it should have run.
-func CheckDAST(dir string, maxAge time.Duration, now time.Time) error {
+func CheckDAST(dir string, maxAge time.Duration, now time.Time, active bool) error {
 	if err := checkStamp(dir, maxAge, now); err != nil {
 		return err
 	}
-	if err := checkDASTBundle(filepath.Join(dir, "dast")); err != nil {
+	if err := checkDASTBundle(filepath.Join(dir, "dast"), active); err != nil {
 		var ce *classErr
 		if errors.As(err, &ce) {
 			return err
@@ -1131,7 +1234,7 @@ func CheckDAST(dir string, maxAge time.Duration, now time.Time) error {
 	return nil
 }
 
-func checkDASTBundle(dast string) error {
+func checkDASTBundle(dast string, active bool) error {
 	var meta dastMeta
 	b, err := os.ReadFile(filepath.Join(dast, "metadata.json"))
 	if err == nil {
@@ -1156,6 +1259,14 @@ func checkDASTBundle(dast string) error {
 	}
 	if tree, err := treeDigest(filepath.Join(dast, "nuclei-templates")); err != nil || tree != meta.Tree {
 		return fmt.Errorf("changed: nuclei templates do not match the digest dbupdate recorded (%v)", err)
+	}
+	if active {
+		if meta.ActiveTree == "" {
+			return &classErr{"vulndb_stale", errors.New("DAST data has no attack templates for BERITE_DAST_NUCLEI=active (run `berite dbupdate`)")}
+		}
+		if tree, err := treeDigest(filepath.Join(dast, "nuclei-active")); err != nil || tree != meta.ActiveTree {
+			return fmt.Errorf("changed: nuclei attack templates do not match the digest dbupdate recorded (%v)", err)
+		}
 	}
 	f, err := os.Open(filepath.Join(dast, "zap-addons", zapAddon))
 	if err != nil {
@@ -1201,8 +1312,9 @@ func stranger(members []docker.Member, allowed []string) string {
 }
 
 // runDAST is the dast scan of target (as stored by Create) by the scanners in names (scan.scanner): re-checked
-// against the worker's allow-list and BERITE_DAST_ARTEMIS, the data guard and the network, then ZAP, Nuclei and the
-// Artemis runs, dedupe, upsert, SARIF, finish (fixed = not seen on this target again by the scanners that ran).
+// against the worker's allow-list, BERITE_DAST_ARTEMIS and BERITE_DAST_NUCLEI, the data guard and the network, then ZAP,
+// Nuclei, the Artemis runs and Nuclei's active run, dedupe, upsert, SARIF, finish (fixed = not seen on this target
+// again by the scanners that ran).
 func (s *Service) runDAST(ctx context.Context, scanID int64, target, names string) error {
 	if t, err := CheckTarget(s.DASTTargets, target); err != nil || t != target {
 		return &classErr{"target_rejected", fmt.Errorf("target rejected by the worker: %v", err)}
@@ -1220,7 +1332,12 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 		}
 		runs = append(runs, sc)
 	}
-	if err := CheckDAST(s.VulnDB, s.VulnDBMaxAge, time.Now()); err != nil {
+	active := slices.Contains(strings.Split(names, ","), nucleiActive.name)
+	if active && !slices.Contains(allowed, nucleiActive.name) { // as above, not target_rejected
+		return &classErr{"dast_nuclei", fmt.Errorf("the scan asks for %s, but this worker's BERITE_DAST_NUCLEI is %q",
+			nucleiActive.name, cmp.Or(s.DASTNuclei, "detect"))}
+	}
+	if err := CheckDAST(s.VulnDB, s.VulnDBMaxAge, time.Now(), active); err != nil {
 		return err
 	}
 	// The only egress control a sandbox has: without an internal network, ZAP and Nuclei could reach any host.
@@ -1297,6 +1414,16 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 			return err
 		}
 	}
+	if active { // last: its payloads can leave the target in a state the other runs should not see
+		run := nucleiActive
+		run.cmd = append(slices.Clip(nucleiActive.cmd), "-rl", strconv.Itoa(s.DASTRate), "-u", target)
+		spec = docker.Spec{User: user, Network: s.DASTNetwork, Hosts: hostOf(target), Mounts: []docker.Mount{
+			{Type: "bind", Source: filepath.Join(dast, "nuclei-templates"), Target: "/templates", ReadOnly: true},
+			{Type: "bind", Source: filepath.Join(dast, "nuclei-active"), Target: "/active", ReadOnly: true}, docker.Tmp}}
+		if err := windowed(&run, spec, parseNucleiActive); err != nil {
+			return err
+		}
+	}
 	if err := held.err(); err != nil {
 		return err
 	}
@@ -1312,7 +1439,7 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 				v = stopFirst.Match(b)
 				first[r.tpl] = v
 			}
-			reps[i].site = v
+			reps[i].site = r.site || v
 		}
 		tpls.Close()
 	}

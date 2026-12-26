@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-26
 ---
 
 # Change settings
@@ -80,7 +80,7 @@ Compose turns features on with `COMPOSE_PROFILES`; the chart does it with values
 | [Cloud accounts](../../use/cloud-accounts.md) | `cloud` | `cloud.enabled: true`, `cloud.providers` (the ones whose keys are in `berite-env`: `aws`, `azure`, `gcp`, `oci`) |
 | [Kubernetes clusters](../../use/kubernetes.md) | `cloud` | `cloud.enabled: true`, `kubernetes` in `cloud.providers`, `cloud.k8sURL`, `cloud.k8sCluster`, `files.k8sToken`, `files.k8sCA` |
 | [AI assist](../configuration.md#ai-assist) | `ai` | `ai.enabled: true`, `ai.baseURL`, `ai.model` |
-| [Web apps](../../use/web-apps.md) | `artemis` for Artemis | `dast.targets`, and `dast.artemis` for Artemis |
+| [Web apps](../../use/web-apps.md) | `artemis` for Artemis | `dast.targets`, `dast.nuclei: active` for Nuclei's active checks, and `dast.artemis` for Artemis |
 
 A web app target must be a pod in another namespace, named by its URL, its namespace, its pods' labels and the pod's port (the Service's `targetPort`):
 

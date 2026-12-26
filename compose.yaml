@@ -453,6 +453,7 @@ services:
       BERITE_BLOB_DIR: ${BERITE_BLOB_DIR}
       BERITE_DAST_TARGETS: ${BERITE_DAST_TARGETS:-} # DAST allow-list (origins); empty = DAST off. Same value on worker
       BERITE_DAST_ARTEMIS: ${BERITE_DAST_ARTEMIS:-off} # off | detect | inject: the Artemis runs a new scan gets. Same on worker
+      BERITE_DAST_NUCLEI: ${BERITE_DAST_NUCLEI:-detect} # detect | active: active also sends attack templates. Same on worker
       # The api checks repo URLs against BERITE_GITLAB_URL/BERITE_GITEA_URL and verifies webhooks; never gets a token.
       # Empty secret = that /v1/hooks/* route answers 404.
       BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-}
@@ -538,11 +539,12 @@ services:
       BERITE_RESCAN_INTERVAL: ${BERITE_RESCAN_INTERVAL:-}
       # Lowest severity a Bandit/gosec/Opengrep result needs to become a finding (low|medium|high)
       BERITE_SAST_MIN_SEVERITY: ${BERITE_SAST_MIN_SEVERITY:-medium}
-      # DAST: allow-list and Artemis runs (same as api), the network the scanners get (= networks.dast below; the
-      # worker refuses it unless it is internal), the rate and request cap of Nuclei and of each Artemis run (each
-      # one's window = max/rate seconds; keep BERITE_SCAN_TIMEOUT above ~7 min + one window per such run).
+      # DAST: allow-list, Artemis runs and Nuclei mode (same as api), the network the scanners get (= networks.dast
+      # below; the worker refuses it unless it is internal), the rate and request cap of each Nuclei and Artemis run
+      # (each one's window = max/rate seconds; keep BERITE_SCAN_TIMEOUT above ~7 min + one window per opt-in run).
       BERITE_DAST_TARGETS: ${BERITE_DAST_TARGETS:-}
       BERITE_DAST_ARTEMIS: ${BERITE_DAST_ARTEMIS:-off}
+      BERITE_DAST_NUCLEI: ${BERITE_DAST_NUCLEI:-detect}
       BERITE_DAST_NETWORK: ${BERITE_DAST_NETWORK:-berite_dast}
       BERITE_DAST_RATE: ${BERITE_DAST_RATE:-50}
       BERITE_DAST_MAX_REQUESTS: ${BERITE_DAST_MAX_REQUESTS:-30000}

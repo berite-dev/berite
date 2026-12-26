@@ -363,8 +363,9 @@ func TestStranger(t *testing.T) {
 	}
 }
 
-// A dast scan fixes a finding only when every scanner that reported it ran in that scan (scan.scanner): the Artemis
-// runs are opt-in, so a scan with them switched off must leave their findings open. Needs a throwaway Postgres.
+// A dast scan fixes a finding only when every scanner that reported it ran in that scan (scan.scanner): the Artemis and
+// active Nuclei runs are opt-in, so a scan with them switched off must leave their findings open. Needs a throwaway
+// Postgres.
 func TestDASTFixScope(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
@@ -410,12 +411,13 @@ func TestDASTFixScope(t *testing.T) {
 		return st
 	}
 
-	first := scanWith("zap,nuclei,artemis,artemis-inject")
+	first := scanWith("zap,nuclei,artemis,artemis-inject,nuclei-active")
+	report(first, "active-only", "nuclei-active")
 	report(first, "artemis-only", "artemis")
 	report(first, "inject-only", "artemis-inject")
 	report(first, "zap-and-artemis", "zap", "artemis")
 	report(first, "zap-only", "zap")
-	if err := s.finish(ctx, first, asset, 5, nil, nil); err != nil {
+	if err := s.finish(ctx, first, asset, 6, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for i, c := range []struct {
@@ -427,7 +429,8 @@ func TestDASTFixScope(t *testing.T) {
 		// injection checks off
 		{"zap,nuclei,artemis", map[string]string{"artemis-only": "fixed", "inject-only": "open", "zap-and-artemis": "fixed"}},
 		// a sampled check can't prove absence: its findings stay open until ignored
-		{"zap,nuclei,artemis,artemis-inject", map[string]string{"inject-only": "open"}},
+		{"zap,nuclei,artemis,artemis-inject", map[string]string{"inject-only": "open", "active-only": "open"}},
+		{"zap,nuclei,nuclei-active", map[string]string{"active-only": "fixed"}},
 	} {
 		if err := s.finish(ctx, scanWith(c.names), asset, 0, nil, nil); err != nil {
 			t.Fatal(err)
@@ -658,8 +661,9 @@ func TestDASTCrawlCut(t *testing.T) {
 	}
 }
 
-// Injection checks run once: a dast scan with them gets one attempt, so neither a retry nor a re-claim after the
-// worker died sends the payloads again; the next worker start marks it failed. Needs a throwaway Postgres.
+// Attack payloads run once: a dast scan with Artemis' injection checks or Nuclei's active run gets one attempt, so
+// neither a retry nor a re-claim after the worker died sends them again; the next worker start marks it failed. Needs a
+// throwaway Postgres.
 func TestDASTInjectOneAttempt(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
@@ -681,14 +685,15 @@ func TestDASTInjectOneAttempt(t *testing.T) {
 		pool.Exec(context.Background(), "DELETE FROM scan WHERE path = $1", target)
 	})
 	s, api := &Service{Pool: pool}, rolePool(t, ctx, "berite_api") // enqueue with the shipped grants: api may only INSERT into job
-	for names, want := range map[string]string{"zap,nuclei,artemis,artemis-inject": "failed", "zap,nuclei,artemis": "queued"} {
+	for names, want := range map[string]string{"zap,nuclei,artemis,artemis-inject": "failed", "zap,nuclei,nuclei-active": "failed",
+		"zap,nuclei,artemis": "queued"} {
 		id, err := s.enqueue(ctx, api, target, names, false, &target, nil, nil, nil, nil, nil, "")
 		if err != nil {
 			t.Fatal(names, err)
 		}
 		wantMax := 3 // the column default
 		if want == "failed" {
-			wantMax = 1 // inject: one attempt
+			wantMax = 1 // it sends attack payloads: one attempt
 		}
 		var max int
 		if err := pool.QueryRow(ctx, "SELECT max_attempts FROM job WHERE kind = $1 AND payload->>'scan_id' = $2", JobKind, strconv.FormatInt(id, 10)).Scan(&max); err != nil || max != wantMax {
@@ -709,9 +714,8 @@ func TestDASTInjectOneAttempt(t *testing.T) {
 	}
 }
 
-// A rescan of a dast target runs what the worker's BERITE_DAST_ARTEMIS allows today, not the last scan's list: with
-// that list, a run switched off since would be refused (target_rejected), which stops rescans of the target for good.
-// Needs a throwaway Postgres.
+// A rescan of a dast target runs what the worker's BERITE_DAST_ARTEMIS and BERITE_DAST_NUCLEI allow today, not the last
+// scan's list: with that list, a run switched off since would be refused again. Needs a throwaway Postgres.
 func TestDASTRescanNames(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
@@ -731,32 +735,124 @@ func TestDASTRescanNames(t *testing.T) {
 	target := origin + "/"
 	t.Cleanup(func() { pool.Exec(context.Background(), "DELETE FROM scan WHERE path = $1", target) })
 	s := &Service{Pool: pool, DASTTargets: []string{origin}}
-	for _, c := range []struct{ mode, last, status, want string }{
-		{"off", "zap,nuclei,artemis,artemis-inject", "done", "zap,nuclei"},
-		{"inject", "zap,nuclei", "done", "zap,nuclei,artemis,artemis-inject"},
+	for _, c := range []struct{ mode, nuclei, last, status, want string }{
+		{"off", "detect", "zap,nuclei,artemis,artemis-inject,nuclei-active", "done", "zap,nuclei"},
+		{"inject", "active", "zap,nuclei", "done", "zap,nuclei,artemis,artemis-inject,nuclei-active"},
 		// a scan the worker refused for asking for more than its setting allows is still due, with today's list
-		{"detect", "zap,nuclei,artemis,artemis-inject", "failed", "zap,nuclei,artemis"},
+		{"detect", "detect", "zap,nuclei,artemis,artemis-inject", "failed", "zap,nuclei,artemis"},
+		{"off", "detect", "zap,nuclei,nuclei-active", "failed", "zap,nuclei"},
 	} {
 		if _, err := pool.Exec(ctx, "UPDATE scan SET status = 'done', finished_at = now() - interval '2 hours' WHERE path = $1", target); err != nil {
 			t.Fatal(err)
 		}
 		var class *string // the worker's own refusal of the last scan's list, as RunJob records it
 		var ce *classErr
-		if c.status == "failed" && errors.As((&Service{DASTTargets: s.DASTTargets, DASTArtemis: c.mode}).runDAST(ctx, 0, target, c.last), &ce) {
+		if c.status == "failed" && errors.As((&Service{DASTTargets: s.DASTTargets, DASTArtemis: c.mode, DASTNuclei: c.nuclei}).runDAST(ctx, 0, target, c.last), &ce) {
 			class = &ce.class
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO scan (path, scanner, target, status, error, finished_at)
 			VALUES ($1, $2, $1, $3, $4, now() - interval '2 hours')`, target, c.last, c.status, class); err != nil {
 			t.Fatal(err)
 		}
-		s.DASTArtemis = c.mode
+		s.DASTArtemis, s.DASTNuclei = c.mode, c.nuclei
 		if _, err := s.Rescan(ctx, time.Hour); err != nil {
 			t.Fatal(err)
 		}
 		var got string
 		if err := pool.QueryRow(ctx, "SELECT scanner FROM scan WHERE path = $1 AND status = 'queued'", target).Scan(&got); err != nil || got != c.want {
-			t.Errorf("BERITE_DAST_ARTEMIS=%s after a %s %s scan: rescan runs %q (%v), want %q", c.mode, c.status, c.last, got, err, c.want)
+			t.Errorf("BERITE_DAST_ARTEMIS=%s BERITE_DAST_NUCLEI=%s after a %s %s scan: rescan runs %q (%v), want %q", c.mode, c.nuclei, c.status,
+				c.last, got, err, c.want)
 		}
+	}
+}
+
+// nucleiApp serves TestNucleiActiveE2E's target on 8080 from the ZAP image's Python: one path answers like a path
+// traversal (it reads no file) unless PATCHED=1. It links and redirects to the canary, ports 8081 and 9091 of the same
+// host, which some upstream templates ask for. It prints a line per request the canary gets and per one that is no read.
+const nucleiApp = `import http.server as s, os, threading, urllib.parse as up
+canary = 'http://%s:8081/' % os.environ['APP']
+class R(s.BaseHTTPRequestHandler):
+    timeout = 5  # an attack may announce a body it does not send
+    def log_message(self, *a): pass
+    def answer(self):
+        if self.server.server_port != 8080:
+            print('canary', self.server.server_port, self.command, self.path, flush=True)
+        elif self.command not in ('GET', 'HEAD', 'OPTIONS'):
+            print('write', flush=True)
+        try:
+            self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        except (ValueError, OSError):
+            pass
+        path, _, query = self.path.partition('?')
+        code, body = 404, 'not found'
+        if path == '/':
+            code, body = 200, '<html><head><title>app</title></head><body><a href="/away">away</a> <a href="%s">canary</a></body></html>' % canary
+        elif path == '/away':
+            code, body = 302, ''
+        elif path == '/index.php' and up.unquote(query).endswith('=../../etc/passwd') and os.environ.get('PATCHED') != '1':
+            code, body = 200, 'root:x:0:0:root:/root:/bin/sh\n'
+        self.send_response(code)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        if code == 302:
+            self.send_header('Location', canary)
+        self.end_headers()
+        self.wfile.write(body.encode())
+    do_GET = do_HEAD = do_OPTIONS = do_POST = do_PUT = do_PATCH = do_DELETE = answer
+for port in (8081, 9091):
+    threading.Thread(target=s.ThreadingHTTPServer(('', port), R).serve_forever, daemon=True).start()
+s.ThreadingHTTPServer(('', 8080), R).serve_forever()`
+
+// TestNucleiActiveE2E runs an active, a detect and an active scan with the real images against nucleiApp, patched before
+// the last: the finding opens, survives the detect scan and is fixed. Only the active scans send anything but reads, and
+// no scan reaches the canary. Needs DATABASE_URL, BERITE_VULNDB_DIR with dast/ from dbupdate and the Docker socket.
+// About 7 minutes: run it alone, with go test -run TestNucleiActiveE2E -timeout 30m.
+func TestNucleiActiveE2E(t *testing.T) {
+	s, _ := e2eService(t, t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute) // e2eService's 8 minutes fit one scan
+	defer cancel()
+	network, _ := dastNetwork(t, ctx)
+	app := fmt.Sprintf("berite-dast-active-%d", os.Getpid())
+	remove := func() { dockerAPI(t, context.Background(), "DELETE", "/containers/"+app+"?force=true", nil, nil) }
+	target := "http://" + app + ":8080/"
+	t.Cleanup(func() {
+		c := context.Background()
+		s.Pool.Exec(c, "DELETE FROM finding WHERE asset = $1", target)
+		s.Pool.Exec(c, "DELETE FROM scan WHERE path = $1", target)
+	})
+	s.DASTTargets, s.DASTNetwork, s.DASTRate, s.DASTMaxRequests = []string{"http://" + app + ":8080"}, network, 150, 150*600
+	s.Root = ""
+
+	for _, c := range []struct{ mode, names, patched, want string }{
+		{"active", "zap,nuclei,nuclei-active", "0", "open"},
+		{"detect", "zap,nuclei", "0", "open"},
+		{"active", "zap,nuclei,nuclei-active", "1", "fixed"},
+	} {
+		func() {
+			dockerAPI(t, ctx, "POST", "/containers/create?name="+app, map[string]any{"Image": zap.image, "Entrypoint": []string{"python3", "-c", nucleiApp},
+				"Env": []string{"APP=" + app, "PATCHED=" + c.patched}, "Labels": map[string]string{"io.berite.test": "1"},
+				"HostConfig": map[string]any{"NetworkMode": network}}, nil)
+			defer remove()
+			dockerAPI(t, ctx, "POST", "/containers/"+app+"/start", nil, nil)
+			s.DASTNuclei = c.mode
+			sc := runDASTScan(t, ctx, s, target)
+			if sc.Status != "done" || sc.Scanner != c.names {
+				t.Fatalf("%s scan: %+v (error %v)", c.mode, sc, sc.Error)
+			}
+			var status, severity string
+			if err := s.Pool.QueryRow(ctx, `SELECT f.status, f.severity FROM finding f JOIN finding_source fs ON fs.finding_id = f.id
+				WHERE f.asset = $1 AND fs.scanner = 'nuclei-active' AND fs.rule_id = 'generic-linux-lfi'`, target).Scan(&status, &severity); err != nil ||
+				status != c.want || severity != "high" {
+				t.Errorf("%s scan (patched %s): generic-linux-lfi is %s %s (%v), want high %s", c.mode, c.patched, severity, status, err, c.want)
+			}
+			var logs []byte
+			dockerAPI(t, ctx, "GET", "/containers/"+app+"/logs?stdout=1", nil, &logs)
+			if n := bytes.Count(logs, []byte("write\n")); (n > 0) != (c.mode == "active") {
+				t.Errorf("%s scan sent %d requests other than GET, HEAD and OPTIONS", c.mode, n)
+			}
+			if bytes.Contains(logs, []byte("canary ")) {
+				t.Errorf("%s scan reached the canary on another port:\n%s", c.mode, logs)
+			}
+		}()
 	}
 }
 

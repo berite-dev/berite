@@ -292,6 +292,7 @@ const ERRORS = {
   git_copy_failed: 'A tracked file in this folder could not be read. Check the files’ permissions, then scan again.',
   target_rejected: 'That URL is no longer on the worker’s allow-list (BERITE_DAST_TARGETS). Add it there, then scan again.',
   dast_artemis: 'This scan asks for an Artemis run the worker’s BERITE_DAST_ARTEMIS no longer allows. The next scan uses the current setting. Set the same BERITE_DAST_ARTEMIS for api and worker.',
+  dast_nuclei: 'This scan asks for Nuclei’s active checks, which the worker’s BERITE_DAST_NUCLEI no longer allows. The next scan uses the current setting. Set the same BERITE_DAST_NUCLEI for api and worker.',
   dast_network: 'The DAST network (BERITE_DAST_NETWORK) is missing, not internal, or holds a container that is not an allow-listed target. The worker log names it; fix that, then scan again.',
   request_cap: 'The web app scan ran past its window of BERITE_DAST_MAX_REQUESTS / BERITE_DAST_RATE seconds. Raise the limit, then scan again.',
   git_network: 'The clone sandbox network is missing or not internal (BERITE_GIT_NETWORK). The worker log names it.',

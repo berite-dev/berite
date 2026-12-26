@@ -135,6 +135,10 @@ func run(ctx context.Context, role string) error {
 	if svc.DASTArtemis = env("BERITE_DAST_ARTEMIS", "off"); !slices.Contains(scan.ArtemisModes, svc.DASTArtemis) {
 		return errors.New("BERITE_DAST_ARTEMIS: want off, detect or inject (default off)")
 	}
+	// Same for Nuclei's attack templates.
+	if svc.DASTNuclei = env("BERITE_DAST_NUCLEI", "detect"); !slices.Contains(scan.NucleiModes, svc.DASTNuclei) {
+		return errors.New("BERITE_DAST_NUCLEI: want detect or active (default detect)")
+	}
 	for _, t := range svc.DASTTargets {
 		if h, _, _ := net.SplitHostPort(strings.SplitN(t, "://", 2)[1]); h == "localhost" || net.ParseIP(h).IsLoopback() {
 			slog.Warn("BERITE_DAST_TARGETS: a scan container cannot reach the host's loopback; use the target's address on BERITE_DAST_NETWORK", "target", t)
@@ -678,7 +682,8 @@ func images() map[string]string {
 		"trivy": os.Getenv("BERITE_TRIVY_IMAGE"), "grant": os.Getenv("BERITE_GRANT_IMAGE"),
 		"zap": os.Getenv("BERITE_ZAP_IMAGE"), "nuclei": os.Getenv("BERITE_NUCLEI_IMAGE"), "git": os.Getenv("BERITE_GIT_IMAGE"),
 		"artemis": os.Getenv("BERITE_ARTEMIS_IMAGE"), "artemis-inject": os.Getenv("BERITE_ARTEMIS_IMAGE"), // one image, two runs
-		"bandit": os.Getenv("BERITE_BANDIT_IMAGE"), "gosec": os.Getenv("BERITE_GOSEC_IMAGE"), "opengrep": os.Getenv("BERITE_OPENGREP_IMAGE"),
+		"nuclei-active": os.Getenv("BERITE_NUCLEI_IMAGE"), "bandit": os.Getenv("BERITE_BANDIT_IMAGE"),
+		"gosec": os.Getenv("BERITE_GOSEC_IMAGE"), "opengrep": os.Getenv("BERITE_OPENGREP_IMAGE"),
 		"govulncheck": os.Getenv("BERITE_GOVULNCHECK_IMAGE"), "prowler": os.Getenv("BERITE_PROWLER_IMAGE"), "kubescape": os.Getenv("BERITE_KUBESCAPE_IMAGE")}
 }
 

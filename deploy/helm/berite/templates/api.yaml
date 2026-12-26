@@ -65,6 +65,7 @@ spec:
             - name: BERITE_DAST_TARGETS
               value: {{ include "berite.dastTargets" . | quote }}
             - {name: BERITE_DAST_ARTEMIS, value: {{ $v.dast.artemis | quote }}}
+            - {name: BERITE_DAST_NUCLEI, value: {{ $v.dast.nuclei | quote }}}
             - {name: BERITE_GITLAB_URL, value: {{ $v.git.gitlabURL | quote }}}
             - {name: BERITE_GITEA_URL, value: {{ $v.git.giteaURL | quote }}}
             # Send to OpenProject: the api only records and queues; the token is the worker's
