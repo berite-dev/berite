@@ -207,7 +207,7 @@ func TestRequirementsGapCredentials(t *testing.T) {
 		"https://deploy:" + pw + "@pypi.example.invalid/p/private-1.0-py3-none-any.whl\n" +
 		"git+https://" + hexTok + "@git.example.invalid/acme/x.git#egg=x\n" +
 		"private @ https://deploy:" + pw + "@pypi.example.invalid/p/private2.whl\n"
-	g, err := requirementsGap(strings.NewReader(req), map[string]bool{"flask": true})
+	g, err := requirementsGap(strings.NewReader(req), map[string]bool{"flask": true}, func(string) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,18 +357,19 @@ func TestCoverageGapsDeep(t *testing.T) {
 	defer root.Close()
 	start := time.Now()
 	s0, _ := filepath.Rel(dir, filepath.Join(deep, "s0", "yarn.lock")) // Syft read it
-	gaps, err := coverageGaps(context.Background(), root, sbomIndex{located: map[string]bool{filepath.ToSlash(s0): true}})
+	gaps, _, err := coverageGaps(context.Background(), root, sbomIndex{located: map[string]bool{filepath.ToSlash(s0): true}})
 	if took := time.Since(start); err != nil || took > 5*time.Second { // about 2 s here; a Stat per ancestor took over a minute
 		t.Errorf("err %v, took %s", err, took)
 	}
-	if len(gaps) != 49 || slices.ContainsFunc(gaps, func(g coverageGap) bool {
+	// the empty Cargo.lock is one gap, once for the 10 manifests that rely on it
+	if len(gaps) != 50 || !strings.HasSuffix(gaps[49].File, "/Cargo.lock") || slices.ContainsFunc(gaps[:49], func(g coverageGap) bool {
 		return !strings.HasSuffix(g.File, "/package.json") || strings.Contains(g.File, "/s0/")
 	}) {
-		t.Errorf("%d gaps, want the 49 lockfile-less package.json: %+v", len(gaps), gaps[:min(3, len(gaps))])
+		t.Errorf("%d gaps, want the 49 lockfile-less package.json and Cargo.lock: %+v", len(gaps), gaps[:min(3, len(gaps))])
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := coverageGaps(ctx, root, sbomIndex{}); err != context.Canceled {
+	if _, _, err := coverageGaps(ctx, root, sbomIndex{}); err != context.Canceled {
 		t.Errorf("coverageGaps on a canceled context: %v", err)
 	}
 	if _, err := trivyIgnoreGaps(ctx, root); err != context.Canceled {

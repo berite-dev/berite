@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-25
 ---
 
 # Scans
@@ -75,7 +75,7 @@ Errors you'll meet:
       "file": "requirements.txt",
       "check": "vulnerabilities",
       "count": 1,
-      "reason": "not in the SBOM with an exact version (a plain == pin), so it was not matched against the vulnerability data",
+      "reason": "not in the SBOM with an exact version (a plain == pin), so it was not matched against the vulnerability data and its earlier findings stay open",
       "examples": ["flask"],
       "ecosystem": "PyPI"
     }

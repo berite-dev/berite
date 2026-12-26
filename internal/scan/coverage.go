@@ -36,9 +36,10 @@ type coverageGap struct {
 }
 
 const (
-	uncheckedReason = "not in the SBOM with an exact version (a plain == pin), so it was not matched against the vulnerability data"
-	urlReason       = "installed from a URL, a path or in editable mode (-e), so there is no version to match against the vulnerability data"
-	mavenReason     = "no resolved version (missing, set by a parent POM or BOM, an undefined property or a range), so it was not matched against the vulnerability data"
+	uncheckedReason = "not in the SBOM with an exact version (a plain == pin), so it was not matched against the vulnerability data and its earlier findings stay open"
+	urlReason       = "installed from a URL, a path or in editable mode (-e), so there is no version to match against the vulnerability data and its earlier findings stay open"
+	mavenReason     = "no resolved version (missing, set by a parent POM or BOM, an undefined property or a range), so it was not matched against the vulnerability data and its earlier findings stay open"
+	noLockReason    = "no lockfile (%s) in this folder or above it, so the installed versions are unknown and were not matched against the vulnerability data; earlier findings in a deleted lockfile stay open"
 	emptyLockReason = "no package found in this lockfile (a merge conflict, a syntax error, or only development packages, which some lockfile readers skip) while %s, so they were not matched against the vulnerability data and earlier findings in it stay open"
 )
 
@@ -66,24 +67,54 @@ var lockManifests = map[string]struct {
 // maxManifest caps how much of one manifest is read; a bigger one is checked up to there (logged).
 const maxManifest = 4 << 20
 
-// maxHeldPaths caps the bytes of manifest and lockfile paths (and lockfile lookups) coverageGaps holds: a hostile tree
-// can hold a manifest in every one of many long-named folders. A var for the tests.
+// maxHeldPaths caps the bytes of manifest and lockfile paths (and lockfile lookups) and of unknownVersions coverageGaps
+// holds: a hostile tree can hold a manifest in every one of many long-named folders. A var for the tests.
 var maxHeldPaths = 8 << 20
 
+// unknownVersions is what a tree declares without a version the scan could check: an earlier finding on it that is no
+// longer reported may not be fixed.
+type unknownVersions struct {
+	// file → depNames of its requirements or pom.xml dependencies without an exact version, if some file has one; "" →
+	// those no file has one of
+	names map[string]map[string]bool
+	dirs  map[string]bool            // lockManifests key \0 dir: at or below dir, one declares packages and no lockfile Syft read covers it
+	locks map[string]bool            // the lockfiles still there
+	known map[string]map[string]bool // sbomIndex.versioned
+}
+
+// covers reports whether an earlier finding on purl in file must stay open: its package is declared without a version in
+// file, or anywhere while no file has one, or file is a deleted lockfile of a manifest that still declares packages.
+// shortcut: a finding has one file, so a second one that had the package too and lost its version is not
+// noticed once the first has a safe one; store every file of a finding if that matters.
+func (u unknownVersions) covers(file, purl string) bool {
+	if n := depName(purl); u.names[""][n] || u.names[file][n] && !u.known[file][n] {
+		return true
+	}
+	if u.locks[file] {
+		return false
+	}
+	for kind, m := range lockManifests {
+		if slices.Contains(m.locks, path.Base(file)) && u.dirs[kind+"\x00"+path.Dir(file)] {
+			return true
+		}
+	}
+	return false
+}
+
 // coverageGaps walks the dir the scanners saw for manifests with dependencies they did not check: requirements
-// files against the SBOM, lockfile-less manifests of other ecosystems, lockfiles next to them the SBOM has no
-// package from (blind) and pom.xml dependencies Syft could not
+// files against the SBOM, lockfile-less manifests of other ecosystems, lockfiles next to them (or above them, if none
+// that covers them was read) the SBOM has no package from (blind) and pom.xml dependencies Syft could not
 // resolve. One entry per file, up to maxHeldGaps (heldGaps). A file that cannot be read is logged. Lockfiles are noted in the same walk, so a deep
 // tree costs one pass and not a lookup per ancestor; it stops when ctx ends. Past maxHeldPaths it is one blind "."
-// gap, so every dependency finding stays open. shortcut: os.Root opens each dir from the
+// gap, so every dependency finding stays open; else unknown says which do. shortcut: os.Root opens each dir from the
 // root, so a walk costs depth² opens (seconds at the deepest path Linux allows); walk with per-dir roots if that matters.
-func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) ([]coverageGap, error) {
+func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) (gaps []coverageGap, unknown unknownVersions, err error) {
 	var files []string         // manifests, in walk order
 	locks := map[string]bool{} // every lockfile path
-	size := 0                  // bytes of the paths in files, locks and memo
+	size := 0                  // bytes of files, locks, memo, exact, above and unknown
 	tooMany := []coverageGap{{File: ".", Check: "vulnerabilities", Count: 1, Examples: []string{}, blind: true,
-		Reason: fmt.Sprintf("over %d MB of manifest and lockfile paths, so Berite did not check them: earlier findings stay open", maxHeldPaths>>20)}}
-	err := walkRoot(root, ".", func(p string, d fs.DirEntry, err error) error {
+		Reason: fmt.Sprintf("over %d MB of manifest and lockfile paths and package names without a version, so Berite did not check them: earlier findings stay open", maxHeldPaths>>20)}}
+	err = walkRoot(root, ".", func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
@@ -95,7 +126,13 @@ func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) ([]coverage
 		case d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules"):
 			return fs.SkipDir
 		case lockNames[d.Name()]:
-			locks[p], size = true, size+len(p)
+			f := reported(p)
+			locks[f], size = true, size+len(f)
+			if d.Type()&fs.ModeSymlink != 0 { // Syft names its target
+				if t, err := root.Readlink(p); err == nil && idx.located[reported(path.Join(path.Dir(p), t))] {
+					idx.located[f] = true
+				}
+			}
 		}
 		name, ext := d.Name(), path.Ext(d.Name())
 		if _, ok := lockManifests[name]; d.Type().IsRegular() && (ok || name == "pom.xml" || ext == ".csproj" || ext == ".fsproj" ||
@@ -105,25 +142,53 @@ func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) ([]coverage
 		return nil
 	})
 	if err != nil {
-		return nil, err
-	}
-	if size > maxHeldPaths {
-		return tooMany, nil
+		return nil, unknown, err
 	}
 	held := heldGaps{list: []coverageGap{}} // a tree can hold a manifest in every folder
 	memo := map[string]bool{}
 	emptyGap := map[string]bool{} // lockfiles with a gap already (pyproject.toml and setup.cfg share theirs)
-	for _, p := range files {
+	var above []coverageGap       // on lockfiles in a folder above the manifest
+	unknown = unknownVersions{names: map[string]map[string]bool{}, dirs: map[string]bool{}, locks: locks, known: idx.versioned}
+	exact := map[string]bool{} // the depNames some file has an exact version of
+	for _, names := range idx.versioned {
+		for n := range names {
+			exact[n] = true
+		}
+	}
+	size += 64 * len(exact) // 64: a map entry, as names are short and many
+	for _, file := range files {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, unknown, err
+		}
+		if size > maxHeldPaths {
+			break
+		}
+		p := reported(file)
+		noVersion := func(name string) {
+			f := ""
+			if exact[name] {
+				f = p
+			}
+			if name == "" || unknown.names[f][name] || size > maxHeldPaths {
+				return
+			}
+			if unknown.names[f] == nil {
+				unknown.names[f] = map[string]bool{}
+				size += 256 + len(f) // 256: a small map
+			}
+			unknown.names[f][strings.Clone(name)] = true // name may be part of a long line
+			size += 64 + len(name)
 		}
 		name := path.Base(p)
 		switch ext := path.Ext(name); {
 		case strings.Contains(name, "requirements") && ext == ".txt":
-			if g, _ := readGap(root, p, func(r io.Reader) (coverageGap, error) { return requirementsGap(r, idx.pypi[p]) }); g.Count > 0 {
+			if g, _ := readGap(root, file, func(r io.Reader) (coverageGap, error) { return requirementsGap(r, idx.versioned[p], noVersion) }); g.Count > 0 {
 				held.add(g)
 			}
 		case name == "pom.xml":
+			for _, n := range idx.maven[p] {
+				noVersion(n)
+			}
 			if len(idx.maven[p]) > 0 {
 				ex := idx.maven[p][:min(5, len(idx.maven[p]))]
 				held.add(coverageGap{File: p, Ecosystem: "Maven", Count: len(idx.maven[p]), Examples: ex, Reason: mavenReason, Fix: "pin"})
@@ -136,22 +201,24 @@ func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) ([]coverage
 			if !ok {
 				continue
 			}
-			// A lockfile here Syft found no package in (a merge conflict, a syntax error) checked nothing. A
+			// A lockfile Syft found no package in (a merge conflict, a syntax error) checked nothing. A
 			// requirements.txt is checked line by line above.
-			var empty []string
-			for _, l := range m.locks {
-				if lp := path.Join(path.Dir(p), l); locks[lp] && !idx.located[lp] && !emptyGap[lp] && l != "requirements.txt" {
-					empty = append(empty, lp)
+			emptyIn := func(dir string) (empty []string) {
+				for _, l := range m.locks {
+					if lp := path.Join(dir, l); locks[lp] && !idx.located[lp] && !emptyGap[lp] && l != "requirements.txt" {
+						empty = append(empty, lp)
+					}
 				}
+				return empty
 			}
+			empty := emptyIn(path.Dir(p))
 			found := len(empty) == 0 && hasLock(locks, memo, &size, name, path.Dir(p), m.locks)
-			if size > maxHeldPaths {
-				return tooMany, nil
-			}
-			if found {
+			// read: Syft has packages from one of them, so what a deleted one of another kind listed is really gone
+			read := (found || len(empty) > 0) && hasLock(idx.located, memo, &size, "read "+name, path.Dir(p), m.locks)
+			if found && read || size > maxHeldPaths { // past the cap neither answer counts
 				continue
 			}
-			g, err := readGap(root, p, func(r io.Reader) (coverageGap, error) {
+			g, err := readGap(root, file, func(r io.Reader) (coverageGap, error) {
 				names, err := m.deps(r)
 				return coverageGap{Ecosystem: m.ecosystem, Count: len(names), Examples: slices.Clone(names[:min(5, len(names))])}, err // a copy, not all the names
 			})
@@ -160,27 +227,55 @@ func coverageGaps(ctx context.Context, root *os.Root, idx sbomIndex) ([]coverage
 			if g.Count == 0 && err == nil {
 				continue
 			}
-			declares := path.Base(p) + " declares some"
+			declares := " declares some"
 			if err != nil {
-				g.Ecosystem, g.Count, declares = m.ecosystem, max(g.Count, 1), path.Base(p)+" may declare some (it could not be read to its end)"
+				g.Ecosystem, g.Count, declares = m.ecosystem, max(g.Count, 1), " may declare some (it could not be read to its end)"
 			}
-			if len(empty) == 0 {
-				g.Fix, g.Reason = "lockfile", fmt.Sprintf("no lockfile (%s) in this folder or above it, so the installed versions are unknown and were not matched against the vulnerability data",
-					strings.Join(m.locks, ", "))
+			emptyGapOn := func(lp, manifest string) coverageGap {
+				return coverageGap{File: lp, Ecosystem: g.Ecosystem, Count: g.Count, Examples: g.Examples, Reason: fmt.Sprintf(emptyLockReason, manifest+declares), blind: true}
+			}
+			if !read {
+				for d := path.Dir(p); size <= maxHeldPaths; d = path.Dir(d) {
+					k := name + "\x00" + d
+					if unknown.dirs[k] {
+						break // and so the lockfiles from d up have their gaps
+					}
+					unknown.dirs[k], size = true, size+len(k)
+					if d == path.Dir(p) {
+						continue
+					}
+					for _, lp := range emptyIn(d) {
+						above, size = append(above, emptyGapOn(lp, p)), size+512+len(p) // 512: a gap and its reason, which holds p
+					}
+				}
+			}
+			if !found && len(empty) == 0 {
+				g.Fix, g.Reason = "lockfile", fmt.Sprintf(noLockReason, strings.Join(m.locks, ", "))
 				held.add(g)
 			}
 			for _, lp := range empty {
 				emptyGap[lp] = true
-				g.File, g.blind, g.Reason = lp, true, fmt.Sprintf(emptyLockReason, declares)
-				held.add(g)
+				held.add(emptyGapOn(lp, path.Base(p)))
 			}
 		}
+	}
+	for _, g := range above { // last, so a manifest beside the lockfile names its own packages
+		if !emptyGap[g.File] {
+			emptyGap[g.File] = true
+			held.add(g)
+		}
+	}
+	if size > maxHeldPaths {
+		return tooMany, unknownVersions{}, nil
 	}
 	for i := range held.list {
 		held.list[i].Check = "vulnerabilities"
 	}
-	return held.list, nil
+	return held.list, unknown, nil
 }
+
+// reported is p as Syft's JSON, and so a finding, names it: each byte that is not UTF-8 is one U+FFFD.
+func reported(p string) string { return string([]rune(p)) }
 
 // lockNames is every lockfile name in lockManifests.
 var lockNames = func() map[string]bool {
@@ -310,10 +405,10 @@ func jsonLen(g coverageGap) int {
 	return len(b)
 }
 
-// requirementsGap checks one pip requirements file against its SBOM entries. The fix hint is "pin" unless every
-// unchecked line is a URL, path or -e install (those have no version to pin).
-func requirementsGap(r io.Reader, inSBOM map[string]bool) (coverageGap, error) {
-	n, urls, ex, err := uncheckedRequirements(r, inSBOM)
+// requirementsGap checks one pip requirements file against its SBOM entries; noVersion gets every unchecked name. The
+// fix hint is "pin" unless every unchecked line is a URL, path or -e install (those have no version to pin).
+func requirementsGap(r io.Reader, inSBOM map[string]bool, noVersion func(string)) (coverageGap, error) {
+	n, urls, ex, err := uncheckedRequirements(r, inSBOM, noVersion)
 	g := coverageGap{Ecosystem: "PyPI", Count: n, Examples: ex, Reason: uncheckedReason, Fix: "pin"}
 	switch {
 	case urls == n:
@@ -326,9 +421,9 @@ func requirementsGap(r io.Reader, inSBOM map[string]bool) (coverageGap, error) {
 
 // sbomIndex is what coverage and the license adapter need from the scan's SBOM, read in one streamed pass.
 type sbomIndex struct {
-	pypi  map[string]map[string]bool // file → PEP 503 names of PyPI components recorded with a version
-	maven map[string][]string        // pom.xml → "group:artifact" of dependencies Syft could not resolve a version for
-	purls map[string]string          // pkgKey of a component → its purl
+	versioned map[string]map[string]bool // file → depNames of the components recorded with a version
+	maven     map[string][]string        // pom.xml → depNames of dependencies Syft could not resolve a version for
+	purls     map[string]string          // pkgKey of a component → its purl
 	// files where at least one component has a license; Syft keeps one component per location, Grant 0.7+
 	// merges them, so only the SBOM tells pnpm-lock.yaml's own data from a package-lock.json's.
 	licensed map[string]bool
@@ -368,7 +463,7 @@ func grantGroup(group, name, purl string) string {
 // names, URLs, "==1,!=2". For pom.xml it records unresolved versions as "", "${…}" or a range.
 // shortcut: purls holds one entry per component (a few hundred bytes each); fine for repo SBOMs.
 func readSBOM(r io.Reader) (sbomIndex, error) {
-	idx := sbomIndex{pypi: map[string]map[string]bool{}, maven: map[string][]string{}, purls: map[string]string{},
+	idx := sbomIndex{versioned: map[string]map[string]bool{}, maven: map[string][]string{}, purls: map[string]string{},
 		licensed: map[string]bool{}, located: map[string]bool{}}
 	err := jsonstream.Each(r, func(dec *json.Decoder) error {
 		var c struct {
@@ -399,30 +494,41 @@ func readSBOM(r io.Reader) (sbomIndex, error) {
 				}
 			}
 		}
-		if rest, ok := strings.CutPrefix(c.PURL, "pkg:pypi/"); ok {
-			if name, version, _ := strings.Cut(rest, "@"); version != "" {
-				for _, f := range files {
-					if idx.pypi[f] == nil {
-						idx.pypi[f] = map[string]bool{}
-					}
-					idx.pypi[f][pep503(name)] = true
-				}
-			}
+		name := depName(c.PURL)
+		if name == "" {
+			return nil
 		}
-		// Syft writes an unresolved version as "UNKNOWN" with a versionless purl, a range as the literal "[4.0,5.0)".
-		if rest, ok := strings.CutPrefix(c.PURL, "pkg:maven/"); ok {
-			ga, ver, _ := strings.Cut(rest, "@")
-			if ver == "" || strings.Contains(c.Version, "${") || strings.HasPrefix(c.Version, "[") || strings.HasPrefix(c.Version, "(") {
-				for _, f := range files {
-					if path.Base(f) == "pom.xml" {
-						idx.maven[f] = append(idx.maven[f], strings.Replace(ga, "/", ":", 1))
-					}
+		// Syft writes an unresolved Maven version as "UNKNOWN" with a versionless purl, a range as the literal "[4.0,5.0)".
+		_, version, _ := strings.Cut(c.PURL, "@")
+		known := version != "" && !strings.Contains(c.Version, "${") && !strings.HasPrefix(c.Version, "[") && !strings.HasPrefix(c.Version, "(")
+		for _, f := range files {
+			if !known {
+				if path.Base(f) == "pom.xml" {
+					idx.maven[f] = append(idx.maven[f], name)
 				}
+				continue
 			}
+			if idx.versioned[f] == nil {
+				idx.versioned[f] = map[string]bool{}
+			}
+			idx.versioned[f][name] = true
 		}
 		return nil
 	}, "components")
 	return idx, err
+}
+
+// depName is what a package is declared as: the PEP 503 name of a PyPI purl, "group:artifact" of a Maven one, "" for
+// other types.
+func depName(purl string) string {
+	typ, name, _ := strings.Cut(strings.TrimPrefix(versionless(purl), "pkg:"), "/")
+	switch typ {
+	case "pypi":
+		return name
+	case "maven":
+		return strings.Replace(name, "/", ":", 1)
+	}
+	return ""
 }
 
 // pep503 normalizes a Python package name: lower case, each run of "-", "_", "." becomes one "-".
@@ -434,9 +540,9 @@ func pep503(name string) string {
 // inSBOM (PEP 503 names), with the first 5 names; urls = how many of them are URLs, paths or editable installs
 // (always counted, except "-e ." = the project itself). Comments, blank lines and the other option lines
 // (-r, -c, --hash, --index-url …) are skipped; extras and environment markers are allowed. A trailing backslash
-// continues the line.
+// continues the line. noVersion gets the PEP 503 name of each one counted, for a URL or path the likely one ("" if none).
 // shortcut: a line over 64 KiB ends the file with bufio.ErrTooLong; no real requirements file has one.
-func uncheckedRequirements(r io.Reader, inSBOM map[string]bool) (count, urls int, examples []string, err error) {
+func uncheckedRequirements(r io.Reader, inSBOM map[string]bool, noVersion func(string)) (count, urls int, examples []string, err error) {
 	sc := bufio.NewScanner(r)
 	var line string
 	for sc.Scan() {
@@ -457,6 +563,7 @@ func uncheckedRequirements(r io.Reader, inSBOM map[string]bool) (count, urls int
 			}
 			name, _, _ = strings.Cut(target, " ")
 			urls++
+			noVersion(urlName(name))
 		} else {
 			if req == "" || req[0] == '-' {
 				continue
@@ -478,10 +585,14 @@ func uncheckedRequirements(r io.Reader, inSBOM map[string]bool) (count, urls int
 			if name == "" || spec != "" && !strings.ContainsAny(spec[:1], "<>=!~@(") { // a URL or path, not a name
 				name, _, _ = strings.Cut(req, " ")
 				urls++
+				noVersion(urlName(name))
 			} else if strings.HasPrefix(spec, "@") { // name @ url
 				urls++
+				noVersion(pep503(name))
 			} else if inSBOM[pep503(name)] {
 				continue
+			} else {
+				noVersion(pep503(name))
 			}
 		}
 		count++
@@ -493,6 +604,20 @@ func uncheckedRequirements(r io.Reader, inSBOM map[string]bool) (count, urls int
 	}
 	return count, urls, examples, sc.Err()
 }
+
+// urlName is the PEP 503 name of the package a URL or path install most likely gives: its #egg=, else the repo or file
+// it ends in, without the version ("…/flask.git@v1", "./wheels/Flask-0.12-py3-none-any.whl").
+func urlName(target string) string {
+	target, fragment, _ := strings.Cut(target, "#")
+	if _, egg, ok := strings.Cut("&"+fragment, "&egg="); ok {
+		target = egg
+	}
+	target, _, _ = strings.Cut(target, ".git@")
+	return pep503(distName.FindString(strings.TrimSuffix(path.Base(target), ".git")))
+}
+
+// distName is a Python package name up to its version: a part that starts with a digit.
+var distName = regexp.MustCompile(`^[A-Za-z0-9]+([._-]+[A-Za-z][A-Za-z0-9]*)*`)
 
 // urlUserinfo is the user[:password]@ of a URL.
 var urlUserinfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@]+@`)
@@ -529,8 +654,8 @@ func addName(names []string, seen map[string]bool, name string) []string {
 }
 
 // jsonDeps lists the member names of the given top-level objects (package.json "dependencies" …, composer.json
-// "require" …), in file order. Composer platform requirements (php, ext-json: no "/") are not packages. A listed key
-// that holds no object is an error; the names read before it are kept.
+// "require" …), in file order. Composer platform requirements (php, ext-json: no "/") and packages of the same tree
+// ("workspace:*") are not listed. A listed key that holds no object is an error; the names read before it are kept.
 func jsonDeps(keys ...string) func(io.Reader) ([]string, error) {
 	return func(r io.Reader) ([]string, error) {
 		var names []string
@@ -541,10 +666,12 @@ func jsonDeps(keys ...string) func(io.Reader) ([]string, error) {
 				return jsonstream.Skip(dec)
 			}
 			return jsonstream.Object(dec, func(name string) error {
-				if keys[0] != "require" || strings.Contains(name, "/") {
+				var spec json.RawMessage
+				err := dec.Decode(&spec)
+				if !strings.HasPrefix(string(spec), `"workspace:`) && (keys[0] != "require" || strings.Contains(name, "/")) {
 					names = addName(names, seen, name)
 				}
-				return jsonstream.Skip(dec)
+				return err
 			})
 		})
 		return names, err
