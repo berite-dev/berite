@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.14.0](https://github.com/berite-dev/berite/compare/v0.13.1...v0.14.0) (2026-12-26)
+
+
+### Features
+
+* **api:** list findings by problem and ignore several at once ([#231](https://github.com/berite-dev/berite/issues/231)) ([3048f72](https://github.com/berite-dev/berite/commit/3048f727d46791e26a884a855cc67df7f1f428f4))
+
+
+### Bug Fixes
+
+* **scan:** keep findings open when a package loses its version ([#229](https://github.com/berite-dev/berite/issues/229)) ([bb0ce2a](https://github.com/berite-dev/berite/commit/bb0ce2ac8ef21c4be20bb88742595e75f20264d0))
+* **scan:** keep go code and license findings open when not checked ([#232](https://github.com/berite-dev/berite/issues/232)) ([053b584](https://github.com/berite-dev/berite/commit/053b58426703ab18a8e9a93382b292bb422149eb))
+* **scan:** limit the length of texts a scan saves ([#233](https://github.com/berite-dev/berite/issues/233)) ([5a09e92](https://github.com/berite-dev/berite/commit/5a09e92ff8eaf2d2eb3333e40302ca7f881026ab))
+
 ## [0.13.1](https://github.com/berite-dev/berite/compare/v0.13.0...v0.13.1) (2026-12-25)
 
 
