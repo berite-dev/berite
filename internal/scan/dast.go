@@ -1156,7 +1156,7 @@ func updateDAST(ctx context.Context, hc *http.Client, dir string) error {
 	if err := download(ctx, hc, nucleiTemplatesURL, archive, nucleiTemplatesSHA256); err != nil {
 		return fmt.Errorf("nuclei templates: %w", err)
 	}
-	next, cur, old := filepath.Join(dir, "dast.new"), filepath.Join(dir, "dast"), filepath.Join(dir, "dast.old")
+	next := filepath.Join(dir, "dast.new")
 	os.RemoveAll(next)
 	tpl, active, addons := filepath.Join(next, "nuclei-templates"), filepath.Join(next, "nuclei-active"), filepath.Join(next, "zap-addons")
 	for _, d := range []string{next, tpl, active, addons} {
@@ -1194,14 +1194,7 @@ func updateDAST(ctx context.Context, hc *http.Client, dir string) error {
 	if err := os.WriteFile(filepath.Join(next, "metadata.json"), meta, 0o644); err != nil {
 		return err
 	}
-	os.RemoveAll(old)
-	if err := os.Rename(cur, old); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := os.Rename(next, cur); err != nil {
-		return err
-	}
-	return os.RemoveAll(old)
+	return swapIn(dir, "dast")
 }
 
 // countTree counts the templates under dir (fewer than least is an error) and returns the dir's treeDigest.
