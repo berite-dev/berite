@@ -70,11 +70,31 @@ func TestDecodeJSON(t *testing.T) {
 		`{"path":"a"`:               false,
 		``:                          false,
 		`{"path":"` + strings.Repeat("a", 5000) + `"}`: false, // > 4 KiB
+		`{"path":"a","pth":"b"}`:                       false,
 	} {
 		var v struct{ Path string }
 		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
 		if err := DecodeJSON(httptest.NewRecorder(), r, &v, 4<<10); (err == nil) != ok {
 			t.Errorf("DecodeJSON(%.40q) err = %v, want ok=%v", body, err, ok)
+		}
+	}
+}
+
+func TestBadJSON(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"path":"a","pth":"b"}`:                 `unknown field "pth"`,
+		`{"<b>\u0000\n":1}`:                      `unknown field "<b>\x00\n"`,
+		`{"` + strings.Repeat("p", 200) + `":1}`: "invalid JSON body",
+		`{"path":1}`:                             "invalid JSON body",
+		`{"path"`:                                "invalid JSON body",
+	} {
+		var v struct{ Path string }
+		err := DecodeJSON(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(body)), &v, 4<<10)
+		if err == nil {
+			t.Fatalf("%q: no error", body)
+		}
+		if got := BadJSON(err); got != want {
+			t.Errorf("%q: %s, want %s", body, got, want)
 		}
 	}
 }

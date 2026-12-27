@@ -90,7 +90,7 @@ var groupsTimeout = 25 * time.Second
 // GET /v1/findings: one row per problem, by severity, known exploited, then newest place; sort=risk puts the highest risk
 // first. severity keeps problems by their highest one and leaves total as it is; assets follows only status.
 func (s *Service) Groups(w http.ResponseWriter, r *http.Request) {
-	limit, _, ok := page(w, r)
+	limit, _, ok := page(w, r, append(slices.Clip(filterParams), "severity")...)
 	if !ok {
 		return
 	}
@@ -218,7 +218,7 @@ func (s *Service) TriageMany(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &typ) && strings.HasPrefix(typ.Field, "ids"), err == nil && (len(in.IDs) < 1 || len(in.IDs) > 1000 || slices.Min(in.IDs) < 1):
 		bad = "ids must be a list of 1 to 1000 positive integers"
 	case err != nil:
-		bad = "invalid JSON body"
+		bad = web.BadJSON(err)
 	}
 	if bad != "" {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": bad})

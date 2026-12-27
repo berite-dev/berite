@@ -253,7 +253,7 @@ func (s *Service) CreateRepo(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct{ URL string }
 	if err := web.DecodeJSON(w, r, &in, 4<<10); err != nil {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": web.BadJSON(err)})
 		return
 	}
 	h, canon, err := s.parseRepo(in.URL)

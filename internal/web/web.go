@@ -29,9 +29,11 @@ func IsJSON(r *http.Request) bool {
 	return ct == "application/json"
 }
 
-// DecodeJSON reads exactly one JSON value from a body capped at max bytes; trailing data is an error.
+// DecodeJSON reads exactly one JSON value from a body capped at max bytes; trailing data and a field v doesn't have (a
+// typo that would otherwise change what the request does) are errors.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, v any, max int64) error {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, max))
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return err
 	}
@@ -39,6 +41,15 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, v any, max int64) error 
 		return errors.New("trailing data after the JSON value")
 	}
 	return nil
+}
+
+// BadJSON is what a 400 says about DecodeJSON's error: the unknown field's name (quoted, so inert), else only that the
+// body is wrong.
+func BadJSON(err error) string {
+	if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok && len(name) <= 100 {
+		return "unknown field " + name
+	}
+	return "invalid JSON body"
 }
 
 // RequireHost rejects a Host header whose hostname (port ignored) is not in allowed, so a DNS-rebinding
