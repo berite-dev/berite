@@ -414,7 +414,8 @@ func TestHookStaleScans(t *testing.T) {
 		return scanOf(ghEvent(s, "pull_request", `{"action":"`+action+`","number":9,"pull_request":{"head":{"sha":"`+randHex(20)+`"},"base":{"ref":"main"}},`+repo+`}`))
 	}
 	ids := []int64{pr("opened")}
-	for range 7 { // more than the repo's 5 queued slots
+	const more = maxQueuedPRs + 2 // more than the repo's queued slots
+	for range more {
 		ids = append(ids, pr("synchronize"))
 	}
 	owner.Pool.Exec(ctx, `UPDATE scan SET status = 'running' WHERE id = $1`, ids[len(ids)-1])
@@ -430,7 +431,7 @@ func TestHookStaleScans(t *testing.T) {
 		rows.Scan(&x)
 		states = append(states, x)
 	}
-	if want := strings.Repeat("canceled:canceled:true ", 7) + "running:false queued:false"; strings.Join(states, " ") != want {
+	if want := strings.Repeat("canceled:canceled:true ", more) + "running:false queued:false"; strings.Join(states, " ") != want {
 		t.Errorf("PR scans %v\nwant %s", states, want)
 	}
 	// Closed while its scan is still stopping, then reopened at the same commit: a new scan, not the canceled one.
