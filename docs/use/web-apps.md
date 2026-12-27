@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-26
+revision_date: 2026-12-27
 ---
 
 # Web apps
@@ -62,6 +62,8 @@ With `BERITE_DAST_NUCLEI=active`, every web app scan ends with a second Nuclei r
     They send exploit payloads, also with POST, PUT and DELETE requests. They can create accounts or files, and change or delete data. Use them only on a disposable test copy of an app you own.
 
 The templates look for known flaws in known products, such as WordPress plugins, routers and admin panels. They rarely find a bug in code you wrote yourself: for that, use the [code checks](checks.md) or [Artemis](#artemis)' injection checks.
+
+One exception is an app that reads any file it is given, for example through `?file=../../etc/passwd`: attacks written for many products then work on it. When three or more of them get the same file through one parameter on different paths, Berite reports one finding for that parameter, "Any file can be read through the parameter …", and lists the templates in it.
 
 Berite leaves out templates that:
 
