@@ -380,15 +380,16 @@ func TestReposAndHooks(t *testing.T) {
 			break
 		}
 	}
-	// The cap counts PR/MR scans apart from the rest: PRs 7-11 fill it (the 2 POST /v1/scans don't count), the next
+	// The cap counts PR/MR scans apart from the rest: PRs 7 to last fill it (the 2 POST /v1/scans don't count), the next
 	// PR gets 429, and a push to the default branch still gets its scan.
-	for n := 10; n <= 11; n++ {
+	last := 6 + maxQueuedPRs
+	for n := 10; n <= last; n++ {
 		if code, _ := gitHub("pull_request", opened(n)); code != 202 {
-			t.Errorf("PR #%d, the %dth queued PR scan: %d, want 202", n, n-6, code)
+			t.Errorf("PR #%d, queued PR scan %d: %d, want 202", n, n-6, code)
 		}
 	}
-	if code, _ := gitHub("pull_request", opened(12)); code != 429 {
-		t.Errorf("6th queued PR scan: %d, want 429", code)
+	if code, _ := gitHub("pull_request", opened(last+1)); code != 429 {
+		t.Errorf("queued PR scan %d: %d, want 429", maxQueuedPRs+1, code)
 	}
 	// Closing a PR cancels its queued scan, which frees its place for another PR.
 	var closedScan int64
@@ -400,12 +401,12 @@ func TestReposAndHooks(t *testing.T) {
 	if ownerPool.QueryRow(ctx, `SELECT status FROM scan WHERE id = $1`, closedScan).Scan(&status); status != "canceled" {
 		t.Errorf("closed PR's queued scan %d: %q, want canceled", closedScan, status)
 	}
-	if code, _ := gitHub("pull_request", opened(12)); code != 202 {
-		t.Errorf("PR #12 after PR #11 closed: %d, want 202", code)
+	if code, _ := gitHub("pull_request", opened(last+1)); code != 202 {
+		t.Errorf("PR #%d after PR #11 closed: %d, want 202", last+1, code)
 	}
 	ownerPool.Exec(ctx, `UPDATE scan SET status = 'running' WHERE repo_id = $1 AND ref = 'HEAD'`, gh.ID) // no queued HEAD scan to reuse
 	if code, sc := gitHub("push", push(randHex(20))); code != 202 || sc.PR != nil || *sc.Ref != "HEAD" || sc.Status != "queued" {
-		t.Errorf("push main with 5 queued PR scans: %d %+v, want 202 and a new HEAD scan", code, sc)
+		t.Errorf("push main with %d queued PR scans: %d %+v, want 202 and a new HEAD scan", maxQueuedPRs, code, sc)
 	}
 	ownerPool.Exec(ctx, `UPDATE scan SET status = 'running' WHERE id = $1`, prScan.ID)
 	replay("running")

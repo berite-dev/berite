@@ -302,10 +302,21 @@ func (s *Service) DeleteOldPRFindings(ctx context.Context) (int64, error) {
 	}
 }
 
-// maxQueuedHooks caps queued scans per repo and class (PR/MR scans, or the rest) that a webhook may add to: the
-// worker is serial, so a flood of distinct events would starve every other scan. shortcut: a fixed 5; make it a
-// setting if a busy repo needs more.
-const maxQueuedHooks = 5
+// maxQueuedPRs and maxQueuedHooks cap the queued scans per repo that a webhook may add to, of PRs/MRs and of the rest:
+// the worker is serial, so a flood of distinct events would starve every other scan. A PR/MR has at most one queued
+// scan, and GitHub never sends a refused delivery again, so its cap leaves room for a dependency bot's batch.
+// shortcut: fixed numbers; make them settings if a busy repo needs more.
+const (
+	maxQueuedPRs   = 20
+	maxQueuedHooks = 5
+)
+
+func queueCap(pr *int) int {
+	if pr != nil {
+		return maxQueuedPRs
+	}
+	return maxQueuedHooks
+}
 
 // deliveryHeader names each provider's delivery id; hookWindow is how long a delivery is remembered.
 var deliveryHeader = map[string]string{"github": "X-GitHub-Delivery", "gitlab": "X-Gitlab-Event-UUID", "gitea": "X-Gitea-Delivery"}
@@ -327,7 +338,7 @@ func hookKey(r *http.Request, provider string, body []byte) (*string, [32]byte) 
 // left behind would be a stale <repo>@<sha> copy). A delivery seen in the last hookWindow (same delivery id or same
 // body) answers 202 with the scan it got then, whatever that scan's state (replays after the scan finished). A
 // queued or running scan of the same repo, sha and PR/MR, or a queued HEAD scan, answers 202 with its id
-// (redeliveries, events that repeat a sha, pushes in a row); 429 when the repo has maxQueuedHooks queued scans
+// (redeliveries, events that repeat a sha, pushes in a row); 429 when the repo has queueCap queued scans
 // of the event's class already (PR/MR scans, or the rest). A PR/MR event cancels that PR/MR's queued and running
 // scans of other commits, which are stale. base: a
 // PR/MR's target branch ("" = the default branch), checked like a ref. retarget: the event changed that target, so a
@@ -358,7 +369,7 @@ func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, 
 		web.JSON(w, http.StatusAccepted, map[string]any{"id": id, "status": "duplicate"})
 		return
 	case errors.Is(err, errHookFull):
-		web.JSON(w, http.StatusTooManyRequests, map[string]string{"error": "this repo has " + strconv.Itoa(maxQueuedHooks) + " queued scans; try again later"})
+		web.JSON(w, http.StatusTooManyRequests, map[string]string{"error": "this repo has " + strconv.Itoa(queueCap(pr)) + " queued scans; try again later"})
 		return
 	case err != nil:
 		slog.Error("webhook scan", "provider", provider, "err", err)
@@ -373,7 +384,7 @@ var errHookFull, errHookSeen = errors.New("full"), errors.New("seen")
 
 // hookQueue is hookScan's transaction, shared with chat commands: the repo lookup (id, url; pgx.ErrNoRows = none)
 // with args, the delivery seen before (errHookSeen + the scan it got then), the PR/MR's stale scans canceled, a queued
-// or running scan to reuse, or a new one at ref (errHookFull at maxQueuedHooks). fresh: the scan is new.
+// or running scan to reuse, or a new one at ref (errHookFull at queueCap). fresh: the scan is new.
 func (s *Service) hookQueue(ctx context.Context, provider string, delivery *string, sum [32]byte, ref string, pr *int, base string, retarget bool,
 	lookup string, args ...any) (repoID, id int64, fresh bool, err error) {
 	var queued int
@@ -410,7 +421,7 @@ func (s *Service) hookQueue(ctx context.Context, provider string, delivery *stri
 				FROM scan WHERE repo_id = $1 AND status IN ('queued', 'running')`, repoID, ref, pr, retarget).Scan(&id, &queued)
 		}
 		if err == nil && id == 0 {
-			if queued >= maxQueuedHooks {
+			if queued >= queueCap(pr) {
 				return errHookFull
 			}
 			fresh = true
