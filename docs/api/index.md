@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-27
 ---
 
 # API
@@ -23,6 +23,7 @@ There is one token per install, with full access. Treat it like a password. Two 
 ## Requests
 
 - Send bodies as JSON with `Content-Type: application/json`. Anything else gets `415`.
+- A field a body can't have, or a parameter the lists of scans and findings don't know, gets `400` with its name, for example `{"error":"unknown parameter \"stauts\""}`. So a typo never runs a different request than you meant.
 - The `Host` header must be one of `BERITE_ALLOWED_HOSTS` (by default `localhost`, `127.0.0.1` and `::1`), or you get `421`. Behind a reverse proxy, add your public hostname there.
 - Lists are newest first. Page with `limit` (1 to 1000, default 100) and `before` (an id): `?limit=50&before=120` returns up to 50 items with an id below 120. The [list of problems](findings.md#list-problems) is different: the highest severity comes first, and it has no pages.
 

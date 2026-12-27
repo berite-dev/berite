@@ -124,7 +124,7 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 		Cloud            *string `json:"cloud"`
 	}
 	if err := web.DecodeJSON(w, r, &in, 4<<10); err != nil {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": web.BadJSON(err)})
 		return
 	}
 	path, names, target := "", scanners, (*string)(nil)
@@ -371,9 +371,16 @@ func (s *Service) Cancel(w http.ResponseWriter, r *http.Request) {
 	web.JSON(w, http.StatusAccepted, sc)
 }
 
-// page reads limit (1-1000, default 100) and before (id ≥ 1); invalid → 400 already written, ok = false.
-func page(w http.ResponseWriter, r *http.Request) (limit int, before int64, ok bool) {
+// page reads limit (1-1000, default 100) and before (id ≥ 1); invalid, or a parameter that is neither one of these nor
+// in others (a misspelled filter would list everything) → 400 already written, ok = false.
+func page(w http.ResponseWriter, r *http.Request, others ...string) (limit int, before int64, ok bool) {
 	q := r.URL.Query()
+	for name := range q {
+		if name != "limit" && name != "before" && !slices.Contains(others, name) {
+			web.JSON(w, http.StatusBadRequest, map[string]string{"error": "unknown parameter " + strconv.Quote(cut(name, 60))})
+			return 0, 0, false
+		}
+	}
 	limit, before = 100, int64(1<<63-1) // defaults only when the param is absent
 	var err error
 	if v := q.Get("limit"); v != "" {
@@ -419,7 +426,7 @@ func stream(w http.ResponseWriter, rows pgx.Rows, name string, next func() (any,
 // List handles GET /v1/scans?limit=100&before=<id>&status=queued|running|done|failed|canceled&type=scan|import|sbom,
 // newest first.
 func (s *Service) List(w http.ResponseWriter, r *http.Request) {
-	limit, before, ok := page(w, r)
+	limit, before, ok := page(w, r, "status", "type")
 	if !ok {
 		return
 	}
@@ -535,6 +542,9 @@ type findingFilter struct {
 	added bool   // like, asset, account or via is set: with them there are 1,536 mixes of filters, without 64
 }
 
+// filterParams are the parameters readFilter reads.
+var filterParams = []string{"status", "kind", "reachable", "kev", "sort", "scan", "like", "asset", "account", "via"}
+
 // readFilter checks the parameters both lists take; a bad one → 400 already written, ok = false. args are the caller's
 // own SQL arguments ($1 …); status is the one after them.
 func readFilter(w http.ResponseWriter, r *http.Request, args ...any) (f findingFilter, ok bool) {
@@ -632,7 +642,7 @@ func uncached(args []any) []any { return append([]any{pgx.QueryExecModeDescribeE
 // first, and before is then the last row's id (the cursor is that row's risk + id). like=<id> keeps the places of the
 // problem that finding belongs to (Groups), asset= and account= those of one asset, via=mcp|vex what an agent or VEX triaged.
 func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
-	limit, before, ok := page(w, r)
+	limit, before, ok := page(w, r, filterParams...)
 	if !ok {
 		return
 	}
@@ -732,7 +742,7 @@ func (s *Service) Triage(w http.ResponseWriter, r *http.Request) {
 	var in triage
 	// 8 KiB: 500 characters fit however they are escaped (500 emoji as \u surrogate pairs ≈ 6 KB)
 	if err := web.DecodeJSON(w, r, &in, 8<<10); err != nil {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": web.BadJSON(err)})
 		return
 	}
 	if bad := in.bad(); bad != "" {

@@ -35,8 +35,7 @@ async function runScan(request: APIRequestContext, dirName: string, allowReject 
     .toBe(true);
   expect(['failed', 'error'], `scan ended with ${status}`).not.toContain(status);
 
-  // Unknown query params are ignored by most servers; the filename check below scopes to this scan anyway.
-  const findings = await request.get(`/v1/findings?scan_id=${encodeURIComponent(id)}`);
+  const findings = await request.get(`/v1/findings?scan=${encodeURIComponent(id)}`);
   expect(findings.status()).toBe(200);
   const findingsText = await findings.text();
   bodies.push(findingsText);

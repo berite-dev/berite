@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -389,6 +390,34 @@ func TestRunAsGidZero(t *testing.T) {
 	}{{1000, 0, "1000:65534"}, {1000, 1000, "1000:1000"}, {1000, 5, "1000:5"}} {
 		if got := runAs(&syscall.Stat_t{Uid: c.uid, Gid: c.gid}); got != c.want {
 			t.Errorf("runAs(%d:%d) = %q, want %q", c.uid, c.gid, got, c.want)
+		}
+	}
+}
+
+// A misspelled name gets a 400 that says it, before anything is read or started (the Service has no database here).
+func TestUnknownNames(t *testing.T) {
+	s := &Service{}
+	js := map[string]string{"Content-Type": "application/json"}
+	for _, c := range []struct {
+		h                    http.HandlerFunc
+		method, target, body string
+		want                 string
+	}{
+		{s.Findings, "GET", "/v1/findings?stauts=open", "", `{"error":"unknown parameter \"stauts\""}`},
+		{s.Findings, "GET", "/v1/findings?status=open&severity=high", "", `{"error":"unknown parameter \"severity\""}`}, // the groups list's
+		{s.Groups, "GET", "/v1/findings/groups?severty=high", "", `{"error":"unknown parameter \"severty\""}`},
+		{s.List, "GET", "/v1/scans?limit=5&kind=sast", "", `{"error":"unknown parameter \"kind\""}`},
+		{s.Create, "POST", "/v1/scans", `{"path":"a","include_untraked":true}`, `{"error":"unknown field \"include_untraked\""}`},
+		{s.CreateRepo, "POST", "/v1/repos", `{"repo":"https://github.com/a/b"}`, `{"error":"unknown field \"repo\""}`},
+		{s.TriageMany, "PATCH", "/v1/findings", `{"ids":[1],"stauts":"open"}`, `{"error":"unknown field \"stauts\""}`},
+	} {
+		if code, b := req(c.h, c.method, c.target, c.body, js); code != 400 || strings.TrimSpace(string(b)) != c.want {
+			t.Errorf("%s %s %s: %d %s, want 400 %s", c.method, c.target, c.body, code, b, c.want)
+		}
+	}
+	for _, p := range filterParams { // known: the next check, of limit, answers
+		if _, b := req(s.Findings, "GET", "/v1/findings?limit=0&"+p+"=x", "", nil); !strings.Contains(string(b), "limit must be") {
+			t.Errorf("%s: %s", p, b)
 		}
 	}
 }
