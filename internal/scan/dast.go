@@ -636,6 +636,50 @@ func parseNucleiActive(r io.Reader, add func(dastReport)) error {
 	})
 }
 
+// oneFileRead turns the reports of nucleiActive templates that got /etc/passwd through one query parameter on several
+// paths into reports of one rule, which mergeDAST makes one finding. A product's hole works on that product's path
+// only: when the path makes no difference, the app reads any file it is given, and none of the products is there.
+func oneFileRead(reps []dastReport) {
+	paths, ids := map[string][]string{}, map[string][]string{} // by parameter
+	params := make([]string, len(reps))
+	for i, r := range reps {
+		u, err := url.Parse(r.url)
+		if r.scanner != nucleiActive.name || err != nil {
+			continue
+		}
+		for kv := range strings.SplitSeq(u.RawQuery, "&") {
+			name, v, _ := strings.Cut(kv, "=")
+			name, err := url.QueryUnescape(name)
+			if v, verr := url.QueryUnescape(v); err != nil || verr != nil || !strings.HasSuffix(v, "etc/passwd") {
+				continue // shortcut: plainly encoded values only; decode twice if double-encoded payloads show doubles
+			}
+			params[i] = name
+			if !slices.Contains(paths[name], u.Path) {
+				paths[name] = append(paths[name], u.Path)
+			}
+			if !slices.Contains(ids[name], r.ruleID) {
+				ids[name] = append(ids[name], r.ruleID)
+			}
+			break
+		}
+	}
+	for i, name := range params {
+		if len(paths[name]) < fileReadPaths {
+			continue
+		}
+		slices.Sort(ids[name])
+		reps[i] = dastReport{scanner: reps[i].scanner, site: true, ruleID: "file-read", param: name, severity: "high", url: reps[i].url, method: reps[i].method,
+			title: "Any file can be read through the parameter " + strconv.Quote(name),
+			description: fmt.Sprintf("The app returned /etc/passwd through this parameter on %d different paths. The attacks that found it are written for "+
+				"other products, which are most likely not installed: the path makes no difference, so the hole is in the app itself.\n\nTemplates: %s",
+				len(paths[name]), strings.Join(ids[name], ", ")),
+			solution: "Don't open a file by a name from the request. Look the name up in a fixed list, or check that the cleaned path stays inside the one folder it may read."}
+	}
+}
+
+// fileReadPaths is on how many paths a file must be read before oneFileRead blames the app: two could be two real products.
+const fileReadPaths = 3
+
 // missingHeader maps ZAP alerts and Nuclei's http-missing-security-headers matchers that report one missing security
 // header to that header: both tools' reports of it on one URL template become one finding. ZAP's 90004
 // also fires on an invalid value; on one URL that is the same fix. shortcut: headers only; add cookie flags (ZAP
@@ -717,6 +761,7 @@ var sevRank = map[string]int{"info": 0, "low": 1, "medium": 2, "high": 3, "criti
 // impossible). The kept url is the smallest one reported, so it does not flip between rescans; severity is the
 // highest; references are merged.
 func mergeDAST(origin string, reps []dastReport) (out []dastFinding, raw int) {
+	oneFileRead(reps)
 	at := map[[3]string]int{}
 	for _, r := range reps {
 		o, p := originOf(r.url)

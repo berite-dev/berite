@@ -593,6 +593,40 @@ func TestParseNucleiActive(t *testing.T) {
 	}
 }
 
+// One hole that reads any file, hit by 26 templates for products that aren't there (recorded from the real active run
+// against a small app that opens ?file=), is one finding. A template that hit on its own path stays as it is, and so do
+// two that share a parameter: they can be two real products.
+func TestActiveFileRead(t *testing.T) {
+	const origin = "http://app:8080"
+	reps := parseFile(t, "testdata/nuclei-active-file.jsonl", parseNucleiActive)
+	line := func(id, path string) dastReport {
+		return dastReport{scanner: nucleiActive.name, ruleID: id, title: id, severity: "critical", url: origin + path, site: true}
+	}
+	own := []dastReport{line("CVE-1", "/shop.php?id=1'"), line("CVE-2", "/a.php?tpl=../../etc/passwd"), line("CVE-3", "/b.php?tpl=/etc/passwd"),
+		line("CVE-4", "/x.php?img=../etc/passwd"), line("CVE-5", "/x.php?img=/etc/passwd"), line("CVE-6", "/x.php?img=%2Fetc%2Fpasswd"),
+		{scanner: "nuclei", ruleID: "d", url: origin + "/c.php?tpl=/etc/passwd"}}
+	found, raw := mergeDAST(origin, append(reps, own...))
+	if raw != 26+len(own) || len(found) != 1+len(own) {
+		t.Fatalf("raw %d, %d findings, want %d and %d", raw, len(found), 26+len(own), 1+len(own))
+	}
+	f := found[0]
+	if f.ruleID != "file-read" || f.class != "nuclei-active:file-read" || f.template != "*" || f.keyParam != "file" || f.param != "file" || f.severity != "high" ||
+		f.title != `Any file can be read through the parameter "file"` || len(f.sources) != 1 || f.sources[0].scanner != nucleiActive.name ||
+		!strings.Contains(f.description, "on 26 different paths") || !strings.Contains(f.description, "CVE-2018-16299, ") || !strings.Contains(f.description, "xerox-efi-lfi") {
+		t.Errorf("the hole: %+v", f)
+	}
+	for i, f := range found[1:] {
+		if f.ruleID != own[i].ruleID || f.title != own[i].title || f.severity != own[i].severity {
+			t.Errorf("%s changed: %+v", own[i].ruleID, f)
+		}
+	}
+	// the finding stays the same one whatever templates hit it next time
+	again, _ := mergeDAST(origin, parseFile(t, "testdata/nuclei-active-file.jsonl", parseNucleiActive)[5:12])
+	if len(again) != 1 || again[0].class != f.class || again[0].template != f.template || again[0].keyParam != f.keyParam {
+		t.Errorf("a later run with fewer hits: %+v", again)
+	}
+}
+
 // A Nuclei run counts only with a final stats line at 100 % and errors for at most a tenth of its requests: the two
 // recorded lines are a run against a healthy local target and one against that target stopped.
 func TestNucleiDone(t *testing.T) {
