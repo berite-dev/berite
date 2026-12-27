@@ -24,8 +24,8 @@ import (
 // licenses it could not check.
 type coverageGap struct {
 	File      string   `json:"file"`              // relative to the scanned dir; "" for cloud
-	Check     string   `json:"check"`             // "vulnerabilities", "licenses", "code" (a file or package dir SAST could not fully check), "secrets" (a secrets scanner out of memory or unfinished), "dast" (ZAP's crawl cut short) or "cloud"
-	Scanner   string   `json:"scanner,omitempty"` // secrets: the scanner (gitleaks, betterleaks) whose results are missing
+	Check     string   `json:"check"`             // "vulnerabilities", "licenses", "code" (a file or package dir SAST could not fully check), "secrets" (a secrets scanner out of memory or unfinished), "dast" (a scanner did not check everything) or "cloud"
+	Scanner   string   `json:"scanner,omitempty"` // secrets: the scanner (gitleaks, betterleaks) whose results are missing; dast: the one that did not check everything
 	Service   string   `json:"service,omitempty"` // cloud: the provider's service (s3, ec2, …) whose checks could not read (all of) its data
 	Ecosystem string   `json:"ecosystem"`         // cloud: AWS, Azure or GCP
 	Count     int      `json:"count"`

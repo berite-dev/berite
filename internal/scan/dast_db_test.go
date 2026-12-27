@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -542,7 +543,7 @@ func TestDASTOriginAsset(t *testing.T) {
 		if err := pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, target) VALUES ($1, 'zap,nuclei', $1) RETURNING id", origin+c.path).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.saveDAST(ctx, id, origin, c.reps, false); err != nil {
+		if err := s.saveDAST(ctx, id, origin, c.reps, nil); err != nil {
 			t.Fatal(err)
 		}
 		var assets []string
@@ -578,7 +579,7 @@ func TestDASTOriginAsset(t *testing.T) {
 		if err := pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, target) VALUES ($1, 'zap,nuclei', $1) RETURNING id", origin+c.path).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.saveDAST(ctx, id, origin, nil, false); err != nil {
+		if err := s.saveDAST(ctx, id, origin, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		var asset, status string
@@ -646,7 +647,11 @@ func TestDASTCrawlCut(t *testing.T) {
 		if err := pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, target) VALUES ($1, 'zap,nuclei', $1) RETURNING id", origin+c.path).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.saveDAST(ctx, id, origin, c.reps, c.cut); err != nil {
+		var cut []coverageGap
+		if c.cut {
+			cut = []coverageGap{dastGap(zap.name, zapCutReason, []string{})}
+		}
+		if err := s.saveDAST(ctx, id, origin, c.reps, cut); err != nil {
 			t.Fatal(err)
 		}
 		var status string
@@ -657,6 +662,96 @@ func TestDASTCrawlCut(t *testing.T) {
 		}
 		if gap := len(gaps) == 1 && gaps[0].Check == "dast" && gaps[0].Reason == zapCutReason; status != c.want || gap != c.cut || !c.cut && len(gaps) > 0 {
 			t.Errorf("scan %d of %s (cut %t): %s, gaps %+v; want %s", i+1, c.path, c.cut, status, gaps, c.want)
+		}
+	}
+}
+
+// dastBox is a Sandbox whose scanners print the stdout and stderr set for their image.
+type dastBox struct {
+	funcBox
+	out map[string][2]string
+}
+
+func (b dastBox) Run(_ context.Context, s docker.Spec, stdout func(io.Reader) error) (int, string, error) {
+	return 0, b.out[s.Image][1], stdout(strings.NewReader(b.out[s.Image][0]))
+}
+
+// One crashed Artemis check must not cost the results of the whole scan: they are saved, what Artemis reported earlier
+// stays open, a gap names the check, and the next whole scan fixes what is gone. A target that stopped answering still
+// fails the scan. Needs a throwaway Postgres.
+func TestDASTArtemisCrash(t *testing.T) {
+	dbURL := os.Getenv("DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	origin := "http://crash-" + randHex(6) + ":80"
+	target := origin + "/"
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM finding WHERE asset = $1", target)
+		pool.Exec(context.Background(), "DELETE FROM scan WHERE path = $1", target)
+	})
+	vulnDB := t.TempDir()
+	os.WriteFile(filepath.Join(vulnDB, "updated"), []byte(time.Now().UTC().Format(time.RFC3339)), 0o600)
+	fakeDAST(t, vulnDB, minTemplates, minTemplates, nucleiTemplatesRelease, true)
+	box := dastBox{out: map[string][2]string{zap.image: {`{"site":[]}`, zapCrawled}}}
+	s := &Service{Pool: pool, BlobDir: t.TempDir(), VulnDB: vulnDB, VulnDBMaxAge: time.Hour, Sandbox: box,
+		DASTTargets: []string{origin}, DASTArtemis: "detect", DASTRate: 1, DASTMaxRequests: 600}
+	hit := func(module, path string) string {
+		return fmt.Sprintf(`{"module":%q,"type":"exposed","severity":"high","url":%q}`+"\n", module, origin+path)
+	}
+	tech := fmt.Sprintf(`{"template-id":"tech-detect","info":{"name":"nginx","severity":"info"},"matched-at":%q}`+"\n", target)
+	stats := func(crashed, errors, unreached int) string {
+		return fmt.Sprintf(`{"tasks": 6, "crashed": %d, "errors": %d, "reports": 1, "requests": 100, "refused": 0, "unreached": %d}`, crashed, errors, unreached)
+	}
+	crash := `{"error": {"module": "vcs", "reason": ""}}` + "\n"
+	for _, c := range []struct {
+		name, nuclei, artemis, stderr, class string
+		want, checks                         string // statuses of the backup, nginx and .git findings; the gap's checks
+	}{
+		{"whole", tech, hit("bruter", "/a.sql") + hit("vcs", "/.git/"), stats(0, 0, 0), "", "open open open", ""},
+		{"target gone", "", "", crash + stats(1, 1, 11), "scanner_incomplete", "open open open", ""},
+		{"one check crashed", "", hit("bruter", "/a.sql"), crash + stats(1, 1, 0), "", "open fixed open", "vcs"},
+		{"whole again", "", hit("bruter", "/a.sql"), stats(0, 0, 0), "", "open fixed fixed", ""},
+	} {
+		box.out[nuclei.image] = [2]string{c.nuclei, `{"percent":"100","requests":"10","total":"10","errors":"0","templates":"1"}`}
+		box.out[artemis.image] = [2]string{c.artemis, c.stderr}
+		var id int64
+		if err := pool.QueryRow(ctx, "INSERT INTO scan (path, scanner, target, status) VALUES ($1, 'zap,nuclei,artemis', $1, 'running') RETURNING id", target).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		err := s.runDAST(ctx, id, target, "zap,nuclei,artemis")
+		class := ""
+		if ce := (*classErr)(nil); errors.As(err, &ce) {
+			class = ce.class
+		}
+		if class != c.class || class == "" && err != nil {
+			t.Fatalf("%s: %v, want %q", c.name, err, c.class)
+		}
+		var status string
+		var gaps []coverageGap
+		if err := pool.QueryRow(ctx, `SELECT (SELECT string_agg(status, ' ' ORDER BY rule_id) FROM finding WHERE asset = $1),
+			(SELECT coalesce(coverage_gaps, '[]') FROM scan WHERE id = $2)`, target, id).Scan(&status, &gaps); err != nil {
+			t.Fatal(err)
+		}
+		checks := ""
+		for _, g := range gaps {
+			checks += g.Check + " " + g.Scanner + " " + strings.Join(g.Examples, ",")
+		}
+		if want := map[bool]string{true: "dast artemis " + c.checks}[c.checks != ""]; checks != want {
+			t.Errorf("%s: gaps %+v, want %q", c.name, gaps, want)
+		}
+		if status != c.want {
+			t.Errorf("%s: %s, want %s", c.name, status, c.want)
 		}
 	}
 }

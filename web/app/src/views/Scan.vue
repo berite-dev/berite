@@ -99,7 +99,7 @@ const GAP_GROUPS = [
   { check: 'crypto', id: 'gaps-crypto-h', title: 'Crypto not fully checked', one: 'problem', many: 'problems', head: ['problem', 'problems'] },
   // one gap per secrets scanner (Gitleaks, Betterleaks) that didn't finish; the other may still have checked every file
   { check: 'secrets', id: 'gaps-secrets-h', title: 'Secrets not fully checked', one: 'problem', many: 'problems', head: ['problem', 'problems'] },
-  // ZAP's crawl was cut short; its earlier findings stay open
+  // ZAP's crawl was cut short, or some Artemis checks crashed; that scanner's earlier findings stay open
   { check: 'dast', id: 'gaps-dast-h', title: 'Web app not fully checked', one: 'problem', many: 'problems', head: ['problem', 'problems'] },
   // catch-all, last: a check this app doesn't know yet still shows, so a new backend gap can't vanish
   { check: '*', id: 'gaps-other-h', title: 'Other checks not run', one: 'problem', many: 'problems', head: ['problem', 'problems'] },

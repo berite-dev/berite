@@ -617,7 +617,7 @@ func TestNucleiDone(t *testing.T) {
 }
 
 // artemisDone accepts only a stats line with tasks and no crashed task, error result or unanswered request; run.py
-// prints it last.
+// prints it last. Some crashed tasks or error results are "cut", with the modules it names; none finished is a failure.
 func TestArtemisDone(t *testing.T) {
 	stats := func(tasks, crashed, errors int) string {
 		return fmt.Sprintf(`{"tasks": %d, "crashed": %d, "errors": %d, "reports": 5, "requests": 3577, "refused": 2}`,
@@ -626,9 +626,13 @@ func TestArtemisDone(t *testing.T) {
 	failed := `{"error": {"module": "bruter", "reason": "connection to the target failed"}}` + "\n"
 	for in, want := range map[string]string{
 		"a log line\n" + stats(6, 0, 0) + "\n": "",
-		stats(6, 1, 0):                         "scanner_incomplete",
-		failed + stats(6, 0, 1) + "\n":         "scanner_incomplete",
-		stats(0, 0, 0):                         "scanner_incomplete", // nothing ran
+		stats(6, 1, 0):                         "cut",
+		failed + stats(6, 0, 1) + "\n":         "cut bruter",
+		failed + failed + stats(6, 2, 2):       "cut bruter",
+		stats(3, 3, 0):                         "scanner_incomplete", // no check finished
+		failed + stats(3, 1, 3):                "scanner_incomplete",
+		`{"tasks": 6, "crashed": 1, "errors": 0, "reports": 0, "requests": 40, "refused": 0, "unreached": 5}`: "scanner_incomplete", // crashed, and the target went down
+		stats(0, 0, 0): "scanner_incomplete", // nothing ran
 		`{"tasks": 6, "crashed": 0, "errors": 0, "reports": 0, "requests": 40, "refused": 0, "unreached": 5}`: "scanner_incomplete", // the target went down
 		`{"tasks": 6, "crashed": 0, "errors": 0, "reports": 0, "requests": 40, "refused": 0, "unreached": 4}`: "",                   // one refused now and then
 		`{"tasks": 6, "crashed": 0, "errors": 0, "reports": 0, "requests": 0, "refused": 0}`:                  "scanner_incomplete", // nothing sent
@@ -636,9 +640,14 @@ func TestArtemisDone(t *testing.T) {
 		"":                                   "scanner_incomplete",
 	} {
 		err := artemisDone(in)
-		var ce *classErr
-		if want == "" && err != nil || want != "" && (!errors.As(err, &ce) || ce.class != want) {
-			t.Errorf("%q: %v, want %q", in, err, want)
+		got := ""
+		if ce := (*classErr)(nil); errors.As(err, &ce) {
+			got = ce.class
+		} else if cut := (*artemisCut)(nil); errors.As(err, &cut) {
+			got = strings.TrimSpace("cut " + strings.Join(cut.checks, " "))
+		}
+		if got != want {
+			t.Errorf("%q: %v (%q), want %q", in, err, got, want)
 		}
 		if strings.HasPrefix(in, failed) && !strings.Contains(fmt.Sprint(err), "connection to the target failed") {
 			t.Errorf("%v: the error result's reason is missing", err)
