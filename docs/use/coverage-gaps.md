@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-27
 ---
 
 # Coverage gaps
@@ -32,7 +32,7 @@ Select a title to see every case and what to do about it.
 | [VEX not fully applied](#vex-not-fully-applied) | A VEX file or statement was not applied | Fix or convert the file |
 | [Crypto not fully checked](#crypto-not-fully-checked) | An image's certificates and keys were not all checked | Scan again |
 | [Secrets not fully checked](#secrets-not-fully-checked) | One of the two secret scanners didn't finish | Move the huge file or archive out of the repository |
-| [Web app not fully checked](#web-app-not-fully-checked) | ZAP did not reach every page | Scan again when the site answers faster |
+| [Web app not fully checked](#web-app-not-fully-checked) | ZAP did not reach every page, or an Artemis check crashed | Scan again, for ZAP when the site answers faster |
 | [Other checks not run](#other-checks-not-run) | A kind of gap the app has no panel for | Read the reason in the panel |
 
 ### Vulnerabilities not checked
@@ -238,8 +238,9 @@ With "scan incomplete", the row reads "Betterleaks did not finish its scan, so i
 |---|---|
 | Whole scan: ZAP did not reach every page. Its crawl stops after one minute, and a large or slow site needs longer. ZAP's open findings stay open | Scan again when the site answers faster |
 | The site is too large for one minute, so the gap comes back with every scan | Check its old ZAP findings yourself and ignore the ones that are gone |
+| "Artemis did not finish every check": a check crashed or ended with an error although the site answered. The row names it, for example `lfi_detector`. What the other checks found is saved, and Artemis' open findings stay open | Scan again |
 
-Nuclei and Artemis don't use that crawl, so findings only they reported are handled as usual.
+Only the scanner in the row is affected. What the others reported is handled as usual.
 
 ### Other checks not run
 
@@ -331,7 +332,7 @@ Each `check` value links to its panel's section:
 | [`vex`](#vex-not-fully-applied) | `examples` says why the file was not applied. For malware, `file` is `.` and `count` is the malware findings that stay open |
 | [`crypto`](#crypto-not-fully-checked) | `file` is `.` |
 | [`secrets`](#secrets-not-fully-checked) | `file` is `.`. `scanner` is `gitleaks` or `betterleaks`, and `reason` names it too. `examples` says why, such as `scan incomplete`. A gap from before Betterleaks has no `scanner`: it is Gitleaks' |
-| [`dast`](#web-app-not-fully-checked) | `file` is `.` |
+| [`dast`](#web-app-not-fully-checked) | `file` is `.`. `scanner` is `zap`, `artemis` or `artemis-inject`, and `examples` has the Artemis checks that did not finish. An older gap has no `scanner`: it is ZAP's |
 
 ## Limits
 

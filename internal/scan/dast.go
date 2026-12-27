@@ -430,9 +430,18 @@ var artemisInject = scanner{
 // artemisUser is the uid the Artemis image is built for: PostgreSQL wants a passwd entry, which a sandbox uid lacks.
 const artemisUser = "65532:65532"
 
+// artemisCut is the error of a run that reached the target, but with some checks crashed or ended with an error. runDAST
+// keeps the run's results and lists checks, the modules that ended with an error, as a coverage gap.
+type artemisCut struct {
+	checks []string
+	msg    string
+}
+
+func (e *artemisCut) Error() string { return e.msg }
+
 // artemisDone fails a run whose stats line (run.py's last stderr line) is missing, counted no task or no request, or
-// shows a crashed task, an error result or over a tenth of its requests unanswered: checks Artemis did not finish must
-// not turn findings fixed.
+// shows no finished task or over a tenth of its requests unanswered: a site that is down must not look clean. When only
+// some tasks crashed or ended with an error, the error is an artemisCut.
 func artemisDone(stderr string) error {
 	lines := strings.Split(stderr, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -443,9 +452,21 @@ func artemisDone(stderr string) error {
 		if json.Unmarshal([]byte(lines[i]), &st) != nil || st.Tasks == nil {
 			continue
 		}
-		if *st.Tasks == 0 || st.Requests == 0 || st.Crashed > 0 || st.Errors > 0 || st.Unreached*10 > st.Requests {
-			return &classErr{"scanner_incomplete", fmt.Errorf("artemis finished %d tasks, %d crashed, %d with an error, %d of %d requests unanswered: %s",
-				*st.Tasks, st.Crashed, st.Errors, st.Unreached, st.Requests, scrub(stderr))}
+		cut := max(st.Crashed, st.Errors) // a crashed task can have an error result too
+		if cut > 0 || *st.Tasks == 0 || st.Requests == 0 || st.Unreached*10 > st.Requests {
+			msg := fmt.Sprintf("artemis finished %d tasks, %d crashed, %d with an error, %d of %d requests unanswered: %s",
+				*st.Tasks, st.Crashed, st.Errors, st.Unreached, st.Requests, scrub(stderr))
+			if cut >= *st.Tasks || st.Requests == 0 || st.Unreached*10 > st.Requests {
+				return &classErr{"scanner_incomplete", errors.New(msg)}
+			}
+			checks := []string{}
+			for _, l := range lines[:i] {
+				var e struct{ Error struct{ Module string } }
+				if json.Unmarshal([]byte(l), &e) == nil && e.Error.Module != "" && !slices.Contains(checks, e.Error.Module) {
+					checks = append(checks, e.Error.Module)
+				}
+			}
+			return &artemisCut{checks, msg}
 		}
 		slog.Info("artemis done", "tasks", *st.Tasks, "reports", st.Reports, "requests", st.Requests, "refused", st.Refused)
 		return nil
@@ -1369,9 +1390,11 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 		{Type: "bind", Source: filepath.Join(dast, "zap-addons"), Target: "/addons", ReadOnly: true}, docker.Tmp,
 		{Type: "tmpfs", Target: "/home/zap", TmpfsOptions: &docker.Tmpfs{Mode: 0o1777}},
 		{Type: "tmpfs", Target: "/zap/wrk", TmpfsOptions: &docker.Tmpfs{Mode: 0o1777}}}}
-	var zapCut bool
+	var gaps []coverageGap
 	zp.done = func(stderr string) error { // no such line, for whatever reason: not known to be finished
-		zapCut = !slices.Contains(strings.Split(stderr, "\n"), zapCrawled)
+		if !slices.Contains(strings.Split(stderr, "\n"), zapCrawled) {
+			gaps = append(gaps, dastGap(zap.name, zapCutReason, []string{}))
+		}
 		return nil
 	}
 	steps(ctx).start(zp.title)
@@ -1410,7 +1433,12 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 		run := *sc
 		run.cmd = append(slices.Clip(sc.cmd), origin+"/", strconv.Itoa(s.DASTRate))
 		spec = docker.Spec{User: artemisUser, Network: s.DASTNetwork, Hosts: hostOf(target), Pids: 1024, Mounts: []docker.Mount{docker.Tmp}}
-		if err := windowed(&run, spec, parseArtemis(run.name)); err != nil {
+		err := windowed(&run, spec, parseArtemis(run.name))
+		if cut := (*artemisCut)(nil); errors.As(err, &cut) {
+			slog.Warn("artemis checks not finished", "scan", scanID, "err", cut)
+			gaps = append(gaps, dastGap(run.name, run.title+" did not finish every check, so its earlier findings stay open", cut.checks))
+			steps(ctx).end(run.title)
+		} else if err != nil {
 			return err
 		}
 	}
@@ -1444,13 +1472,18 @@ func (s *Service) runDAST(ctx context.Context, scanID int64, target, names strin
 		tpls.Close()
 	}
 
-	return s.saveDAST(ctx, scanID, origin, reps, zapCut)
+	return s.saveDAST(ctx, scanID, origin, reps, gaps)
+}
+
+// dastGap is the coverage gap of a scanner that did not check everything (checks: what it left out, if it says so).
+func dastGap(scanner, reason string, checks []string) coverageGap {
+	return coverageGap{File: ".", Check: "dast", Scanner: scanner, Count: 1, Examples: checks, Reason: reason}
 }
 
 // saveDAST merges reps into findings of origin, saves them on the origin's root (a finding is one per origin, whatever
 // path the scan started from; finish lets only a scan of the target that saw one last fix it) and ends the scan.
-// zapCut: ZAP's crawl was cut short, so what it reported earlier may be on a page it did not reach and stays open.
-func (s *Service) saveDAST(ctx context.Context, scanID int64, origin string, reps []dastReport, zapCut bool) error {
+// gaps: the scanners that did not check everything, so what they reported earlier stays open.
+func (s *Service) saveDAST(ctx context.Context, scanID int64, origin string, reps []dastReport, gaps []coverageGap) error {
 	found, raw := mergeDAST(origin, reps)
 	batch := s.dastBatch(scanID, origin, found)
 	if err := s.saving(ctx, scanID); err != nil {
@@ -1459,10 +1492,8 @@ func (s *Service) saveDAST(ctx context.Context, scanID int64, origin string, rep
 	if err := s.Pool.SendBatch(ctx, batch).Close(); err != nil {
 		return err
 	}
-	var gaps []coverageGap
-	if zapCut {
-		gaps = []coverageGap{{File: ".", Check: "dast", Count: 1, Examples: []string{}, Reason: zapCutReason}}
-		if err := s.keepOpen(ctx, scanID, origin+"/", map[string][]string{zap.name: {"."}}); err != nil {
+	for _, g := range gaps {
+		if err := s.keepOpen(ctx, scanID, origin+"/", map[string][]string{g.Scanner: {"."}}); err != nil {
 			return err
 		}
 	}
