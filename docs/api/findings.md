@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-27
 ---
 
 # Findings
@@ -76,7 +76,7 @@ One finding from that list:
 }
 ```
 
-Every finding has the same fields; the ones that don't apply to its kind are `null` or empty. `url`, `method`, `parameter` and `evidence` are for web app findings; `account`, `region`, `service` and `compliance` for cloud findings; `snippet`, `cwe` and `confidence` for code findings, and for IaC findings Opengrep reported (an IaC finding only Opengrep reported has no `resource` or `resolution`). A [crypto finding](../use/crypto.md#with-the-api) has what was found in `description`, the image layer in `resource`, and `confidence` `low` when it was found only in a dependency's test folder. Dependency findings also have `aliases` and `vex`, see [VEX → On findings](vex.md#on-findings).
+Every finding has the same fields; the ones that don't apply to its kind are `null` or empty. `url`, `method`, `parameter` and `evidence` are for web app findings; `account`, `region`, `service` and `compliance` for cloud findings; `snippet`, `cwe` and `confidence` for code findings, and for IaC findings Opengrep reported (an IaC finding only Opengrep reported has no `resource` or `resolution`). A [crypto finding](../use/crypto.md#with-the-api) has what was found in `description`, the image layer in `resource`, and `confidence` `low` when it was found only in a dependency's test folder. Dependency findings also have `aliases` and `vex`, see [VEX → On findings](vex.md#on-findings), and `cwe` `["CWE-506"]` when the advisory says the package holds malicious code.
 
 A scan cuts very long texts when it saves them, and a cut text ends with `…`: `title`, `description` and `resolution` at 32,768 characters, rule ids at 200, and names, paths and licenses at 8,192. A list, such as `fixed_in`, keeps its first values up to 1 MiB.
 

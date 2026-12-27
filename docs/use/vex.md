@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-26
+revision_date: 2026-12-27
 ---
 
 # VEX
@@ -28,7 +28,7 @@ An ignored finding doesn't count in a scan's numbers, like any [ignored finding]
 
 ## Malware is never hidden
 
-A statement can't ignore a malicious package. A finding is malware when it has a `MAL-` id, as its id or as one of its aliases, when its title says malware, malicious code, a malicious package or a malicious version (GitHub's malware advisories, whose GHSA id often has no `MAL-` alias), or when another finding on the same package of the same target has a `MAL-` id. A `not_affected` or `fixed` statement for it is not applied, and the finding stays open. A vendor can't vouch for a package that someone published to attack you.
+A statement can't ignore a malicious package. A finding is malware when it has a `MAL-` id, as its id or as one of its aliases, when its title says malware, malicious code, a malicious package or a malicious version (GitHub's malware advisories, whose GHSA id often has no `MAL-` alias), when its advisory has the weakness `CWE-506`, "Embedded Malicious Code" (such as the backdoored `event-stream` 3.3.6), or when another finding on the same package of the same target has a `MAL-` id. A `not_affected` or `fixed` statement for it is not applied, and the finding stays open. A vendor can't vouch for a package that someone published to attack you.
 
 The scan reports each refusal as a coverage gap with check `vex`:
 

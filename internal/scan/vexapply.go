@@ -248,8 +248,8 @@ func applyVEX(ctx context.Context, tx pgx.Tx, scanID int64, base, asset string, 
 
 	rows, _ = tx.Query(ctx, `SELECT f.id, f.asset, left(f.title, 32768), coalesce(left(f.purl, 8192), ''), f.rule_id,
 		f.aliases || coalesce((SELECT array_agg(s.rule_id) FROM finding_source s WHERE s.finding_id = f.id), '{}'),
-		f.status, coalesce(f.ignored_reason, ''), $3 = 0 OR f.last_seen_scan_id = $3, f.vex, f.versions
-		FROM finding f WHERE `+scope, asset, wide, scanID)
+		f.status, coalesce(f.ignored_reason, ''), $3 = 0 OR f.last_seen_scan_id = $3, f.vex, f.versions, $4 = ANY(f.cwe)
+		FROM finding f WHERE `+scope, asset, wide, scanID, cweMalware)
 	var ids, ign, reopen []int64
 	var views, notes []string
 	var id int64
@@ -259,7 +259,7 @@ func applyVEX(ctx context.Context, tx pgx.Tx, scanID int64, base, asset string, 
 	var old []byte
 	var malware []string
 	nMal := 0
-	if _, err := pgx.ForEachRow(rows, []any{&id, &fasset, &title, &purl, &rule, &fids, &status, &reason, &seen, &old, &versions}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&id, &fasset, &title, &purl, &rule, &fids, &status, &reason, &seen, &old, &versions, &mal}, func() error {
 		fids = append(fids, rule)
 		b, v := cutVersion(vexPURL(purl))
 		if len(versions) == 0 { // a row stored before versions were kept knows only its purl's, until its next scan
@@ -298,8 +298,8 @@ func applyVEX(ctx context.Context, tx pgx.Tx, scanID int64, base, asset string, 
 			bv, _ := json.Marshal(vv)
 			view = string(bv)
 			note, ignore = vexIgnore(st, fids)
-			// malware under a GHSA id often has no MAL- alias: its title, or a MAL- finding on the package, tells
-			ignore = ignore && !malwareTitle(title) && !malPkg[fasset+" "+b]
+			// malware under a GHSA id often has no MAL- alias: its CWE, its title, or a MAL- finding on the package, tells
+			ignore = ignore && !mal && !malwareTitle(title) && !malPkg[fasset+" "+b]
 			switch {
 			case st.Status == "affected" || st.Status == "under_investigation":
 				// the scan line says these stayed open: not a finding that is fixed or ignored by hand or by .beriteignore
