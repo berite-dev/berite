@@ -215,9 +215,18 @@ func Serve(ctx context.Context, path string, g *Guard) error {
 	return nil
 }
 
+// get asks Docker for u while r's caller waits: a health check that gave up must not leave a request to a hung Docker.
+func (g *Guard) get(r *http.Request, u string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	return g.up.Do(req)
+}
+
 func (g *Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && r.RequestURI == "/healthz" { // `berite healthcheck`: up and Docker answers
-		resp, err := g.up.Get("http://docker/_ping")
+		resp, err := g.get(r, "http://docker/_ping")
 		if err == nil {
 			resp.Body.Close()
 		}
@@ -310,7 +319,7 @@ func (g *Guard) serve(w http.ResponseWriter, r *http.Request) error {
 // (Member): it gets only the name, the io.berite.sandbox/worker labels and the endpoints on Berite networks,
 // never Env or mounts.
 func (g *Guard) container(w http.ResponseWriter, r *http.Request, id, rest string) error {
-	resp, err := g.up.Get("http://docker" + api + "containers/" + id + "/json")
+	resp, err := g.get(r, "http://docker"+api+"containers/"+id+"/json")
 	if err != nil {
 		return err
 	}
@@ -378,7 +387,7 @@ func (g *Guard) list(w http.ResponseWriter, r *http.Request) error {
 	}
 	f["label"] = append(f["label"], Label+"="+g.own)
 	fb, _ := json.Marshal(f)
-	resp, err := g.up.Get("http://docker" + api + "containers/json?all=1&filters=" + url.QueryEscape(string(fb)))
+	resp, err := g.get(r, "http://docker"+api+"containers/json?all=1&filters="+url.QueryEscape(string(fb)))
 	if err != nil {
 		return err
 	}

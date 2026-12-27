@@ -1,7 +1,9 @@
 package dockerguard
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/berite-dev/berite/internal/docker"
 )
@@ -377,6 +380,31 @@ func TestEndpoints(t *testing.T) {
 				t.Fatalf("forwarded %q, want %q", f.path, c.fwd)
 			}
 		})
+	}
+}
+
+// TestCallerGone: once a caller gives up (`berite healthcheck` waits 3 seconds), the guard's own request to a Docker
+// that hangs ends too, instead of piling up with every health check.
+func TestCallerGone(t *testing.T) {
+	g, _, _, _, _ := setup(t)
+	g.up.Transport = rt(func(r *http.Request) (*http.Response, error) {
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-time.After(5 * time.Second):
+			return nil, errors.New("still waiting for Docker")
+		}
+	})
+	for _, target := range []string{"/healthz", "/v1.45/containers/other/json",
+		"/v1.45/containers/json?all=1&filters=" + url.QueryEscape(`{"label":["io.berite.sandbox=1","io.berite.worker=0123456789ab"]}`)} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		start := time.Now()
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, target, nil))
+		cancel()
+		if took := time.Since(start); took > 2*time.Second || w.Code < 400 {
+			t.Errorf("%s: %d after %s, want an error as soon as the caller is gone", target, w.Code, took.Round(time.Millisecond))
+		}
 	}
 }
 
