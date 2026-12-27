@@ -603,7 +603,9 @@ func TestNucleiDone(t *testing.T) {
 		"WARNING: sonic/ast …\n" + stats("0") + "\n" + stats("100") + "\n": "",
 		stats("100") + "\n" + stats("56") + "\n":                           "scanner_incomplete",
 		"[WRN] host unresponsive\n":                                        "scanner_incomplete",
-		`{"duration":"0:00:42","errors":"34","hosts":"1","matched":"12","percent":"100","requests":"6615","rps":"157","templates":"4643","total":"6600"}`:   "",
+		`{"duration":"0:00:42","errors":"34","hosts":"1","matched":"12","percent":"100","requests":"6615","rps":"157","templates":"4643","total":"6600"}`: "",
+		// seen on Berite 0.16.0 itself: a finished run with more requests than Nuclei estimated
+		`{"duration":"0:01:48","errors":"6","hosts":"1","matched":"0","percent":"101","requests":"6983","rps":"64","templates":"3679","total":"6908"}`:      "",
 		`{"duration":"0:00:42","errors":"10131","hosts":"1","matched":"0","percent":"100","requests":"6615","rps":"156","templates":"4643","total":"6600"}`: "scanner_incomplete",
 	} {
 		err := nucleiDone(in)

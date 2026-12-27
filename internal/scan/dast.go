@@ -388,7 +388,7 @@ func nucleiDone(stderr string) error {
 		}
 		req, _ := strconv.Atoi(st.Requests)
 		errs, _ := strconv.Atoi(st.Errors)
-		if st.Percent != "100" || errs*10 > req {
+		if pct, err := strconv.Atoi(st.Percent); err != nil || pct < 100 || errs*10 > req { // over 100: Nuclei only estimates the total
 			return &classErr{"scanner_incomplete", fmt.Errorf("nuclei finished at %s %% (%s of %s requests, %s errors, %s templates)",
 				st.Percent, st.Requests, st.Total, st.Errors, st.Templates)}
 		}
