@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-27
 ---
 
 # Upgrade and uninstall with Helm
@@ -48,5 +48,8 @@ This removes every object the chart made, the cluster-scoped admission policies 
 Installing again with the same `berite-env` finds the data again. To delete the data too:
 
 ```sh
+kubectl -n berite delete pod -l berite.dev/sandbox=1
 kubectl -n berite delete pvc berite-blobs berite-vulndb pg19-berite-postgres-0
 ```
+
+The first command removes a scanner pod left behind when you uninstall during a scan. It still uses the claim `berite-blobs`, so without it the second command waits until that pod is gone. When there is none, it prints `No resources found`.
