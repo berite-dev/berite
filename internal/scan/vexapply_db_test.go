@@ -745,22 +745,25 @@ func TestVEXMalwareGHSA(t *testing.T) {
 		"Q": {ruleID: "GHSA-qqqq-qqqq-qqqq", purl: "pkg:npm/q@1.0.0", title: "Q"},
 		"M": {ruleID: "MAL-2026-9", purl: "pkg:npm/q@1.0.0", title: "M", scanner: "osv-scanner"},
 		"L": {ruleID: "CVE-2021-44906", purl: "pkg:npm/minimist@1.2.5", title: "L"},
+		"C": {ruleID: "GHSA-33qr-m49q-rxfx", purl: "pkg:npm/xrpl@4.2.1", title: "Compromised xrpl.js", cwe: []string{"CWE-506"}},
 	}
 	doc := openVEXDoc("https://vendor.example/vex/mal", 1, "2026-12-01T00:00:00Z",
+		ovStmt("GHSA-33qr-m49q-rxfx", "pkg:npm/xrpl", "not_affected", `,"justification":"component_not_present"`),
 		ovStmt("GHSA-2224-x5m3-qqx9", "pkg:npm/exclusive_marten_z3n@1.0.0", "not_affected", `,"justification":"component_not_present"`),
 		ovStmt("GHSA-wwww-wwww-wwww", "pkg:npm/w", "fixed", ""),
 		ovStmt("GHSA-qqqq-qqqq-qqqq", "pkg:npm/q@1.0.0", "not_affected", `,"justification":"component_not_present"`),
 		ovStmt("CVE-2021-44906", "pkg:npm/minimist", "not_affected", `,"justification":"component_not_present"`))
 	gaps, _ := vexScan(t, s, ctx, asset, ups, []vexFile{{name: vexFileName, data: doc}})
-	want := "L=ignored:vex vex=not_affected@.openvex.json M=open Malicious code in exclusive_marten_z3n (npm)=open vex=not_affected@.openvex.json " +
+	want := "Compromised xrpl.js=open vex=not_affected@.openvex.json " +
+		"L=ignored:vex vex=not_affected@.openvex.json M=open Malicious code in exclusive_marten_z3n (npm)=open vex=not_affected@.openvex.json " +
 		"Malware in w=open vex=fixed@.openvex.json Q=open vex=not_affected@.openvex.json"
-	if got := vexState(t, s, ctx, asset); got != want || len(gaps) != 1 || gaps[0].Reason != vexMalwareReason || gaps[0].Count != 3 {
+	if got := vexState(t, s, ctx, asset); got != want || len(gaps) != 1 || gaps[0].Reason != vexMalwareReason || gaps[0].Count != 4 {
 		t.Errorf("repo file:\n got %s\nwant %s\ngaps %+v", got, want, gaps)
 	}
 	vexScan(t, s, ctx, asset, ups, nil) // the file is gone: L reopens
 	code, b := req(s.PostVEX, "POST", "/v1/vex?asset="+url.QueryEscape(asset), doc, map[string]string{"Content-Type": "application/openvex+json"})
 	want = strings.ReplaceAll(want, "@.openvex.json", "@upload")
-	if got := vexState(t, s, ctx, asset); code != 201 || !strings.Contains(string(b), `"matched":4,"ignored":1`) || got != want {
+	if got := vexState(t, s, ctx, asset); code != 201 || !strings.Contains(string(b), `"matched":5,"ignored":1`) || got != want {
 		t.Errorf("upload: %d %s\n got %s\nwant %s", code, b, got, want)
 	}
 }

@@ -484,7 +484,7 @@ type findingRow struct {
 	Parameter *string `json:"parameter"` // query/form parameter or header name; null = the response as a whole
 	Evidence  *string `json:"evidence"`  // redacted response excerpt, ≤ 500 characters
 	// sast fields (cwe [] and the others null for other kinds); title, description, rule_id, file, line, references too.
-	CWE        []string `json:"cwe"`        // "CWE-78", sorted; [] = none given
+	CWE        []string `json:"cwe"`        // "CWE-78", sorted; [] = none given; dependency: cweMalware or none
 	Snippet    *string  `json:"snippet"`    // the flagged code, redacted, ≤ 500 characters; null = none (CodeQL)
 	Confidence *string  `json:"confidence"` // high | medium | low; null = not given
 	// A Go dependency finding's reachability from govulncheck (source mode): true = a vulnerable symbol is
@@ -1798,10 +1798,14 @@ func (s *Service) queueDeps(asset string, findings []depFinding, queueUpsert fun
 		if bundledMalware(f) {
 			conf, desc = "low", bundledNote
 		}
+		var cwe []string
+		if f.malware {
+			cwe = []string{cweMalware}
+		}
 		for _, src := range f.sources {
 			if err := queueUpsert(up{key: k, kind: "dependency", scanner: src.scanner, ruleID: f.vulnID, title: f.title, file: f.file,
 				severity: f.severity, purl: f.purl, sourceID: src.id, fixedIn: f.fixedIn, reachable: r, confidence: conf, description: desc,
-				exploit: f.exploit, aliases: f.ids, versions: f.versions}); err != nil {
+				exploit: f.exploit, aliases: f.ids, versions: f.versions, cwe: cwe}); err != nil {
 				return err
 			}
 		}
@@ -1814,6 +1818,11 @@ const bundledNote = "This package.json sits inside another package's folder, not
 	"shipped inside that package (e.g. npm's own docs/ folder), not installed from the registry under this name. The malware " +
 	"advisory names the registry package. Check the folder; it is kept open and at its severity until you triage it."
 
+// cweMalware (Embedded Malicious Code) marks an OSV advisory of a malicious package that neither a MAL- id nor its
+// title (malwareTitle) gives away, e.g. "Compromised xrpl.js versions". Not read from Grype: it also has the CWEs of
+// distribution packages (xz's backdoor), where a vendor's not_affected is about its own build.
+const cweMalware = "CWE-506"
+
 // malwareTitle: the titles GitHub gives malware advisories ("Malicious code in", "Embedded malware in", "Malicious
 // Package in", ...), whose GHSA id often has no MAL- alias. Broad on purpose: a false match only keeps a VEX-covered
 // finding open, or marks a bundled package.json match low confidence.
@@ -1823,14 +1832,14 @@ func malwareTitle(title string) bool {
 		strings.Contains(t, "malicious version")
 }
 
-// bundledMalware reports a malware match (MAL- id, or a GHSA titled as malwareTitle says) on an npm package whose every location
+// bundledMalware reports a malware match (MAL- id, cweMalware, or a GHSA titled as malwareTitle says) on an npm package whose every location
 // is a package.json that is not a node_modules/<folder>/ (or node_modules/@scope/<folder>/) of its own: a file inside
 // another package's tree (e.g. npm 6 bundles docs/package.json, named npm-cli-docs, and the registry package of
 // that name is malware). Such a finding gets confidence low and a note, never hidden. An install under an npm
 // alias (node_modules/<alias>/) still counts as installed.
 func bundledMalware(f depFinding) bool {
 	if !strings.HasPrefix(f.pkg, "pkg:npm/") || len(f.files) == 0 || !slices.ContainsFunc(f.ids, func(id string) bool { return strings.HasPrefix(id, "MAL-") }) &&
-		!malwareTitle(f.title) {
+		!f.malware && !malwareTitle(f.title) {
 		return false
 	}
 	for _, file := range f.files {

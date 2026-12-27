@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -131,6 +132,31 @@ func TestBundledMalware(t *testing.T) {
 		if got := bundledMalware(c.f); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
+	}
+}
+
+// TestOSVMalwareCWE: an OSV advisory with CWE-506 is malware even when neither its id nor its title says so, whichever
+// scanner reports it first, and its finding is stored with that CWE. Other CWEs and odd shapes of the field are not.
+func TestOSVMalwareCWE(t *testing.T) {
+	for cwes, want := range map[string]bool{`["CWE-506"]`: true, `["CWE-20","CWE-506"]`: true, `["CWE-79"]`: false, `[]`: false, `null`: false,
+		`"CWE-506"`: false, `{"a":1}`: false} {
+		var m merger
+		m.add(report{scanner: grype.name, id: "GHSA-33qr-m49q-rxfx", purl: "pkg:npm/xrpl@4.2.1", title: "Compromised"})
+		if err := parseOSV(strings.NewReader(`{"results":[{"packages":[{"package":{"name":"xrpl","version":"4.2.1","ecosystem":"npm"},
+			"vulnerabilities":[{"id":"GHSA-33qr-m49q-rxfx","summary":"Compromised xrpl.js versions","database_specific":{"cwe_ids":`+cwes+`}}]}]}]}`),
+			nil, func(r report) { m.add(r) }); err != nil {
+			t.Fatalf("%s: %v", cwes, err)
+		}
+		fs := m.findings()
+		if len(fs) != 1 || fs[0].malware != want {
+			t.Fatalf("%s: %+v, want malware %v", cwes, fs, want)
+		}
+		(&Service{}).queueDeps("/a", fs, func(u up) error {
+			if slices.Contains(u.cwe, cweMalware) != want {
+				t.Errorf("%s: stored cwe %v, want malware %v", cwes, u.cwe, want)
+			}
+			return nil
+		}, nil)
 	}
 }
 

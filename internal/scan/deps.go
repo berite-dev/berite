@@ -28,6 +28,7 @@ type report struct {
 	fixedIn  []string // fix versions above the reported version
 	exploit  exploit  // Grype only; OSV-Scanner's stay null
 	notice   string   // what an informational advisory is (rustsecNotices); "" = a vulnerability
+	malware  bool     // OSV-Scanner only: the advisory has CWE-506 (cweMalware)
 }
 
 // rustsecNotices labels RustSec's informational advisories, which warn about a crate rather than report a flaw.
@@ -71,6 +72,7 @@ type depFinding struct {
 	files                 []string // every location of its reports, sorted (each Go module's verdict counts)
 	versions              []string // every installed version it covers, as vexPURL decodes them: VEX must cover them all
 	exploit               exploit  // the max over its reports
+	malware               bool     // one of its reports is
 }
 
 // maxMatchHeld caps the bytes a merger holds (its estimate; 8,300 kernel findings with their long descriptions are
@@ -142,7 +144,7 @@ func (m *merger) add(r report) error {
 	}
 	_, version := cutVersion(vexPURL(r.purl))
 	m.fold(n, depFinding{severity: r.severity, title: r.title, file: r.file, notice: r.notice, files: r.files, fixedIn: r.fixedIn, versions: []string{version},
-		exploit: r.exploit, sources: []report{{scanner: r.scanner, id: r.id}}}, ids) // a source is read for its scanner and id only
+		exploit: r.exploit, malware: r.malware, sources: []report{{scanner: r.scanner, id: r.id}}}, ids) // a source is read for its scanner and id only
 	return nil
 }
 
@@ -180,6 +182,7 @@ func (m *merger) fold(n int, o depFinding, ids []string) {
 	put(&f.fixedIn, o.fixedIn)
 	put(&f.versions, o.versions)
 	f.exploit.max(o.exploit)
+	f.malware = f.malware || o.malware
 	for _, s := range o.sources {
 		if !slices.ContainsFunc(f.sources, func(x report) bool { return x.scanner == s.scanner }) {
 			f.sources = append(f.sources, s)
@@ -462,6 +465,7 @@ func parseOSV(r io.Reader, locs map[string][]string, add func(report)) error {
 				} `json:"affected"`
 				Specific struct {
 					Severity any `json:"severity"` // a string in GHSA records; other sources vary
+					CWEs     any `json:"cwe_ids"`  // likewise, a list of strings
 				} `json:"database_specific"`
 			} `json:"vulnerabilities"`
 			Groups []struct {
@@ -512,8 +516,9 @@ func parseOSV(r io.Reader, locs map[string][]string, add func(report)) error {
 				word, _ := v.Specific.Severity.(string)
 				sev = wordSeverity(word)
 			}
+			cwes, _ := v.Specific.CWEs.([]any)
 			add(report{scanner: osv.name, id: v.ID, aliases: v.Aliases, purl: purl, title: v.Summary, severity: sev,
-				fixedIn: fixesAbove(p.Package.Version, fixes), notice: notice, files: files, file: file})
+				fixedIn: fixesAbove(p.Package.Version, fixes), notice: notice, files: files, file: file, malware: slices.Contains(cwes, any(cweMalware))})
 		}
 		return nil
 	}, "results", "packages")

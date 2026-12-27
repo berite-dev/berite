@@ -378,11 +378,12 @@ watch(() => selected.value?.vex?.document_id != null && vexBase(selected.value.a
   } catch { /* the row then names the source without its author */ }
 }, { immediate: true })
 const vexDoc = computed(() => { const v = selected.value?.vex; return v && vexDocs.value[vexBase(selected.value.asset)]?.find((d) => d.id === v.document_id) })
-// a not_affected or fixed statement on an open finding was refused: VEX never ignores malware (a MAL- id or alias)
+// a not_affected or fixed statement on an open finding was refused: VEX never ignores malware (a MAL- id or alias, or
+// CWE-506)
 const vexRefused = computed(() => {
   const f = selected.value
   if (f?.status !== 'open' || !['not_affected', 'fixed'].includes(f.vex?.status)) return ''
-  return [f.rule_id, ...(f.aliases ?? [])].some((a) => a.startsWith('MAL-')) ? 'Not applied: VEX never ignores malware.' : 'Not applied, so it stays open.'
+  return [f.rule_id, ...(f.aliases ?? [])].some((a) => a.startsWith('MAL-')) || f.cwe?.includes('CWE-506') ? 'Not applied: VEX never ignores malware.' : 'Not applied, so it stays open.'
 })
 
 // short fingerprint (8 characters) of the open finding, with a copy of the full value
