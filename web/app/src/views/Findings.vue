@@ -5,9 +5,8 @@ import { api, all, triage, getRepos, usePoll, apiDown } from '../api.js'
 import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal, VERDICTS, focusId, problemFacts } from '../format.js'
 import { useProblems, isCloud, MOST } from '../problems.js'
 import AiAnswer from '../components/AiAnswer.vue'
-import OpenProject from '../components/OpenProject.vue'
 import Places from '../components/Places.vue'
-import Taiga from '../components/Taiga.vue'
+import TicketPanel from '../components/TicketPanel.vue'
 
 // the severity cards: DAST's info findings get one too, so the cards add up to the list
 const LEDGER = [...SEVERITIES, 'info']
@@ -898,8 +897,7 @@ async function back() {
               <span class="mono">{{ s.scanner }}</span><span class="mono muted">{{ s.rule_id }}</span>
             </li>
           </ul>
-          <OpenProject :id="selected.id" :key="selected.id" />
-          <Taiga :id="selected.id" :key="selected.id" />
+          <TicketPanel v-for="tool in ['openproject', 'taiga']" :id="selected.id" :key="`${tool}-${selected.id}`" :tool="tool" />
           <!-- off: the buttons stay, aria-disabled, so they are still read and announced; nothing is sent -->
           <section class="ai" aria-labelledby="ai-h">
             <h3 id="ai-h">AI assist</h3>
