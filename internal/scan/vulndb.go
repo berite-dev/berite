@@ -196,7 +196,7 @@ func UpdateVulnDB(ctx context.Context, d Sandbox, dir, grypeImage string) error 
 	if err := download(ctx, hc, grypeDBBase+url.PathEscape(latest.Path), filepath.Join(tmp, latest.Path), sum); err != nil {
 		return err
 	}
-	next, cur, old := filepath.Join(dir, "grype.new"), filepath.Join(dir, "grype"), filepath.Join(dir, "grype.old")
+	next := filepath.Join(dir, "grype.new")
 	os.RemoveAll(next)
 	if err := os.Mkdir(next, 0o700); err != nil {
 		return err
@@ -214,15 +214,9 @@ func UpdateVulnDB(ctx context.Context, d Sandbox, dir, grypeImage string) error 
 	if err != nil {
 		return err
 	}
-	// Swap in the new DB. A scan starting between the two renames fails as vulndb_missing (not retried): rerun it.
-	os.RemoveAll(old)
-	if err := os.Rename(cur, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := swapIn(dir, "grype"); err != nil {
 		return err
 	}
-	if err := os.Rename(next, cur); err != nil {
-		return err
-	}
-	os.RemoveAll(old)
 	slog.Info("grype DB updated", "archive", latest.Path)
 
 	for _, eco := range osvEcosystems {
@@ -280,6 +274,21 @@ func getJSON(ctx context.Context, hc *http.Client, src string, h http.Header, v 
 	}
 	defer resp.Body.Close()
 	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(v)
+}
+
+// swapIn puts the freshly made dir/<name>.new in the place of dir/<name>, which may be missing. A scan starting between
+// the two renames fails as vulndb_missing (not retried): rerun it.
+func swapIn(dir, name string) error {
+	cur := filepath.Join(dir, name)
+	old := cur + ".old"
+	os.RemoveAll(old)
+	if err := os.Rename(cur, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(cur+".new", cur); err != nil {
+		return err
+	}
+	return os.RemoveAll(old)
 }
 
 // download streams src to dst (via a temp file + rename), verifying sha256 when sum is set and that a .zip opens.

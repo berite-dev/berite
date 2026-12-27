@@ -344,7 +344,7 @@ func updateGoVulnDB(ctx context.Context, hc *http.Client, dir string) error {
 	if err := download(ctx, hc, goVulnDB, archive, ""); err != nil {
 		return fmt.Errorf("go vuln DB: %w", err)
 	}
-	next, cur, old := filepath.Join(dir, "govulndb.new"), filepath.Join(dir, "govulndb"), filepath.Join(dir, "govulndb.old")
+	next := filepath.Join(dir, "govulndb.new")
 	os.RemoveAll(next)
 	if err := os.Mkdir(next, 0o755); err != nil {
 		return err
@@ -352,14 +352,7 @@ func updateGoVulnDB(ctx context.Context, hc *http.Client, dir string) error {
 	if err := unzipGoVulnDB(archive, next); err != nil {
 		return fmt.Errorf("go vuln DB: %w", err)
 	}
-	os.RemoveAll(old)
-	if err := os.Rename(cur, old); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := os.Rename(next, cur); err != nil {
-		return err
-	}
-	return os.RemoveAll(old)
+	return swapIn(dir, "govulndb")
 }
 
 func unzipGoVulnDB(archive, dst string) error {

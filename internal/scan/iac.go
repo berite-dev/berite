@@ -433,7 +433,7 @@ func updateChecks(ctx context.Context, hc *http.Client, dir string) error {
 	if err := downloadReq(hc, req, archive, sum); err != nil {
 		return fmt.Errorf("trivy checks: %w", err)
 	}
-	next, cur, old := filepath.Join(dir, "trivy.new"), filepath.Join(dir, "trivy"), filepath.Join(dir, "trivy.old")
+	next := filepath.Join(dir, "trivy.new")
 	os.RemoveAll(next)
 	content := filepath.Join(next, "policy", "content")
 	if err := os.MkdirAll(content, 0o755); err != nil {
@@ -459,14 +459,7 @@ func updateChecks(ctx context.Context, hc *http.Client, dir string) error {
 	if err := os.WriteFile(filepath.Join(next, "policy", "metadata.json"), meta, 0o644); err != nil {
 		return err
 	}
-	os.RemoveAll(old)
-	if err := os.Rename(cur, old); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := os.Rename(next, cur); err != nil {
-		return err
-	}
-	return os.RemoveAll(old)
+	return swapIn(dir, "trivy")
 }
 
 // untar unpacks a .tar.gz bundle into dst: regular files and dirs only (a pax global header, as in GitHub's

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -59,6 +60,27 @@ func TestParseGovulncheck(t *testing.T) {
 	if goModule("pkg:golang/golang.org/x/text@v0.3.5") != "golang.org/x/text" || goModule("pkg:golang/stdlib@1.22.0") != "stdlib" ||
 		goModule("pkg:golang/github.com/a/b%2Fc@v1?type=module") != "github.com/a/b/c" || goModule("pkg:npm/x@1") != "" {
 		t.Error("goModule")
+	}
+}
+
+// swapIn replaces the data, also the first time and after a run that stopped with a .old left; without new data the old stays.
+func TestSwapIn(t *testing.T) {
+	dir := t.TempDir()
+	put := func(name, data string) {
+		os.MkdirAll(filepath.Join(dir, name, "sub"), 0o700)
+		os.WriteFile(filepath.Join(dir, name, "sub", "f"), []byte(data), 0o600)
+	}
+	for i, prepare := range []func(){func() {}, func() {}, func() { put("db.old", "stale") }} {
+		want := strconv.Itoa(i)
+		put("db.new", want)
+		prepare()
+		if err := swapIn(dir, "db"); err != nil {
+			t.Fatal(err)
+		}
+		ents, _ := os.ReadDir(dir)
+		if b, _ := os.ReadFile(filepath.Join(dir, "db", "sub", "f")); string(b) != want || len(ents) != 1 {
+			t.Errorf("swap %d: %q and %v, want %q alone", i, b, ents, want)
+		}
 	}
 }
 
