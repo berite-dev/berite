@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -54,6 +55,38 @@ func TestKubeTick(t *testing.T) {
 		t.Errorf("failing tick: %v, ready %d, swept %d", err, ready(), k.swept)
 	}
 }
+
+// Each scan starts after a sweep that has its own time limit, also when the last sweep failed.
+func TestSweepFirst(t *testing.T) {
+	var log []string
+	sb := sweepFunc(func(ctx context.Context) (int, error) {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("the sweep has no time limit")
+		}
+		log = append(log, "sweep")
+		return 0, errors.New("docker is down")
+	})
+	failed := errors.New("scan failed")
+	run := sweepFirst(sb, func(ctx context.Context, payload []byte) error {
+		if ctx.Err() != nil {
+			t.Error("the scan got the sweep's ended context")
+		}
+		log = append(log, string(payload))
+		return failed
+	})
+	for _, p := range []string{"scan 1", "scan 2"} {
+		if err := run(context.Background(), []byte(p)); err != failed {
+			t.Errorf("%s: %v, want the scan's own error", p, err)
+		}
+	}
+	if want := []string{"sweep", "scan 1", "sweep", "scan 2"}; !slices.Equal(log, want) {
+		t.Errorf("ran %q, want %q", log, want)
+	}
+}
+
+type sweepFunc func(context.Context) (int, error)
+
+func (f sweepFunc) RemoveLeftovers(ctx context.Context) (int, error) { return f(ctx) }
 
 type fakeKube struct {
 	swept   int
