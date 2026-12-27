@@ -328,7 +328,7 @@ func run(ctx context.Context, role string) error {
 		if n := pool.Config().MaxConns; n < 4 {
 			return fmt.Errorf("worker: the database pool needs at least 4 connections, DATABASE_URL has pool_max_conns=%d", n)
 		}
-		w := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.JobKind: svc.RunJob}, Lease: timeout}
+		w := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.JobKind: sweepFirst(svc.Sandbox, svc.RunJob)}, Lease: timeout}
 		wg.Go(func() { w.Run(ctx) })
 		// AI calls on their own worker: one at a time, never behind a scan. Off, it fails each request at once.
 		aiw := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.AIJobKind: svc.RunAI}, Lease: svc.AI.Timeout + time.Minute}
@@ -358,7 +358,7 @@ func run(ctx context.Context, role string) error {
 					} else if n > 0 {
 						slog.Info("PR findings fixed over 90 days ago deleted", "n", n)
 					}
-					// Docker's sweep runs at start only: it would take this run's own sandboxes; Kubernetes' skips them
+					// Docker's sweep runs only between scans (sweepFirst): it would take a running scan's sandbox; Kubernetes' skips it
 					if kc, ok := svc.Sandbox.(*kube.Client); ok {
 						if err := kubeTick(ctx, kc, scan.SandboxImages(images())); err != nil {
 							errc <- err
@@ -439,17 +439,36 @@ func sandboxChecks(ctx context.Context, kc *kube.Client, images []string) error 
 // reads it.
 var readyFile = "/run/berite/ready"
 
-// kubeTick is the worker's 5-minute Kubernetes upkeep: sweep leftover sandboxes, then rerun the policy self-check.
-// A failed self-check drops readiness and returns the error, which stops the worker: no scan under a deleted policy.
-func kubeTick(ctx context.Context, kc interface {
+type sweeper interface {
 	RemoveLeftovers(context.Context) (int, error)
-	CheckPolicy(context.Context, []string) error
-}, images []string) error {
-	if n, err := kc.RemoveLeftovers(ctx); err != nil && ctx.Err() == nil {
+}
+
+func sweep(ctx context.Context, sb sweeper) {
+	if n, err := sb.RemoveLeftovers(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		slog.Error("remove leftover sandboxes", "err", err)
 	} else if n > 0 {
 		slog.Warn("removed leftover sandboxes", "n", n)
 	}
+}
+
+// sweepFirst sweeps before each scan. When Docker answers a create after Run gave up on it, the container exists but
+// Run never got its id to remove it. Scans run one at a time, so no sandbox of this worker is in use yet.
+func sweepFirst(sb sweeper, run queue.Handler) queue.Handler {
+	return func(ctx context.Context, payload []byte) error {
+		sctx, cancel := context.WithTimeout(ctx, 30*time.Second) // a Docker that hangs must not use up the scan's time
+		sweep(sctx, sb)
+		cancel()
+		return run(ctx, payload)
+	}
+}
+
+// kubeTick is the worker's 5-minute Kubernetes upkeep: sweep leftover sandboxes, then rerun the policy self-check.
+// A failed self-check drops readiness and returns the error, which stops the worker: no scan under a deleted policy.
+func kubeTick(ctx context.Context, kc interface {
+	sweeper
+	CheckPolicy(context.Context, []string) error
+}, images []string) error {
+	sweep(ctx, kc)
 	if err := kc.CheckPolicy(ctx, images); err != nil && ctx.Err() == nil {
 		if kube.Transient(err) { // an API hiccup must not restart a worker with scans in flight
 			slog.Warn("policy self-check failed, trying again at the next tick", "err", err)

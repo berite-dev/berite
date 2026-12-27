@@ -46,7 +46,8 @@ func New(socket string) *Client {
 }
 
 // RemoveLeftovers force-removes every sandbox labelled with this Client's id: at start, those are left by an earlier
-// run of this worker that died mid-scan (OOM-killed), which Run never removed. It returns how many it removed.
+// run of this worker that died mid-scan (OOM-killed), which Run never removed; before a scan, those Docker made after
+// Run stopped waiting for them. Never during a Run: it takes that sandbox too. It returns how many it removed.
 func (c *Client) RemoveLeftovers(ctx context.Context) (int, error) {
 	f, _ := json.Marshal(map[string][]string{"label": {"io.berite.sandbox=1", "io.berite.worker=" + c.id}})
 	var cs []struct{ Id string }
