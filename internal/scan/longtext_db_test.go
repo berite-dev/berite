@@ -216,11 +216,49 @@ func TestLongTextsStored(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got string
-	if err := s.Pool.QueryRow(ctx, `SELECT string_agg(concat_ws(' ', id, status, reopen_count, char_length(title), char_length(purl)), ', ') FROM finding WHERE asset = $1`, asset).Scan(&got); err != nil {
+	if err := s.Pool.QueryRow(ctx, `SELECT string_agg(concat_ws(' ', id, status, reopen_count, char_length(title), char_length(description), char_length(purl)), ', ') FROM finding WHERE asset = $1`, asset).Scan(&got); err != nil {
 		t.Fatal(err)
 	}
-	if want := fmt.Sprintf("%d open 0 %d %d", id, maxText, maxField); got != want {
+	if want := fmt.Sprintf("%d open 0 %d %d %d", id, maxTitle, maxText, maxField); got != want {
 		t.Errorf("after the next scan: %s, want %s", got, want)
+	}
+}
+
+// An advisory only Grype knows has a paragraph as its title: the finding gets a short title and the whole text as its
+// description, and VEX still finds the malware words that are only in the rest of it.
+func TestLongDependencyTitle(t *testing.T) {
+	asset := "/longtitle-" + randHex(4)
+	s, ctx := vexDB(t, asset)
+	bug := "A flaw was found in the parser of this library. " + strings.Repeat("It reads past the end of its buffer when a header is cut short. ", 5)
+	bad := strings.Repeat("This release was published by someone who took over the account of its author. ", 3) + "It holds malicious code."
+	ups := map[string]up{}
+	if err := s.queueDeps(asset, merge([]report{
+		{scanner: "grype", id: "CVE-1", purl: "pkg:npm/bug@1.0.0", title: bug, severity: "high"},
+		{scanner: "grype", id: "CVE-2", purl: "pkg:npm/bad@1.0.0", title: bad, severity: "high"},
+		{scanner: "grype", id: "CVE-3", purl: "pkg:npm/short@1.0.0", title: "Prototype pollution", severity: "high"},
+		{scanner: "grype", id: "CVE-4", purl: "pkg:npm/bundled@1.0.0", title: bad, severity: "high", files: []string{"node_modules/npm/docs/package.json"}},
+	}), func(u up) error { ups[u.ruleID] = u; return nil }, nil); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string][2]string{
+		"CVE-1": {"A flaw was found in the parser of this library", strings.TrimSpace(bug)},
+		"CVE-2": {"This release was published by someone who took over the account of its author", bad},
+		"CVE-3": {"Prototype pollution", ""},
+		"CVE-4": {"This release was published by someone who took over the account of its author", bundledNote + "\n\n" + bad},
+	} {
+		if u := ups[id]; u.title != want[0] || u.description != want[1] {
+			t.Errorf("%s: title %q, description %q, want %q", id, u.title, u.description, want)
+		}
+	}
+	vexScan(t, s, ctx, asset, ups, []vexFile{{name: vexFileName, data: openVEXDoc("https://vendor.example/vex/long", 1, "2026-12-01T00:00:00Z",
+		ovStmt("CVE-1", "pkg:npm/bug", "not_affected", `,"justification":"component_not_present"`),
+		ovStmt("CVE-2", "pkg:npm/bad", "not_affected", `,"justification":"component_not_present"`))}})
+	var got string
+	if err := s.Pool.QueryRow(ctx, `SELECT string_agg(rule_id || ' ' || status, ', ' ORDER BY rule_id) FROM finding WHERE asset = $1`, asset).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "CVE-1 ignored, CVE-2 open, CVE-3 open, CVE-4 open"; got != want {
+		t.Errorf("after VEX: %s, want %s", got, want)
 	}
 }
 

@@ -246,14 +246,14 @@ func applyVEX(ctx context.Context, tx pgx.Tx, scanID int64, base, asset string, 
 	}
 	hit := make([]bool, len(all))
 
-	rows, _ = tx.Query(ctx, `SELECT f.id, f.asset, left(f.title, 32768), coalesce(left(f.purl, 8192), ''), f.rule_id,
+	rows, _ = tx.Query(ctx, `SELECT f.id, f.asset, left(f.title, 32768) || coalesce(' ' || left(f.description, 32768), ''), coalesce(left(f.purl, 8192), ''), f.rule_id,
 		f.aliases || coalesce((SELECT array_agg(s.rule_id) FROM finding_source s WHERE s.finding_id = f.id), '{}'),
 		f.status, coalesce(f.ignored_reason, ''), $3 = 0 OR f.last_seen_scan_id = $3, f.vex, f.versions, $4 = ANY(f.cwe)
 		FROM finding f WHERE `+scope, asset, wide, scanID, cweMalware)
 	var ids, ign, reopen []int64
 	var views, notes []string
 	var id int64
-	var title, purl, rule, status, reason string
+	var title, purl, rule, status, reason string // title: with the description, where queueDeps puts a long one
 	var fids, versions []string
 	var seen bool
 	var old []byte
