@@ -364,6 +364,7 @@ const (
 // iacTitle returns a title of at most maxTitle characters. Trivy's Title is short for nearly every check; a few carry
 // a paragraph (AWS-0178, the CIS ones): then the finding's only message (what is wrong here), else the Title's first
 // sentence, else its first words + "…". long is the full Title for the description when it was cut, "" otherwise.
+// Dependency findings use it too (queueDeps).
 func iacTitle(title, ruleID string, msgs []string) (short, long string) {
 	title = strings.Join(strings.Fields(title), " ")
 	if utf8.RuneCountInString(title) <= maxTitle {

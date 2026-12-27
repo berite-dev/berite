@@ -1794,12 +1794,13 @@ func (s *Service) queueDeps(asset string, findings []depFinding, queueUpsert fun
 		if reach != nil {
 			r = reach(f)
 		}
-		conf, desc := "", ""
+		title, desc := iacTitle(f.title, f.vulnID, nil) // an advisory only Grype knows has a paragraph as its title
+		conf := ""
 		if bundledMalware(f) {
-			conf, desc = "low", bundledNote
+			conf, desc = "low", strings.TrimSpace(bundledNote+"\n\n"+desc)
 		}
 		for _, src := range f.sources {
-			if err := queueUpsert(up{key: k, kind: "dependency", scanner: src.scanner, ruleID: f.vulnID, title: f.title, file: f.file,
+			if err := queueUpsert(up{key: k, kind: "dependency", scanner: src.scanner, ruleID: f.vulnID, title: title, file: f.file,
 				severity: f.severity, purl: f.purl, sourceID: src.id, fixedIn: f.fixedIn, reachable: r, confidence: conf, description: desc,
 				exploit: f.exploit, aliases: f.ids, versions: f.versions}); err != nil {
 				return err

@@ -246,20 +246,20 @@ func applyVEX(ctx context.Context, tx pgx.Tx, scanID int64, base, asset string, 
 	}
 	hit := make([]bool, len(all))
 
-	rows, _ = tx.Query(ctx, `SELECT f.id, f.asset, left(f.title, 32768), coalesce(left(f.purl, 8192), ''), f.rule_id,
+	rows, _ = tx.Query(ctx, `SELECT f.id, f.asset, left(f.title, 32768) || coalesce(' ' || left(f.description, 32768), ''), coalesce(left(f.purl, 8192), ''), f.rule_id,
 		f.aliases || coalesce((SELECT array_agg(s.rule_id) FROM finding_source s WHERE s.finding_id = f.id), '{}'),
 		f.status, coalesce(f.ignored_reason, ''), $3 = 0 OR f.last_seen_scan_id = $3, f.vex, f.versions
 		FROM finding f WHERE `+scope, asset, wide, scanID)
 	var ids, ign, reopen []int64
 	var views, notes []string
 	var id int64
-	var title, purl, rule, status, reason string
+	var text, purl, rule, status, reason string // text: title and description, where queueDeps puts a long title
 	var fids, versions []string
 	var seen bool
 	var old []byte
 	var malware []string
 	nMal := 0
-	if _, err := pgx.ForEachRow(rows, []any{&id, &fasset, &title, &purl, &rule, &fids, &status, &reason, &seen, &old, &versions}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&id, &fasset, &text, &purl, &rule, &fids, &status, &reason, &seen, &old, &versions}, func() error {
 		fids = append(fids, rule)
 		b, v := cutVersion(vexPURL(purl))
 		if len(versions) == 0 { // a row stored before versions were kept knows only its purl's, until its next scan
@@ -299,7 +299,7 @@ func applyVEX(ctx context.Context, tx pgx.Tx, scanID int64, base, asset string, 
 			view = string(bv)
 			note, ignore = vexIgnore(st, fids)
 			// malware under a GHSA id often has no MAL- alias: its title, or a MAL- finding on the package, tells
-			ignore = ignore && !malwareTitle(title) && !malPkg[fasset+" "+b]
+			ignore = ignore && !malwareTitle(text) && !malPkg[fasset+" "+b]
 			switch {
 			case st.Status == "affected" || st.Status == "under_investigation":
 				// the scan line says these stayed open: not a finding that is fixed or ignored by hand or by .beriteignore
