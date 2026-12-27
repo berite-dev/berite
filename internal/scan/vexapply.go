@@ -253,13 +253,13 @@ func applyVEX(ctx context.Context, tx pgx.Tx, scanID int64, base, asset string, 
 	var ids, ign, reopen []int64
 	var views, notes []string
 	var id int64
-	var text, purl, rule, status, reason string // text: title and description, where queueDeps puts a long title
+	var title, purl, rule, status, reason string // title: with the description, where queueDeps puts a long one
 	var fids, versions []string
 	var seen bool
 	var old []byte
 	var malware []string
 	nMal := 0
-	if _, err := pgx.ForEachRow(rows, []any{&id, &fasset, &text, &purl, &rule, &fids, &status, &reason, &seen, &old, &versions}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&id, &fasset, &title, &purl, &rule, &fids, &status, &reason, &seen, &old, &versions}, func() error {
 		fids = append(fids, rule)
 		b, v := cutVersion(vexPURL(purl))
 		if len(versions) == 0 { // a row stored before versions were kept knows only its purl's, until its next scan
@@ -299,7 +299,7 @@ func applyVEX(ctx context.Context, tx pgx.Tx, scanID int64, base, asset string, 
 			view = string(bv)
 			note, ignore = vexIgnore(st, fids)
 			// malware under a GHSA id often has no MAL- alias: its title, or a MAL- finding on the package, tells
-			ignore = ignore && !malwareTitle(text) && !malPkg[fasset+" "+b]
+			ignore = ignore && !malwareTitle(title) && !malPkg[fasset+" "+b]
 			switch {
 			case st.Status == "affected" || st.Status == "under_investigation":
 				// the scan line says these stayed open: not a finding that is fixed or ignored by hand or by .beriteignore
