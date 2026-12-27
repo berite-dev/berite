@@ -763,6 +763,10 @@ func (s *Service) SARIF(w http.ResponseWriter, r *http.Request) {
 	s.serveBlob(w, r, "findings.sarif", "application/sarif+json")
 }
 
+// blobWriteTimeout is a download's own limit: the server's 30 seconds cut a big SBOM on a slow line. The largest one
+// (maxSBOM) needs 7 minutes at 10 Mbit/s.
+const blobWriteTimeout = 10 * time.Minute
+
 // serveBlob streams a per-scan file written by the worker; 404 until the scan is done.
 func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, name, ctype string) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -794,7 +798,10 @@ func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, name, ctype 
 		return
 	}
 	w.Header().Set("Content-Type", ctype)
-	io.Copy(w, f)
+	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(blobWriteTimeout)) // unsupported writers (tests) keep the server's
+	if _, err := io.Copy(w, f); errors.Is(err, os.ErrDeadlineExceeded) {
+		slog.Warn("download cut off: the client was too slow", "file", name, "id", id, "limit", blobWriteTimeout)
+	}
 }
 
 // classErr tags a scan failure with the short class stored in scan.error; the detail only goes to the log
