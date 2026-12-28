@@ -32,6 +32,11 @@ func TestOutDirsPerClient(t *testing.T) {
 			if made := err == nil && fi.Mode().Perm() == 0o700; made != (client == "worker") {
 				t.Errorf("sandbox/dbupdate made by New: %v (%v)", made, err)
 			}
+			// and scans for the api, which mounts only that and must start before the first scan
+			fi, err = os.Stat(filepath.Join(cfg.BlobDir, "scans"))
+			if made := err == nil && fi.Mode().Perm() == 0o750; made != (client == "worker") {
+				t.Errorf("scans made by New: %v (%v)", made, err)
+			}
 			// another client's leftover and one in the shared parent: never this client's to sweep
 			foreign := []string{filepath.Join(sbx, other, c.prefix()+"x"), filepath.Join(sbx, c.prefix()+"y")}
 			for _, d := range foreign {
@@ -286,6 +291,20 @@ func TestRunUndeletableOutDir(t *testing.T) {
 	n, err := c.RemoveLeftovers(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "berite-sbx-w-bad") || f.obj("secrets/berite-sbx-w-dead") != nil || n < 1 {
 		t.Errorf("RemoveLeftovers = %d, %v; dead run's Secret left: %v", n, err, f.obj("secrets/berite-sbx-w-dead") != nil)
+	}
+}
+
+// The kubelet can make scans for the api's mount before the worker starts, as root: the worker must name the folder
+// instead of failing every scan.
+func TestScansNotWritable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may write anywhere")
+	}
+	_, _, cfg := setup(t, "worker")
+	scans := filepath.Join(cfg.BlobDir, "scans")
+	os.Chmod(scans, 0o500)
+	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), scans+" is not writable") {
+		t.Errorf("New with a read-only scans folder: %v", err)
 	}
 }
 

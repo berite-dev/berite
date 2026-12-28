@@ -4,6 +4,7 @@
 #   C2 kubeconform against the Kubernetes 1.35 (floor), 1.36 and 1.37 schemas
 #   C5 no secret value in any rendered pod spec, and the chart renders no Secret
 #   D1 dbupdate mounts only its own sandboxes' out dirs of berite-blobs
+#   D2 the api mounts only the scan results of berite-blobs, read-only
 #   M5 every Pod field in those schemas is classified in pod-fields.txt
 #   V1 Chart.yaml's version and appVersion, and compose.yaml's berite image, are the release in
 #      .release-please-manifest.json
@@ -128,6 +129,13 @@ grep -q '{name: blobs, mountPath: /var/lib/berite/blobs/sandbox/dbupdate, subPat
 	[ "$(grep -c 'name: blobs' "$tmp/dbupdate.yaml")" -eq 2 ] ||
 	{ echo "D1: dbupdate must mount berite-blobs once, only by subPath sandbox/dbupdate" && exit 1; }
 echo "D1: one blobs mount, subPath sandbox/dbupdate"
+
+echo "== D2 the api sees only the scan results"
+helm template berite "$chart" -n berite -f "$values" --show-only templates/api.yaml >"$tmp/api.yaml"
+grep -q '{name: blobs, mountPath: /var/lib/berite/blobs/scans, subPath: scans, readOnly: true}' "$tmp/api.yaml" &&
+	[ "$(grep -c 'name: blobs' "$tmp/api.yaml")" -eq 2 ] ||
+	{ echo "D2: the api must mount berite-blobs once, only by subPath scans, read-only" && exit 1; }
+echo "D2: one blobs mount, subPath scans, read-only"
 
 echo "== M5 Pod fields classified"
 # the union over every version C2 checks: the policy is a deny-list, so a newer field must be classified too

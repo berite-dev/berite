@@ -30,7 +30,7 @@ No Secret is rendered and no secret value is in any pod spec: passwords come fro
 ## Checks
 
 `sh deploy/helm/check.sh` runs what CI runs: `helm lint --strict`, kubeconform against the 1.35, 1.36 and 1.37
-schemas (pinned to a commit), the no-secret-in-a-pod-spec check, the check that dbupdate mounts only its own out dirs,
-and the check that every Pod field of those versions is classified for the sandbox policy
-(`deploy/helm/pod-fields.txt`). With `BERITE_CHECK_CONTEXT=<kube context>` it also checks the installed policies'
-type-checking warnings against the reviewed allow-list.
+schemas (pinned to a commit), the no-secret-in-a-pod-spec check, the checks that dbupdate mounts only its own out
+dirs and the api only the scan results, and the check that every Pod field of those versions is classified for the
+sandbox policy (`deploy/helm/pod-fields.txt`). With `BERITE_CHECK_CONTEXT=<kube context>` it also checks the installed
+policies' type-checking warnings against the reviewed allow-list.

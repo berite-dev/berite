@@ -105,7 +105,8 @@ spec:
             requests: {cpu: 50m, memory: 64Mi}
             limits: {cpu: 500m, memory: 64Mi}
           volumeMounts:
-            - {name: blobs, mountPath: /var/lib/berite/blobs, readOnly: true}
+            # the api needs only the scan results; the worker makes the folder at its start if the kubelet didn't
+            - {name: blobs, mountPath: /var/lib/berite/blobs/scans, subPath: scans, readOnly: true}
             {{- if $v.scanRoot.existingClaim }}
             - {name: scan-root, mountPath: /var/lib/berite/scan-root, readOnly: true}
             {{- end }}
