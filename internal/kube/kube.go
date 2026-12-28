@@ -81,11 +81,15 @@ func New(cfg Config) (*Client, error) {
 	if cfg.BlobDir == "" {
 		return nil, errors.New("BERITE_BLOB_DIR must be set: sandbox output goes through the blobs claim")
 	}
-	if cfg.Client == "worker" { // dbupdate mounts only sandbox/dbupdate: made here, owned by this uid, before its first run
-		for _, d := range []string{"worker", "dbupdate"} {
-			if err := os.MkdirAll(filepath.Join(cfg.BlobDir, "sandbox", d), 0o700); err != nil {
+	if cfg.Client == "worker" { // the api mounts only scans, dbupdate only sandbox/dbupdate: made here, owned by this uid
+		for d, mode := range map[string]os.FileMode{"scans": 0o750, "sandbox/worker": 0o700, "sandbox/dbupdate": 0o700} {
+			if err := os.MkdirAll(filepath.Join(cfg.BlobDir, d), mode); err != nil {
 				return nil, err
 			}
+		}
+		// The kubelet makes a missing scans for the api's mount, on some volumes as root: say so now, not in every scan.
+		if scans := filepath.Join(cfg.BlobDir, "scans"); syscall.Access(scans, 2) != nil { // 2 = W_OK
+			return nil, fmt.Errorf("%s is not writable: give this folder of the berite-blobs volume to %d:%d", scans, os.Getuid(), os.Getgid())
 		}
 	}
 	cfg.Files = cmp.Or(cfg.Files, "/etc/berite/files")
