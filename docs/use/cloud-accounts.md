@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-28
 ---
 
 # Cloud accounts
@@ -146,8 +146,8 @@ Until the worker has credentials for that provider, the API answers with the set
 
 The scan shows the account and Prowler's tally: failed, passed and to check by hand. A passed check whose service is listed under cloud checks not run in the same scan counts as to check by hand. Each failed check on a resource is a finding.
 
-<a href="../assets/screens/scan-cloud-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-cloud-mobile-light.webp 1.5x"><img src="../assets/screens/scan-cloud-light.webp#only-light" alt="A finished AWS scan: provider AWS, account 000000000000, the check results and the scanner, next to the Exports panel with the SARIF download"></picture></a>
-<a href="../assets/screens/scan-cloud-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-cloud-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-cloud-dark.webp#only-dark" alt="A finished AWS scan: provider AWS, account 000000000000, the check results and the scanner, next to the Exports panel with the SARIF download"></picture></a>
+<a href="../assets/screens/scan-cloud-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-cloud-mobile-light.webp 1.5x"><img src="../assets/screens/scan-cloud-light.webp#only-light" alt="A finished AWS scan: provider AWS, account 000000000000, the check results and the scanner, next to the Exports panel with the findings as JSON and CSV"></picture></a>
+<a href="../assets/screens/scan-cloud-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-cloud-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-cloud-dark.webp#only-dark" alt="A finished AWS scan: provider AWS, account 000000000000, the check results and the scanner, next to the Exports panel with the findings as JSON and CSV"></picture></a>
 
 <a href="../assets/screens/finding-cloud-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-cloud-mobile-light.webp 1.5x"><img src="../assets/screens/finding-cloud-light.webp#only-light" alt="A cloud finding: the public S3 bucket check, with the service, bucket ARN, account, region and remediation"></picture></a>
 <a href="../assets/screens/finding-cloud-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/finding-cloud-mobile-dark.webp 1.5x"><img src="../assets/screens/finding-cloud-dark.webp#only-dark" alt="A cloud finding: the public S3 bucket check, with the service, bucket ARN, account, region and remediation"></picture></a>

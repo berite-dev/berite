@@ -47,6 +47,11 @@ code, .mono { font-family: var(--mono); font-size: 13px; font-variant-numeric: t
 .title-row { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--gap); margin-bottom: 20px; }
 h1 { font-size: var(--fs-title); line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
 .title-row .sub { margin-top: 4px; color: var(--muted); }
+/* Findings: the CSV button on the title's line, which is as high without it, so the list doesn't move when it comes */
+.title-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; min-height: var(--control-h); }
+@media (max-width: 700px) { .title-line { min-height: 44px; } }
+.title-row > div:has(> .title-line) { flex: 1; }
+.title-line .field-error { flex-basis: 100%; text-align: right; }
 h2 { font-size: var(--fs-section); line-height: 22px; font-weight: 600; }
 h3 { font-size: var(--fs-small); line-height: 18px; font-weight: 500; color: var(--muted); }
 
@@ -265,7 +270,7 @@ td .sub.phone { display: none; }
 .hint { color: var(--muted); }
 .field-error { color: var(--danger); font-size: var(--fs-small); }
 .field-error:empty, .live:empty { display: none; }
-.live { margin: -4px 0 var(--gap); }
+.live { margin: -4px 0 var(--gap); overflow-wrap: anywhere; } /* file and column names */
 .rowlink { color: var(--text); font-weight: 500; text-decoration: none; }
 tbody tr:hover .rowlink { text-decoration: underline; text-underline-offset: 3px; }
 .path { display: block; max-width: 48ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -293,7 +298,8 @@ td.mono.n { white-space: nowrap; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
 .pad { padding: 20px; }
 .pad h2 { margin-bottom: 14px; }
-.exports { display: grid; gap: 12px; }
+.exports { display: grid; grid-auto-rows: 1fr; gap: 12px; margin-top: 8px; } /* 1fr: the buttons keep one distance, however long a sentence is */
+.exports + h3 { margin-top: 20px; }
 .exports li { display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: center; gap: 12px; }
 .exports .btn { width: 100%; }
 .note { margin-top: 12px; }
@@ -327,6 +333,8 @@ td.mono.n { white-space: nowrap; }
   .start .seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; justify-self: stretch; overflow: hidden; background: var(--control); }
   .start .seg button { border: 0; border-radius: 0; background: var(--surface); white-space: normal; } /* 44px phone cells hold 2 lines */
   .start .seg button[aria-pressed="true"], .start .seg button:hover { background: var(--raised); }
+  .exports { grid-auto-rows: auto; }
+  .exports li { grid-template-columns: minmax(0, 1fr); gap: 4px; } /* beside its button a sentence would take up to 9 lines */
 }
 @media (max-width: 700px) {
   .start { grid-template-columns: minmax(0, 1fr) auto; justify-items: stretch; } /* phone: full-width 44px controls */
@@ -344,7 +352,6 @@ td.mono.n { white-space: nowrap; }
   .kpis > div:nth-child(even) { border-left: 1px solid var(--border); }
   .kpis > div:last-child { grid-column: 1 / -1; border-left: 0; }
   .pair { grid-template-columns: minmax(0, 1fr); }
-  .exports li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .btn.icon { width: 44px; height: 44px; }
 }
 .nobr { white-space: nowrap; }

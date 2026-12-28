@@ -82,8 +82,8 @@ test('DF-01 flow 1 on a real repo: token → start scan → live status → scan
   await expect(kpis.nth(1)).toHaveText(String(api.new_findings));
   await expect(kpis.nth(2)).toHaveText(String(api.fixed_findings));
   mkdirSync(OUT, { recursive: true });
-  for (const name of ['Download SBOM', 'Download SARIF']) {
-    const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name }).click()]);
+  for (const name of ['Download CycloneDX', 'Download JSON']) {
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name, exact: true }).click()]);
     await dl.saveAs(join(OUT, dl.suggestedFilename()));
   }
   // the findings of this repo: no Go stdlib false positives
@@ -276,7 +276,7 @@ test('DF-08 stale vuln DB: the scan fails with a clear reason, never "0 findings
   await expect(row.nth(3), 'open findings: a dash, not 0').toHaveText('—');
   await page.getByRole('link', { name: `Scan ${result.id}`, exact: true }).click();
   await expect(page.locator('.failure')).toContainText('The vulnerability database is out of date.');
-  await expect(page.getByRole('button', { name: 'Download SBOM' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Download CycloneDX' })).toBeDisabled();
   await axe0(page, 'failed scan detail');
   await page.waitForTimeout(35_000); // a retry must not flip failed → done after 30 s
   expect((await (await page.request.get(`/v1/scans/${result.id}`, { headers: auth })).json()).status).toBe('failed');
@@ -373,7 +373,7 @@ test('DF-13 CSP on every view, 0 violations; no inline script/style; the token i
     await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
     expect(await page.locator('style, [style]').count(), `inline style on ${route}`).toBe(0);
   }
-  await page.getByRole('button', { name: 'Download SARIF' }).click();
+  await page.getByRole('button', { name: 'Download JSON' }).click();
   await page.waitForTimeout(1000);
   expect(seen.filter((t) => t.startsWith('CSP-VIOLATION'))).toEqual([]);
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
@@ -444,9 +444,9 @@ test('DF-15 keyboard only, flow 1: token → Scans → start a scan → its deta
   await tabTo(page.getByRole('link', { name: `Scan ${id}`, exact: true }));
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: `Scan ${id} of ${MERGED}` })).toBeVisible();
-  await tabTo(page.getByRole('button', { name: 'Download SARIF' }));
+  await tabTo(page.getByRole('button', { name: 'Download JSON' }));
   const [dl] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
-  expect(dl.suggestedFilename()).toMatch(/\.sarif$/);
+  expect(dl.suggestedFilename()).toMatch(/\.sarif\.json$/);
   if (OUT) await dl.saveAs(join(OUT, dl.suggestedFilename())); // kept for validation against the SARIF 2.1.0 schema
   await tabTo(page.getByRole('link', { name: 'View all in Findings' }));
   await page.keyboard.press('Enter');

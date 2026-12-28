@@ -18,6 +18,9 @@ export function placeFilters(q, a = {}) {
   return String(new URLSearchParams(Object.entries(p).filter(([, v]) => v)))
 }
 
+/** The rest of the list's query, as "&severity=…&sort=…": a problem's places follow neither. */
+export const listOrder = ({ sev, sort }) => `${sev ? `&severity=${encodeURIComponent(sev)}` : ''}${sort ? `&sort=${encodeURIComponent(sort)}` : ''}`
+
 /** The assets with the label each goes by in the menu and in ?repo=. The server filters by one asset, so two with one label show their path. */
 export function labelled(assets, scans) {
   const memo = new Map(), n = new Map()
@@ -44,8 +47,8 @@ export function useProblems(q, on, wide, scans) {
   async function load() {
     ctl?.abort() // its answer must not land after this one's, and the server works on one list at a time
     const { signal } = ctl = new AbortController()
-    const { repo, sev, sort } = q.value, now = q.value
-    const order = `${sev ? `&severity=${encodeURIComponent(sev)}` : ''}${sort ? `&sort=${encodeURIComponent(sort)}` : ''}`
+    const { repo } = q.value, now = q.value
+    const order = listOrder(now)
     const ask = async (a) => {
       const filters = placeFilters(now, a)
       return { ...await getProblems(`${filters}${order}&limit=${limit.value}`, signal), filters, key: filters + order, limit: limit.value, repo }

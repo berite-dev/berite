@@ -64,7 +64,7 @@ for (const scheme of ['dark', 'light'] as const) {
   }
 }
 
-test('APP-KBD keyboard only: sign in → Scans → a scan → Download SBOM → Findings → a finding', async ({ page }) => {
+test('APP-KBD keyboard only: sign in → Scans → a scan → Download CycloneDX → Findings → a finding', async ({ page }) => {
   const id = await doneScanId(page);
   test.skip(!id, 'needs a scanned folder with an SBOM (CI has no scanner images)');
   await page.goto('/app/');
@@ -92,7 +92,7 @@ test('APP-KBD keyboard only: sign in → Scans → a scan → Download SBOM → 
   await tabTo(link);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(`^Scan ${id} of`) })).toBeVisible();
-  await tabTo(page.getByRole('button', { name: 'Download SBOM' }));
+  await tabTo(page.getByRole('button', { name: 'Download CycloneDX' }));
   const [dl] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
   expect(dl.suggestedFilename()).toMatch(/\.cdx\.json$/);
 

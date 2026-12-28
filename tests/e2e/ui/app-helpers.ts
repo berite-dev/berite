@@ -1,4 +1,6 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { expect, type Locator, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
 export const TOKEN = process.env.BERITE_API_TOKEN ?? '';
@@ -27,6 +29,14 @@ export async function axe0(page: Page, what: string, settle = 0) {
     const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), `axe ${what} ${colorScheme}`).toEqual([]);
   }
+}
+
+/** Answers with a 200 whose body stops in the middle, as a download does when the server hits an error or goes away. */
+export async function breakOff(r: Route) {
+  const server = createServer((_, res) => { res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8' }); res.write('id,severity\r\n1,high\r\n', () => res.destroy()); });
+  await new Promise<void>((up) => { server.listen(0, '127.0.0.1', up); });
+  r.request().response().catch(() => {}).finally(() => setTimeout(() => server.close(), 1000));
+  await r.continue({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/` });
 }
 
 /** The view has its data: no loading skeleton left. */

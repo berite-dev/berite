@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-27
+revision_date: 2026-12-28
 ---
 
 # Findings
@@ -97,6 +97,45 @@ A `like`, `asset` or `account` that no finding has gives an empty list. These va
 | `400 {"error":"via must be mcp or vex"}` | `via` has another value |
 
 The MCP tool `list_findings` doesn't take `like`, `asset`, `account` or `via`.
+
+## Findings as a table (CSV)
+
+`GET /v1/findings.csv` gives the same findings as [List findings](#list-findings), in the same order, as a CSV file with one row per finding.
+
+It takes every parameter of List findings except `limit` and `before`: the file is always the whole result. It has one more:
+
+| Parameter | Values |
+|---|---|
+| `severity` | `critical`, `high`, `medium`, `low` or `info`: only findings of this severity. [List problems](#list-problems) has a filter of the same name, but that one goes by the highest severity of a whole problem. Here each finding counts by its own, so a medium place of a high problem is under `medium` |
+
+```console
+$ curl -s -H "$auth" 'http://127.0.0.1:8080/v1/findings.csv?scan=1&status=open&severity=critical' -o findings.csv
+$ head -n 2 findings.csv
+id,severity,status,kind,title,rule_id,aliases,asset,file,line,purl,fixed_in,confidence,reachable,risk,kev,epss,cwe,first_seen,last_seen,fixed_at,ignored_reason,ignored_note,scanners,url
+136,critical,open,dependency,Django vulnerable to privilege abuse in GenericInlineModelAdmin,CVE-2026-4277,BIT-django-2026-4277 | CVE-2026-4277 | GHSA-pwjp-ccjc-ghwg | PYSEC-2026-52,sbom://shop-api,.,,pkg:pypi/django@4.2.1,4.2.30 | 5.2.13 | 6.0.4,,,0.13515000000000002,false,0.0051,,2026-12-28T16:15:45.365286Z,2026-12-28T16:15:45.365286Z,,,,grype | osv-scanner,http://127.0.0.1:8080/app/#/findings?f=136&status=all
+```
+
+| Columns | Meaning |
+|---|---|
+| `id`, `severity`, `status`, `kind`, `title`, `rule_id`, `asset`, `file`, `line`, `purl`, `confidence`, `reachable`, `risk`, `kev`, `epss`, `first_seen`, `last_seen`, `fixed_at`, `ignored_reason`, `ignored_note` | The fields of the same name in List findings. `null` is an empty cell |
+| `aliases`, `fixed_in`, `cwe` | The same, with ` | ` between several values |
+| `scanners` | The scanners in `sources`, with ` | ` between them |
+| `url` | The finding's page in Berite, empty without `BERITE_PUBLIC_URL`. This is not the `url` of List findings, which is the address a web app finding was seen at |
+
+**Never in the file:** `snippet`, `evidence`, `description` and `resolution`, and AI answers. They can hold your source code, and they make a table hard to read.
+
+Berite puts a `'` in front of a cell that a spreadsheet could run as a formula, see [Open a CSV export in a spreadsheet](../use/exports.md#open-a-csv-export-in-a-spreadsheet).
+
+**While the file is made**, scans go on and people triage. Berite reads the findings in small steps, and each finding is in the file as it was when its step was read. One that no longer matches the filters by then, or is new since the start, isn't in it. No finding is there twice. Only with `sort=risk`, one whose risk changes meanwhile can be missing or there twice, and a new one can be in it.
+
+**If something goes wrong**, the download breaks off instead of ending early, so check that it finished: curl's exit code is then not 0. The same happens after 10 minutes.
+
+| Answer | Why |
+|---|---|
+| `400 {"error":"unknown parameter \"limit\""}` | `limit`, `before`, or a parameter that doesn't exist |
+| `400 {"error":"severity must be critical, high, medium, low or info"}` | `severity` has another value |
+
+Every other filter has the errors of List findings. There is no import for this file: findings of other tools come in as [SARIF](imports.md#sarif).
 
 ## List problems
 

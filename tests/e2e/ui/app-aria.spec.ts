@@ -109,9 +109,12 @@ test('Scan page: the heading, the counts, the exports, details and the findings 
       - term: Dup ratio
       - region "Exports":
         - heading "Exports" [level=2]
-        - list:
+        - heading "Findings" [level=3]
+        - list "Findings":
           - listitem:
-            - button "Download SARIF"
+            - button "Download JSON"
+          - listitem:
+            - button "Download CSV"
       - region "Details":
         - heading "Details" [level=2]
       - region /^Findings last seen in this scan \\d+$/:
@@ -153,6 +156,7 @@ test('Findings list: the severity filter with its pressed state, the filters in 
   await expect(main).toMatchAriaSnapshot(`
     - main:
       - heading "Findings" [level=1]
+      - button /^Download CSV, \\d+ rows$/
       - group "Filter by severity":
         - /children: equal
         - button /^All \\d+$/ [pressed]

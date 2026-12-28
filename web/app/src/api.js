@@ -82,7 +82,8 @@ export const startScan = async (body) => (await api('/v1/scans', {
 
 /**
  * POST /v1/imports with a file as the body; the Content-Type says what it is. SARIF (?path=… or ?repo_id=…):
- * `{id, status, results}`; CycloneDX or SPDX JSON (?name=… optional): `{id, status, product, components, without_purl}`.
+ * `{id, status, results}`; CycloneDX or SPDX JSON (?name=… optional): `{id, status, product, components, without_purl}`;
+ * CSV (?name=… required): the same with `ignored_columns`.
  */
 export const importFile = async (query, file, type = 'application/sarif+json') => (await api(`/v1/imports?${new URLSearchParams(query)}`, {
   method: 'POST', headers: { 'Content-Type': type }, body: file,
@@ -119,9 +120,11 @@ export const triageMany = async (ids, body) => (await (await api('/v1/findings',
   method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, ...body }),
 })).json()).changed
 
-/** Saves an authenticated export (SBOM, SARIF) as a file; a plain link can't send the bearer header. */
+/** Saves an authenticated export (SBOM, SARIF, CSV) as a file; a plain link can't send the bearer header. */
 export async function download(path, name) {
-  const url = URL.createObjectURL(await (await api(path)).blob())
+  const res = await api(path)
+  // a server error midway ends the 200 body early: an error, never half a file
+  const url = URL.createObjectURL(await res.blob().catch(() => { throw new ApiError(res.status, 'the file arrived cut off') }))
   Object.assign(document.createElement('a'), { href: url, download: name }).click()
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }

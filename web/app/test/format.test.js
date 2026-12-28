@@ -1,7 +1,7 @@
 // Unit tests of format.js. Run: npm test (node's own runner, no extra dependency).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pkg, assetOf } from '../src/format.js'
+import { pkg, assetOf, sbomText, sbomType } from '../src/format.js'
 
 test('pkg decodes a purl, and shows a malformed or non-UTF-8 escape as stored instead of throwing', () => {
   assert.equal(pkg('pkg:npm/%40scope/name@1.2.3?x=y'), '@scope/name@1.2.3')
@@ -28,6 +28,23 @@ test('assetOf with a shared memo labels each asset once, with the same labels as
   assert.equal(assetOf({ kind: 'cloud', asset: 'aws', account: '0' }, scans, memo), 'AWS · 0')
   assert.equal(assetOf({ kind: 'dependency', asset: 'sbom://shop' }, scans, memo), 'shop (SBOM)')
   assert.equal(memo.size, new Set(findings.map((f) => f.asset)).size)
+})
+
+test('sbomType: the file name decides, else the first row; what is no table goes as JSON', () => {
+  const CDX = 'application/vnd.cyclonedx+json', SPDX = 'application/spdx+json', CSV = 'text/csv'
+  assert.equal(sbomType('{"bomFormat":"CycloneDX"}', 'a.csv'), CSV)
+  assert.equal(sbomType('name,version\n', 'A.Csv'), CSV)
+  assert.equal(sbomType('name,version\n', 'a.json'), CDX)
+  for (const head of ['name', 'name\nlodash', '\uFEFFname;version\r\n', 'version,"Name" ,x\n', '\nname,purl\n']) assert.equal(sbomType(head, 'list.txt'), CSV, head)
+  for (const head of ['', '{"required":["a","name","b"]}', ' {\n"name",\n', 'product,version\nname,1\n', 'filename,version\n', '<bom><component name="a"/></bom>', 'SPDXVersion: SPDX-2.3\nDocumentName: name\n']) assert.equal(sbomType(head, 'sbom'), CDX, head)
+  assert.equal(sbomType('{"spdxVersion":"SPDX-2.3","comment":"bomFormat"}', 'sbom.spdx.json'), SPDX)
+  assert.equal(sbomType('{"spdxVersion":"SPDX-2.3"}'), SPDX)
+})
+
+test('sbomText: a CSV has no version to show', () => {
+  const sbom = { product: 'shop-api', version: '', components: 6, without_purl: 1 }
+  assert.equal(sbomText({ ...sbom, format: 'CSV' }), 'shop-api · CSV · 6 components (1 without a package URL, not checked)')
+  assert.equal(sbomText({ ...sbom, version: '2.4', format: 'CycloneDX', spec_version: '1.6', without_purl: 0 }), 'shop-api 2.4 · CycloneDX 1.6 · 6 components')
 })
 
 test('timing: 5,000 scans x 10,000 findings through one memo (printed, not asserted)', () => {

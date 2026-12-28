@@ -30,7 +30,7 @@ import (
 	"github.com/berite-dev/berite/internal/web"
 )
 
-// SBOM import: POST /v1/imports with a CycloneDX or SPDX JSON body someone else made (untrusted). The api keeps only
+// SBOM import: POST /v1/imports with a CycloneDX JSON, SPDX JSON or CSV body someone else made (untrusted). The api keeps only
 // each component's type, group, name, version, purl, CPE and licences (import_component) and queues a scan of type sbom on
 // the asset sbom://<product>; the worker hands the matchers Berite's re-encoded copy, never the upload.
 const (
@@ -50,14 +50,15 @@ const (
 // sbomDoc is what an import learnt about the SBOM, stored as scan.sbom. describes (SPDX) are the SPDXIDs of the
 // packages the document is about: the first one names the product, and none of them is a component.
 type sbomDoc struct {
-	Format      string `json:"format"`       // CycloneDX | SPDX
-	SpecVersion string `json:"spec_version"` // 1.4-1.7 | 2.2, 2.3
+	Format      string `json:"format"`       // CycloneDX | SPDX | CSV
+	SpecVersion string `json:"spec_version"` // 1.4-1.7 | 2.2, 2.3 | none
 	Product     string `json:"product"`
 	Version     string `json:"version"` // of the product, as the SBOM gives it; not in the asset
 	Components  int    `json:"components"`
 	WithoutPURL int    `json:"without_purl"` // the operating system aside: Grype reads the distro from it, no package
 	describes   []string
 	vex         *vexJSON // CycloneDX: its vulnerabilities with an analysis (embedded VEX); nil = none
+	ignored     []string // CSV: the columns Berite doesn't know, for the answer
 }
 
 // sbomComponent is one normalised component; ref is its SPDXID (SPDX only), group its CycloneDX group (an npm scope,
@@ -92,6 +93,9 @@ func (e addErr) Error() string { return e.err.Error() }
 // skipped unread. Parse and
 // validation errors are *sbomError; a failed body read is returned as it is (413/408 by the caller).
 func normaliseSBOM(r io.Reader, format string, add func(*sbomComponent) error) (*sbomDoc, error) {
+	if format == "CSV" {
+		return csvSBOM(r, add)
+	}
 	g := &jsonstream.Guard{R: r}
 	p := &sbomReader{dec: json.NewDecoder(g), g: g, add: add}
 	doc := &sbomDoc{Format: format}
@@ -297,7 +301,7 @@ func (p *sbomReader) cdxComponent(at string) (*sbomComponent, error) {
 	if at == "metadata.component" { // the product itself is never matched, and an image's purl encodes its / (pkg:oci/a%2Fb)
 		c.purl = ""
 	}
-	if err := sbomCheck(at, c); err != nil {
+	if err := sbomCheck(at+".", c); err != nil {
 		return nil, err
 	}
 	c.purl = trivyUpstream(c.purl, c.name, c.version, src)
@@ -478,7 +482,7 @@ func (p *sbomReader) spdxPackage(at string) error {
 	}
 	// OPERATING-SYSTEM → operating-system: SPDX purposes and CycloneDX types share their names
 	c.licenses = []string{concluded, declared}
-	if err := sbomCheck(at, c); err != nil {
+	if err := sbomCheck(at+".", c); err != nil {
 		return err
 	}
 	if c.name == "" {
@@ -541,15 +545,15 @@ func (p *sbomReader) str(at string) (string, error) {
 }
 
 // sbomCheck normalises a component in place: text made inert and capped, purl and CPE checked, the type one of
-// cdxTypes, licences without NOASSERTION/NONE, sorted and unique. at names it in errors.
+// cdxTypes, licences without NOASSERTION/NONE, sorted and unique. at goes before a field's name in errors.
 func sbomCheck(at string, c *sbomComponent) (err error) {
-	if c.group, err = sbomText(at+".group", c.group); err != nil {
+	if c.group, err = sbomText(at+"group", c.group); err != nil {
 		return err
 	}
-	if c.name, err = sbomText(at+".name", c.name); err != nil {
+	if c.name, err = sbomText(at+"name", c.name); err != nil {
 		return err
 	}
-	if c.version, err = sbomText(at+".version", c.version); err != nil {
+	if c.version, err = sbomText(at+"version", c.version); err != nil {
 		return err
 	}
 	for _, f := range []struct {
@@ -558,10 +562,10 @@ func sbomCheck(at string, c *sbomComponent) (err error) {
 		what    string
 	}{{"purl", c.purl, validPURL, "a valid package URL"}, {"cpe", c.cpe, validCPE, "a valid CPE"}} {
 		if len(f.v) > maxSBOMRef {
-			return invalidSBOM("%s.%s is over %d bytes", at, f.name, maxSBOMRef)
+			return invalidSBOM("%s%s is over %d bytes", at, f.name, maxSBOMRef)
 		}
 		if f.v != "" && !f.ok(f.v) {
-			return invalidSBOM("%s.%s is not %s", at, f.name, f.what)
+			return invalidSBOM("%s%s is not %s", at, f.name, f.what)
 		}
 	}
 	// the purl spec makes the type case-insensitive; every lookup after this one is by the lower-case type
@@ -577,7 +581,7 @@ func sbomCheck(at string, c *sbomComponent) (err error) {
 		l = strings.TrimSpace(inert(l))
 		for _, id := range licenceIDs(l) {
 			if utf8.RuneCountInString(id) > maxSBOMText {
-				return invalidSBOM("%s.licenses: a licence is over %d characters", at, maxSBOMText)
+				return invalidSBOM("%slicenses: a licence is over %d characters", at, maxSBOMText)
 			}
 		}
 		if l != "" && !strings.EqualFold(l, "NOASSERTION") && !strings.EqualFold(l, "NONE") {
@@ -682,10 +686,10 @@ var (
 	}
 )
 
-// importSBOM handles POST /v1/imports[?name=<product>] with a CycloneDX or SPDX JSON body (≤ 50 MiB): 202 {"id",
-// "status", "product", "components", "without_purl"}; 400 an invalid SBOM, bad parameters, no product or, without
-// ?name=, a product that already has an SBOM scan; 413 over 50 MiB.
-// The product is ?name=, else the SBOM's own (CycloneDX metadata.component, the package an SPDX document describes).
+// importSBOM handles POST /v1/imports[?name=<product>] with a CycloneDX JSON, SPDX JSON or CSV body (≤ 50 MiB): 202 {"id",
+// "status", "product", "components", "without_purl"} (CSV: and "ignored_columns"); 400 an invalid SBOM, bad parameters, no
+// product or, without ?name=, a product that already has an SBOM scan; 413 over 50 MiB.
+// The product is ?name=, else the SBOM's own (CycloneDX metadata.component, the package an SPDX document describes; a CSV has none).
 func (s *Service) importSBOM(w http.ResponseWriter, r *http.Request, format string) {
 	q := r.URL.Query()
 	if q.Has("path") || q.Has("repo_id") || q.Has("ref") {
@@ -773,8 +777,8 @@ func (s *Service) importSBOM(w http.ResponseWriter, r *http.Request, format stri
 		}
 		// Duplicates staged once; the described packages are the product, and SPDX FILE packages no matcher reads.
 		if err := tx.QueryRow(ctx, `WITH c AS (SELECT DISTINCT type, grp, name, version, purl, cpe, licenses FROM sbom_upload WHERE ref <> ALL($3) AND type <> 'file'),
-			s AS (INSERT INTO scan (path, scanner, type, sbom) SELECT $1, $2, 'sbom', jsonb_build_object('format', $4::text, 'spec_version', $5::text,
-				'product', $6::text, 'version', $7::text, 'components', count(*), 'without_purl', count(*) FILTER (WHERE purl IS NULL AND type <> 'operating-system')) FROM c RETURNING id, sbom),
+			s AS (INSERT INTO scan (path, scanner, type, sbom) SELECT $1, $2, 'sbom', jsonb_strip_nulls(jsonb_build_object('format', $4::text, 'spec_version', nullif($5::text, ''),
+				'product', $6::text, 'version', $7::text, 'components', count(*), 'without_purl', count(*) FILTER (WHERE purl IS NULL AND type <> 'operating-system'))) FROM c RETURNING id, sbom),
 			i AS (INSERT INTO import_component (scan_id, type, grp, name, version, purl, cpe, licenses) SELECT s.id, c.* FROM s, c)
 			SELECT id, (sbom->>'components')::int, (sbom->>'without_purl')::int FROM s`,
 			sbomAsset(doc.Product), strings.Join([]string{grype.name, osv.name, grant.name}, ","), append([]string{}, doc.describes...),
@@ -817,7 +821,11 @@ func (s *Service) importSBOM(w http.ResponseWriter, r *http.Request, format stri
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 	default:
 		w.Header().Set("Location", "/v1/scans/"+strconv.FormatInt(id, 10))
-		web.JSON(w, http.StatusAccepted, map[string]any{"id": id, "status": "queued", "product": doc.Product, "components": doc.Components, "without_purl": doc.WithoutPURL})
+		out := map[string]any{"id": id, "status": "queued", "product": doc.Product, "components": doc.Components, "without_purl": doc.WithoutPURL}
+		if format == "CSV" {
+			out["ignored_columns"] = append([]string{}, doc.ignored...)
+		}
+		web.JSON(w, http.StatusAccepted, out)
 	}
 }
 
@@ -829,13 +837,13 @@ const (
 	noPURLReason        = "has no package URL, so it was not matched by package name and version (by its CPE at most, if it has one)"
 	purlTypeReason      = "no vulnerability database here matches this package URL type, so these were not matched by package name and version (by their CPE at most)"
 	sbomNoLicenseReason = "this SBOM has no license data, so the licenses of its components were not checked and their earlier license findings stay open"
-	sbomDropWarning     = "This SBOM lists %d components, the last one listed %d. Findings missing from it were marked fixed."
+	sbomDropWarning     = "This SBOM lists %d components%s, the last one listed %d. Findings missing from it were marked fixed."
 )
 
 // runSBOM matches an SBOM import of the product asset (sbom://<product>), offline: Berite's normalised CycloneDX
 // (stored from the staged components, or for a rescan copied from scan from) goes to Grype + OSV-Scanner and Grant,
 // and is exported as CycloneDX, SPDX and SARIF. The SBOM is the whole product, so finish fixes what it no longer lists;
-// a big drop in components against the product's last SBOM gets a visible warning.
+// a big drop in components, or in those that can be checked, against the product's last SBOM gets a visible warning.
 func (s *Service) runSBOM(ctx context.Context, scanID int64, asset string, from int64) error {
 	var doc sbomDoc
 	if err := s.Pool.QueryRow(ctx, "SELECT sbom FROM scan WHERE id = $1", scanID).Scan(&doc); err != nil {
@@ -991,15 +999,21 @@ func (s *Service) runSBOM(ctx context.Context, scanID int64, asset string, from 
 		return err
 	}
 	// Before finish: if it fails, the warning stays on a failed scan rather than missing from a done one.
-	var prev *int
-	err = s.Pool.QueryRow(ctx, `SELECT (sbom->>'components')::int FROM scan WHERE path = $1 AND type = 'sbom' AND status = 'done' AND id < $2
-		ORDER BY id DESC LIMIT 1`, asset, scanID).Scan(&prev)
+	var prev, prevChecked *int
+	err = s.Pool.QueryRow(ctx, `SELECT (sbom->>'components')::int, (sbom->>'components')::int - (sbom->>'without_purl')::int FROM scan
+		WHERE path = $1 AND type = 'sbom' AND status = 'done' AND id < $2 ORDER BY id DESC LIMIT 1`, asset, scanID).Scan(&prev, &prevChecked)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
 	extra := map[string]any{"previous_components": prev} // null: the product's first SBOM
-	if prev != nil && doc.Components*2 < *prev {
-		extra["warning"] = strings.Replace(fmt.Sprintf(sbomDropWarning, doc.Components, *prev), " 1 components,", " 1 component,", 1)
+	// Either number counts: a component that lost its package URL closes findings as a missing one does, and a missing one
+	// without a package URL may have been matched by its CPE.
+	if checked := doc.Components - doc.WithoutPURL; prev != nil && (doc.Components*2 < *prev || prevChecked != nil && checked*2 < *prevChecked) {
+		n, last, which := doc.Components, *prev, ""
+		if n*2 >= last { // they are there, without their package URLs
+			n, last, which = checked, *prevChecked, " that can be checked"
+		}
+		extra["warning"] = strings.Replace(fmt.Sprintf(sbomDropWarning, n, which, last), " 1 components", " 1 component", 1)
 	}
 	if _, err := s.Pool.Exec(ctx, "UPDATE scan SET sbom = sbom || $2 WHERE id = $1", scanID, extra); err != nil {
 		return err

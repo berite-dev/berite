@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-26
+revision_date: 2026-12-28
 ---
 
 # Findings
@@ -19,6 +19,8 @@ To ignore some or all places of a problem, tick them, see [Triage](triage.md#ign
 To see one row per finding, set **View** to **Every finding**. That list also says which scanners reported a finding and when a scan last saw it.
 
 A finding that an open pull request shares with its repository is a copy, and the list of problems doesn't count it. A line above the list says how many copies there are, and **Show every finding** next to it lists them too. To see only what one pull request has, pick it under **Asset**.
+
+**Download CSV** at the top saves what your filters show as a table for a spreadsheet, one row per place, with the copies in pull requests. The button says how many rows come. In the list of problems with a severity chosen, it doesn't: the list shows the problems whose most severe place has that severity, the file only the places that have it themselves. See [Exports](exports.md#findings-as-a-table-csv).
 
 Drag the divider next to the list to make the right side wider, or focus it and use the arrow keys (this browser keeps the width). The columns of the list work the same way: drag the edge between two column names, or focus it and use the arrow keys, and double-click it (or press Enter) to go back to automatic widths. **Expand** shows the right side alone at full width, and **Back to findings** or Esc brings the list back. From a finding's details, you go back to its places first.
 

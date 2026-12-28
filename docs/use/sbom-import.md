@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-28
 ---
 
 # Import an SBOM
@@ -10,12 +10,12 @@ Each import belongs to a **product**, such as `shop-api`. The next SBOM of the s
 
 ## Import in the app
 
-In **Scans**, pick **Import SBOM**, choose the file and select **Import**. **Product** is optional: left empty, Berite takes the name from the SBOM, for a product you haven't imported yet. If that product has imports already, Berite refuses the file at **Product** and fills the field with the name: select **Import** again to add the file as the product's next version. The field suggests the products you imported before.
+In **Scans**, pick **Import SBOM**, choose the file and select **Import**. **Product** is optional: left empty, Berite takes the name from the SBOM, for a product you haven't imported yet. If that product has imports already, Berite refuses the file at **Product** and fills the field with the name: select **Import** again to add the file as the product's next version. The field suggests the products you imported before. A [CSV table](#import-a-table-csv) names no product, so type one: without it, the app sends nothing and asks for the name.
 
 <a href="../assets/screens/scan-start-sbom-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-sbom-mobile-light.webp 1.5x"><img src="../assets/screens/scan-start-sbom-light.webp#only-light" alt="The Start scan form with Import SBOM selected, the file shop-api-1.6.0.cdx.json chosen and shop-api typed under Product"></picture></a>
 <a href="../assets/screens/scan-start-sbom-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-sbom-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-start-sbom-dark.webp#only-dark" alt="The Start scan form with Import SBOM selected, the file shop-api-1.6.0.cdx.json chosen and shop-api typed under Product"></picture></a>
 
-The import then runs like a scan. The scans list shows it as **shop-api (SBOM)**, and the scan page has a line with the product, its version, the format and the number of components, for example "shop-api 1.6.0 · CycloneDX 1.6 · 1 component".
+The import then runs like a scan. The scans list shows it as **shop-api (SBOM)**, and the scan page has a line with the product, its version, the format and the number of components, for example "shop-api 1.6.0 · CycloneDX 1.6 · 1 component". For a CSV it has no versions: "shop-api · CSV · 6 components (1 without a package URL, not checked)". If Berite ignored columns of a CSV, the line above the scans list names them, such as "1 column ignored: supplier."
 
 ## Import with the API
 
@@ -38,6 +38,7 @@ Add `?name=shop-api` to set the product yourself. [Imports](../api/imports.md#sb
 |---|---|
 | CycloneDX JSON 1.4 to 1.7 | `application/vnd.cyclonedx+json` |
 | SPDX JSON 2.2 or 2.3 | `application/spdx+json` |
+| A [CSV table](#import-a-table-csv) | `text/csv` |
 
 A file can be up to 50 MiB and 100,000 components, with at most 8 MiB of groups, names and versions, 100,000 license ids and 4 MiB of license text in all. CycloneDX XML, SPDX tag-value and SPDX 3 are refused with a message that says which format to export instead.
 
@@ -46,6 +47,58 @@ Matches of one vulnerability in several versions of a package merge into one fin
 Berite keeps only each component's type, group, name, version, package URL, CPE and licenses. Nested components count as components. File entries are left out, and so is the product itself. The file you sent isn't stored, and Berite never fetches a URL it names.
 
 Vulnerabilities of an OS package (apk, deb, rpm) are published for its source package: `libc6` is matched as `glibc`. Syft writes the source package in the package URL (`upstream=glibc`). Trivy writes it in a property of the component instead, so Berite reads that one property (`aquasecurity:trivy:SrcName`, with its version) from a CycloneDX file and adds it to the package URL the same way. Trivy's SPDX files don't have it in a field Berite reads, so for OS packages a Trivy SPDX file finds fewer vulnerabilities than Trivy's CycloneDX or Syft's SBOM of the same image.
+
+## Import a table (CSV)
+
+If all you have is a list of components, in a spreadsheet for example, save it as CSV and import that. The first row names the columns, and each row after it is one component. This is [shop-api.csv](../assets/shop-api.csv):
+
+```csv
+name,version,ecosystem,group,purl,licenses,supplier
+lodash,4.17.20,npm,,,MIT,
+core,7.0.0,npm,'@babel,,MIT,
+log4j-core,2.14.1,maven,org.apache.logging.log4j,,Apache-2.0,
+Django,4.2.1,pypi,,,BSD-3-Clause,
+libssl3,3.3.2-r0,,,pkg:apk/alpine/libssl3@3.3.2-r0?distro=alpine-3.20.3&upstream=openssl,Apache-2.0,
+vendor-sdk,3.2.0,,,,,ACME
+```
+
+```console
+$ curl -s -H "$auth" -H 'Content-Type: text/csv' --data-binary @shop-api.csv 'http://127.0.0.1:8080/v1/imports?name=shop-api'
+{"components":6,"id":1,"ignored_columns":["supplier"],"product":"shop-api","status":"queued","without_purl":1}
+```
+
+This import found 91 vulnerabilities in five of the six components. `vendor-sdk` has no package URL and no ecosystem, so it was not checked.
+
+**The columns that matter most are `purl`, or `ecosystem` with `name` and `version`.** Without them, nothing can be checked for vulnerabilities.
+
+| Column | What to write |
+|---|---|
+| `name` | The component's name. The only column you need |
+| `version` | Its version |
+| `purl` | Its package URL, such as `pkg:npm/lodash@4.17.20` |
+| `ecosystem` | For a row without a package URL: `cargo`, `composer`, `gem`, `golang`, `maven`, `npm`, `nuget` or `pypi`. Berite builds the package URL from it, the group, the name and the version |
+| `group` | The npm scope, the Maven group id or the Composer vendor. Maven and Composer packages need one |
+| `licenses` | SPDX ids or expressions. Put ` | ` between several, and write a `|` that is part of a license's name as `||` |
+| `type`, `cpe` | As in CycloneDX. No type means `library` |
+
+- The columns can be in any order, in upper or lower case. A column with another name is ignored, and the answer lists it in `ignored_columns`.
+- The separator can be a comma or a semicolon, which Excel writes in many countries.
+- The file must be UTF-8. In Excel, save it as **CSV UTF-8 (Comma delimited)**.
+- Spreadsheets change what looks like a number or a date: version `1.10` becomes `1.1`. Format the version column as text before you fill it in.
+- Put the version in its own column, without `==` or `^`. With `==4.2.1`, or with the name `lodash@4.17.20` and no version, vulnerabilities are missed and nothing says so.
+- Write npm names and Go module paths with their upper and lower case letters, such as `Haraka` and `github.com/Masterminds/goutils`. In lower case, their vulnerabilities can be missed.
+- A table without a component, such as only a header row, is refused, because it would mark every finding of the product fixed.
+- A CSV names no product, so `?name=` (**Product** in the app) is required.
+
+An error names the row as the spreadsheet counts it, with the header row as row 1:
+
+```console
+$ printf 'name;version;ecosystem\nlodash;4.17.20;npm\nrequests;2.19.0;python\n' > list.csv
+$ curl -s -H "$auth" -H 'Content-Type: text/csv' --data-binary @list.csv 'http://127.0.0.1:8080/v1/imports?name=shop-api'
+{"error":"invalid SBOM: row 3: ecosystem must be cargo, composer, gem, golang, maven, npm, nuget or pypi"}
+```
+
+A cell can start with a `'` in front of `=`, `+`, `-` or `@`, like `'@babel` above. It stops a spreadsheet from reading the cell as a formula, Berite's own [CSV export](exports.md#sbom-as-a-table-csv) writes it, and the import takes it away again.
 
 ## Name the product
 
@@ -110,12 +163,12 @@ $ curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/4 | jq -c '{path, findings, 
 {"path":"sbom://shop-api","findings":1,"new_findings":0,"fixed_findings":4,"sbom":{"format":"CycloneDX","product":"shop-api","version":"1.5.0","components":3,"spec_version":"1.6","without_purl":1,"previous_components":4}}
 ```
 
-An incomplete SBOM would mark real findings fixed. So when an SBOM lists fewer than half the components of the product's last one, the scan carries a warning, and the app shows it above the counts:
+An incomplete SBOM would mark real findings fixed. So when an SBOM lists fewer than half the components of the product's last one, or fewer than half of those with a package URL, the scan carries a warning, and the app shows it above the counts:
 
 <a href="../assets/screens/scan-sbom-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-sbom-mobile-light.webp 1.5x"><img src="../assets/screens/scan-sbom-light.webp#only-light" alt="Scan 5 of shop-api (SBOM): shop-api 1.6.0, CycloneDX 1.6, 1 component, and a warning that this SBOM lists 1 component where the last one listed 3, so findings missing from it were marked fixed; 1 finding fixed by this scan"></picture></a>
 <a href="../assets/screens/scan-sbom-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-sbom-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-sbom-dark.webp#only-dark" alt="Scan 5 of shop-api (SBOM): shop-api 1.6.0, CycloneDX 1.6, 1 component, and a warning that this SBOM lists 1 component where the last one listed 3, so findings missing from it were marked fixed; 1 finding fixed by this scan"></picture></a>
 
-In the API it is `sbom.warning`: "This SBOM lists 1 component, the last one listed 3. Findings missing from it were marked fixed." The fixes still happen. If the SBOM was incomplete, import a complete one under the same product: the findings come back, reopened.
+In the API it is `sbom.warning`: "This SBOM lists 1 component, the last one listed 3. Findings missing from it were marked fixed." If the components are still there but lost their package URLs, it says "This SBOM lists 0 components that can be checked, the last one listed 2." instead. The fixes still happen. If the SBOM was incomplete, import a complete one under the same product: the findings come back, reopened.
 
 ## VEX inside the SBOM
 
@@ -127,4 +180,4 @@ Berite keeps its own copy of each product's last SBOM. With [scheduled rescans](
 
 ## Download Berite's copy
 
-An import has the same three [exports](exports.md) as a scan. **Download SBOM** gives Berite's copy, normalised from your upload: CycloneDX 1.6 with the product and the components Berite matched, nothing else from your file.
+An import has the same [exports](exports.md) as a scan. **Download CycloneDX** gives Berite's copy, normalised from your upload: CycloneDX 1.6 with the product and the components Berite matched, nothing else from your file.

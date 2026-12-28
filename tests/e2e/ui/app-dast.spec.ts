@@ -170,7 +170,7 @@ test('keyboard only: Kind → DAST → first row → its detail → a reference 
   if (await ref.count()) await tabTo(page, ref);
 });
 
-test('scans list + scan detail show the target; DAST count; SARIF only; axe dark + light, 1280 + 375', async ({ page }) => {
+test('scans list + scan detail show the target; DAST count; no SBOM; axe dark + light, 1280 + 375', async ({ page }) => {
   const s = await dastScan(page);
   expect(s.path).toBeNull();
   expect(s.scanner).toBe('zap,nuclei');
@@ -183,9 +183,10 @@ test('scans list + scan detail show the target; DAST count; SARIF only; axe dark
   await page.goto(`/app/#/scans/${s.id}`);
   await expect(page.locator('main')).toContainText(TARGET);
   await expect(page.locator('.kpis')).toContainText(`${n}\u00a0DAST`);
-  await expect(page.getByRole('button', { name: 'Download SBOM' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Exports' }).getByRole('button')).toHaveText(['Download JSON', 'Download CSV']);
+  await expect(page.getByRole('heading', { name: 'SBOM', exact: true })).toHaveCount(0);
   await expect(page.getByText('No SBOM: a web app scan tests the running app')).toBeVisible();
-  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download SARIF' }).click()]);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download JSON' }).click()]);
   const log = JSON.parse(readFileSync((await dl.path())!, 'utf8'));
   type R = { suppressions?: unknown[]; locations: { physicalLocation: { artifactLocation: { uri: string } } }[] };
   const results: R[] = log.runs[0].results;

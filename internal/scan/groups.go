@@ -94,9 +94,8 @@ func (s *Service) Groups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	severity := r.URL.Query().Get("severity")
-	if severity != "" && !slices.Contains(severities, severity) {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "severity must be critical, high, medium, low or info"})
+	severity, ok := readSeverity(w, r)
+	if !ok {
 		return
 	}
 	f, ok := readFilter(w, r, limit, severity)

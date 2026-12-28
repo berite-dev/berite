@@ -49,21 +49,28 @@ watch(() => route.params.id, (id) => { if (id) load() }, { immediate: true })
 
 const done = computed(() => scan.value?.status === 'done')
 const mcpIgnored = computed(() => found.value?.filter((f) => viaMcp(f) === 'ignored').length ?? 0)
-const exports = [
-  { key: 'sbom', label: 'Download SBOM', what: 'CycloneDX JSON: every component the scan found.', upload: 'CycloneDX JSON: Berite’s copy, normalised from your upload; the components it matched.', image: 'CycloneDX JSON: every component the scan found, and the image’s certificates, keys and algorithms (CBOM).', ext: 'cdx.json' },
-  // converted from the CycloneDX SBOM when the scan finishes; older scans have none (404)
-  { key: 'spdx', label: 'Download SPDX', what: 'SPDX 2.3 JSON: the same components, for tools that read SPDX.', image: 'SPDX 2.3 JSON: the same components without the CBOM, for tools that read SPDX.', ext: 'spdx.json', gone: 'This scan is from before SPDX exports, so it has the CycloneDX SBOM only. Scan again to get an SPDX file.' },
-  { key: 'sarif', label: 'Download SARIF', what: 'SARIF 2.1.0: this scan’s findings, one result per finding with the scanners that found it.', ext: 'sarif' },
+const EXPORTS = [
+  { id: 'exports-sbom-h', title: 'SBOM', files: [
+    { key: 'sbom', label: 'Download CycloneDX', name: 'CycloneDX SBOM', what: 'CycloneDX JSON: every component the scan found.', upload: 'CycloneDX JSON: Berite’s copy, normalised from your upload; the components it matched.', image: 'CycloneDX JSON: every component the scan found, and the image’s certificates, keys and algorithms (CBOM).', ext: 'cdx.json' },
+    // converted from the CycloneDX SBOM when the scan finishes; older scans have none (404)
+    { key: 'spdx', label: 'Download SPDX', name: 'SPDX SBOM', what: 'SPDX 2.3 JSON: the same components, for tools that read SPDX.', image: 'SPDX 2.3 JSON: the same components without the CBOM, for tools that read SPDX.', ext: 'spdx.json', gone: 'This scan is from before SPDX exports. Scan again to get an SPDX file.' },
+    { key: 'sbom.csv', label: 'Download CSV', name: 'SBOM CSV', what: 'CSV: the same components as a table, for Excel and other spreadsheets.', image: 'CSV: the same components without the CBOM as a table, for Excel and other spreadsheets.', ext: 'sbom.csv' },
+  ] },
+  { id: 'exports-findings-h', title: 'Findings', files: [
+    { key: 'sarif', label: 'Download JSON', name: 'findings JSON', what: 'SARIF 2.1.0: this scan’s findings, one result per finding with the scanners that found it.', ext: 'sarif.json' },
+    { key: 'findings', label: 'Download CSV', name: 'findings CSV', what: 'CSV: the findings last seen in this scan as a table, for Excel and other spreadsheets.', ext: 'findings.csv' },
+  ] },
 ]
-// a DAST scan, a SARIF import and a cloud scan have no SBOM (the API answers 404); SARIF is their only export
-const shownExports = computed(() => exports.filter((x) => !((scan.value?.target || scan.value?.cloud || scan.value?.type === 'import') && x.key !== 'sarif')))
+// a DAST scan, a SARIF import and a cloud scan have no SBOM (the API answers 404), so they export only their findings
+const shownExports = computed(() => (scan.value?.target || scan.value?.cloud || scan.value?.type === 'import' ? EXPORTS.slice(1) : EXPORTS))
 async function save(x) {
   if (saving.value) return
   saving.value = x.key
   saveError.value = ''
-  try { await download(`/v1/scans/${scan.value.id}/${x.key}`, `${fileStem(scan.value)}.${x.ext}`) } catch (e) {
+  const { id } = scan.value
+  try { await download(x.key === 'findings' ? `/v1/findings.csv?scan=${id}` : `/v1/scans/${id}/${x.key}`, `${fileStem(scan.value)}.${x.ext}`) } catch (e) {
     if (e.status === 404 && x.gone) saveError.value = x.gone
-    else if (e.status !== 401) saveError.value = `Couldn't download the ${x.key.toUpperCase()}: ${e.message}.`
+    else if (e.status !== 401) saveError.value = `Couldn't download the ${x.name}: ${e.message}.`
   } finally { saving.value = '' }
 }
 
@@ -259,13 +266,17 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
       <div class="pair">
         <section class="panel pad" aria-labelledby="exports-h">
           <h2 id="exports-h">Exports</h2>
-          <ul class="exports">
-            <li v-for="x in shownExports" :key="x.key">
-              <button class="btn" :class="{ primary: x === shownExports[0] }" type="button" :disabled="!done" :aria-disabled="!!saving"
-                :aria-describedby="`${x.key}-what`" @click="save(x)">{{ saving === x.key ? 'Downloading…' : x.label }}</button>
-              <span :id="`${x.key}-what`" class="muted">{{ (scan?.sbom && x.upload) || (scan?.crypto && x.image) || x.what }}</span>
-            </li>
-          </ul>
+          <template v-for="part in shownExports" :key="part.id">
+            <h3 :id="part.id">{{ part.title }}</h3>
+            <!-- eslint-disable-next-line vuejs-accessibility/no-redundant-roles -- Safari drops a list without markers, and its name tells the two "Download CSV" apart -->
+            <ul class="exports" role="list" :aria-labelledby="part.id">
+              <li v-for="x in part.files" :key="x.key">
+                <button class="btn" :class="{ primary: x === shownExports[0].files[0] }" type="button" :disabled="!done" :aria-disabled="!!saving"
+                  :aria-describedby="`${x.key}-what`" @click="save(x)">{{ saving === x.key ? 'Downloading…' : x.label }}</button>
+                <span :id="`${x.key}-what`" class="muted">{{ (scan?.sbom && x.upload) || (scan?.crypto && x.image) || x.what }}</span>
+              </li>
+            </ul>
+          </template>
           <p v-if="scan && !done" class="muted note">{{ ['failed', 'canceled'].includes(scan.status) ? `A ${scan.status} scan has nothing to export.` : 'The exports are ready when the scan is done.' }}</p>
           <p v-else-if="scan?.target" class="muted note">No SBOM: a web app scan tests the running app, not the components it is built from.</p>
           <p v-else-if="scan?.cloud" class="muted note">No SBOM: this scan checks the {{ scan.cloud === 'kubernetes' ? 'cluster' : 'account' }}’s settings, not the components of any software.</p>

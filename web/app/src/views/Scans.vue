@@ -23,11 +23,11 @@ const MODES = [['path', 'Directory'], ['target', 'Web app URL'], ['image', 'Cont
 const provider = computed(() => ({ cloud: cloud.value, kubernetes: 'kubernetes' })[mode.value]) // the API's `cloud`; undefined in the other modes
 const FIELD = { path: 'Directory', target: 'URL', image: 'Image' }
 // Import SARIF: a file from any tool, into a directory ('' = type one) or a registered repo (its default branch)
-// Import SBOM: a CycloneDX or SPDX JSON file, under a product ('' = the name inside the SBOM)
+// Import SBOM: a CycloneDX or SPDX JSON file, or a CSV, under a product ('' = the name inside the SBOM; a CSV has none)
 const MAX = { import: 20 * 1048576, sbom: 50 * 1048576 } // the API's caps (413 above them)
 const file = ref(null)
 const into = ref('')
-const pickFile = (e) => {
+const pickFile = (e) => { // on cancel too: that is what choosing the same file again sends, and it may have changed
   file.value = e.target.files[0] ?? null
   startError.value = file.value?.size > MAX[mode.value] ? `This file is ${bytes(file.value.size)}; the limit is ${MAX[mode.value] / 1048576}\u00a0MiB.` : ''
 }
@@ -148,23 +148,33 @@ async function submitImport(p) {
   }
 }
 
+const unused = ref({}) // the last SBOM import's scan id and, as text, the columns of its CSV that Berite ignored
 async function submitSbom(name) {
   if (!file.value || file.value.size > MAX.sbom || starting.value) return
   starting.value = true
   startError.value = ''
   try {
-    const type = sbomType(await file.value.slice(0, 65536).text())
-    const { id, product, components, without_purl: bare } = await importFile(name ? { name } : {}, file.value, type)
+    // Chromium doesn't read a file that was edited after it was chosen, which is what an error naming a row asks for
+    const head = await file.value.slice(0, 65536).text().catch(() => { throw new Error('it has changed since you chose it. Choose it again') })
+    const type = sbomType(head, file.value.name)
+    if (type === 'text/csv' && !name) {
+      startError.value = 'A CSV file names no product. Type a name under Product.'
+      document.getElementById('scan-product').focus()
+      return
+    }
+    const { id, product, components, without_purl: bare, ignored_columns: cols = [] } = await importFile(name ? { name } : {}, file.value, type)
     mine.value = id
     path.value = ''
     await refresh().catch(() => {}) // as in submit(): the import is in
     live.value = `Import ${id} of ${file.value.name} as ${product}: ${plural(components, 'component')}${bare ? `, ${bare.toLocaleString('en')} without a package URL` : ''}, queued.`
+    // ten at most: a file can have thousands
+    unused.value = { id, text: cols.length ? `${plural(cols.length, 'column')} ignored: ${cols.slice(0, 10).join(', ')}${cols.length > 10 ? ` and ${(cols.length - 10).toLocaleString('en')} more` : ''}.` : '' }
     kick()
   } catch (e) {
     // the API's 400 at the field ("invalid SBOM: specVersion must be …"); an SBOM that names no product needs the field
     // an SBOM naming a product that has imports: Product gets that name, so a second Import adds it as a version on purpose
     path.value = e.message.match(/^this SBOM names an existing product, (.*); pass \?name=\1 to add a version of it$/)?.[1] ?? path.value
-    if (e.status !== 401) startError.value = `Couldn't import the file: ${e.message.replace(/^give \?name=: (.*)/, '$1. Type a name under Product').replace(/; pass \?name=.* to add a version of it$/, '. Product now has its name: import again to add this file as a version of it')}.`
+    if (e.status !== 401) startError.value = `Couldn't import the file: ${e.message.replace(/^give \?name=: (.*)/, '$1. Type a name under Product').replace(/; pass \?name=.* to add a version of it$/, '. Product now has its name: import again to add this file as a version of it')}.`.replace('?.', '?')
   } finally {
     starting.value = false
   }
@@ -235,15 +245,17 @@ const summary = computed(() => {
         </template>
         <template v-else-if="mode === 'sbom'">
           <label for="scan-file">SBOM file</label>
-          <input id="scan-file" type="file" name="sbom" class="file span" accept=".json,application/vnd.cyclonedx+json,application/spdx+json" required
-            aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError && !productError ? 'true' : null" @change="pickFile">
+          <input id="scan-file" type="file" name="sbom" class="file span" accept=".json,.csv,application/vnd.cyclonedx+json,application/spdx+json,text/csv" required
+            aria-describedby="scan-path-hint scan-csv-hint scan-start-error" :aria-invalid="startError && !productError ? 'true' : null" @change="pickFile" @cancel="pickFile">
           <label for="scan-product">Product</label>
           <input id="scan-product" v-model="path" name="name" class="input" list="scan-paths" autocomplete="off" spellcheck="false" maxlength="200"
             aria-describedby="scan-path-hint scan-start-error" :aria-invalid="productError ? 'true' : null">
           <datalist id="scan-paths"><option v-for="p in known" :key="p" :value="p" /></datalist>
           <button class="btn primary" type="submit" :aria-disabled="starting">{{ starting ? 'Importing…' : 'Import' }}</button>
-          <p id="scan-path-hint" class="hint"><template v-if="file">{{ file.name }}: {{ bytes(file.size) }}. </template>CycloneDX or SPDX JSON, up to 50&nbsp;MiB. An empty Product takes the name inside the SBOM, if no import has that name yet.
+          <p id="scan-path-hint" class="hint"><template v-if="file">{{ file.name }}: {{ bytes(file.size) }}. </template>CycloneDX or SPDX JSON, or a CSV table, up to 50&nbsp;MiB. An empty Product takes the name inside the SBOM, if no import has that name yet; a CSV has none, so type one.
             Give every version of a product the same name, without the version: the next SBOM then marks what it no longer lists as fixed.</p>
+          <p id="scan-csv-hint" class="hint">The first row of a CSV names its columns. <code>name</code> is required; <code>version</code>, <code>purl</code>, <code>ecosystem</code>, <code>group</code>, <code>licenses</code>, <code>type</code> and <code>cpe</code> count too.
+            A row without <code>purl</code> or <code>ecosystem</code> can’t be checked for vulnerabilities. <a href="/docs/use/sbom-import/#import-a-table-csv">What goes in each column</a>, <a href="/docs/assets/shop-api.csv" download>example file</a></p>
         </template>
         <template v-else-if="mode === 'cloud'">
           <label for="scan-cloud">Provider</label>
@@ -271,7 +283,8 @@ const summary = computed(() => {
       </form>
     </div>
 
-    <p class="live" aria-live="polite">{{ live }}</p>
+    <!-- the ignored columns stay while the text before them follows the import -->
+    <p class="live" aria-live="polite">{{ live }}<span v-if="unused.text && unused.id === mine">{{ ` ${unused.text}` }}</span></p>
 
     <p v-if="error" class="banner" role="alert">{{ error }} <button class="link" type="button" @click="load">Retry</button></p>
 

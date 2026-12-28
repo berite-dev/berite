@@ -217,7 +217,7 @@ func TestSBOMImport(t *testing.T) {
 		{"SPDX tag-value", "", "text/spdx", "SPDXVersion: SPDX-2.3", 415, "SPDX tag-value is not supported; export SPDX 2.3 JSON"},
 		{"SPDX 3 JSON-LD type", "", "application/ld+json", `{}`, 415, "SPDX 3 is not supported yet; export SPDX 2.3 JSON"},
 		{"SPDX 3 JSON-LD body", "name=x", "application/spdx+json", `{"@context":"https://spdx.org/rdf/3.0.1/spdx-context.jsonld","@graph":[]}`, 400, "SPDX 3 is not supported yet"},
-		{"text/plain", "", "text/plain", cyclone, 415, "Content-Type must be application/sarif+json, application/json, application/vnd.cyclonedx+json or application/spdx+json"},
+		{"text/plain", "", "text/plain", cyclone, 415, "Content-Type must be application/sarif+json, application/json, application/vnd.cyclonedx+json, application/spdx+json or text/csv"},
 		{"over 50 MiB", "name=x", "application/vnd.cyclonedx+json", `{"bomFormat":"CycloneDX",` + strings.Repeat(" ", 50<<20) + `"components":[]}`, 413, "SBOM body over 50 MiB"},
 		{"too deep", "name=x", "application/vnd.cyclonedx+json", `{"bomFormat":"CycloneDX","x":` + strings.Repeat("[", 64), 400, "JSON nested deeper than 64 levels"},
 		{"bad purl", "name=x", "application/vnd.cyclonedx+json", strings.Replace(cyclone, `"a"`, `"a","purl":"pkg:npm/../../etc"`, 1), 400, "components[0].purl is not a valid package URL"},
