@@ -20,7 +20,7 @@ BERITE_BLOB_DIR=$work/blobs
 SCAN_UID=$(id -u)
 SCAN_GID=$(id -g)
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
-COMPOSE_PROFILES=git,cloud,artemis
+COMPOSE_PROFILES=git,cloud,artemis,registry
 EOF
 dc() { docker compose --env-file "$work/.env" "$@"; }
 trap 'dc down -v >/dev/null 2>&1; rm -r "$work"' EXIT

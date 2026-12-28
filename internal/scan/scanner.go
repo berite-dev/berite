@@ -133,15 +133,23 @@ func (f *stdlibFix) flush() error {
 // sarifTools is every scanner that produces findings, in the order of a SARIF result's properties.sources.
 var sarifTools = []*scanner{&gitleaks, &betterleaks, &grype, &osv, &trivy, &grant, &zap, &nuclei, &artemis, &artemisInject, &nucleiActive, &bandit, &gosec, &opengrep, &prowler, &kubescape}
 
+// fetchImage downloads one image from a registry as a file (deploy/fetch); BERITE_FETCH_IMAGE overrides it.
+const fetchImage = "berite-fetch:0.22.1-b1"
+
 // SandboxImages is every image a sandbox can run: per scanner name the override in images (BERITE_*_IMAGE, as the
-// worker and dbupdate read them) or else the default. docker-guard creates containers from these only.
+// worker and dbupdate read them) or else the default. docker-guard creates containers from these only. New ones go
+// last: the start check on Kubernetes takes the first two by place.
 func SandboxImages(images map[string]string) []string {
 	out := []string{cmp.Or(images["git"], gitImage)}
 	for _, sc := range slices.Concat(sarifTools, []*scanner{&syft, &govulncheck}) {
 		out = append(out, cmp.Or(images[sc.name], sc.image))
 	}
-	return out
+	return append(out, FetchImage(images))
 }
+
+// FetchImage is the download image, with the override in images: docker-guard lets only this one on
+// BERITE_FETCH_NETWORK.
+func FetchImage(images map[string]string) string { return cmp.Or(images["fetch"], fetchImage) }
 
 // Gitleaks v8.30.1 (MIT), our own build (deploy/gitleaks). No registry in the name on purpose; a missing image fails
 // the scan, it is never pulled. --redact keeps secret values out of the report and the container log; --exit-code 0

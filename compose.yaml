@@ -45,6 +45,7 @@ x-images: &images
   BERITE_GIT_IMAGE: ${BERITE_GIT_IMAGE:-${BERITE_REGISTRY-}berite-git:2.56.1}
   BERITE_PROWLER_IMAGE: ${BERITE_PROWLER_IMAGE:-${BERITE_REGISTRY-}berite-prowler:5.55.0-b1}
   BERITE_KUBESCAPE_IMAGE: ${BERITE_KUBESCAPE_IMAGE:-${BERITE_REGISTRY-}berite-kubescape:4.0.23-b1}
+  BERITE_FETCH_IMAGE: ${BERITE_FETCH_IMAGE:-${BERITE_REGISTRY-}berite-fetch:0.22.1-b1}
 
 x-app: &app
   <<: *hardening
@@ -260,19 +261,27 @@ services:
     tmpfs: [/tmp]
     mem_limit: 256m
     environment: { KS_OFFLINE: "true" }
+  # Downloads one image from a registry as a file (deploy/fetch), for scans of registry images. Here it only prints its
+  # usage, offline. Bump the -b<n> on every change of the program (and BERITE_FETCH_IMAGE above with it).
+  fetch:
+    <<: *scanner
+    profiles: [registry]
+    build: deploy/fetch
+    image: ${BERITE_REGISTRY-}berite-fetch:0.22.1-b1
+    command: [-h]
 
   # The only ways out for Git providers: CONNECT proxies (Tinyproxy), one per side. git-proxy, for clone
   # sandboxes on `git`, lets through exactly github.com:443 + BERITE_GITLAB_URL's host (+ BERITE_GITEA_URL's, if set);
   # git-api-proxy, for the worker's PR/MR feedback on `git-feedback`, exactly api.github.com:443 + those hosts (on 443
-  # + those URLs' ports). Any other name, IP or port gets 403 before it connects. Only these, cloud-proxy, ai-proxy and
-  # dbupdate are on `egress`. Off unless the
+  # + those URLs' ports). Any other name, IP or port gets 403 before it connects. Only these, cloud-proxy, ai-proxy,
+  # fetch-proxy and dbupdate are on `egress`. Off unless the
   # `git` profile is on (COMPOSE_PROFILES=git in .env): without it repo scans fail clone_failed. README "What leaves
   # your network". Log: one line per request, method + host:port (never headers).
   git-proxy: &git-proxy
     <<: *hardening
     build: deploy/git-proxy
     # Tinyproxy version + -b<n>, bumped on every entrypoint.sh change: `up` without --build then can't reuse an old image.
-    image: ${BERITE_REGISTRY-}berite-git-proxy:1.11.3-b12
+    image: ${BERITE_REGISTRY-}berite-git-proxy:1.11.3-b13
     profiles: [git]
     environment:
       BERITE_PROXY_ROLE: clone
@@ -316,6 +325,16 @@ services:
       BERITE_PROXY_ROLE: ai
       BERITE_AI_BASE_URL: ${BERITE_AI_BASE_URL:-}
     networks: [ai, egress]
+  # The only way out for downloads of registry images (same image, role `fetch`): CONNECT to exactly BERITE_HARBOR_URL's
+  # host:port (+ BERITE_HARBOR_STORAGE_URL's, if set). It never gets the login. Off unless the `registry` profile is on.
+  fetch-proxy:
+    <<: *git-proxy
+    profiles: [registry]
+    environment:
+      BERITE_PROXY_ROLE: fetch
+      BERITE_HARBOR_URL: ${BERITE_HARBOR_URL:-}
+      BERITE_HARBOR_STORAGE_URL: ${BERITE_HARBOR_STORAGE_URL:-}
+    networks: [fetch, egress]
 
   # The api's only Docker access, a filter on the host socket: GET /images/{ref}/json (image-scan lookup), every
   # other call 403 (deploy/docker-proxy/haproxy.cfg). It serves a unix socket in the docker-proxy volume, which only
@@ -340,7 +359,8 @@ services:
   # The only service with the Docker socket. worker and dbupdate reach Docker only through its unix sockets, each in
   # its own volume (docker-guard, docker-guard-dbupdate) mounted into that one client: just the calls they make,
   # every container-create body checked (the images above, non-root, read-only root, CapDrop ALL, no host namespaces,
-  # network none or the internal dast/git/cloud networks, mounts only under the scan root, vulndb and blobs; vulndb
+  # network none or the internal dast/git/cloud/fetch networks, the download image on fetch only and no other there,
+  # mounts only under the scan root, vulndb and blobs; vulndb
   # read-only but for dbupdate's grype.new, on dbupdate's socket only), and only on containers it created. It reads
   # the same image, network and dir settings as the worker, and sees those dirs read-only at the same paths to
   # resolve symlinks in bind sources.
@@ -376,6 +396,7 @@ services:
       BERITE_DAST_NETWORK: ${BERITE_DAST_NETWORK:-berite_dast}
       BERITE_GIT_NETWORK: ${BERITE_GIT_NETWORK:-berite_git}
       BERITE_CLOUD_NETWORK: ${BERITE_CLOUD_NETWORK:-berite_cloud}
+      BERITE_FETCH_NETWORK: ${BERITE_FETCH_NETWORK:-berite_fetch}
     volumes:
       - { type: bind, source: "${DOCKER_SOCKET:-/var/run/docker.sock}", target: /var/run/docker.sock, bind: { create_host_path: false } }
       - docker-guard:/run/docker-guard
@@ -479,6 +500,9 @@ services:
       BERITE_CHAT_USERS: ${BERITE_CHAT_USERS:-} # user ids that may start scans
       BERITE_PUBLIC_URL: ${BERITE_PUBLIC_URL:-} # links in chat replies; same value on worker
       BERITE_TAIGA_URL: ${BERITE_TAIGA_URL:-} # Send to Taiga, the same way
+      # Registry images: fetch-proxy's two hosts, for the api's list of what this install reaches (/v1/outbound).
+      BERITE_HARBOR_URL: ${BERITE_HARBOR_URL:-}
+      BERITE_HARBOR_STORAGE_URL: ${BERITE_HARBOR_STORAGE_URL:-}
       BERITE_DOCKER_SOCKET: /run/docker-proxy/docker.sock # image-scan lookup, through docker-proxy only
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -518,6 +542,7 @@ services:
       git: { condition: service_completed_successfully }
       prowler: { condition: service_completed_successfully, required: false } # only with the cloud profile
       kubescape: { condition: service_completed_successfully, required: false } # only with the cloud profile
+      fetch: { condition: service_completed_successfully, required: false } # only with the registry profile
       # required false: skipped without the artemis profile. With it, `up --wait` still fails on a failed check.
       artemis: { condition: service_completed_successfully, required: false }
       ai-proxy: { condition: service_started, required: false } # only with the ai profile
@@ -659,7 +684,7 @@ networks:
   front:
     driver_opts:
       com.docker.network.bridge.enable_ip_masquerade: "false" # port publishing works, outbound NAT doesn't
-  egress: {} # dbupdate + git-proxy + git-api-proxy + cloud-proxy + ai-proxy only
+  egress: {} # dbupdate + git-proxy + git-api-proxy + cloud-proxy + ai-proxy + fetch-proxy only
   # DAST scanners <-> allow-listed targets, nothing else. internal = no route off the bridge (no internet, LAN,
   # docker0 or outside DNS); inhibit_ipv4 = the bridge gateway has no address, so the host and its ports are
   # unreachable too. Targets join it from their own compose project (README "DAST: only scan what you own").
@@ -687,6 +712,13 @@ networks:
   # no DNS for outside names. The cloud API is reachable only as a CONNECT through cloud-proxy.
   cloud:
     name: ${BERITE_CLOUD_NETWORK:-berite_cloud}
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+  # The download container of registry images + fetch-proxy only, same shape as git; exists only with the `registry`
+  # profile. docker-guard lets no other image join it, and the download image join nothing else.
+  fetch:
+    name: ${BERITE_FETCH_NETWORK:-berite_fetch}
     internal: true
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"

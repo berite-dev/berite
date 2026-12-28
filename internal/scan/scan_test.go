@@ -421,3 +421,15 @@ func TestUnknownNames(t *testing.T) {
 		}
 	}
 }
+
+// The sandbox may run the download image, and BERITE_FETCH_IMAGE overrides it. The Kubernetes start check takes the
+// first two images by place (sandboxChecks in cmd/berite, CheckPolicy): the git image, then a scanner's.
+func TestSandboxImages(t *testing.T) {
+	got := SandboxImages(nil)
+	if got[0] != gitImage || got[1] != gitleaks.image {
+		t.Errorf("the first two images are %q, want git's and Gitleaks'", got[:2])
+	}
+	if !slices.Contains(got, fetchImage) || !slices.Contains(SandboxImages(map[string]string{"fetch": "f:test"}), "f:test") {
+		t.Error("SandboxImages lacks the download image")
+	}
+}

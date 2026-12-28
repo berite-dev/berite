@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -429,7 +430,7 @@ func TestGuardSockets(t *testing.T) {
 	})
 	img := scan.SandboxImages(nil)[0]
 	guard := func(own string, exact ...string) *dockerguard.Guard {
-		return dockerguard.New(up, []string{img}, nil, nil, dockerguard.Vol{Dir: dir + "/blob", Name: "p_blobs"}, dockerguard.Vol{Dir: vdb, Name: "p_vulndb"}, exact, own)
+		return dockerguard.New(up, []string{img}, nil, dockerguard.Only{}, nil, dockerguard.Vol{Dir: dir + "/blob", Name: "p_blobs"}, dockerguard.Vol{Dir: vdb, Name: "p_vulndb"}, exact, own)
 	}
 	ended, end := context.WithCancel(context.Background())
 	end() // without the check, both would serve and stop at once
@@ -665,5 +666,28 @@ func TestServeDrains(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("serve still running 15 s after the stop")
+	}
+}
+
+// Every image compose.yaml hands the worker and docker-guard (BERITE_*_IMAGE) is one a sandbox may run.
+func TestImages(t *testing.T) {
+	b, err := os.ReadFile("../../compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, _ := strings.Cut(string(b), "\nx-images: &images\n")
+	list, _, _ = strings.Cut(list, "\n\n")
+	names := regexp.MustCompile(`(?m)^  (BERITE_[A-Z]+_IMAGE):`).FindAllStringSubmatch(list, -1)
+	for _, n := range names {
+		t.Setenv(n[1], n[1])
+	}
+	got := scan.SandboxImages(images())
+	for _, n := range names {
+		if !slices.Contains(got, n[1]) {
+			t.Errorf("%s is not read", n[1])
+		}
+	}
+	if !slices.Contains(got, "BERITE_FETCH_IMAGE") {
+		t.Errorf("compose.yaml sets no BERITE_FETCH_IMAGE: %q", names)
 	}
 }

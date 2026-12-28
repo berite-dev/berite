@@ -81,6 +81,9 @@ type volumeOptions struct {
 	Subpath string
 }
 
+// Only is an image that runs on one network and nowhere else, and that network, where no other image runs.
+type Only struct{ Image, Network string }
+
 // Vol is a named volume and the dir it is mounted at in the guard, the worker and dbupdate (the same path in all).
 type Vol struct{ Dir, Name string }
 
@@ -93,6 +96,7 @@ type vol struct {
 // the exact paths, dbupdate's grype.new) or under one of ro (read-only bind mounts only).
 type Guard struct {
 	images, networks, ro, exact []string
+	only                        Only
 	vols                        []vol
 	deny                        []int // the guard's supplementary groups (docker): never a sandbox's gid
 	sem                         chan struct{}
@@ -104,8 +108,9 @@ type Guard struct {
 // New builds a guard that forwards to upstream (the real Docker socket). Roots are resolved here (Abs +
 // EvalSymlinks); one that doesn't exist is left out, so mounts under it are refused. An exact path need not exist
 // yet: only its parent is resolved, and a source matches it only if the path itself is no symlink. own is the Label
-// value the guard sets and accepts: one per socket, so a client controls only the containers it created.
-func New(upstream http.RoundTripper, images, networks, ro []string, blobs, vulndb Vol, exact []string, own string) *Guard {
+// value the guard sets and accepts: one per socket, so a client controls only the containers it created. only's image
+// and network must be in images and networks too.
+func New(upstream http.RoundTripper, images, networks []string, only Only, ro []string, blobs, vulndb Vol, exact []string, own string) *Guard {
 	resolve := func(roots []string) (out []string) {
 		for _, r := range roots {
 			if r == "" {
@@ -123,7 +128,7 @@ func New(upstream http.RoundTripper, images, networks, ro []string, blobs, vulnd
 		}
 		return out
 	}
-	g := &Guard{images: images, networks: networks, ro: resolve(ro), sem: make(chan struct{}, maxCreates), own: own, up: &http.Client{Transport: upstream}}
+	g := &Guard{images: images, networks: networks, only: only, ro: resolve(ro), sem: make(chan struct{}, maxCreates), own: own, up: &http.Client{Transport: upstream}}
 	for _, v := range []Vol{blobs, vulndb} {
 		for _, r := range resolve([]string{v.Dir}) {
 			g.vols = append(g.vols, vol{r, v.Name, v == blobs})
@@ -465,6 +470,9 @@ func (g *Guard) check(ctx context.Context, b *createBody) error {
 		if k != "io.berite.sandbox" && k != "io.berite.worker" {
 			return fmt.Errorf("A13: label %q not allowed", k)
 		}
+	}
+	if (b.Image == g.only.Image) != (h.NetworkMode == g.only.Network) {
+		return fmt.Errorf("A7: image %q must not run on network %q", b.Image, h.NetworkMode)
 	}
 	if h.NetworkMode == "none" {
 		if !b.NetworkDisabled {

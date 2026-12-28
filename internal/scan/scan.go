@@ -102,6 +102,8 @@ type Service struct {
 	Chat Chat
 	// Send to Taiga (taiga.go): the URL in both roles ("" = off), the token and CA in the worker only.
 	Taiga Taiga
+	// Registry images (outbound.go): the hosts GET /v1/outbound lists; empty = off.
+	Registry Registry
 }
 
 // Create handles POST /v1/scans {"path": "...", "include_untracked": false}, {"target": "http(s)://…"},

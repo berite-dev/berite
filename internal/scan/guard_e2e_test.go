@@ -44,7 +44,7 @@ func guardSock(t *testing.T, ctx context.Context, images []string, root, blobs, 
 		return dockerguard.Vol{Dir: dir, Name: name}
 	}
 	sock := filepath.Join(t.TempDir(), "g.sock")
-	g := dockerguard.New(docker.Transport("/var/run/docker.sock"), images, []string{"berite_dast"},
+	g := dockerguard.New(docker.Transport("/var/run/docker.sock"), images, []string{"berite_dast"}, dockerguard.Only{},
 		[]string{root, "/dev/null"}, vol(blobs), vol(vulndb), []string{filepath.Join(vulndb, "grype.new")}, "1")
 	gctx, stop := context.WithCancel(ctx)
 	t.Cleanup(stop)
@@ -188,7 +188,7 @@ func TestDASTNetworkIPv6E2E(t *testing.T) {
 		dockerAPI(t, ctx, "POST", "/containers/"+c.Id+"/start", nil, nil)
 	}
 	sock := filepath.Join(t.TempDir(), "g.sock")
-	go dockerguard.Serve(ctx, sock, dockerguard.New(docker.Transport("/var/run/docker.sock"), nil, []string{network}, nil,
+	go dockerguard.Serve(ctx, sock, dockerguard.New(docker.Transport("/var/run/docker.sock"), nil, []string{network}, dockerguard.Only{}, nil,
 		dockerguard.Vol{}, dockerguard.Vol{}, nil, "1"))
 	for i := 0; i < 50; i++ {
 		if _, err := os.Stat(sock); err == nil {
