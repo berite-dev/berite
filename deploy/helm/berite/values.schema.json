@@ -46,7 +46,8 @@
         "opengrep": {"$ref": "#/definitions/image"},
         "git": {"$ref": "#/definitions/image"},
         "prowler": {"$ref": "#/definitions/image"},
-        "kubescape": {"$ref": "#/definitions/image"}
+        "kubescape": {"$ref": "#/definitions/image"},
+        "fetch": {"$ref": "#/definitions/image"}
       }
     },
     "podSecurity": {

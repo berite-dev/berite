@@ -170,6 +170,9 @@ func run(ctx context.Context, role string) error {
 	if svc.Taiga, err = scan.NewTaiga(os.Getenv); err != nil { // the same for BERITE_TAIGA_*
 		return err
 	}
+	if svc.Registry, err = scan.NewRegistry(os.Getenv); err != nil { // the api lists its hosts in GET /v1/outbound
+		return err
+	}
 	// Both roles read the rescan interval (the worker rescans, the api shows next_rescan_at); "" = off.
 	if svc.RescanInterval, err = rescanInterval(os.Getenv("BERITE_RESCAN_INTERVAL")); err != nil {
 		return err
@@ -703,7 +706,8 @@ func images() map[string]string {
 		"artemis": os.Getenv("BERITE_ARTEMIS_IMAGE"), "artemis-inject": os.Getenv("BERITE_ARTEMIS_IMAGE"), // one image, two runs
 		"nuclei-active": os.Getenv("BERITE_NUCLEI_IMAGE"), "bandit": os.Getenv("BERITE_BANDIT_IMAGE"),
 		"gosec": os.Getenv("BERITE_GOSEC_IMAGE"), "opengrep": os.Getenv("BERITE_OPENGREP_IMAGE"),
-		"govulncheck": os.Getenv("BERITE_GOVULNCHECK_IMAGE"), "prowler": os.Getenv("BERITE_PROWLER_IMAGE"), "kubescape": os.Getenv("BERITE_KUBESCAPE_IMAGE")}
+		"govulncheck": os.Getenv("BERITE_GOVULNCHECK_IMAGE"), "prowler": os.Getenv("BERITE_PROWLER_IMAGE"), "kubescape": os.Getenv("BERITE_KUBESCAPE_IMAGE"),
+		"fetch": os.Getenv("BERITE_FETCH_IMAGE")}
 }
 
 // dockerGuard is the docker-guard role: the only process with the Docker socket (BERITE_DOCKER_SOCKET here is
@@ -720,9 +724,11 @@ func dockerGuard(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	fetch := dockerguard.Only{Image: scan.FetchImage(images()), Network: env("BERITE_FETCH_NETWORK", "berite_fetch")}
 	return serveGuards(ctx, func(own string, exact ...string) *dockerguard.Guard {
 		return dockerguard.New(up, scan.SandboxImages(images()),
-			[]string{env("BERITE_DAST_NETWORK", "berite_dast"), env("BERITE_GIT_NETWORK", "berite_git"), env("BERITE_CLOUD_NETWORK", "berite_cloud")},
+			[]string{env("BERITE_DAST_NETWORK", "berite_dast"), env("BERITE_GIT_NETWORK", "berite_git"), env("BERITE_CLOUD_NETWORK", "berite_cloud"), fetch.Network},
+			fetch,
 			append([]string{os.Getenv("BERITE_SCAN_ROOT"), os.Getenv("BERITE_OPENGREP_RULES"), modcache, "/dev/null"},
 				fileRoots(os.Getenv("BERITE_GCP_CREDENTIALS_FILE"), os.Getenv("BERITE_AZURE_CA_FILE"), os.Getenv("BERITE_OCI_KEY_FILE"),
 					os.Getenv("BERITE_OCI_CA_FILE"), os.Getenv("BERITE_K8S_TOKEN_FILE"), os.Getenv("BERITE_K8S_CA_FILE"), os.Getenv("BERITE_GIT_CA_FILE"))...),

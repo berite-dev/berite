@@ -224,6 +224,8 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_PROWLER_IMAGE` | `berite-prowler:5.55.0-b1` (only with `cloud` in `COMPOSE_PROFILES`) |
 | `BERITE_KUBESCAPE_IMAGE` | `berite-kubescape:4.0.23-b1` (only with `cloud` in `COMPOSE_PROFILES`) |
 
+<!-- Not used yet (images from a registry): `BERITE_FETCH_IMAGE`, `BERITE_FETCH_NETWORK`, `BERITE_HARBOR_URL`, `BERITE_HARBOR_STORAGE_URL` -->
+
 `BERITE_OPENGREP_RULES` (worker, not passed by Compose) mounts a folder of code rules over the image's own, for rule development; see [Adding a code rule](../contribute/rules.md).
 
 ## Database

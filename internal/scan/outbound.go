@@ -63,6 +63,34 @@ func outbound(gitTokens map[string]bool, gitHosts []GitHost, clouds map[string][
 	return out
 }
 
+// Registry is the Harbor that registry images are downloaded from: its host, then its storage's; empty = off.
+type Registry struct{ Hosts []string }
+
+// NewRegistry reads BERITE_HARBOR_URL and BERITE_HARBOR_STORAGE_URL: https://<host>[:port] only, as fetch-proxy allows
+// them.
+func NewRegistry(getenv func(string) string) (Registry, error) {
+	var r Registry
+	for _, k := range []string{"BERITE_HARBOR_URL", "BERITE_HARBOR_STORAGE_URL"} {
+		if getenv(k) == "" {
+			break // without Harbor the proxy denies the storage host too
+		}
+		h, err := forgeHost("harbor", k, getenv(k), "")
+		if err != nil {
+			return Registry{}, err
+		}
+		r.Hosts = append(r.Hosts, h.Host)
+	}
+	return r, nil
+}
+
+// outbound is GET /v1/outbound's lines for it: fetch-proxy allows exactly these hosts.
+func (r Registry) outbound() (out []destination) {
+	for _, h := range r.Hosts {
+		out = append(out, destination{Host: h, Feature: "Harbor image downloads (when COMPOSE_PROFILES has registry)"})
+	}
+	return out
+}
+
 // Outbound handles GET /v1/outbound: {"destinations": [{"host", "feature", "internal"}]}, what this install can
 // reach right now. Git and cloud state is what the worker reported at its start (the api has no tokens or keys).
 func (s *Service) Outbound(w http.ResponseWriter, r *http.Request) {
@@ -96,5 +124,6 @@ func (s *Service) Outbound(w http.ResponseWriter, r *http.Request) {
 		dests = append(dests, s.Chat.outbound(on)...)
 	}
 	dests = append(dests, s.Taiga.outbound()...)
+	dests = append(dests, s.Registry.outbound()...)
 	web.JSON(w, http.StatusOK, map[string]any{"destinations": dests})
 }

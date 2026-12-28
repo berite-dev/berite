@@ -45,7 +45,7 @@ func (f *fakeDocker) serve(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1.45/containers/json":
 		w.Write([]byte(`[{"Id":"` + ownID + `","Names":["/s"],"Command":"bandit -r /src","Labels":{"io.berite.guard":"1"},"Mounts":[{"Source":"/home"}]},{"Id":"../x"}]`))
 		return
-	case r.URL.Path == "/v1.45/networks/berite_dast":
+	case r.URL.Path == "/v1.45/networks/berite_dast", r.URL.Path == "/v1.45/networks/berite_fetch":
 		w.Write([]byte(`{"Name":"berite_dast","Internal":true}`))
 		return
 	case r.URL.Path == "/v1.45/networks/berite_open":
@@ -85,7 +85,8 @@ func setup(t *testing.T) (*Guard, *fakeDocker, string, string, string) {
 		f.serve(w, r)
 		return w.Result(), nil
 	})
-	g := New(up, []string{"berite-gitleaks:8.30.1-b1"}, []string{"berite_dast", "berite_open"}, []string{root, gomod, "/dev/null"},
+	g := New(up, []string{"berite-gitleaks:8.30.1-b1", "berite-fetch:1"}, []string{"berite_dast", "berite_open", "berite_fetch"},
+		Only{"berite-fetch:1", "berite_fetch"}, []string{root, gomod, "/dev/null"},
 		Vol{blob, "p_blobs"}, Vol{vdb, "p_vulndb"}, []string{vdb + "/grype.new", vdb + "/evil.new"}, "1")
 	g.deny = []int{975} // the guard's docker group in compose
 	return g, f, root, blob, out
@@ -129,7 +130,10 @@ func TestCreate(t *testing.T) {
 		return hc("Mounts", []map[string]any{{"Type": "bind", "Source": src, "Target": "/src", "ReadOnly": ro}})
 	}
 	both := func(a, b func(map[string]any)) func(map[string]any) { return func(m map[string]any) { a(m); b(m) } }
-	dast := both(hc("NetworkMode", "berite_dast"), top("NetworkDisabled", false))
+	on := func(network string) func(map[string]any) {
+		return both(hc("NetworkMode", network), top("NetworkDisabled", false))
+	}
+	dast, download := on("berite_dast"), top("Image", "berite-fetch:1")
 	vol := func(name, sub string, ro bool) string {
 		b, _ := json.Marshal(struct {
 			docker.Mount
@@ -151,6 +155,10 @@ func TestCreate(t *testing.T) {
 		{name: "static scanner", code: 200,
 			fwd: `{"Type":"bind","Source":"` + realRoot + `/repo","Target":"/src","ReadOnly":true}`},
 		{name: "dast on an internal Berite network", mod: dast, code: 200},
+		{name: "download image on its network", mod: both(download, on("berite_fetch")), code: 200},
+		{name: "download image on another Berite network", mod: both(download, dast), code: 403},
+		{name: "download image without a network", mod: download, code: 403},
+		{name: "another image on the download network", mod: on("berite_fetch"), code: 403},
 		// anything a client can write goes as a volume subpath, never a bind
 		{name: "rw clone dir under blobs", mod: mount(blob+"/clones/1", false), code: 200, fwd: vol("p_blobs", "clones/1", false)},
 		{name: "ro file under blobs", mod: mount(blob+"/clones/1.token", true), code: 200, fwd: vol("p_blobs", "clones/1.token", true)},
@@ -286,7 +294,7 @@ func TestBusy(t *testing.T) {
 // left out, so a bind under it is refused even once it exists.
 func TestMissingRoot(t *testing.T) {
 	gomod := filepath.Join(t.TempDir(), "gomod")
-	g := New(nil, nil, nil, []string{gomod}, Vol{}, Vol{}, nil, "1")
+	g := New(nil, nil, nil, Only{}, []string{gomod}, Vol{}, Vol{}, nil, "1")
 	os.MkdirAll(gomod+"/example.test/lib@v1.0.0", 0o700)
 	m := mount{Mount: docker.Mount{Type: "bind", Source: gomod + "/example.test/lib@v1.0.0", Target: "/gomodcache", ReadOnly: true}}
 	if err := g.mount(&m); len(g.ro) != 0 || err == nil {
@@ -296,7 +304,7 @@ func TestMissingRoot(t *testing.T) {
 
 // TestDeny: the guard's supplementary groups, not its primary gid, are refused as a sandbox gid.
 func TestDeny(t *testing.T) {
-	g := New(nil, nil, nil, nil, Vol{}, Vol{}, nil, "1")
+	g := New(nil, nil, nil, Only{}, nil, Vol{}, Vol{}, nil, "1")
 	groups, _ := os.Getgroups()
 	for _, gid := range groups {
 		if slices.Contains(g.deny, gid) == (gid == os.Getgid()) {
