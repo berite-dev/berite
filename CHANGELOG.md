@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.16.1](https://github.com/berite-dev/berite/compare/v0.16.0...v0.16.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **api:** give SBOM and SARIF downloads up to 10 minutes ([#248](https://github.com/berite-dev/berite/issues/248)) ([9996e29](https://github.com/berite-dev/berite/commit/9996e2990bc53c050ed9d7faffdf1ba6bc748985))
+* **api:** queue up to 20 pull request scans per repository ([#246](https://github.com/berite-dev/berite/issues/246)) ([d41a12f](https://github.com/berite-dev/berite/commit/d41a12f32bd171d2fe7db1843ccfc971bfea73dc))
+* **api:** refuse unknown fields and parameters by name ([#249](https://github.com/berite-dev/berite/issues/249)) ([2e8e3c5](https://github.com/berite-dev/berite/commit/2e8e3c544f12b9d233a05ebe60cc62e31468f525))
+* **guard:** stop asking Docker once the caller has given up ([#245](https://github.com/berite-dev/berite/issues/245)) ([965f9a2](https://github.com/berite-dev/berite/commit/965f9a24ed8da4827bc4f02e15593378858bf723))
+* **scan:** accept a finished Nuclei run that passes 100 percent ([#240](https://github.com/berite-dev/berite/issues/240)) ([a1f26af](https://github.com/berite-dev/berite/commit/a1f26afc6548b7289f8e1cc1f8aeab3f492420e3))
+* **scan:** keep dependency titles under 120 characters ([#247](https://github.com/berite-dev/berite/issues/247)) ([36f2f07](https://github.com/berite-dev/berite/commit/36f2f076d178c73c50be7f0eaf03ff560e7aa5c1))
+* **scan:** keep web app results when one Artemis check crashes ([#241](https://github.com/berite-dev/berite/issues/241)) ([4f4aaa9](https://github.com/berite-dev/berite/commit/4f4aaa978b4ca2cc750f4bbf14a985215c3765ef))
+* **scan:** remove leftover scanner containers before each scan ([#244](https://github.com/berite-dev/berite/issues/244)) ([00aae6a](https://github.com/berite-dev/berite/commit/00aae6af570d4750c39112539e01de69bc5cf2e6))
+* **scan:** report one hole that reads any file as one finding ([#252](https://github.com/berite-dev/berite/issues/252)) ([aa1f12a](https://github.com/berite-dev/berite/commit/aa1f12ad44d2a0c80fd30cfd925d9187163d45fa))
+* **vex:** never ignore a package whose advisory says CWE-506 ([#242](https://github.com/berite-dev/berite/issues/242)) ([e3f9e72](https://github.com/berite-dev/berite/commit/e3f9e72b3f8e5166cae31fd29152a110082ff8f1))
+
+
+### Documentation
+
+* **helm:** delete leftover scanner pods before the data ([#243](https://github.com/berite-dev/berite/issues/243)) ([71dde2d](https://github.com/berite-dev/berite/commit/71dde2dde382b8aac5b98471e145062a32e0fc13))
+
 ## [0.16.0](https://github.com/berite-dev/berite/compare/v0.15.1...v0.16.0) (2026-12-26)
 
 
