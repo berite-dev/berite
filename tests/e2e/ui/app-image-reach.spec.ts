@@ -107,7 +107,7 @@ test('image scan detail: Image + Image ID, image note, Download SPDX = the API f
   await expect(dd(main, 'Image ID')).toHaveAttribute('title', s!.image_digest!);
   await expect(main).toContainText('Licenses and code are not checked in images yet.');
   const btn = page.getByRole('button', { name: 'Download SPDX' });
-  await expect(page.getByRole('button', { name: 'Download SBOM' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Download CycloneDX' })).toBeVisible();
   await tabTo(page, btn);
   const [dl] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
   expect(dl.suggestedFilename()).toMatch(/\.spdx\.json$/);

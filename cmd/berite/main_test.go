@@ -71,6 +71,10 @@ func TestExportRoutes(t *testing.T) {
 		{"/v1/scans/7/sarif", "", 401, ""},
 		{"/v1/scans/7/spdx", "", 401, ""}, // same rules as the CycloneDX file
 		{"/v1/scans/8/spdx", "Bearer tok", 404, ""},
+		{"/v1/scans/7/sbom.csv", "", 401, ""},
+		{"/v1/scans/8/sbom.csv", "Bearer tok", 404, ""},
+		{"/v1/findings.csv", "", 401, ""},
+		{"/v1/findings.csv?limit=5", "Bearer tok", 400, ""}, // always the whole result
 		{"/v1/findings?reachable=yes", "Bearer tok", 400, ""},
 		{"/v1/scans", "", 401, ""},
 		{"/v1/scans/8/sbom", "Bearer tok", 404, ""},  // no file
@@ -332,7 +336,10 @@ func TestExportRoutesDone(t *testing.T) {
 		{ids["done"] + "/sbom", "Bearer tok", 200, "application/vnd.cyclonedx+json"},
 		{ids["done"] + "/sarif", "Bearer tok", 200, "application/sarif+json"},
 		{ids["done"] + "/spdx", "Bearer tok", 200, "application/spdx+json"},
+		{ids["done"] + "/sbom.csv", "Bearer tok", 200, "text/csv; charset=utf-8"},
+		{"/v1/findings.csv", "Bearer tok", 200, "text/csv; charset=utf-8"},
 		{ids["running"] + "/spdx", "Bearer tok", 404, ""},
+		{ids["running"] + "/sbom.csv", "Bearer tok", 404, ""},
 		{ids["running"] + "/sbom", "Bearer tok", 404, ""},
 		{ids["running"] + "/sarif", "Bearer tok", 404, ""},
 		{ids["queued"] + "/sbom", "Bearer tok", 404, ""}, // retry pending

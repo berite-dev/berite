@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-28
 ---
 
 # Scans
@@ -54,7 +54,7 @@ In the app, open **Scans**, pick what to scan, fill in the field and select **St
     <a href="../assets/screens/scan-start-sbom-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-sbom-mobile-light.webp 1.5x"><img src="../assets/screens/scan-start-sbom-light.webp#only-light" alt="The Start scan form with Import SBOM selected, the file shop-api-1.6.0.cdx.json chosen and shop-api typed under Product"></picture></a>
     <a href="../assets/screens/scan-start-sbom-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-sbom-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-start-sbom-dark.webp#only-dark" alt="The Start scan form with Import SBOM selected, the file shop-api-1.6.0.cdx.json chosen and shop-api typed under Product"></picture></a>
 
-    A CycloneDX or SPDX JSON file of a product you can't scan yourself, see [Import an SBOM](sbom-import.md). Select **Import** instead of **Start scan**.
+    A CycloneDX or SPDX JSON file, or a [CSV table](sbom-import.md#import-a-table-csv), of a product you can't scan yourself, see [Import an SBOM](sbom-import.md). Select **Import** instead of **Start scan**.
 
 With the API, send the same choice as `POST /v1/scans` (`$auth` is set as in [API → Authentication](../api/index.md#authentication)):
 

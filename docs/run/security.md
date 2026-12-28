@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-26
+revision_date: 2026-12-28
 ---
 
 # Security model
@@ -102,6 +102,7 @@ Berite listens on `127.0.0.1:8080` only. To use it from other machines, put a re
 3. Let request bodies of up to 20 MiB through on `/v1/imports`, for SARIF uploads. nginx allows 1 MiB by default: set `client_max_body_size 20m;`.
 4. If GitHub webhooks come in through it, let the proxy read each request body whole before it passes it on (nginx does by default, `proxy_request_buffering on`). Berite reads only 4 unsigned GitHub bodies at a time, so without that, a client that keeps about 16 bodies trickling in gets every delivery refused with `429`.
 5. If chat commands come in through it, pass `/v1/hooks/zulip` only from your Zulip server's address (required), and `/v1/hooks/mattermost` only from your Mattermost's (recommended); see [Only the chat server may reach the hook](../use/chatops/index.md#only-the-chat-server-may-reach-the-hook).
+6. If it is nginx, set `proxy_http_version 1.1;`. Before version 1.29.7, nginx talks HTTP/1.0 to Berite by default, and then a download that broke off looks like a whole file.
 
 There is one shared API token and no user accounts yet, so anyone who can reach the app and has the token can do everything. Put the app behind your VPN or single sign-on if more than a few people use it.
 

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-28
 ---
 
 # Scans
@@ -137,11 +137,11 @@ An image scan's `crypto` field is its crypto inventory, and `findings_by_kind` c
 
 | Field | Meaning |
 |---|---|
-| `format`, `spec_version` | `CycloneDX` 1.4 to 1.7, or `SPDX` 2.2 or 2.3 |
+| `format`, `spec_version` | `CycloneDX` 1.4 to 1.7, or `SPDX` 2.2 or 2.3. `CSV` for a table, which has no `spec_version` |
 | `product`, `version` | The product, and its version as the SBOM gives it (`""` if none) |
 | `components`, `without_purl` | Components Berite kept, and how many of them have no package URL (not counting an `operating-system` component, which names the distribution) |
 | `previous_components` | `components` of the product's last SBOM; `null` for its first |
-| `warning` | Only when this SBOM lists fewer than half of `previous_components`: findings it no longer lists were still marked fixed. See [Import an SBOM](../use/sbom-import.md#the-next-version) |
+| `warning` | Only when this SBOM lists fewer than half of `previous_components`, or fewer than half the components with a package URL that the last one had: findings it no longer lists were still marked fixed. See [Import an SBOM](../use/sbom-import.md#the-next-version) |
 
 A scheduled rescan of a product is a new `sbom` scan of the stored SBOM, without an upload.
 
@@ -191,6 +191,7 @@ $ curl -s -X POST -H "$auth" http://127.0.0.1:8080/v1/scans/2/cancel | jq -c '{i
 | Route | Content type | Format |
 |---|---|---|
 | `GET /v1/scans/{id}/sbom` | `application/vnd.cyclonedx+json` | CycloneDX 1.7; for an SBOM import, Berite's normalised copy in CycloneDX 1.6 |
+| `GET /v1/scans/{id}/sbom.csv` | `text/csv; charset=utf-8` | The packages as a table, see [SBOM as a table](../use/exports.md#sbom-as-a-table-csv). It breaks off at a package that needs over 512 KiB for its row |
 | `GET /v1/scans/{id}/spdx` | `application/spdx+json` | SPDX 2.3 |
 | `GET /v1/scans/{id}/sarif` | `application/sarif+json` | SARIF 2.1.0 |
 
@@ -198,4 +199,8 @@ $ curl -s -X POST -H "$auth" http://127.0.0.1:8080/v1/scans/2/cancel | jq -c '{i
 curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1/sbom -o sbom.cdx.json
 ```
 
-An unknown scan, or one without that file, answers `404 {"error":"not found"}`.
+An unknown scan, or one without that file, answers `404 {"error":"not found"}`. The CSV is made from the CycloneDX file, so a scan has both or neither. If something goes wrong while it is made, the download breaks off: curl then ends with an error, so check its exit code.
+
+A download can take 10 minutes, then it is cut off.
+
+For a scan's findings as a table, use [`GET /v1/findings.csv?scan={id}`](findings.md#findings-as-a-table-csv).

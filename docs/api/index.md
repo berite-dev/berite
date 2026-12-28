@@ -55,9 +55,11 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 | [`GET /v1/scans`](scans.md#list-scans) | List scans |
 | [`GET /v1/scans/{id}`](scans.md#get-a-scan) | One scan |
 | [`GET /v1/scans/{id}/sbom`](scans.md#exports) | CycloneDX SBOM |
+| [`GET /v1/scans/{id}/sbom.csv`](scans.md#exports) | SBOM as a CSV table |
 | [`GET /v1/scans/{id}/spdx`](scans.md#exports) | SPDX SBOM |
 | [`GET /v1/scans/{id}/sarif`](scans.md#exports) | SARIF findings |
 | [`GET /v1/findings`](findings.md#list-findings) | List findings |
+| [`GET /v1/findings.csv`](findings.md#findings-as-a-table-csv) | Findings as a CSV table |
 | [`GET /v1/findings/groups`](findings.md#list-problems) | List problems: findings that one piece of work closes, in one row |
 | [`GET /v1/findings/{id}`](findings.md#get-a-finding) | One finding |
 | [`PATCH /v1/findings/{id}`](findings.md#ignore-or-restore-a-finding) | Ignore or restore a finding |

@@ -7,6 +7,7 @@ import { useProblems, isCloud, MOST } from '../problems.js'
 import AiAnswer from '../components/AiAnswer.vue'
 import Places from '../components/Places.vue'
 import TicketPanel from '../components/TicketPanel.vue'
+import FindingsCsv from '../components/FindingsCsv.vue'
 
 // the severity cards: DAST's info findings get one too, so the cards add up to the list
 const LEDGER = [...SEVERITIES, 'info']
@@ -287,6 +288,15 @@ const byRisk = (a, b) => (q.value.sort === 'risk' ? (b.risk ?? -1) - (a.risk ?? 
 const shown = computed(() => scoped.value.filter((r) => !q.value.sev || r.severity === q.value.sev)
   .sort((a, b) => byRisk(a, b) || sevRank(a.severity) - sevRank(b.severity) || b.last_seen.localeCompare(a.last_seen) || b.id - a.id))
 const visible = computed(() => shown.value.slice(0, limit.value))
+// what the CSV button downloads, null = nothing listed. The file has a row per place, copies in pull requests too. With a
+// severity the problems don't tell how many: a problem counts at its highest one, a row of the file at its own
+const csv = computed(() => {
+  if (problems.value) return matching.value ? { q: q.value, asset: picked.value ?? { asset: q.value.repo }, rows: q.value.sev ? null : total.value.places + data.value.pr_copies } : null
+  const [first] = findings.value ? shown.value : []
+  // shortcut: no button for two assets with one label, as the API takes one asset; the problems list tells them apart
+  if (!first || (q.value.repo && shown.value.some((r) => r.asset !== first.asset || r.account !== first.account))) return null
+  return { q: { ...q.value, scan: '' }, asset: q.value.repo ? first : {}, rows: shown.value.length } // this list ignores ?scan=
+})
 const selected = computed(() => (q.value.f ? rows.value.find((r) => String(r.id) === q.value.f) : wide.value && !problems.value ? shown.value[0] : null) ?? null)
 // a filter or another finding is about the list, so Expand gives way to it (a triage keeps both and stays expanded);
 // a problem and its places share the panel, so opening a place stays expanded too
@@ -495,7 +505,10 @@ async function back() {
   <div :class="{ 'has-detail': (selected || problem || opening) && !wide }">
     <div class="title-row">
       <div>
-        <h1>Findings</h1>
+        <div class="title-line">
+          <h1>Findings</h1>
+          <FindingsCsv :list="csv" :busy="problems && loading" />
+        </div>
         <p class="sub">
           <template v-if="loaded">{{ problems ? problemSummary : summary }}</template>
           <span v-else-if="!error && !listError" class="skel" />

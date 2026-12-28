@@ -242,7 +242,7 @@ type scanRow struct {
 	CloudResults  json.RawMessage `json:"cloud_results"`
 	Scanner       string          `json:"scanner"`
 	Type          string          `json:"type"`              // scan | import (a SARIF upload; scanner = its tool names) | sbom (an SBOM upload)
-	SBOM          json.RawMessage `json:"sbom"`              // sbom: {"format", "spec_version", "product", "version", "components", "without_purl", "previous_components" (the product's last SBOM's, null = its first), "warning" (over half fewer)}; null otherwise
+	SBOM          json.RawMessage `json:"sbom"`              // sbom: {"format", "spec_version", "product", "version", "components", "without_purl", "previous_components" (the product's last SBOM's, null = its first), "warning" (over half fewer, or over half fewer that can be checked)}; null otherwise
 	Untracked     bool            `json:"include_untracked"` // false: a git work tree was scanned as tracked files only
 	Status        string          `json:"status"`
 	Error         *string         `json:"error"`
@@ -373,15 +373,24 @@ func (s *Service) Cancel(w http.ResponseWriter, r *http.Request) {
 	web.JSON(w, http.StatusAccepted, sc)
 }
 
+// onlyParams refuses a parameter that is not in names (a misspelled filter would list everything): 400 already written,
+// false.
+func onlyParams(w http.ResponseWriter, r *http.Request, names ...string) bool {
+	for name := range r.URL.Query() {
+		if !slices.Contains(names, name) {
+			web.JSON(w, http.StatusBadRequest, map[string]string{"error": "unknown parameter " + strconv.Quote(cut(name, 60))})
+			return false
+		}
+	}
+	return true
+}
+
 // page reads limit (1-1000, default 100) and before (id ≥ 1); invalid, or a parameter that is neither one of these nor
-// in others (a misspelled filter would list everything) → 400 already written, ok = false.
+// in others → 400 already written, ok = false.
 func page(w http.ResponseWriter, r *http.Request, others ...string) (limit int, before int64, ok bool) {
 	q := r.URL.Query()
-	for name := range q {
-		if name != "limit" && name != "before" && !slices.Contains(others, name) {
-			web.JSON(w, http.StatusBadRequest, map[string]string{"error": "unknown parameter " + strconv.Quote(cut(name, 60))})
-			return 0, 0, false
-		}
+	if !onlyParams(w, r, append(slices.Clip(others), "limit", "before")...) {
+		return 0, 0, false
 	}
 	limit, before = 100, int64(1<<63-1) // defaults only when the param is absent
 	var err error
@@ -533,8 +542,8 @@ func (f *findingRow) scan(row pgx.Row) error {
 		&f.KEV, &f.KEVRansomware, &f.KEVAdded, &f.EPSS, &f.EPSSPercentile, &f.Risk)
 }
 
-// findingFilter is what GET /v1/findings and GET /v1/findings/groups select findings by. One function reads it for both, so
-// a problem's number of places and the list of them always agree.
+// findingFilter is what GET /v1/findings, /v1/findings.csv and /v1/findings/groups select findings by. One function reads
+// it for all, so a problem's number of places and the lists of them always agree.
 type findingFilter struct {
 	sort  string
 	where string // SQL on finding f, status left out: " AND …"
@@ -547,7 +556,17 @@ type findingFilter struct {
 // filterParams are the parameters readFilter reads.
 var filterParams = []string{"status", "kind", "reachable", "kev", "sort", "scan", "like", "asset", "account", "via"}
 
-// readFilter checks the parameters both lists take; a bad one → 400 already written, ok = false. args are the caller's
+// readSeverity checks the severity parameter GET /v1/findings doesn't have; a bad one → 400 already written, ok = false.
+func readSeverity(w http.ResponseWriter, r *http.Request) (severity string, ok bool) {
+	severity = r.URL.Query().Get("severity")
+	if severity != "" && !slices.Contains(severities, severity) {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "severity must be critical, high, medium, low or info"})
+		return "", false
+	}
+	return severity, true
+}
+
+// readFilter checks the parameters all of them take; a bad one → 400 already written, ok = false. args are the caller's
 // own SQL arguments ($1 …); status is the one after them.
 func readFilter(w http.ResponseWriter, r *http.Request, args ...any) (f findingFilter, ok bool) {
 	status, kind, reach := r.URL.Query().Get("status"), r.URL.Query().Get("kind"), r.URL.Query().Get("reachable")
@@ -633,6 +652,25 @@ func readFilter(w http.ResponseWriter, r *http.Request, args ...any) (f findingF
 	return f, true
 }
 
+// list is the query for a page of the findings the filter picks, in its order: $1 is the last page's last id (the highest
+// bigint for the first page), $2 the limit, and risk the SQL of that row's risk, which sort=risk goes on after.
+func (f *findingFilter) list(cols, risk string) string {
+	q := `SELECT f.id, coalesce(f.risk, -1) AS by_risk FROM finding f WHERE ($3 IN ('', 'all') OR f.status = $3)`
+	order := ` ORDER BY id DESC`
+	if f.sort == "risk" { // nulls last via -1 (risk is 0–100); no risk (a cursor row that is gone) ends the list
+		// shortcut: no index, so a seq scan + top-N sort (26 ms on 50k findings); index (coalesce(risk, -1) DESC, id DESC) past ~1M
+		q += ` AND ($1::bigint = 9223372036854775807 OR (coalesce(f.risk, -1), f.id) < (` + risk + `, $1))`
+		order = ` ORDER BY by_risk DESC, id DESC`
+	} else {
+		q += ` AND f.id < $1`
+	}
+	if f.like {
+		q += " AND NOT (" + f.copy + ")"
+	}
+	// the ids of the page first: cols then reads (and cuts) this page's rows only, not every row the sort sees
+	return `SELECT ` + cols + ` FROM (` + q + f.where + order + ` LIMIT $2) p JOIN finding f USING (id)` + order
+}
+
 // uncached are a query's arguments that keep it from staying prepared on the connection, where each mix of filters would
 // take 0.3 MB of the database's 256 MB.
 func uncached(args []any) []any { return append([]any{pgx.QueryExecModeDescribeExec}, args...) }
@@ -652,24 +690,11 @@ func (s *Service) Findings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q := `SELECT f.id, coalesce(f.risk, -1) AS by_risk FROM finding f WHERE ($3 IN ('', 'all') OR f.status = $3)`
-	order := ` ORDER BY id DESC`
-	if filter.sort == "risk" { // nulls last via -1 (risk is 0–100); a cursor row that is gone ends the list
-		// shortcut: no index, so a seq scan + top-N sort (26 ms on 50k findings); index (coalesce(risk, -1) DESC, id DESC) past ~1M
-		q += ` AND ($1::bigint = 9223372036854775807 OR (coalesce(f.risk, -1), f.id) < (SELECT coalesce(b.risk, -1), b.id FROM finding b WHERE b.id = $1))`
-		order = ` ORDER BY by_risk DESC, id DESC`
-	} else {
-		q += ` AND f.id < $1`
-	}
-	if filter.like {
-		q += " AND NOT (" + filter.copy + ")"
-	}
 	args := filter.args
 	if filter.added { // the others stay prepared: planning an ordinary list every time makes it 0.3 ms slower
 		args = uncached(args)
 	}
-	// the ids of the page first: findingCols then reads (and cuts) this page's rows only, not every row the sort sees
-	rows, err := s.Pool.Query(r.Context(), `SELECT `+findingCols+` FROM (`+q+filter.where+order+` LIMIT $2) p JOIN finding f USING (id)`+order, args...)
+	rows, err := s.Pool.Query(r.Context(), filter.list(findingCols, `(SELECT coalesce(b.risk, -1) FROM finding b WHERE b.id = $1)`), args...)
 	if err != nil {
 		slog.Error("list findings", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
@@ -779,40 +804,50 @@ func (s *Service) SARIF(w http.ResponseWriter, r *http.Request) {
 // (maxSBOM) needs 7 minutes at 10 Mbit/s.
 const blobWriteTimeout = 10 * time.Minute
 
-// serveBlob streams a per-scan file written by the worker; 404 until the scan is done.
-func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, name, ctype string) {
+// openBlob opens a per-scan file written by the worker; nil = the error is answered: 404 until the scan is done.
+func (s *Service) openBlob(w http.ResponseWriter, r *http.Request, name string) *os.File {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id < 1 { // an integer id is also what keeps the path inside BlobDir
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
-		return
+		return nil
 	}
 	f, err := os.Open(filepath.Join(s.BlobDir, "scans", strconv.FormatInt(id, 10), name))
 	if errors.Is(err, fs.ErrNotExist) {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
-		return
+		return nil
 	}
 	if err != nil { // e.g. a permission bug, which a 404 would hide
 		slog.Error("open "+name, "id", id, "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
+		return nil
 	}
-	defer f.Close()
 	// The worker writes the SBOM mid-scan and a retry rewrites it: only a done scan's files are its result.
 	var done bool
 	err = s.Pool.QueryRow(r.Context(), `SELECT status = 'done' FROM scan WHERE id = $1`, id).Scan(&done)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && !done {
+	if err == nil && done {
+		return f
+	}
+	f.Close()
+	if errors.Is(err, pgx.ErrNoRows) || err == nil {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return nil
+	}
+	slog.Error("serve "+name, "id", id, "err", err)
+	web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+	return nil
+}
+
+// serveBlob streams openBlob's file as it is.
+func (s *Service) serveBlob(w http.ResponseWriter, r *http.Request, name, ctype string) {
+	f := s.openBlob(w, r, name)
+	if f == nil {
 		return
 	}
-	if err != nil {
-		slog.Error("serve "+name, "id", id, "err", err)
-		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
+	defer f.Close()
 	w.Header().Set("Content-Type", ctype)
 	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(blobWriteTimeout)) // unsupported writers (tests) keep the server's
 	if _, err := io.Copy(w, f); errors.Is(err, os.ErrDeadlineExceeded) {
-		slog.Warn("download cut off: the client was too slow", "file", name, "id", id, "limit", blobWriteTimeout)
+		slog.Warn("download cut off: the client was too slow", "file", f.Name(), "limit", blobWriteTimeout)
 	}
 }
 

@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { TOKEN, axe0, noHScroll, ready } from './app-helpers';
+import { readFileSync } from 'node:fs';
+import { TOKEN, axe0, breakOff, noHScroll, ready } from './app-helpers';
 
 // The Findings page's default: one row per problem, the places of the chosen one, and ignoring or restoring several at
 // once. A stubbed /v1 (page.route) that groups, filters and changes made-up findings like the API does.
@@ -416,6 +417,117 @@ test('PB-16 ticks stay while a place is open and come back with it; Expand keeps
   await button(page, 'Back to findings').click();
   await expect(row(page, 'openssl')).toBeFocused();
   await expect(page.getByRole('separator', { name: 'Width of the finding details' })).toBeVisible();
+});
+
+// ---- Download CSV ----
+const csvButton = (page: Page) => page.locator('main').getByRole('button', { name: /^Download/ });
+const isCsv = (url: URL) => url.pathname === '/v1/findings.csv';
+const TABLE = '\uFEFFid,severity\r\n1,critical\r\n';
+
+test('PB-32 "Download CSV" says how many rows come, copies in pull requests too, asks with the token and saves the file as it came', async ({ page }) => {
+  const asked: string[] = [];
+  await stub(page, findings(), (r, url) => (isCsv(url) ? r.fulfill({ contentType: 'text/csv; charset=utf-8', body: TABLE }).then(() => asked.push(`${url.search} ${r.request().headers().authorization}`)) : undefined));
+  await open(page);
+  await expect(page.locator('.title-row')).toContainText('4 problems in 10 open places'); // and 3 copies
+  await expect(csvButton(page)).toHaveText('Download CSV, 13 rows');
+  const [d] = await Promise.all([page.waitForEvent('download'), csvButton(page).click()]);
+  expect(d.suggestedFilename()).toMatch(/^berite-findings-\d{4}-\d\d-\d\d\.csv$/);
+  expect(readFileSync((await d.path())!, 'utf8')).toBe(TABLE);
+  expect(asked).toEqual([`?status=open Bearer ${TOKEN}`]);
+});
+
+test('PB-33 "Download CSV" sends the filters the list was asked with, in both views; without a match there is no button', async ({ page }) => {
+  const asked: string[] = [];
+  const log = await stub(page, findings(), (r, url) => (isCsv(url) ? r.fulfill({ contentType: 'text/csv', body: TABLE }).then(() => asked.push(url.search.slice(1))) : undefined));
+  const cluster = encodeURIComponent('Kubernetes · demo'), all = 'view=all&';
+  for (const [hash, name, want] of [
+    [`repo=${cluster}&scan=1`, 'Download CSV, 5 rows', 'status=open&scan=1&asset=kubernetes&account=demo'],
+    [`repo=${encodeURIComponent(SHOP)}`, 'Download CSV, 5 rows', `status=open&asset=${encodeURIComponent(SHOP)}`], // an asset as an address, not as its label
+    ['reachable=unknown&sort=risk', 'Download CSV, 8 rows', 'status=open&kind=dependency&reachable=unknown&sort=risk'],
+    ['status=all&kind=cloud&kev=true&via=mcp', 'Download CSV, 7 rows', 'status=all&kind=cloud&kev=true&via=mcp'],
+    ['sev=high', 'Download CSV', 'status=open&severity=high'], // a high problem can have medium places: the number is not known
+    [`${all}scan=1`, 'Download CSV, 10 rows', 'status=open'], // that view shows every scan's
+    [`${all}repo=${cluster}&status=all`, 'Download CSV, 4 rows', 'status=all&asset=kubernetes&account=demo'],
+    [`${all}sev=high&sort=risk&kind=dependency`, 'Download CSV, 2 rows', 'status=open&kind=dependency&severity=high&sort=risk'],
+    [`${all}reachable=unknown`, 'Download CSV, 5 rows', 'status=open&kind=dependency&reachable=unknown'],
+  ]) {
+    asked.length = 0;
+    await page.goto('about:blank');
+    await open(page, `#/findings?${hash}`);
+    await expect(csvButton(page), hash).toHaveText(name);
+    await Promise.all([page.waitForEvent('download'), csvButton(page).click()]);
+    expect(asked, hash).toEqual([want]);
+    if (hash.startsWith(all)) continue;
+    const list = new URLSearchParams(log.lists.at(-1)!);
+    list.delete('limit');
+    expect(Object.fromEntries(new URLSearchParams(asked[0])), hash).toEqual(Object.fromEntries(list));
+  }
+  for (const hash of ['sev=low', 'kind=dast', `${all}kind=dast`, `${all}sev=low`]) {
+    await page.goto('about:blank');
+    await open(page, `#/findings?${hash}`);
+    await expect(page.locator('.list td.empty')).toBeVisible();
+    await expect(csvButton(page), hash).toHaveCount(0);
+  }
+});
+
+test('PB-34 "Download CSV", keyboard only: while it runs the button says so and a second Enter sends nothing; one that breaks off says so and saves nothing', async ({ page }) => {
+  let go = () => {}, asked = 0, saved = 0, cut = false;
+  page.on('download', () => { saved++; });
+  await stub(page, findings(), (r, url) => {
+    if (!isCsv(url)) return undefined;
+    asked++;
+    return cut ? breakOff(r).then(() => true) : new Promise<void>((done) => { go = done; }).then(() => r.fulfill({ contentType: 'text/csv', body: TABLE })).then(() => true);
+  });
+  await open(page);
+  await page.locator('.ledger button').first().focus();
+  for (let i = 0; i < 5 && !await csvButton(page).evaluate((b) => b === document.activeElement); i++) await page.keyboard.press('Shift+Tab');
+  await expect(csvButton(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(csvButton(page)).toHaveText('Downloading…');
+  await expect(csvButton(page)).toHaveAttribute('aria-disabled', 'true');
+  await axe0(page, 'while it downloads');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  expect(asked).toBe(1);
+  await Promise.all([page.waitForEvent('download'), go()]);
+  await expect(csvButton(page)).toHaveText('Download CSV, 13 rows');
+  await expect(csvButton(page)).toBeFocused();
+
+  cut = true;
+  await page.keyboard.press('Enter');
+  const alert = page.locator('.title-row').getByRole('alert');
+  await expect(alert).toHaveText("Couldn't download the CSV: the file arrived cut off.");
+  await expect(csvButton(page)).toBeFocused();
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await axe0(page, `a download that broke off, ${width}`);
+    await noHScroll(page);
+  }
+  expect(saved, 'only the whole one').toBe(1);
+  await page.goto('/app/#/findings?kind=secret');
+  await expect(alert, 'another list, another file').toHaveCount(0);
+});
+
+test('PB-35 "Download CSV" waits for a list that is still loading, so its file is never the one of the filters before; it moves nothing when it comes', async ({ page }) => {
+  let release = () => {}, asked = 0;
+  const held = new Promise<void>((done) => { release = done; });
+  await stub(page, findings(), (r, url) => (isCsv(url) ? r.fulfill({ contentType: 'text/csv', body: TABLE }).then(() => ++asked)
+    : url.pathname.endsWith('/groups') && url.searchParams.get('kind') === 'secret' ? held.then(() => false) : undefined));
+  await open(page);
+  await page.getByRole('combobox', { name: 'Kind' }).selectOption('secret');
+  await expect(csvButton(page)).toHaveAttribute('aria-disabled', 'true');
+  await csvButton(page).press('Enter');
+  await page.waitForTimeout(300);
+  expect(asked).toBe(0);
+  release();
+  await expect(csvButton(page)).toHaveText('Download CSV, 4 rows');
+  await expect(csvButton(page)).toHaveAttribute('aria-disabled', 'false');
+
+  for (const width of [1280, 1024, 390]) { // with a button and, for low, without one
+    await page.setViewportSize({ width, height: 800 });
+    const top = async (hash: string) => { await page.goto(`/app/#/findings?${hash}`); await ready(page); await expect(csvButton(page)).toHaveCount(hash === 'sev=low' ? 0 : 1); return (await page.locator('.ledger').boundingBox())!.y; };
+    expect(await top('sev=low'), `${width}`).toBe(await top('sev=medium'));
+  }
 });
 
 for (const [layout, width, click] of [['rail', 1280, ''], ['expanded', 1280, '#places .expand'], ['stacked', 900, ''], ['phone', 390, '.list .rowbtn']] as const) {

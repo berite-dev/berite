@@ -70,11 +70,12 @@ test('APP-02 start a scan → live status → scan detail → SBOM + SARIF → f
   await expect(page.getByRole('heading', { level: 1, name: `Scan ${id} of ${SCAN_PATH}` })).toBeVisible();
   await expect(page.locator('.kpis')).toContainText('Dup ratio');
 
-  const [sbom] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download SBOM' }).click()]);
+  const [sbom] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download CycloneDX' }).click()]);
   expect(sbom.suggestedFilename()).toBe(`berite-${SCAN_PATH.replace(/[^\w.-]+/g, '_')}-scan-${id}.cdx.json`);
   const bom = JSON.parse(readFileSync((await sbom.path())!, 'utf8'));
   expect(bom.bomFormat).toBe('CycloneDX');
-  const [sarif] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download SARIF' }).click()]);
+  const [sarif] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download JSON' }).click()]);
+  expect(sarif.suggestedFilename()).toBe(`berite-${SCAN_PATH.replace(/[^\w.-]+/g, '_')}-scan-${id}.sarif.json`);
   const log = JSON.parse(readFileSync((await sarif.path())!, 'utf8'));
   expect(log.version).toBe('2.1.0');
 
@@ -100,7 +101,7 @@ test('APP-03 a failed scan says why in plain words', async ({ page }) => {
   } }));
   await signIn(page, '#/scans/999999');
   await expect(page.locator('.failure')).toContainText('The vulnerability database is out of date.');
-  await expect(page.getByRole('button', { name: 'Download SBOM' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Download CycloneDX' })).toBeDisabled();
 });
 
 test('APP-04 empty: no scans yet → one clear "start your first scan"', async ({ page }) => {

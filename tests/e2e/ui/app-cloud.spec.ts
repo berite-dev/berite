@@ -159,7 +159,7 @@ test('cloud finding detail (deep link + keyboard): check, service, ARN, account,
   if (OUT) await page.screenshot({ path: `${OUT}/cloud-finding-detail-1280.png`, fullPage: true });
 });
 
-test('cloud scan page: "AWS · <account>", check tally, SARIF only, "Cloud checks not run" = the API gaps with reasons', async ({ page }) => {
+test('cloud scan page: "AWS · <account>", check tally, no SBOM, "Cloud checks not run" = the API gaps with reasons', async ({ page }) => {
   const s = await lastCloud(page);
   test.skip(!s, 'no done AWS scan');
   const gaps = (s!.coverage_gaps ?? []).filter((g) => g.check === 'cloud');
@@ -171,8 +171,8 @@ test('cloud scan page: "AWS · <account>", check tally, SARIF only, "Cloud check
   await expect(dd(main, 'Account')).toHaveText(s!.cloud_accounts!.join(', '));
   const r = s!.cloud_results!;
   await expect(dd(main, 'Check results')).toHaveText(`${n(r.fail)} failed, ${n(r.pass)} passed, ${n(r.manual)} to check by hand${r.muted ? `, ${n(r.muted)} muted` : ''}`);
-  await expect(page.getByRole('button', { name: 'Download SARIF' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Download SBOM' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Exports' }).getByRole('button')).toHaveText(['Download JSON', 'Download CSV']);
+  await expect(page.getByRole('heading', { name: 'SBOM', exact: true })).toHaveCount(0);
   const sec = page.locator('section[aria-labelledby="gaps-cloud-h"]');
   if (gaps.length) {
     const svcs = new Set(gaps.map((g) => g.service));

@@ -330,15 +330,18 @@ export const webhookText = (p) => (p.webhook ? 'Webhooks on.' : `Webhooks off: s
 /** "Import · semgrep" for a SARIF upload (an import's scanner is its tool names, comma-separated), '' for a scan. */
 export const importText = (s) => (s.type === 'import' ? `Import · ${s.scanner === 'import' ? 'SARIF' : s.scanner.split(',').join(', ')}` : '')
 
-/** "acme-gateway 2.4.1 · CycloneDX 1.6 · 1,234 components (12 without a package URL, not checked)" */
+/** "acme-gateway 2.4.1 · CycloneDX 1.6 · 1,234 components (12 without a package URL, not checked)"; a CSV has no spec version */
 export const sbomText = ({ product, version, format, spec_version: spec, components, without_purl: bare }) =>
-  `${[product, version].filter(Boolean).join(' ')} · ${format} ${spec} · ${plural(components, 'component')}${bare ? ` (${bare.toLocaleString('en')} without a package URL, not checked)` : ''}`
+  `${[product, version].filter(Boolean).join(' ')} · ${[format, spec].filter(Boolean).join(' ')} · ${plural(components, 'component')}${bare ? ` (${bare.toLocaleString('en')} without a package URL, not checked)` : ''}`
 
 /**
- * The Content-Type of an SBOM upload, from its first bytes: the API reads the format from it. Whichever key comes first
- * wins (SPDX 3 JSON-LD names spdx only in its @context); anything else goes as CycloneDX, so the API's 400 says what's wrong.
+ * The Content-Type of an SBOM upload, from its first bytes and file name: the API reads the format from it. Without .csv or
+ * .json in the name, a first row with a "name" column makes it a CSV. In JSON, whichever key comes first wins (SPDX 3
+ * JSON-LD names spdx only in its @context); anything else goes as CycloneDX, so the API's 400 says what's wrong.
  */
-export function sbomType(head) {
+export function sbomType(head, name = '') {
+  const table = () => !/^\s*\{/.test(head) && head.trimStart().split(/[\r\n]/, 1)[0].split(/[,;]/).some((c) => /^"?name"?$/i.test(c.trim()))
+  if (/\.csv$/i.test(name) || (!/\.json$/i.test(name) && table())) return 'text/csv'
   const at = (re) => head.search(re) >>> 0 // not found (-1) becomes the largest index
   return at(/"spdxVersion"|spdx\.org\/rdf/) < at(/"bomFormat"/) ? 'application/spdx+json' : 'application/vnd.cyclonedx+json'
 }

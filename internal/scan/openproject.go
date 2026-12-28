@@ -154,11 +154,19 @@ func (s *Service) findingTable(f *findingRow, cell func(string, int) string) str
 	row("CWE", cell(strings.Join(f.CWE, ", "), 300))
 	row("Asset", cell(f.Asset, 300))
 	link := "Finding " + strconv.FormatInt(f.ID, 10) + " in Berite"
-	if s.PublicURL != "" { // the only link: the operator's own setting
-		link = "[" + link + "](" + s.PublicURL + "/app/#/findings?f=" + strconv.FormatInt(f.ID, 10) + "&status=all)"
+	if page := s.findingPage(f.ID); page != "" { // the only link: the operator's own setting
+		link = "[" + link + "](" + page + ")"
 	}
 	row("Berite", link)
 	return b.String()
+}
+
+// findingPage is a finding's page in the app; "" without BERITE_PUBLIC_URL.
+func (s *Service) findingPage(id int64) string {
+	if s.PublicURL == "" {
+		return ""
+	}
+	return s.PublicURL + "/app/#/findings?f=" + strconv.FormatInt(id, 10) + "&status=all"
 }
 
 // opLocation is where the finding is: file:line; DAST: method and URL without query or fragment, plus the
