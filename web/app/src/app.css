@@ -136,8 +136,12 @@ tbody tr.is-selected td:first-child { box-shadow: inset 2px 0 var(--brand); }
 tbody tr:hover .rowbtn { text-decoration: underline; text-underline-offset: 3px; }
 /* Location gives way first (its path ellipsizes) and sub-lines may break, so the table fits beside the detail rail */
 .c-loc { width: 22%; max-width: 0; }
-/* between the stacked layout and ~1176 px, beside the detail rail Location shrank to an empty column under a clipped header; the detail shows it */
-@container canvas (min-width: 966px) and (max-width: 1175px) { .work .c-loc { display: none; } }
+/* between the stacked layout and ~1176 px, beside the detail rail Location shrank to an empty column under a clipped header; the detail shows it.
+   The open menu brings common windows (1440 px) down to that room, so there Reported by gives way instead */
+@container canvas (min-width: 966px) and (max-width: 1175px) {
+  .shell:not(:has(> .rail.open)) .work .c-loc { display: none; }
+  .shell:has(> .rail.open) .work .c-src { display: none; }
+}
 .work td .sub { overflow-wrap: anywhere; }
 /* Places of the problems list: a count, or the one place, cut at its start like a Location */
 .c-places { width: 190px; max-width: 190px; }

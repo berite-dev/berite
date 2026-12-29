@@ -6,7 +6,7 @@ import { TOKEN, signIn } from './app-helpers';
 // so only a real name, role, state or order change fails. Data: one import of fixtures/a11y-demo.sarif at "demo",
 // as the Accessibility workflow sets it up.
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:8090 npx playwright test ui/app-aria --project chromium --no-deps
-test.use({ extraHTTPHeaders: {}, viewport: { width: 1440, height: 900 } }); // wide: the detail opens beside the list
+test.use({ extraHTTPHeaders: {}, viewport: { width: 1600, height: 900 } }); // wide: beside the open menu and the detail, the list has room for every column
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 /** The demo import's scan id, or undefined on a stack without it. */
