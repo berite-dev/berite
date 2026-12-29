@@ -11,6 +11,7 @@
 #
 # Tags come from compose.yaml (berite-<dir>:<tag>) and the Dockerfile's VERSION, so a rebuilt image gets the same
 # tag as on compose; the chart only uses the digest. Needs: docker (with buildx) logged in to $REGISTRY.
+# Prints every image it pushed as name@digest on stdout, also those the chart doesn't use.
 set -eu
 
 : "${REGISTRY:?set REGISTRY to where your cluster pulls from, e.g. registry.example.com/berite}"
@@ -50,12 +51,13 @@ push() {
 	write
 }
 
-# write: appends push's $key, $ref and $digest to $tmp
+# write: prints push's $ref and $digest, and appends them to $tmp under $key
 write() {
 	case $digest in
 	sha256:????????????????????????????????????????????????????????????????) ;;
 	*) echo "push-images: no digest for $ref:$tag after the push" >&2 && exit 1 ;;
 	esac
+	echo "$ref@$digest"
 	# docker-proxy only exists for the Docker socket, which Berite on Kubernetes doesn't have: Compose pulls it by tag
 	[ "$key" = dockerProxy ] && return
 	printf '  %s:\n    repository: %s\n    digest: %s\n' "$key" "$ref" "$digest" >>"$tmp"

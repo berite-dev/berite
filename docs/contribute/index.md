@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-18
+revision_date: 2026-12-29
 ---
 
 # Contribute
@@ -90,7 +90,7 @@ npm ci --ignore-scripts
 echo "fix(scan): keep a scan running when Syft runs out of memory" | npx commitlint
 ```
 
-Releases come from these messages. On every push to `main`, [release-please](https://github.com/googleapis/release-please) reads the commits since the last release and keeps one release pull request up to date, with the next version and the changelog. A `fix` makes a patch release (0.1.0 → 0.1.1) and a `feat` a minor release (0.1.0 → 0.2.0). Until 1.0, a breaking change makes a minor release too. Other types don't make a release. Merging the release pull request creates the tag and a GitHub Release with the notes. Then the Images workflow (`.github/workflows/images.yml`) builds the Helm chart's images, pushes them to `ghcr.io/berite-dev` and attaches their digests to the release as `berite-images.yaml`. To publish a tag again, run that workflow by hand with the tag.
+Releases come from these messages. On every push to `main`, [release-please](https://github.com/googleapis/release-please) reads the commits since the last release and keeps one release pull request up to date, with the next version and the changelog. A `fix` makes a patch release (0.1.0 → 0.1.1) and a `feat` a minor release (0.1.0 → 0.2.0). Until 1.0, a breaking change makes a minor release too. Other types don't make a release. Merging the release pull request creates the tag and a GitHub Release with the notes. Then the Images workflow (`.github/workflows/images.yml`) builds the Helm chart's images, pushes them to `ghcr.io/berite-dev` and attaches their digests to the release as `berite-images.yaml`. Its last job signs every image and [checks the signatures](../run/security.md#check-the-images): if only that job fails, use **Re-run failed jobs**, which builds nothing again. To publish a tag again, run that workflow by hand from `main` with the tag. Tags up to v0.17.0 can't be signed, so for those the last job fails.
 
 ## Branches
 

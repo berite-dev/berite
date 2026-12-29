@@ -9,7 +9,8 @@
 #   V1 Chart.yaml's version and appVersion, and compose.yaml's berite image, are the release in
 #      .release-please-manifest.json
 #   P1 push-images.sh retries a push the registry refuses, 3 times at most (a fake docker, no registry)
-#   P2 push-images.sh joins every image's per-CPU tags, and lists only the chart's images (same fake docker)
+#   P2 push-images.sh joins every image's per-CPU tags, prints them all for the job "Sign images", and lists only the
+#      chart's images (same fake docker)
 # Needs helm, kubeconform, jq, curl. Usage: sh deploy/helm/check.sh
 set -eu
 
@@ -53,7 +54,7 @@ esac
 EOF
 printf '#!/bin/sh\n' >"$tmp/bin/sleep"
 chmod +x "$tmp/bin/docker" "$tmp/bin/sleep"
-p1() { rm -f "$tmp/n"; PATH=$tmp/bin:$PATH P1=$tmp P1_FAILS=$1 REGISTRY=p1.example/berite sh "$here/push-images.sh" "$tmp/p1.yaml" 2>"$tmp/p1.err"; }
+p1() { rm -f "$tmp/n"; PATH=$tmp/bin:$PATH P1=$tmp P1_FAILS=$1 REGISTRY=p1.example/berite sh "$here/push-images.sh" "$tmp/p1.yaml" >/dev/null 2>"$tmp/p1.err"; }
 p1 2 || { echo "P1: 2 refused pushes, then one that works, must pass" >&2; cat "$tmp/p1.err" >&2; exit 1; }
 [ "$(cat "$tmp/n")" -eq 3 ] && grep -q 'push 2 of 3 for p1.example/berite/berite-bandit' "$tmp/p1.err" ||
 	{ echo "P1: want 3 pushes of berite-bandit and a retry line" >&2; exit 1; }
@@ -61,10 +62,12 @@ if p1 3; then echo "P1: 3 refused pushes must fail" >&2; exit 1; fi
 [ "$(cat "$tmp/n")" -eq 3 ] || { echo "P1: want exactly 3 pushes before giving up, got $(cat "$tmp/n")" >&2; exit 1; }
 
 echo "== P2 push-images.sh joins the images of each CPU"
-PATH=$tmp/bin:$PATH P2=$tmp/p2 MERGE_ARCHES="amd64 arm64" REGISTRY=p2.example/berite sh "$here/push-images.sh" "$tmp/p2.yaml" 2>/dev/null
+PATH=$tmp/bin:$PATH P2=$tmp/p2 MERGE_ARCHES="amd64 arm64" REGISTRY=p2.example/berite sh "$here/push-images.sh" "$tmp/p2.yaml" >"$tmp/p2.images" 2>/dev/null
 dockerfiles=$(ls "$here"/../*/Dockerfile | wc -l) # + the repo's own = every image; the chart uses all but docker-proxy
 [ "$(grep -cE '^(p2.example/berite/berite[a-z-]*:[^ ]+) \1-amd64 \1-arm64$' "$tmp/p2")" -eq $((dockerfiles + 1)) ] ||
 	{ echo "P2: want $((dockerfiles + 1)) joined images:" >&2; cat "$tmp/p2" >&2; exit 1; }
+[ "$(grep -cE '^p2.example/berite/berite[a-z-]*@sha256:1{64}$' "$tmp/p2.images")" -eq $((dockerfiles + 1)) ] ||
+	{ echo "P2: want all $((dockerfiles + 1)) images as name@digest on stdout, or some stay unsigned:" >&2; cat "$tmp/p2.images" >&2; exit 1; }
 [ "$(grep -c 'digest: sha256:1111' "$tmp/p2.yaml")" -eq "$dockerfiles" ] && ! grep -q docker-proxy "$tmp/p2.yaml" ||
 	{ echo "P2: want the $dockerfiles images the chart uses:" >&2; cat "$tmp/p2.yaml" >&2; exit 1; }
 helm template berite "$chart" -n berite -f "$values" -f "$tmp/p2.yaml" >/dev/null

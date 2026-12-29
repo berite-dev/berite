@@ -95,6 +95,54 @@ NetworkPolicy can't block a pod from its own node, so a scanner pod can reach th
 - With [images from Harbor](../use/registries.md), whoever can push to a listed repository can close its findings by pushing a clean image under the same tag. Give push rights only to people and build jobs you trust.
 - Give repository and cloud tokens the least access that works; see [Repositories](../use/repositories/index.md#tokens) and [Cloud accounts](../use/cloud-accounts.md).
 
+## Check the images
+
+Each release signs every image it publishes to `ghcr.io/berite-dev`, with the identity of Berite's own release workflow on GitHub. The check shows that an image comes from that workflow and that nobody changed it since. Images of 0.17.0 and older have no signature.
+
+!!! warning "Not verified yet"
+    There is no signed release yet. The commands below were tested with small images in a local registry, signed with a test key.
+
+You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3, and no account. It reads the signatures from `ghcr.io` and `pkg-containers.githubusercontent.com`, and Sigstore's public keys from `tuf-repo-cdn.sigstore.dev`. To check one image:
+
+```sh
+cosign verify \
+  --certificate-identity https://github.com/berite-dev/berite/.github/workflows/images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/berite-dev/berite:<version>
+```
+
+To check all images of a release, list them first. With Compose, run this in Berite's folder, between `docker compose pull` and `docker compose up`. It lists the images you downloaded:
+
+```sh
+images=$(docker image inspect --format '{{index .RepoDigests 0}}' $(docker compose config --images | sort -u))
+```
+
+With Helm, take them from the release's `berite-images.yaml`, before you install or upgrade:
+
+```sh
+images=$(awk '$1 == "repository:" {r = $2} $1 == "digest:" {print r "@" $2}' berite-images.yaml)
+```
+
+Then check each one:
+
+```sh
+echo "$images" | while read -r image; do
+  cosign verify \
+    --certificate-identity https://github.com/berite-dev/berite/.github/workflows/images.yml@refs/heads/main \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    "$image" >/dev/null 2>&1 && echo "ok    $image" || echo "WRONG $image"
+done
+```
+
+Don't start an image marked `WRONG` before you know why: run the command for one image on it. An image that was changed, or never signed, prints:
+
+```
+Error: no signatures found
+error during command execution: no signatures found
+```
+
+If somebody else signed it, the error starts with `no matching attestations` and names who did. A valid signature doesn't tell you the version: an older signed image under a newer tag passes too.
+
 ## Reverse proxy
 
 Berite listens on `127.0.0.1:8080` only. To use it from other machines, put a reverse proxy with TLS in front of it (Caddy, nginx, Traefik) and:

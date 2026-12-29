@@ -43,4 +43,4 @@ Berite has one API token with full access for now. Anything a token holder can a
 
 A vulnerability in one of the bundled scanners themselves belongs to that scanner's project. Report it there, and tell us too if Berite's sandbox doesn't contain it.
 
-For how Berite isolates scanners and how to harden an install, see [the security model](docs/run/security.md).
+For how Berite isolates scanners, how to harden an install and how to check that an image comes from us, see [the security model](docs/run/security.md).

@@ -1,8 +1,9 @@
 # Builds every Berite image for amd64 and ARM64 with deploy/helm/push-images.sh, pushes them to ghcr.io/berite-dev and
 # uploads the digests file to the release as berite-images.yaml (helm install ... -f berite-images.yaml). Compose pulls
-# the same images by tag (BERITE_REGISTRY). Called by release.yml when a release is created; run it by hand to republish
-# a tag. Repository variable IMAGE_REGISTRY sends the images elsewhere (a fork, a local test registry) and then skips
-# the upload. A pull request that changes an image builds them all too, into a registry on the runner, and starts
+# the same images by tag (BERITE_REGISTRY). Then it signs every image with this workflow's identity, without a key.
+# Called by release.yml when a release is created; run it by hand, from main, to republish a tag. Repository variable
+# IMAGE_REGISTRY sends the images elsewhere (a fork, a local test registry) and then skips the upload and the
+# signatures. A pull request that changes an image builds them all too, into a registry on the runner, and starts
 # Berite from it.
 name: Images
 
@@ -77,6 +78,8 @@ jobs:
     permissions:
       contents: write # uploads berite-images.yaml to the release
       packages: write # pushes to ghcr.io
+    outputs:
+      images: ${{ steps.join.outputs.images }} # every image as name@digest, separated by spaces
     env:
       TAG: ${{ inputs.tag }}
     steps:
@@ -90,9 +93,51 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: printf %s "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Join the amd64 and ARM64 images
-        run: MERGE_ARCHES="amd64 arm64" sh deploy/helm/push-images.sh berite-images.yaml && cat berite-images.yaml
+        id: join
+        run: |
+          images=$(MERGE_ARCHES="amd64 arm64" sh deploy/helm/push-images.sh berite-images.yaml)
+          cat berite-images.yaml
+          echo "images=${images//$'\n'/ }" >>"$GITHUB_OUTPUT"
       - name: Upload berite-images.yaml to the release
         if: vars.IMAGE_REGISTRY == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" berite-images.yaml --clobber --repo "$GITHUB_REPOSITORY"
+
+  # A job of its own: if Sigstore or ghcr.io fails, "Re-run failed jobs" signs again without a new build. Signing an
+  # image twice does no harm.
+  sign:
+    name: Sign images
+    needs: publish
+    if: github.event_name != 'pull_request' && vars.IMAGE_REGISTRY == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      id-token: write # proves to Sigstore which workflow signs; no job that builds may have it
+      packages: write # pushes the signatures to ghcr.io
+    env:
+      IMAGES: ${{ needs.publish.outputs.images }}
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - name: Log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf %s "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Sign
+        # one image per call: cosign's time limit of 3 minutes is for the whole call
+        run: |
+          for image in ${IMAGES:?no images to sign: the push-images.sh of a tag up to v0.17.0 does not name them}; do
+            cosign sign --yes "$image"
+          done
+      - name: Check every signature
+        # the command in docs/run/security.md ("Check the images"): change both together
+        run: |
+          for image in $IMAGES; do
+            echo "$image"
+            cosign verify \
+              --certificate-identity https://github.com/berite-dev/berite/.github/workflows/images.yml@refs/heads/main \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "$image" >/dev/null
+          done
