@@ -17,6 +17,9 @@ export default defineConfig({
     { name: 'api', testMatch: 'api/*.spec.ts', dependencies: ['health'] },
     { name: 'chromium', testMatch: 'ui/*.spec.ts', use: devices['Desktop Chrome'], dependencies: ['health'] },
     { name: 'firefox', testMatch: 'ui/*.spec.ts', use: devices['Desktop Firefox'], dependencies: ['health'] },
+    // The engine behind Safari. Only the accessibility specs (accessibility.yml): the others haven't been tried in it.
+    { name: 'webkit', testMatch: 'ui/{a11y,app-a11y,app-aria,docs}.spec.ts', use: devices['Desktop Safari'],
+      dependencies: ['health'] },
     // Independent of the health gate: an unhealthy container is exactly what the healthcheck test must report.
     { name: 'container', testMatch: 'container/*.spec.ts' },
     // The live berite.dev and docs.berite.dev (site-check.yml). Only with SITE_CHECK=1, so a plain run never reaches

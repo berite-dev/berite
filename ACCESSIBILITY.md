@@ -10,14 +10,14 @@ Berite aims to meet WCAG 2.2 Level AA in the app, on the website (berite.dev) an
 
 ## Supported environments
 
-- Automated tests run in Chromium.
+- Automated tests run in Chromium, Firefox and WebKit, the engine behind Safari.
 - Screen reader tests use Orca on Linux.
 - The light and dark themes follow your system setting. In the app you can also pick one with the Theme button.
 
 ## Known limitations
 
 - We have tested with Orca on Linux only, not yet with NVDA, JAWS, VoiceOver or TalkBack.
-- Firefox and Safari are not tested automatically.
+- The automated tests use WebKit on Linux, not Safari itself on a Mac or an iPhone.
 - Each heading in the docs ends with a "¶" link to that section.
 
 ## Report a barrier
