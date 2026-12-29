@@ -1,12 +1,12 @@
 ---
-revision_date: 2026-12-27
+revision_date: 2026-12-29
 ---
 
 # Web apps
 
 A web app scan (DAST) looks at a running app from the outside, the way a visitor would. It is **off by default**, because it sends real requests to the app.
 
-By default it only looks. ZAP 2.17.1 follows links for a minute with GET requests, never submits a form, and applies passive rules. Nuclei 3.11.1 runs detection templates only; templates that send attacks, log in, upload files or change state are taken out when the vulnerability data is downloaded. On a small app that is about 6,500 GET requests, roughly 2 minutes. It still asks for paths like `/.env` or admin pages, so **scan only apps you own or have written permission to test**. Two parts send attacks, and both are off until you turn them on: [Nuclei's active checks](#nucleis-active-checks) and the injection checks of an optional third scanner, [Artemis](#artemis).
+By default it only looks. ZAP 2.17.1 follows links for a minute with GET requests, never submits a form, and applies passive rules. Nuclei 3.11.1 runs detection templates only; templates that send attacks, log in, upload files or change state are taken out when the vulnerability data is downloaded. On a small app that is about 6,700 GET requests, roughly 2 minutes. It still asks for paths like `/.env` or admin pages, so **scan only apps you own or have written permission to test**. Two parts send attacks, and both are off until you turn them on: [Nuclei's active checks](#nucleis-active-checks) and the injection checks of an optional third scanner, [Artemis](#artemis).
 
 ## Turn it on
 
@@ -56,7 +56,7 @@ With the API: `GET /v1/findings?kind=dast`.
 
 ## Nuclei's active checks
 
-With `BERITE_DAST_NUCLEI=active`, every web app scan ends with a second Nuclei run. It sends the exploit requests of about 3,700 templates for known vulnerabilities, such as path traversal, SQL injection, cross-site scripting and remote code execution, and reports the ones the app answers like a vulnerable product would. The default, `detect`, leaves this run out.
+With `BERITE_DAST_NUCLEI=active`, every web app scan ends with a second Nuclei run. It sends the exploit requests of about 3,800 templates for known vulnerabilities, such as path traversal, SQL injection, cross-site scripting and remote code execution, and reports the ones the app answers like a vulnerable product would. The default, `detect`, leaves this run out.
 
 !!! danger "The active checks attack the app"
     They send exploit payloads, also with POST, PUT and DELETE requests. They can create accounts or files, and change or delete data. Use them only on a disposable test copy of an app you own.

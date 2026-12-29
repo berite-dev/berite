@@ -341,7 +341,7 @@ const (
 // few failed requests must not make Nuclei drop the target and skip the rest; -stats -sj -si 3600 prints the
 // final progress line to stderr, which nucleiDone checks. -or -ot -rsr: no raw request/response or template in the
 // JSONL and at most 1 MiB read per response. -ud /templates: Nuclei reads helper files (wordlists) only
-// from its template dir, so without it ~240 detection templates fail to load. Rate (-rl) and target (-u) are
+// from its template dir, so without it ~260 detection templates fail to load. Rate (-rl) and target (-u) are
 // appended per scan.
 var nuclei = scanner{
 	name:  "nuclei",
@@ -1057,12 +1057,12 @@ func scrub(s string) string {
 //	dast/zap-addons/         *.zap files ZAP loads at start
 //	dast/metadata.json       release, digest and template counts (the guard compares against it)
 const (
-	nucleiTemplatesRelease = "v10.5.4"
+	nucleiTemplatesRelease = "v10.5.5"
 	nucleiTemplatesURL     = "https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/" + nucleiTemplatesRelease + ".tar.gz"
-	nucleiTemplatesSHA256  = "403b5f3f23386ff59f044f374206125f75d8f777af844c53af12e498a8dc88e2"
-	minTemplates           = 5000      // v10.5.4 has 14633 .yaml files; far fewer is damage
+	nucleiTemplatesSHA256  = "8c822cc932e5d61bc43ebd5802347c027ed47260067d55671d8c32e5e8c069fa"
+	minTemplates           = 5000      // v10.5.5 has 14933 .yaml files; far fewer is damage
 	minActive              = 2000      // attack templates kept for an active run; far fewer means activeTemplate no longer fits
-	maxTemplates           = 256 << 20 // unpacked bytes; v10.5.4 is ~48 MB
+	maxTemplates           = 256 << 20 // unpacked bytes; v10.5.5 is ~49 MB
 	zapAddon               = "pscanrulesBeta-beta-50.zap"
 	zapAddonURL            = "https://github.com/zaproxy/zap-extensions/releases/download/pscanrulesBeta-v50/" + zapAddon
 )
@@ -1090,7 +1090,10 @@ var (
 	reqMethod   = regexp.MustCompile(`(?im)^\s*(?:-\s*)?method:\s*["']?([a-z]+)|^\s*(?:-\s*\|[+-]?\s*)?([A-Z]+) \S+ HTTP/`)
 	reqAttack   = regexp.MustCompile(`(?im)https?://[^{\s"'/]|^\s*host:\s*[^{\s]|etc/passwd|win\.ini|\.\./\.\./|%2e%2e[%/]|` +
 		`sleep\(|waitfor\s+delay|benchmark\(|\$\{jndi:|\$\((id|whoami|uname|cat|echo|sleep|curl|wget|nslookup|ping|printf|expr)\b|` +
-		`passw(or)?d=|pwd=|interactsh|oast\.|interact\.sh|burpcollaborator|dnslog|helpers/payloads/|` + otherPort)
+		`passw(or)?d=|pwd=|interactsh|oast\.|interact\.sh|burpcollaborator|dnslog|helpers/payloads/|` +
+		`bytes=-|%23_|^\s*x-[\w-]*key:|database/export|` + // a crafted range, a placeholder, a made-up key, an export made on demand
+		`^id:\s*(CVE-2023-54357|CVE-2026-100418|CVE-2026-107659|litellm-api-key-detect)\s*$|` + // would copy names, a key or a password into the finding
+		otherPort)
 )
 
 // otherPort is a request to a fixed port of the target's host. Nuclei puts it in place of the target's own port, also

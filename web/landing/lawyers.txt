@@ -606,9 +606,9 @@ Upstream release images we take files from
 Berite downloads these in a separate update step; scans use the local
 copy, offline. Each source sets its own terms.
 
-Nuclei templates 10.5.4
+Nuclei templates 10.5.5
   Copyright (c) 2025 ProjectDiscovery, Inc. Licensed under MIT.
-  https://github.com/projectdiscovery/nuclei-templates/blob/v10.5.4/LICENSE.md
+  https://github.com/projectdiscovery/nuclei-templates/blob/v10.5.5/LICENSE.md
   Used for: the checks Nuclei runs
 
 Trivy checks (bundle version 2)

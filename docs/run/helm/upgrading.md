@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-27
+revision_date: 2026-12-29
 ---
 
 # Upgrade and uninstall with Helm
@@ -32,7 +32,7 @@ An upgrade is: back up, get the new chart and image list, upgrade, update the vu
 
     The worker is recreated with `Recreate`, so the old and new worker never run at the same time.
 
-4. Update the vulnerability data, since a new version can pin newer data: [Run it now](vulnerability-data.md#run-it-now).
+4. Update the vulnerability data, since a new version can pin newer data: [Run it now](vulnerability-data.md#run-it-now). Until this has run, web app scans can fail with `vulndb_stale`.
 
 ## Uninstall
 
