@@ -46,6 +46,7 @@ nav = [
     "use/findings.md",
     "use/triage.md",
     "use/ai-assist.md",
+    "use/integrations.md",
     { "Project management" = [
       "use/openproject.md",
       "use/taiga.md",

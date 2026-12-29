@@ -5,7 +5,7 @@ Thank you. Berite is built on software and data that other people made
 and chose to share. This file names them, says what Berite uses each one
 for, and carries the notices their licences ask for.
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
 Questions or corrections: hello@berite.dev
 
 
@@ -104,13 +104,16 @@ Octicons (icons in /docs/assets/icons)
   Used for:  the documentation theme's icons (copy button, admonitions,
              navigation), shipped with zensical-ui
 
-Lucide (icons in /docs)
-  Copyright: Copyright (c) 2026 Lucide Icons and Contributors
-  Licence:   ISC
-             https://github.com/lucide-icons/lucide/blob/main/LICENSE
+Lucide 1.96.0 (icons in the app and in /docs)
+  Copyright: Copyright (c) 2026 Lucide Icons and Contributors;
+             Copyright (c) 2013-present Cole Bemis (the icons that come
+             from Feather)
+  Licence:   ISC; MIT for the icons that come from Feather
+             /lucide-LICENSE.txt (the full text of both)
   URL:       https://lucide.dev/
-  Used for:  the documentation's menu, search, light/dark, arrow and
-             back-to-top icons, shipped with zensical-ui
+  Used for:  the app's icons, each drawn as one path; the documentation's
+             menu, search, light/dark, arrow and back-to-top icons,
+             shipped with zensical-ui
 
 Material Design Icons (one icon in /docs)
   Copyright: Pictogrammers (http://pictogrammers.com/)

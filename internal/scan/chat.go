@@ -347,11 +347,11 @@ func (s *Service) RunChatAlert(ctx context.Context, payload []byte) error {
 	slog.Info("chat alert", "scan", p.ScanID, "outcome", map[bool]string{true: "sent", false: class}[class == ""], "message", msg)
 	octx, ocancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second) // store it even at the lease's end
 	defer ocancel()
-	if _, err := s.Pool.Exec(octx, `INSERT INTO chat_state (id, token_set, last_scan_id, last_status, last_error, last_message, last_at)
-		VALUES (1, true, $1, CASE WHEN $2 = '' THEN 'sent' ELSE 'failed' END, NULLIF($2, ''), NULLIF($3, ''), now())
+	if _, err := s.Pool.Exec(octx, `INSERT INTO chat_state (id, token_set, last_scan_id, last_status, last_error, last_message, last_at, last_server)
+		VALUES (1, true, $1, CASE WHEN $2 = '' THEN 'sent' ELSE 'failed' END, NULLIF($2, ''), NULLIF($3, ''), now(), $4)
 		ON CONFLICT (id) DO UPDATE SET token_set = true, last_scan_id = EXCLUDED.last_scan_id, last_status = EXCLUDED.last_status,
-		last_error = EXCLUDED.last_error, last_message = EXCLUDED.last_message, last_at = EXCLUDED.last_at, updated_at = now()`,
-		p.ScanID, class, msg); err != nil {
+		last_error = EXCLUDED.last_error, last_message = EXCLUDED.last_message, last_at = EXCLUDED.last_at, last_server = EXCLUDED.last_server, updated_at = now()`,
+		p.ScanID, class, msg, s.Chat.Server+" "+s.Chat.Host); err != nil {
 		// the send's outcome stands: an error here would retry a sent alert and post it twice
 		slog.Error("chat alert outcome not stored", "scan", p.ScanID, "err", err)
 	}
@@ -382,10 +382,10 @@ func (c *Chat) alertsOn() bool {
 }
 
 // ChatInfo handles GET /v1/chat: {"server": null} while BERITE_CHAT is unset; else the server, its host, alerts
-// (on = the worker has the token; token_set null before a worker reported; the last alert or null) and commands (on =
-// the api has the command token; how many channels and users are listed). Never an id or a token. Matrix: alerts on =
-// the worker has the token and an alert room, commands on = it has the token and rooms are listed (its sync loop
-// reads them), and "sync" is the loop's last answered sync and its current problem.
+// (on = the worker has the token; token_set null before a worker reported; the last alert to this server or null) and
+// commands (on = the api has the command token; how many channels and users are listed). Never an id or a token. Matrix:
+// alerts on = the worker has the token and an alert room, commands on = it has the token and rooms are listed (its sync
+// loop reads them), and "sync" is the loop's last answered sync and its current problem.
 func (s *Service) ChatInfo(w http.ResponseWriter, r *http.Request) {
 	if s.Chat.Server == "" {
 		web.JSON(w, http.StatusOK, map[string]any{"server": nil})
@@ -395,16 +395,17 @@ func (s *Service) ChatInfo(w http.ResponseWriter, r *http.Request) {
 	var scanID *int64
 	var status, class, msg, syncErr, syncMsg *string
 	var at, syncAt *time.Time
+	var here bool // the last alert went to this server, not to the one before it
 	err := s.Pool.QueryRow(r.Context(), `SELECT token_set, last_scan_id, last_status, last_error, last_message, last_at,
-		alert_room, sync_at, sync_error, sync_message FROM chat_state WHERE id = 1`).
-		Scan(&tokenSet, &scanID, &status, &class, &msg, &at, &alertRoom, &syncAt, &syncErr, &syncMsg)
+		alert_room, sync_at, sync_error, sync_message, coalesce(last_server = $1, false) FROM chat_state WHERE id = 1`, s.Chat.Server+" "+s.Chat.Host).
+		Scan(&tokenSet, &scanID, &status, &class, &msg, &at, &alertRoom, &syncAt, &syncErr, &syncMsg, &here)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		slog.Error("chat state", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	var last any
-	if scanID != nil {
+	if scanID != nil && here {
 		last = map[string]any{"scan_id": scanID, "status": status, "error": class, "message": msg, "at": at}
 	}
 	token := tokenSet != nil && *tokenSet

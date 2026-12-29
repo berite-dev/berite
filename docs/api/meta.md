@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-29
 ---
 
 # Meta and outbound
@@ -10,12 +10,14 @@ revision_date: 2026-12-24
 
 ```console
 $ curl -s http://127.0.0.1:8080/v1/meta
-{"ai":{"enabled":true,"model":"gemma4:e4b"},"license":"AGPL-3.0","name":"berite","source":"https://github.com/berite-dev/berite","version":"dev"}
+{"ai":{"enabled":true,"model":"gemma4:e4b"},"license":"AGPL-3.0","mcp":{"enabled":true},"name":"berite","source":"https://github.com/berite-dev/berite","version":"dev"}
 ```
 
 If you run a modified Berite, set `BERITE_SOURCE_URL` to where your version's source is.
 
 `ai` says whether [AI assist](findings.md#ai-assist) is on and which model it asks; `model` is `null` while it is off. The endpoint and its key are never shown.
+
+`mcp` says whether [MCP for coding agents](../use/mcp.md) is on. It doesn't say whether agents may only read or also make changes. Anyone who can reach Berite can see the same without this field: without a token, `/mcp` answers `404` while MCP is off and `401` while it is on.
 
 ## Outbound
 
@@ -60,7 +62,7 @@ With Matrix (a test install with its homeserver at `matrix.example.org:8443`), t
 | `host` | `BERITE_CHAT_URL`'s host and port |
 | `alerts.token_set` | Whether the worker has `BERITE_CHAT_ALERT_TOKEN`; `null` until a worker has started with chat on |
 | `alerts.on` | `true` when `token_set` is; on Matrix, when the worker also has `BERITE_CHAT_ALERT_CHANNEL` |
-| `alerts.last` | The last alert, or `null` before the first: its `scan_id`, `status` (`sent` or `failed`), `error` (`chat_auth`, `chat_rejected`, `chat_cert`, `chat_unreachable` or `chat_error`, and on Matrix `chat_encrypted` or `chat_not_joined`; [what each means](../use/chatops/index.md#troubleshooting)), the chat server's `message` (at most 300 characters, the key hidden) and `at` |
+| `alerts.last` | The last alert to this server, or `null` before the first: its `scan_id`, `status` (`sent` or `failed`), `error` (`chat_auth`, `chat_rejected`, `chat_cert`, `chat_unreachable` or `chat_error`, and on Matrix `chat_encrypted` or `chat_not_joined`; [what each means](../use/chatops/index.md#troubleshooting)), the chat server's `message` (at most 300 characters, the key hidden) and `at` |
 | `commands.on` | Whether the api has `BERITE_CHAT_COMMAND_TOKEN`; on Matrix, whether the worker has the token and `BERITE_CHAT_CHANNELS` lists a room |
 | `commands.channels`, `commands.users` | How many ids `BERITE_CHAT_CHANNELS` and `BERITE_CHAT_USERS` hold. The ids and tokens themselves are never shown. |
 | `sync` | Matrix only: the worker's reading of the listed rooms. `at` is when the homeserver last answered it (`null` before the first answer); it answers at least every 30 seconds. `error` and `message` are why the worker isn't reading, or a listed room it can't read (`chat_encrypted`, `chat_not_joined`), with the same classes as `alerts.last.error`; `null` when all is well. |

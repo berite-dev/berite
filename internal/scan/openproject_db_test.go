@@ -3,12 +3,14 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // opFinding inserts a finding of a done scan on asset and returns its id; dbService deletes it afterwards.
@@ -37,6 +39,28 @@ func opCleanup(t *testing.T, s *Service) {
 		s.Pool.Exec(c, `DELETE FROM job WHERE kind IN ($1, $2)`, OpenProjectSendJob, OpenProjectProjectsJob)
 		s.Pool.Exec(c, `DELETE FROM openproject_state`)
 	})
+}
+
+// lastSendIs checks last_send in the answer of GET /v1/openproject or /v1/taiga: its status and error, its time, nothing
+// else. status "" = it is null.
+func lastSendIs(t *testing.T, info map[string]any, status, class string) {
+	t.Helper()
+	v, ok := info["last_send"]
+	last, _ := v.(map[string]any)
+	if status == "" {
+		if !ok || v != nil {
+			t.Errorf("last_send: %v (in the answer: %t), want null", v, ok)
+		}
+		return
+	}
+	var want any
+	if class != "" {
+		want = class
+	}
+	at, err := time.Parse(time.RFC3339, fmt.Sprint(last["at"]))
+	if len(last) != 3 || last["status"] != status || last["error"] != want || err != nil || time.Since(at).Abs() > time.Hour {
+		t.Errorf("last_send: %v, want %s %q and when", v, status, class)
+	}
 }
 
 // TestOpenProjectAPI drives the four routes as berite_api and the worker's side as berite_worker, with the shipped
@@ -103,6 +127,7 @@ func TestOpenProjectAPI(t *testing.T) {
 	if out := info(); out["enabled"] != true || out["host"] != "op.example.org" || out["token_set"] != nil || len(out["projects"].([]any)) != 0 {
 		t.Errorf("before a worker reported: %v", out)
 	}
+	lastSendIs(t, info(), "", "")
 	if code, _ := post(f1, "", `{"project_id":3}`, nil); code != 400 {
 		t.Errorf("no project list yet: %d", code)
 	}
@@ -173,9 +198,11 @@ func TestOpenProjectAPI(t *testing.T) {
 	if _, rec := get(f1); rec.Status != "failed" || *rec.Error != "openproject_off" || rec.Message != nil || rec.SentAt != nil {
 		t.Errorf("no token: %+v", rec)
 	}
+	lastSendIs(t, info(), "failed", "openproject_off")
 	if code, rec := post(f1, "", `{"project_id":5}`, nil); code != 202 || rec.Status != "pending" || *rec.ProjectName != "Ops" || rec.Error != nil {
 		t.Errorf("try again: %d %+v", code, rec)
 	}
+	lastSendIs(t, info(), "", "") // under way: not known yet
 	// sent (as the worker stores it): a second POST shows the link and queues nothing; ?again=1 queues a re-check
 	if _, err := s.Pool.Exec(ctx, `UPDATE openproject_send SET status = 'sent', work_package_id = 55, url = 'https://op.example.org/work_packages/55',
 		sent_at = now() WHERE finding_id = $1`, f1); err != nil {
@@ -185,6 +212,7 @@ func TestOpenProjectAPI(t *testing.T) {
 		*rec.URL != "https://op.example.org/work_packages/55" || rec.SentAt == nil {
 		t.Errorf("sent: %d %+v", code, rec)
 	}
+	lastSendIs(t, info(), "sent", "")
 	if code, rec := post(f1, "?again=1", `{"project_id":5}`, nil); code != 202 || rec.Status != "pending" || *rec.WorkPackageID != 55 {
 		t.Errorf("send again: %d %+v", code, rec)
 	}
@@ -222,6 +250,15 @@ func TestOpenProjectAPI(t *testing.T) {
 	if _, rec := get(f1); rec.Status != "failed" || *rec.Error != "interrupted" || *rec.WorkPackageID != 55 {
 		t.Errorf("swept: %+v", rec)
 	}
+	// the newest one counts, by when it was asked for
+	lastSendIs(t, info(), "failed", "interrupted")
+	if _, err := s.Pool.Exec(ctx, `INSERT INTO openproject_send (finding_id, status, project_id, project_name, error, message, requested_at)
+		VALUES ($1, 'failed', 3, 'Berite test', 'openproject_auth', 'not for this answer', now())`, f2); err != nil {
+		t.Fatal(err)
+	}
+	lastSendIs(t, info(), "failed", "openproject_auth")
+	s.Pool.Exec(ctx, `UPDATE openproject_send SET requested_at = now() - interval '1 hour' WHERE finding_id = $1`, f2)
+	lastSendIs(t, info(), "failed", "interrupted")
 	// a send of a deleted finding: the row went with it, the job ends quietly
 	if code, _ := post(f3, "", `{"project_id":3}`, nil); code != 202 {
 		t.Fatal(code)

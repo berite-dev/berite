@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-26
+revision_date: 2026-12-29
 ---
 
 # Send to OpenProject
@@ -104,7 +104,7 @@ OpenProject suggests 30 days. When the token expires, sends fail with "OpenProje
 4. If you set your own `DATABASE_URL` for the worker instead of the one Compose builds, raise its `pool_max_conns` to at least 4: OpenProject sends get their own worker connection.
 5. Run `docker compose up -d` in Berite's folder.
 
-The worker reads the project list when it starts. When you add Berite's user to another project later, select **Refresh** in the OpenProject section.
+The worker reads the project list when it starts. To see whether it could, open [Integrations](integrations.md): OpenProject says **Connected** and how many projects it found. When you add Berite's user to another project later, select **Test** there, or **Refresh** in the OpenProject section of a finding.
 
 All the settings are in [Configuration → OpenProject](../run/configuration.md#openproject).
 

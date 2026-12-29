@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -87,5 +88,30 @@ func TestMdSafe(t *testing.T) {
 	}
 	if got := mdSafe(strings.Repeat("[", 300)+"@x", 120); strings.Contains(got, "@") || utf8.RuneCountInString(strings.ReplaceAll(got, `\`, "")) > 121 {
 		t.Errorf("long brackets: %q", got)
+	}
+}
+
+// TestGitAPIHidesToken: a server that sends the token back, in its status line or its body, doesn't get it into the error, which is logged.
+func TestGitAPIHidesToken(t *testing.T) {
+	tok := strings.Repeat("a1b2c3d4e5", 4) // as Gitea writes them, so no other rule masks it
+	for what, c := range map[string]struct{ status, body string }{
+		"in the body":        {"500 Oops", "x " + tok},
+		"in the status line": {"500 " + tok, "x"},
+		"cut at the limit":   {"500 Oops", strings.Repeat("oops ", 56) + tok},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			fmt.Fprintf(n, "HTTP/1.1 %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", c.status, len(c.body), c.body)
+			n.Close()
+		}))
+		err := (&Service{}).gitAPI(context.Background(), &GitHost{Name: "gitea", API: srv.URL, Token: tok}, http.MethodGet, "/user", nil, nil)
+		srv.Close()
+		if err == nil || strings.Contains(err.Error(), tok[:8]) {
+			t.Errorf("%s: %v", what, err)
+		}
 	}
 }

@@ -8,6 +8,9 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"net/http"
+	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -105,6 +108,61 @@ func TestChatSettings(t *testing.T) {
 	}
 	if err := ChatCA(envOf("BERITE_CHAT_CA_FILE", "/etc/hostname"), &c); err == nil || err.Error() != "BERITE_CHAT_CA_FILE: want the absolute path of a PEM CA file the worker can read" {
 		t.Errorf("CA: %v", err)
+	}
+}
+
+// TestChatPage: the Integrations page lists for each chat server exactly the settings NewChat takes for it. From these
+// lists it tells which lines of the old server to empty first: one that is missing stops Berite after the change. And
+// alerts work without the settings it says may stay empty.
+func TestChatPage(t *testing.T) {
+	_, pub := mmKey(t)
+	ids, zu := mmIDs(4), "Ab"+randHex(15)
+	page, err := os.ReadFile("../../web/app/src/integrations.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := func(re, in string) []string {
+		t.Helper()
+		m := regexp.MustCompile(re).FindStringSubmatch(in)
+		if m == nil {
+			t.Fatalf("not on the page: %s", re)
+		}
+		return regexp.MustCompile(`BERITE_CHAT_\w+`).FindAllString(m[1], -1)
+	}
+	optional := names(`(?s)OPTIONAL = \[(.*?)\]`, string(page))
+	all := map[string]bool{"BERITE_CHAT_CA_FILE": true} // any server's; an old one stops nothing
+	for server, env := range map[string][]string{
+		"mattermost": {"BERITE_CHAT_URL", "https://mm.example.org", "BERITE_CHAT_ALERT_TOKEN", ids[0], "BERITE_CHAT_COMMAND_TOKEN", ids[1],
+			"BERITE_CHAT_SIGNING_KEY", pub, "BERITE_CHAT_CHANNELS", ids[2], "BERITE_CHAT_USERS", ids[3]},
+		"zulip": {"BERITE_CHAT_URL", "https://zulip.example.org", "BERITE_CHAT_ALERT_TOKEN", zu, "BERITE_CHAT_ALERT_BOT", "b@zulip.example.org",
+			"BERITE_CHAT_ALERT_CHANNEL", "ops", "BERITE_CHAT_COMMAND_TOKEN", zu, "BERITE_CHAT_CHANNELS", "7", "BERITE_CHAT_USERS", "9"},
+		"matrix": {"BERITE_CHAT_URL", "https://matrix.example.org", "BERITE_CHAT_ALERT_TOKEN", mxFakeToken(), "BERITE_CHAT_ALERT_CHANNEL", "!a:example.org",
+			"BERITE_CHAT_CHANNELS", "!b:example.org", "BERITE_CHAT_USERS", "@c:example.org"},
+	} {
+		if _, err := NewChat(envOf(append(env, "BERITE_CHAT", server)...)); err != nil {
+			t.Errorf("%s with every setting it takes: %v", server, err)
+		}
+		listed, want, must := names(`(?s)id: '`+server+`'.*?env: \[(.*?)\]`, string(page)), []string{}, []string{"BERITE_CHAT", server}
+		for i := 0; i < len(env); i += 2 {
+			want = append(want, env[i])
+			all[env[i]] = true
+			if !slices.Contains(optional, env[i]) {
+				must = append(must, env[i], env[i+1])
+			}
+		}
+		if c, err := NewChat(envOf(must...)); err != nil || !c.alertsOn() {
+			t.Errorf("%s without what may stay empty: alerts on: %t, %v", server, c.alertsOn(), err)
+		}
+		slices.Sort(listed)
+		slices.Sort(want)
+		if !slices.Equal(listed, want) {
+			t.Errorf("%s: the page lists %v, NewChat takes %v", server, listed, want)
+		}
+	}
+	for _, k := range chatSettings {
+		if !all[k] {
+			t.Errorf("%s: no server above takes it: add it there and to the page", k)
+		}
 	}
 }
 

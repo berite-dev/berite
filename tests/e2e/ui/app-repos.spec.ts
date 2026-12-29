@@ -52,8 +52,8 @@ test('Repositories view: nav, provider status = API (connected / not connected),
   for (const p of api.providers) {
     const li = prov.filter({ hasText: p.host });
     const name = ({ github: 'GitHub', gitlab: 'GitLab', gitea: 'Gitea' } as Record<string, string>)[p.name];
-    await expect(li).toContainText(p.token_set ? `${name} connected` : p.token_set === false ? `${name} not connected` : 'no worker has reported');
-    await expect(li).toContainText(p.webhook ? 'Webhooks on.' : 'Webhooks off');
+    await expect(li).toContainText(p.token_set ? new RegExp(`${name} (accepts|doesn’t accept) the token|check(ed)? the token|worker|could not be cloned|the clone`, 'i') : p.token_set === false ? 'Not set up' : 'no worker has reported');
+    await expect(li).toContainText(p.webhook ? 'Webhook secret set.' : 'Webhooks off');
   }
   if (api.repos.length) {
     const rows = page.locator('table.repos tbody tr:not(.rowform-row)');
@@ -129,7 +129,7 @@ test('scan a repo from its row: bad ref → error at the field, nothing queued; 
   await expect(btn).toHaveAttribute('aria-expanded', 'true');
   const ref = page.locator(`#ref-${r.id}`);
   await expect(ref).toBeFocused();
-  if (p.token_set === false) await expect(page.locator(`#ref-hint-${r.id}`)).toContainText('not connected');
+  if (p.token_set === false) await expect(page.locator(`#ref-hint-${r.id}`)).toContainText('has no token');
   else await expect(page.locator(`#ref-hint-${r.id} .warn`)).toHaveCount(0);
   for (const bad of ['a..b', '--upload-pack=x', 'main:refs/x']) {
     await ref.fill(bad);
@@ -238,7 +238,7 @@ test('Gitea: provider row, column, URL hint, twin names and #n pull requests com
   await signIn(page, '#/repos');
   await ready(page);
   const gitea = page.locator('section.providers li', { hasText: GT });
-  await expect(gitea).toContainText('Gitea not connected: set BERITE_GITEA_TOKEN.');
+  await expect(gitea).toContainText('Gitea has no token: set BERITE_GITEA_TOKEN.');
   await expect(gitea).toContainText('Webhooks off: set BERITE_GITEA_WEBHOOK_SECRET.');
   await expect(page.locator('#repo-url-hint')).toContainText(`An https URL on github.com, gitlab.com or ${GT},`);
   const row = page.locator('table.repos tbody tr', { hasText: `https://${GT}/acme/app` });

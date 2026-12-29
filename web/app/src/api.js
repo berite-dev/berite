@@ -1,4 +1,4 @@
-import { ref, onUnmounted } from 'vue'
+import { ref, shallowRef, onUnmounted } from 'vue'
 import { gitHosts } from './format.js'
 
 // shortcut: token in sessionStorage, single-user PoC; replace with session auth before multi-user
@@ -30,6 +30,7 @@ export async function api(path, init = {}) {
     await checkReady()
     throw new ApiError(0, 'Berite is not reachable')
   }
+  if (init.method) flying.clear() // a GET sent before a change must not pass for one after it
   if (res.status === 401) {
     signOut('The token was not accepted. Paste it again.')
     throw new ApiError(401, 'Signed out')
@@ -40,15 +41,27 @@ export async function api(path, init = {}) {
     throw new ApiError(res.status, body.error ?? `HTTP ${res.status}`)
   }
   apiDown.value = false
+  if (init.method === 'PATCH' || (init.method && path.startsWith('/v1/vex'))) triaged.value++
   return res
+}
+export const reread = ref(0) // goes up on a click on the open page's own menu entry: its list loads again
+export const triaged = ref(0) // goes up when findings were ignored or restored, by hand or by VEX: the menu counts again
+
+const flying = new Map() // path → the GET under way
+/** GET a /v1 path as JSON. Callers at the same moment share one request: the menu reads some of what a page reads. */
+export function getJson(path, what = 'answer') {
+  if (flying.has(path)) return flying.get(path)
+  // a database error mid-list ends the 200 body early: an error, never a shorter list
+  const got = api(path).then((res) => res.json().catch(() => { throw new ApiError(res.status, `the ${what} arrived cut off`) }))
+  const landed = () => { if (flying.get(path) === got) flying.delete(path) }
+  flying.set(path, got)
+  got.then(landed, landed)
+  return got
 }
 
 /** One page of a paged /v1 list, newest first: `size` rows below id `before` (0 = from the newest). */
-export async function page(path, field, size, before = 0) {
-  const res = await api(`${path}${path.includes('?') ? '&' : '?'}limit=${size}${before ? `&before=${before}` : ''}`)
-  // a database error mid-list ends the 200 body early: an error, never a shorter list
-  return (await res.json().catch(() => { throw new ApiError(res.status, 'the list arrived cut off') }))[field]
-}
+export const page = async (path, field, size, before = 0) =>
+  (await getJson(`${path}${path.includes('?') ? '&' : '?'}limit=${size}${before ? `&before=${before}` : ''}`, 'list'))[field]
 
 /** Every row of a paged /v1 list, or only down to the page that reaches id `until`. */
 export async function all(path, field, size = 1000, until = 0) {
@@ -71,8 +84,15 @@ export async function getProblems(query, signal) {
 export async function newScans(scans) {
   const rows = scans.value ?? []
   const p = await all('/v1/scans', 'scans', 20, Math.min(rows[0]?.id ?? Infinity, ...rows.filter((s) => isLive(s)).map((s) => s.id)))
-  const min = p.at(-1)?.id ?? Infinity
-  scans.value = [...p, ...(scans.value ?? []).filter((s) => s.id < min)]
+  scans.value = onTop(p, scans.value)
+  latest.value = onTop(scans.value, latest.value)
+}
+const onTop = (newer, rows) => { const min = newer.at(-1)?.id ?? Infinity; return [...newer, ...(rows ?? []).filter((s) => s.id < min)] }
+
+/** The newest scans read so far: the menu counts the running ones, Integrations takes each login's last result from them. */
+export const latest = shallowRef([])
+export async function loadLatest(every = false) {
+  latest.value = onTop(await (every ? all('/v1/scans', 'scans') : page('/v1/scans', 'scans', 100)), latest.value)
 }
 
 /** POST /v1/scans with `{path}`, `{target}` (DAST) or `{repo_id, ref}`; never two of them. */
@@ -89,9 +109,12 @@ export const importFile = async (query, file, type = 'application/sarif+json') =
   method: 'POST', headers: { 'Content-Type': type }, body: file,
 })).json()
 
+/** How many repositories are registered, for the menu; null = not known. */
+export const repoCount = ref(null)
 /** GET /v1/repos: {repos, providers}; also tells format.js each git host's provider (twin names, PR tags). */
 export async function getRepos() {
-  const d = await (await api('/v1/repos')).json()
+  const d = { ...await getJson('/v1/repos') } // a copy: the menu may have asked for the same answer, and the Repositories page changes its own
+  repoCount.value = d.repos.length
   gitHosts.value = Object.fromEntries(d.providers.map((p) => [p.host, p.name]))
   return d
 }

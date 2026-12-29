@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-29
 ---
 
 # Repositories and pull requests
@@ -15,8 +15,8 @@ Repository scans are off until your administrator turns on the `git` profile (`C
 1. In **Repositories**, paste the URL, for example `https://github.com/owner/repo`, and select **Add repository**. Only `https://` URLs on github.com, your GitLab host or your Gitea or Forgejo host are accepted.
 2. In **Scans**, pick **Repository**, choose it, and type a branch, a tag or a commit. A commit must be its full 40-character sha; for a branch or tag whose name looks like a short sha, type `refs/heads/<name>` or `refs/tags/<name>`. Leave it empty for the default branch. If a name is both a branch and a tag, Berite scans the branch.
 
-<a href="../../assets/screens/repos-light.webp"><picture><source media="(max-width: 600px)" srcset="../../assets/screens/repos-mobile-light.webp 1.5x"><img src="../../assets/screens/repos-light.webp#only-light" alt="The Repositories page: GitHub and GitLab not connected, Gitea connected with webhooks on, and three registered repositories: juice-shop/juice-shop and OWASP/NodeGoat on GitHub, not scanned yet, and demo/NodeGoat on Gitea, whose last scan 5 of pull request #1 is done"></picture></a>
-<a href="../../assets/screens/repos-dark.webp"><picture><source media="(max-width: 600px)" srcset="../../assets/screens/repos-mobile-dark.webp 1.5x"><img src="../../assets/screens/repos-dark.webp#only-dark" alt="The Repositories page: GitHub and GitLab not connected, Gitea connected with webhooks on, and three registered repositories: juice-shop/juice-shop and OWASP/NodeGoat on GitHub, not scanned yet, and demo/NodeGoat on Gitea, whose last scan 5 of pull request #1 is done"></picture></a>
+<a href="../../assets/screens/repos-light.webp"><picture><source media="(max-width: 600px)" srcset="../../assets/screens/repos-mobile-light.webp 1.5x"><img src="../../assets/screens/repos-light.webp#only-light" alt="The Repositories page: GitHub and GitLab not set up, Gitea connected because it accepts the token, with its webhook secret set, and three registered repositories: juice-shop/juice-shop and OWASP/NodeGoat on GitHub, not scanned yet, and demo/NodeGoat on Gitea, whose last scan 5 of pull request #1 is done"></picture></a>
+<a href="../../assets/screens/repos-dark.webp"><picture><source media="(max-width: 600px)" srcset="../../assets/screens/repos-mobile-dark.webp 1.5x"><img src="../../assets/screens/repos-dark.webp#only-dark" alt="The Repositories page: GitHub and GitLab not set up, Gitea connected because it accepts the token, with its webhook secret set, and three registered repositories: juice-shop/juice-shop and OWASP/NodeGoat on GitHub, not scanned yet, and demo/NodeGoat on Gitea, whose last scan 5 of pull request #1 is done"></picture></a>
 
 With the API: `POST /v1/repos {"url":"https://github.com/owner/repo"}`, then `POST /v1/scans {"repo_id":1,"ref":"main"}`. Public repositories need no token.
 
@@ -89,6 +89,14 @@ Create a token for Berite only, with the least access that works:
 - **Gitea** (`BERITE_GITEA_TOKEN`): an access token of a user made for Berite, not an admin. `read:repository` to clone. For pull request checks: `write:repository` (for the commit status), `write:issue` (for the comment) and `read:user` (so Berite finds its own comment). `write:repository` also lets the token push, so give it only if you want the checks. See [Gitea](gitea.md#1-a-user-and-a-token-for-berite). A Forgejo token takes the same scopes; see [Forgejo](forgejo.md#1-a-user-and-a-token-for-berite).
 
 The token stays on the worker. git reads it from a short-lived file next to the clone; it never shows up in URLs, logs, the API or the database.
+
+When the worker starts, and after each repository scan, it asks the provider whether it knows the token. Without `BERITE_GITLAB_URL`, it asks gitlab.com only once a repository there is registered. **Repositories** and [Integrations](../integrations.md) show the answer:
+
+| State | Meaning |
+|---|---|
+| **Connected** | The provider accepts the token. That doesn't prove that the token may read every repository: only a scan of a private one does. |
+| **Needs attention** | The token is wrong, deleted or expired, or its user is blocked. Create a new one, put it in the setting named above and run `docker compose up -d`. Or the last clone of a repository failed. |
+| **Not checked** | No clear answer yet. Check that `git` is in `COMPOSE_PROFILES`. |
 
 ## A private certificate authority
 

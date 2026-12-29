@@ -107,8 +107,6 @@ func (s *Service) Groups(w http.ResponseWriter, r *http.Request) {
 		order = strings.Replace(order, "BY ", "BY g.risk DESC NULLS LAST, ", 1)
 	}
 	const levels, asked = `ARRAY['info', 'low', 'medium', 'high', 'critical']`, `($3 IN ('', 'all') OR f.status = $3)`
-	ctx, cancel := context.WithTimeout(r.Context(), groupsTimeout)
-	defer cancel()
 	var out struct {
 		Total    json.RawMessage `json:"total"`     // {"groups", "places"} and the problems by severity, "critical" to "info"
 		PRCopies int             `json:"pr_copies"` // matching findings that are no place (prCopy)
@@ -146,26 +144,9 @@ func (s *Service) Groups(w http.ResponseWriter, r *http.Request) {
 				'method', left(f.method, 500), 'resource', left(f.resource, 500)) AS place
 			FROM (SELECT * FROM g WHERE places > 0 AND ($2 = '' OR sev = array_position(` + levels + `, $2))` + order + ` LIMIT $1) g
 			JOIN finding f ON f.id = g.oldest` + order + `) r)`
-	err := func() error { // the slot is free again before the answer is written: a slow reader keeps nobody waiting
-		select {
-		case groupsSlot <- struct{}{}:
-			defer func() { <-groupsSlot }()
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	if !slowQuery(w, r, groupsSlot, groupsTimeout, "list problems", "the list took too long: filter by asset or kind", func(ctx context.Context) error {
 		return s.Pool.QueryRow(ctx, query, uncached(f.args)...).Scan(&out.Total, &out.PRCopies, &out.Assets, &groups)
-	}()
-	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		slog.Warn("list problems: too slow", "after", groupsTimeout)
-		web.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the list took too long: filter by asset or kind"})
-		return
-	}
-	if r.Context().Err() != nil { // the page dropped this request for a newer one: nobody to answer, nothing to log
-		return
-	}
-	if err != nil {
-		slog.Error("list problems", "err", err)
-		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+	}) {
 		return
 	}
 	// row by row: the whole answer in one piece would take the same memory once more
@@ -184,6 +165,58 @@ func (s *Service) Groups(w http.ResponseWriter, r *http.Request) {
 		enc.Encode(g)
 	}
 	io.WriteString(w, "]}\n")
+}
+
+// countsSlot is the counts' own slot: they never wait for a list, and no list waits for them.
+var countsSlot = make(chan struct{}, 1)
+
+// countsTimeout is short: numbers in a menu are not worth more of the database's one CPU, which the lists need too.
+var countsTimeout = 5 * time.Second
+
+// Counts handles GET /v1/findings/counts: {"open": n, "kinds": {"dependency": n, …}}, the open problems as Groups counts
+// them with status=open, together and by kind; a kind that has none is left out.
+func (s *Service) Counts(w http.ResponseWriter, r *http.Request) {
+	if !onlyParams(w, r) {
+		return
+	}
+	var out json.RawMessage
+	if slowQuery(w, r, countsSlot, countsTimeout, "count problems", "counting took too long", func(ctx context.Context) error {
+		return s.Pool.QueryRow(ctx, `SELECT json_build_object('open', coalesce(sum(n), 0), 'kinds', coalesce(json_object_agg(kind, n), '{}'))
+			FROM (SELECT kind, count(*) AS n FROM (SELECT DISTINCT f.kind, `+problemKey+` AS key
+				FROM finding f WHERE f.status = 'open' AND NOT (`+prCopy+`)) p GROUP BY kind) k`).Scan(&out)
+	}) {
+		web.JSON(w, http.StatusOK, out)
+	}
+}
+
+// slowQuery runs a query that can take seconds: one at a time per slot, the next ones wait, each at most timeout in all.
+// ok = false: the error is already written, or the page dropped the request.
+func slowQuery(w http.ResponseWriter, r *http.Request, slot chan struct{}, timeout time.Duration, name, tooLong string, query func(context.Context) error) (ok bool) {
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	err := func() error { // the slot is free again before the answer is written: a slow reader keeps nobody waiting
+		select {
+		case slot <- struct{}{}:
+			defer func() { <-slot }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return query(ctx)
+	}()
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		slog.Warn(name+": too slow", "after", timeout)
+		web.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": tooLong})
+		return false
+	}
+	if r.Context().Err() != nil { // the page dropped this request for a newer one: nobody to answer, nothing to log
+		return false
+	}
+	if err != nil {
+		slog.Error(name, "err", err)
+		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return false
+	}
+	return true
 }
 
 // packageName is a purl's package as people name it: @scope/name, group/artifact, a module path; a Linux package goes

@@ -9,8 +9,9 @@
 }
 
 /* each colour is light-dark(light, dark): color-scheme picks the half, so a forced theme needs no second copy */
-:root {
-  color-scheme: light dark; /* follow the system */
+:root { color-scheme: light dark; } /* follow the system */
+/* the menu is dark in both themes (app.css sets its color-scheme): the build works each token out where it is declared, so they are declared there too */
+:root, .rail > *, .tabs > * {
   --bg: light-dark(#f3f6fb, #0a1020);
   --surface: light-dark(#ffffff, #111a2e);
   --raised: light-dark(#e8edf6, #18233b);

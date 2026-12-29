@@ -523,7 +523,7 @@ func (s *Service) FailStaleOpenProject(ctx context.Context) (int64, error) {
 
 // OpenProjectInfo handles GET /v1/openproject: {"enabled": false} while BERITE_OPENPROJECT_URL is unset; else its
 // host, whether the worker has the token (null before a worker reported), the projects it may send to and the
-// last refresh's time and failure (a class from the contract and OpenProject's message).
+// last refresh's time and failure (a class from the contract and OpenProject's message), and the last send.
 func (s *Service) OpenProjectInfo(w http.ResponseWriter, r *http.Request) {
 	if s.OpenProject.URL == "" {
 		web.JSON(w, http.StatusOK, map[string]bool{"enabled": false})
@@ -535,13 +535,36 @@ func (s *Service) OpenProjectInfo(w http.ResponseWriter, r *http.Request) {
 	var class, msg *string
 	err := s.Pool.QueryRow(r.Context(), `SELECT token_set, projects, refreshed_at, error, message FROM openproject_state WHERE id = 1`).
 		Scan(&tokenSet, &projects, &refreshed, &class, &msg)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	var last *lastSend
+	if err == nil || errors.Is(err, pgx.ErrNoRows) {
+		last, err = s.lastSend(r.Context(), "openproject_send")
+	}
+	if err != nil {
 		slog.Error("openproject state", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	web.JSON(w, http.StatusOK, map[string]any{"enabled": true, "host": s.OpenProject.Host, "token_set": tokenSet, "projects": projects,
-		"refreshed_at": refreshed, "error": class, "message": msg})
+		"refreshed_at": refreshed, "error": class, "message": msg, "last_send": last})
+}
+
+// lastSend is the last_send of GET /v1/openproject and /v1/taiga. Never the message or the finding: the answer is about the
+// connection.
+type lastSend struct {
+	Status string    `json:"status"` // sent | failed
+	Error  *string   `json:"error"`  // failed: a class, as in opRecord
+	At     time.Time `json:"at"`     // when it was asked for: a failed send stores no other time
+}
+
+// lastSend reads the newest send in table (openproject_send, taiga_send) that has ended; nil = none.
+func (s *Service) lastSend(ctx context.Context, table string) (*lastSend, error) {
+	var l lastSend
+	err := s.Pool.QueryRow(ctx, `SELECT status, error, requested_at FROM `+table+` WHERE status <> 'pending' ORDER BY requested_at DESC LIMIT 1`).
+		Scan(&l.Status, &l.Error, &l.At)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return &l, err
 }
 
 // OpenProjectRefresh handles POST /v1/openproject/refresh: 202 {"status": "queued"}, 409 while off.

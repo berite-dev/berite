@@ -180,6 +180,12 @@ test('FP-06b Location shows a cluster object whole, and grows with the list', as
     widths.push((await loc.locator('.mono').first().boundingBox())!.width);
   }
   expect(widths[1]).toBeGreaterThan(widths[0]);
+  // the open menu takes its room from the list, not the Location column
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.getByRole('button', { name: 'Open menu' }).click();
+  await expect(page.locator('th.c-src')).toBeHidden();
+  await expect(loc).toBeVisible();
+  expect((await loc.boundingBox())!.width, 'Location beside the open menu').toBeGreaterThan(110);
 });
 
 const edge = (page: Page, name: string) => page.getByRole('separator', { name: `Width of the ${name} column` });

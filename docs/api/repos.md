@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-10
+revision_date: 2026-12-29
 ---
 
 # Repositories
@@ -34,24 +34,41 @@ So is a URL on another host, or with a port other than the one in `BERITE_GITLAB
 
 ## List repositories
 
-`GET /v1/repos` returns the repositories and, for each provider, whether the worker has a token and whether its webhook secret is set:
+`GET /v1/repos` returns the repositories and, for each provider, whether the worker has a token, what the git server said about it, whether its webhook secret is set and since when its settings count:
 
 ```json
 {
   "providers": [
-    {"name": "github", "host": "github.com", "token_set": false, "webhook": false},
-    {"name": "gitlab", "host": "gitlab.com", "token_set": false, "webhook": false}
+    {"name": "github", "host": "github.com", "token_set": false, "webhook": false, "since": "2026-12-28T18:32:07.514093Z", "checked_at": null, "check_error": null},
+    {"name": "gitlab", "host": "gitlab.com", "token_set": false, "webhook": false, "since": "2026-12-28T18:32:07.515377Z", "checked_at": null, "check_error": null}
   ],
   "repos": [
     {"id": 3, "provider": "github", "url": "https://github.com/berite-dev/berite", "full_name": "berite-dev/berite", "created_at": "2026-11-05T05:05:48.57102Z"}
-  ]
+  ],
+  "worker": "running"
 }
 ```
 
-`token_set` is `null` until a worker has started. Gitea is listed only while `BERITE_GITEA_URL` is set; on the test install:
+`since` is the worker's last start. The worker reads its settings only then, also those for chat and cloud accounts, so whatever worked before says nothing about today's. `token_set` and `since` are `null` until a worker has started.
+
+`checked_at` is when the worker last asked the git server whether it knows the token, since that start: `null` without a token, or before the first answer. It asks when it starts and after each repository scan ([the request](../run/outbound.md#the-token-check)).
+
+| `check_error` | Meaning |
+|---|---|
+| `null` | With a `checked_at`: the server knows the token. That doesn't prove that the token may read every repository. |
+| `refused` | The token is wrong, deleted or expired, or its user is blocked |
+| `unreachable` | No clear answer: the server or `git-api-proxy` can't be reached, took over 10 seconds, or sent something else, such as a rate limit |
+
+| `worker` | Meaning |
+|---|---|
+| `running` | A worker runs with today's settings |
+| `starting` | The api started less than 2 minutes ago, and no worker has reported since |
+| `stopped` | No worker has reported for 2 minutes: it can't start, or it stopped. Its log says why. |
+
+Gitea is listed only while `BERITE_GITEA_URL` is set. On a test install with a local Gitea and a token that may only clone:
 
 ```json
-{"name":"gitea","host":"gitea.berite.test:3000","token_set":true,"webhook":true}
+{"name":"gitea","host":"localhost:18861","token_set":true,"webhook":false,"since":"2026-12-29T01:40:44.692227+03:00","checked_at":"2026-12-29T01:40:44.738604+03:00","check_error":null}
 ```
 
 ## Remove a repository

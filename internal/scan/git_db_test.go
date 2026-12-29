@@ -123,6 +123,7 @@ func fakeForge(t *testing.T, provider, token, project string, pr int) *forge {
 	n := strconv.Itoa(pr)
 	if provider != "gitlab" { // Gitea: GitHub's routes under /api/v1
 		v := map[string]string{"gitea": "/api/v1"}[provider]
+		mux.HandleFunc("GET /rate_limit", auth(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"resources":{}}`) })) // GitHub's token check
 		mux.HandleFunc("GET "+v+"/user", auth(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, `{"login":%q}`, forgeUser) }))
 		mux.HandleFunc("POST "+v+"/repos/"+project+"/statuses/{sha}", auth(status))
 		mux.HandleFunc("GET "+v+"/repos/"+project+"/issues/"+n+"/comments", auth(list))
@@ -131,6 +132,7 @@ func fakeForge(t *testing.T, provider, token, project string, pr int) *forge {
 	} else {
 		// The project id is the escaped path (g%2Fsub%2Fp): one segment, so a raw "/" in it would 404 here.
 		p := "/api/v4/projects/" + strings.ReplaceAll(project, "/", "%2F")
+		mux.HandleFunc("GET /api/v4/personal_access_tokens/self", auth(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"active":true}`) })) // the token check
 		mux.HandleFunc("GET /api/v4/user", auth(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, `{"username":%q}`, forgeUser) }))
 		mux.HandleFunc("POST "+p+"/statuses/{sha}", auth(status))
 		mux.HandleFunc("GET "+p+"/merge_requests/"+n, auth(func(w http.ResponseWriter, r *http.Request) {
@@ -197,6 +199,49 @@ func ghSig(secret string, body []byte) string {
 	m := hmac.New(sha256.New, []byte(secret))
 	m.Write(body)
 	return "sha256=" + hex.EncodeToString(m.Sum(nil))
+}
+
+// TestProvidersSince: GET /v1/repos says for every provider since when the worker's settings count: null before a worker
+// started, then its last start, also for a provider without a token.
+func TestProvidersSince(t *testing.T) {
+	s, ctx, _ := gitDBService(t)
+	clean := func() { s.Pool.Exec(context.Background(), `DELETE FROM git_provider`) }
+	clean()
+	t.Cleanup(clean)
+	api := *s
+	api.Pool = rolePool(t, ctx, "berite_api")
+	since := func() (out [3]*time.Time) {
+		t.Helper()
+		var list struct{ Providers []map[string]json.RawMessage }
+		code, b := req(api.ListRepos, "GET", "/v1/repos", "", nil)
+		if err := json.Unmarshal(b, &list); err != nil || code != 200 || len(list.Providers) != 3 {
+			t.Fatalf("%d %s", code, b)
+		}
+		for i, p := range list.Providers {
+			if err := json.Unmarshal(p["since"], &out[i]); err != nil {
+				t.Fatalf("since: %v in %s", err, b)
+			}
+		}
+		return out
+	}
+	if got := since(); got != [3]*time.Time{} {
+		t.Errorf("before a worker started: %v", got)
+	}
+	last := time.Now().Add(-time.Minute)
+	for _, token := range []string{"", "x"} { // two starts, the second with a token for one provider
+		s.GitHub.Token = token
+		if err := s.ReportProviders(ctx); err != nil {
+			t.Fatal(err)
+		}
+		next := time.Now()
+		for i, at := range since() {
+			if at == nil || !at.After(last) || at.After(next.Add(time.Second)) {
+				t.Errorf("provider %d: %v, want between %v and %v", i, at, last, next)
+			}
+		}
+		last = next
+		time.Sleep(20 * time.Millisecond) // the database's clock is this one's, but not to the microsecond
+	}
 }
 
 // TestReposAndHooks: /v1/repos (create, idempotent re-create, 400s, list with provider state, delete), POST /v1/scans

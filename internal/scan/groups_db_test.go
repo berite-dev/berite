@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strconv"
@@ -929,4 +930,109 @@ func TestGroupsSlowReader(t *testing.T) {
 	}
 	close(w.read)
 	wg.Wait()
+}
+
+type countsAnswer struct {
+	Open  int
+	Kinds map[string]int
+}
+
+// TestCounts: GET /v1/findings/counts has the numbers GET /v1/findings/groups gives for all kinds and for each one.
+func TestCounts(t *testing.T) {
+	const prefix = "/groups-counts/"
+	s, put, set := groupsDB(t, prefix)
+	counts := func() (a countsAnswer) {
+		t.Helper()
+		if err := json.Unmarshal(call(t, s.Counts, "/v1/findings/counts").Body.Bytes(), &a); err != nil {
+			t.Fatal(err)
+		}
+		if want := groupsOf(t, s, "status=open").Total.Groups; a.Open != want {
+			t.Errorf("open: %d, the groups list has %d", a.Open, want)
+		}
+		for _, kind := range Kinds {
+			want := groupsOf(t, s, "status=open&kind="+kind).Total.Groups
+			if got, listed := a.Kinds[kind]; got != want || listed != (want > 0) {
+				t.Errorf("%s: %d (listed: %t), the groups list has %d", kind, got, listed, want)
+			}
+		}
+		return a
+	}
+	before := counts() // other tests' rows may share the DB
+	added := func(what string, want map[string]int) {
+		t.Helper()
+		got, sum := counts(), 0
+		for _, kind := range Kinds {
+			sum += want[kind]
+			if n := got.Kinds[kind] - before.Kinds[kind]; n != want[kind] {
+				t.Errorf("%s: %d more %s problems, want %d", what, n, kind, want[kind])
+			}
+		}
+		if n := got.Open - before.Open; n != sum {
+			t.Errorf("%s: %d more problems, want %d", what, n, sum)
+		}
+	}
+	find := func(kind, rule, file string) up {
+		return up{kind: kind, scanner: "x", ruleID: rule, title: "t", file: file}
+	}
+	repo, repo2 := prefix+"repo", prefix+"repo2"
+
+	groupsFixture(t, prefix, put, set) // dependency 2; sast, secret and cloud 1 each
+	put(repo, "", find("iac", "K1", "a.tf"))
+	put(repo2, "", find("iac", "K1", "b.tf")) // the same problem in another repository
+	put(repo, "", find("sast", "K1", "a.tf")) // a rule of that name of another kind
+	set(put(repo, "", find("iac", "K2", "a.tf")), ignored("accepted_risk", ""))
+	put(repo, "#pr/5", find("iac", "K2", "a.tf")) // only a copy of an ignored one is open: no problem
+	set(put(repo, "", find("iac", "K3", "a.tf")), wasFixed)
+	put(repo, "#pr/5", find("iac", "K3", "a.tf")) // the pull request brings it back
+	put(repo, "#pr/5", find("iac", "K4", "a.tf")) // only the pull request has it
+	put(repo, "", find("crypto", "berite.crypto.private-key", "/a"))
+	put(repo, "", find("crypto", "berite.crypto.private-key", "/b")) // each key is a problem
+	license := put(repo, "", up{kind: "license", scanner: "grant", ruleID: "denied", title: "t", purl: "pkg:npm/a@1", license: "SSPL-1.0"})
+	dast := put(prefix+"site", "", find("dast", "1", "/a"))
+	want := map[string]int{"dependency": 2, "sast": 2, "secret": 1, "cloud": 1, "iac": 3, "crypto": 2, "license": 1, "dast": 1}
+	added("all kinds", want)
+
+	set(license, ignored("false_positive", "")) // a kind with nothing open is left out
+	set(dast, wasFixed)
+	delete(want, "license")
+	delete(want, "dast")
+	added("two kinds closed", want)
+}
+
+// TestCountsSlots: the counts and the groups list never wait for each other, one count runs at a time, and one that
+// takes too long is a 503.
+func TestCountsSlots(t *testing.T) {
+	const prefix = "/groups-counts-slots/"
+	s, _, _ := groupsDB(t, prefix)
+	owner, ctx := vexDB(t, prefix)
+	if countsTimeout >= 30*time.Second { // main.go's WriteTimeout
+		t.Errorf("countsTimeout %v", countsTimeout)
+	}
+	defer func(g, c time.Duration) { groupsTimeout, countsTimeout = g, c }(groupsTimeout, countsTimeout)
+	groupsTimeout, countsTimeout = time.Second, time.Second
+	answer := func(what string, h http.HandlerFunc, want int) {
+		t.Helper()
+		c, b := req(h, "GET", "/v1/findings/x", "", nil)
+		if c != want || c == 503 && strings.TrimSpace(string(b)) != `{"error":"counting took too long"}` {
+			t.Errorf("%s: %d %s, want %d", what, c, b, want)
+		}
+	}
+	groupsSlot <- struct{}{}
+	answer("counts while a list runs", s.Counts, 200)
+	<-groupsSlot
+	countsSlot <- struct{}{}
+	answer("a list while a count runs", s.Groups, 200)
+	answer("a second count", s.Counts, 503)
+	<-countsSlot
+	tx, err := owner.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "LOCK TABLE finding IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	answer("a count that hangs", s.Counts, 503)
+	tx.Rollback(ctx)
+	answer("afterwards", s.Counts, 200)
 }

@@ -147,6 +147,8 @@ const SHOTS = {
   'finding-crypto': ['/findings?view=all&kind=crypto', detail, select(F.crypto)],
   repos: ['/repos', ['.title-row', '.list']],
   network: ['/network', ['.title-row', '.note']],
+  // with the menu open, which the browser then keeps: so the last shot
+  integrations: ['/integrations', null, async (p) => { if (p.viewportSize().width > 700) await p.getByRole('button', { name: 'Open menu' }).click() }, ['.title-row', '[aria-labelledby="int-use"]']],
 }
 
 // Desktop: 1104 wide, just above the app's 1100 px breakpoint, so the list and the details still sit side by side

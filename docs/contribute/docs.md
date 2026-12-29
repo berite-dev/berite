@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-13
+revision_date: 2026-12-29
 ---
 
 # These docs
@@ -85,6 +85,6 @@ The theme's icons and three of its scripts are inline by default, which the CSP 
 python3 docs/scripts/icons.py ~/.venvs/berite-docs/lib/python3.14/site-packages/zensical_ui/templates/assets/stylesheets/modern/main.*.css
 ```
 
-The theme (Zensical and zensical-ui, MIT), its icons (Octicons, MIT; Lucide, ISC; Material Design Icons, Apache-2.0) and the libraries in its JavaScript bundle are credited in `web/landing/lawyers.txt`. Update that entry when you bump Zensical or use an icon from another set.
+The theme (Zensical and zensical-ui, MIT), its icons (Octicons, MIT; Lucide, ISC, and MIT for those that come from Feather; Material Design Icons, Apache-2.0) and the libraries in its JavaScript bundle are credited in `web/landing/lawyers.txt`. Update that entry when you bump Zensical or use an icon from another set.
 
 <!-- repo_url stays unset: with it, the theme fetches star and fork counts from api.github.com on every docs page, a third-party request. -->

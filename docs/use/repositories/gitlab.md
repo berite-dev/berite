@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-29
 ---
 
 # GitLab
@@ -21,7 +21,7 @@ Berite uses gitlab.com until you name your own GitLab. If its certificate comes 
 
     Select **Create project access token** and copy it: GitLab shows it once.
 
-For several projects in one group, a group access token with the same role and scope works too.
+For several projects in one group, a group access token with the same role and scope works too. A deploy token doesn't: it needs its own user name, which Berite can't send.
 
 <a href="../../assets/screens/gitlab-token-light.webp"><img src="../../assets/screens/gitlab-token-light.webp#only-light" alt="GitLab's project access token form: name berite, an expiration date, role Developer, and only the api scope checked"></a>
 <a href="../../assets/screens/gitlab-token-dark.webp"><img src="../../assets/screens/gitlab-token-dark.webp#only-dark" alt="GitLab's project access token form: name berite, an expiration date, role Developer, and only the api scope checked"></a>

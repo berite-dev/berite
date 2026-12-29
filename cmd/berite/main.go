@@ -105,6 +105,7 @@ func main() {
 }
 
 func run(ctx context.Context, role string) error {
+	started := time.Now()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	pool, err := db.Open(ctx, os.Getenv("DATABASE_URL"))
@@ -125,7 +126,7 @@ func run(ctx context.Context, role string) error {
 	if sandbox != "docker" && sandbox != "kubernetes" {
 		return errors.New("BERITE_SANDBOX: want docker or kubernetes (default docker)")
 	}
-	svc := &scan.Service{Pool: pool, Root: os.Getenv("BERITE_SCAN_ROOT"), BlobDir: absEnv("BERITE_BLOB_DIR", "/var/lib/berite/blobs"),
+	svc := &scan.Service{Pool: pool, Started: started, Root: os.Getenv("BERITE_SCAN_ROOT"), BlobDir: absEnv("BERITE_BLOB_DIR", "/var/lib/berite/blobs"),
 		Tool: sarif.Tool{Name: "Berite", Version: version, InformationURI: env("BERITE_SOURCE_URL", "https://github.com/berite-dev/berite")}}
 	// Both roles check targets: the api on POST /v1/scans, the worker again before it runs a dast scan.
 	if svc.DASTTargets, err = scan.ParseTargets(os.Getenv("BERITE_DAST_TARGETS")); err != nil {
@@ -342,6 +343,8 @@ func run(ctx context.Context, role string) error {
 			scan.OpenProjectProjectsJob: svc.RunOpenProjectProjects, scan.ChatAlertJob: svc.RunChatAlert,
 			scan.TaigaSendJob: svc.RunTaigaSend, scan.TaigaProjectsJob: svc.RunTaigaProjects, scan.FeedbackJob: svc.RunFeedback}, Lease: 2 * time.Minute}
 		wg.Go(func() { opw.Run(ctx) })
+		svc.CheckTokens(ctx)                     // on their own: a git server that hangs holds up nothing
+		wg.Go(func() { svc.RunBeat(ctx) })       // the api tells a running worker from one that can't start
 		wg.Go(func() { svc.RunRescans(ctx) })    // returns at once when BERITE_RESCAN_INTERVAL is empty
 		wg.Go(func() { svc.RunMatrixSync(ctx) }) // Matrix commands; returns at once unless BERITE_CHAT=matrix reads them
 		// a worker killed on a job's last attempt leaves its scan and files until the lease ends: sweep them
@@ -578,12 +581,13 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 	}
 	v1 := func(h http.HandlerFunc) http.HandlerFunc { return web.RequireHost(hosts, web.RequireToken(token, h)) }
 	// ai: whether AI assist is on and its model, never the endpoint or the key
+	// mcp: never the mode; whether it is on, anybody can tell from /mcp (404 or 401)
 	aiModel := (*string)(nil)
 	if svc.AI.Enabled() {
 		aiModel = &svc.AI.Model
 	}
 	meta := map[string]any{"name": "berite", "version": version, "license": "AGPL-3.0", "source": svc.Tool.InformationURI,
-		"ai": map[string]any{"enabled": svc.AI.Enabled(), "model": aiModel}}
+		"ai": map[string]any{"enabled": svc.AI.Enabled(), "model": aiModel}, "mcp": map[string]bool{"enabled": mcpMode != "off"}}
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /", static)
@@ -650,6 +654,7 @@ func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) ht
 	mux.HandleFunc("GET /v1/findings.csv", v1(svc.FindingsCSV))
 	mux.HandleFunc("PATCH /v1/findings", v1(svc.TriageMany))
 	mux.HandleFunc("GET /v1/findings/groups", v1(svc.Groups))
+	mux.HandleFunc("GET /v1/findings/counts", v1(svc.Counts))
 	mux.HandleFunc("GET /v1/findings/{id}", v1(svc.Finding))
 	mux.HandleFunc("PATCH /v1/findings/{id}", v1(svc.Triage))
 	mux.HandleFunc("POST /v1/findings/{id}/ai/{action}", v1(svc.AIAsk))

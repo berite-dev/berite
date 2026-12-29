@@ -190,6 +190,9 @@ func TestChatAlert(t *testing.T) {
 	if st, class, _, scan := state(); *st != "sent" || class != nil || *scan != sc {
 		t.Errorf("state after sent: %v %v %v", *st, class, *scan)
 	}
+	if _, b := req(worker.ChatInfo, "GET", "/v1/chat", "", nil); !strings.Contains(string(b), `"status":"sent"`) {
+		t.Errorf("GET /v1/chat after sent: %s", b)
+	}
 	// a sent alert whose outcome can't be stored (here: the api role may not write chat_state) is not retried
 	sentOnly := worker
 	sentOnly.Pool = rolePool(t, ctx, "berite_api")
