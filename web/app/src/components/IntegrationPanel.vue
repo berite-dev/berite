@@ -25,9 +25,10 @@ const SAY = { // set it up | a new login | a setting to check | change it
 }
 const AND = new Intl.ListFormat('en-GB')
 const steps = computed(() => {
-  const { id, sec, name, state, fix, make, pick, profile, on, env, replaces } = props.of
+  const { id, sec, name, state, fix, make, pick, notes, profile, on, env, replaces } = props.of
   const isNew = state === 'off', w = isNew ? 0 : fix ? (fix.text ? 1 : 2) : 3
   const names = fix?.env ?? env, values = names.map((e) => SETTINGS[e]).filter(Boolean)
+  if (how.value === 'helm' && names.some((e) => SETTINGS[e] === null)) return [{ text: `Not possible yet: Berite on Kubernetes can’t scan images from ${name}.` }]
   const lines = (list) => list.map((e) => `${e}=`)
   const block = (kind, copy) => {
     const say = copy.length > 1 ? SAY[kind][w].replace(/this (line|file|Helm value)/, 'these $1s') : SAY[kind][w]
@@ -40,6 +41,7 @@ const steps = computed(() => {
     replaces && { text: `Empty these lines of ${replaces.name} in \`.env\`. ${why}`, copy: lines(old) },
     { text: isNew ? make : fix?.text },
     block('env', lines(names)),
+    ...names.map((e) => ({ text: notes?.[e] })),
     isNew && pick && { text: `Set \`${pick[0]}\` to \`${pick[1]}\`.` },
     isNew && profile && { text: `Add \`${profile}\` to the \`COMPOSE_PROFILES\` line in \`.env\`. If there is none, or only one that starts with \`#\`, add \`COMPOSE_PROFILES=${profile}\`.` },
     { text: 'Restart Berite.', copy: ['docker compose up -d'] },
@@ -79,7 +81,7 @@ async function copy(n) {
     <div class="side-acts">
       <button v-if="canTest" class="btn" type="button" :aria-disabled="list.refreshing.value" @click="list.refresh">{{ list.refreshing.value ? 'Testing…' : 'Test' }}</button>
       <a class="btn" :href="`/docs/${of.docs}/`">Open the docs</a>
-      <RouterLink v-if="['repos', 'cloud'].includes(of.sec) && of.state === 'unchecked'" to="/scans">Go to Scans</RouterLink>
+      <RouterLink v-if="['repos', 'cloud', 'registry'].includes(of.sec) && of.state === 'unchecked'" to="/scans">Go to Scans</RouterLink>
     </div>
     <template v-if="list">
       <p class="field-error" role="alert">{{ list.err.value }}</p>

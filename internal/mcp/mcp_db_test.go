@@ -394,6 +394,31 @@ func TestToolsVsREST(t *testing.T) {
 	}
 }
 
+// TestRegistryLine: a line of BERITE_SCAN_REGISTRY_IMAGES is started like any other scan, and its scan fits the output
+// schemas (mcpCall validates).
+func TestRegistryLine(t *testing.T) {
+	f := newDBFixture(t)
+	f.svc.Registry, _ = scan.NewRegistry(func(k string) string {
+		return map[string]string{"BERITE_SCAN_REGISTRY_URL": "https://harbor.example.com", "BERITE_SCAN_REGISTRY_IMAGES": "mcp/api:v2.*"}[k]
+	})
+	line, e := mcpCall(t, f.s, "start_scan", `{"image":"harbor.example.com/mcp/api:v2.*"}`)
+	if e != "" {
+		t.Fatal(e)
+	}
+	id := fmt.Sprintf("%.0f", field(line, "id"))
+	t.Cleanup(func() {
+		f.owner.Exec(context.Background(), `DELETE FROM job WHERE payload->>'scan_id' = $1`, id)
+		f.owner.Exec(context.Background(), `DELETE FROM scan WHERE id::text = $1`, id)
+	})
+	f.owner.Exec(f.ctx, `UPDATE scan SET registry = '{"tag": "v2.1", "max_bytes": 5}' WHERE id::text = $1`, id)
+	if got, _ := mcpCall(t, f.s, "get_scan", `{"id":`+id+`}`); field(got, "type") != "registry" || field(got, "registry", "tag") != "v2.1" || field(got, "registry", "max_bytes") != nil {
+		t.Errorf("get_scan: %v", got)
+	}
+	if _, e := mcpCall(t, f.s, "start_scan", `{"image":"harbor.example.com/mcp/other:v2.*"}`); !strings.Contains(e, "BERITE_SCAN_REGISTRY_IMAGES") {
+		t.Errorf("another line: %q", e)
+	}
+}
+
 // TestInjectionFixture: a finding whose text carries bidi/C1 controls, agent instructions and 1 MB comes out stripped,
 // capped and still inside JSON data fields, in every read tool.
 func TestInjectionFixture(t *testing.T) {

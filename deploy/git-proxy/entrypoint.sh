@@ -18,8 +18,9 @@
 #              oci   <service>.<region>.[oci.|ocp.]oraclecloud.com for the oci SDK clients Prowler 5.50.0 creates,
 #                    <vault>-management.kms.<region> (a vault's keys), idcs-<32 hex>.identity (identity domains)
 #              kubernetes  exactly BERITE_K8S_URL's host:port, for Kubescape: that cluster's API server
-#   fetch    = the download of registry images: only BERITE_HARBOR_URL's host:port [+ BERITE_HARBOR_STORAGE_URL's, where
-#              Harbor redirects downloads to]. No BERITE_HARBOR_URL = deny everything. It never gets the login.
+#   fetch    = the download of registry images: only the host:port of BERITE_SCAN_REGISTRY_URL [+ that of
+#              BERITE_SCAN_REGISTRY_STORAGE_URL, where Harbor redirects downloads to]. No BERITE_SCAN_REGISTRY_URL =
+#              deny everything. It never gets the login.
 #   ai       = the worker's AI calls: only BERITE_AI_BASE_URL's host:port, as plain-HTTP requests for an http:// URL or
 #              as CONNECT for an https:// one (never both). Empty = deny everything. It never gets the API key.
 # Matching is case-insensitive on the whole request target, so plain-HTTP requests ("http://…", except ai's own rule),
@@ -117,9 +118,9 @@ elif [ "$role" = cloud ]; then
   allow="$(tr '\n' ' ' < /tmp/filter)"
 elif [ "$role" = fetch ]; then
   : > /tmp/filter
-  if [ -n "${BERITE_HARBOR_URL:-}" ]; then
-    forge BERITE_HARBOR_URL "$BERITE_HARBOR_URL"
-    [ -z "${BERITE_HARBOR_STORAGE_URL:-}" ] || forge BERITE_HARBOR_STORAGE_URL "$BERITE_HARBOR_STORAGE_URL"
+  if [ -n "${BERITE_SCAN_REGISTRY_URL:-}" ]; then
+    forge BERITE_SCAN_REGISTRY_URL "$BERITE_SCAN_REGISTRY_URL"
+    [ -z "${BERITE_SCAN_REGISTRY_STORAGE_URL:-}" ] || forge BERITE_SCAN_REGISTRY_STORAGE_URL "$BERITE_SCAN_REGISTRY_STORAGE_URL"
   fi
 else
   echo "^$(esc "$gh"):443\$" > /tmp/filter
@@ -148,7 +149,7 @@ fi
 } > /tmp/tinyproxy.conf
 case "$role" in
   ai) echo "git-proxy (ai): allow ${allow:-nothing (BERITE_AI_BASE_URL is empty)}, nothing else" >&2 ;;
-  fetch) echo "git-proxy (fetch): allow CONNECT ${allow:-nothing (BERITE_HARBOR_URL is empty)}, nothing else" >&2 ;;
+  fetch) echo "git-proxy (fetch): allow CONNECT ${allow:-nothing (BERITE_SCAN_REGISTRY_URL is empty)}, nothing else" >&2 ;;
   *) echo "git-proxy ($role): allow CONNECT ${allow:-nothing (no cloud provider configured)}, nothing else" >&2 ;;
 esac
 exec tinyproxy -d -c /tmp/tinyproxy.conf

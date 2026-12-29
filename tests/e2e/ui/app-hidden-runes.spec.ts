@@ -37,7 +37,7 @@ test.beforeEach(async ({ page }) => {
 
 test('HR-01 Findings: every hidden rune in a file name shows as \\u{…} in the row and the detail; a plain name as is', async ({ page }) => {
   await signIn(page, '#/findings?status=all');
-  const loc = (id: number) => page.locator(`tr[data-id="${id}"] .c-loc bdi`);
+  const loc = (id: number) => page.locator(`tr[data-id="${id}"] .c-loc .mono:not(.sub) bdi`);
   const dd = (dt: string) => page.locator(`aside.detail dt:text-is("${dt}") + dd`);
   for (const [i, [name, cp]] of RUNES.entries()) await expect(loc(i + 1), name).toHaveText(`${esc(cp)}:1`);
   await expect(loc(100)).toHaveText(`${PLAIN}:1`);

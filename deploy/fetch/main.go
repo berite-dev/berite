@@ -174,6 +174,10 @@ func fetch(ctx context.Context, o options, res *result) error {
 	}
 	repo := reg.Repo(project, repository)
 	w := &wire{tr, address(u), maxManifest}
+	// First the login alone: in a public project Harbor answers a wrong one like nobody's, and the scan would pass.
+	if _, err := get(ctx, "https://"+u.Host+"/v2/", login, w); err != nil {
+		return err
+	}
 	puller, err := remote.NewPuller(remote.WithAuth(&login), remote.WithTransport(w))
 	if err != nil {
 		return err
@@ -209,23 +213,9 @@ func fetch(ctx context.Context, o options, res *result) error {
 // newest is the tag pushed last of those that match pattern ("" if none does), from Harbor's artifact list at api. The
 // tag's own push time counts: moving a tag to an old image leaves the image's as it was.
 func newest(ctx context.Context, api string, login authn.Basic, pattern string, tr http.RoundTripper) (result, error) {
-	client := http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	var best result
 	for page, n := 1, 0; ; page++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s?with_tag=true&sort=-push_time&page_size=25&page=%d", api, page), nil)
-		if err != nil {
-			return result{}, err
-		}
-		req.SetBasicAuth(login.Username, login.Password)
-		resp, err := client.Do(req)
-		if err != nil {
-			return result{}, err
-		}
-		defer resp.Body.Close()
-		if err := transport.CheckError(resp, http.StatusOK); err != nil {
-			return result{}, err
-		}
-		b, err := io.ReadAll(resp.Body) // at most maxPage, see wire
+		b, err := get(ctx, fmt.Sprintf("%s?with_tag=true&sort=-push_time&page_size=25&page=%d", api, page), login, tr)
 		if err != nil {
 			return result{}, err
 		}
@@ -259,6 +249,26 @@ func newest(ctx context.Context, api string, login authn.Basic, pattern string, 
 			}
 		}
 	}
+}
+
+// get asks Harbor for link with the login itself, not a token made from it, and follows no redirect. Any answer but 200
+// is an error.
+func get(ctx context.Context, link string, login authn.Basic, tr http.RoundTripper) ([]byte, error) {
+	client := http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth(login.Username, login.Password)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if err := transport.CheckError(resp, http.StatusOK); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(resp.Body) // limited, see wire
 }
 
 // unwritable is a time JSON has no form for, like an offset of 24 hours: it would leave no line on stdout.
@@ -450,7 +460,7 @@ func explain(ctx context.Context, o options, err error) *failure {
 		case address(answer.Request.URL) != address(harbor): // a storage or login host: its 403 says nothing about the robot account
 		case code == http.StatusUnauthorized || code == http.StatusForbidden:
 			return fail(refused, "Harbor refused the login (HTTP %d): the robot account has expired, is disabled or deleted, its password is wrong, or it may not list and pull in this project", code)
-		case code == http.StatusNotFound:
+		case code == http.StatusNotFound && answer.Request.URL.Path != "/v2/": // there it means no registry at this address
 			return fail(missing, "not in Harbor, or a part of it is missing (HTTP 404): %s", o.image)
 		}
 		return fail(unreachable, "%s answered HTTP %d", host, code)

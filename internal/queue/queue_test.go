@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -309,5 +310,53 @@ func TestWorkerPayloadCap(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] != maxPayload || left != 0 || lastErr != "not retried: the job's payload is over 64 KiB" {
 		t.Errorf("handler got %v; over-cap job: %d attempts left, last_error %q", got, left, lastErr)
+	}
+}
+
+// A scheduled job waits for every other due one, however long it has been due.
+func TestScheduledLast(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	pool.Exec(ctx, "DELETE FROM job WHERE kind LIKE 'test.%'")
+	for _, p := range []map[string]any{{"n": 1, "scheduled": true}, {"n": 2, "scheduled": true}, {"n": 3, "scheduled": false}, {"n": 4}} {
+		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return Enqueue(ctx, tx, "test.order", p) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := ""
+	w := &Worker{Pool: pool, Lease: time.Minute, Handlers: map[string]Handler{"test.order": func(_ context.Context, p []byte) error {
+		var j struct{ N int }
+		json.Unmarshal(p, &j)
+		got += fmt.Sprint(j.N)
+		return nil
+	}}}
+	for range 4 {
+		if ran, err := w.runOne(ctx); !ran || err != nil {
+			t.Fatal(ran, err)
+		}
+	}
+	if got != "3412" {
+		t.Errorf("order %s, want 3412", got)
+	}
+}
+
+// An error that quotes a file name of a scanned image is stored whatever bytes it has: else the job's end is lost.
+func TestTruncate(t *testing.T) {
+	for in, want := range map[string]string{"a\xffb": "ab", "abcdé": "abcd", "abc": "abc"} {
+		if got := truncate(in, 5); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
 	}
 }

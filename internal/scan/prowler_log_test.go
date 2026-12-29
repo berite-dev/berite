@@ -258,14 +258,14 @@ func TestOutboundProxies(t *testing.T) {
 	}
 
 	// Registry images: the fetch role gets exactly Harbor's host:port and its storage's, no Git host, and nothing at all
-	// without BERITE_HARBOR_URL; the clone role never gets them
+	// without BERITE_SCAN_REGISTRY_URL; the clone role never gets them
 	harbor, storage := "https://harbor.example.org:8443", "https://s3.example.org"
 	for _, c := range []struct {
 		harbor, storage string
 		n               int
 	}{{"", "", 0}, {"", storage, 0}, {harbor, "", 1}, {harbor, storage, 2}} {
-		env := []string{"BERITE_HARBOR_URL=" + c.harbor, "BERITE_HARBOR_STORAGE_URL=" + c.storage}
-		reg, err := NewRegistry(envOf("BERITE_HARBOR_URL", c.harbor, "BERITE_HARBOR_STORAGE_URL", c.storage))
+		env := []string{"BERITE_SCAN_REGISTRY_URL=" + c.harbor, "BERITE_SCAN_REGISTRY_STORAGE_URL=" + c.storage}
+		reg, err := NewRegistry(envOf("BERITE_SCAN_REGISTRY_URL", c.harbor, "BERITE_SCAN_REGISTRY_STORAGE_URL", c.storage))
 		lines, hosts := filter(append(env, "BERITE_PROXY_ROLE=fetch")...), listed(reg.outbound(), "Harbor image downloads")
 		if err != nil || len(lines) != c.n || len(hosts) != c.n {
 			t.Errorf("fetch %v: proxy %v, outbound %v, %v", env, lines, hosts, err)
@@ -276,8 +276,8 @@ func TestOutboundProxies(t *testing.T) {
 			t.Errorf("clone %v: %v", env, clone)
 		}
 	}
-	if _, err := NewRegistry(envOf("BERITE_HARBOR_URL", harbor, "BERITE_HARBOR_STORAGE_URL", "http://s3.example.org")); err == nil {
-		t.Error("BERITE_HARBOR_STORAGE_URL over plain http, which the proxy refuses, was accepted")
+	if _, err := NewRegistry(envOf("BERITE_SCAN_REGISTRY_URL", harbor, "BERITE_SCAN_REGISTRY_STORAGE_URL", "http://s3.example.org")); err == nil {
+		t.Error("BERITE_SCAN_REGISTRY_STORAGE_URL over plain http, which the proxy refuses, was accepted")
 	}
 
 	key := gcpKeyFile(t, googleKey)

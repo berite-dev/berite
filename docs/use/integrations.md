@@ -4,21 +4,21 @@ revision_date: 2026-12-29
 
 # Integrations
 
-Berite works with other tools: it scans the repositories on your git server, sends findings to your team's board, posts alerts in your chat and checks your cloud accounts. **Integrations** lists all these tools and says for each one whether Berite's login for it works.
+Berite works with other tools: it scans the repositories on your git server and the images in your Harbor, sends findings to your team's board, posts alerts in your chat and checks your cloud accounts. **Integrations** lists all these tools and says for each one whether Berite's login for it works.
 
 You find the page in the [menu](index.md#the-menu), under **Settings**. When a tool needs attention, the menu shows how many do.
 
 You can't enter a login here. Your administrator sets each one on the server, and Berite reads them when it starts:
 
 - With Docker Compose: in `.env`, see [Configuration](../run/configuration.md).
-- With Helm: in the values and Secrets, see [Change settings](../run/helm/settings.md).
+- With Helm: in the values and Secrets, see [Change settings](../run/helm/settings.md). Harbor works only with Docker Compose so far.
 
 ## What the page shows
 
 The tools you use are on top under **In use**, broken ones first. The others are below, by what they are for: repositories, tickets, chat, cloud, container registries and AI. Find a tool by name, or show only one state.
 
-<a href="../assets/screens/integrations-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/integrations-mobile-light.webp 1.5x"><img src="../assets/screens/integrations-light.webp#only-light" alt="The Integrations page: a search box, the filter All 17, Connected 2, Needs attention 1, Not checked 3 and Not set up 11. Under In use: Taiga needs attention because its login is not accepted, Gitea and OpenProject are connected, Zulip and AWS are not checked"></picture></a>
-<a href="../assets/screens/integrations-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/integrations-mobile-dark.webp 1.5x"><img src="../assets/screens/integrations-dark.webp#only-dark" alt="The Integrations page: a search box, the filter All 17, Connected 2, Needs attention 1, Not checked 3 and Not set up 11. Under In use: Taiga needs attention because its login is not accepted, Gitea and OpenProject are connected, Zulip and AWS are not checked"></picture></a>
+<a href="../assets/screens/integrations-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/integrations-mobile-light.webp 1.5x"><img src="../assets/screens/integrations-light.webp#only-light" alt="The Integrations page: a search box, the filter All 17, Connected 3, Needs attention 1, Not checked 3 and Not set up 10. Under In use: Taiga needs attention because its login is not accepted, Gitea, OpenProject and Harbor are connected, Zulip and AWS are not checked"></picture></a>
+<a href="../assets/screens/integrations-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/integrations-mobile-dark.webp 1.5x"><img src="../assets/screens/integrations-dark.webp#only-dark" alt="The Integrations page: a search box, the filter All 17, Connected 3, Needs attention 1, Not checked 3 and Not set up 10. Under In use: Taiga needs attention because its login is not accepted, Gitea, OpenProject and Harbor are connected, Zulip and AWS are not checked"></picture></a>
 
 Select a tool to open its panel, which has:
 
@@ -38,11 +38,10 @@ The page reads the states when you open it. To see newer ones, reload it.
 | **Needs attention** | The last try failed, or something is missing, such as a token or a project to send to | Select the tool. The panel says why. **Fix it** is there when a setting is wrong |
 | **Not known** | Berite can't tell. Forgejo uses Gitea's settings, so its state is under Gitea. Other tools show this when their state couldn't be loaded, or when no worker has started yet | Read the reason in the panel |
 | **Not set up** | Its settings are empty, or its token is. Public repositories on GitHub and GitLab can still be scanned, because they need no token | **Set up**, if you want to use it |
-| **Coming soon** | Berite can't use this tool yet. Today that is Harbor | Nothing |
 
-In the filter, **Not checked** also holds **Not known**, and **Not set up** also holds **Coming soon**. So the four numbers add up to **All**.
+In the filter, **Not checked** also holds **Not known**. So the four numbers add up to **All**.
 
-After a failed alert, cloud scan or clone, a tool still says **Needs attention** when you have fixed the setting and restarted Berite. It changes with the next alert or scan, because only that shows whether the fix worked.
+After a failed alert, scan or clone, a tool still says **Needs attention** when you have fixed the setting and restarted Berite. It changes with the next alert or scan, because only that shows whether the fix worked.
 
 ## From Not checked to Connected
 
@@ -55,11 +54,12 @@ Each tool proves its login in its own way:
 | [Mattermost](chatops/mattermost.md) and [Zulip](chatops/zulip.md) | An alert arrives | [Cause an alert](#cause-an-alert), or wait for the next one |
 | [Matrix](chatops/matrix.md) | An alert arrives or, with commands on, the homeserver answers Berite | With commands on: nothing. For alerts only: as for Mattermost |
 | [AWS, Azure, Google Cloud, Oracle Cloud](cloud-accounts.md) and [Kubernetes](kubernetes.md) | A scan of it ends as done | Start one in **Scans**. Unless your administrator changed it, a cloud account has to wait an hour between two scans |
+| [Harbor](registries.md) | A scan of an image you listed ends as done | Start one in **Scans**, under **Container image** |
 | [Your model server](ai-assist.md) | Nothing: it stays **Not checked** | Select **Explain** in a finding. If an answer comes, it works |
 | [Coding agents (MCP)](mcp.md) | Nothing: it stays **Not checked** | Ask your agent for its list of servers, see [Set up your agent](mcp.md#set-up-your-agent) |
 
 !!! warning "Not verified yet"
-    We haven't tried the token check against github.com: it follows GitHub's documentation. We tried AWS with an emulator. Azure, Google Cloud, Oracle Cloud and Kubernetes use the same code. The steps for Helm haven't run on a cluster.
+    We haven't tried the token check against github.com: it follows GitHub's documentation. We tried AWS with an emulator. Azure, Google Cloud, Oracle Cloud and Kubernetes use the same code. The steps for Helm haven't run on a cluster. We tried Harbor's states with a small stand-in.
 
 ### Cause an alert
 
@@ -88,7 +88,8 @@ Only a new critical or high finding causes an alert, so a quiet install can say 
 - **OpenProject and Taiga:** Berite can read the projects. A project can still refuse a finding, for example because of a required field.
 - **Chat:** the part that the panel names works. On Mattermost and Zulip that is the alerts: Berite can't tell whether a command has ever arrived.
 - **Cloud and Kubernetes:** the last scan ended as done. What the login wasn't allowed to read is in that scan's [coverage gaps](coverage-gaps.md).
-- **Later changes:** a git token that expires shows after the next repository scan or start, not at once.
+- **Harbor:** an image that Berite hasn't scanned yet can still be refused, for example because the robot account doesn't cover its project.
+- **Later changes:** a git token that expires shows after the next repository scan or start, not at once. A robot account in Harbor that expires shows after the next scan of an image there.
 
 ## Change the chat server
 
@@ -107,4 +108,4 @@ Berite uses one chat server at a time. When you select another one, its steps be
 
 ## With the API
 
-No single request returns these states. The page works them out from [`GET /v1/repos`](../api/repos.md#list-repositories), [`GET /v1/openproject`](../api/findings.md#send-to-openproject), [`GET /v1/taiga`](../api/findings.md#send-to-taiga), [`GET /v1/chat`](../api/meta.md#chat), [`GET /v1/outbound`](../api/meta.md#outbound), [`GET /v1/meta`](../api/meta.md) and the list of scans.
+No single request returns these states. The page works them out from [`GET /v1/repos`](../api/repos.md#list-repositories), [`GET /v1/openproject`](../api/findings.md#send-to-openproject), [`GET /v1/taiga`](../api/findings.md#send-to-taiga), [`GET /v1/chat`](../api/meta.md#chat), [`GET /v1/outbound`](../api/meta.md#outbound), [`GET /v1/registry`](../api/meta.md#registry), [`GET /v1/meta`](../api/meta.md) and the list of scans.

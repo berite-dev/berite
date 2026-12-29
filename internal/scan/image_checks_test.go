@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -243,5 +245,15 @@ func TestCleanupBlob(t *testing.T) {
 	ents, _ := os.ReadDir(dir)
 	if len(ents) != 1 || ents[0].Name() != "sbom.cdx.json" {
 		t.Errorf("left: %v", ents)
+	}
+}
+
+// A full disk is not the image's fault: tried again, and never kept as a refused image.
+func TestBadImageDiskFull(t *testing.T) {
+	for err, want := range map[error]string{syscall.ENOSPC: "sandbox_error", syscall.EIO: "sandbox_error", syscall.ENAMETOOLONG: "image_unsupported"} {
+		got := badImage("layer %d: %w", 1, &fs.PathError{Op: "write", Path: "x", Err: err})
+		if c := errClass(t.Context(), got); c != want || errors.Is(got, queue.ErrNoRetry) != (want == "image_unsupported") {
+			t.Errorf("%v: %s %v", err, c, got)
+		}
 	}
 }

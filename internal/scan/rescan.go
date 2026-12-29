@@ -15,6 +15,7 @@ import (
 // than the interval ago and has no queued/running scan, and enqueues a copy of that last scan. PR/MR scans and SARIF
 // imports are never rescanned; an SBOM import's rescan re-matches its stored SBOM, with no new upload. A repo's commit
 // shas (push webhooks) are rescanned as one HEAD scan, one image's aliases and one DAST origin's paths as one scan each.
+// The lines of BERITE_SCAN_REGISTRY_IMAGES have their own rule (rescanLines).
 
 // MinRescanInterval is the smallest BERITE_RESCAN_INTERVAL: below it the worker would do little but rescan.
 const MinRescanInterval = time.Minute
@@ -61,7 +62,10 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 		// interval ago.
 		rows, err := tx.Query(ctx, `WITH last AS (
 			SELECT DISTINCT ON (path, coalesce(ref, '')) id, path, scanner, include_untracked, target, repo_id, ref, image, image_digest, cloud, status, error, finished_at, type
-			FROM scan WHERE type <> 'import' AND pr IS NULL AND status <> 'canceled' ORDER BY path, coalesce(ref, ''), id DESC -- a canceled scan is no last scan
+			FROM scan WHERE type NOT IN ('import', 'registry') AND path <> ALL($2) AND pr IS NULL AND status <> 'canceled'
+			-- a line's findings stay as they are when it leaves the settings: an older scan of a local image of that name would close them
+			AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.type = 'registry' AND n.saving_at IS NOT NULL AND n.id > scan.id)
+			ORDER BY path, coalesce(ref, ''), id DESC -- a canceled scan is no last scan
 		), cur AS (
 			SELECT DISTINCT ON (unit) * FROM (SELECT *, CASE
 				WHEN image IS NOT NULL THEN 'image ' || coalesce(image_digest, -- a queued or failed scan has no ID yet: the asset's last known one
@@ -77,7 +81,7 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 		AND NOT EXISTS (SELECT 1 FROM scan q WHERE q.path = cur.path AND q.ref IS NOT DISTINCT FROM cur.ref AND q.status IN ('queued', 'running'))
 		-- a repo with a queued scan gets no rescan, so rescans never fill its webhook queue (maxQueuedHooks)
 		AND (repo_id IS NULL OR NOT EXISTS (SELECT 1 FROM scan q WHERE q.repo_id = cur.repo_id AND q.status IN ('queued', 'running')))
-		ORDER BY unit`, interval)
+		ORDER BY unit`, interval, s.Registry.images())
 		if err != nil {
 			return err
 		}
@@ -132,7 +136,9 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 			}
 			n++
 		}
-		return nil
+		lines, err := s.rescanLines(ctx, tx, interval)
+		n += lines
+		return err
 	})
 	return n, err
 }

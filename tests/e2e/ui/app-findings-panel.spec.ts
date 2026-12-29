@@ -167,7 +167,7 @@ test('FP-06 a list narrowed under 600px shows two-line rows; a 390 phone has the
 test('FP-06b Location shows a cluster object whole, and grows with the list', async ({ page }) => {
   await stub(page);
   const f = { ...FINDINGS[0], asset: 'kubernetes', kind: 'cloud', purl: null, file: null, account: 'made-up-cluster', region: 'kube-system', resource: 'Deployment/hostpath-provisioner', description: 'Deployment/hostpath-provisioner fails "Made-up check"', scanner: 'kubescape', rule_id: 'C-0000', sources: [{ scanner: 'kubescape', rule_id: 'C-0000' }] };
-  await page.route(/\/v1\/findings(\?|$)/, (r: Route) => r.fulfill({ json: { findings: /status=open/.test(r.request().url()) ? [f] : [] } }));
+  await page.route(/\/v1\/findings(\?|$)/, (r: Route) => r.fulfill({ json: { findings: /status=open/.test(r.request().url()) ? [f, { ...FINDINGS[1], asset: 'harbor.example.com/tools/api:v2.*' }] : [] } }));
   await signIn(page);
   await ready(page);
   const loc = page.locator('[data-id="1"] .c-loc');
@@ -186,6 +186,12 @@ test('FP-06b Location shows a cluster object whole, and grows with the list', as
   await expect(page.locator('th.c-src')).toBeHidden();
   await expect(loc).toBeVisible();
   expect((await loc.boundingBox())!.width, 'Location beside the open menu').toBeGreaterThan(110);
+  // an image from a registry is cut at its start: the host is the same in every row, the image's name isn't
+  const image = page.locator('[data-id="2"] .c-loc .sub');
+  await expect(image).toHaveText('harbor.example.com/tools/api:v2.*');
+  const [name, cell] = await Promise.all([image.locator('bdi').boundingBox(), image.boundingBox()]);
+  expect(name!.width, 'too long for the column').toBeGreaterThan(cell!.width);
+  expect(name!.x + name!.width, 'its end shows').toBeLessThanOrEqual(cell!.x + cell!.width + 1);
 });
 
 const edge = (page: Page, name: string) => page.getByRole('separator', { name: `Width of the ${name} column` });

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -63,14 +64,21 @@ func outbound(gitTokens map[string]bool, gitHosts []GitHost, clouds map[string][
 	return out
 }
 
-// Registry is the Harbor that registry images are downloaded from: its host, then its storage's; empty = off.
-type Registry struct{ Hosts []string }
+// Registry is the Harbor that registry images are downloaded from (registry.go).
+type Registry struct {
+	Hosts []string // its host, then its storage's; empty = off
+	URL   string   // BERITE_SCAN_REGISTRY_URL as https://<host>[:port], host lower case
+	name  string   // what its images' names start with: the host, and the port unless it is 443
+	lines []string // BERITE_SCAN_REGISTRY_IMAGES: project/repository:tag, where the tag may be a pattern
+	// Worker only (RegistryLogin): the robot's login, the path of a private CA, the download sandbox's network and proxy.
+	user, password, ca, network, proxy string
+}
 
-// NewRegistry reads BERITE_HARBOR_URL and BERITE_HARBOR_STORAGE_URL: https://<host>[:port] only, as fetch-proxy allows
-// them.
+// NewRegistry reads BERITE_SCAN_REGISTRY_URL and BERITE_SCAN_REGISTRY_STORAGE_URL: https://<host>[:port] only, as
+// fetch-proxy allows them; and BERITE_SCAN_REGISTRY_IMAGES.
 func NewRegistry(getenv func(string) string) (Registry, error) {
 	var r Registry
-	for _, k := range []string{"BERITE_HARBOR_URL", "BERITE_HARBOR_STORAGE_URL"} {
+	for _, k := range []string{"BERITE_SCAN_REGISTRY_URL", "BERITE_SCAN_REGISTRY_STORAGE_URL"} {
 		if getenv(k) == "" {
 			break // without Harbor the proxy denies the storage host too
 		}
@@ -79,8 +87,13 @@ func NewRegistry(getenv func(string) string) (Registry, error) {
 			return Registry{}, err
 		}
 		r.Hosts = append(r.Hosts, h.Host)
+		if r.URL == "" { // the default port is left out of the name: writing it or not must not rename every image
+			r.URL, r.name = h.Web, strings.TrimSuffix(h.Host, ":443")
+		}
 	}
-	return r, nil
+	var err error
+	r.lines, err = registryLines(getenv("BERITE_SCAN_REGISTRY_IMAGES"), r.name)
+	return r, err
 }
 
 // outbound is GET /v1/outbound's lines for it: fetch-proxy allows exactly these hosts.

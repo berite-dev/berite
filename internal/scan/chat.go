@@ -192,7 +192,7 @@ const chatAlertSQL = `FROM finding WHERE last_seen_scan_id >= $1 AND status = 'o
 // Markdown for both servers; every scanned value is a code span (mdText), the only link is BERITE_PUBLIC_URL's.
 func (s *Service) chatAlert(ctx context.Context, scanID int64) (string, error) {
 	var sc scanRow
-	err := sc.scan(s.Pool.QueryRow(ctx, `SELECT `+scanCols+` FROM scan WHERE id = $1 AND status = 'done' AND pr IS NULL`, scanID), s.realRoot(), 0, nil)
+	err := sc.scan(s.Pool.QueryRow(ctx, `SELECT `+scanCols+` FROM scan WHERE id = $1 AND status = 'done' AND pr IS NULL`, scanID), s.realRoot(), 0, nil, nil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -711,7 +711,7 @@ func (s *Service) chatStatus(ctx context.Context, arg string) string {
 		q, v = `SELECT `+scanCols+` FROM scan WHERE repo_id = $1 AND pr IS NULL ORDER BY id DESC LIMIT 1`, repoID
 	}
 	var sc scanRow
-	err := sc.scan(s.Pool.QueryRow(ctx, q, v), "", 0, nil)
+	err := sc.scan(s.Pool.QueryRow(ctx, q, v), "", 0, nil, nil)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return "No such scan."

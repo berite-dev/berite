@@ -87,8 +87,11 @@ export function twin(url, urls) {
 /** A ref as people read it: a full commit sha (a PR head) cut to 7 characters, a branch as is. */
 export const shortRef = (ref) => (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref ?? '') ? ref.slice(0, 7) : ref ?? 'HEAD')
 
-/** An image ID as `docker images` shows it: sha256:1a2b… → 1a2b3c4d5e6f (image_digest). */
-export const shortDigest = (d) => d.replace(/^sha256:/, '').slice(0, 12)
+/** An image ID as `docker images` shows it: sha256:1a2b… → 1a2b3c4d5e6f (image_digest, a registry's digest). */
+export const shortDigest = (d) => d.replace(/^sha(256|512):/, '').slice(0, 12)
+/** What is known of a registry's image (scan.registry) as [label, text, title]; what isn't known is left out. */
+export const registryFacts = (r) => [['Tag', r?.tag], ['Digest', r?.digest && shortDigest(r.digest), r?.digest], ['Platform', reveal(r?.platform)],
+  ['Size', r?.size && `${bytes(r.size)} compressed`], ['Pushed', when(r?.pushed_at)]].filter(([, text]) => text)
 
 /** A Go dependency finding's govulncheck verdict; '' when unknown (null), which is every other finding too. */
 export const reachText = (f) => (f.reachable == null ? '' : f.reachable ? 'Reachable' : 'Not reachable')
@@ -310,6 +313,10 @@ const ERRORS = {
   image_missing: 'The image was no longer in this host’s Docker when the scan started. Pull or build it again, then scan again.',
   image_too_large: 'The image is over the size or file limit (BERITE_IMAGE_MAX_BYTES, BERITE_IMAGE_MAX_FILES; 8\u00a0GiB and 500,000 files by default), so it was not scanned. Raise the limits or scan a smaller image.',
   image_unsupported: 'A layer of this image is compressed with zstd or is damaged, so Berite can’t read it and nothing was scanned. Rebuild the image with gzip layers, then scan again.',
+  registry_auth: 'Harbor refused the login, so nothing was downloaded. Check in Harbor when the robot account expires, then its password and permissions. Set the new login in BERITE_SCAN_REGISTRY_USER and BERITE_SCAN_REGISTRY_PASSWORD, run docker compose up -d, then scan again.',
+  registry_unreachable: 'Harbor could not be reached, gave an answer Berite can’t use, or took over 10 minutes. Check that it is running and that BERITE_SCAN_REGISTRY_URL is right, then scan again.',
+  registry_cert: 'Harbor’s certificate isn’t trusted, so nothing was downloaded. If it is internal or self-signed, set BERITE_SCAN_REGISTRY_CA_FILE to its CA (PEM), run docker compose up -d, then scan again.',
+  registry_not_configured: 'Berite isn’t set up to scan this image, so nothing was downloaded. Check that BERITE_SCAN_REGISTRY_IMAGES has its line, that the login is set and that COMPOSE_PROFILES has registry, run docker compose up -d, then scan again.',
   cloud_not_configured: 'The worker has no credentials for this cloud provider or cluster, so nothing was checked. Set them on the worker (see “Cloud accounts” or “Kubernetes clusters” in the docs), restart it, then scan again.',
   cloud_network: 'The cloud scan network (BERITE_CLOUD_NETWORK) is missing or not internal, so the scanner did not start. Add cloud to COMPOSE_PROFILES, run docker compose up -d, then scan again.',
   cloud_unreachable: 'The scanner could not reach the API of the cloud provider or cluster, or its certificate didn’t match, so nothing was checked. Check the address and the CA file on the worker, and that cloud-proxy runs, then scan again.',
@@ -318,7 +325,13 @@ const ERRORS = {
 }
 // An SBOM import has no folder to make smaller; the docs say to split the SBOM.
 const SBOM_OOM = 'A scanner ran out of memory in its sandbox. The worker log names it; split the SBOM, for example one per image or service, and import each part under its own product.'
-export const errorText = (e, type) => (type === 'sbom' && e === 'scanner_oom' ? SBOM_OOM : ERRORS[e]) ?? 'The scan failed. The worker log has the details; scan again.'
+// A registry's image is scanned again on its own, and nobody pulls it by hand.
+const REGISTRY = {
+  image_missing: 'Harbor has no such repository or tag, or no tag matches the pattern. Push the image, or correct its line in BERITE_SCAN_REGISTRY_IMAGES. The next scan looks for it again.',
+  image_too_large: 'The image is over the size or file limit (BERITE_IMAGE_MAX_BYTES, BERITE_IMAGE_MAX_FILES; 8\u00a0GiB and 500,000 files by default), so it was not scanned. Raise the limits or push a smaller image. The next scan picks it up.',
+  image_unsupported: 'Berite can’t read this image, so nothing was scanned: a layer is compressed with zstd or is damaged, or it isn’t a Linux container image. Push it again with gzip layers. The next scan picks it up.',
+}
+export const errorText = (e, type) => (type === 'sbom' && e === 'scanner_oom' ? SBOM_OOM : (type === 'registry' && REGISTRY[e]) || ERRORS[e]) ?? 'The scan failed. The worker log has the details; scan again.'
 
 // providers as GET /v1/repos reports them: token_set comes from the worker (null = none has reported yet)
 const PROVIDERS = { github: ['GitHub', 'BERITE_GITHUB_TOKEN', 'BERITE_GITHUB_WEBHOOK_SECRET'], gitlab: ['GitLab', 'BERITE_GITLAB_TOKEN', 'BERITE_GITLAB_WEBHOOK_SECRET'],
@@ -362,8 +375,8 @@ export function dedent(code) {
   return lines.map((l) => l.slice(Math.min(cut, /^[ \t]*/.exec(l)[0].length))).join('\n')
 }
 
-/** "3.4 MiB" for a file picked for upload (the API's caps: SARIF 20 MiB, SBOM 50 MiB). */
-export const bytes = (n) => (n < 1024 ? `${n}\u00a0B` : n < 1048576 ? `${(n / 1024).toFixed(1)}\u00a0KiB` : `${(n / 1048576).toFixed(1)}\u00a0MiB`) // nbsp: "9.4 KiB" never breaks
+/** "3.4 MiB" for a file picked for upload (the API's caps: SARIF 20 MiB, SBOM 50 MiB) and for a registry's image. */
+export const bytes = (n) => (n < 1024 ? `${n}\u00a0B` : n < 1048576 ? `${(n / 1024).toFixed(1)}\u00a0KiB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)}\u00a0MiB` : `${(n / 1073741824).toFixed(1)}\u00a0GiB`) // nbsp: "9.4 KiB" never breaks
 
 /** berite-tow-on-demand-scan-89; an SBOM import's product without the "(SBOM)" */
 export const fileStem = (s) => `berite-${(s.sbom?.product ?? scanLabel(s)).replace(/^(https?:)?\/+/, '').replace(/[^\w.-]+/g, '_') || 'root'}-scan-${s.id}`

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-28
+revision_date: 2026-12-29
 ---
 
 # Security model
@@ -10,13 +10,13 @@ Berite runs other people's software (the scanners) against your code, and some o
 
 The worker starts every scanner as its own container with these settings, set in code for every scan:
 
-- **No network** for code, dependency, secret, license and image scans. The web app, repository-clone and cloud scanners are the exceptions; each joins its own internal network, described below.
+- **No network** for code, dependency, secret, license and image scans. The web app, repository-clone and cloud scanners are the exceptions, and so is the container that downloads images from a registry; each joins its own internal network, described below.
 - **Read-only root file system**, with a small `tmpfs` at `/tmp` for the scanners that need scratch space. The secret scanners get none.
 - **No Linux capabilities** (`cap_drop: ALL`) and **no privilege escalation** (`no-new-privileges`).
 - **Not root**: the scanner runs as `SCAN_UID`, the owner of the scan root. Artemis runs as its image's own non-root user (uid 65532), which its PostgreSQL needs.
 - **Limits**: 1 GiB of memory and no swap (4 GiB for the cloud scanner and Artemis), 2 CPUs and 256 processes (1024 for the cloud scanner and Artemis). A scanner that runs out of memory fails the scan with `scanner_oom`, except Gitleaks, Betterleaks, Syft (not in an image scan), OSV-Scanner, govulncheck, Opengrep and Trivy's crypto check of an image. These leave a coverage gap instead: for [secrets](../use/coverage-gaps.md#secrets-not-fully-checked), [dependencies](../use/coverage-gaps.md#vulnerabilities-not-checked), [reachability](../use/coverage-gaps.md#reachability-not-checked), [code](../use/coverage-gaps.md#code-not-checked) or [crypto](../use/crypto.md#when-the-check-cant-run) (see [Troubleshooting](troubleshooting.md)). So does gosec when only a process inside it is killed.
 - **Read-only input**: the folder, image export or SBOM it scans, and the vulnerability data, are mounted read-only.
-- **Pinned images only**: the worker starts only the images named in its settings, which Compose downloads from `ghcr.io/berite-dev` or builds, both from the same pinned sources. The worker itself never pulls from a registry.
+- **Pinned images only**: the worker starts only the images named in its settings, which Compose downloads from `ghcr.io/berite-dev` or builds, both from the same pinned sources. An image you ask Berite to scan is never started and never loaded into Docker. The worker itself never connects to a registry: if you [set one up](../use/registries.md), a separate download container fetches the image as a file, and its proxy lets it reach only the hosts listed for that registry under [What leaves your network](outbound.md).
 
 `docker-guard` checks these settings on every container before Docker creates it; see [The Docker socket](#the-docker-socket).
 
@@ -29,8 +29,9 @@ Betterleaks can check whether a key it found still works by sending the key to i
 | Web app scanners (ZAP, Nuclei, Artemis) | `berite_dast`: internal, and its gateway has no address | Only containers on that network. Before each scan, the worker checks that every other container there is an allow-listed target and refuses to scan if not. The host and its ports are unreachable. Artemis sends every request through a proxy in its own sandbox that refuses any origin but the target's, and its database and queue listen only inside that sandbox. |
 | Repository clone (git) | `berite_git`: internal, gateway without an address | Only `git-proxy`, which lets through `github.com`, your GitLab host and your Gitea host. git reads your provider token from a read-only file in this sandbox. On GitHub, the proxy refuses `api.github.com`, so the token can't reach the API from there. On GitLab and Gitea, the API is on the clone host, so it can. With `BERITE_GIT_CA_FILE`, git trusts that CA for your GitLab and Gitea hosts only; for github.com it keeps the public CAs alone. Give the token only the scopes in [Tokens](../use/repositories/index.md#tokens): read-only for cloning, plus the check scopes only if you want pull and merge request checks. |
 | Cloud and cluster scanners (Prowler, Kubescape) | `berite_cloud`: internal, gateway without an address | Only `cloud-proxy`, which lets through the cloud provider's API hosts for the providers you configured, and exactly the host and port of `BERITE_K8S_URL`. No cloud metadata endpoint. Some of those hosts serve every customer of the provider: S3 on AWS, and Object Storage, vault management and identity domains on OCI. A tricked cloud scanner could still send data to someone else's bucket there. |
+| Image download (Harbor) | `berite_fetch`: internal, gateway without an address | Only `fetch-proxy`, which lets through exactly the host and port of `BERITE_SCAN_REGISTRY_URL`, and of `BERITE_SCAN_REGISTRY_STORAGE_URL` if set. The container reads the robot account's login from a read-only file, so give that account only the two permissions in [Create a robot account](../use/registries.md#1-create-a-robot-account-in-harbor). It writes the image to a file and never unpacks or starts it. The scanners that read the file have no network. |
 
-The worker checks that each of these networks exists and is `internal` before it uses it. If not, the scan fails (`dast_network`, `git_network` or `cloud_network`).
+The worker checks that each of these networks exists and is `internal` before it uses it. If not, the scan fails (`dast_network`, `git_network`, `cloud_network`, or `registry_not_configured` for downloads).
 
 ## The Docker socket
 
@@ -44,7 +45,7 @@ The guard checks every container before Docker creates it. It refuses a containe
 
 - uses an image that isn't one of Berite's scanner images;
 - runs as root, or asks for more rights: capabilities, privileged mode, host namespaces, devices, a writable root file system or privilege escalation;
-- joins any network except none or one of Berite's three internal networks;
+- joins any network except none or one of Berite's four internal scan networks. Only the download image may join `berite_fetch`, and it may join nothing else;
 - mounts anything outside the scan root, the vulnerability data and the scan results, or mounts the scan root writable;
 - mounts the vulnerability data writable. Only `dbupdate`'s socket allows one folder, where it imports a new database, and the worker never sees that socket;
 - has no memory, process or CPU limit, or one above the caps (4 GiB, 1024 processes, 2 CPUs).
@@ -81,7 +82,7 @@ NetworkPolicy can't block a pod from its own node, so a scanner pod can reach th
     2. Under **Users**, check that user's e-mail address. If it isn't yours, treat the account as taken over: untick **Active** (that ends its logins and sessions), create a new Taiga user for Berite with the `Berite` role and max 0 projects, and make a new token.
     3. Otherwise set a new password, make a new token and put it in `BERITE_TAIGA_TOKEN`.
 - **Finding fingerprints are keyed** with `BERITE_FINGERPRINT_KEY`, so a database dump doesn't let anyone confirm a guessed secret offline. Without the key, the fingerprints of secret, code and IaC findings, which hash scanned content, are left out of the API, MCP and SARIF exports. Setting the key also keys the fingerprints in stored SARIF exports in `BERITE_BLOB_DIR` at the next worker start. Without the key, the worker blanks those fingerprints in SARIF exports stored by older versions, once, at its next start.
-- **Certificates:** Berite trusts the public certificate authorities. Each CA file setting adds a CA for a few hosts only. `BERITE_GIT_CA_FILE` is for your GitLab and Gitea hosts: their clones and pull request feedback trust it next to the public CAs. `BERITE_AZURE_CA_FILE` and `BERITE_OCI_CA_FILE` are for that cloud emulator only, instead of the public CAs. `BERITE_OPENPROJECT_CA_FILE` is for your OpenProject's host only, next to the public CAs, and `BERITE_TAIGA_CA_FILE` for your Taiga's host only. Whoever holds the private key of a CA you add can pose as those hosts to Berite, so add only the CA that signed their certificates.
+- **Certificates:** Berite trusts the public certificate authorities. Each CA file setting adds a CA for a few hosts only. `BERITE_GIT_CA_FILE` is for your GitLab and Gitea hosts: their clones and pull request feedback trust it next to the public CAs. `BERITE_AZURE_CA_FILE` and `BERITE_OCI_CA_FILE` are for that cloud emulator only, instead of the public CAs. `BERITE_OPENPROJECT_CA_FILE` is for your OpenProject's host only, next to the public CAs, and `BERITE_TAIGA_CA_FILE` for your Taiga's host only. `BERITE_SCAN_REGISTRY_CA_FILE` is for downloads from your Harbor and its storage only, next to the public CAs. Whoever holds the private key of a CA you add can pose as those hosts to Berite, so add only the CA that signed their certificates.
 
 ## Your part
 
@@ -91,6 +92,7 @@ NetworkPolicy can't block a pod from its own node, so a scanner pod can reach th
 - Scan only web apps you own or have written permission to test.
 - With `BERITE_DAST_NUCLEI=active`, Nuclei sends exploit payloads for known vulnerabilities, also with POST, PUT and DELETE requests, that can change or delete data: use it only on a disposable test copy of an app you own.
 - With `BERITE_DAST_ARTEMIS=inject`, Artemis sends SQL, path traversal and shell command payloads that can change or delete data: use it only on a disposable test copy of an app you own.
+- With [images from Harbor](../use/registries.md), whoever can push to a listed repository can close its findings by pushing a clean image under the same tag. Give push rights only to people and build jobs you trust.
 - Give repository and cloud tokens the least access that works; see [Repositories](../use/repositories/index.md#tokens) and [Cloud accounts](../use/cloud-accounts.md).
 
 ## Reverse proxy

@@ -269,6 +269,7 @@ td .sub.phone { display: none; }
 .start label { justify-self: end; color: var(--muted); }
 .start .input, .start .file { width: 320px; max-width: 100%; } /* an image ref, a URL or a path fits */
 .start .select { max-width: 100%; }
+.start #scan-line { width: 320px; } /* as wide as the image field it stands above; a line can have 255 characters, the open list shows them all */
 .start .hint, .start .field-error { grid-column: 2 / -1; width: 0; min-width: 100%; font-size: var(--fs-small); line-height: 18px; } /* width 0: notes wrap to the form, never widen it */
 /* the scan modes are toggle buttons, so the input's own label stays the only "Directory" label */
 /* nowrap: six modes would wrap and clip at 1280; the row's width holds the form open and the heading wraps instead */
@@ -298,7 +299,7 @@ td.mono.n { white-space: nowrap; }
 
 /* ---------- scan detail ---------- */
 .crumb { margin-bottom: 6px; font-size: var(--fs-small); }
-.failure { display: grid; gap: 4px; margin-bottom: var(--gap); padding: 14px 16px; border-color: var(--danger); }
+.failure { display: grid; gap: 4px; margin-bottom: var(--gap); padding: 14px 16px; border-color: var(--danger); overflow-wrap: anywhere; } /* a registry's message can be one 300-character word */
 .failure.caution { border-color: var(--sev-medium); } /* a warning, not a failure: the scan is done */
 .kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0 0 var(--gap); }
 .kpis > div { padding: 12px 16px; }
@@ -350,6 +351,7 @@ td.mono.n { white-space: nowrap; }
 @media (max-width: 700px) {
   .start { grid-template-columns: minmax(0, 1fr) auto; justify-items: stretch; } /* phone: full-width 44px controls */
   .start .input, .start .file { width: auto; }
+  .start #scan-line { width: 100%; }
   .start label { grid-column: 1 / -1; }
   .start .hint, .start .field-error, .start .seg { grid-column: 1 / -1; }
   .start .seg { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -528,6 +530,7 @@ html:has(.bar p:not(:empty)), .detail:has(.bar p:not(:empty)) { scroll-padding-b
 @container canvas (max-width: 580px) {
   .start { grid-template-columns: minmax(0, 1fr) auto; justify-items: stretch; }
   .start .input, .start .file { width: auto; }
+  .start #scan-line { width: 100%; }
   .start :is(label, .hint, .field-error, .span) { grid-column: 1 / -1; }
   .start .seg button { height: 44px; padding: 0 6px; } /* a mode's name takes two lines */
 }
@@ -631,7 +634,7 @@ progress:indeterminate { animation: prog-wait 1.2s ease-in-out infinite alternat
 .ints-group > .muted { margin-top: 2px; }
 .ints-group ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); gap: 16px; margin-top: 12px; }
 .ints-group li { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
-.ints-group li:not(.soon):hover { border-color: var(--control); }
+.ints-group li:hover { border-color: var(--control); }
 .ints-group li.chosen { outline: 2px solid var(--brand); outline-offset: -1px; }
 .ints-group li > .muted { flex: 1; }
 .card-top { display: flex; align-items: center; gap: 12px; min-height: 32px; }
@@ -648,7 +651,7 @@ progress:indeterminate { animation: prog-wait 1.2s ease-in-out infinite alternat
 .glyph .line { stroke: currentColor; stroke-width: 2.2; }
 .int-state.connected .glyph { color: var(--fixed); }
 .int-state.attention .glyph { color: var(--sev-medium); }
-.int-state:is(.off, .soon) .glyph { color: var(--control); }
+.int-state.off .glyph { color: var(--control); }
 
 .side { position: sticky; top: 0; align-self: start; height: 100svh; margin: -28px calc(-1 * var(--pad)) -40px var(--pad); padding: 20px 24px 32px; overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid var(--border); background: var(--surface); overflow-wrap: anywhere; }
 .banner + .ints .side { margin-top: 0; }

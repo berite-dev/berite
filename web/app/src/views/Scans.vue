@@ -8,17 +8,22 @@ import ScanProgress from '../components/ScanProgress.vue'
 const router = useRouter()
 const scans = ref(null) // null = loading
 const error = ref('')
-const mode = ref('path') // 'path' = a directory, 'target' = a web app URL (DAST), 'image' = a local image ref, 'cloud' = a cloud account, 'kubernetes' = the worker's cluster ({cloud: 'kubernetes'}), 'repo_id' = a registered repo; else also the API's field name
+const mode = ref('path') // 'path' = a directory, 'target' = a web app URL (DAST), 'image' = a local image ref or a registry's line, 'cloud' = a cloud account, 'kubernetes' = the worker's cluster ({cloud: 'kubernetes'}), 'repo_id' = a registered repo; else also the API's field name
 const path = ref('') // the directory, the URL, the repo's branch/commit, or the SBOM's product
 const cloud = ref('aws')
 const repoId = ref('')
 const repoData = ref(null) // GET /v1/repos, loaded on mount
+// Container image: one in the host's Docker, or a line of the registry this install is set up for
+const registry = ref(null) // GET /v1/registry, loaded on mount; false = it couldn't be loaded
+const lines = computed(() => (mode.value === 'image' && registry.value?.lines) || [])
+const listed = ref('') // the chosen line's name; '' = type a local image
+const pattern = computed(() => /:([^:]*[*?][^:]*)$/.exec(listed.value)?.[1])
 const startError = ref('')
 const starting = ref(false)
 const mine = ref(0) // the scan started from this screen; its progress goes to the live line
 const live = ref('')
 // file too: the next mode's file input starts empty, so its hint must not name the last file
-watch([mode, cloud], () => { startError.value = ''; path.value = ''; file.value = null })
+watch([mode, cloud, listed], () => { startError.value = ''; path.value = ''; file.value = null })
 const MODES = [['path', 'Directory'], ['target', 'Web app URL'], ['image', 'Container image'], ['repo_id', 'Repository'], ['cloud', 'Cloud account'], ['kubernetes', 'Kubernetes cluster'], ['import', 'Import SARIF'], ['sbom', 'Import SBOM']]
 const provider = computed(() => ({ cloud: cloud.value, kubernetes: 'kubernetes' })[mode.value]) // the API's `cloud`; undefined in the other modes
 const FIELD = { path: 'Directory', target: 'URL', image: 'Image' }
@@ -39,6 +44,8 @@ const repoNote = computed(() => noTokenText(repoData.value?.providers.find((x) =
 
 // twin repos (one path on two providers) are told apart against the listed scans
 const label = (s) => scanLabel(s, scans.value ?? [])
+// in the list a registry's image goes without its host: beside the open menu and on a phone every row would read the same
+const rowName = (s) => (s.type === 'registry' ? s.image.slice(s.image.indexOf('/') + 1) : label(s))
 
 function line(s) {
   const of = `${s.type === 'import' ? 'Import' : 'Scan'} ${s.id} of ${label(s)}`
@@ -98,10 +105,13 @@ async function loadRepos() {
     if (!repo.value) repoId.value = repoData.value.repos[0]?.id ?? ''
   } catch { repoData.value = false } // Repository mode then says it couldn't load them
 }
-onMounted(() => { load(); loadRepos() })
+async function loadRegistry() {
+  try { registry.value = await (await api('/v1/registry')).json() } catch { registry.value = false }
+}
+onMounted(() => { load(); loadRepos(); loadRegistry() })
 
 async function submit() {
-  const p = path.value.trim()
+  const p = (mode.value === 'image' && listed.value) || path.value.trim()
   if (mode.value === 'import') return submitImport(p)
   if (mode.value === 'sbom') return submitSbom(p)
   const body = mode.value === 'repo_id' ? repo.value && { repo_id: repoId.value, ...(p && { ref: p }) } : provider.value ? { cloud: provider.value } : p && { [mode.value]: p }
@@ -178,14 +188,14 @@ async function submitSbom(name) {
 }
 
 // earlier values for the field's datalist: an SBOM import's products, else the paths or refs of the other scans
-const known = computed(() => (mode.value === 'repo_id' ? [] : [...new Set((scans.value ?? []).map((s) => (mode.value === 'sbom' ? s.sbom?.product : !s.sbom && s[mode.value === 'import' ? 'path' : mode.value])).filter((p) => p && !p.startsWith('/')))]))
+const known = computed(() => (mode.value === 'repo_id' ? [] : [...new Set((scans.value ?? []).map((s) => (mode.value === 'sbom' ? s.sbom?.product : !s.sbom && s.type !== 'registry' && s[mode.value === 'import' ? 'path' : mode.value])).filter((p) => p && !p.startsWith('/')))]))
 const summary = computed(() => {
   const s = scans.value?.[0]
   if (!s) return 'No scans yet.'
-  if (s.status === 'done') return `The latest ${s.type === 'import' ? 'import' : 'scan'}, ${s.id} of ${label(s)}, finished at ${whenShort(s.finished_at)} with ${plural(s.findings ?? 0, 'open finding')}${unchecked(s) ? `; ${unchecked(s)}` : ''}.`
-  if (s.status === 'failed') return `The latest ${s.type === 'import' ? 'import' : 'scan'}, ${s.id} of ${label(s)}, failed.`
-  if (s.status === 'canceled') return `The latest scan, ${s.id} of ${label(s)}, was canceled.`
-  return `Scan ${s.id} of ${label(s)} is ${stateWord(s)}.`
+  if (s.status === 'done') return `The latest ${s.type === 'import' ? 'import' : 'scan'}, ${s.id} of ${rowName(s)}, finished at ${whenShort(s.finished_at)} with ${plural(s.findings ?? 0, 'open finding')}${unchecked(s) ? `; ${unchecked(s)}` : ''}.`
+  if (s.status === 'failed') return `The latest ${s.type === 'import' ? 'import' : 'scan'}, ${s.id} of ${rowName(s)}, failed.`
+  if (s.status === 'canceled') return `The latest scan, ${s.id} of ${rowName(s)}, was canceled.`
+  return `Scan ${s.id} of ${rowName(s)} is ${stateWord(s)}.`
 })
 </script>
 
@@ -267,13 +277,28 @@ const summary = computed(() => {
           <button class="btn primary" type="submit" :aria-disabled="starting" aria-describedby="scan-path-hint scan-start-error">{{ starting ? 'Starting…' : 'Start scan' }}</button>
         </template>
         <template v-else>
-          <label for="scan-path">{{ FIELD[mode] }}</label>
-          <input id="scan-path" v-model="path" :name="mode" class="input mono" list="scan-paths" autocomplete="off" spellcheck="false"
-            :inputmode="mode === 'target' ? 'url' : null" required aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError ? 'true' : null">
-          <datalist id="scan-paths"><option v-for="p in known" :key="p" :value="p" /></datalist>
+          <template v-if="lines.length">
+            <label for="scan-line">Image</label>
+            <select id="scan-line" v-model="listed" name="line" class="select" :class="{ span: !listed }" aria-describedby="scan-path-hint scan-start-error" :aria-invalid="listed && startError ? 'true' : null">
+              <option value="">In this host’s Docker…</option>
+              <optgroup :label="registry.host">
+                <option v-for="l in lines" :key="l.image" :value="l.image">{{ l.image.replace(`${registry.host}/`, '') }}</option>
+              </optgroup>
+            </select>
+          </template>
+          <template v-if="!lines.length || !listed">
+            <label for="scan-path">{{ lines.length ? 'Name' : FIELD[mode] }}</label>
+            <input id="scan-path" v-model="path" :name="mode" class="input mono" list="scan-paths" autocomplete="off" spellcheck="false"
+              :inputmode="mode === 'target' ? 'url' : null" required aria-describedby="scan-path-hint scan-start-error" :aria-invalid="startError ? 'true' : null">
+            <datalist id="scan-paths"><option v-for="p in known" :key="p" :value="p" /></datalist>
+          </template>
           <button class="btn primary" type="submit" :aria-disabled="starting">{{ starting ? 'Starting…' : 'Start scan' }}</button>
           <p v-if="mode === 'path'" id="scan-path-hint" class="hint">A folder under the scan root, such as <code>berite</code>.</p>
-          <p v-else-if="mode === 'image'" id="scan-path-hint" class="hint">An image already in this host’s Docker, such as <code>alpine:3.20.3</code>; Berite never pulls one.</p>
+          <p v-else-if="mode === 'image' && listed" id="scan-path-hint" class="hint">Berite downloads this image from {{ registry.host }} as a file and never starts it.<template v-if="pattern"> It takes the newest tag that matches <code>{{ pattern }}</code>.</template><strong v-if="registry.login_set === false" class="warn"> The worker has no login for {{ registry.host }}: set <code>BERITE_SCAN_REGISTRY_USER</code> and <code>BERITE_SCAN_REGISTRY_PASSWORD</code>.</strong></p>
+          <p v-else-if="mode === 'image'" id="scan-path-hint" class="hint">An image already in this host’s Docker, such as <code>alpine:3.20.3</code>; Berite never pulls one.
+            <template v-if="lines.length">It downloads only the images listed under {{ registry.host }}.</template>
+            <template v-else-if="registry">To scan images in Harbor, <a href="/docs/use/registries/">set up a registry</a>.</template>
+            <template v-else-if="registry === false">Couldn’t load the registry’s images. <button class="link" type="button" @click="loadRegistry">Retry</button></template></p>
           <p v-else id="scan-path-hint" class="hint">Only URLs on the server’s allow-list (<code>BERITE_DAST_TARGETS</code>) can be scanned.</p>
         </template>
         <p id="scan-start-error" class="field-error" role="alert">{{ startError }}</p>
@@ -315,9 +340,9 @@ const summary = computed(() => {
             <td>
               <RouterLink :id="`scan-link-${s.id}`" class="rowlink mono" :to="`/scans/${s.id}`" @click.stop>Scan {{ s.id }}</RouterLink>
               <span v-if="importText(s)" class="sub">{{ importText(s) }}</span>
-              <span class="sub mono phone path">{{ label(s) }}<template v-if="s.image_digest"> · {{ shortDigest(s.image_digest) }}</template></span><span v-if="s.finished_at" class="sub mono phone">{{ when(s.finished_at) }}</span>
+              <span class="sub mono phone path">{{ rowName(s) }}<template v-if="s.image_digest"> · {{ shortDigest(s.image_digest) }}</template></span><span v-if="s.finished_at" class="sub mono phone">{{ when(s.finished_at) }}</span>
             </td>
-            <td class="c-dir"><span class="mono path" :title="label(s)">{{ label(s) }}</span><span v-if="s.image_digest" class="sub mono" :title="s.image_digest">image {{ shortDigest(s.image_digest) }}</span></td>
+            <td class="c-dir"><span class="mono path" :title="label(s)">{{ rowName(s) }}</span><span v-if="s.image_digest" class="sub mono" :title="s.image_digest">image {{ shortDigest(s.image_digest) }}</span><span v-else-if="s.registry?.digest" class="sub mono" :title="s.registry.digest">{{ [s.registry.tag, shortDigest(s.registry.digest)].filter(Boolean).join(' · ') }}</span></td>
             <td class="c-state"><span class="state" :class="`st-${s.status}`">{{ stateWord(s) }}</span><ScanProgress :scan="s" compact :return-focus="`scan-link-${s.id}`" @update="patch" @refresh="() => refresh().then(kick, () => {})" /></td>
             <td class="n mono">{{ dash(s.findings) }}</td>
             <td class="n mono c-wide">{{ dash(s.new_findings) }}</td>

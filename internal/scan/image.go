@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/berite-dev/berite/internal/docker"
@@ -32,7 +33,8 @@ import (
 
 // Container images: an image already in the host's Docker is exported (docker save, read-only API call), and the
 // tarball goes through Syft → Grype + OSV-Scanner in the sandbox like a dir's SBOM, Gitleaks on every layer and the
-// image config, Trivy on the image config and its crypto inventory. Never pulled from a registry.
+// image config, Trivy on the image config and its crypto inventory. An image from a registry comes as such a tarball
+// too (registry.go).
 const imageScanners = "gitleaks,betterleaks,syft,grype,osv-scanner,trivy,trivy-crypto"
 
 // imageConfig is the file and finding location of the image config (ENV, labels, history) in an image scan.
@@ -68,9 +70,17 @@ func (s *Service) createImage(w http.ResponseWriter, r *http.Request, raw string
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "give either path, target, image or repo_id (+ ref)"})
 		return
 	}
+	if name := strings.TrimSpace(raw); slices.Contains(s.Registry.images(), name) { // before a local image of that name
+		s.createLine(w, r, name)
+		return
+	}
 	ref, ok := normImage(raw)
 	if !ok {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "image must be an image reference (name[:tag][@sha256:…]) or an image ID (sha256:…)"})
+		msg := "image must be an image reference (name[:tag][@sha256:…]) or an image ID (sha256:…)"
+		if s.Registry.URL != "" {
+			msg += ", or a line of BERITE_SCAN_REGISTRY_IMAGES (written " + s.Registry.name + "/<line>)"
+		}
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 		return
 	}
 	if s.NoImages {
@@ -84,7 +94,11 @@ func (s *Service) createImage(w http.ResponseWriter, r *http.Request, raw string
 		cancel()
 	}
 	if errors.Is(err, docker.ErrNoImage) {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "no such image in this host's Docker; Berite scans local images only (docker pull it first)"})
+		msg := "no such image in this host's Docker; Berite scans local images only (docker pull it first)"
+		if s.Registry.URL != "" {
+			msg = "no such image in this host's Docker (docker pull it first), and no line of BERITE_SCAN_REGISTRY_IMAGES (written " + s.Registry.name + "/<line>)"
+		}
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 		return
 	}
 	if err != nil {
@@ -109,8 +123,8 @@ var errNoImages = errors.New("image scans are not available with BERITE_SANDBOX=
 // that was recorded), SBOM by Syft from the tarball, matched by Grype + OSV-Scanner. Asset = ref, so a rescan of a
 // rebuilt image fixes and reopens like any asset. Secrets (Gitleaks), image config checks and the crypto inventory
 // (Trivy) run on the tarball too; the crypto assets are appended to the CycloneDX export. No licence or code checks
-// on images yet.
-func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error {
+// on images yet. file: the image as a tarball already here (registry.go), moved instead of exported; "" = ref is local.
+func (s *Service) runImage(ctx context.Context, scanID int64, ref, file string) error {
 	if s.NoImages { // a scan queued before the switch, or a rescan of an image asset
 		return &classErr{"sandbox_error", fmt.Errorf("%w: %w", queue.ErrNoRetry, errNoImages)}
 	}
@@ -121,14 +135,22 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	if err != nil {
 		return &classErr{"vulndb_missing", err}
 	}
-	id, err := s.Docker.ImageID(ctx, ref)
-	if errors.Is(err, docker.ErrNoImage) {
-		return &classErr{"image_missing", fmt.Errorf("image %s: %w", ref, err)}
-	} else if err != nil {
-		return &classErr{"sandbox_error", err}
-	}
-	if _, err := s.Pool.Exec(ctx, "UPDATE scan SET image_digest = $2 WHERE id = $1", scanID, id); err != nil {
-		return err
+	step := imageDownload
+	export := func(tar string, _ int64) error { return os.Rename(file, tar) }
+	if file == "" {
+		id, err := s.Docker.ImageID(ctx, ref)
+		if errors.Is(err, docker.ErrNoImage) {
+			return &classErr{"image_missing", fmt.Errorf("image %s: %w", ref, err)}
+		} else if err != nil {
+			return &classErr{"sandbox_error", err}
+		}
+		if _, err := s.Pool.Exec(ctx, "UPDATE scan SET image_digest = $2 WHERE id = $1", scanID, id); err != nil {
+			return err
+		}
+		step = imageExport
+		export = func(tar string, maxBytes int64) error {
+			return writeFile(tar, func(w io.Writer) error { return s.Docker.ExportImage(ctx, id, w, maxBytes) })
+		}
 	}
 	blob := filepath.Join(s.BlobDir, "scans", strconv.FormatInt(scanID, 10))
 	tar, tmp := filepath.Join(blob, "image.tar"), filepath.Join(blob, "tmp")
@@ -142,8 +164,8 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	defer os.RemoveAll(tmp)
 	defer os.Remove(tar)
 	maxBytes, maxFiles := cmp.Or(s.ImageMaxBytes, maxImageBytes), cmp.Or(s.ImageMaxFiles, maxImageFiles)
-	steps(ctx).start(imageExport)
-	if err := writeFile(tar, func(w io.Writer) error { return s.Docker.ExportImage(ctx, id, w, maxBytes) }); err != nil {
+	steps(ctx).start(step)
+	if err := export(tar, maxBytes); err != nil {
 		if strings.Contains(err.Error(), "image export over") {
 			return &classErr{"image_too_large", err}
 		}
@@ -152,7 +174,7 @@ func (s *Service) runImage(ctx context.Context, scanID int64, ref string) error 
 	if err := imageSize(tar, maxBytes, maxFiles); err != nil { // before Syft writes a single layer to disk
 		return err
 	}
-	steps(ctx).end(imageExport)
+	steps(ctx).end(step)
 	// Syft runs as the worker (it owns the tarball, 0600) and unpacks the layers into tmp on disk: a tmpfs /tmp would
 	// count against the sandbox's 1 GiB. A root worker runs it as nobody instead (never root).
 	user := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
@@ -374,14 +396,21 @@ func (s *Service) imageIaC(r io.Reader, asset string) (ups []up, raw, checks int
 	return ups, len(reps), checks, err
 }
 
+// badImage is the error for an image Berite can't read. A full or broken disk says nothing about the image, so that is
+// tried again: a registry line's refused image is not looked at again until its tag moves (lastImage).
+func badImage(format string, a ...any) error {
+	err := fmt.Errorf(format, a...)
+	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) || errors.Is(err, syscall.EIO) {
+		return &classErr{"sandbox_error", err}
+	}
+	return &classErr{"image_unsupported", fmt.Errorf("%w: %w", queue.ErrNoRetry, err)}
+}
+
 // unpackLayers writes each layer of the image tarball file into dst/<n>/ (n = its place in the image, from 1) and the
 // image config into dst/"image config", for Gitleaks. Regular files only, through os.Root, at most maxBytes in all
 // (imageSize already checked the layers against it); whiteouts, links and devices are skipped. toNobody chowns the
 // tree to 65534 for a root worker, which never runs a scanner as root. labels name the layers for findings.
 func unpackLayers(file, dst string, maxBytes int64, toNobody bool) (labels []string, err error) {
-	bad := func(format string, a ...any) error {
-		return &classErr{"image_unsupported", fmt.Errorf("%w: "+format, append([]any{queue.ErrNoRetry}, a...)...)}
-	}
 	f, err := os.Open(file)
 	if err != nil {
 		return nil, err
@@ -397,17 +426,17 @@ func unpackLayers(file, dst string, maxBytes int64, toNobody bool) (labels []str
 		if err == io.EOF {
 			break
 		} else if err != nil {
-			return nil, bad("image tarball: %w", err)
+			return nil, badImage("image tarball: %w", err)
 		}
 		if h.Name == "manifest.json" {
 			if err := json.NewDecoder(io.LimitReader(tr, maxManifest)).Decode(&man); err != nil {
-				return nil, bad("manifest.json: %w", err)
+				return nil, badImage("manifest.json: %w", err)
 			}
 			break
 		}
 	}
 	if len(man) != 1 {
-		return nil, bad("manifest.json lists %d images, want 1", len(man))
+		return nil, badImage("manifest.json lists %d images, want 1", len(man))
 	}
 	at := map[string]int{} // blob → its first place; a blob listed twice is unpacked once
 	labels = make([]string, len(man[0].Layers))
@@ -451,12 +480,12 @@ func unpackLayers(file, dst string, maxBytes int64, toNobody bool) (labels []str
 		if err == io.EOF {
 			break
 		} else if err != nil {
-			return nil, bad("image tarball: %w", err)
+			return nil, badImage("image tarball: %w", err)
 		}
 		if h.Name == man[0].Config {
 			b, _ := io.ReadAll(io.LimitReader(tr, maxManifest+1))
 			if len(b) > maxManifest {
-				return nil, bad("image config over %d bytes", maxManifest)
+				return nil, badImage("image config over %d bytes", maxManifest)
 			}
 			var cfg struct {
 				RootFS struct {
@@ -481,7 +510,7 @@ func unpackLayers(file, dst string, maxBytes int64, toNobody bool) (labels []str
 		var r io.Reader = br
 		if magic, _ := br.Peek(2); bytes.Equal(magic, []byte{0x1f, 0x8b}) { // imageSize already refused zstd
 			if r, err = gzip.NewReader(br); err != nil {
-				return nil, bad("layer %d: %w", n, err)
+				return nil, badImage("layer %d: %w", n, err)
 			}
 		}
 		layer := tarpkg.NewReader(r)
@@ -490,7 +519,7 @@ func unpackLayers(file, dst string, maxBytes int64, toNobody bool) (labels []str
 			if err == io.EOF {
 				break
 			} else if err != nil {
-				return nil, bad("layer %d: %w", n, err)
+				return nil, badImage("layer %d: %w", n, err)
 			}
 			name := path.Clean("/" + e.Name)[1:]
 			if e.Typeflag != tarpkg.TypeReg || name == "" || strings.HasPrefix(path.Base(name), ".wh.") {
@@ -500,7 +529,7 @@ func unpackLayers(file, dst string, maxBytes int64, toNobody bool) (labels []str
 				return nil, &classErr{"image_too_large", fmt.Errorf("%w: image layers unpack to over BERITE_IMAGE_MAX_BYTES (%d)", queue.ErrNoRetry, maxBytes)}
 			}
 			if err := write(strconv.Itoa(n)+"/"+name, layer); err != nil {
-				return nil, bad("layer %d: %s: %w", n, name, err)
+				return nil, badImage("layer %d: %s: %w", n, name, err)
 			}
 		}
 	}
@@ -552,9 +581,6 @@ func imageSize(file string, maxBytes, maxFiles int64) error {
 		return err
 	}
 	defer f.Close()
-	bad := func(format string, a ...any) error {
-		return &classErr{"image_unsupported", fmt.Errorf("%w: "+format, append([]any{queue.ErrNoRetry}, a...)...)}
-	}
 	left, files := maxBytes, int64(0) // a budget counted down: a sum of declared sizes up to 2^63-1 would wrap
 	outer := tarpkg.NewReader(f)
 	for {
@@ -562,7 +588,7 @@ func imageSize(file string, maxBytes, maxFiles int64) error {
 		if err == io.EOF {
 			return nil
 		} else if err != nil {
-			return bad("image tarball: %w", err)
+			return badImage("image tarball: %w", err)
 		}
 		if h.Typeflag != tarpkg.TypeReg {
 			continue
@@ -573,10 +599,10 @@ func imageSize(file string, maxBytes, maxFiles int64) error {
 		switch {
 		case bytes.HasPrefix(magic, []byte{0x1f, 0x8b}):
 			if r, err = gzip.NewReader(br); err != nil {
-				return bad("layer %s: %w", h.Name, err)
+				return badImage("layer %s: %w", h.Name, err)
 			}
 		case bytes.Equal(magic, []byte{0x28, 0xb5, 0x2f, 0xfd}):
-			return bad("layer %s is zstd-compressed: its unpacked size can't be checked", h.Name)
+			return badImage("layer %s is zstd-compressed: its unpacked size can't be checked", h.Name)
 		}
 		layer := tarpkg.NewReader(r)
 		for n := 0; ; n++ {
@@ -584,7 +610,7 @@ func imageSize(file string, maxBytes, maxFiles int64) error {
 			if err == io.EOF || err != nil && n == 0 && r == io.Reader(br) { // a plain blob that isn't a tar: JSON
 				break
 			} else if err != nil {
-				return bad("layer %s: %w", h.Name, err)
+				return badImage("layer %s: %w", h.Name, err)
 			}
 			if left, files = left-max(e.Size, 0), files+1; left < 0 || files > maxFiles {
 				return &classErr{"image_too_large", fmt.Errorf("%w: image layers unpack to over BERITE_IMAGE_MAX_BYTES (%d) or BERITE_IMAGE_MAX_FILES (%d)",

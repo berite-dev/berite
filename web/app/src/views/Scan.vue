@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, all, page, getRepos, download, isLive, stateWord, usePoll } from '../api.js'
-import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText, cryptoText, reveal, repoProvider, prTag, dash } from '../format.js'
+import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText, cryptoText, reveal, repoProvider, prTag, dash, registryFacts } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 import VexPanel from '../components/VexPanel.vue'
 
@@ -190,6 +190,7 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
         </p>
         <ScanProgress v-if="scan" :scan="scan" return-focus="scan-state" @update="(s) => { scan = s; kick() }" @refresh="() => fetchScan().then(kick, () => {})" />
         <p v-if="scan?.sbom" class="sub">{{ sbomText(scan.sbom) }}</p>
+        <p v-if="done && scan.registry?.same_as" class="sub">Same image as <RouterLink :to="`/scans/${scan.registry.same_as}`">scan {{ scan.registry.same_as }}</RouterLink>, packages checked again.</p>
       </div>
     </div>
 
@@ -198,6 +199,11 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
     <template v-else>
       <div v-if="scan?.status === 'failed'" class="failure panel" role="alert">
         <strong>{{ errorText(scan.error, scan.type) }}</strong>
+        <template v-if="scan.type === 'registry'">
+          <!-- partly the registry's own words: text only, never a link -->
+          <span v-if="scan.registry?.message">Reason: {{ reveal(scan.registry.message) }}</span>
+          <span>Nothing was marked fixed: this image’s open findings stay open.</span>
+        </template>
       </div>
       <!-- an SBOM with under half the components of the product's last one: what it fixed may be a broken export -->
       <div v-if="scan?.sbom?.warning" class="failure caution panel">
@@ -303,7 +309,8 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
             <dt>{{ scan?.type === 'import' ? 'Imported from' : 'Scanners' }}</dt><dd class="mono">{{ scan?.scanner.split(',').join(', ') ?? '' }}</dd>
             <template v-if="scan?.image">
               <dt>Image</dt><dd class="mono">{{ scan.image }}</dd>
-              <dt>Image ID</dt><dd class="mono" :title="scan.image_digest ?? ''" :class="{ muted: !scan.image_digest }">{{ scan.image_digest ? shortDigest(scan.image_digest) : scan.finished_at ? '—' : 'not exported yet' }}</dd>
+              <template v-for="[k, text, title] in registryFacts(scan.registry)" :key="k"><dt>{{ k }}</dt><dd class="mono" :title="title">{{ text }}</dd></template>
+              <template v-if="scan.type !== 'registry'"><dt>Image ID</dt><dd class="mono" :title="scan.image_digest ?? ''" :class="{ muted: !scan.image_digest }">{{ scan.image_digest ? shortDigest(scan.image_digest) : scan.finished_at ? '—' : 'not exported yet' }}</dd></template>
             </template>
             <dt>Queued</dt><dd class="mono">{{ scan ? when(scan.created_at) : '' }}</dd>
             <dt>Started</dt><dd class="mono">{{ scan ? when(scan.started_at) || '—' : '' }}</dd>

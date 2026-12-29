@@ -109,7 +109,8 @@ type Service struct {
 }
 
 // Create handles POST /v1/scans {"path": "...", "include_untracked": false}, {"target": "http(s)://…"},
-// {"repo_id": n, "ref": "…"} or {"image": "<ref>"} (an image already in the host's Docker, never pulled). In a
+// {"repo_id": n, "ref": "…"} or {"image": "<ref>"} (one already in the host's Docker, or a line of
+// BERITE_SCAN_REGISTRY_IMAGES, which the worker has downloaded in a sandbox). In a
 // git work tree the scanners see only tracked files unless include_untracked is true. A target must have its origin
 // in BERITE_DAST_TARGETS.
 func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
@@ -243,7 +244,7 @@ type scanRow struct {
 	CloudAccounts []string        `json:"cloud_accounts"`
 	CloudResults  json.RawMessage `json:"cloud_results"`
 	Scanner       string          `json:"scanner"`
-	Type          string          `json:"type"`              // scan | import (a SARIF upload; scanner = its tool names) | sbom (an SBOM upload)
+	Type          string          `json:"type"`              // scan | import (a SARIF upload; scanner = its tool names) | sbom (an SBOM upload) | registry (an image of BERITE_SCAN_REGISTRY_IMAGES)
 	SBOM          json.RawMessage `json:"sbom"`              // sbom: {"format", "spec_version", "product", "version", "components", "without_purl", "previous_components" (the product's last SBOM's, null = its first), "warning" (over half fewer, or over half fewer that can be checked)}; null otherwise
 	Untracked     bool            `json:"include_untracked"` // false: a git work tree was scanned as tracked files only
 	Status        string          `json:"status"`
@@ -260,6 +261,7 @@ type scanRow struct {
 	NotReported   json.RawMessage `json:"sast_not_reported"`      // {"count", "by_tool": {"bandit", "gosec", "opengrep"} (a tool null: its results are missing), "min_severity"}; null: no Bandit/gosec run (dast, import)
 	IgnoreFile    json.RawMessage `json:"ignore_file"`            // {"patterns", "ignored", "gaps"}: .beriteignore's applied patterns, findings it ignored, lines not applied; null: none
 	VEX           json.RawMessage `json:"vex"`                    // vexSummary: what VEX did in this scan; null: the asset has no VEX at all
+	Registry      json.RawMessage `json:"registry"`               // registry: registryImage without its limits, {"tag", "digest", "platform", "size", "pushed_at", "message" (why it failed), "same_as" (scan id)}, what is unknown left out; null: another type, or no answer yet
 	Crypto        json.RawMessage `json:"crypto"`                 // image: cryptoInventory {certificates, keys, private_keys, algorithms, trust_store, trivy_version}; null: no image, or a blind crypto run (a crypto gap says why)
 	Progress      json.RawMessage `json:"progress"`               // Progress of the last attempt, kept after it ends; null: no attempt yet, or before 0019
 	CreatedAt     time.Time       `json:"created_at"`
@@ -273,9 +275,12 @@ type scanRow struct {
 
 const scanCols = `id, CASE WHEN target IS NULL AND ref IS NULL AND image IS NULL AND cloud IS NULL THEN path END, target, CASE WHEN ref IS NOT NULL THEN path END, repo_id, ref, commit_sha, pr,
 	image, image_digest, cloud, cloud_accounts, cloud_results, scanner, type, sbom, include_untracked, status, error, findings, findings_by_kind, new_findings, fixed_findings, reopened_findings, raw_findings,
-	round(raw_findings::numeric / NULLIF(COALESCE(reported_findings, findings), 0), 2)::float8, unchecked_dependencies, coverage_gaps, sast_not_reported, ignore_file, vex, crypto, progress, created_at, started_at, finished_at,
-	CASE WHEN type <> 'import' AND pr IS NULL AND (ref IS NULL OR repo_id IS NOT NULL) AND (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (` + permanentFailures + `))
-		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type <> 'import' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled')
+	round(raw_findings::numeric / NULLIF(COALESCE(reported_findings, findings), 0), 2)::float8, unchecked_dependencies, coverage_gaps, sast_not_reported, ignore_file, vex, registry - 'max_bytes' - 'max_files', crypto, progress, created_at, started_at, finished_at,
+	CASE WHEN type = 'registry' THEN CASE WHEN status NOT IN ('queued', 'running') -- rescanLines' rule: any end counts
+			AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.type = 'registry' AND n.id > scan.id) THEN finished_at END
+		WHEN type <> 'import' AND pr IS NULL AND (ref IS NULL OR repo_id IS NOT NULL) AND (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (` + permanentFailures + `))
+		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type <> 'import' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled'
+			AND (n.type <> 'registry' OR n.saving_at IS NOT NULL)) -- a line's scan that saved nothing left the local image's findings alone
 		-- Rescan's other units: a repo's HEAD and push shas are one asset, so are an image ID's names (see Rescan)
 		AND NOT (repo_id IS NOT NULL AND (ref = 'HEAD' OR ref ~ '^([0-9a-f]{40}|[0-9a-f]{64})$') AND EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = scan.repo_id
 			AND (n.ref = 'HEAD' OR n.ref ~ '^([0-9a-f]{40}|[0-9a-f]{64})$') AND n.type <> 'import' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled'))
@@ -284,16 +289,20 @@ const scanCols = `id, CASE WHEN target IS NULL AND ref IS NULL AND image IS NULL
 			-- n's name still points at this image: its newest scan saw no other ID
 			AND NOT EXISTS (SELECT 1 FROM scan m WHERE m.path = n.path AND m.id > n.id AND m.status <> 'canceled' AND m.image_digest <> n.image_digest))) THEN finished_at END`
 
-// scan reads one row of scanCols; interval is BERITE_RESCAN_INTERVAL (0 = off), targets BERITE_DAST_TARGETS.
-func (sc *scanRow) scan(row pgx.Row, root string, interval time.Duration, targets []string) error {
+// scan reads one row of scanCols; interval is BERITE_RESCAN_INTERVAL (0 = off), targets BERITE_DAST_TARGETS, lines the
+// names of BERITE_SCAN_REGISTRY_IMAGES' lines.
+func (sc *scanRow) scan(row pgx.Row, root string, interval time.Duration, targets, lines []string) error {
 	var last *time.Time // finished_at of the asset's last scan, if this is it
 	err := row.Scan(&sc.ID, &sc.Path, &sc.Target, &sc.Repo, &sc.RepoID, &sc.Ref, &sc.Commit, &sc.PR, &sc.Image, &sc.ImageDigest, &sc.Cloud, &sc.CloudAccounts, &sc.CloudResults, &sc.Scanner, &sc.Type, &sc.SBOM, &sc.Untracked, &sc.Status, &sc.Error,
 		&sc.Findings, &sc.ByKind, &sc.NewFindings, &sc.FixedFindings,
-		&sc.Reopened, &sc.RawFindings, &sc.DupRatio, &sc.Unchecked, &sc.CoverageGaps, &sc.NotReported, &sc.IgnoreFile, &sc.VEX, &sc.Crypto, &sc.Progress, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt, &last)
+		&sc.Reopened, &sc.RawFindings, &sc.DupRatio, &sc.Unchecked, &sc.CoverageGaps, &sc.NotReported, &sc.IgnoreFile, &sc.VEX, &sc.Registry, &sc.Crypto, &sc.Progress, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt, &last)
 	if sc.Target != nil && last != nil { // Rescan skips a target dropped from BERITE_DAST_TARGETS
 		if _, cerr := CheckTarget(targets, *sc.Target); cerr != nil {
 			last = nil
 		}
+	}
+	if sc.Image != nil && (sc.Type == "registry") != slices.Contains(lines, *sc.Image) { // a line dropped from the settings, or a local image with a line's name
+		last = nil
 	}
 	if sc.NextRescanAt = nil; last != nil && interval > 0 {
 		sc.NextRescanAt = new(last.Add(interval))
@@ -325,7 +334,7 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var sc scanRow
-	err = sc.scan(s.Pool.QueryRow(r.Context(), `SELECT `+scanCols+` FROM scan WHERE id = $1`, id), s.realRoot(), s.RescanInterval, s.DASTTargets)
+	err = sc.scan(s.Pool.QueryRow(r.Context(), `SELECT `+scanCols+` FROM scan WHERE id = $1`, id), s.realRoot(), s.RescanInterval, s.DASTTargets, s.Registry.images())
 	if errors.Is(err, pgx.ErrNoRows) {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
@@ -356,7 +365,7 @@ func (s *Service) Cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var sc scanRow
-	err = sc.scan(s.Pool.QueryRow(r.Context(), cancelScans+`id = $1 RETURNING `+scanCols, id), s.realRoot(), s.RescanInterval, s.DASTTargets)
+	err = sc.scan(s.Pool.QueryRow(r.Context(), cancelScans+`id = $1 RETURNING `+scanCols, id), s.realRoot(), s.RescanInterval, s.DASTTargets, s.Registry.images())
 	if errors.Is(err, pgx.ErrNoRows) {
 		var found bool
 		if err = s.Pool.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM scan WHERE id = $1)`, id).Scan(&found); err == nil && !found {
@@ -436,7 +445,7 @@ func stream(w http.ResponseWriter, rows pgx.Rows, name string, next func() (any,
 	io.WriteString(w, "]}\n")
 }
 
-// List handles GET /v1/scans?limit=100&before=<id>&status=queued|running|done|failed|canceled&type=scan|import|sbom,
+// List handles GET /v1/scans?limit=100&before=<id>&status=queued|running|done|failed|canceled&type=scan|import|sbom|registry,
 // newest first.
 func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 	limit, before, ok := page(w, r, "status", "type")
@@ -448,8 +457,8 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "status must be queued, running, done, failed or canceled"})
 		return
 	}
-	if typ != "" && !slices.Contains([]string{"scan", "import", "sbom"}, typ) {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "type must be scan, import or sbom"})
+	if typ != "" && !slices.Contains([]string{"scan", "import", "sbom", "registry"}, typ) {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "type must be scan, import, sbom or registry"})
 		return
 	}
 	rows, err := s.Pool.Query(r.Context(), `SELECT `+scanCols+` FROM scan WHERE id < $1 AND ($3 = '' OR status = $3) AND ($4 = '' OR type = $4)
@@ -461,7 +470,8 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 	}
 	root := s.realRoot()
 	var sc scanRow
-	stream(w, rows, "scans", func() (any, error) { return &sc, sc.scan(rows, root, s.RescanInterval, s.DASTTargets) })
+	lines := s.Registry.images()
+	stream(w, rows, "scans", func() (any, error) { return &sc, sc.scan(rows, root, s.RescanInterval, s.DASTTargets, lines) })
 }
 
 // findingRow is a finding as the API returns it (GET /v1/findings items, GET and PATCH /v1/findings/{id}).
@@ -883,6 +893,8 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 		Tools  []string `json:"tools"` // import: the SARIF runs' tool names
 		Base   string   `json:"base"`  // PR/MR: its target branch, whose .beriteignore applies; "" = the default branch
 		From   int64    `json:"from"`  // sbom rescan: the scan whose stored SBOM is re-matched; 0 = an upload
+		// registry: queued by Rescan, so an unchanged image is not downloaded again
+		Scheduled bool `json:"scheduled"`
 	}
 	if err := json.Unmarshal(payload, &p); err != nil {
 		return err
@@ -956,8 +968,10 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 			err = s.runSBOM(ctx, p.ScanID, path, p.From)
 		case cloud != nil:
 			err = s.runCloud(ctx, p.ScanID, *cloud)
+		case typ == "registry":
+			err = s.runRegistry(ctx, p.ScanID, path, p.Scheduled)
 		case image != nil:
-			err = s.runImage(ctx, p.ScanID, *image)
+			err = s.runImage(ctx, p.ScanID, *image, "")
 		case target != nil:
 			err = s.runDAST(ctx, p.ScanID, *target, names)
 		case ref != nil:
@@ -1083,6 +1097,7 @@ func (s *Service) cleanup(id int64) {
 	if s.BlobDir != "" {
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "src"))
 		os.Remove(filepath.Join(s.BlobDir, "scans", n, "image.tar"))
+		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "fetch"))
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "tmp"))
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "layers"))             // the unpacked image, secrets included
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "prowler"))            // Prowler's report and log

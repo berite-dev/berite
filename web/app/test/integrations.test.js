@@ -12,7 +12,7 @@ const read = (path) => readFileSync(repo(path), 'utf8')
 test('every setting the steps name is a line of .env.example, and every setting is used', () => {
   const lines = new Set(read('.env.example').match(/^#? ?BERITE_\w+(?==)/gm).map((l) => l.replace(/^# ?/, '')))
   assert.deepEqual(Object.keys(SETTINGS).filter((name) => !lines.has(name)), [])
-  const used = new Set(INTEGRATIONS.flatMap((i) => [...(i.env ?? []), ...(i.login ?? []), i.ca, i.pick?.[0]]).filter(Boolean))
+  const used = new Set(INTEGRATIONS.flatMap((i) => [...(i.env ?? []), ...(i.login ?? []), i.ca, i.storage, i.pick?.[0]]).filter(Boolean))
   assert.deepEqual([...used].filter((name) => !(name in SETTINGS)), [])
   assert.deepEqual(Object.keys(SETTINGS).filter((name) => !used.has(name)), [])
   assert.deepEqual(OPTIONAL.filter((name) => !used.has(name)), [])
@@ -28,7 +28,8 @@ test('every Helm value is a key of values.yaml, every secret one the chart reads
   const values = [...Object.values(SETTINGS).filter(Boolean), ...INTEGRATIONS.flatMap((i) => i.on ?? [])]
   assert.deepEqual(values.filter((v) => !keys.has(v)), [])
   const chart = read('deploy/helm/berite/templates/api.yaml') + read('deploy/helm/berite/templates/worker.yaml')
-  assert.deepEqual(Object.keys(SETTINGS).filter((name) => !SETTINGS[name] && !chart.includes(`"${name}"`)), [])
+  assert.deepEqual(Object.keys(SETTINGS).filter((name) => SETTINGS[name] === '' && !chart.includes(`"${name}"`)), [])
+  assert.deepEqual(Object.keys(SETTINGS).filter((name) => SETTINGS[name] === null && chart.includes(name)), [], 'the chart has it now: name its value, so that the page shows the steps for Helm')
   assert.deepEqual(values.filter((v) => v.startsWith('files.') && !chart.includes(`"${v.slice(6)}" (list "${Object.keys(SETTINGS).find((k) => SETTINGS[k] === v)}" "${FILES[v]}"`)), [])
 })
 
@@ -39,11 +40,11 @@ test('every Compose profile and docs page exists', () => {
 })
 
 test('answers without the fields the page needs read as not known, never as connected or as a crash', () => {
-  for (const d of [{ errors: {} }, { errors: {}, repos: {}, openproject: {}, taiga: {}, chat: {}, outbound: {}, scans: [], meta: {} }]) {
+  for (const d of [{ errors: {} }, { errors: {}, repos: {}, openproject: {}, taiga: {}, chat: {}, outbound: {}, registry: {}, scans: [], meta: {} }]) {
     const states = Object.fromEntries(readStates(d).map((i) => [i.id, i.state]))
     assert.ok(Object.values(states).every((s) => s in MARKS), 'each state has its mark')
     assert.ok(!Object.values(states).includes('connected'))
-    for (const id of ['github', 'zulip', 'aws', 'model', 'mcp']) assert.equal(states[id], 'unknown', id)
+    for (const id of ['github', 'zulip', 'aws', 'harbor', 'model', 'mcp']) assert.equal(states[id], 'unknown', id)
   }
 })
 

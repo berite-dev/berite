@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-11-29
+revision_date: 2026-12-28
 ---
 
 # Scheduled rescans
@@ -15,7 +15,8 @@ Your administrator turns them on with `BERITE_RESCAN_INTERVAL`, for example `24h
 - A repository is rescanned on its default branch, not commit by commit.
 - A repository that already has a queued scan, for example from a webhook, gets no extra rescan.
 - Something whose last scan failed because it can't be scanned as it is (the image is gone, the folder was removed, the repository was deleted, it's too large) isn't rescanned until a scan you start by hand succeeds.
+- An [image from your Harbor](registries.md) is scanned even if it never was before, and again after any error. If it didn't change, Berite checks only its packages again and downloads nothing: see [What "same image" means](registries.md#what-same-image-means).
 - An imported SBOM is rescanned from Berite's stored copy of the product's last SBOM, matched against the latest vulnerability data; nobody uploads it again. It uses the newest SBOM whose scan finished: an SBOM whose import failed, for example with `scanner_oom`, is skipped. If that copy is gone (`sbom_missing`), import the SBOM again.
 
 !!! warning "Not verified yet"
-    Scheduled rescans weren't run on our fresh test install. Rescans of imported SBOMs were: with `BERITE_RESCAN_INTERVAL=1m`, each product got a new `sbom` scan with the same components a minute after its last one.
+    Scheduled rescans weren't run on our fresh test install. Rescans of imported SBOMs were: with `BERITE_RESCAN_INTERVAL=1m`, each product got a new `sbom` scan with the same components a minute after its last one. So were rescans of images from a small stand-in for Harbor, at the same interval: lines never scanned before started within a minute, unchanged images got their packages checked again without a download, and lines whose scan had failed were scanned again.

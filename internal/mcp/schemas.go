@@ -29,7 +29,7 @@ const startScanIn = `{"type":"object","properties":{` +
 	`"include_untracked":{"type":"boolean","description":"path in a git work tree: also scan files git does not track"},` +
 	`"repo_id":{"type":"integer","description":"a registered repo (list_repos)"},` +
 	`"ref":{"type":"string","description":"with repo_id: a branch, a tag, a full 40-character commit sha or HEAD (default)"},` +
-	`"image":{"type":"string","description":"an image already in the host's Docker, name:tag or ID; never pulled"},` +
+	`"image":{"type":"string","description":"an image already in the host's Docker, name:tag or ID (never pulled), or a line of BERITE_SCAN_REGISTRY_IMAGES with the registry's host in front, exactly as list_scans shows it (harbor.example.com/tools/api:v2.*): its image is downloaded from that registry"},` +
 	`"target":{"type":"string","description":"a DAST target URL whose origin is on BERITE_DAST_TARGETS"},` +
 	`"cloud":{"type":"string","enum":["aws","azure","gcp","oci"]}},"additionalProperties":false}`
 
@@ -70,7 +70,7 @@ const scanSchema = `{"type":"object","required":["id","status","type","created_a
 	`"id":{"type":"integer"},"path":` + strNull + `,"target":` + strNull + `,"repo":` + strNull + `,"repo_id":` + intNull +
 	`,"ref":` + strNull + `,"commit":` + strNull + `,"pr":` + intNull + `,"image":` + strNull + `,"image_digest":` + strNull +
 	`,"cloud":` + strNull + `,"cloud_accounts":{"type":["array","null"],"items":{"type":"string"}},"cloud_results":` + objNull +
-	`,"scanner":` + str + `,"type":{"enum":["scan","import","sbom"]},"include_untracked":{"type":"boolean"}` +
+	`,"scanner":` + str + `,"type":{"enum":["scan","import","sbom","registry"]},"registry":` + objNull + `,"include_untracked":{"type":"boolean"}` +
 	`,"status":{"enum":["queued","running","done","failed","canceled"]},"error":` + strNull +
 	`,"findings":` + intNull + `,"findings_by_kind":` + objNull + `,"new_findings":` + intNull + `,"fixed_findings":` + intNull +
 	`,"reopened_findings":` + intNull + `,"raw_findings":` + intNull + `,"dup_ratio":` + numNull +

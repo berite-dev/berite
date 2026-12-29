@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-28
+revision_date: 2026-12-29
 ---
 
 # Scans
@@ -29,7 +29,7 @@ In the app, open **Scans**, pick what to scan, fill in the field and select **St
     <a href="../assets/screens/scan-start-image-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-image-mobile-light.webp 1.5x"><img src="../assets/screens/scan-start-image-light.webp#only-light" alt="The Start scan form with Container image selected and node:16.20.2-alpine3.18 typed in the Image field"></picture></a>
     <a href="../assets/screens/scan-start-image-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-image-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-start-image-dark.webp#only-dark" alt="The Start scan form with Container image selected and node:16.20.2-alpine3.18 typed in the Image field"></picture></a>
 
-    An image already in the server's Docker, see [Container images](container-images.md).
+    An image already in the server's Docker, see [Container images](container-images.md), or one from your Harbor, see [Images from a Harbor registry](registries.md).
 
 === "Web app URL"
 
@@ -66,7 +66,7 @@ curl -s -H "$auth" -H 'Content-Type: application/json' -d '{"path":"myrepo"}' ht
 |---|---|
 | Directory | `{"path":"myrepo"}` |
 | Repository | `{"repo_id":1,"ref":"main"}` |
-| Container image | `{"image":"alpine:3.20.3"}` |
+| Container image | `{"image":"alpine:3.20.3"}`, or for a line of your Harbor `{"image":"harbor.example.com/tools/app:stable"}` |
 | Web app URL | `{"target":"http://app:8080/"}` |
 | Cloud account | `{"cloud":"aws"}` |
 | Import SARIF | `POST /v1/imports`, see [below](#import-results-from-another-tool) |
@@ -78,8 +78,8 @@ The API answers `202` with `{"id":1,"status":"queued"}` and the scan's URL in `L
 
 **Scans** lists every scan, newest first, with its status, open, new and fixed findings and how long it took. An SBOM import shows as the product followed by **(SBOM)**, for example **shop-api (SBOM)**. Select a row to open the scan.
 
-<a href="../assets/screens/scans-list-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scans-list-mobile-light.webp 1.5x"><img src="../assets/screens/scans-list-light.webp#only-light" alt="The Scans page: the Start scan form and a list of scans of nodegoat, juice-shop, go-demo, an image, an AWS account and a web app, with their status and finding counts"></picture></a>
-<a href="../assets/screens/scans-list-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scans-list-mobile-dark.webp 1.5x"><img src="../assets/screens/scans-list-dark.webp#only-dark" alt="The Scans page: the Start scan form and a list of scans of nodegoat, juice-shop, go-demo, an image, an AWS account and a web app, with their status and finding counts"></picture></a>
+<a href="../assets/screens/scans-list-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scans-list-mobile-light.webp 1.5x"><img src="../assets/screens/scans-list-light.webp#only-light" alt="The Scans page: the Start scan form and a list of scans of two images from Harbor with their tags, an imported SBOM, an image in the server's Docker and five folders, with their status and finding counts"></picture></a>
+<a href="../assets/screens/scans-list-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scans-list-mobile-dark.webp 1.5x"><img src="../assets/screens/scans-list-dark.webp#only-dark" alt="The Scans page: the Start scan form and a list of scans of two images from Harbor with their tags, an imported SBOM, an image in the server's Docker and five folders, with their status and finding counts"></picture></a>
 
 With the API: `GET /v1/scans`, or `GET /v1/scans?type=sbom` for SBOM imports only.
 

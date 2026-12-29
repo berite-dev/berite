@@ -45,7 +45,7 @@ x-images: &images
   BERITE_GIT_IMAGE: ${BERITE_GIT_IMAGE:-${BERITE_REGISTRY-}berite-git:2.56.1}
   BERITE_PROWLER_IMAGE: ${BERITE_PROWLER_IMAGE:-${BERITE_REGISTRY-}berite-prowler:5.55.0-b1}
   BERITE_KUBESCAPE_IMAGE: ${BERITE_KUBESCAPE_IMAGE:-${BERITE_REGISTRY-}berite-kubescape:4.0.23-b1}
-  BERITE_FETCH_IMAGE: ${BERITE_FETCH_IMAGE:-${BERITE_REGISTRY-}berite-fetch:0.22.1-b1}
+  BERITE_FETCH_IMAGE: ${BERITE_FETCH_IMAGE:-${BERITE_REGISTRY-}berite-fetch:0.22.1-b2}
 
 x-app: &app
   <<: *hardening
@@ -267,7 +267,7 @@ services:
     <<: *scanner
     profiles: [registry]
     build: deploy/fetch
-    image: ${BERITE_REGISTRY-}berite-fetch:0.22.1-b1
+    image: ${BERITE_REGISTRY-}berite-fetch:0.22.1-b2
     command: [-h]
 
   # The only ways out for Git providers: CONNECT proxies (Tinyproxy), one per side. git-proxy, for clone
@@ -281,7 +281,7 @@ services:
     <<: *hardening
     build: deploy/git-proxy
     # Tinyproxy version + -b<n>, bumped on every entrypoint.sh change: `up` without --build then can't reuse an old image.
-    image: ${BERITE_REGISTRY-}berite-git-proxy:1.11.3-b13
+    image: ${BERITE_REGISTRY-}berite-git-proxy:1.11.3-b14
     profiles: [git]
     environment:
       BERITE_PROXY_ROLE: clone
@@ -325,15 +325,16 @@ services:
       BERITE_PROXY_ROLE: ai
       BERITE_AI_BASE_URL: ${BERITE_AI_BASE_URL:-}
     networks: [ai, egress]
-  # The only way out for downloads of registry images (same image, role `fetch`): CONNECT to exactly BERITE_HARBOR_URL's
-  # host:port (+ BERITE_HARBOR_STORAGE_URL's, if set). It never gets the login. Off unless the `registry` profile is on.
+  # The only way out for downloads of registry images (same image, role `fetch`): CONNECT to exactly the host:port of
+  # BERITE_SCAN_REGISTRY_URL (+ BERITE_SCAN_REGISTRY_STORAGE_URL's, if set). It never gets the login. Off unless the
+  # `registry` profile is on.
   fetch-proxy:
     <<: *git-proxy
     profiles: [registry]
     environment:
       BERITE_PROXY_ROLE: fetch
-      BERITE_HARBOR_URL: ${BERITE_HARBOR_URL:-}
-      BERITE_HARBOR_STORAGE_URL: ${BERITE_HARBOR_STORAGE_URL:-}
+      BERITE_SCAN_REGISTRY_URL: ${BERITE_SCAN_REGISTRY_URL:-}
+      BERITE_SCAN_REGISTRY_STORAGE_URL: ${BERITE_SCAN_REGISTRY_STORAGE_URL:-}
     networks: [fetch, egress]
 
   # The api's only Docker access, a filter on the host socket: GET /images/{ref}/json (image-scan lookup), every
@@ -392,6 +393,7 @@ services:
       BERITE_K8S_TOKEN_FILE: ${BERITE_K8S_TOKEN_FILE:-}
       BERITE_K8S_CA_FILE: ${BERITE_K8S_CA_FILE:-}
       BERITE_GIT_CA_FILE: ${BERITE_GIT_CA_FILE:-}
+      BERITE_SCAN_REGISTRY_CA_FILE: ${BERITE_SCAN_REGISTRY_CA_FILE:-}
       BERITE_GO_MODCACHE: ${BERITE_GO_MODCACHE:-}
       BERITE_DAST_NETWORK: ${BERITE_DAST_NETWORK:-berite_dast}
       BERITE_GIT_NETWORK: ${BERITE_GIT_NETWORK:-berite_git}
@@ -411,6 +413,7 @@ services:
       - { type: bind, source: "${BERITE_K8S_TOKEN_FILE:-/dev/null}", target: "${BERITE_K8S_TOKEN_FILE:-/run/berite-no-k8s-token}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_K8S_CA_FILE:-/dev/null}", target: "${BERITE_K8S_CA_FILE:-/run/berite-no-k8s-ca}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_GIT_CA_FILE:-/dev/null}", target: "${BERITE_GIT_CA_FILE:-/run/berite-no-git-ca}", read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${BERITE_SCAN_REGISTRY_CA_FILE:-/dev/null}", target: "${BERITE_SCAN_REGISTRY_CA_FILE:-/run/berite-no-harbor-ca}", read_only: true, bind: { create_host_path: false } }
       # The guard resolves the Go module cache's real path; a typo fails `up` instead of creating an empty dir.
       - { type: bind, source: "${BERITE_GO_MODCACHE:-/dev/null}", target: "${BERITE_GO_MODCACHE:-/run/berite-no-go-modcache}", read_only: true, bind: { create_host_path: false } }
     healthcheck:
@@ -500,9 +503,11 @@ services:
       BERITE_CHAT_USERS: ${BERITE_CHAT_USERS:-} # user ids that may start scans
       BERITE_PUBLIC_URL: ${BERITE_PUBLIC_URL:-} # links in chat replies; same value on worker
       BERITE_TAIGA_URL: ${BERITE_TAIGA_URL:-} # Send to Taiga, the same way
-      # Registry images: fetch-proxy's two hosts, for the api's list of what this install reaches (/v1/outbound).
-      BERITE_HARBOR_URL: ${BERITE_HARBOR_URL:-}
-      BERITE_HARBOR_STORAGE_URL: ${BERITE_HARBOR_STORAGE_URL:-}
+      # Registry images: the lines a scan may name, = the worker's, and fetch-proxy's two hosts for the api's list of
+      # what this install reaches (/v1/outbound). Never the login.
+      BERITE_SCAN_REGISTRY_URL: ${BERITE_SCAN_REGISTRY_URL:-}
+      BERITE_SCAN_REGISTRY_IMAGES: ${BERITE_SCAN_REGISTRY_IMAGES:-}
+      BERITE_SCAN_REGISTRY_STORAGE_URL: ${BERITE_SCAN_REGISTRY_STORAGE_URL:-}
       BERITE_DOCKER_SOCKET: /run/docker-proxy/docker.sock # image-scan lookup, through docker-proxy only
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -598,6 +603,15 @@ services:
       # Clones live in the blobs dir: owned by SCAN_UID, outside the scan root, already mounted rw at the same path.
       # <scan id>/ (0700) + <scan id>.token (0400) exist only while a repo scan runs.
       BERITE_CLONE_DIR: ${BERITE_BLOB_DIR}/clones
+      # Registry images (off while the URL is empty; COMPOSE_PROFILES=registry starts fetch-proxy). The robot's login
+      # lives only here; the download sandbox gets it through a 0400 file, never env/argv.
+      BERITE_SCAN_REGISTRY_URL: ${BERITE_SCAN_REGISTRY_URL:-} # same value as the api and fetch-proxy
+      BERITE_SCAN_REGISTRY_IMAGES: ${BERITE_SCAN_REGISTRY_IMAGES:-} # same value as the api
+      BERITE_SCAN_REGISTRY_USER: ${BERITE_SCAN_REGISTRY_USER:-}
+      BERITE_SCAN_REGISTRY_PASSWORD: ${BERITE_SCAN_REGISTRY_PASSWORD:-}
+      BERITE_SCAN_REGISTRY_CA_FILE: ${BERITE_SCAN_REGISTRY_CA_FILE:-} # its CA (host path, mounted below); trusted only for that host
+      BERITE_FETCH_NETWORK: ${BERITE_FETCH_NETWORK:-berite_fetch} # = networks.fetch below (the worker refuses a non-internal one)
+      BERITE_FETCH_PROXY: http://fetch-proxy:3128
       # Cloud scans (README "Cloud accounts"): a provider is off while its credentials are empty; half-set = the
       # worker refuses to start. Only the worker gets them; it passes them to the Prowler sandbox's env, nowhere else.
       BERITE_AWS_ACCESS_KEY_ID: ${BERITE_AWS_ACCESS_KEY_ID:-}
@@ -674,6 +688,7 @@ services:
       - { type: bind, source: "${BERITE_K8S_TOKEN_FILE:-/dev/null}", target: "${BERITE_K8S_TOKEN_FILE:-/run/berite-no-k8s-token}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_K8S_CA_FILE:-/dev/null}", target: "${BERITE_K8S_CA_FILE:-/run/berite-no-k8s-ca}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_GIT_CA_FILE:-/dev/null}", target: "${BERITE_GIT_CA_FILE:-/run/berite-no-git-ca}", read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${BERITE_SCAN_REGISTRY_CA_FILE:-/dev/null}", target: "${BERITE_SCAN_REGISTRY_CA_FILE:-/run/berite-no-harbor-ca}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_OPENPROJECT_CA_FILE:-/dev/null}", target: "${BERITE_OPENPROJECT_CA_FILE:-/run/berite-no-openproject-ca}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_CHAT_CA_FILE:-/dev/null}", target: "${BERITE_CHAT_CA_FILE:-/run/berite-no-chat-ca}", read_only: true, bind: { create_host_path: false } }
       - { type: bind, source: "${BERITE_TAIGA_CA_FILE:-/dev/null}", target: "${BERITE_TAIGA_CA_FILE:-/run/berite-no-taiga-ca}", read_only: true, bind: { create_host_path: false } }
