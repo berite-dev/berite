@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-27
+revision_date: 2026-12-28
 ---
 
 # API
@@ -61,6 +61,7 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 | [`GET /v1/findings`](findings.md#list-findings) | List findings |
 | [`GET /v1/findings.csv`](findings.md#findings-as-a-table-csv) | Findings as a CSV table |
 | [`GET /v1/findings/groups`](findings.md#list-problems) | List problems: findings that one piece of work closes, in one row |
+| [`GET /v1/findings/counts`](findings.md#count-open-problems) | Count the open problems, in total and by kind |
 | [`GET /v1/findings/{id}`](findings.md#get-a-finding) | One finding |
 | [`PATCH /v1/findings/{id}`](findings.md#ignore-or-restore-a-finding) | Ignore or restore a finding |
 | [`PATCH /v1/findings`](findings.md#ignore-or-restore-several-findings) | Ignore or restore up to 1,000 findings |

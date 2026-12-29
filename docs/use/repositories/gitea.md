@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-29
 ---
 
 # Gitea
@@ -37,7 +37,7 @@ BERITE_GITEA_TOKEN=<the token>
 BERITE_GITEA_WEBHOOK_SECRET=<the secret>
 ```
 
-Then run `docker compose up -d`. **Repositories** now lists Gitea as connected, with webhooks on. See [Configuration](../../run/configuration.md#repositories-and-pull-requests) for the rules of each setting. With a certificate from your own CA, add `BERITE_GIT_CA_FILE` as in [A private certificate authority](index.md#a-private-certificate-authority).
+Then run `docker compose up -d`. **Repositories** now shows Gitea as connected once it has accepted the token, with its webhook secret set. See [Configuration](../../run/configuration.md#repositories-and-pull-requests) for the rules of each setting. With a certificate from your own CA, add `BERITE_GIT_CA_FILE` as in [A private certificate authority](index.md#a-private-certificate-authority).
 
 ## 3. Register the repository
 

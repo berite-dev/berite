@@ -84,7 +84,7 @@ test('APP-KBD keyboard only: sign in → Scans → a scan → Download CycloneDX
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Findings' })).toBeVisible();
 
-  await tabTo(page.getByRole('link', { name: 'Scans', exact: true }), 'Shift+Tab'); // focus starts in main after sign-in
+  await tabTo(page.getByRole('link', { name: /^Scans( \d+ running)?$/ }), 'Shift+Tab'); // focus starts in main after sign-in
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Scans' })).toBeVisible();
   await tabTo(page.getByLabel('Directory')); // the main job is reachable
@@ -96,7 +96,7 @@ test('APP-KBD keyboard only: sign in → Scans → a scan → Download CycloneDX
   const [dl] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
   expect(dl.suggestedFilename()).toMatch(/\.cdx\.json$/);
 
-  await tabTo(page.getByRole('link', { name: 'Findings', exact: true }), 'Shift+Tab');
+  await tabTo(page.getByRole('link', { name: /^Findings( [\d,]+)?$/ }), 'Shift+Tab');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Findings' })).toBeVisible();
   await tabTo(page.getByRole('combobox', { name: 'View' })); // the link opens the problems list
@@ -136,7 +136,7 @@ test('APP-CSP the app runs under the server’s CSP: header set, 0 violations, 0
   expect(res!.headers()['content-security-policy']).toContain("default-src 'self'");
   await page.evaluate(() => document.addEventListener('securitypolicyviolation', (e) => console.error(`Refused to: CSP ${e.violatedDirective}`)));
   await signIn(page, '#/scans');
-  await page.getByRole('link', { name: 'Findings', exact: true }).click();
+  await page.getByRole('link', { name: /^Findings( [\d,]+)?$/ }).click();
   await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
   await page.locator('tbody .rowbtn').first().click();
   expect(problems).toEqual([]);

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-29
 ---
 
 # What leaves your network
@@ -16,7 +16,7 @@ All of them are HTTPS on port 443 unless a port is named.
 |---|---|---|---|
 | `grype.anchore.io`, `osv-vulnerabilities.storage.googleapis.com`, `vuln.go.dev`, `ghcr.io`, `pkg-containers.githubusercontent.com`, `github.com`, `codeload.github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | `dbupdate`; redirects to other hosts are refused | running `docker compose run --rm dbupdate`, by hand or from your cron | Only when you run it |
 | `github.com`, your GitLab host (`gitlab.com` unless `BERITE_GITLAB_URL` says otherwise), and your Gitea host and port (`BERITE_GITEA_URL`, only when set) | Clone containers, through `git-proxy` | `COMPOSE_PROFILES=git` | Off |
-| `api.github.com`, your GitLab host, and your Gitea host and port | The `worker`'s pull request feedback, through `git-api-proxy` | `COMPOSE_PROFILES=git` and a provider token | Off |
+| `api.github.com`, your GitLab host, and your Gitea host and port | The `worker`'s pull request feedback and its [check of the token](#the-token-check), through `git-api-proxy` | `COMPOSE_PROFILES=git` and a provider token | Off |
 | AWS API hosts: `<service>[.<region>].amazonaws.com` for the services the cloud scanner reads, `<bucket>.s3[.<region>].amazonaws.com`, `<account>.s3-control.<region>.amazonaws.com` and `<account>.ddb.<region>.amazonaws.com` | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and AWS keys | Off |
 | Azure: `login.microsoftonline.com`, `management.azure.com`, `graph.microsoft.com`, `api.loganalytics.io` and `<vault>.vault.azure.net` | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and the Azure service principal | Off |
 | Google Cloud: `<name>.googleapis.com`, one label before `googleapis.com` (sign-in, API discovery and each service the cloud scanner reads) | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and a GCP key file | Off |
@@ -41,6 +41,18 @@ An endpoint setting (`BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BE
 The proxies refuse everything not on their list with `403` before they connect anywhere: other host names (also look-alikes such as `github.com.evil` or a trailing dot), IP addresses, other ports and plain HTTP. They log one line per request (client, method, host and port), never headers, so never a token.
 
 The worker never pulls an image from a registry. Every scanner image must already be on the host; a missing one fails the scan with `sandbox_error` and makes no network call.
+
+## The token check
+
+When the worker starts, and after each repository scan, it asks the git server once whether it knows Berite's token. Without a token there is no request. If the start gets no clear answer, it asks once more after a minute. For gitlab.com, the start asks only once a repository there is registered.
+
+| Provider | Request |
+|---|---|
+| GitHub | `GET https://api.github.com/rate_limit` |
+| GitLab | `GET <BERITE_GITLAB_URL>/api/v4/personal_access_tokens/self` |
+| Gitea and Forgejo | `GET <BERITE_GITEA_URL>/api/v1/user` |
+
+The request carries the token and nothing about your code. It ends after 10 seconds, follows no redirect, and neither the start nor the scan waits for it. Berite stores only the time and whether the token was accepted, refused or not checked, never the server's answer. **Repositories** and [Integrations](../use/integrations.md) show the result.
 
 ## On Kubernetes
 

@@ -1,9 +1,10 @@
 <script setup>
 import { ref, computed, watch, watchEffect, onMounted, onUpdated, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, all, triage, getRepos, usePoll, apiDown } from '../api.js'
-import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal, VERDICTS, focusId, problemFacts } from '../format.js'
+import { api, all, triage, getRepos, usePoll, apiDown, reread } from '../api.js'
+import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, KIND_NAMES, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal, VERDICTS, focusId, problemFacts } from '../format.js'
 import { useProblems, isCloud, MOST } from '../problems.js'
+import { ICONS } from '../icons.js'
 import AiAnswer from '../components/AiAnswer.vue'
 import Places from '../components/Places.vue'
 import TicketPanel from '../components/TicketPanel.vue'
@@ -20,8 +21,10 @@ const scans = ref([])
 const error = ref('')
 const limit = ref(100)
 
+let loads = 0
 // open and ignored first (the default view; the count of MCP ignores reads ignored), fixed only once the view asks for it
 async function load() {
+  const mine = ++loads // an older load's answer or error must not land in the view after it
   if (problems.value) return // the problems list reads its own
   const want = ['open', 'ignored', ...(['fixed', 'all'].includes(q.value.status) ? ['fixed'] : [])].filter((s) => !got.value.includes(s))
   error.value = '' // first: after a failed fixed load the open view has nothing left to load
@@ -29,13 +32,13 @@ async function load() {
   if (!got.value.length) getRepos().catch(() => {}) // without it a self-hosted host reads as GitLab
   try {
     const [s, ...f] = await Promise.all([got.value.length ? scans.value : all('/v1/scans', 'scans'), ...want.map((st) => all(`/v1/findings?status=${st}`, 'findings'))])
-    if (problems.value) return // the reader has switched views meanwhile
+    if (mine !== loads) return
     scans.value = s
     // by id: a finding restored to fixed here is already in the list when the fixed ones arrive
     store.value = [...new Map([...store.value, ...f.flat()].map((x) => [x.id, x])).values()]
     got.value = [...got.value, ...want]
   } catch (e) {
-    if (e.status !== 401) error.value = `Couldn't load findings: ${e.message}.`
+    if (mine === loads && e.status !== 401) error.value = `Couldn't load findings: ${e.message}.`
   }
 }
 const findings = computed(() => (got.value.includes(['fixed', 'all'].includes(q.value.status) ? 'fixed' : 'open') ? store.value : null)) // null = loading
@@ -196,6 +199,7 @@ const shownStatus = computed(() => new URLSearchParams(data.value?.filters).get(
 const matching = computed(() => (q.value.sev ? total.value?.[q.value.sev] : total.value?.groups) ?? 0)
 const picked = computed(() => menu.value.find((a) => a.label === q.value.repo) ?? menu.value.find((a) => a.shared === q.value.repo))
 const labelOf = (f) => menu.value.find((a) => a.asset === f.asset && (a.account ?? null) === (f.account ?? null))?.label ?? assetOf({ ...f, kind: isCloud(f) ? 'cloud' : '' }, scans.value)
+watch(reread, () => { if (problems.value) reload(); else { got.value = []; load() } }) // a scan may have ended since
 watch(problems, () => { store.value = []; got.value = []; error.value = ''; load() }) // each view reads its own list, so a change in one shows in the other
 // the finding of ?f= (a link in a ticket), by its id: the list has no findings
 const openError = ref('')
@@ -576,14 +580,7 @@ async function back() {
           <label class="filter">Kind
             <select class="select" :value="q.kind" @change="setQ({ kind: $event.target.value, f: '' })">
               <option value="">All kinds</option>
-              <option value="secret">Secrets</option>
-              <option value="dependency">Dependencies</option>
-              <option value="iac">IaC</option>
-              <option value="license">Licenses</option>
-              <option value="dast">DAST</option>
-              <option value="sast">Code</option>
-              <option value="cloud">Cloud</option>
-              <option value="crypto">Crypto</option>
+              <option v-for="(name, k) in KIND_NAMES" :key="k" :value="k">{{ name }}</option>
             </select>
           </label>
           <!-- govulncheck's verdict on Go dependency findings; the default lists every finding -->
@@ -734,7 +731,7 @@ async function back() {
           <div class="detail-top">
             <span v-if="problem.row" class="sev" :class="sevClass(problem.row.severity)">{{ problem.row.severity }}</span>
             <button v-if="wide && !expanded" class="btn expand" type="button" @click="expand">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5l-5 5M6.5 13.5h-4v-4M2.5 13.5l5-5"/></svg>Expand
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="ICONS.expand"/></svg>Expand
             </button>
           </div>
           <Places :key="`${problem.pid}?${problem.filters}`" ref="placesPanel" :problem="problem" :label-of="labelOf" :in-words="inWords" :changed="reload"
@@ -747,7 +744,7 @@ async function back() {
           <div class="detail-top">
             <span class="sev" :class="sevClass(selected.severity)">{{ selected.severity }}</span>
             <button v-if="wide && !expanded" class="btn expand" type="button" @click="expand">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5l-5 5M6.5 13.5h-4v-4M2.5 13.5l5-5"/></svg>Expand
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="ICONS.expand"/></svg>Expand
             </button>
           </div>
           <h2 id="detail-title" tabindex="-1">{{ findingTitle(selected) }}</h2>
@@ -865,7 +862,7 @@ async function back() {
             <dd v-if="fp" class="fp">
               <span class="mono" :title="fp">{{ fp.slice(0, 8) }}…</span>
               <button class="btn icon" type="button" aria-label="Copy fingerprint" title="Copy fingerprint" @click="copyFp">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-1h-8v8h1"/></svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="ICONS.copy"/></svg>
               </button>
               <span class="muted" aria-live="polite">{{ copied }}</span>
             </dd>

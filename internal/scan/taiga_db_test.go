@@ -87,6 +87,7 @@ func TestTaigaAPI(t *testing.T) {
 	if out := info(); out["enabled"] != true || out["host"] != "taiga.example.org" || out["token_set"] != nil || len(out["projects"].([]any)) != 0 {
 		t.Errorf("before a worker reported: %v", out)
 	}
+	lastSendIs(t, info(), "", "")
 	if code, _ := post(f1, "", `{"project_id":3}`, nil); code != 400 {
 		t.Errorf("no project list yet: %d", code)
 	}
@@ -159,9 +160,11 @@ func TestTaigaAPI(t *testing.T) {
 	if _, rec := get(f1); rec.Status != "failed" || *rec.Error != "taiga_off" || rec.Message != nil || rec.SentAt != nil {
 		t.Errorf("no token: %+v", rec)
 	}
+	lastSendIs(t, info(), "failed", "taiga_off")
 	if code, rec := post(f1, "", `{"project_id":5}`, nil); code != 202 || rec.Status != "pending" || *rec.ProjectName != "Ops" || rec.Error != nil {
 		t.Errorf("try again: %d %+v", code, rec)
 	}
+	lastSendIs(t, info(), "", "") // under way: not known yet
 	// sent (as the worker stores it): a second POST shows the link and queues nothing; ?again=1 queues a re-check
 	if _, err := s.Pool.Exec(ctx, `UPDATE taiga_send SET status = 'sent', issue_id = 55, issue_ref = 4,
 		url = 'https://taiga.example.org/project/ops/issue/4', sent_at = now() WHERE finding_id = $1`, f1); err != nil {
@@ -171,6 +174,7 @@ func TestTaigaAPI(t *testing.T) {
 		*rec.URL != "https://taiga.example.org/project/ops/issue/4" || rec.SentAt == nil {
 		t.Errorf("sent: %d %+v", code, rec)
 	}
+	lastSendIs(t, info(), "sent", "")
 	if code, rec := post(f1, "?again=1", `{"project_id":5}`, nil); code != 202 || rec.Status != "pending" || *rec.IssueID != 55 {
 		t.Errorf("send again: %d %+v", code, rec)
 	}
@@ -208,6 +212,15 @@ func TestTaigaAPI(t *testing.T) {
 	if _, rec := get(f1); rec.Status != "failed" || *rec.Error != "interrupted" || *rec.IssueID != 55 {
 		t.Errorf("swept: %+v", rec)
 	}
+	// the newest one counts, by when it was asked for
+	lastSendIs(t, info(), "failed", "interrupted")
+	if _, err := s.Pool.Exec(ctx, `INSERT INTO taiga_send (finding_id, status, project_id, project_name, error, message, requested_at)
+		VALUES ($1, 'failed', 3, 'Berite test', 'taiga_auth', 'not for this answer', now())`, f2); err != nil {
+		t.Fatal(err)
+	}
+	lastSendIs(t, info(), "failed", "taiga_auth")
+	s.Pool.Exec(ctx, `UPDATE taiga_send SET requested_at = now() - interval '1 hour' WHERE finding_id = $1`, f2)
+	lastSendIs(t, info(), "failed", "interrupted")
 	// both trackers may be on: the same finding's OpenProject row is its own
 	if _, err := s.Pool.Exec(ctx, `INSERT INTO openproject_send (finding_id, status, project_id, project_name) VALUES ($1, 'pending', 9, 'OP')`, f1); err != nil {
 		t.Fatal(err)

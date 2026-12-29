@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { page, newScans, api, getRepos, startScan, importFile, isLive, stateWord, usePoll } from '../api.js'
-import { when, whenShort, duration, plural, errorText, unchecked, scanLabel, providerName, tokenText, twin, importText, bytes, shortDigest, CLOUDS, cloudName, sbomType, dash } from '../format.js'
+import { when, whenShort, duration, plural, errorText, unchecked, scanLabel, providerName, noTokenText, twin, importText, bytes, shortDigest, CLOUDS, cloudName, sbomType, dash } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 
 const router = useRouter()
@@ -35,10 +35,7 @@ const pickFile = (e) => { // on cancel too: that is what choosing the same file 
 const productError = computed(() => /under Product|file: name must|existing product/.test(startError.value))
 const repo = computed(() => repoData.value?.repos.find((r) => r.id === repoId.value))
 // the token state, said before the scan, not after a failed clone
-const repoNote = computed(() => {
-  const p = repoData.value?.providers.find((x) => x.name === repo.value?.provider)
-  return p?.token_set === false ? `${tokenText(p)} A public repository still clones; a private one fails.` : ''
-})
+const repoNote = computed(() => noTokenText(repoData.value?.providers.find((x) => x.name === repo.value?.provider)))
 
 // twin repos (one path on two providers) are told apart against the listed scans
 const label = (s) => scanLabel(s, scans.value ?? [])

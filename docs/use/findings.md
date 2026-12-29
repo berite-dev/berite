@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-28
+revision_date: 2026-12-29
 ---
 
 # Findings
@@ -176,7 +176,7 @@ A scan marks a finding fixed only if it could have seen it. Some examples:
 
 In **Findings**, select a severity in the row of counts at the top, or **All** for every severity. The counts are problems, and a problem counts at its highest severity. In **Every finding**, they are findings.
 
-Above the list, filter by asset, kind, reachability, exploits, status and triage. A problem's row then counts only the places that match. **Order** puts the most severe or the most urgent problems first, and **View** switches between **Problems** and **Every finding**.
+Above the list, filter by asset, kind, reachability, exploits, status and triage. A problem's row then counts only the places that match. The menu has a link to each kind, under **Findings by kind**. **Order** puts the most severe or the most urgent problems first, and **View** switches between **Problems** and **Every finding**.
 
 In a narrower window, these menus are behind a **Filters** button. It says how many are set, for example **Filters (2)**. Where these docs tell you to set a filter, select that button first.
 

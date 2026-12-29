@@ -853,11 +853,27 @@ for (const view of ['', '&view=all']) {
         }
       }
       expect(bad).toEqual([]);
-      expect(ones[0], 'one row from here on').toBeLessThanOrEqual(nav === 'closed' ? 1280 : 1280 + 184 - 56);
+      expect(ones[0], 'one row from here on').toBeLessThanOrEqual(nav === 'closed' ? 1280 : 1280 + 232 - 56);
       expect(ones).toHaveLength((2200 - ones[0]) / 10 + 1);
     });
   }
 }
+
+test('PB-36 a 1280 px window with a visible scrollbar and the navigation open: the places stay beside the list', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('berite.rail', 'open'));
+  await stub(page, Array.from({ length: 40 }, (_, i) => pod(i + 1, `Deployment/worker-${i}`)));
+  for (const scrollbar of [0, 15, 17]) { // Playwright hides it, so the window is that much narrower
+    await page.setViewportSize({ width: 1280 - scrollbar, height: 800 });
+    await page.goto('about:blank');
+    await open(page);
+    const m = await page.evaluate(() => {
+      const list = document.querySelector('.list')!.getBoundingClientRect(), p = document.querySelector('#places')!.getBoundingClientRect(), b = document.querySelector('#places-ignore')!.getBoundingClientRect();
+      return { beside: p.left >= list.right && p.top <= list.top + 1, ignore: b.bottom <= innerHeight, cut: document.querySelector('.list')!.scrollWidth > document.querySelector('.list')!.clientWidth };
+    });
+    expect(m, `${scrollbar} px scrollbar`).toEqual({ beside: true, ignore: true, cut: false });
+    await noHScroll(page);
+  }
+});
 
 test('PB-28 resizing and the navigation switch the menus once, and neither the focus nor open menus get lost', async ({ page }) => {
   await stub(page);
@@ -888,7 +904,7 @@ test('PB-28 resizing and the navigation switch the menus once, and neither the f
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole('button', { name: 'Open menu' }).click();
   await expect(unfold).toHaveAttribute('aria-expanded', 'false');
-  await page.getByRole('button', { name: 'Close menu' }).click();
+  await page.getByRole('button', { name: 'Fold menu' }).click();
   await expect(unfold).toHaveCount(0);
   await expect(kind).toBeVisible();
 });
@@ -911,12 +927,13 @@ test('PB-29 axe 0 in both themes at 1024, 1280 and 1440 px, with the menus and t
         await unfold.click();
       }
     }
-    await page.getByRole('button', { name: 'Close menu' }).click();
+    await page.getByRole('button', { name: 'Fold menu' }).click();
   }
 });
 
 for (const [width, height] of [[1280, 720], [1280, 800], [1366, 768], [1440, 900]]) {
   test(`PB-30 ${width}x${height}: whatever moves the list, the places still end at the window's edge with the Ignore button in sight`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('berite.rail', localStorage.getItem('berite.rail') ?? 'closed')); // from 1300 px on it would start open
     await stub(page, Array.from({ length: 40 }, (_, i) => pod(i + 1, `Deployment/worker-${i}`)));
     const panelNow = async () => { // from the top of the page, once it stands still
       await page.evaluate(() => scrollTo(0, 0));
@@ -952,7 +969,7 @@ for (const [width, height] of [[1280, 720], [1280, 800], [1366, 768], [1440, 900
       await unfold.click();
       await same('filters closed again', folded);
     }
-    await page.getByRole('button', { name: 'Close menu' }).click();
+    await page.getByRole('button', { name: 'Fold menu' }).click();
     await same('navigation closed again');
 
     await page.goto('/app/#/findings?scan=1');
@@ -973,3 +990,51 @@ for (const [width, height] of [[1280, 720], [1280, 800], [1366, 768], [1440, 900
     await same('the API is back');
   });
 }
+
+test('PB-37 a click on the open page’s own menu entry reads the list again: a scan may have ended meanwhile', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const store = findings(), late = store.filter((f) => f.rule_id === 'github-pat');
+  for (const f of late) store.splice(store.indexOf(f), 1);
+  await stub(page, store);
+  await open(page);
+  const menu = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Findings/ });
+  await expect(row(page, 'github-pat')).toHaveCount(0);
+  store.push(...late);
+  await menu.click();
+  await expect(row(page, 'github-pat')).toBeVisible();
+});
+
+test('PB-31 the menu counts again after an ignore and after a restore, and says what the page says', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const store = findings();
+  let calls = 0;
+  await stub(page, store, (r, url) => {
+    if (url.pathname !== '/v1/findings/counts') return undefined;
+    calls++;
+    const open = new Map(store.filter((f) => f.status === 'open').map((f) => [f.problem, f.kind])), kinds: Record<string, number> = {};
+    for (const kind of open.values()) kinds[kind] = (kinds[kind] ?? 0) + 1;
+    return r.fulfill({ json: { open: open.size, kinds } }).then(() => true);
+  });
+  const number = (name: string) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${name}`) }).locator('small');
+  const all = page.getByRole('group', { name: 'Filter by severity' }).getByRole('button').first();
+  await open(page);
+  await expect(number('Findings')).toHaveText('4');
+  await number('Secrets').click();
+  await expect(all).toHaveText(/^All\s*1$/);
+  await expect(number('Secrets')).toHaveText('1');
+  await expect.poll(() => calls, 'the page, and the click on a kind').toBe(2);
+  await panel(page).getByRole('checkbox').first().check();
+  await button(page, /^Ignore 1 place…/).click();
+  await panel(page).getByRole('radio', { name: 'Accepted risk' }).check();
+  await button(page, 'Ignore 1 place').click();
+  await expect(number('Findings')).toHaveText('3');
+  await expect(number('Secrets'), 'the API leaves out a kind that has none').toHaveCount(0);
+  expect(calls).toBe(3);
+  await page.getByRole('combobox', { name: 'Status' }).selectOption('ignored');
+  await row(page, 'github-pat').click();
+  await panel(page).getByRole('checkbox').first().check();
+  await button(page, 'Restore 1 place').click();
+  await expect(number('Secrets')).toHaveText('1');
+  await expect(number('Findings')).toHaveText('4');
+  expect(calls).toBe(4);
+});

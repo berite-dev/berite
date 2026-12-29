@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-27
+revision_date: 2026-12-29
 ---
 
 # Troubleshooting
@@ -83,7 +83,7 @@ If `docker-guard` doesn't start, neither do the `worker` and `dbupdate`. `docker
 
 ## The worker or api doesn't start
 
-Both check their settings at start and stop with a message that names the setting, for example:
+Both check their settings at start and stop with a message that names the setting. When only the worker stops, the app still opens, and [Integrations](../use/integrations.md) says "Berite's worker isn't running with these settings". A message looks like this:
 
 ```
 BERITE_RESCAN_INTERVAL: want a Go duration of at least 1m (e.g. 24h), or empty for no scheduled rescans

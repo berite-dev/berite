@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-26
+revision_date: 2026-12-29
 ---
 
 # Configuration
@@ -262,6 +262,8 @@ Every value is checked by the chart's `values.schema.json`; the defaults are in 
 | `openproject.url` | `BERITE_OPENPROJECT_URL` |
 | `taiga.enabled` | Starts `git-api-proxy` and gives the worker `BERITE_TAIGA_TOKEN`, like the Compose profile `taiga`. |
 | `taiga.url` | `BERITE_TAIGA_URL` |
+| `chat.server`, `chat.url` | `BERITE_CHAT`, `BERITE_CHAT_URL`. With a URL, starts `git-api-proxy`, like the Compose profile `chat`. |
+| `chat.alertBot`, `chat.alertChannel`, `chat.signingKey`, `chat.channels`, `chat.users` | `BERITE_CHAT_ALERT_BOT`, `BERITE_CHAT_ALERT_CHANNEL`, `BERITE_CHAT_SIGNING_KEY`, `BERITE_CHAT_CHANNELS`, `BERITE_CHAT_USERS` |
 | `cloud.enabled`, `cloud.providers` | Starts `cloud-proxy` for those providers, like the Compose profile `cloud`. |
 | `cloud.awsEndpointURL`, `cloud.azureEndpointURL`, `cloud.gcpEndpointURL`, `cloud.ociEndpointURL` | `BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BERITE_GCP_ENDPOINT_URL`, `BERITE_OCI_ENDPOINT_URL` |
 | `cloud.ociRegion` | `BERITE_OCI_REGION` |
@@ -286,7 +288,7 @@ The chart reads these keys from `berite-env`, and passes each one only to the po
 - `BERITE_API_TOKEN` and `BERITE_FINGERPRINT_KEY`;
 - `BERITE_GITHUB_TOKEN`, `BERITE_GITLAB_TOKEN`, `BERITE_GITEA_TOKEN` and the three `*_WEBHOOK_SECRET` keys;
 - `BERITE_AWS_ACCESS_KEY_ID`, `BERITE_AWS_SECRET_ACCESS_KEY`, `BERITE_AWS_SESSION_TOKEN`, `BERITE_AWS_ROLE_ARN`, `BERITE_AZURE_TENANT_ID`, `BERITE_AZURE_CLIENT_ID`, `BERITE_AZURE_CLIENT_SECRET`, `BERITE_OCI_TENANCY_ID`, `BERITE_OCI_USER_ID`;
-- `BERITE_AI_API_KEY`, `BERITE_OPENPROJECT_TOKEN` and `BERITE_TAIGA_TOKEN`.
+- `BERITE_AI_API_KEY`, `BERITE_OPENPROJECT_TOKEN`, `BERITE_TAIGA_TOKEN`, `BERITE_CHAT_ALERT_TOKEN` and `BERITE_CHAT_COMMAND_TOKEN`.
 
 The first six are required; with your own PostgreSQL, `POSTGRES_PASSWORD` isn't used. Other keys in the Secret are ignored.
 

@@ -270,6 +270,22 @@ $ curl -s -G -H "$auth" -d status=open --data-urlencode 'asset=https://github.co
 
 `GET /v1/findings` without `like` lists copies like any other finding.
 
+## Count open problems
+
+`GET /v1/findings/counts` returns the number of open [problems](#list-problems), in total and by kind. It takes no parameters.
+
+```console
+$ curl -s -H "$auth" http://127.0.0.1:8080/v1/findings/counts
+{"open":5,"kinds":{"dependency":2,"sast":2,"secret":1}}
+```
+
+`open` is the `total.groups` you get from `GET /v1/findings/groups?status=open`, and each number in `kinds` is the one you get with `&kind=<kind>` added. So a problem in several repositories counts once, and [copies in pull requests](#copies-in-pull-requests) don't count. A kind without an open problem is left out.
+
+| Answer | Why |
+|---|---|
+| `400 {"error":"unknown parameter \"kind\""}` | The request has a parameter |
+| `503 {"error":"counting took too long"}` | The numbers weren't ready after 5 seconds. Berite works on one of these requests at a time, and the next ones wait. They never wait for the list of problems, and the list never waits for them |
+
 ## Get a finding
 
 `GET /v1/findings/{id}` returns one finding with its triage: the same object as one item of the list.
@@ -444,7 +460,7 @@ curl -s -H "$auth" http://127.0.0.1:8080/v1/openproject
 ```
 
 ```json
-{"enabled":true,"error":null,"host":"openproject.berite.test:8443","message":null,"projects":[{"id":3,"name":"Demo app","identifier":"demo-app"},{"id":4,"name":"Website","identifier":"website"}],"refreshed_at":"2026-12-18T19:08:37.892313Z","token_set":true}
+{"enabled":true,"error":null,"host":"openproject.berite.test:8443","last_send":{"status":"sent","error":null,"at":"2026-12-18T19:12:04.118207Z"},"message":null,"projects":[{"id":3,"name":"Demo app","identifier":"demo-app"},{"id":4,"name":"Website","identifier":"website"}],"refreshed_at":"2026-12-18T19:08:37.892313Z","token_set":true}
 ```
 
 While `BERITE_OPENPROJECT_URL` is unset, the answer is `{"enabled":false}` and nothing else.
@@ -456,6 +472,7 @@ While `BERITE_OPENPROJECT_URL` is unset, the answer is `{"enabled":false}` and n
 | `projects` | `id`, `name` and `identifier` of each project, as OpenProject has them. Names are cut to 100 characters. Show them as text, never as HTML |
 | `refreshed_at` | When the worker last read the list successfully |
 | `error`, `message` | Why the last refresh failed, with OpenProject's own message when there is one; `projects` then still holds the last good list. The `error` values are those of a [failed send](#a-findings-work-package) |
+| `last_send` | The newest finding sent there that has ended: `status` (`sent` or `failed`), `error` (one of a [failed send](#a-findings-work-package), or `null`) and `at`, when it was asked for. `null` before the first one |
 
 ### Refresh the project list
 
@@ -552,7 +569,7 @@ curl -s -H "$auth" http://127.0.0.1:8080/v1/taiga
 ```
 
 ```json
-{"enabled":true,"error":null,"host":"taiga.berite.test:8443","message":null,"projects":[{"id":5,"name":"Demo app","slug":"demo-app"},{"id":6,"name":"Website","slug":"website"}],"refreshed_at":"2026-12-19T12:13:57.535321Z","token_set":true}
+{"enabled":true,"error":null,"host":"taiga.berite.test:8443","last_send":{"status":"failed","error":"taiga_auth","at":"2026-12-19T12:20:41.309518Z"},"message":null,"projects":[{"id":5,"name":"Demo app","slug":"demo-app"},{"id":6,"name":"Website","slug":"website"}],"refreshed_at":"2026-12-19T12:13:57.535321Z","token_set":true}
 ```
 
 While `BERITE_TAIGA_URL` is unset, the answer is `{"enabled":false}` and nothing else.
@@ -564,6 +581,7 @@ While `BERITE_TAIGA_URL` is unset, the answer is `{"enabled":false}` and nothing
 | `projects` | `id`, `name` and `slug` of each project, as Taiga has them. Names are cut to 100 characters. Show them as text, never as HTML |
 | `refreshed_at` | When the worker last read the list successfully |
 | `error`, `message` | Why the last refresh failed, with Taiga's own message when there is one, for example `taiga_auth` and `Invalid token`; `projects` then still holds the last good list. The `error` values are those of a [failed send](#a-findings-taiga-issue) |
+| `last_send` | The newest finding sent there that has ended: `status` (`sent` or `failed`), `error` (one of a [failed send](#a-findings-taiga-issue), or `null`) and `at`, when it was asked for. `null` before the first one |
 
 ### Refresh Taiga's project list
 

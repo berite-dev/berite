@@ -32,7 +32,15 @@ var severities = []string{"critical", "high", "medium", "low", "info"}
 
 // gitHTTP calls the GitHub/GitLab REST APIs (stdlib: a status, a comment list and one edit). No redirects: a
 // redirect to another host would carry PRIVATE-TOKEN along (Go drops only Authorization).
-var gitHTTP = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var gitHTTP = &http.Client{Timeout: 20 * time.Second, Transport: gitTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+// gitTransport is Go's default one (it keeps HTTPS_PROXY, git-api-proxy) with less room for an answer's headers: Go's 10 MiB
+// of very short ones take more memory than the worker has.
+var gitTransport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxResponseHeaderBytes = 64 << 10
+	return t
+}()
 
 // feedback posts a PR/MR scan's result if the provider's token is set: one commit status on the scanned commit and
 // one summary comment on the PR/MR, edited by later scans of it. A failure is logged and never fails the scan.
@@ -691,6 +699,11 @@ func hidden(r rune) bool {
 	return unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
+// Two answers that say something about the token itself: the server knows it but it lacks the scope for that one call
+// (GitLab, Gitea and Forgejo name the scope), or it is wrong or its user is blocked. A 403 from GitHub is neither: after
+// some bad logins it refuses valid tokens too, for a while.
+var errScope, errRefused = errors.New("the token lacks a scope"), errors.New("token refused")
+
 // gitAPI sends one REST call with the provider's token (GitHub, Gitea: Bearer; GitLab: PRIVATE-TOKEN) and decodes a
 // 2xx reply into out. Errors name the method, path and status, never the token.
 func (s *Service) gitAPI(ctx context.Context, h *GitHost, method, path string, in, out any) error {
@@ -728,12 +741,19 @@ func (s *Service) gitAPI(ctx context.Context, h *GitHost, method, path string, i
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-		err := fmt.Errorf("%s %s: %s %s", method, path, resp.Status, redact(hide(string(msg), h.Token)))
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, int64(300+len(h.Token)))) // hidden before the cut, so no half of a token is left
+		err := fmt.Errorf("%s %s: %s", method, path, redact(cut(hide(resp.Status+" "+string(msg), h.Token), 300)))
 		// a bad or under-scoped token: a retry gets the same answer; GitHub's rate limits answer 403 too, with these headers
 		limited := resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0"
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden && !limited {
 			err = fmt.Errorf("%w: %w", queue.ErrNoRetry, err)
+		}
+		// only the words of GitLab's or Gitea's and Forgejo's own answer: a web page says "itemscope", a rate limit "scope"
+		scope := map[string]string{"gitlab": `"insufficient_`, "gitea": "required scope"}[h.Name]
+		if resp.StatusCode == http.StatusForbidden && !limited && scope != "" && bytes.Contains(msg, []byte(scope)) {
+			err = fmt.Errorf("%w: %w", errScope, err)
+		} else if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden && !limited && h.Name != "github" {
+			err = fmt.Errorf("%w: %w", errRefused, err)
 		}
 		return err
 	}

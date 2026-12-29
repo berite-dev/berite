@@ -183,10 +183,18 @@ func TestChatCommands(t *testing.T) {
 	if err := worker.ReportChat(ctx); err != nil {
 		t.Fatal(err)
 	}
-	s.Pool.Exec(ctx, `UPDATE chat_state SET last_scan_id = 41, last_status = 'failed', last_error = 'chat_auth', last_message = 'Invalid API key', last_at = '2026-12-19T10:00:00Z'`)
+	s.Pool.Exec(ctx, `UPDATE chat_state SET last_scan_id = 41, last_status = 'failed', last_error = 'chat_auth', last_message = 'Invalid API key', last_at = '2026-12-19T10:00:00Z', last_server = 'mattermost chat.example.org'`)
 	if code, b := req(api.ChatInfo, "GET", "/v1/chat", "", nil); code != 200 || !strings.HasPrefix(string(b),
 		`{"alerts":{"last":{"at":"20`) || !strings.Contains(string(b), `","error":"chat_auth","message":"Invalid API key","scan_id":41,"status":"failed"},"on":true,"token_set":true}`) {
 		t.Errorf("after: %d %s", code, b)
+	}
+	// after a change of the chat server, the old one's last alert says nothing about the new one; nor does one from before last_server
+	for what, change := range map[string]string{"another server": `UPDATE chat_state SET last_server = 'zulip chat.example.org'`,
+		"another host": `UPDATE chat_state SET last_server = 'mattermost old.example.org'`, "not known": `UPDATE chat_state SET last_server = NULL`} {
+		s.Pool.Exec(ctx, change)
+		if _, b := req(api.ChatInfo, "GET", "/v1/chat", "", nil); !strings.HasPrefix(string(b), `{"alerts":{"last":null,"on":true,"token_set":true}`) {
+			t.Errorf("the last alert went to %s: %s", what, b)
+		}
 	}
 	if o := outbound(); strings.Count(o, `{"host":"chat.example.org","feature":"Chat alerts (Mattermost)","internal":false}`) != 1 {
 		t.Errorf("outbound: %s", o)

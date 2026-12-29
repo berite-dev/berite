@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2026-12-29
 ---
 
 # Chat alerts and commands
@@ -35,7 +35,7 @@ Which scans alert:
 - **Not** pull or merge request scans: their [check and comment](../repositories/index.md#pull-and-merge-request-checks) already report them.
 - Not failed or cancelled scans, and not a scan with nothing new. Ignored findings never count.
 
-The **Network** page shows whether alerts are on and how the last one went:
+The **Network** page shows whether alerts are on and how the last one went. [Integrations](../integrations.md) says the same in one state, with the steps to set chat up or fix it:
 
 <a href="../../assets/screens/chat-panel-light.webp"><picture><source media="(max-width: 600px)" srcset="../../assets/screens/chat-panel-mobile-light.webp 1.5x"><img src="../../assets/screens/chat-panel-light.webp#only-light" alt="The Chat panel of the Network page: Server Mattermost at mm.berite.test:8065, Alerts On, Last alert Sent for scan 1, Commands On from 1 channel, 1 user may start scans, anyone there may ask for a status"></picture></a>
 <a href="../../assets/screens/chat-panel-dark.webp"><picture><source media="(max-width: 600px)" srcset="../../assets/screens/chat-panel-mobile-dark.webp 1.5x"><img src="../../assets/screens/chat-panel-dark.webp#only-dark" alt="The Chat panel of the Network page: Server Mattermost at mm.berite.test:8065, Alerts On, Last alert Sent for scan 1, Commands On from 1 channel, 1 user may start scans, anyone there may ask for a status"></picture></a>
@@ -136,7 +136,7 @@ berite.example.org {
     BERITE_CHAT_CA_FILE=/etc/berite/chat-ca.pem
     ```
 
-5. Run `docker compose up -d` in Berite's folder. The **Network** page's **Chat** panel shows the server, and **On** for alerts and commands.
+5. Run `docker compose up -d` in Berite's folder. The **Network** page's **Chat** panel shows the server, and **On** for alerts and commands. **On** means that the settings are there, not that they work: [cause an alert](../integrations.md#cause-an-alert) to test them.
 
 All the settings are in [Configuration → Chat](../../run/configuration.md#chat).
 

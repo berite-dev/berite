@@ -1,7 +1,9 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import { all, newScans, getRepos, addRepo, removeRepo, startScan, isLive, stateWord, usePoll } from '../api.js'
-import { when, plural, providerName, tokenText, webhookText, refText, twin, focusId } from '../format.js'
+import { ref, computed, watch, onMounted } from 'vue'
+import { all, newScans, getRepos, repoCount, addRepo, removeRepo, startScan, isLive, stateWord, usePoll } from '../api.js'
+import { readStates } from '../integrations.js'
+import IntegrationState from '../components/IntegrationState.vue'
+import { when, plural, providerName, tokenText, noTokenText, webhookText, refText, twin, focusId } from '../format.js'
 
 // GET /v1/repos: {repos, providers}; scans give each repo its latest scan
 const data = ref(null) // null = loading
@@ -26,11 +28,15 @@ const kick = usePoll(() => newScans(scans), () => scans.value.some((s) => s.repo
 onMounted(load)
 
 const repos = computed(() => data.value?.repos ?? [])
+watch(repos, (r) => { repoCount.value = r.length }) // added or removed here: the menu counts along
 // a repo whose owner/repo is also on another provider gets it in the names read without the URL (buttons, forms, live lines)
 const urls = computed(() => repos.value.map((x) => x.url))
 const name = (r) => r.full_name + twin(r.url, urls.value)
 const providers = computed(() => data.value?.providers ?? [])
 const provider = (name) => providers.value.find((p) => p.name === name)
+// the same state and words as on Integrations: a clone that failed, or what the worker's check of the token found
+const states = computed(() => data.value && readStates({ errors: {}, repos: data.value, scans: scans.value }))
+const stateOf = (p) => states.value.find((i) => i.id === p.name)
 // "github.com, gitlab.com or git.example.org": Gitea is listed only when BERITE_GITEA_URL is set
 const hosts = computed(() => {
   const h = ['github.com', provider('gitlab')?.host ?? 'your GitLab host', provider('gitea')?.host].filter(Boolean)
@@ -40,7 +46,7 @@ const lastScan = (r) => scans.value.find((s) => s.repo_id === r.id) // newest fi
 // the soonest scheduled rescan of any of its refs (null on every scan while BERITE_RESCAN_INTERVAL is off)
 const nextRescan = (r) => scans.value.filter((s) => s.repo_id === r.id && s.next_rescan_at).map((s) => s.next_rescan_at).sort()[0]
 // said where a scan is started, so a missing token is known before the clone fails
-const tokenNote = (r) => (provider(r.provider)?.token_set === false ? `${tokenText(provider(r.provider))} A public repository still clones; a private one fails.` : '')
+const tokenNote = (r) => noTokenText(provider(r.provider))
 
 // add by URL; the API's 400 names the allowed hosts and shows at the field
 const url = ref('')
@@ -151,7 +157,11 @@ const summary = computed(() => (repos.value.length
         <h2 id="providers-h" class="sr-only">Git providers</h2>
         <ul>
           <li v-for="p in providers" :key="p.name">
-            <span class="conn" :class="p.token_set ? 'on' : p.token_set === false ? 'off' : ''">{{ tokenText(p) }}</span>
+            <div>
+              <h3>{{ providerName(p.name) }}</h3>
+              <IntegrationState :of="stateOf(p)" fact />
+              <p class="muted">{{ stateOf(p).why || tokenText(p) }}</p>
+            </div>
             <span class="mono muted">{{ p.host }}</span>
             <span class="muted">{{ webhookText(p) }}</span>
           </li>

@@ -17,6 +17,9 @@ export function when(iso) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+/** "28 Dec" in local time, with the year when it isn't this one: a date inside a sentence. */
+export const dayText = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: new Date(iso).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })
+
 /** pkg:npm/%40scope/name@1.2.3?x=y -> @scope/name@1.2.3 */
 export function pkg(purl) {
   const m = /^pkg:[^/]+\/([^?#]+)/.exec(purl ?? '')
@@ -34,6 +37,8 @@ function urlPath(f) {
 /** Where a finding lives: file:line for code, package@version for a dependency, method + URL path for DAST. */
 // the UI word for kind `sast` is "Code"; every other kind shows as the API spells it
 export const kindName = (k) => ({ sast: 'Code', cloud: 'Cloud', crypto: 'Crypto' }[k] ?? k)
+/** The kinds as the Kind filter and the menu list them. */
+export const KIND_NAMES = { secret: 'Secrets', dependency: 'Dependencies', iac: 'IaC', license: 'Licenses', dast: 'DAST', sast: 'Code', cloud: 'Cloud', crypto: 'Crypto' }
 export const where = (f) => reveal(f.kind === 'dast' ? urlPath(f) : f.kind === 'cloud' ? shortResource(f.resource) : f.purl ? pkg(f.purl) : f.line && f.file ? `${f.file}:${f.line}` : f.file) || ''
 
 // format, default-ignorable and variation-selector runes, controls and U+2028/9; tab and newline stay (the API's gap text keeps them)
@@ -319,13 +324,14 @@ export const errorText = (e, type) => (type === 'sbom' && e === 'scanner_oom' ? 
 const PROVIDERS = { github: ['GitHub', 'BERITE_GITHUB_TOKEN', 'BERITE_GITHUB_WEBHOOK_SECRET'], gitlab: ['GitLab', 'BERITE_GITLAB_TOKEN', 'BERITE_GITLAB_WEBHOOK_SECRET'],
   gitea: ['Gitea', 'BERITE_GITEA_TOKEN', 'BERITE_GITEA_WEBHOOK_SECRET'] }
 export const providerName = (name) => PROVIDERS[name]?.[0] ?? name
+/** Why there is no token to check: none is set, or no worker has said so yet. What came of the check says integrations.js. */
 export function tokenText(p) {
   const [name, env] = PROVIDERS[p.name] ?? [p.name, 'its token']
-  if (p.token_set) return `${name} connected: the worker has ${env}.`
-  if (p.token_set === false) return `${name} not connected: set ${env}.`
-  return `${name}: no worker has reported yet, so it is not known whether ${env} is set.`
+  return p.token_set === false ? `${name} has no token: set ${env}.` : `${name}: no worker has reported yet, so it is not known whether ${env} is set.`
 }
-export const webhookText = (p) => (p.webhook ? 'Webhooks on.' : `Webhooks off: set ${PROVIDERS[p.name]?.[2] ?? 'the webhook secret'}.`)
+export const webhookText = (p) => (p.webhook ? 'Webhook secret set.' : `Webhooks off: set ${PROVIDERS[p.name]?.[2] ?? 'the webhook secret'}.`)
+/** What a missing token means, '' when it is set or not known. */
+export const noTokenText = (p) => (p?.token_set === false ? `${tokenText(p)} A public repository still clones; a private one fails.` : '')
 
 /** "Import · semgrep" for a SARIF upload (an import's scanner is its tool names, comma-separated), '' for a scan. */
 export const importText = (s) => (s.type === 'import' ? `Import · ${s.scanner === 'import' ? 'SARIF' : s.scanner.split(',').join(', ')}` : '')

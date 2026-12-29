@@ -475,7 +475,7 @@ func (s *Service) FailStaleTaiga(ctx context.Context) (int64, error) {
 
 // TaigaInfo handles GET /v1/taiga: {"enabled": false} while BERITE_TAIGA_URL is unset; else its host, whether the
 // worker has the token (null before a worker reported), the projects it may send to and the last refresh's time and
-// failure (a class from the contract and Taiga's message).
+// failure (a class from the contract and Taiga's message), and the last send.
 func (s *Service) TaigaInfo(w http.ResponseWriter, r *http.Request) {
 	if s.Taiga.URL == "" {
 		web.JSON(w, http.StatusOK, map[string]bool{"enabled": false})
@@ -487,13 +487,17 @@ func (s *Service) TaigaInfo(w http.ResponseWriter, r *http.Request) {
 	var class, msg *string
 	err := s.Pool.QueryRow(r.Context(), `SELECT token_set, projects, refreshed_at, error, message FROM taiga_state WHERE id = 1`).
 		Scan(&tokenSet, &projects, &refreshed, &class, &msg)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	var last *lastSend
+	if err == nil || errors.Is(err, pgx.ErrNoRows) {
+		last, err = s.lastSend(r.Context(), "taiga_send")
+	}
+	if err != nil {
 		slog.Error("taiga state", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	web.JSON(w, http.StatusOK, map[string]any{"enabled": true, "host": s.Taiga.Host, "token_set": tokenSet, "projects": projects,
-		"refreshed_at": refreshed, "error": class, "message": msg})
+		"refreshed_at": refreshed, "error": class, "message": msg, "last_send": last})
 }
 
 // TaigaRefresh handles POST /v1/taiga/refresh: 202 {"status": "queued"}, 409 while off.

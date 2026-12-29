@@ -162,7 +162,7 @@ test('APP-05 API down: /readyz failing shows the banner, and it clears', async (
   await signIn(page, '#/scans');
   await page.route('**/readyz', (r) => r.fulfill({ status: 503, body: 'db down' }));
   await page.route(/\/v1\//, (r) => r.abort());
-  await page.getByRole('link', { name: 'Findings', exact: true }).click();
+  await page.getByRole('link', { name: /^Findings( [\d,]+)?$/ }).click(); // the entry has a number once it is known
   await expect(page.getByRole('alert').filter({ hasText: '/readyz' })).toBeVisible();
   await page.unroute('**/readyz');
   await page.unroute(/\/v1\//);

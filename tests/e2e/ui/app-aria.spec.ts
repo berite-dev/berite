@@ -20,7 +20,7 @@ test.beforeEach(async ({ page }) => {
   test.skip(!(await demoScan(page)), 'needs the demo SARIF import at "demo" (see the Accessibility workflow)');
 });
 
-test('sign-in prompt: a heading, the labelled token field and the Sign in button; the rail only links home', async ({ page }) => {
+test('sign-in prompt: a heading, the labelled token field and the Sign in button; the menu only links home', async ({ page }) => {
   await page.goto('/app/');
   await expect(page.getByRole('navigation', { name: 'Main' })).toMatchAriaSnapshot(`
     - navigation "Main":
@@ -44,18 +44,37 @@ test('app shell: the main navigation, in order, and the menu toggle’s expanded
     - navigation "Main":
       - /children: equal
       - link "Berite"
-      - link "Findings"
-      - link "Scans"
-      - link "Repositories"
-      - link "Network"
-      - 'button /^Theme: \\w+\\. Switch to \\w+ theme$/'
-      - button "Sign out"
-      - button "Open menu" [expanded=false]
+      - list:
+        - listitem:
+          - link /^Findings/
+        - listitem:
+          - link /^Scans/
+        - listitem:
+          - link /^Repositories/
+        - listitem:
+          - link "Network"
+      - paragraph: Findings by kind
+      - list "Findings by kind"
+      - paragraph: Settings
+      - list "Settings":
+        - listitem:
+          - link /^Integrations/
+      - list:
+        - listitem:
+          - link "Docs"
+        - listitem:
+          - 'button /^Theme: \\w+\\. Switch to \\w+ theme$/'
+        - listitem:
+          - button "Sign out"
+        - listitem:
+          - button "Fold menu" [expanded]
   `);
-  await nav.getByRole('button', { name: 'Open menu' }).click();
+  await nav.getByRole('button', { name: 'Fold menu' }).click();
   await expect(nav).toMatchAriaSnapshot(`
     - navigation "Main":
-      - button "Close menu" [expanded]
+      - list:
+        - listitem:
+          - button "Open menu" [expanded=false]
   `);
 });
 

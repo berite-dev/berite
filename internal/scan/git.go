@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -99,7 +101,7 @@ func caClient(setting, f string) (*http.Client, error) {
 	if !roots.AppendCertsFromPEM(b) {
 		return nil, bad
 	}
-	t := http.DefaultTransport.(*http.Transport).Clone() // keeps HTTPS_PROXY (git-api-proxy)
+	t := gitTransport.Clone()
 	t.TLSClientConfig = &tls.Config{RootCAs: roots}
 	return &http.Client{Timeout: gitHTTP.Timeout, CheckRedirect: gitHTTP.CheckRedirect, Transport: t}, nil
 }
@@ -284,9 +286,11 @@ func (s *Service) CreateRepo(w http.ResponseWriter, r *http.Request) {
 	web.JSON(w, status, row)
 }
 
-// ListRepos handles GET /v1/repos: {"repos": [...], "providers": [...]}, newest first. providers says per provider
-// whether the worker has a token (token_set; null = no worker reported yet) and whether this api has the webhook
-// secret (webhook). shortcut: no pagination; a PoC registers a handful of repos.
+// ListRepos handles GET /v1/repos: {"repos": [...], "providers": [...], "worker": "…"}, newest first. providers says per
+// provider whether the worker has a token (token_set), since when its settings count (since: its last start, the only time
+// it reads them, chat's and the clouds' too), both null = no worker reported yet, what the last check of the token since
+// then found (checked_at, check_error: checkToken), and whether this api has the webhook secret (webhook). worker is
+// workerState's. shortcut: no pagination; a PoC registers a handful of repos.
 func (s *Service) ListRepos(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.Pool.Query(r.Context(), `SELECT id, provider, url, created_at FROM repo ORDER BY id DESC`)
 	if err != nil {
@@ -301,10 +305,13 @@ func (s *Service) ListRepos(w http.ResponseWriter, r *http.Request) {
 		return x, err
 	})
 	type provider struct {
-		Name     string `json:"name"`
-		Host     string `json:"host"`
-		TokenSet *bool  `json:"token_set"`
-		Webhook  bool   `json:"webhook"`
+		Name       string     `json:"name"`
+		Host       string     `json:"host"`
+		TokenSet   *bool      `json:"token_set"`
+		Webhook    bool       `json:"webhook"`
+		Since      *time.Time `json:"since"`
+		CheckedAt  *time.Time `json:"checked_at"`
+		CheckError *string    `json:"check_error"`
 	}
 	ps := []provider{{Name: "github", Host: s.GitHub.Host, Webhook: s.GitHubSecret != ""}, {Name: "gitlab", Host: s.GitLab.Host, Webhook: s.GitLabSecret != ""}}
 	if s.Gitea.Host != "" { // listed only when BERITE_GITEA_URL is set: Gitea has no public default host
@@ -312,11 +319,16 @@ func (s *Service) ListRepos(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range ps {
 		if err == nil {
-			err = s.Pool.QueryRow(r.Context(), `SELECT token_set FROM git_provider WHERE name = $1`, ps[i].Name).Scan(&ps[i].TokenSet)
+			err = s.Pool.QueryRow(r.Context(), `SELECT token_set, updated_at, checked_at, check_error FROM git_provider WHERE name = $1`, ps[i].Name).
+				Scan(&ps[i].TokenSet, &ps[i].Since, &ps[i].CheckedAt, &ps[i].CheckError)
 			if errors.Is(err, pgx.ErrNoRows) {
 				err = nil
 			}
 		}
+	}
+	worker := ""
+	if err == nil {
+		worker, err = s.workerState(r.Context())
 	}
 	if err != nil {
 		slog.Error("list repos", "err", err)
@@ -326,7 +338,48 @@ func (s *Service) ListRepos(w http.ResponseWriter, r *http.Request) {
 	if repos == nil {
 		repos = []repoRow{}
 	}
-	web.JSON(w, http.StatusOK, map[string]any{"repos": repos, "providers": ps})
+	web.JSON(w, http.StatusOK, map[string]any{"repos": repos, "providers": ps, "worker": worker})
+}
+
+// workerGrace is how long a worker may take to start, and how old its last sign of life may be.
+const workerGrace = 2 * time.Minute
+
+// workerState says whether a worker runs with today's settings: running; starting, while this api has just started and no
+// worker has reported since (a sign of life may still be the old one's, on its way out); or stopped, for one that can't
+// start or died. After workerGrace a sign of life is enough: then the api restarted alone. The database's clock only.
+func (s *Service) workerState(ctx context.Context) (string, error) {
+	up := time.Since(s.Started)
+	var reported, seen *bool
+	if err := s.Pool.QueryRow(ctx, `SELECT max(updated_at) > now() - make_interval(secs => $1), max(seen_at) > now() - make_interval(secs => $2) FROM git_provider`,
+		up.Seconds(), workerGrace.Seconds()).Scan(&reported, &seen); err != nil {
+		return "", err
+	}
+	switch {
+	case up < workerGrace && (reported == nil || !*reported):
+		return "starting", nil
+	case seen != nil && *seen:
+		return "running", nil
+	}
+	return "stopped", nil
+}
+
+// workerBeat is how often a worker writes its sign of life; well under workerGrace.
+var workerBeat = 30 * time.Second
+
+// RunBeat writes the worker's sign of life for workerState until ctx ends. since (updated_at) stays the start.
+func (s *Service) RunBeat(ctx context.Context) {
+	t := time.NewTicker(workerBeat)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if _, err := s.Pool.Exec(ctx, `UPDATE git_provider SET seen_at = now()`); err != nil && ctx.Err() == nil {
+				slog.Error("worker's sign of life not stored", "err", err)
+			}
+		}
+	}
 }
 
 // DeleteRepo handles DELETE /v1/repos/{id}: 204, 404 if unknown. Its scans and findings stay (the asset is the URL);
@@ -350,15 +403,91 @@ func (s *Service) DeleteRepo(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ReportProviders records whether this worker has each provider's token, for GET /v1/repos (the api never sees them).
+// ReportProviders records whether this worker has each provider's token, for GET /v1/repos (the api never sees them). It
+// writes every provider's row and runs at the worker's start only: updated_at is the start GET /v1/repos gives as since,
+// and what an earlier start's check found says nothing about this one's token.
 func (s *Service) ReportProviders(ctx context.Context) error {
 	for _, h := range s.hosts() {
-		if _, err := s.Pool.Exec(ctx, `INSERT INTO git_provider (name, token_set) VALUES ($1, $2)
-			ON CONFLICT (name) DO UPDATE SET token_set = EXCLUDED.token_set, updated_at = now()`, h.Name, h.Token != ""); err != nil {
+		if _, err := s.Pool.Exec(ctx, `INSERT INTO git_provider (name, token_set, seen_at) VALUES ($1, $2, now())
+			ON CONFLICT (name) DO UPDATE SET token_set = EXCLUDED.token_set, updated_at = now(), seen_at = now(), checked_at = NULL, check_error = NULL`,
+			h.Name, h.Token != ""); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// gitCheckTimeout bounds one token check, so a server that never answers ends as unreachable. gitCheckAgain is when the
+// start asks once more after no clear answer: the proxy may start later than the worker.
+var gitCheckTimeout, gitCheckAgain = 10 * time.Second, time.Minute
+
+// gitChecking holds the providers whose check is under way.
+var gitChecking sync.Map
+
+// CheckTokens starts a check of each host's token and returns at once: the worker's start waits for no git server.
+func (s *Service) CheckTokens(ctx context.Context) {
+	for _, h := range s.hosts() {
+		go func() {
+			// Without BERITE_GITLAB_URL the host is gitlab.com. A token for one's own GitLab must not go there because that
+			// line was forgotten, so the start asks only once a repository there is registered.
+			if h.Name == "gitlab" && !h.custom {
+				var used bool
+				if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM repo WHERE starts_with(url, $1))`, h.Web+"/").Scan(&used); err != nil || !used {
+					return
+				}
+			}
+			if s.checkToken(ctx, *h) != "unreachable" {
+				return
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(gitCheckAgain):
+				s.checkToken(ctx, *h)
+			}
+		}()
+	}
+}
+
+// checkToken asks h whether it knows its token (none: no request), and stores the time and returns a class: "" = it does,
+// refused, or unreachable = no clear answer (a timeout, a rate limit, a redirect, a page that isn't the API). It doesn't
+// prove that the token may read every repository. The server's answer goes nowhere, not even to the log: Forgejo's
+// repeats the token. GitHub's /rate_limit needs no permission; GitLab and Gitea answer a token that may only clone with
+// a 403 that names the scope it lacks, and a blocked user's, which can't clone either, with one that doesn't.
+func (s *Service) checkToken(ctx context.Context, h GitHost) (class string) {
+	if h.Token == "" {
+		return ""
+	}
+	// many scans can end at once: one check is enough, and git-api-proxy has 32 places for all its users
+	if _, busy := gitChecking.LoadOrStore(h.Name, true); busy {
+		return ""
+	}
+	defer gitChecking.Delete(h.Name)
+	cctx, cancel := context.WithTimeout(ctx, gitCheckTimeout)
+	defer cancel()
+	path := map[string]string{"github": "/rate_limit", "gitlab": "/personal_access_tokens/self", "gitea": "/user"}[h.Name]
+	// what only the API answers to a token it knows: a sign-in or maintenance page in front of it is a 200 too, also as JSON
+	var own struct {
+		Resources json.RawMessage // GitHub
+		Active    bool            // GitLab
+		Login     string          // Gitea, Forgejo
+	}
+	err := s.gitAPI(cctx, &h, http.MethodGet, path, nil, &own)
+	if err == nil && own.Resources == nil && !own.Active && own.Login == "" {
+		err = errors.New("not the API's answer")
+	}
+	if ctx.Err() != nil { // the worker stops
+		return ""
+	}
+	if errors.Is(err, errRefused) {
+		class = "refused"
+	} else if err != nil && !errors.Is(err, errScope) {
+		class = "unreachable"
+	}
+	slog.Info("git token check", "provider", h.Name, "outcome", cmp.Or(class, "accepted"))
+	if _, err := s.Pool.Exec(ctx, `UPDATE git_provider SET checked_at = now(), check_error = NULLIF($2, '') WHERE name = $1`, h.Name, class); err != nil {
+		slog.Error("git token check not stored", "provider", h.Name, "err", err)
+	}
+	return class
 }
 
 // gitImage is the clone sandbox: git + a POSIX sh, non-root (BERITE_GIT_IMAGE overrides it; built from deploy/git).
@@ -582,6 +711,8 @@ func (s *Service) runRepo(ctx context.Context, scanID int64, asset string, repoI
 	if err != nil || h.Name != provider || canon != repoURL || !validRef(ref) || base != "" && !validRef(base) {
 		return &classErr{"repo_rejected", fmt.Errorf("repo %s @ %q rejected by the worker: %v", repoURL, ref, err)}
 	}
+	// the token may have expired since the worker's start; the scan doesn't wait for the answer
+	defer func() { go s.checkToken(context.WithoutCancel(ctx), *h) }()
 	var ignoreRefs []string // none: clone reads the default branch's file, which a branch scan's own must equal
 	if pr != nil {
 		// The stricter of the target branch's file and the default branch's, so no choice of target can make a

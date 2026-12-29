@@ -167,7 +167,7 @@ func TestAPINotFound(t *testing.T) {
 	}
 }
 
-// GET /v1/findings/groups and PATCH /v1/findings need the token and check the request before any DB access.
+// GET /v1/findings/groups and /counts and PATCH /v1/findings need the token and check the request before any DB access.
 func TestGroupsRoutes(t *testing.T) {
 	mux := http.NewServeMux()
 	routeV1(mux, &scan.Service{}, func(h http.HandlerFunc) http.HandlerFunc {
@@ -181,6 +181,8 @@ func TestGroupsRoutes(t *testing.T) {
 		{"GET", "/v1/findings/groups", "", 401, `{"error":"unauthorized"}`},
 		{"PATCH", "/v1/findings", "Bearer wrong", 401, `{"error":"unauthorized"}`},
 		{"GET", "/v1/findings/groups?severity=x", "Bearer tok", 400, `{"error":"severity must be critical, high, medium, low or info"}`},
+		{"GET", "/v1/findings/counts", "", 401, `{"error":"unauthorized"}`},
+		{"GET", "/v1/findings/counts?kind=sast", "Bearer tok", 400, `{"error":"unknown parameter \"kind\""}`},
 		{"PATCH", "/v1/findings", "Bearer tok", 400, `{"error":"ids must be a list of 1 to 1000 positive integers"}`},
 	} {
 		r := httptest.NewRequest(c.method, "http://localhost"+c.path, strings.NewReader("{}"))
@@ -564,6 +566,55 @@ func TestMCPRoutes(t *testing.T) {
 		mux.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 		if w.Body.String() != "site" {
 			t.Errorf("%s: GET / %d", mode, w.Code)
+		}
+	}
+}
+
+// GET /v1/meta is public and says whether MCP is on, never the mode. Anybody can already tell from /mcp without a token.
+func TestMetaMCP(t *testing.T) {
+	for mode, want := range map[string]struct {
+		mcp  string
+		code int // POST /mcp without a token
+	}{"": {`{"enabled":false}`, 404}, "off": {`{"enabled":false}`, 404}, "read": {`{"enabled":true}`, 401}, "on": {`{"enabled":true}`, 401}} {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := l.Addr().String()
+		l.Close()
+		for k, v := range map[string]string{"BERITE_HTTP_ADDR": addr, "BERITE_WEB_DIR": t.TempDir(), "BERITE_API_TOKEN": "tok",
+			"BERITE_SITE": "", "BERITE_ALLOWED_HOSTS": "127.0.0.1", "BERITE_MCP": mode} {
+			t.Setenv(k, v)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- serve(ctx, nil, &scan.Service{}) }()
+		var res *http.Response
+		for range 50 {
+			if res, err = http.Get("http://" + addr + "/v1/meta"); err == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var meta map[string]json.RawMessage
+		err = json.NewDecoder(res.Body).Decode(&meta)
+		res.Body.Close()
+		if err != nil || string(meta["mcp"]) != want.mcp {
+			t.Errorf("BERITE_MCP=%q: mcp %s, want %s (%v)", mode, meta["mcp"], want.mcp, err)
+		}
+		if res, err = http.Post("http://"+addr+"/mcp", "application/json", strings.NewReader("{}")); err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != want.code {
+			t.Errorf("BERITE_MCP=%q: /mcp without a token: %d, want %d", mode, res.StatusCode, want.code)
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
 		}
 	}
 }

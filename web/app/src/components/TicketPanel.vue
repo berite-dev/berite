@@ -3,50 +3,24 @@
 // tool's messages are data: text interpolation only, never v-html.
 import { ref, computed, watch, nextTick } from 'vue'
 import { api, usePoll } from '../api.js'
-import { focusId, plural } from '../format.js'
+import { focusId } from '../format.js'
+import { TOOLS, WAIT, ticketWhy, noProjects, useProjectList } from '../tickets.js'
 
 // tool: a key of TOOLS, also its name in the API; id: the finding; the parent keys this on it
 const props = defineProps({ tool: { type: String, required: true }, id: { type: Number, required: true } })
 
-// p: the prefix of the element ids; path: where the tool's own links to a ticket start; num: the ticket's number as the tool shows it
-const TOOLS = {
-  openproject: {
-    name: 'OpenProject', p: 'op', ticket: 'work package', path: '/work_packages/', num: (r) => r.work_package_id,
-    auth: 'it is wrong or expired, or its user is locked', invalid: ', for example for a required custom field',
-    join: 'Give it the Member role there', projects: 'any active project', joinOne: 'Give it the Member role in a project',
-  },
-  taiga: {
-    name: 'Taiga', p: 'tg', ticket: 'issue', path: '/project/', num: (r) => r.issue_ref,
-    auth: 'the application token is wrong or was deleted', invalid: '',
-    join: 'Add it to the project with the Berite role', projects: 'any project', joinOne: 'Add it with the Berite role',
-  },
-}
 const { tool } = props
 const t = TOOLS[tool]
 const env = `BERITE_${tool.toUpperCase()}`
-const ERRORS = {
-  [`${tool}_off`]: `The worker has no ${env}_TOKEN. Set it, then run docker compose up -d.`,
-  [`${tool}_auth`]: `${t.name} didn’t accept the token: ${t.auth}.`,
-  [`${tool}_forbidden`]: `Berite’s ${t.name} user can’t add ${t.ticket}s in this project. ${t.join}, then select Refresh.`,
-  [`${tool}_invalid`]: `${t.name} refused the ${t.ticket}${t.invalid}.`,
-  [`${tool}_cert`]: `${t.name}’s certificate isn’t trusted.`,
-  [`${tool}_unreachable`]: `Berite can’t reach ${t.name}: check the URL, and that ${tool} is in COMPOSE_PROFILES.`,
-  [`${tool}_error`]: `${t.name} answered with an error. Try again later.`,
-  interrupted: 'The worker stopped during the send.',
-}
-const why = (error) => ERRORS[error] ?? ERRORS[`${tool}_error`]
-const WAIT = 90_000 // polls stop after this; the send itself gives up after 60 s
+const why = (error) => ticketWhy(tool, error)
 
-const info = ref(null) // GET /v1/<tool>; null = not known
+const { info, refreshing, err, said, loadInfo, refresh } = useProjectList(tool)
 const rec = ref(null) // GET /v1/findings/{id}/<tool>
 const pick = ref('')
 const busy = ref(false)
-const err = ref('')
-const said = ref('') // the polite live region
 const late = ref(false) // still pending after WAIT
-const refreshing = ref(false)
 const box = ref(null)
-let since = 0, refreshSince = 0, before = null, polls = 0
+let since = 0
 
 const projects = computed(() => [...(info.value?.projects ?? [])].sort((a, b) => a.name.localeCompare(b.name)))
 const state = computed(() => (!info.value ? 'loading' : !info.value.enabled ? 'off' : info.value.token_set === false ? 'notoken'
@@ -73,24 +47,6 @@ async function load() {
 }
 const kick = usePoll(load, () => pending.value && !late.value, 2000)
 
-async function loadInfo() {
-  const o = await (await api(`/v1/${tool}`)).json()
-  if (refreshing.value) {
-    polls++
-    // shortcut: the API has no refresh counter, so the same failure twice reads as done after one poll; add updated_at to GET /v1/<tool> if that misleads
-    const done = o.refreshed_at !== before.refreshed_at || o.error !== before.error || o.message !== before.message || (o.error && polls > 1)
-    if (done) {
-      refreshing.value = false
-      said.value = o.error ? `The project list wasn’t refreshed. ${why(o.error)}` : `Project list refreshed: ${plural(o.projects.length, 'project')}.`
-    } else if (Date.now() - refreshSince >= WAIT) {
-      refreshing.value = false
-      err.value = 'The worker hasn’t refreshed the project list in 90 seconds. Is it running?'
-    }
-  }
-  info.value = o
-}
-const kickInfo = usePoll(loadInfo, () => refreshing.value, 2000)
-
 loadInfo().then(() => { since = Date.now(); return info.value.enabled && load().then(kick) })
   .catch((e) => { if (e.status !== 401) err.value = `Couldn’t load the ${t.name} state: ${e.message}.` })
 
@@ -113,21 +69,6 @@ async function send(again = false) {
   } finally { busy.value = false }
 }
 function checkAgain() { since = Date.now(); late.value = false; load().then(kick, () => {}) }
-async function refresh() {
-  if (refreshing.value) return
-  err.value = ''
-  try {
-    await api(`/v1/${tool}/refresh`, { method: 'POST' })
-    before = info.value
-    refreshSince = Date.now()
-    polls = 0
-    refreshing.value = true
-    said.value = 'Refreshing the project list.'
-    kickInfo()
-  } catch (e) {
-    if (e.status !== 401) err.value = e.status === 409 ? `${e.message}.` : `Couldn’t refresh the project list: ${e.message}.`
-  }
-}
 
 // a state change removes the focused control (Send → the link, Send again → Sending…): focus its successor
 watch(() => rec.value?.status, async (s) => {
@@ -144,7 +85,7 @@ watch(() => rec.value?.status, async (s) => {
       <p v-if="state === 'off'" :id="`${t.p}-what`" class="hint">Off. Set <code>{{ env }}_URL</code> and <code>{{ env }}_TOKEN</code> to turn it on. <a :href="`/docs/run/configuration/#${tool}`">{{ t.name }} settings</a></p>
       <p v-else-if="state === 'notoken'" :id="`${t.p}-what`" class="hint">The worker has no <code>{{ env }}_TOKEN</code>. Set it, then run <code>docker compose up -d</code>.</p>
       <p v-else-if="state === 'noworker'" :id="`${t.p}-what`" class="hint">No worker has read the project list from <span class="mono">{{ info.host }}</span> yet. It does when it starts; select Refresh to ask again.</p>
-      <p v-else-if="state === 'noprojects'" :id="`${t.p}-what`" class="hint">Berite’s {{ t.name }} user can’t add {{ t.ticket }}s in {{ t.projects }}. {{ t.joinOne }}, then select Refresh.</p>
+      <p v-else-if="state === 'noprojects'" :id="`${t.p}-what`" class="hint">{{ noProjects(t) }}, then select Refresh.</p>
       <p v-else :id="`${t.p}-what`" class="hint">Creates one {{ t.ticket }} on <span class="mono">{{ info.host }}</span> with the severity, title, rule, location and a link back. Never code or evidence.</p>
       <p v-if="refreshError" class="hint warn">{{ refreshError }}</p>
 

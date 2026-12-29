@@ -406,6 +406,8 @@ func TestUnknownNames(t *testing.T) {
 		{s.Findings, "GET", "/v1/findings?stauts=open", "", `{"error":"unknown parameter \"stauts\""}`},
 		{s.Findings, "GET", "/v1/findings?status=open&severity=high", "", `{"error":"unknown parameter \"severity\""}`}, // the groups list's
 		{s.Groups, "GET", "/v1/findings/groups?severty=high", "", `{"error":"unknown parameter \"severty\""}`},
+		{s.Counts, "GET", "/v1/findings/counts?status=open", "", `{"error":"unknown parameter \"status\""}`}, // it takes none
+		{s.Counts, "GET", "/v1/findings/counts?limit=5", "", `{"error":"unknown parameter \"limit\""}`},
 		{s.List, "GET", "/v1/scans?limit=5&kind=sast", "", `{"error":"unknown parameter \"kind\""}`},
 		{s.Create, "POST", "/v1/scans", `{"path":"a","include_untraked":true}`, `{"error":"unknown field \"include_untraked\""}`},
 		{s.CreateRepo, "POST", "/v1/repos", `{"repo":"https://github.com/a/b"}`, `{"error":"unknown field \"repo\""}`},

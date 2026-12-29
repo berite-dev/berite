@@ -433,7 +433,7 @@ test('DF-15 keyboard only, flow 1: token → Scans → start a scan → its deta
   await page.keyboard.type(TOKEN);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Findings' })).toBeVisible();
-  await tabTo(page.getByRole('link', { name: 'Scans', exact: true }), 'Shift+Tab');
+  await tabTo(page.getByRole('link', { name: /^Scans( \d+ running)?$/ }), 'Shift+Tab');
   await page.keyboard.press('Enter');
   await tabTo(page.getByLabel('Directory'));
   await page.keyboard.type(MERGED);

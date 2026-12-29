@@ -1,7 +1,9 @@
 // The theme switch: system (no attribute), light or dark, kept in this browser only
+import { ref } from 'vue'
+
 export const THEMES = ['system', 'light', 'dark']
 const saved = localStorage.getItem('berite.theme')
-export const savedTheme = THEMES.includes(saved) ? saved : 'system'
+export const theme = ref(THEMES.includes(saved) ? saved : 'system')
 
 export function applyTheme(t) {
   const root = document.documentElement

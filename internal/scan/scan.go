@@ -104,6 +104,8 @@ type Service struct {
 	Taiga Taiga
 	// Registry images (outbound.go): the hosts GET /v1/outbound lists; empty = off.
 	Registry Registry
+	// Started is when this process started (api): workerState gives a worker that starts with it time to report.
+	Started time.Time
 }
 
 // Create handles POST /v1/scans {"path": "...", "include_untracked": false}, {"target": "http(s)://…"},
