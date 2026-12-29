@@ -12,7 +12,7 @@ You point it at a folder of code, a Git repository, a container image, a web app
 <a href="assets/screens/hero-dark.webp"><picture><source media="(max-width: 600px)" srcset="assets/screens/hero-mobile-dark.webp 1.5x"><img src="assets/screens/hero-dark.webp#only-dark" alt="The Berite app: open problems counted by severity, the Filters button, the list of problems with how many places each is in, and the places of a vulnerable package, grouped by CVE"></picture></a>
 
 !!! info "Status"
-    Berite is at version 0.16.1. It's early, so expect rough edges and breaking changes before 1.0. Features that don't exist yet are marked **Planned** or **Coming soon**. <!-- x-release-please-version -->
+    Berite is at version 0.17.0. It's early, so expect rough edges and breaking changes before 1.0. Features that don't exist yet are marked **Planned** or **Coming soon**. <!-- x-release-please-version -->
 
 ## Choose your path
 

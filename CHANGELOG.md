@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.17.0](https://github.com/berite-dev/berite/compare/v0.16.1...v0.17.0) (2026-12-29)
+
+
+### Features
+
+* **app:** add a left menu and an integrations page ([#258](https://github.com/berite-dev/berite/issues/258)) ([c8f999c](https://github.com/berite-dev/berite/commit/c8f999c28f004d23e9e4506d1627f98ce7af1140))
+* **scan:** add CSV for SBOM import and export, and findings export ([#257](https://github.com/berite-dev/berite/issues/257)) ([cf06f37](https://github.com/berite-dev/berite/commit/cf06f37f66b494c67bc82987361f6895c07500ef))
+
+
+### Bug Fixes
+
+* **helm:** mount only the scan results in the api pod ([#255](https://github.com/berite-dev/berite/issues/255)) ([6c7a678](https://github.com/berite-dev/berite/commit/6c7a67860e752a7ee07d1a1b809af6b429b70dae))
+* **proxy:** give the outbound proxies 128 MB for large downloads ([#259](https://github.com/berite-dev/berite/issues/259)) ([14b6b40](https://github.com/berite-dev/berite/commit/14b6b40191c18da4814330267753900bd49fa4c8))
+* **scan:** delete leftover git login files when the worker starts ([#260](https://github.com/berite-dev/berite/issues/260)) ([0c7bb6e](https://github.com/berite-dev/berite/commit/0c7bb6e4d1d84598cfb46869a0b73005fb43d90d))
+
 ## [0.16.1](https://github.com/berite-dev/berite/compare/v0.16.0...v0.16.1) (2026-12-27)
 
 
