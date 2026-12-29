@@ -53,7 +53,7 @@ clusterDNS:
 
 api:
   # Peers (NetworkPolicy `from` entries) allowed to reach the api on 8080; empty = anywhere. Set it to your ingress
-  # controller's namespace.
+  # controller's namespace, and to Prometheus' too if it reads /metrics (BERITE_METRICS_TOKEN in berite-env turns that on).
   ingressFrom: []
   allowedHosts: localhost,127.0.0.1,::1
   mcp: "off"

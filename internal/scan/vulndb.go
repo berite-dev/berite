@@ -68,21 +68,41 @@ func CheckVulnDB(dir string, maxAge time.Duration, now time.Time) error {
 	return nil
 }
 
-// checkStamp fails unless dir/updated (written by the last complete dbupdate) is at most maxAge old.
-func checkStamp(dir string, maxAge time.Duration, now time.Time) error {
+// readStamp is the time in dir/updated, which the last complete dbupdate wrote.
+func readStamp(dir string, now time.Time) (t time.Time, err error) {
 	b, err := os.ReadFile(filepath.Join(dir, "updated"))
 	if err != nil {
-		return &classErr{"vulndb_missing", fmt.Errorf("vulnerability DB missing (run `berite dbupdate`): %w", err)}
+		return t, &classErr{"vulndb_missing", fmt.Errorf("vulnerability DB missing (run `berite dbupdate`): %w", err)}
 	}
-	t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(b)))
+	t, err = time.Parse(time.RFC3339, strings.TrimSpace(string(b)))
 	if err != nil {
-		return &classErr{"vulndb_missing", fmt.Errorf("vulnerability DB stamp unreadable (run `berite dbupdate`): %w", err)}
+		return t, &classErr{"vulndb_missing", fmt.Errorf("vulnerability DB stamp unreadable (run `berite dbupdate`): %w", err)}
 	}
-	age := now.Sub(t)
-	if age < -5*time.Minute { // a future stamp would keep an old DB "fresh" for as long as the skew lasts
-		return &classErr{"vulndb_stale", fmt.Errorf("vulnerability DB stamp %s is in the future (run `berite dbupdate`)", t.Format(time.RFC3339))}
+	if now.Sub(t) < -5*time.Minute { // a future stamp would keep an old DB "fresh" for as long as the skew lasts
+		return t, &classErr{"vulndb_stale", fmt.Errorf("vulnerability DB stamp %s is in the future (run `berite dbupdate`)", t.Format(time.RFC3339))}
 	}
-	if age > maxAge {
+	return t, nil
+}
+
+// ReportVulnDB records the vulnerability data's date and limit for the api, which can't read the folder. A date no scan
+// would accept (missing, unreadable, in the future) is stored as not known.
+func (s *Service) ReportVulnDB(ctx context.Context) error {
+	var at *time.Time
+	if t, err := readStamp(s.VulnDB, time.Now()); err == nil {
+		at = &t
+	}
+	_, err := s.Pool.Exec(ctx, `INSERT INTO vulndb_state (id, data_at, max_age_seconds) VALUES (1, $1, $2)
+		ON CONFLICT (id) DO UPDATE SET data_at = EXCLUDED.data_at, max_age_seconds = EXCLUDED.max_age_seconds`, at, int64(s.VulnDBMaxAge.Seconds()))
+	return err
+}
+
+// checkStamp fails unless dir/updated is at most maxAge old.
+func checkStamp(dir string, maxAge time.Duration, now time.Time) error {
+	t, err := readStamp(dir, now)
+	if err != nil {
+		return err
+	}
+	if age := now.Sub(t); age > maxAge {
 		return &classErr{"vulndb_stale", fmt.Errorf("vulnerability DB is %s old, BERITE_VULNDB_MAX_AGE is %s (run `berite dbupdate`)",
 			age.Round(time.Minute), maxAge)}
 	}

@@ -41,6 +41,7 @@ You set these once during the [install](install.md).
 |---|---|---|---|
 | `BERITE_ALLOWED_HOSTS` | api | `localhost,127.0.0.1,::1` | `Host` header values the `/v1` routes and `/mcp` accept; others get `421`. Add your public host name when you run behind a reverse proxy. |
 | `BERITE_MCP` | api | `off` | The MCP endpoint `/mcp` for coding agents: `off` (answers `404`), `read` (read tools only) or `on` (read tools plus starting and cancelling scans and ignoring findings). Any other value stops the api from starting. See [Connect a coding agent](../use/mcp.md). |
+| `BERITE_METRICS_TOKEN` | api | empty (off) | The bearer token for `/metrics`, where Prometheus reads totals. Make it with `openssl rand -hex 32`. Empty: `/metrics` answers `404`. The api refuses to start when it is the same as `BERITE_API_TOKEN`, a webhook secret or `BERITE_CHAT_COMMAND_TOKEN`. See [Monitoring with Prometheus](monitoring.md). |
 | `BERITE_SOURCE_URL` | api | `https://github.com/berite-dev/berite` | The source-code link `/v1/meta` returns, as the AGPL asks. Change it if you run a modified version. |
 | `BERITE_HTTP_ADDR` | api | `0.0.0.0:8080` in the image, `127.0.0.1:8080` outside it | Address the HTTP server listens on. Compose publishes it on `127.0.0.1:8080` only. Not passed by Compose. |
 | `BERITE_WEB_DIR` | api | `/web` in the image, `./web/landing` outside it | Folder of static files served at `/`. Not passed by Compose. |
@@ -264,7 +265,7 @@ Every value is checked by the chart's `values.schema.json`; the defaults are in 
 | `api.allowedHosts` | `BERITE_ALLOWED_HOSTS` |
 | `api.mcp` | `BERITE_MCP` |
 | `api.sourceURL` | `BERITE_SOURCE_URL` |
-| `api.ingressFrom` | Who may reach the api on port 8080, as NetworkPolicy `from` entries. Empty: any pod. |
+| `api.ingressFrom` | Who may reach the api on port 8080, as NetworkPolicy `from` entries. Empty: any pod. If you set it and use [Prometheus](monitoring.md), Prometheus' namespace must be on the list. |
 | `worker.scanTimeout` | `BERITE_SCAN_TIMEOUT` |
 | `worker.rescanInterval` | `BERITE_RESCAN_INTERVAL` (api and worker) |
 | `worker.sastMinSeverity` | `BERITE_SAST_MIN_SEVERITY` |
@@ -303,6 +304,7 @@ The chart reads these keys from `berite-env`, and passes each one only to the po
 
 - `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD`, `POSTGRES_API_PASSWORD`, `POSTGRES_WORKER_PASSWORD`;
 - `BERITE_API_TOKEN` and `BERITE_FINGERPRINT_KEY`;
+- `BERITE_METRICS_TOKEN`;
 - `BERITE_GITHUB_TOKEN`, `BERITE_GITLAB_TOKEN`, `BERITE_GITEA_TOKEN` and the three `*_WEBHOOK_SECRET` keys;
 - `BERITE_AWS_ACCESS_KEY_ID`, `BERITE_AWS_SECRET_ACCESS_KEY`, `BERITE_AWS_SESSION_TOKEN`, `BERITE_AWS_ROLE_ARN`, `BERITE_AZURE_TENANT_ID`, `BERITE_AZURE_CLIENT_ID`, `BERITE_AZURE_CLIENT_SECRET`, `BERITE_OCI_TENANCY_ID`, `BERITE_OCI_USER_ID`;
 - `BERITE_AI_API_KEY`, `BERITE_OPENPROJECT_TOKEN`, `BERITE_TAIGA_TOKEN`, `BERITE_CHAT_ALERT_TOKEN` and `BERITE_CHAT_COMMAND_TOKEN`.

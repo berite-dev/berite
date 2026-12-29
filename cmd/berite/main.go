@@ -1,6 +1,6 @@
 // Command berite is the single Berite binary. Roles:
 //
-//	berite api          HTTP server: landing page, /v1 API, /mcp (BERITE_MCP)
+//	berite api          HTTP server: landing page, /v1 API, /mcp (BERITE_MCP), /metrics (BERITE_METRICS_TOKEN)
 //	berite worker       runs queued scan jobs in Docker sandboxes
 //	berite all          api + worker in one process (single-node dev)
 //	berite docker-guard the only process with the Docker socket: serves the calls internal/docker makes on
@@ -205,6 +205,9 @@ func run(ctx context.Context, role string) error {
 		svc.VulnDB = absEnv("BERITE_VULNDB_DIR", "/var/lib/berite/vulndb")
 		if err := scan.CheckVulnDB(svc.VulnDB, svc.VulnDBMaxAge, time.Now()); err != nil {
 			slog.Warn("scans will fail until the vulnerability DB is updated", "err", err) // checked again per scan
+		}
+		if err := svc.ReportVulnDB(ctx); err != nil {
+			return fmt.Errorf("report the vulnerability DB: %w", err)
 		}
 		svc.Images = images()
 		// Cloud credentials stay in the worker and go only into the Prowler sandbox's env.
@@ -581,6 +584,12 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 	if token == "" { // fail closed: an open API can be driven by any web page the user visits
 		return errors.New("BERITE_API_TOKEN is required for the api role (generate: openssl rand -hex 32)")
 	}
+	metricsToken := strings.TrimSpace(os.Getenv("BERITE_METRICS_TOKEN")) // no request can send a line break a Secret ends with
+	for _, name := range []string{"BERITE_API_TOKEN", "BERITE_GITHUB_WEBHOOK_SECRET", "BERITE_GITLAB_WEBHOOK_SECRET", "BERITE_GITEA_WEBHOOK_SECRET", "BERITE_CHAT_COMMAND_TOKEN"} {
+		if metricsToken != "" && metricsToken == strings.TrimSpace(os.Getenv(name)) {
+			return fmt.Errorf("BERITE_METRICS_TOKEN must not be %s: it may only read /metrics (generate: openssl rand -hex 32)", name)
+		}
+	}
 	hosts := strings.Split(env("BERITE_ALLOWED_HOSTS", "localhost,127.0.0.1,::1"), ",")
 	mcpMode, err := mcp.Mode(os.Getenv("BERITE_MCP"))
 	if err != nil {
@@ -611,6 +620,10 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 	mux.HandleFunc("GET /v1/meta", func(w http.ResponseWriter, r *http.Request) { web.JSON(w, http.StatusOK, meta) })
 	routeV1(mux, svc, v1)
 	routeMCP(mux, mcpMode, mcp.New(svc, mcpMode, version, token), hosts, token)
+	if metricsToken != "" {
+		// no Host check: Prometheus on Kubernetes asks by pod address, which nobody can list, and no browser has this token
+		mux.HandleFunc("GET /metrics", web.RequireToken(metricsToken, svc.Metrics))
+	}
 	// Webhooks authenticate with their own secret (HMAC / token), not the API token; the Host check stays.
 	mux.HandleFunc("POST /v1/hooks/github", web.RequireHost(hosts, svc.GitHubHook))
 	mux.HandleFunc("POST /v1/hooks/gitlab", web.RequireHost(hosts, svc.GitLabHook))

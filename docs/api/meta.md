@@ -122,7 +122,7 @@ On, after three scans (a test install):
 
 ## Health
 
-Two routes for load balancers and monitoring. Neither needs a token.
+Two routes for load balancers and monitoring. Neither needs a token. For numbers and alerts, see [Monitoring with Prometheus](../run/monitoring.md).
 
 | Route | Answers |
 |---|---|

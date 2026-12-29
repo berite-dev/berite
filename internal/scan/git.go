@@ -366,7 +366,8 @@ func (s *Service) workerState(ctx context.Context) (string, error) {
 // workerBeat is how often a worker writes its sign of life; well under workerGrace.
 var workerBeat = 30 * time.Second
 
-// RunBeat writes the worker's sign of life for workerState until ctx ends. since (updated_at) stays the start.
+// RunBeat writes the worker's sign of life for workerState until ctx ends, and the vulnerability data's date, which each
+// dbupdate changes. since (updated_at) stays the start.
 func (s *Service) RunBeat(ctx context.Context) {
 	t := time.NewTicker(workerBeat)
 	defer t.Stop()
@@ -377,6 +378,9 @@ func (s *Service) RunBeat(ctx context.Context) {
 		case <-t.C:
 			if _, err := s.Pool.Exec(ctx, `UPDATE git_provider SET seen_at = now()`); err != nil && ctx.Err() == nil {
 				slog.Error("worker's sign of life not stored", "err", err)
+			}
+			if err := s.ReportVulnDB(ctx); err != nil && ctx.Err() == nil {
+				slog.Error("vulnerability data's date not stored", "err", err)
 			}
 		}
 	}

@@ -106,6 +106,11 @@ type Service struct {
 	Registry Registry
 	// Started is when this process started (api): workerState gives a worker that starts with it time to report.
 	Started time.Time
+	// scraped is the last answer of Metrics and when its queries were done; only for who holds countsSlot.
+	scraped struct {
+		at   time.Time
+		text []byte
+	}
 }
 
 // Create handles POST /v1/scans {"path": "...", "include_untracked": false}, {"target": "http(s)://…"},

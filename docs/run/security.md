@@ -72,6 +72,7 @@ NetworkPolicy can't block a pod from its own node, so a scanner pod can reach th
 
 - **The database** has no published port. The `api` and `worker` connect as roles that can read and write rows but not change the schema; only the `migrate` job can.
 - **The API** needs the bearer token on every `/v1` route except the webhooks, which check their own signature instead. It rejects unknown `Host` headers (`421`), so a web page you visit can't reach it through DNS rebinding. It answers to JSON bodies only, so another site's form can't post to it.
+- **The metrics token** (`BERITE_METRICS_TOKEN`, off by default) opens only `/metrics` and reads only totals there, no findings and no names; see [Monitoring with Prometheus](monitoring.md).
 - Secrets in findings are redacted. Secret findings never store the secret, and code snippets of credential rules have every string literal masked.
 - Tokens and cloud keys stay in the worker. They are never written to the database, logs, API answers or findings. Git gets the token through a short-lived file that only exists while it runs.
 - **AI assist** (off by default) reaches its model only through `ai-proxy`, which lets through the host and port of `BERITE_AI_BASE_URL` and refuses everything else: plain HTTP for an `http://` URL, a tunnel for `https://`. The proxy never gets `BERITE_AI_API_KEY`, and the worker masks secrets before it sends a finding's code, including the secrets Berite found elsewhere in the same folder; see [AI assist](configuration.md#ai-assist).
@@ -153,6 +154,7 @@ Berite listens on `127.0.0.1:8080` only. To use it from other machines, put a re
 4. If GitHub webhooks come in through it, let the proxy read each request body whole before it passes it on (nginx does by default, `proxy_request_buffering on`). Berite reads only 4 unsigned GitHub bodies at a time, so without that, a client that keeps about 16 bodies trickling in gets every delivery refused with `429`.
 5. If chat commands come in through it, pass `/v1/hooks/zulip` only from your Zulip server's address (required), and `/v1/hooks/mattermost` only from your Mattermost's (recommended); see [Only the chat server may reach the hook](../use/chatops/index.md#only-the-chat-server-may-reach-the-hook).
 6. If it is nginx, set `proxy_http_version 1.1;`. Before version 1.29.7, nginx talks HTTP/1.0 to Berite by default, and then a download that broke off looks like a whole file.
+7. If you use [Prometheus](monitoring.md) and it doesn't come through the proxy, don't pass `/metrics` on. That route doesn't check the host name and doesn't limit wrong tokens.
 
 There is one shared API token and no user accounts yet, so anyone who can reach the app and has the token can do everything. Put the app behind your VPN or single sign-on if more than a few people use it.
 
