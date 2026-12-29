@@ -285,6 +285,7 @@ func run(ctx context.Context, role string) error {
 		} else if n > 0 {
 			slog.Info("findings rekeyed with BERITE_FINGERPRINT_KEY", "n", n)
 		}
+		svc.RemoveTokens()
 		if n, err := svc.FailStale(ctx); err != nil {
 			slog.Error("fail stale scans", "err", err)
 		} else if n > 0 {
