@@ -471,6 +471,13 @@ func TestAttacks(t *testing.T) {
 		{"payload file", head + get + "    payloads:\n      p: helpers/payloads/command-injection.txt\n", true},
 		{"other port", head + strings.Replace(get, "{{BaseURL}}", "{{BaseURL}}:9091", 1), true},
 		{"other port in a raw request", head + "http:\n  - raw:\n      - |\n        @Host: http://{{Host}}:8081\n        GET / HTTP/1.1\n        Host: {{Hostname}}\n", true},
+		{"plain range", head + "http:\n  - raw:\n      - |\n        GET /dump.sql HTTP/1.1\n        Host: {{Hostname}}\n        Range: bytes=0-3000\n", false},
+		{"crafted range", head + "http:\n  - raw:\n      - |\n        GET / HTTP/1.1\n        Host: {{Hostname}}\n        Range: bytes=-10000,-9223372036854765808\n", true},
+		{"placeholder", head + strings.Replace(get, "/status", "/?format=a%23_CONTACTMETA%7Bx%7Da", 1), true},
+		{"made-up key", head + "http:\n  - raw:\n      - |\n        GET /validate HTTP/1.1\n        Host: {{Hostname}}\n        X-Vendor-Key: {{probe}}\n", true},
+		{"export made on demand", head + strings.Replace(get, "/status", "/api/v1/database/export", 1), true},
+		{"copies a password", strings.Replace(head, "id: x", "id: CVE-2026-107659", 1) + get, true},
+		{"longer id", strings.Replace(head, "id: x", "id: CVE-2026-1076590", 1) + get, false},
 	} {
 		if got := attacks([]byte(c.tpl)); got != c.want {
 			t.Errorf("%s: attacks = %v\n%s", c.name, got, requestText(c.tpl))

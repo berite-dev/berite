@@ -38,7 +38,7 @@ We tested steps 2 to 4 on an upgrade from 0.5.3 to 0.5.5, which went through [Up
 
     The cloud scanner's image is only updated with `cloud` in `COMPOSE_PROFILES`, and the one of Artemis only with `artemis`.
 
-5. Update the vulnerability data, since a new version can pin newer data:
+5. Update the vulnerability data, since a new version can pin newer data. Until this has run, web app scans can fail with `vulndb_stale`:
 
     ```sh
     docker compose run --rm dbupdate
