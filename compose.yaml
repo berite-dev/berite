@@ -473,6 +473,7 @@ services:
       BERITE_API_TOKEN: ${BERITE_API_TOKEN:?set BERITE_API_TOKEN in .env (openssl rand -hex 32)}
       BERITE_ALLOWED_HOSTS: ${BERITE_ALLOWED_HOSTS:-localhost,127.0.0.1,::1} # Host allowlist on /v1/*
       BERITE_MCP: ${BERITE_MCP:-off} # /mcp for coding agents: off (404) | read | on (+ act tools)
+      BERITE_METRICS_TOKEN: ${BERITE_METRICS_TOKEN:-} # /metrics for Prometheus: its own token; empty = 404
       BERITE_SOURCE_URL: ${BERITE_SOURCE_URL:-https://github.com/berite-dev/berite}
       BERITE_BLOB_DIR: ${BERITE_BLOB_DIR}
       BERITE_DAST_TARGETS: ${BERITE_DAST_TARGETS:-} # DAST allow-list (origins); empty = DAST off. Same value on worker

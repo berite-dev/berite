@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-29
 ---
 
 # Install with Helm
@@ -171,7 +171,7 @@ worker:
   publicURL: https://berite.example.org
 ```
 
-`allowedHosts` must name the Ingress's host, or the API answers `421`. `ingressFrom` lets only your ingress controller's namespace reach the api; empty means any pod in the cluster. `publicURL` is the link pull request comments, OpenProject work packages and Taiga issues use. Apply them with an upgrade, as in [Change settings](settings.md). The rest of [Reverse proxy](../security.md#reverse-proxy) applies to your Ingress too, such as the 20 MiB request bodies for SARIF uploads.
+`allowedHosts` must name the Ingress's host, or the API answers `421`. `ingressFrom` lets only your ingress controller's namespace reach the api; empty means any pod in the cluster. If [Prometheus](../monitoring.md) reads Berite's numbers, its namespace must be on the list too. `publicURL` is the link pull request comments, OpenProject work packages and Taiga issues use. Apply them with an upgrade, as in [Change settings](settings.md). The rest of [Reverse proxy](../security.md#reverse-proxy) applies to your Ingress too, such as the 20 MiB request bodies for SARIF uploads.
 
 ## 9. Run a first scan
 

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-28
+revision_date: 2026-12-29
 ---
 
 # Run Berite
@@ -38,5 +38,6 @@ Pick **Helm** if you already run a Kubernetes cluster and want Berite in it. The
 ## Pages for both
 
 - [Configuration](configuration.md): every setting, and how the chart's values map to them.
+- [Monitoring with Prometheus](monitoring.md): Berite's numbers, and three alerts.
 - [What leaves your network](outbound.md): every outside destination.
 - [Security model](security.md): what a scanner can and can't do.

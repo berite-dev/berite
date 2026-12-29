@@ -36,6 +36,7 @@ nav = [
       "run/helm/troubleshooting.md",
     ] },
     "run/configuration.md",
+    "run/monitoring.md",
     "run/outbound.md",
     "run/security.md",
   ] },

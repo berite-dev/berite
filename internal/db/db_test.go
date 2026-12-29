@@ -48,7 +48,7 @@ func TestRuntimeGrants(t *testing.T) {
 		"berite_api repo DELETE", "berite_api repo INSERT", "berite_api repo SELECT", "berite_api scan INSERT", "berite_api scan SELECT",
 		"berite_api schema_migrations SELECT", "berite_api taiga_send SELECT", "berite_api taiga_state SELECT",
 		"berite_api vex_document DELETE", "berite_api vex_document INSERT", "berite_api vex_document SELECT",
-		"berite_api vex_statement DELETE", "berite_api vex_statement INSERT", "berite_api vex_statement SELECT",
+		"berite_api vex_statement DELETE", "berite_api vex_statement INSERT", "berite_api vex_statement SELECT", "berite_api vulndb_state SELECT",
 		"berite_worker ai_result INSERT", "berite_worker ai_result SELECT", "berite_worker ai_result UPDATE",
 		"berite_worker chat_state INSERT", "berite_worker chat_state SELECT", "berite_worker chat_state UPDATE",
 		"berite_worker cloud_provider INSERT", "berite_worker cloud_provider SELECT", "berite_worker cloud_provider UPDATE",
@@ -65,6 +65,7 @@ func TestRuntimeGrants(t *testing.T) {
 		"berite_worker taiga_send SELECT", "berite_worker taiga_send UPDATE", "berite_worker taiga_state INSERT",
 		"berite_worker taiga_state SELECT", "berite_worker taiga_state UPDATE",
 		"berite_worker vex_document SELECT", "berite_worker vex_statement SELECT",
+		"berite_worker vulndb_state INSERT", "berite_worker vulndb_state SELECT", "berite_worker vulndb_state UPDATE",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("grants:\n got %s\nwant %s", strings.Join(got, ", "), strings.Join(want, ", "))

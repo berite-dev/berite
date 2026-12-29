@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/berite-dev/berite/internal/web"
@@ -106,7 +107,7 @@ func (s *Service) Groups(w http.ResponseWriter, r *http.Request) {
 	if f.sort == "risk" {
 		order = strings.Replace(order, "BY ", "BY g.risk DESC NULLS LAST, ", 1)
 	}
-	const levels, asked = `ARRAY['info', 'low', 'medium', 'high', 'critical']`, `($3 IN ('', 'all') OR f.status = $3)`
+	const asked = `($3 IN ('', 'all') OR f.status = $3)`
 	var out struct {
 		Total    json.RawMessage `json:"total"`     // {"groups", "places"} and the problems by severity, "critical" to "info"
 		PRCopies int             `json:"pr_copies"` // matching findings that are no place (prCopy)
@@ -173,17 +174,43 @@ var countsSlot = make(chan struct{}, 1)
 // countsTimeout is short: numbers in a menu are not worth more of the database's one CPU, which the lists need too.
 var countsTimeout = 5 * time.Second
 
+// levels (SQL): the severities, lowest first, so a higher position is worse.
+const levels = `ARRAY['info', 'low', 'medium', 'high', 'critical']`
+
+// problemGroup is what openProblems counts by; the severity is the problem's highest, as in Groups.
+type problemGroup struct{ kind, severity string }
+
+// openProblems counts the open problems as Groups counts them with status=open; a group that has none is missing. The
+// one place for that number: the menu and the metrics both take it from here.
+func (s *Service) openProblems(ctx context.Context) (map[problemGroup]int, error) {
+	n := map[problemGroup]int{}
+	rows, _ := s.Pool.Query(ctx, `SELECT kind, (`+levels+`)[sev], count(*)
+		FROM (SELECT f.kind, `+problemKey+` AS key, max(array_position(`+levels+`, f.severity)) AS sev
+			FROM finding f WHERE f.status = 'open' AND NOT (`+prCopy+`) GROUP BY 1, 2) p GROUP BY kind, sev`)
+	var g problemGroup
+	var count int
+	_, err := pgx.ForEachRow(rows, []any{&g.kind, &g.severity, &count}, func() error { n[g] = count; return nil })
+	return n, err
+}
+
 // Counts handles GET /v1/findings/counts: {"open": n, "kinds": {"dependency": n, …}}, the open problems as Groups counts
 // them with status=open, together and by kind; a kind that has none is left out.
 func (s *Service) Counts(w http.ResponseWriter, r *http.Request) {
 	if !onlyParams(w, r) {
 		return
 	}
-	var out json.RawMessage
+	var out struct {
+		Open  int            `json:"open"`
+		Kinds map[string]int `json:"kinds"`
+	}
+	out.Kinds = map[string]int{}
 	if slowQuery(w, r, countsSlot, countsTimeout, "count problems", "counting took too long", func(ctx context.Context) error {
-		return s.Pool.QueryRow(ctx, `SELECT json_build_object('open', coalesce(sum(n), 0), 'kinds', coalesce(json_object_agg(kind, n), '{}'))
-			FROM (SELECT kind, count(*) AS n FROM (SELECT DISTINCT f.kind, `+problemKey+` AS key
-				FROM finding f WHERE f.status = 'open' AND NOT (`+prCopy+`)) p GROUP BY kind) k`).Scan(&out)
+		problems, err := s.openProblems(ctx)
+		for g, n := range problems {
+			out.Open += n
+			out.Kinds[g.kind] += n
+		}
+		return err
 	}) {
 		web.JSON(w, http.StatusOK, out)
 	}
@@ -194,15 +221,7 @@ func (s *Service) Counts(w http.ResponseWriter, r *http.Request) {
 func slowQuery(w http.ResponseWriter, r *http.Request, slot chan struct{}, timeout time.Duration, name, tooLong string, query func(context.Context) error) (ok bool) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	err := func() error { // the slot is free again before the answer is written: a slow reader keeps nobody waiting
-		select {
-		case slot <- struct{}{}:
-			defer func() { <-slot }()
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		return query(ctx)
-	}()
+	err := inSlot(ctx, slot, query)
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		slog.Warn(name+": too slow", "after", timeout)
 		web.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": tooLong})
@@ -217,6 +236,18 @@ func slowQuery(w http.ResponseWriter, r *http.Request, slot chan struct{}, timeo
 		return false
 	}
 	return true
+}
+
+// inSlot runs query once slot is free, or gives up when ctx ends. The slot is free again before the caller writes its
+// answer: a slow reader keeps nobody waiting.
+func inSlot(ctx context.Context, slot chan struct{}, query func(context.Context) error) error {
+	select {
+	case slot <- struct{}{}:
+		defer func() { <-slot }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return query(ctx)
 }
 
 // packageName is a purl's package as people name it: @scope/name, group/artifact, a module path; a Linux package goes
