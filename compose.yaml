@@ -288,7 +288,7 @@ services:
       BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-}
       BERITE_GITEA_URL: ${BERITE_GITEA_URL:-}
     tmpfs: [/tmp]
-    mem_limit: 32m
+    mem_limit: 128m # the kernel's buffers count too: up to 36 MB for one large download on Linux 6.16 or later
     cpus: 0.5
     pids_limit: 32
     networks: [git, egress]

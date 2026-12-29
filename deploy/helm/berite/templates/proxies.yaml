@@ -68,7 +68,7 @@ spec:
             {{- include "berite.containerSecurity" $ | nindent 12 }}
           resources:
             requests: {cpu: 10m, memory: 32Mi}
-            limits: {cpu: 500m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi} # the kernel's buffers count too, see git-proxy in compose.yaml
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
       volumes:
