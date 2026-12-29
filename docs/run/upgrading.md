@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-29
 ---
 
 # Upgrading
@@ -43,6 +43,8 @@ We tested steps 2 to 4 on an upgrade from 0.5.3 to 0.5.5, which went through [Up
     ```sh
     docker compose run --rm dbupdate
     ```
+
+**Before you go back to 0.17.0 or older** after scanning [images from Harbor](../use/registries.md), empty `BERITE_RESCAN_INTERVAL`: those versions look for the image in the server's Docker, and if it has one of the same name, that scan can mark the Harbor image's findings fixed.
 
 ## Database major versions
 

@@ -59,6 +59,7 @@ type harbor struct {
 	user, pass, token string
 	dir, ca, proxy    string
 	addr              string // the server's own address
+	public            bool   // its projects are public: a wrong login gets in, as nobody's does
 	certs             []tls.Certificate
 
 	mu        sync.Mutex
@@ -181,10 +182,18 @@ func (h *harbor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if hook != nil && hook(w, r) {
 		return
 	}
-	user, pass, _ := r.BasicAuth()
+	user, pass, basic := r.BasicAuth()
 	loggedIn := user == h.user && pass == h.pass
+	if basic && r.URL.Path == "/v2/" { // the one answer that doesn't depend on the project
+		if !loggedIn {
+			w.Header().Set("WWW-Authenticate", `Basic realm="harbor"`)
+			http.Error(w, `{"errors":[{"code":"UNAUTHORIZED"}]}`, http.StatusUnauthorized)
+		}
+		return
+	}
+	loggedIn = loggedIn || h.public
 	switch {
-	case r.URL.Path == "/service/token": // Harbor answers 200 to a wrong password too: its token then opens nothing
+	case r.URL.Path == "/service/token": // Harbor answers 200 to a wrong password too: its token then opens only what is public
 		tok := h.token
 		if !loggedIn {
 			tok = "nothing"
@@ -746,6 +755,9 @@ func TestLoginHost(t *testing.T) {
 		if r.Host == storage {
 			got = append(got, r.Header.Get("Authorization"))
 		}
+		if _, _, basic := r.BasicAuth(); basic && r.Host == host { // the login is right, only the way to a token isn't
+			return
+		}
 		if r.Host == host && moved != "" {
 			http.Redirect(w, r, moved, http.StatusTemporaryRedirect)
 			return
@@ -762,6 +774,17 @@ func TestLoginHost(t *testing.T) {
 	}
 	if s := strings.Join(got, ""); s != "" {
 		t.Errorf("another host got the login: %q", got)
+	}
+	// a redirect of the login check isn't followed, not even without the login
+	got = nil
+	h.on("GET /", func(w http.ResponseWriter, r *http.Request) {
+		if r.Host == storage {
+			got = append(got, r.URL.Path)
+		}
+		http.Redirect(w, r, "https://"+storage+"/v2/", http.StatusTemporaryRedirect)
+	})
+	if a := h.run("tools/app:1"); a.Error != "registry_unreachable" || !strings.Contains(a.Message, host+" answered HTTP 307") || len(got) > 0 {
+		t.Errorf("a redirected login check gave %+v, and the other host saw %q", a, got)
 	}
 	// the same address, written with its port
 	h.hook = nil
@@ -881,6 +904,9 @@ func TestAnswers(t *testing.T) {
 		{"403 with a long page", get, text(403, "text/html", strings.Repeat(page, 2000)), "registry_auth"},
 		{"page everywhere", "", text(200, "text/html", page), "registry_unreachable"},
 		{"502 everywhere", "", text(502, "text/html", page), "registry_unreachable"},
+		{"no registry there", "GET /v2/", text(404, "text/html", page), "registry_unreachable"}, // image_missing would mean the login works
+		{"login check 403", "GET /v2/", text(403, "application/json", lie), "registry_auth"},
+		{"login check 500", "GET /v2/", text(500, "application/json", lie), "registry_unreachable"},
 		{"token refused", "GET /service/token", text(401, "application/json", lie), "registry_auth"},
 		{"token page", "GET /service/token", text(200, "text/html", page), "registry_unreachable"},
 		{"no token", "GET /service/token", text(200, "application/json", `{"tokn":"`+h.token+`"}`), "registry_unreachable"},
@@ -901,11 +927,23 @@ func TestAnswers(t *testing.T) {
 
 func TestWrongLogin(t *testing.T) {
 	h := newHarbor(t)
-	h.artifacts["tools/app"] = []artifactJSON{entry(h.image("tools/app", "1", "linux", "amd64"), 1, tagJSON{"1", ago(1)})}
+	img := h.image("tools/app", "v2.1", "linux", "amd64")
+	h.artifacts["tools/app"] = []artifactJSON{entry(img, 1, tagJSON{"v2.1", ago(1)})}
 	wrong := h.file("wrong.json", []byte(`{"username":"`+h.user+`","password":"`+random()+`"}`))
-	for _, line := range []string{"tools/app:1", "tools/app:*"} {
-		if a := h.run(line, "-login", wrong); a.Error != "registry_auth" || !strings.Contains(a.Message, "expired") {
-			t.Errorf("%s gave %+v", line, a)
+	for _, h.public = range []bool{false, true} {
+		for _, line := range []string{"tools/app:v2.1", "tools/app:v2.*"} {
+			for _, known := range []string{"", img.Digest} {
+				h.reqs = nil
+				if a := h.run(line, "-login", wrong, "-known", known); a.Error != "registry_auth" || !strings.Contains(a.Message, "expired") {
+					t.Errorf("public %t, %s, known %q gave %+v", h.public, line, known, a)
+				}
+				if len(h.reqs) > 0 {
+					t.Errorf("public %t, %s: a refused login went on to %q", h.public, line, h.reqs)
+				}
+				if a := h.run(line, "-known", known); a.Error != "" || a.Unchanged != (known != "") {
+					t.Errorf("public %t, %s, known %q, the right login gave %+v", h.public, line, known, a)
+				}
+			}
 		}
 	}
 }

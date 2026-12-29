@@ -147,7 +147,8 @@ func (w *Worker) nextWake(ctx context.Context) (time.Duration, error) {
 // own are ids and short names (at most a few KiB).
 const maxPayload = 64 << 10
 
-// runOne claims one due job, runs it and records the outcome. ran=false means nothing was due.
+// runOne claims one due job, runs it and records the outcome. ran=false means nothing was due. A job whose payload says
+// scheduled goes last: 100 registry lines of a slow registry would hold up everybody's scans for most of a day.
 func (w *Worker) runOne(ctx context.Context) (ran bool, err error) {
 	var (
 		id                 int64
@@ -158,7 +159,7 @@ func (w *Worker) runOne(ctx context.Context) (ran bool, err error) {
 	err = w.Pool.QueryRow(ctx, `UPDATE job SET attempts = attempts + 1, locked_until = now() + make_interval(secs => $1)
 		WHERE id = (SELECT id FROM job
 			WHERE attempts < max_attempts AND run_at <= now() AND (locked_until IS NULL OR locked_until < now()) AND kind = ANY($2)
-			ORDER BY run_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
+			ORDER BY coalesce(payload->>'scheduled', '') = 'true', run_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
 		RETURNING id, kind, CASE WHEN octet_length(payload::text) <= $3 THEN payload END, attempts, max_attempts`,
 		(w.Lease+time.Minute).Seconds(), w.kinds(), maxPayload).Scan(&id, &kind, &payload, &attempts, &maxTries)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -203,10 +204,7 @@ func retryDelay(attempts int) time.Duration {
 }
 
 func truncate(s string, n int) string {
-	if len(s) > n {
-		return strings.ToValidUTF8(s[:n], "") // don't hand Postgres a split rune
-	}
-	return s
+	return strings.ToValidUTF8(s[:min(len(s), n)], "") // Postgres refuses a split rune, or a file's name that is no UTF-8
 }
 
 func pgconnTimeout(err error) bool {

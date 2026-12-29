@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-28
 ---
 
 # Run on Kubernetes
@@ -49,7 +49,7 @@ Then set `--pod-max-pids=1024` in `/var/snap/microk8s/current/args/kubelet` and 
 
 These features aren't in the chart yet:
 
-- Container image scans: there is no Docker on the nodes to read images from. `POST /v1/scans` with an `image` answers `400`.
+- Container image scans, also of [images in a Harbor registry](../../use/registries.md): there is no Docker on the nodes to read images from, and the chart has no download container yet. `POST /v1/scans` with an `image` answers `400`.
 - Folder scans without a claim. Folders to scan go on a claim you fill, `scanRoot.existingClaim`; see [Create a claim for folder scans](install.md#4-create-a-claim-for-folder-scans).
 - Folder scans of a path whose names don't start with a letter, digit or `_`, or hold anything but letters, digits, `.`, `_` and `-`. `POST /v1/scans` answers `400`. The scan root itself, `.`, works.
 - The Go module cache (`BERITE_GO_MODCACHE`) and custom code rules (`BERITE_OPENGREP_RULES`).

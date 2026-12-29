@@ -7,7 +7,8 @@ import { TOOLS, noProjects, ticketWhy } from './tickets.js'
 
 /**
  * The settings: each name in .env, and the chart's value for it. '' is a secret, which a Helm install keeps in Secret
- * berite-env. The only place for these names: test/integrations.test.js looks each one up in .env.example and values.yaml.
+ * berite-env; null: the chart doesn't have it yet. The only place for these names: test/integrations.test.js looks each one
+ * up in .env.example and values.yaml.
  */
 export const SETTINGS = {
   BERITE_GITHUB_TOKEN: '', BERITE_GITHUB_WEBHOOK_SECRET: '',
@@ -24,6 +25,8 @@ export const SETTINGS = {
   BERITE_GCP_CREDENTIALS_FILE: 'files.gcpCredentials',
   BERITE_OCI_TENANCY_ID: '', BERITE_OCI_USER_ID: '', BERITE_OCI_KEY_FILE: 'files.ociKey', BERITE_OCI_REGION: 'cloud.ociRegion',
   BERITE_K8S_URL: 'cloud.k8sURL', BERITE_K8S_CLUSTER: 'cloud.k8sCluster', BERITE_K8S_TOKEN_FILE: 'files.k8sToken', BERITE_K8S_CA_FILE: 'files.k8sCA',
+  BERITE_SCAN_REGISTRY_URL: null, BERITE_SCAN_REGISTRY_IMAGES: null, BERITE_SCAN_REGISTRY_USER: null, BERITE_SCAN_REGISTRY_PASSWORD: null,
+  BERITE_SCAN_REGISTRY_CA_FILE: null, BERITE_SCAN_REGISTRY_STORAGE_URL: null,
   BERITE_AI_BASE_URL: 'ai.baseURL', BERITE_AI_MODEL: 'ai.model', BERITE_AI_API_KEY: '',
   BERITE_MCP: 'api.mcp',
 }
@@ -41,10 +44,10 @@ export const SECTIONS = [
   ['tickets', 'Tickets', 'Send a finding to your team’s board.'],
   ['chat', 'Chat', 'Alerts and commands. One chat server at a time.'],
   ['cloud', 'Cloud', 'Read-only checks of accounts and clusters.'],
-  ['registry', 'Container registries', 'Scan images where they are stored.'],
+  ['registry', 'Container registries', 'Where your images are stored.'],
   ['ai', 'AI', 'Off until you turn it on.'],
 ]
-export const STATES = { connected: 'Connected', attention: 'Needs attention', unchecked: 'Not checked', unknown: 'Not known', off: 'Not set up', soon: 'Coming soon' }
+export const STATES = { connected: 'Connected', attention: 'Needs attention', unchecked: 'Not checked', unknown: 'Not known', off: 'Not set up' }
 
 const GITEA_ENV = ['BERITE_GITEA_URL', 'BERITE_GITEA_TOKEN', 'BERITE_GITEA_WEBHOOK_SECRET']
 const REPOS = { sec: 'repos', read: git, profile: 'git', on: ['git.enabled'], ca: 'BERITE_GIT_CA_FILE' }
@@ -52,7 +55,7 @@ const CHAT = { sec: 'chat', read: chat, profile: 'chat', on: [], ca: 'BERITE_CHA
 const CLOUD = { sec: 'cloud', read: cloud, profile: 'cloud', on: ['cloud.enabled', 'cloud.providers'], docs: 'use/cloud-accounts' }
 /**
  * make: what to do on the other side first, renew: the same for a login that no longer works; pick: which of the fixed
- * words a setting takes. `code` in backticks.
+ * words a setting takes; notes: how to write a setting's value. `code` in backticks.
  */
 export const INTEGRATIONS = [
   { ...REPOS, id: 'github', name: 'GitHub', text: 'Scans repositories. Comments on pull requests.', docs: 'use/repositories/github',
@@ -107,7 +110,15 @@ export const INTEGRATIONS = [
     make: 'Make a read-only service account for Berite in the cluster. Save its token and the cluster’s CA as files.',
     renew: 'Make a new token for Berite’s service account in the cluster, and save it as a file.',
     env: ['BERITE_K8S_URL', 'BERITE_K8S_CLUSTER', 'BERITE_K8S_TOKEN_FILE', 'BERITE_K8S_CA_FILE'], login: ['BERITE_K8S_TOKEN_FILE'], ca: 'BERITE_K8S_CA_FILE' },
-  { id: 'harbor', sec: 'registry', name: 'Harbor', text: 'Scans the images in your Harbor.', read: () => ({ state: 'soon' }) },
+  { id: 'harbor', sec: 'registry', name: 'Harbor', text: 'Scans the images you list from your Harbor.', docs: 'use/registries', read: harbor,
+    make: 'Make a robot account in the Harbor project. Set the expiry date and note it down. Tick two permissions and no others: Pull in the row Repository, and List in the row Artifact.',
+    renew: 'In Harbor, check the expiry date of the robot account first, then its two permissions. After a change there, only scan again. If both are right, give the account a new secret.',
+    env: ['BERITE_SCAN_REGISTRY_URL', 'BERITE_SCAN_REGISTRY_IMAGES', 'BERITE_SCAN_REGISTRY_USER', 'BERITE_SCAN_REGISTRY_PASSWORD'], login: ['BERITE_SCAN_REGISTRY_USER', 'BERITE_SCAN_REGISTRY_PASSWORD'],
+    notes: {
+      BERITE_SCAN_REGISTRY_IMAGES: 'In `BERITE_SCAN_REGISTRY_IMAGES`, list each image as `<project>/<repository>:<tag>`, without Harbor’s address, for example `tools/app:stable,tools/api:v2.*`. Name the tag you deploy.',
+      BERITE_SCAN_REGISTRY_USER: 'In `BERITE_SCAN_REGISTRY_USER`, put the robot’s name in single quotes, for example `\'robot$tools+berite\'`. Without them, Compose reads `$tools` as a variable and cuts the name to `robot+berite`, and Harbor refuses the login.',
+    },
+    profile: 'registry', on: [], ca: 'BERITE_SCAN_REGISTRY_CA_FILE', storage: 'BERITE_SCAN_REGISTRY_STORAGE_URL' },
   { id: 'model', sec: 'ai', name: 'Your model server', text: 'Explains a finding and suggests a fix.', docs: 'use/ai-assist', read: model,
     make: 'Start a model server that speaks the OpenAI API, for example Ollama. Note its address and the model’s name.',
     env: ['BERITE_AI_BASE_URL', 'BERITE_AI_MODEL', 'BERITE_AI_API_KEY'], profile: 'ai', on: ['ai.enabled'] },
@@ -121,7 +132,7 @@ const off = (facts, fact = '') => ({ state: 'off', fact, facts })
 const sees = (state) => (fact, why, facts, fix, message, next) => ({ state, fact, why, facts, fix, message, next }) // message: the other side's own words; next: a sentence after them
 const attention = sees('attention'), unchecked = sees('unchecked'), unknown = sees('unknown')
 const NO_WORKER = 'no worker has reported yet'
-const WHAT = { repos: 'the repositories', openproject: 'the OpenProject state', taiga: 'the Taiga state', chat: 'the chat state', outbound: 'the destinations', scans: 'the scans', meta: 'the server’s settings' }
+const WHAT = { repos: 'the repositories', openproject: 'the OpenProject state', taiga: 'the Taiga state', chat: 'the chat state', outbound: 'the destinations', scans: 'the scans', registry: 'the registry’s images', meta: 'the server’s settings' }
 export const lostText = (key, message) => `Couldn’t load ${WHAT[key]}: ${message}.`
 const lost = (d, key) => unknown('its state didn’t load', lostText(key, d.errors[key] ?? 'the answer has no such field'))
 
@@ -155,7 +166,7 @@ const short = (error, other) => SHORT[error?.split('_').at(-1)] ?? other
 function fix(i, error, login, rooms = []) {
   const cls = error?.split('_').at(-1), check = (names) => (names.length ? { env: names } : undefined)
   if (cls === 'cert' && i.ca) return check([i.ca])
-  if (cls === 'unreachable') return check(i.env.filter((e) => (e.endsWith('_URL') && e !== 'BERITE_PUBLIC_URL') || e === i.ca))
+  if (cls === 'unreachable') return check([...i.env, i.storage ?? ''].filter((e) => (e.endsWith('_URL') && e !== 'BERITE_PUBLIC_URL') || e === i.ca))
   const listed = ['rejected', 'encrypted'].includes(cls) && check(i.env.filter((e) => rooms.includes(e)))
   if (listed) return listed
   if (cls === 'auth' || cls === 'rejected') return { text: i.renew, env: login }
@@ -251,6 +262,27 @@ function cloud(i, d) {
   return connected(d, ranAt(last), `last scan ${day(last).slice(0, 10)}`, facts, undefined, 'The next scan checks them.')
 }
 
+function harbor(i, d) {
+  const r = d.registry
+  if (r?.host === undefined || !r.lines) return lost(d, 'registry')
+  if (!r.host) return off()
+  // done, or an image refused: Harbor let the scan in. registry_*: it didn't. Any other failure says nothing about Harbor
+  const told = r.lines.filter((l) => l.status === 'done' || /^(registry|image)_/.test(l.error)).sort((a, b) => Date.parse(b.finished_at) - Date.parse(a.finished_at))
+  // the address is the same for every line, so the newest scan counts; but a robot account can lack one project or permission,
+  // so a line refused since the last start isn't hidden by another one that works
+  const last = told.find((l) => /_(auth|configured)$/.test(l.error) && !(Date.parse(l.finished_at) < lastStart(d))) ?? told[0]
+  const broken = last?.error?.startsWith('registry_') ? last.error : null, bad = r.lines.filter((l) => l.status === 'failed').length
+  const facts = [['Address', r.host], ['Login', token(r.login_set, broken)], ['Images', `${r.lines.length}${bad ? `, the last scan of ${bad} failed` : ''}`],
+    last && [last.status === 'failed' ? 'Last scan failed' : 'Last scan', `${last.image.replace(`${r.host}/`, '')}, ${when(last.finished_at)}`]]
+  if (!r.lines.length) return attention('no image listed', 'Berite has Harbor’s address, but no image to scan.', facts, { env: ['BERITE_SCAN_REGISTRY_IMAGES'] })
+  if (r.login_set === false) return attention('no login', 'The worker has no login for Harbor. Set BERITE_SCAN_REGISTRY_USER and BERITE_SCAN_REGISTRY_PASSWORD, then run docker compose up -d.', facts, { text: i.make, env: i.login })
+  if (r.login_set == null) return unchecked(NO_WORKER, 'No worker has reported yet, so it isn’t known whether the login is set.', facts)
+  if (!last) return unchecked('login set', 'Login set. Berite can’t check it before the first scan.', facts)
+  // Compose stops the old worker before the new one starts, so a scan that ended since the start used today's settings
+  if (broken) return attention(short(broken, 'the last scan failed'), errorText(broken, 'registry'), facts, fix(i, broken, i.login), last.message, restarted(d, last.finished_at, 'scan'))
+  return connected(d, last.finished_at, plural(r.lines.length, 'image'), facts, 'Harbor let the last scan in.', 'The next scan checks them.')
+}
+
 function model(i, d) {
   const ai = d.meta?.ai
   if (!ai) return lost(d, 'meta')
@@ -273,7 +305,7 @@ export const readStates = (d) => INTEGRATIONS.map((i) => {
 
 // ---------- the answers, read once for the menu's number and the page
 const answers = shallowRef(null) // null = not read yet; {errors, repos, …}
-const SOURCES = { repos: getRepos, scans: loadLatest, ...Object.fromEntries(['openproject', 'taiga', 'chat', 'outbound', 'meta'].map((k) => [k, () => getJson(`/v1/${k}`)])) }
+const SOURCES = { repos: getRepos, scans: loadLatest, ...Object.fromEntries(['openproject', 'taiga', 'chat', 'outbound', 'registry', 'meta'].map((k) => [k, () => getJson(`/v1/${k}`)])) }
 export const readAt = shallowRef(0) // when they were read
 /** every: with all the scans, for the page; the menu reads the newest 100. */
 export async function loadStates(every = false) {

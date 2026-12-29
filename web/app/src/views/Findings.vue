@@ -684,7 +684,7 @@ async function back() {
                 </td>
                 <td class="c-loc" :class="{ cloud: f.kind === 'cloud' }">
                   <span class="mono" :class="{ tail: !f.purl }" :title="f.kind === 'cloud' ? f.resource : f.loc"><bdi>{{ f.loc || '—' }}</bdi></span>
-                  <span class="sub mono" :title="f.repo">{{ f.repo }}</span>
+                  <span class="sub mono tail" :title="f.repo"><bdi>{{ f.repo }}</bdi></span>
                   <span v-if="f.kind === 'cloud' && f.region" class="sub mono">{{ f.region }}</span>
                 </td>
                 <td class="c-src">

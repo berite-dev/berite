@@ -92,7 +92,8 @@ var tools = []*tool{
 	{name: "start_scan", title: "Start a scan", in: startScanIn, out: startScanOut, act: true, open: true, run: startScan,
 		desc: "Queue a scan; same body and checks as POST /v1/scans. Give exactly one of: path (a directory under " +
 			"BERITE_SCAN_ROOT, relative or absolute; include_untracked also scans files git does not track), repo_id " +
-			"(+ ref: branch, sha or HEAD), image (an image already in the host's Docker), target (a URL on " +
+			"(+ ref: branch, sha or HEAD), image (one already in the host's Docker, or <registry host>/<line of " +
+			"BERITE_SCAN_REGISTRY_IMAGES>, downloaded from that registry), target (a URL on " +
 			"BERITE_DAST_TARGETS) or cloud (aws, azure, gcp, oci or kubernetes, if configured). Returns {id, status: queued}; poll get_scan. " +
 			"Every call queues a new scan. Act tools allow 30 calls a minute."},
 	{name: "set_finding_status", title: "Ignore or restore a finding", in: statusIn, out: findingSchema, act: true, idem: true, run: setStatus,

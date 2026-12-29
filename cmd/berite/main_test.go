@@ -77,6 +77,7 @@ func TestExportRoutes(t *testing.T) {
 		{"/v1/findings.csv", "", 401, ""},
 		{"/v1/findings.csv?limit=5", "Bearer tok", 400, ""}, // always the whole result
 		{"/v1/findings?reachable=yes", "Bearer tok", 400, ""},
+		{"/v1/registry", "", 401, ""},
 		{"/v1/scans", "", 401, ""},
 		{"/v1/scans/8/sbom", "Bearer tok", 404, ""},  // no file
 		{"/v1/scans/8/sarif", "Bearer tok", 404, ""}, // same
@@ -579,6 +580,37 @@ func TestGuardSockets(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// docker-guard starts with its rule for the download network: there only the download image runs, which may also read
+// the registry's CA file. Gitleaks beside it could reach the registry.
+func TestGuardDownloadNetwork(t *testing.T) {
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "harbor-ca.pem")
+	os.WriteFile(ca, []byte("x"), 0o600)
+	t.Setenv("BERITE_SCAN_REGISTRY_CA_FILE", ca)
+	up := roundTrip(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		if strings.HasSuffix(r.URL.Path, "/networks/berite_fetch") {
+			fmt.Fprint(w, `{"Name":"berite_fetch","Driver":"bridge","Scope":"local","Internal":true}`)
+		} else {
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprintf(w, `{"Id":"%064x"}`, 1)
+		}
+		return w.Result(), nil
+	})
+	g := newGuard(up, []dockerguard.Vol{{Dir: dir + "/blobs", Name: "p_blobs"}, {Dir: dir + "/vulndb", Name: "p_vulndb"}}, "")("1")
+	for image, want := range map[string]int{scan.FetchImage(images()): http.StatusCreated, scan.SandboxImages(images())[1]: http.StatusForbidden} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/v1.45/containers/create", strings.NewReader(`{"Image":"`+image+`","User":"12345:12345","HostConfig":{"NetworkMode":"berite_fetch",`+
+			`"ReadonlyRootfs":true,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"],"Memory":536870912,"MemorySwap":536870912,`+
+			`"NanoCpus":1000000000,"PidsLimit":256,"LogConfig":{"Type":"json-file"},"Mounts":[{"Type":"bind","Source":"`+ca+`","Target":"/run/berite/ca.pem","ReadOnly":true}]},`+
+			`"Labels":{"io.berite.sandbox":"1"}}`))
+		r.Header.Set("Content-Type", "application/json")
+		if g.ServeHTTP(w, r); w.Code != want {
+			t.Errorf("%s on berite_fetch: %d %s, want %d", image, w.Code, w.Body, want)
+		}
 	}
 }
 

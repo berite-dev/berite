@@ -171,7 +171,7 @@ func run(ctx context.Context, role string) error {
 	if svc.Taiga, err = scan.NewTaiga(os.Getenv); err != nil { // the same for BERITE_TAIGA_*
 		return err
 	}
-	if svc.Registry, err = scan.NewRegistry(os.Getenv); err != nil { // the api lists its hosts in GET /v1/outbound
+	if svc.Registry, err = scan.NewRegistry(os.Getenv); err != nil { // both roles: the address and the lines
 		return err
 	}
 	// Both roles read the rescan interval (the worker rescans, the api shows next_rescan_at); "" = off.
@@ -237,6 +237,9 @@ func run(ctx context.Context, role string) error {
 		}
 		svc.Taiga.Token = os.Getenv("BERITE_TAIGA_TOKEN")
 		if err := scan.TaigaCA(os.Getenv, &svc.Taiga); err != nil {
+			return err
+		}
+		if err := scan.RegistryLogin(os.Getenv, &svc.Registry); err != nil {
 			return err
 		}
 		svc.GitNetwork, svc.CloneDir = env("BERITE_GIT_NETWORK", "berite_git"), absEnv("BERITE_CLONE_DIR", "/var/lib/berite/clones")
@@ -328,6 +331,9 @@ func run(ctx context.Context, role string) error {
 		}
 		if err := svc.ReportTaiga(ctx); err != nil {
 			return fmt.Errorf("report Taiga: %w", err)
+		}
+		if err := svc.ReportRegistry(ctx); err != nil {
+			return fmt.Errorf("report the registry: %w", err)
 		}
 		// one LISTEN connection per queue worker (scans, AI, integrations) plus one for the jobs: a smaller pool hangs the first job
 		if n := pool.Config().MaxConns; n < 4 {
@@ -665,6 +671,7 @@ func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) ht
 	mux.HandleFunc("GET /v1/openproject", v1(svc.OpenProjectInfo))
 	mux.HandleFunc("POST /v1/openproject/refresh", v1(svc.OpenProjectRefresh))
 	mux.HandleFunc("GET /v1/chat", v1(svc.ChatInfo))
+	mux.HandleFunc("GET /v1/registry", v1(svc.RegistryInfo))
 	mux.HandleFunc("GET /v1/findings/{id}/taiga", v1(svc.TaigaFinding))
 	mux.HandleFunc("POST /v1/findings/{id}/taiga", v1(svc.TaigaSend))
 	mux.HandleFunc("GET /v1/taiga", v1(svc.TaigaInfo))
@@ -732,16 +739,21 @@ func dockerGuard(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return serveGuards(ctx, newGuard(up, vols, modcache), vulndb)
+}
+
+// newGuard is dockerGuard's guard per socket, from the settings. vols: the blobs' volume, then the vulnerability data's.
+func newGuard(up http.RoundTripper, vols []dockerguard.Vol, modcache string) func(own string, exact ...string) *dockerguard.Guard {
 	fetch := dockerguard.Only{Image: scan.FetchImage(images()), Network: env("BERITE_FETCH_NETWORK", "berite_fetch")}
-	return serveGuards(ctx, func(own string, exact ...string) *dockerguard.Guard {
+	return func(own string, exact ...string) *dockerguard.Guard {
 		return dockerguard.New(up, scan.SandboxImages(images()),
 			[]string{env("BERITE_DAST_NETWORK", "berite_dast"), env("BERITE_GIT_NETWORK", "berite_git"), env("BERITE_CLOUD_NETWORK", "berite_cloud"), fetch.Network},
 			fetch,
 			append([]string{os.Getenv("BERITE_SCAN_ROOT"), os.Getenv("BERITE_OPENGREP_RULES"), modcache, "/dev/null"},
 				fileRoots(os.Getenv("BERITE_GCP_CREDENTIALS_FILE"), os.Getenv("BERITE_AZURE_CA_FILE"), os.Getenv("BERITE_OCI_KEY_FILE"),
-					os.Getenv("BERITE_OCI_CA_FILE"), os.Getenv("BERITE_K8S_TOKEN_FILE"), os.Getenv("BERITE_K8S_CA_FILE"), os.Getenv("BERITE_GIT_CA_FILE"))...),
+					os.Getenv("BERITE_OCI_CA_FILE"), os.Getenv("BERITE_K8S_TOKEN_FILE"), os.Getenv("BERITE_K8S_CA_FILE"), os.Getenv("BERITE_GIT_CA_FILE"), os.Getenv("BERITE_SCAN_REGISTRY_CA_FILE"))...),
 			vols[0], vols[1], exact, own)
-	}, vulndb)
+	}
 }
 
 // serveGuards serves the worker's guard on BERITE_GUARD_SOCKET and dbupdate's on BERITE_GUARD_DBUPDATE_SOCKET until

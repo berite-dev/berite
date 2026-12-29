@@ -67,6 +67,59 @@ With Matrix (a test install with its homeserver at `matrix.example.org:8443`), t
 | `commands.channels`, `commands.users` | How many ids `BERITE_CHAT_CHANNELS` and `BERITE_CHAT_USERS` hold. The ids and tokens themselves are never shown. |
 | `sync` | Matrix only: the worker's reading of the listed rooms. `at` is when the homeserver last answered it (`null` before the first answer); it answers at least every 30 seconds. `error` and `message` are why the worker isn't reading, or a listed room it can't read (`chat_encrypted`, `chat_not_joined`), with the same classes as `alerts.last.error`; `null` when all is well. |
 
+## Registry
+
+`GET /v1/registry` lists the [images Berite watches in Harbor](../use/registries.md) and how the last scan of each ended. It needs the token. While `BERITE_SCAN_REGISTRY_URL` is empty, and always on Kubernetes:
+
+```console
+$ curl -s -H "$auth" http://127.0.0.1:8080/v1/registry
+{"host":null,"lines":[],"login_set":null}
+```
+
+On, after three scans (a test install):
+
+```json
+{
+  "host": "harbor.example.com",
+  "lines": [
+    {
+      "image": "harbor.example.com/tools/app:stable",
+      "scan_id": 3,
+      "status": "done",
+      "error": null,
+      "message": null,
+      "finished_at": "2026-12-28T21:06:18.34683Z"
+    },
+    {
+      "image": "harbor.example.com/tools/api:v2.*",
+      "scan_id": 4,
+      "status": "done",
+      "error": null,
+      "message": null,
+      "finished_at": "2026-12-28T21:07:54.944277Z"
+    },
+    {
+      "image": "harbor.example.com/tools/web:stable",
+      "scan_id": 5,
+      "status": "failed",
+      "error": "image_missing",
+      "message": "not in Harbor, or a part of it is missing (HTTP 404): tools/web:stable",
+      "finished_at": "2026-12-28T21:08:22.399235Z"
+    }
+  ],
+  "login_set": true
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `host` | Harbor's host, with the port unless it is 443. `null` while it is off |
+| `login_set` | Whether the worker has the robot account's login; `null` until a worker has started with Harbor set. The login itself is never shown |
+| `lines` | One entry per line of `BERITE_SCAN_REGISTRY_IMAGES`, in that order |
+| `lines[].image` | The name to send to [`POST /v1/scans`](scans.md#images-from-harbor) |
+| `lines[].scan_id`, `status`, `finished_at` | The line's last scan that ended `done` or `failed`; `null` before the first |
+| `lines[].error`, `message` | Why that scan failed: the [error](../use/registries.md#when-a-scan-fails) and the reason in words; else `null` |
+
 ## Health
 
 Two routes for load balancers and monitoring. Neither needs a token.

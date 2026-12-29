@@ -23,13 +23,18 @@ const chat = (server: string, alerts: object = {}, commands: object = {}, extra:
   alerts: { on: true, token_set: true, last: null, ...alerts }, commands: { on: false, channels: 0, users: 0, ...commands }, ...extra });
 const tool = (name: string, extra: object = {}) => ({ enabled: true, host: `${name}.example.org`, token_set: true, refreshed_at: day(27), error: null, message: null, last_send: null,
   projects: [1, 2, 3].map((id) => ({ id, name: `Project ${id}` })), ...extra });
+/** Harbor's lines and the last scan of each: null = never scanned, a day = done then, [day, error, message] = failed then. */
+const harbor = (lines: (null | number | [number, string, string])[], login_set: boolean | null = true) => ({ host: 'harbor.example.org', login_set, lines: lines.map((l, i) => {
+  const [at, error, message] = Array.isArray(l) ? l : [l, null, null];
+  return { image: `harbor.example.org/tools/app-${i}:stable`, scan_id: at && 100 + i, status: at && (error ? 'failed' : 'done'), error, message, finished_at: at && day(at) };
+}) });
 
 type Answers = Record<string, any>;
 /** Nothing set up. A number as an answer is an error status. */
 const NOTHING: Answers = {
   '/v1/meta': { name: 'berite', version: '0.0.0', ai: { enabled: false }, mcp: { enabled: false } },
   '/v1/repos': { repos: [], providers: [git('github', 'github.com', false), git('gitlab', 'gitlab.com', false)] },
-  '/v1/openproject': { enabled: false }, '/v1/taiga': { enabled: false }, '/v1/chat': { server: null },
+  '/v1/openproject': { enabled: false }, '/v1/taiga': { enabled: false }, '/v1/chat': { server: null }, '/v1/registry': { host: null, lines: [], login_set: null },
   '/v1/outbound': { destinations: [] }, '/v1/scans': { scans: [] }, '/v1/findings/counts': { open: 0, kinds: {} },
 };
 /** Some work, two are broken, and some nobody could check yet. */
@@ -79,8 +84,9 @@ test('IN-01 in use on top with the broken ones first, then the rest by section, 
   await expect(names(page, 'Repositories')).toHaveText(['Gitea', 'Forgejo']);
   await expect(names(page, 'Chat')).toHaveText(['Mattermost', 'Matrix']);
   await expect(names(page, 'Cloud')).toHaveText(['Oracle Cloud', 'Kubernetes']);
-  await expect(card(page, 'Harbor')).toContainText('Coming soon');
-  await expect(card(page, 'Harbor').locator('a, button'), 'no steps for what does not exist yet').toHaveCount(0);
+  await expect(names(page, 'Container registries')).toHaveText(['Harbor']);
+  await expect(card(page, 'Harbor').locator('.int-state')).toHaveText('Not set up');
+  await expect(card(page, 'Harbor').getByRole('link')).toHaveAccessibleName('Set up: Harbor');
   await expect(page.locator('.ints-group li')).toHaveCount(17);
   await expect(page.getByRole('group', { name: 'State' }).getByRole('button')).toHaveText(['All 17', 'Connected 3', 'Needs attention 2', 'Not checked 5', 'Not set up 7']);
   await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Integrations 2 need attention' })).toHaveAttribute('aria-current', 'page');
@@ -131,6 +137,13 @@ const STATES: [string, Answers, string, string, string | RegExp][] = [
   ['a refused login', { '/v1/outbound': dest('azure'), '/v1/scans': { scans: [scan(4, { cloud: 'azure', status: 'failed', error: 'cloud_auth' })] } }, 'Azure', 'Needs attention, login not accepted', 'The cloud provider or the cluster rejected the worker’s credentials, or they have expired.'],
   ['a failure from before the login was set', { '/v1/outbound': dest('gcp'), '/v1/scans': { scans: [scan(4, { cloud: 'gcp', status: 'failed', error: 'cloud_not_configured' })] } }, 'Google Cloud', 'Not checked, login set', 'Login set.'],
   ['no worker, so no cloud is known', { '/v1/repos': { repos: [], providers: [git('github', 'github.com', null)] } }, 'Oracle Cloud', 'Not known, no worker has reported yet', 'No worker has reported yet, so it isn’t known whether the login is set.'],
+  ['images nobody scanned yet', { '/v1/registry': harbor([null]) }, 'Harbor', 'Not checked, login set', 'Login set. Berite can’t check it before the first scan.'],
+  ['an image was scanned', { '/v1/registry': harbor([null, 27]) }, 'Harbor', 'Connected, 2 images', 'Harbor let the last scan in.'],
+  ['an image was scanned before the restart', { ...restarted(), '/v1/registry': harbor([20]) }, 'Harbor', 'Not checked, worked on 20 Dec', 'Worked on 20 Dec. Berite has restarted since, so today’s settings aren’t checked yet. The next scan checks them.'],
+  ['a robot account that expired', { '/v1/registry': harbor([20, [27, 'registry_auth', '<b>expired</b>']]) }, 'Harbor', 'Needs attention, login not accepted', 'run docker compose up -d, then scan again. <b>expired</b>'],
+  ['a robot account refused before the restart', { ...restarted(), '/v1/registry': harbor([[27, 'registry_auth', 'x']]) }, 'Harbor', 'Needs attention, login not accepted', 'Berite has restarted since then. The next scan shows whether it works.'],
+  ['Harbor is down', { '/v1/registry': harbor([[27, 'registry_unreachable', 'x']]) }, 'Harbor', 'Needs attention, not reachable', 'Harbor could not be reached'],
+  ['images without a login', { '/v1/registry': harbor([null], false) }, 'Harbor', 'Needs attention, no login', 'The worker has no login for Harbor.'],
   ['a model nobody asked', { '/v1/meta': { ai: { enabled: true, model: 'local-8b' }, mcp: { enabled: false } } }, 'Your model server', 'Not checked, model local-8b', 'Berite doesn’t say whether the model server answers. To test it, select Explain in a finding.'],
   ['MCP on', { '/v1/meta': { ai: { enabled: false }, mcp: { enabled: true } } }, 'Coding agents (MCP)', 'Not checked, turned on', 'Berite doesn’t say whether an agent has ever connected.'],
   ['a server that does not send mcp', { '/v1/meta': { ai: { enabled: false } } }, 'Coding agents (MCP)', 'Not known, its state didn’t load', 'Couldn’t load the server’s settings: the answer has no such field.'],
@@ -232,7 +245,7 @@ test('IN-04 the chosen integration and the filter are in the address; Back close
   await expect(side(page)).toContainText('Last worked');
   await page.goBack();
   await expect(side(page)).toHaveCount(0);
-  for (const id of ['harbor', 'nothing', '__proto__']) {
+  for (const id of ['nothing', '__proto__']) {
     await page.goto(`/app/#/integrations?open=${id}`);
     await expect(page.locator('.ints-group h3').first()).toBeVisible();
     await expect(side(page), id).toHaveCount(0);
@@ -281,7 +294,7 @@ test('IN-06 the steps name settings to copy and never a value, for Compose and H
   await stub(page, NOTHING);
   await open(page);
   const links = page.locator('.ints-group li a');
-  await expect(links).toHaveCount(16);
+  await expect(links).toHaveCount(17);
   for (const id of await links.evaluateAll((l) => l.map((a) => a.id.replace('open-', '')))) {
     await page.goto(`/app/#/integrations?open=${id}`);
     await expect(side(page).getByRole('heading', { level: 3 }), id).toHaveText('Set it up');
@@ -291,6 +304,11 @@ test('IN-06 the steps name settings to copy and never a value, for Compose and H
     expect(env, id).toMatch(/^(BERITE_[A-Z0-9_]+=\n?)+$/);
     expect([run, rest], id).toEqual(['docker compose up -d', []]);
     await side(page).getByRole('button', { name: 'Helm' }).click();
+    if (id === 'harbor') { // the chart can't do it yet
+      await expect(side(page).locator('ol')).toHaveText('Not possible yet: Berite on Kubernetes can’t scan images from Harbor.');
+      await expect(side(page).locator('.copy')).toHaveCount(0);
+      continue;
+    }
     for (const block of await side(page).locator('.copy pre').allTextContents()) expect(block, id).toMatch(/^((BERITE_[A-Z0-9_]+=|[a-z0-9-]+\.(pem|json)|k8s-token|[a-z]+\.[A-Za-z0-9]+)(\n|$))+$/);
     await expect(side(page).locator('ol')).toContainText('helm upgrade');
   }
@@ -310,6 +328,15 @@ test('IN-06 the steps name settings to copy and never a value, for Compose and H
   await side(page).getByRole('button', { name: 'Helm' }).click();
   await page.goto('/app/#/integrations?open=aws');
   await expect(side(page).locator('ol')).toContainText('Add aws to cloud.providers.');
+  await side(page).getByRole('button', { name: 'Compose', exact: true }).click();
+  await page.goto('/app/#/integrations?open=harbor');
+  await expect(side(page).locator('ol > li > p')).toHaveText([
+    /^Make a robot account in the Harbor project\./, 'Fill in these lines in .env. Add the ones that aren’t there yet.',
+    'In BERITE_SCAN_REGISTRY_IMAGES, list each image as <project>/<repository>:<tag>, without Harbor’s address, for example tools/app:stable,tools/api:v2.*. Name the tag you deploy.',
+    'In BERITE_SCAN_REGISTRY_USER, put the robot’s name in single quotes, for example \'robot$tools+berite\'. Without them, Compose reads $tools as a variable and cuts the name to robot+berite, and Harbor refuses the login.',
+    'Add registry to the COMPOSE_PROFILES line in .env. If there is none, or only one that starts with #, add COMPOSE_PROFILES=registry.', 'Restart Berite.',
+  ]);
+  await expect(side(page).locator('.copy pre').first()).toHaveText('BERITE_SCAN_REGISTRY_URL=\nBERITE_SCAN_REGISTRY_IMAGES=\nBERITE_SCAN_REGISTRY_USER=\nBERITE_SCAN_REGISTRY_PASSWORD=');
 });
 
 test('IN-07 a test for OpenProject and Taiga only: it asks the worker, waits for the answer and says what came of it', async ({ page }) => {
@@ -427,7 +454,7 @@ for (const nav of ['open', 'closed']) {
     };
     for (const [width, height] of [[1440, 900], [390, 844]]) {
       await page.setViewportSize({ width, height });
-      for (const id of ['', 'taiga', 'openproject', 'oci', 'mattermost']) {
+      for (const id of ['', 'taiga', 'openproject', 'oci', 'mattermost', 'harbor']) {
         await page.goto('about:blank');
         await open(page, `#/integrations${id && `?open=${id}`}`);
         await clean(`${width} ${id}`);
@@ -486,6 +513,11 @@ test('IN-14 "Fix it" names the setting that is wrong, and is not there when no s
     ['a room to invite the bot to', alert('matrix', 'chat_not_joined'), 'Matrix', '', 'invite the bot'],
     ['no alert token: Zulip needs all three', { '/v1/chat': chat('zulip', { on: false, token_set: false }) }, 'Zulip', 'BERITE_CHAT_ALERT_TOKEN=\nBERITE_CHAT_ALERT_BOT=\nBERITE_CHAT_ALERT_CHANNEL=', 'Make two bots in Zulip'],
     ['a token and no alert room', { '/v1/chat': chat('matrix', { on: false }) }, 'Matrix', 'BERITE_CHAT_ALERT_CHANNEL=', 'The worker has no BERITE_CHAT_ALERT_CHANNEL'],
+    ['a refused robot account', { '/v1/registry': harbor([[27, 'registry_auth', 'x']]) }, 'Harbor', 'BERITE_SCAN_REGISTRY_USER=\nBERITE_SCAN_REGISTRY_PASSWORD=', 'put the robot’s name in single quotes'],
+    ['Harbor or its storage is away', { '/v1/registry': harbor([[27, 'registry_unreachable', 'x']]) }, 'Harbor', 'BERITE_SCAN_REGISTRY_URL=\nBERITE_SCAN_REGISTRY_STORAGE_URL=', 'Check these lines in .env.'],
+    ['Harbor’s certificate', { '/v1/registry': harbor([[27, 'registry_cert', 'x']]) }, 'Harbor', 'BERITE_SCAN_REGISTRY_CA_FILE=', 'Check this line in .env.'],
+    ['Harbor without an image', { '/v1/registry': harbor([]) }, 'Harbor', 'BERITE_SCAN_REGISTRY_IMAGES=', 'list each image as <project>/<repository>:<tag>'],
+    ['one of three settings, and Harbor’s message says which', { '/v1/registry': harbor([[27, 'registry_not_configured', 'add registry to COMPOSE_PROFILES']]) }, 'Harbor', '', 'add registry to COMPOSE_PROFILES'],
   ] as [string, Answers, string, string, string][]) {
     for (const k of Object.keys(answers)) delete answers[k];
     Object.assign(answers, NOTHING, over);
@@ -508,7 +540,9 @@ test('the pictures of the page, when BERITE_E2E_OUT is set', async ({ page }) =>
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme });
       for (const [name, answers, hash] of [['broken', MIXED, '?open=taiga'], ['mixed', MIXED, ''], ['nothing', NOTHING, ''], ['git-not-checked', MIXED, '?open=github'], ['chat-change', MIXED, '?open=mattermost'],
-        ['ticket-failed', { ...MIXED, '/v1/openproject': tool('openproject', { last_send: { status: 'failed', error: 'openproject_auth', at: day(28) } }) }, '?open=openproject']] as const) {
+        ['ticket-failed', { ...MIXED, '/v1/openproject': tool('openproject', { last_send: { status: 'failed', error: 'openproject_auth', at: day(28) } }) }, '?open=openproject'],
+        ['harbor-new', MIXED, '?open=harbor'], ['harbor-connected', { ...MIXED, '/v1/registry': harbor([27, 26, 27]) }, '?open=harbor'],
+        ['harbor-refused', { ...MIXED, '/v1/registry': harbor([20, [27, 'registry_auth', 'Harbor refused the login (HTTP 401)']]) }, '?open=harbor']] as const) {
         await page.unrouteAll();
         await stub(page, answers);
         await page.goto('about:blank');

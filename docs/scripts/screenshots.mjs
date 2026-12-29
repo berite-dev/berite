@@ -46,7 +46,8 @@ if ((!only.length || only.some((n) => n.startsWith('triage'))) && !findings.some
 // getters, so named shots need only their own scans (triage-ignore-file needs just a repo with a .beriteignore)
 const S = {
   get code() { return scan((s) => s.path === 'nodegoat', 'nodegoat') },
-  get image() { return scan((s) => s.image, 'an image') },
+  get image() { return scan((s) => s.image && s.type === 'scan', 'an image') },
+  get registry() { return scan((s) => s.type === 'registry' && s.registry.pushed_at, 'an image from Harbor, listed with a pattern') },
   get dast() { return scan((s) => s.target, 'a web app') },
   get cloud() { return scan((s) => s.cloud, 'a cloud account') },
   get azure() { return scan((s) => s.cloud === 'azure', 'an Azure subscription') },
@@ -135,6 +136,7 @@ const SHOTS = {
   get 'scan-gaps'() { return [`/scans/${S.gaps.id}`, ['.kpis', '.gaps']] },
   get 'scan-exports'() { return [`/scans/${S.code.id}`, ['.pair']] },
   get 'scan-image'() { return [`/scans/${S.image.id}`, ['.crumb', '.pair']] },
+  get 'scan-registry'() { return [`/scans/${S.registry.id}`, ['.crumb', '.pair'], null, ['[aria-labelledby="details-h"]']] }, // on a phone the exports come before the image's details
   get 'scan-cloud'() { return [`/scans/${S.cloud.id}`, ['.crumb', '.pair'], null, ['.pair']] }, // on a phone the coverage gaps sit between them
   get 'scan-cloud-azure'() { return [`/scans/${S.azure.id}`, ['.crumb', '.pair'], null, ['.pair']] },
   get 'scan-pr'() { return [`/scans/${S.pr.id}`, ['.crumb', '.kpis']] },
@@ -185,7 +187,7 @@ for (const scheme of ['dark', 'light']) for (const [suffix, width, height, devic
       if (!boxes.length) fail(`${name}: nothing of ${crop} is visible at ${width}`)
       const top = Math.max(0, Math.min(...boxes.map((b) => b.y)) - 4) // 4, not 16: more would cut the line above in half
       const x = Math.max(0, Math.min(...boxes.map((b) => b.x)) - 16) // no empty page menu or margins
-      clip = { x, y: top, width: Math.min(width, Math.max(...boxes.map((b) => b.x + b.width)) + 16) - x, height: Math.min(1200, Math.max(...boxes.map((b) => b.y + b.height)) + 16 - top) }
+      clip = { x, y: top, width: Math.min(width, Math.max(...boxes.map((b) => b.x + b.width)) + 16) - x, height: Math.min(1300, Math.max(...boxes.map((b) => b.y + b.height)) + 16 - top) }
     }
     const png = await page.screenshot({ clip, animations: 'disabled', caret: 'hide' })
     const file = new URL(`${name}${suffix}-${scheme}.webp`, out)

@@ -42,9 +42,10 @@ func (s *Service) saving(ctx context.Context, scanID int64) error {
 
 // Progress labels of the steps that are no scanner but take real time.
 const (
-	cloneStep   = "Clone"
-	imageExport = "Image export"
-	importStep  = "SARIF import"
+	cloneStep     = "Clone"
+	imageExport   = "Image export"
+	imageDownload = "Image download"
+	importStep    = "SARIF import"
 )
 
 // planned is the number of checks an attempt of each scan type runs: repo/PR = Clone +
@@ -57,7 +58,7 @@ func planned(typ, names string, cloud, image, target, ref *string) int {
 	case typ == "sbom":
 		return 4 // Syft (the SPDX export), Grype, OSV-Scanner, Grant
 	case image != nil:
-		return 8 // Image export, Syft, Gitleaks, Betterleaks, Trivy, Crypto inventory, Grype, OSV-Scanner
+		return 8 // Image export or download, Syft, Gitleaks, Betterleaks, Trivy, Crypto inventory, Grype, OSV-Scanner
 	case target != nil:
 		return strings.Count(names, ",") + 1 // ZAP, Nuclei, then the Artemis and active Nuclei runs it has
 	case ref != nil:

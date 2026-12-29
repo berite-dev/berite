@@ -20,10 +20,10 @@ async function load() {
 }
 load()
 
-// "Not checked" also holds what isn't known: both are the ones Berite can say nothing about. "Not set up" also holds what is
-// coming soon, so each card is in one filter and the numbers add up to All
+// "Not checked" also holds what isn't known: both are the ones Berite can say nothing about. So each card is in one filter
+// and the numbers add up to All
 const FILTERS = [['', 'All'], ['connected', 'Connected'], ['attention', 'Needs attention'], ['unchecked', 'Not checked'], ['off', 'Not set up']]
-const matches = (i, f) => !f || i.state === f || (f === 'unchecked' && i.state === 'unknown') || (f === 'off' && i.state === 'soon')
+const matches = (i, f) => !f || i.state === f || (f === 'unchecked' && i.state === 'unknown')
 const filter = computed(() => (FILTERS.some(([f]) => f === route.query.state) ? route.query.state : ''))
 const setFilter = (state) => router.replace({ query: { ...route.query, state: state || undefined } })
 const count = (f) => integrations.value.filter((i) => matches(i, f)).length
@@ -40,7 +40,7 @@ const groups = computed(() => [
 ].filter(([, , , list]) => list.length))
 const word = (i) => (i.state === 'off' ? 'Set up' : i.state === 'attention' && i.fix ? 'Fix' : 'Details')
 
-const chosen = computed(() => integrations.value?.find((i) => i.id === route.query.open && i.docs))
+const chosen = computed(() => integrations.value?.find((i) => i.id === route.query.open))
 const how = ref('env')
 const link = (id) => ({ query: { ...route.query, open: id } })
 const close = () => router.replace(link(undefined))
@@ -78,10 +78,10 @@ watch(() => !!integrations.value, (ok) => { if (ok && chosen.value) nextTick(() 
           <h2 :id="`int-${id}`">{{ name }}</h2>
           <p v-if="line" class="muted">{{ line }}</p>
           <ul>
-            <li v-for="i in list" :key="i.id" :class="{ chosen: i === chosen, soon: i.state === 'soon' }">
+            <li v-for="i in list" :key="i.id" :class="{ chosen: i === chosen }">
               <div class="card-top">
                 <h3>{{ i.name }}</h3>
-                <RouterLink v-if="i.docs" :id="`open-${i.id}`" class="btn" :to="link(i.id)" :aria-label="`${word(i)}: ${i.name}`" :aria-current="i === chosen ? 'true' : null">{{ word(i) }}</RouterLink>
+                <RouterLink :id="`open-${i.id}`" class="btn" :to="link(i.id)" :aria-label="`${word(i)}: ${i.name}`" :aria-current="i === chosen ? 'true' : null">{{ word(i) }}</RouterLink>
               </div>
               <p class="muted">{{ i.text }}</p>
               <IntegrationState :of="i" fact />

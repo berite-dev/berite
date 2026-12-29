@@ -22,7 +22,7 @@ func TestNoImagesOnKubernetes(t *testing.T) {
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "not available with BERITE_SANDBOX=kubernetes") {
 		t.Errorf("POST image scan: %d %s", w.Code, w.Body)
 	}
-	err := s.runImage(context.Background(), 1, "alpine:3.20")
+	err := s.runImage(context.Background(), 1, "alpine:3.20", "")
 	if ce := (*classErr)(nil); !errors.As(err, &ce) || !errors.Is(err, queue.ErrNoRetry) || !strings.Contains(err.Error(), "kubernetes") {
 		t.Errorf("runImage: %v", err)
 	}

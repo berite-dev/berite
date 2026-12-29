@@ -32,8 +32,8 @@ You set these once during the [install](install.md).
 | `SCAN_UID`, `SCAN_GID` | The user and group the `worker`, `dbupdate` and `docker-guard` run as: the owner of `BERITE_SCAN_ROOT`. Never root. |
 | `DOCKER_GID` | The group that owns the Docker socket (`stat -c %g /var/run/docker.sock`). Only `docker-guard` and `docker-proxy` get it. |
 | `DOCKER_SOCKET` | Host path of the Docker socket. Default `/var/run/docker.sock`; for rootless Docker, `$XDG_RUNTIME_DIR/docker.sock`. |
-| `BERITE_REGISTRY` | Where Compose gets Berite's images: `ghcr.io/berite-dev/` in `.env.example`, with the slash at the end. Empty: Compose [builds them](install.md#build-the-images-yourself). |
-| `COMPOSE_PROFILES` | Turns on optional parts: `git` for [repository scans](../use/repositories/index.md), `cloud` for [cloud accounts](../use/cloud-accounts.md) and [clusters](../use/kubernetes.md) with their scanners, `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), `taiga` for [Send to Taiga](#taiga), `chat` for [chat alerts](#chat), comma-separated for more than one (`git,cloud,ai`). |
+| `BERITE_REGISTRY` | Where Compose gets Berite's own images, not the registry it scans (`BERITE_SCAN_REGISTRY_URL`): `ghcr.io/berite-dev/` in `.env.example`, with the slash at the end. Empty: Compose [builds them](install.md#build-the-images-yourself). |
+| `COMPOSE_PROFILES` | Turns on optional parts: `git` for [repository scans](../use/repositories/index.md), `cloud` for [cloud accounts](../use/cloud-accounts.md) and [clusters](../use/kubernetes.md) with their scanners, `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), `taiga` for [Send to Taiga](#taiga), `chat` for [chat alerts](#chat), `registry` for [images from Harbor](#images-from-harbor), comma-separated for more than one (`git,cloud,ai`). |
 
 ## Server
 
@@ -60,7 +60,7 @@ You set these once during the [install](install.md).
 | `BERITE_SAST_MIN_SEVERITY` | worker | `medium` | Lowest severity a code finding from Bandit, gosec or Opengrep needs to be stored: `low`, `medium` or `high`. Lower results are only counted. Doesn't apply to SARIF imports, nor to Opengrep's IaC findings (stored at every severity, like Trivy's). |
 | `BERITE_LICENSE_DENY` | worker | `BUSL-1.1,SSPL-1.0,Elastic-2.0,Commons-Clause` | Licences that make a medium finding, comma-separated SPDX ids. Empty means the default; a single `,` denies nothing. |
 | `BERITE_GO_MODCACHE` | worker, docker-guard | empty (off) | Absolute host path of a Go module cache, the folder `go env GOMODCACHE` prints (for example `/home/you/go/pkg/mod`). The Go code check, the Go reachability check and the licence check then read it read-only, offline, so Go modules whose dependencies are in it are fully checked and their licences are read. Berite never downloads into it: run `go mod download` in a project on the host to fill it. Every scan, including repository and pull request scans, can read every module in it, and a scanned project's `go.mod` can reference any of them, so code-check gaps can quote their constants. Use a cache that holds only the modules of the projects Berite scans, for example `/srv/berite/gomod` filled with `GOMODCACHE=/srv/berite/gomod go mod download` in each project; `docker-guard` refuses a folder without `cache/download`, and Compose refuses to start when the path doesn't exist. |
-| `BERITE_IMAGE_MAX_BYTES` | worker | `8589934592` (8 GiB) | Largest container image an image scan takes, checked on the export and on the unpacked layers. Bigger fails with `image_too_large`. Not passed by Compose. |
+| `BERITE_IMAGE_MAX_BYTES` | worker | `8589934592` (8 GiB) | Largest container image an image scan takes, checked on the export and on the unpacked layers, and for an [image from Harbor](#images-from-harbor) also on the compressed layers before the download. Bigger fails with `image_too_large`. Not passed by Compose. |
 | `BERITE_IMAGE_MAX_FILES` | worker | `500000` | Most files an image's layers may hold together. More fails with `image_too_large`. Not passed by Compose. |
 
 ## Web apps (DAST)
@@ -124,6 +124,24 @@ Off until you set credentials. Read [Cloud accounts](../use/cloud-accounts.md) f
 | `BERITE_CLOUD_PROXY` | worker | `http://cloud-proxy:3128` in Compose | The allow-list proxy the cloud scanner goes through. A provider with an endpoint setting doesn't use it. |
 
 An endpoint setting is only a scheme, a host and a port from 1 to 65535 (or none): no path, query, user or fragment. It is for an emulator container on `BERITE_CLOUD_NETWORK`: that provider's scans reach it directly, never through `cloud-proxy`. Nothing outside that network can be reached, so a real cloud endpoint or a store on your LAN fails the scan with `cloud_unreachable`. Every container attached to that network can be reached by those scans. The worker refuses to start when an endpoint setting has the wrong form or lacks its credentials, when `BERITE_AZURE_CA_FILE` or `BERITE_OCI_CA_FILE` is set without its endpoint setting or holds no PEM certificate, when the GCP key file is not a service account key or its `token_uri` is neither Google's (`https://oauth2.googleapis.com/token`) nor, with `BERITE_GCP_ENDPOINT_URL`, under that endpoint, or when only some OCI settings are set, an OCID or the region has the wrong form, or the OCI key file is not an unencrypted PEM RSA private key. The messages are in [Troubleshooting](troubleshooting.md#the-worker-or-api-doesnt-start).
+
+## Images from Harbor
+
+Off until you set `BERITE_SCAN_REGISTRY_URL` (`BERITE_REGISTRY` is where Compose gets Berite's own images). Then Berite scans the images you list from your Harbor registry. Read [Images from a Harbor registry](../use/registries.md) first: it needs a robot account that can only read, and each line must name the tag you deploy. Docker Compose only.
+
+A download container fetches each image. It reaches Harbor only through `fetch-proxy`, which lets through the host and port of `BERITE_SCAN_REGISTRY_URL` and `BERITE_SCAN_REGISTRY_STORAGE_URL` and nothing else. Turn it on with `registry` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,registry` (a second line replaces the first).
+
+| Setting | Service | Default | What it does |
+|---|---|---|---|
+| `BERITE_SCAN_REGISTRY_URL` | api, worker, fetch-proxy | empty (off) | Your Harbor, `https://host[:port]` with no path, for example `https://harbor.example.com`. `http://`, a path, a user name or password, a query and a fragment are refused. |
+| `BERITE_SCAN_REGISTRY_IMAGES` | api, worker | empty | The images to watch: at most 100 lines `<project>/<repository>:<tag>`, comma-separated, without Harbor's address, for example `tools/app:stable,tools/api:v2.*`. With `*` or `?` in the tag, Berite takes the matching tag that was pushed last. A line without a tag is refused. Needs `BERITE_SCAN_REGISTRY_URL`. |
+| `BERITE_SCAN_REGISTRY_USER`, `BERITE_SCAN_REGISTRY_PASSWORD` | worker | empty | The name and secret of the robot account. Set both or neither; half set, the worker refuses to start. The name has a `$`, so put it in single quotes: `'robot$tools+berite'`. Only the worker gets them, and passes them to the download container in a file that exists only while it runs. They are never logged, stored or returned by the API. |
+| `BERITE_SCAN_REGISTRY_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your Harbor's HTTPS certificate, for example `/etc/berite/harbor-ca.pem`. Trusted only for downloads from Harbor and its storage, next to the public CAs. Needs `BERITE_SCAN_REGISTRY_URL`. Certificates only: a file that also holds a private key is refused. Compose mounts it read-only at the same path. |
+| `BERITE_SCAN_REGISTRY_STORAGE_URL` | api, fetch-proxy | empty | Only if Harbor sends downloads on to its S3 storage: that storage's `https://host[:port]`. See [If Harbor stores images in S3](../use/registries.md#if-harbor-stores-images-in-s3). |
+| `BERITE_FETCH_NETWORK` | worker, docker-guard | `berite_fetch` | The internal Docker network the download container joins. Compose creates it. |
+| `BERITE_FETCH_PROXY` | worker | `http://fetch-proxy:3128` in Compose | The allow-list proxy downloads go through. Compose sets it. |
+
+**What leaves your machine:** requests for the listed images, with the robot's login, to your Harbor. The host is listed in [What leaves your network](outbound.md).
 
 ## AI assist
 
@@ -202,7 +220,7 @@ Alerts run on the worker's third database connection, which OpenProject also use
 
 ## Scanner images
 
-The worker starts these images for each scan, and `docker-guard` starts no others. Compose downloads or builds them and sets each variable for both, so you only change them when you build your own image. With `BERITE_REGISTRY` set, each default below starts with it. Each must match the image of the Compose service with the same scanner name. The worker never pulls an image: a missing one fails the scan with `sandbox_error`.
+The worker starts these images for each scan, and `docker-guard` starts no others. Compose downloads or builds them and sets each variable for both, so you only change them when you build your own image. With `BERITE_REGISTRY` set, each default below starts with it. Each must match the image of the Compose service with the same scanner name. The worker never pulls these images: a missing one fails the scan with `sandbox_error`.
 
 | Setting | Compose default |
 |---|---|
@@ -223,8 +241,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_GIT_IMAGE` | `berite-git:2.56.1` |
 | `BERITE_PROWLER_IMAGE` | `berite-prowler:5.55.0-b1` (only with `cloud` in `COMPOSE_PROFILES`) |
 | `BERITE_KUBESCAPE_IMAGE` | `berite-kubescape:4.0.23-b1` (only with `cloud` in `COMPOSE_PROFILES`) |
-
-<!-- Not used yet (images from a registry): `BERITE_FETCH_IMAGE`, `BERITE_FETCH_NETWORK`, `BERITE_HARBOR_URL`, `BERITE_HARBOR_STORAGE_URL` -->
+| `BERITE_FETCH_IMAGE` | `berite-fetch:0.22.1-b2`, which downloads [images from Harbor](#images-from-harbor) (only with `registry` in `COMPOSE_PROFILES`) |
 
 `BERITE_OPENGREP_RULES` (worker, not passed by Compose) mounts a folder of code rules over the image's own, for rule development; see [Adding a code rule](../contribute/rules.md).
 
@@ -232,7 +249,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 
 `DATABASE_URL` is the PostgreSQL connection string. Compose builds one per service from the passwords above, so you don't set it yourself in a Compose install.
 
-Compose also sets `BERITE_PROXY_ROLE` and `BERITE_CLOUD_PROVIDERS` on the proxy containers itself, gives `ai-proxy` only `BERITE_AI_BASE_URL`, and `git-api-proxy` only the Git host URLs, `BERITE_OPENPROJECT_URL`, `BERITE_TAIGA_URL` and `BERITE_CHAT_URL`. Leave them alone.
+Compose also sets `BERITE_PROXY_ROLE` and `BERITE_CLOUD_PROVIDERS` on the proxy containers itself, gives `ai-proxy` only `BERITE_AI_BASE_URL`, `fetch-proxy` only `BERITE_SCAN_REGISTRY_URL` and `BERITE_SCAN_REGISTRY_STORAGE_URL`, and `git-api-proxy` only the Git host URLs, `BERITE_OPENPROJECT_URL`, `BERITE_TAIGA_URL` and `BERITE_CHAT_URL`. Leave them alone.
 
 ## On Kubernetes
 
@@ -296,4 +313,4 @@ The first six are required; with your own PostgreSQL, `POSTGRES_PASSWORD` isn't 
 
 The chart sets these itself; leave them alone. `BERITE_SANDBOX` set to `kubernetes` makes the worker and `dbupdate` start scanners as pods, with `BERITE_SANDBOX_CLIENT`, `BERITE_SANDBOX_NAMESPACE`, `BERITE_NODE_NAME` and `BERITE_SCAN_ROOT_CLAIM` to say who and where. The worker sets `BERITE_STDOUT` and `BERITE_STDERR` in each scanner pod. `BERITE_SITE=off` makes the api serve the app only. The data folders, the proxies and the networks (`git`, `cloud` and `dast`, which are NetworkPolicies here) are fixed.
 
-Not available on Kubernetes: `BERITE_GO_MODCACHE` and `BERITE_OPENGREP_RULES` (the worker refuses to start with them), the image scan settings, and `BERITE_CLOUD_MIN_INTERVAL`, which keeps its default.
+Not available on Kubernetes: `BERITE_GO_MODCACHE` and `BERITE_OPENGREP_RULES` (the worker refuses to start with them), the image scan settings, the settings for [images from Harbor](#images-from-harbor), and `BERITE_CLOUD_MIN_INTERVAL`, which keeps its default.
