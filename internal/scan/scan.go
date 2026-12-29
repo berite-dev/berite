@@ -1057,6 +1057,22 @@ func (s *Service) dropStaged(id int64) {
 	}
 }
 
+// RemoveTokens deletes the token files a killed worker left in CloneDir; their scans' own cleanup may come much later.
+// Only before the first job: it can't tell a leftover from a running clone's file.
+func (s *Service) RemoveTokens() {
+	ents, err := os.ReadDir(s.CloneDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) { // the first clone makes it
+		slog.Error("leftover token files not deleted", "err", err)
+	}
+	for _, e := range ents {
+		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".token") {
+			if err := os.Remove(filepath.Join(s.CloneDir, e.Name())); err != nil {
+				slog.Error("leftover token file not deleted", "err", err)
+			}
+		}
+	}
+}
+
 // cleanup removes what an attempt of scan id leaves on disk: the clone, its token file and the tracked-files copy.
 func (s *Service) cleanup(id int64) {
 	n := strconv.FormatInt(id, 10)

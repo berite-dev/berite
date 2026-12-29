@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -347,6 +348,70 @@ func TestExportRoutesDone(t *testing.T) {
 		{ids["queued"] + "/sbom", "Bearer tok", 404, ""}, // retry pending
 		{ids["failed"] + "/sbom", "Bearer tok", 404, ""},
 	})
+}
+
+// The worker's start deletes the token files a killed worker left in BERITE_CLONE_DIR and nothing else; one it can't
+// delete is logged without its content and doesn't stop the start. Needs a throwaway Postgres (DATABASE_URL).
+func TestWorkerStartRemovesTokens(t *testing.T) {
+	if os.Getenv("DATABASE_URL") == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := run(ctx, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+	dir, target := t.TempDir(), filepath.Join(t.TempDir(), "target")
+	token, link := filepath.Join(dir, "7.token"), filepath.Join(dir, "8.token")
+	stay := []string{filepath.Join(dir, "7", "a.token"), filepath.Join(dir, "7.token.txt"), target}
+	os.Mkdir(filepath.Join(dir, "7"), 0o700)
+	for _, p := range append(stay, token) {
+		if err := os.WriteFile(p, []byte("made-up"), 0o400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(dir, "9.token") // a folder os.Remove could delete
+	os.Mkdir(empty, 0o700)
+
+	t.Setenv("BERITE_CLONE_DIR", dir)
+	// a pair the worker refuses after it has tidied up: this start takes no job and needs no Docker
+	t.Setenv("BERITE_SANDBOX", "kubernetes")
+	t.Setenv("BERITE_OPENGREP_RULES", dir)
+	start := func() {
+		t.Helper()
+		if err := run(ctx, "worker"); err == nil || !strings.Contains(err.Error(), "BERITE_OPENGREP_RULES are host dirs") {
+			t.Fatalf("worker start: %v", err)
+		}
+	}
+	start()
+	if _, err := os.Lstat(token); !os.IsNotExist(err) {
+		t.Errorf("leftover token file after the start: %v", err)
+	}
+	for _, p := range append(stay, link, empty) {
+		if _, err := os.Stat(p); err != nil {
+			t.Error(err)
+		}
+	}
+
+	if os.Getuid() == 0 {
+		return // root can delete from a read-only folder
+	}
+	if err := os.WriteFile(token, []byte("made-up"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(dir, 0o500)
+	defer os.Chmod(dir, 0o700)
+	var buf strings.Builder
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+	start()
+	if out := buf.String(); !strings.Contains(out, token) || strings.Contains(out, "made-up") {
+		t.Errorf("log: %s", out)
+	}
 }
 
 // BERITE_RESCAN_INTERVAL: empty = off, a Go duration >= 1m, anything else refuses to start.
