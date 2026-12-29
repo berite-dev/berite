@@ -1,7 +1,7 @@
 # On every push to main, release-please reads the commit messages since the last release and keeps one
 # release pull request up to date: the next version (fix = patch, feat = minor, and before 1.0 a breaking
 # change = minor), CHANGELOG.md and every version string marked x-release-please-version. Merging that
-# pull request creates the tag and the GitHub Release, then images.yml publishes the images for that tag.
+# pull request creates the tag and the GitHub Release, then images.yml publishes and signs the images for that tag.
 # GitHub runs no workflows on a pull request opened with this token, so the required checks don't start
 # on their own: close and reopen the release pull request before merging it.
 name: Release
@@ -41,6 +41,7 @@ jobs:
     permissions:
       contents: write # uploads berite-images.yaml to the release
       packages: write # pushes to ghcr.io
+      id-token: write # signs the images; only the job "sign" in images.yml takes it
     uses: ./.github/workflows/images.yml
     with:
       tag: ${{ needs.release.outputs.tag_name }}
