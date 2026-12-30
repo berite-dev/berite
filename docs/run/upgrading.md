@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Upgrading
@@ -8,10 +8,7 @@ This page is for Docker Compose. On Kubernetes, see [Upgrade with Helm](helm/upg
 
 An upgrade is: back up, get the new source, rebuild, update the vulnerability data. The database schema updates itself: every start runs the `migrate` job before `api` and `worker`, and those two refuse to start on an old schema.
 
-We tested steps 2 to 4 on an upgrade from 0.5.3 to 0.5.5, which went through [Upgrade to PostgreSQL 19](#upgrade-to-postgresql-19): every scan and finding, the ignored findings with their reasons and notes, and the API token came across unchanged.
-
-!!! warning "Not verified yet"
-    The upgrade tests on this page rebuilt only the app and database images in step 4, not every image, and skipped step 5: they used a local copy of the vulnerability data.
+We tested the steps below on an upgrade from 0.16.1 to 0.17.0 with the published images, and the way back: every scan, finding and repository and the ignored findings came across unchanged, and the same scans again found nothing new and closed nothing.
 
 1. [Back up](backups.md) the database and `.env`.
 2. Get the new version:
@@ -43,6 +40,18 @@ We tested steps 2 to 4 on an upgrade from 0.5.3 to 0.5.5, which went through [Up
     ```sh
     docker compose run --rm dbupdate
     ```
+
+## Go back to the version before
+
+Check out the version you came from and start it. Your scans and findings stay, also those from after the upgrade:
+
+```sh
+git checkout <old version>
+docker compose pull
+docker compose up -d --wait
+```
+
+If you had already run step 5, run `docker compose run --rm dbupdate` again too: a version can expect other data. We tested this from 0.17.0 to 0.16.1. If the old version doesn't start on the new database, [restore the backup](backups.md) from step 1.
 
 **Before you go back to 0.17.0 or older** after scanning [images from Harbor](../use/registries.md), empty `BERITE_RESCAN_INTERVAL`: those versions look for the image in the server's Docker, and if it has one of the same name, that scan can mark the Harbor image's findings fixed.
 
