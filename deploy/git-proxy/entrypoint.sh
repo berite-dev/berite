@@ -19,8 +19,9 @@
 #                    <vault>-management.kms.<region> (a vault's keys), idcs-<32 hex>.identity (identity domains)
 #              kubernetes  exactly BERITE_K8S_URL's host:port, for Kubescape: that cluster's API server
 #   fetch    = the download of registry images: only the host:port of BERITE_SCAN_REGISTRY_URL [+ that of
-#              BERITE_SCAN_REGISTRY_STORAGE_URL, where Harbor redirects downloads to]. No BERITE_SCAN_REGISTRY_URL =
-#              deny everything. It never gets the login.
+#              BERITE_SCAN_REGISTRY_STORAGE_URL, where a registry redirects downloads to] [+ for AWS ECR its region's API,
+#              which gives the password, and the one S3 bucket with its layers]. No BERITE_SCAN_REGISTRY_URL = deny
+#              everything. It never gets the login.
 #   ai       = the worker's AI calls: only BERITE_AI_BASE_URL's host:port, as plain-HTTP requests for an http:// URL or
 #              as CONNECT for an https:// one (never both). Empty = deny everything. It never gets the API key.
 # Matching is case-insensitive on the whole request target, so plain-HTTP requests ("http://…", except ai's own rule),
@@ -41,6 +42,8 @@ forge() {
   case "$hp" in *:*) p=${hp##*:} ;; esac
   case "$host" in "" | *[!A-Za-z0-9.-]* | .* | *.) echo "git-proxy: bad host in $1" >&2; exit 1 ;; esac
   case "$p" in "" | *[!0-9]*) echo "git-proxy: bad port in $1" >&2; exit 1 ;; esac
+  # DNS's limit. Tinyproxy reads a filter line of over 511 characters as two, and the second half matches other hosts.
+  [ ${#host} -le 253 ] || { echo "git-proxy: the host in $1 is over 253 characters" >&2; exit 1; }
   echo "^$(esc "$host"):$p\$" >> /tmp/filter
   allow="$allow $host:$p"
   case " $ports " in *" $p "*) ;; *) ports="$ports $p" ;; esac
@@ -120,6 +123,11 @@ elif [ "$role" = fetch ]; then
   : > /tmp/filter
   if [ -n "${BERITE_SCAN_REGISTRY_URL:-}" ]; then
     forge BERITE_SCAN_REGISTRY_URL "$BERITE_SCAN_REGISTRY_URL"
+    region=$(printf %s "$host" | tr A-Z a-z | sed -nE 's/^[0-9]{12}\.dkr\.ecr\.([a-z]{2}(-[a-z]+)+-[0-9]+)\.amazonaws\.com$/\1/p')
+    if [ -n "$region" ]; then # AWS ECR; deploy/fetch and internal/scan have the same rule
+      forge BERITE_SCAN_REGISTRY_URL "https://api.ecr.$region.amazonaws.com"
+      forge BERITE_SCAN_REGISTRY_URL "https://prod-$region-starport-layer-bucket.s3.$region.amazonaws.com"
+    fi
     [ -z "${BERITE_SCAN_REGISTRY_STORAGE_URL:-}" ] || forge BERITE_SCAN_REGISTRY_STORAGE_URL "$BERITE_SCAN_REGISTRY_STORAGE_URL"
   fi
 else

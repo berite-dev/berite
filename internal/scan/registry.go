@@ -27,7 +27,7 @@ import (
 	"github.com/berite-dev/berite/internal/web"
 )
 
-// Images from a registry (Harbor, Gitea or Forgejo): each line of BERITE_SCAN_REGISTRY_IMAGES is one thing Berite watches.
+// Images from a registry (Harbor, Gitea, Forgejo, AWS ECR): each line of BERITE_SCAN_REGISTRY_IMAGES is one thing Berite watches.
 
 // maxRegistryLines: the worker runs one scan at a time and scheduled lines last, so with more of them one round could
 // take over a day.

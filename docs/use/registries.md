@@ -6,7 +6,7 @@ revision_date: 2026-12-30
 
 Berite can watch images in your [Harbor](https://goharbor.io), [Gitea](https://about.gitea.com) or [Forgejo](https://forgejo.org) registry. You list them in the settings. Berite downloads each one as a file, runs the checks of a [container image scan](container-images.md) on it, and can look again on a schedule. It never starts the image and never loads it into Docker.
 
-This works only when Berite runs with **Docker Compose**. Berite on Kubernetes can't scan images from a registry yet. [Azure and Oracle](#azure-and-oracle) work too, with fixed tags only.
+This works only when Berite runs with **Docker Compose**. Berite on Kubernetes can't scan images from a registry yet. [AWS, Azure and Oracle](#aws-azure-and-oracle) work too, with fixed tags only.
 
 ## Name the tag you deploy
 
@@ -95,7 +95,7 @@ A line is `<project or owner>/<image>:<tag>`, without the registry's address. In
 
     - **`BERITE_SCAN_REGISTRY_URL`:** the registry's address, for example `https://harbor.example.com`. Only `https://`, the host and, if it isn't 443, the port.
     - **`BERITE_SCAN_REGISTRY_IMAGES`:** your lines, with a comma between two, for example `tools/app:stable,tools/api:v2.*`.
-    - **`BERITE_SCAN_REGISTRY_USER`:** on Harbor, the robot account's name in single quotes, for example `'robot$tools+berite'`. Without them, Compose reads `$tools` as a variable and cuts the name to `robot+berite`, and Harbor refuses the login. Elsewhere, the user's name.
+    - **`BERITE_SCAN_REGISTRY_USER`:** on Harbor, the robot account's name in single quotes, for example `'robot$tools+berite'`. Without them, Compose reads `$tools` as a variable and cuts the name to `robot+berite`, and Harbor refuses the login. On Gitea and Forgejo, the user's name.
     - **`BERITE_SCAN_REGISTRY_PASSWORD`:** the robot account's secret, or the token.
 
     Keep each name in the file only once. Otherwise the last line counts, even when it is empty.
@@ -204,10 +204,10 @@ A failed scan never closes a finding. With `BERITE_RESCAN_INTERVAL` set, Berite 
 
 | Error | What it means | What to do |
 |---|---|---|
-| `registry_auth` | The registry refused the login. It gives the same answer for an expired login, a wrong password and a missing permission | Harbor: check the expiry date first, then the two permissions, the secret and the single quotes around the name. Gitea and Forgejo: [check the token](#1-create-a-login-that-can-only-read). After a change in `.env`, run `docker compose up -d` |
+| `registry_auth` | The registry refused the login. Only AWS says why: the others give the same answer for an expired login, a wrong password and a missing permission | Harbor: check the expiry date first, then the two permissions, the secret and the single quotes around the name. Gitea and Forgejo: [check the token](#1-create-a-login-that-can-only-read). AWS: [do what the message says](../run/troubleshooting.md#messages-of-aws-ecr). After a change in `.env`, run `docker compose up -d` |
 | `registry_unreachable` | No connection, a storage host you didn't name, a download over 10 minutes, or an answer a registry wouldn't give. Berite tries 3 times | The message names the host. Check `BERITE_SCAN_REGISTRY_URL`, [S3 storage](#if-the-registry-stores-images-in-s3) and [a proxy in front of the registry](#if-a-proxy-stands-in-front-of-the-registry). If the download took over 10 minutes, make the image smaller |
 | `registry_cert` | The registry's certificate isn't trusted, or is for another name | Set [`BERITE_SCAN_REGISTRY_CA_FILE`](#if-the-registry-has-an-internal-certificate) to the CA that signed it |
-| `registry_not_configured` | The line isn't in `BERITE_SCAN_REGISTRY_IMAGES`, the login is missing, `COMPOSE_PROFILES` lacks `registry`, or a pattern has over 5,000 images to look through or [doesn't work on this registry](#azure-and-oracle) | The message says which. If it is the pattern, name one tag instead |
+| `registry_not_configured` | The line isn't in `BERITE_SCAN_REGISTRY_IMAGES`, the login is missing or isn't an access key for AWS, `COMPOSE_PROFILES` lacks `registry`, or a pattern has over 5,000 images to look through or [doesn't work on this registry](#aws-azure-and-oracle) | The message says which. If it is the pattern, name one tag instead |
 | `image_missing` | The registry has no such image or tag, or no tag matches the pattern. Gitea and Forgejo: or the tag was pushed again during the download | Correct the line, or push the image. The next scan takes the new image |
 | `image_too_large` | The image is over 8 GiB or 500,000 files | Make the image smaller |
 | `image_unsupported` | Not a Linux container image (a Helm chart, for example), or a layer is compressed with zstd or damaged | List an image, and build it with gzip layers |
@@ -216,9 +216,50 @@ After an upgrade of Berite, start a scan of an `image_unsupported` image by hand
 
 For any other error, see [Troubleshooting](../run/troubleshooting.md#a-scan-failed). If Berite doesn't start after you added the settings, see [The worker or api doesn't start](../run/troubleshooting.md#the-worker-or-api-doesnt-start).
 
-## Azure and Oracle
+## AWS, Azure and Oracle
 
-Both use the settings of [step 2](#2-fill-in-the-settings), and every line must name a fixed tag. With a pattern, the scan fails with `registry_not_configured`: `Berite can't list the tags of this kind of registry: name one tag instead of the pattern v2.*`.
+All three use the settings of [step 2](#2-fill-in-the-settings), and every line must name a fixed tag. With a pattern, the scan fails with `registry_not_configured`: `Berite can't list the tags of this kind of registry: name one tag instead of the pattern v2.*`.
+
+### AWS (ECR)
+
+1. In the [IAM console](https://console.aws.amazon.com/iam/), open **Users** and select **Create user**. Give the user a name, for example `berite-images`, and no permissions yet. [AWS's documentation](https://docs.aws.amazon.com/IAM/latest/UserGuide/getting-started-workloads.html) explains each step.
+2. Open the user. On the tab **Permissions**, select **Add permissions**, then **Create inline policy**. Choose **JSON** and paste this policy, with your region, your account ID and every repository you list:
+
+    ```json
+    {
+      "Version": "2012-10-17",
+      "Statement": [
+        { "Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*" },
+        {
+          "Effect": "Allow",
+          "Action": ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+          "Resource": [
+            "arn:aws:ecr:eu-central-1:000000000000:repository/team/app",
+            "arn:aws:ecr:eu-central-1:000000000000:repository/web"
+          ]
+        }
+      ]
+    }
+    ```
+
+    Select **Next**, name the policy and select **Create policy**. The first action gets the registry's password. AWS [can't limit it to a repository](https://docs.aws.amazon.com/service-authorization/latest/reference/list_ecr.html#list_ecr-actions-as-permissions), so it needs the `*`. The other two download the images.
+
+3. On the tab **Security credentials**, select **Create access key**, **Other** and **Next**, then **Create access key**. Copy the key's ID and its secret: [AWS shows the secret only once](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-keys-admin-managed.html#admin-create-access-key).
+4. Fill in `.env`:
+
+    - **`BERITE_SCAN_REGISTRY_URL`:** `https://<account ID>.dkr.ecr.<region>.amazonaws.com`, for example `https://000000000000.dkr.ecr.eu-central-1.amazonaws.com`.
+    - **`BERITE_SCAN_REGISTRY_IMAGES`:** the repository and the tag, for example `team/app:stable,web:v1`.
+    - **`BERITE_SCAN_REGISTRY_USER`** and **`BERITE_SCAN_REGISTRY_PASSWORD`:** the access key's ID, which starts with `AKIA`, and its secret. Berite can't use an IAM role or a temporary key.
+    - Leave `BERITE_SCAN_REGISTRY_STORAGE_URL` and `BERITE_SCAN_REGISTRY_CA_FILE` empty. Berite knows where AWS stores the images.
+
+What to know:
+
+- **You don't have to renew a password.** The registry's own password [ends after 12 hours](https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry_auth.html), so Berite uses the access key to get a new one before each download.
+- **The access key doesn't expire**, and anyone who may use Docker on the server can read it. So give its user no other permission, and don't use it for [cloud scans](cloud-accounts.md) too.
+- **Downloads to a server outside AWS, or in another region, cost money.** The account that owns the repository pays: see [AWS's prices](https://aws.amazon.com/ecr/pricing/). A scan you start by hand always downloads the image, a scheduled one only [if it changed or after 7 days](#what-same-image-means).
+- **One address is one account and one region.** Berite supports addresses of the form above, but not those for China, IPv6 (`on.aws`) or FIPS, and not ECR Public.
+
+If a scan fails, the message names the reason: see [Messages of AWS ECR](../run/troubleshooting.md#messages-of-aws-ecr).
 
 ### Azure Container Registry
 
@@ -244,10 +285,10 @@ If a later scan names another host, a Premium registry can have a fixed one: tur
     - **`BERITE_SCAN_REGISTRY_USER`:** `<namespace>/<user>`.
     - **`BERITE_SCAN_REGISTRY_PASSWORD`:** the token in single quotes. Without them, a `$` or `#` in it cuts it. If the token has a `'` in it, Compose can't read the file: generate a new token.
 
-AWS (ECR) doesn't work yet: its [password ends after 12 hours](https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry_auth.html), and its downloads come from S3 in a way that Berite refuses. We haven't tried Google's registry.
+We haven't tried Google's registry.
 
 !!! warning "Not verified yet"
-    We tested Azure and Oracle with emulators and small stand-ins, never with a real account. The steps in their consoles come from Microsoft's and Oracle's documentation.
+    We tested AWS, Azure and Oracle with emulators and small stand-ins, never with a real account. The steps in their consoles and AWS's policy come from Amazon's, Microsoft's and Oracle's documentation.
 
 ## What was tested
 

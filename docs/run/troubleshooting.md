@@ -48,10 +48,10 @@ An import, or a rescan of an imported SBOM, that waits for its retry ends `cance
 | `image_missing` | The image was gone from the host's Docker when the scan started. For an [image from a registry](../use/registries.md): the registry has no such image or tag, or no tag matches the pattern. On Gitea and Forgejo also: someone pushed the tag again during the download. No retry. | Pull or build it again. For a registry, correct the line in `BERITE_SCAN_REGISTRY_IMAGES` or push the image. After a push during the download, the next scan takes the new image. |
 | `image_too_large` | The image is over `BERITE_IMAGE_MAX_BYTES` or `BERITE_IMAGE_MAX_FILES`. No retry. | Scan a smaller image. |
 | `image_unsupported` | A layer is compressed with zstd or damaged. For an image from a registry also: it isn't a Linux container image but, for example, a Helm chart. No retry. | Rebuild the image with gzip layers. |
-| `registry_auth` | The registry refused the login. It has expired, is disabled or deleted, its password is wrong, or it lacks a permission. The registry doesn't say which. No retry. | On Harbor, check the robot account's expiry date first. For the rest and the other registries, see [When a scan fails](../use/registries.md#when-a-scan-fails). |
+| `registry_auth` | The registry refused the login. It has expired, is disabled or deleted, its password is wrong, or it lacks a permission. Only AWS says which. No retry. | On Harbor, check the robot account's expiry date first. On AWS, see [Messages of AWS ECR](#messages-of-aws-ecr). For the rest and the other registries, see [When a scan fails](../use/registries.md#when-a-scan-fails). |
 | `registry_unreachable` | No connection to the registry or its storage, a download over 10 minutes, or an answer a registry wouldn't give. | The scan's `registry.message` names the host. Check `BERITE_SCAN_REGISTRY_URL`, and whether the registry [stores images in S3](../use/registries.md#if-the-registry-stores-images-in-s3) or has [a proxy in front](../use/registries.md#if-a-proxy-stands-in-front-of-the-registry). For Forgejo, the URL must be the one in its `ROOT_URL`. |
 | `registry_cert` | The registry's HTTPS certificate isn't trusted, or is for another name. No retry. | Set `BERITE_SCAN_REGISTRY_CA_FILE` to the CA that signed it, then run `docker compose up -d`. |
-| `registry_not_configured` | The line isn't in `BERITE_SCAN_REGISTRY_IMAGES`, the login is missing, `registry` is missing in `COMPOSE_PROFILES`, or Berite can't use the pattern: over 5,000 images to look through, or a registry other than Harbor, Gitea and Forgejo. No retry. | `registry.message` says which. Fix `.env`, then run `docker compose up -d`. |
+| `registry_not_configured` | The line isn't in `BERITE_SCAN_REGISTRY_IMAGES`, the login is missing or isn't an access key for AWS, `registry` is missing in `COMPOSE_PROFILES`, or Berite can't use the pattern: over 5,000 images to look through, or a registry other than Harbor, Gitea and Forgejo. No retry. | `registry.message` says which. Fix `.env`, then run `docker compose up -d`. |
 | `sbom_missing` | A scheduled rescan of an [imported SBOM](../use/sbom-import.md) found no stored copy of it, for example because `BERITE_BLOB_DIR` was emptied. Nothing was checked. No retry, and no more rescans of that product. | Import the product's SBOM again. |
 | `cloud_not_configured` | The worker has no credentials for that cloud provider. No retry. | Set them, see [Cloud accounts](../use/cloud-accounts.md). |
 | `cloud_network` | The cloud network is missing or not internal. No retry. | Check that `cloud` is in `COMPOSE_PROFILES`, then run `docker compose up -d`. |
@@ -61,6 +61,38 @@ An import, or a rescan of an imported SBOM, that waits for its retry ends `cance
 Scheduled rescans skip an asset whose last scan failed in a way a rescan can't fix (for example `image_missing` or `repo_deleted`), until a scan you start by hand succeeds. An image from a registry is different: Berite tries its line again at every rescan, whatever the error was, because the next push can fix it.
 
 A scan that stays `queued` while the worker log has `job failed` with `not retried: the job's payload is over 64 KiB` was not queued by Berite: its own jobs are a few KiB at most. Check who can write to the database. The next worker start marks the scan `interrupted`.
+
+### Messages of AWS ECR
+
+For an [image from AWS ECR](../use/registries.md#aws-ecr), the scan page and `registry.message` say what is wrong. The HTTP status and the name after it come from AWS and can differ. After a change in `.env`, run `docker compose up -d`, then scan again.
+
+- `AWS refused the access key (HTTP 400, InvalidSignatureException): its id or its secret is wrong, or it is disabled or deleted`
+
+    Compare the key in `.env` with the one in IAM. If you don't have its secret any more, make a new key.
+
+- `the access key may not ask for ECR's password (HTTP 400, AccessDeniedException): allow it ecr:GetAuthorizationToken on the resource *`
+
+    Add the first statement of [the policy](../use/registries.md#aws-ecr).
+
+- `ECR refused the download (HTTP 403): the access key needs ecr:BatchGetImage and ecr:GetDownloadUrlForLayer on this repository, or there is no such repository, or the password ended meanwhile (scan again)`
+
+    Check that the policy names this repository, with the right region and account ID.
+
+- `the clock of this computer is wrong by 40m0s, so AWS refused the request (HTTP 400, InvalidSignatureException): set the clock`
+
+    Set the server's clock. AWS accepts a difference of up to 5 minutes.
+
+- `AWS ECR needs an access key: its id (AKIA...) as the user and its secret as the password`
+
+    Put the key's ID in `BERITE_SCAN_REGISTRY_USER` and its secret in `BERITE_SCAN_REGISTRY_PASSWORD`. A temporary key (`ASIA…`) and the user `AWS` don't work.
+
+- `the login is an AWS access key, but the address is not https://<account id>.dkr.ecr.<region>.amazonaws.com: nothing was sent`
+
+    Correct `BERITE_SCAN_REGISTRY_URL`. Addresses for China, IPv6 and FIPS aren't supported.
+
+- `the proxy did not connect to api.ecr.eu-central-1.amazonaws.com:443 (HTTP 500)`
+
+    Check the region in `BERITE_SCAN_REGISTRY_URL`, and that the server can reach the internet.
 
 ## A scan fails with `docker-guard: …`
 
@@ -134,7 +166,7 @@ Read it with `docker compose logs worker` (or `api`), fix `.env`, and run `docke
 | `BERITE_SCAN_REGISTRY_IMAGES: line 2 names no tag: add one (:stable) or a pattern (:v2.*)` | Name the tag you deploy, for example `tools/api:stable`: see [Name the tag you deploy](../use/registries.md#name-the-tag-you-deploy). |
 | `BERITE_SCAN_REGISTRY_IMAGES: line 1 is not [<project or owner>/]<image>:<tag> without the registry's address (* and ? make the tag a pattern)` | Write `tools/app:stable`, not `harbor.example.com/tools/app:stable`, and the image's name in lower case. |
 | `BERITE_SCAN_REGISTRY_IMAGES: at most 100 lines, not 101` | Remove lines. |
-| `BERITE_SCAN_REGISTRY_USER and BERITE_SCAN_REGISTRY_PASSWORD: set both or neither` | Set both: on Harbor the robot account's name and its secret, on Gitea and Forgejo a user's name and its token. Or empty both. |
+| `BERITE_SCAN_REGISTRY_USER and BERITE_SCAN_REGISTRY_PASSWORD: set both or neither` | Set both: on Harbor the robot account's name and its secret, on Gitea and Forgejo a user's name and its token, on AWS ECR an access key's ID and its secret. Or empty both. |
 | `BERITE_SCAN_REGISTRY_USER, BERITE_SCAN_REGISTRY_PASSWORD and BERITE_SCAN_REGISTRY_CA_FILE need BERITE_SCAN_REGISTRY_URL` | Set `BERITE_SCAN_REGISTRY_URL`, or empty all three. |
 | `BERITE_SCAN_REGISTRY_CA_FILE: want the absolute path of a PEM CA file the worker can read` | Give the absolute path of a file that starts with `-----BEGIN CERTIFICATE-----` and that `SCAN_UID` can read. |
 | `BERITE_OPENPROJECT_URL: want https://<host>[:port] (no path, no credentials)` | Use `https://`, your OpenProject's host and a port from 1 to 65535 or none, for example `https://openproject.example.org`. OpenProject under a sub-path, such as `https://example.org/openproject`, isn't supported. |

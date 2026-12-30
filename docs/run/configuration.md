@@ -128,21 +128,21 @@ An endpoint setting is only a scheme, a host and a port from 1 to 65535 (or none
 
 ## Images from a registry
 
-Off until you set `BERITE_SCAN_REGISTRY_URL` (`BERITE_REGISTRY` is where Compose gets Berite's own images). Then Berite scans the images you list from your Harbor, Gitea or Forgejo registry, or from [Azure or Oracle](../use/registries.md#azure-and-oracle). Read [Images from a container registry](../use/registries.md) first: it needs a login that can only read, and each line must name the tag you deploy. Docker Compose only.
+Off until you set `BERITE_SCAN_REGISTRY_URL` (`BERITE_REGISTRY` is where Compose gets Berite's own images). Then Berite scans the images you list from your Harbor, Gitea or Forgejo registry, or from [AWS, Azure or Oracle](../use/registries.md#aws-azure-and-oracle). Read [Images from a container registry](../use/registries.md) first: it needs a login that can only read, and each line must name the tag you deploy. Docker Compose only.
 
-A download container fetches each image. It reaches the registry only through `fetch-proxy`, which lets through the host and port of `BERITE_SCAN_REGISTRY_URL` and `BERITE_SCAN_REGISTRY_STORAGE_URL` and nothing else. Turn it on with `registry` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,registry` (a second line replaces the first).
+A download container fetches each image. It reaches the registry only through `fetch-proxy`, which lets through the host and port of `BERITE_SCAN_REGISTRY_URL` and `BERITE_SCAN_REGISTRY_STORAGE_URL`, for AWS ECR also [two more AWS hosts](outbound.md#every-destination), and nothing else. Turn it on with `registry` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,registry` (a second line replaces the first).
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
-| `BERITE_SCAN_REGISTRY_URL` | api, worker, fetch-proxy | empty (off) | The registry's address, `https://host[:port]` with no path, for example `https://harbor.example.com`. For Forgejo, the address in its `ROOT_URL`. `http://`, a path, a user name or password, a query and a fragment are refused. |
+| `BERITE_SCAN_REGISTRY_URL` | api, worker, fetch-proxy | empty (off) | The registry's address, `https://host[:port]` with no path, for example `https://harbor.example.com`. For Forgejo, the address in its `ROOT_URL`. For AWS ECR, `https://<account ID>.dkr.ecr.<region>.amazonaws.com`. `http://`, a path, a user name or password, a query and a fragment are refused. |
 | `BERITE_SCAN_REGISTRY_IMAGES` | api, worker | empty | The images to watch: at most 100 lines `<project>/<image>:<tag>` (Gitea and Forgejo: `<owner>/<image>:<tag>`, in lower case), comma-separated, without the registry's address, for example `tools/app:stable,tools/api:v2.*`. With `*` or `?` in the tag, Berite takes the matching tag that was pushed last. This works only on Harbor, Gitea and Forgejo. A line without a tag is refused. Needs `BERITE_SCAN_REGISTRY_URL`. |
-| `BERITE_SCAN_REGISTRY_USER`, `BERITE_SCAN_REGISTRY_PASSWORD` | worker | empty | The login. Harbor: the name and secret of the robot account. The name has a `$`, so put it in single quotes: `'robot$tools+berite'`. Gitea and Forgejo: a user's name and its token with only `read:package`. Set both or neither; half set, the worker refuses to start. Only the worker gets them, and passes them to the download container in a file that exists only while it runs. They are never logged, stored or returned by the API. |
-| `BERITE_SCAN_REGISTRY_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed the registry's HTTPS certificate, for example `/etc/berite/registry-ca.pem`. Trusted only for downloads from the registry and its storage, next to the public CAs. Needs `BERITE_SCAN_REGISTRY_URL`. Certificates only: a file that also holds a private key is refused. Compose mounts it read-only at the same path. |
-| `BERITE_SCAN_REGISTRY_STORAGE_URL` | api, fetch-proxy | empty | Only if the registry sends downloads on to another host, such as its S3 storage: that host's `https://host[:port]`. See [If the registry stores images in S3](../use/registries.md#if-the-registry-stores-images-in-s3). |
+| `BERITE_SCAN_REGISTRY_USER`, `BERITE_SCAN_REGISTRY_PASSWORD` | worker | empty | The login. Harbor: the name and secret of the robot account. The name has a `$`, so put it in single quotes: `'robot$tools+berite'`. Gitea and Forgejo: a user's name and its token with only `read:package`. AWS ECR: the ID (`AKIA…`) and the secret of an IAM user's access key. Set both or neither; half set, the worker refuses to start. Only the worker gets them, and passes them to the download container in a file that exists only while it runs. They are never logged, stored or returned by the API. |
+| `BERITE_SCAN_REGISTRY_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed the registry's HTTPS certificate, for example `/etc/berite/registry-ca.pem`. Trusted only for downloads from the registry and its storage, next to the public CAs. Leave it empty for AWS ECR. Needs `BERITE_SCAN_REGISTRY_URL`. Certificates only: a file that also holds a private key is refused. Compose mounts it read-only at the same path. |
+| `BERITE_SCAN_REGISTRY_STORAGE_URL` | api, fetch-proxy | empty | Only if the registry sends downloads on to another host, such as its S3 storage: that host's `https://host[:port]`. Leave it empty for AWS ECR. See [If the registry stores images in S3](../use/registries.md#if-the-registry-stores-images-in-s3). |
 | `BERITE_FETCH_NETWORK` | worker, docker-guard | `berite_fetch` | The internal Docker network the download container joins. Compose creates it. |
 | `BERITE_FETCH_PROXY` | worker | `http://fetch-proxy:3128` in Compose | The allow-list proxy downloads go through. Compose sets it. |
 
-**What leaves your machine:** requests for the listed images, with the login, to your registry. The host is listed in [What leaves your network](outbound.md).
+**What leaves your machine:** requests for the listed images, with the login, to your registry. For AWS ECR, a request signed with the access key goes to AWS's API first, and the registry gets the password from its answer. The key's secret is never sent. The hosts are listed in [What leaves your network](outbound.md).
 
 ## AI assist
 
@@ -242,7 +242,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_GIT_IMAGE` | `berite-git:2.56.1` |
 | `BERITE_PROWLER_IMAGE` | `berite-prowler:5.55.0-b1` (only with `cloud` in `COMPOSE_PROFILES`) |
 | `BERITE_KUBESCAPE_IMAGE` | `berite-kubescape:4.0.23-b1` (only with `cloud` in `COMPOSE_PROFILES`) |
-| `BERITE_FETCH_IMAGE` | `berite-fetch:0.22.1-b4`, which downloads [images from a registry](#images-from-a-registry) (only with `registry` in `COMPOSE_PROFILES`) |
+| `BERITE_FETCH_IMAGE` | `berite-fetch:0.22.1-b5`, which downloads [images from a registry](#images-from-a-registry) (only with `registry` in `COMPOSE_PROFILES`) |
 
 `BERITE_OPENGREP_RULES` (worker, not passed by Compose) mounts a folder of code rules over the image's own, for rule development; see [Adding a code rule](../contribute/rules.md).
 

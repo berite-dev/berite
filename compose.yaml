@@ -45,7 +45,7 @@ x-images: &images
   BERITE_GIT_IMAGE: ${BERITE_GIT_IMAGE:-${BERITE_REGISTRY-}berite-git:2.56.1}
   BERITE_PROWLER_IMAGE: ${BERITE_PROWLER_IMAGE:-${BERITE_REGISTRY-}berite-prowler:5.55.0-b1}
   BERITE_KUBESCAPE_IMAGE: ${BERITE_KUBESCAPE_IMAGE:-${BERITE_REGISTRY-}berite-kubescape:4.0.23-b1}
-  BERITE_FETCH_IMAGE: ${BERITE_FETCH_IMAGE:-${BERITE_REGISTRY-}berite-fetch:0.22.1-b4}
+  BERITE_FETCH_IMAGE: ${BERITE_FETCH_IMAGE:-${BERITE_REGISTRY-}berite-fetch:0.22.1-b5}
 
 x-app: &app
   <<: *hardening
@@ -267,7 +267,7 @@ services:
     <<: *scanner
     profiles: [registry]
     build: deploy/fetch
-    image: ${BERITE_REGISTRY-}berite-fetch:0.22.1-b4
+    image: ${BERITE_REGISTRY-}berite-fetch:0.22.1-b5
     command: [-h]
 
   # The only ways out for Git providers: CONNECT proxies (Tinyproxy), one per side. git-proxy, for clone
@@ -281,7 +281,7 @@ services:
     <<: *hardening
     build: deploy/git-proxy
     # Tinyproxy version + -b<n>, bumped on every entrypoint.sh change: `up` without --build then can't reuse an old image.
-    image: ${BERITE_REGISTRY-}berite-git-proxy:1.11.3-b14
+    image: ${BERITE_REGISTRY-}berite-git-proxy:1.11.3-b15
     profiles: [git]
     environment:
       BERITE_PROXY_ROLE: clone
@@ -326,8 +326,8 @@ services:
       BERITE_AI_BASE_URL: ${BERITE_AI_BASE_URL:-}
     networks: [ai, egress]
   # The only way out for downloads of registry images (same image, role `fetch`): CONNECT to exactly the host:port of
-  # BERITE_SCAN_REGISTRY_URL (+ BERITE_SCAN_REGISTRY_STORAGE_URL's, if set). It never gets the login. Off unless the
-  # `registry` profile is on.
+  # BERITE_SCAN_REGISTRY_URL (+ BERITE_SCAN_REGISTRY_STORAGE_URL's, if set; for AWS ECR + its region's API and layer
+  # bucket). It never gets the login. Off unless the `registry` profile is on.
   fetch-proxy:
     <<: *git-proxy
     profiles: [registry]
@@ -504,7 +504,7 @@ services:
       BERITE_CHAT_USERS: ${BERITE_CHAT_USERS:-} # user ids that may start scans
       BERITE_PUBLIC_URL: ${BERITE_PUBLIC_URL:-} # links in chat replies; same value on worker
       BERITE_TAIGA_URL: ${BERITE_TAIGA_URL:-} # Send to Taiga, the same way
-      # Registry images: the lines a scan may name, = the worker's, and fetch-proxy's two hosts for the api's list of
+      # Registry images: the lines a scan may name, = the worker's, and fetch-proxy's hosts for the api's list of
       # what this install reaches (/v1/outbound). Never the login.
       BERITE_SCAN_REGISTRY_URL: ${BERITE_SCAN_REGISTRY_URL:-}
       BERITE_SCAN_REGISTRY_IMAGES: ${BERITE_SCAN_REGISTRY_IMAGES:-}
@@ -610,7 +610,7 @@ services:
       BERITE_SCAN_REGISTRY_IMAGES: ${BERITE_SCAN_REGISTRY_IMAGES:-} # same value as the api
       BERITE_SCAN_REGISTRY_USER: ${BERITE_SCAN_REGISTRY_USER:-}
       BERITE_SCAN_REGISTRY_PASSWORD: ${BERITE_SCAN_REGISTRY_PASSWORD:-}
-      BERITE_SCAN_REGISTRY_CA_FILE: ${BERITE_SCAN_REGISTRY_CA_FILE:-} # its CA (host path, mounted below); trusted only for that host
+      BERITE_SCAN_REGISTRY_CA_FILE: ${BERITE_SCAN_REGISTRY_CA_FILE:-} # its CA (host path, mounted below); trusted only for these downloads
       BERITE_FETCH_NETWORK: ${BERITE_FETCH_NETWORK:-berite_fetch} # = networks.fetch below (the worker refuses a non-internal one)
       BERITE_FETCH_PROXY: http://fetch-proxy:3128
       # Cloud scans (README "Cloud accounts"): a provider is off while its credentials are empty; half-set = the

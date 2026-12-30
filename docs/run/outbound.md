@@ -27,7 +27,7 @@ All of them are HTTPS on port 443 unless a port is named.
 | The host and port of `BERITE_OPENPROJECT_URL` | The `worker`'s [Send to OpenProject](../use/openproject.md) calls, through `git-api-proxy` | `COMPOSE_PROFILES=openproject` (or `git`), `BERITE_OPENPROJECT_URL` and `BERITE_OPENPROJECT_TOKEN` | Off |
 | The host and port of `BERITE_TAIGA_URL` | The `worker`'s [Send to Taiga](../use/taiga.md) calls, through `git-api-proxy` | `COMPOSE_PROFILES=taiga` (or `git` or `openproject`), `BERITE_TAIGA_URL` and `BERITE_TAIGA_TOKEN` | Off |
 | The host and port of `BERITE_CHAT_URL` (your Mattermost, Zulip or Matrix homeserver) | The `worker`'s [chat alerts](../use/chatops/index.md), and on Matrix its command reading, through `git-api-proxy`. Mattermost and Zulip commands come in through your reverse proxy; the api makes no call out. | `COMPOSE_PROFILES=chat` (or `git` or `openproject`), `BERITE_CHAT`, `BERITE_CHAT_URL` and `BERITE_CHAT_ALERT_TOKEN` | Off |
-| The host and port of `BERITE_SCAN_REGISTRY_URL`, and of `BERITE_SCAN_REGISTRY_STORAGE_URL` if set | The download container for [images from a registry](../use/registries.md), through `fetch-proxy` | `COMPOSE_PROFILES=registry`, `BERITE_SCAN_REGISTRY_URL`, `BERITE_SCAN_REGISTRY_IMAGES` and the login | Off |
+| The host and port of `BERITE_SCAN_REGISTRY_URL`, and of `BERITE_SCAN_REGISTRY_STORAGE_URL` if set. For AWS ECR also `api.ecr.<region>.amazonaws.com`, which gives the password, and `prod-<region>-starport-layer-bucket.s3.<region>.amazonaws.com`, where AWS stores the images | The download container for [images from a registry](../use/registries.md), through `fetch-proxy` | `COMPOSE_PROFILES=registry`, `BERITE_SCAN_REGISTRY_URL`, `BERITE_SCAN_REGISTRY_IMAGES` and the login | Off |
 | The sources the Dockerfiles pin: Docker Hub, `gcr.io`, `ghcr.io`, `pypi.org` and `files.pythonhosted.org`, `dl-cdn.alpinelinux.org`, `proxy.golang.org`, `registry.npmjs.org`, GitHub release downloads and source archives (`codeload.github.com`) | Your Docker daemon and the build steps | `docker compose build` or `up --build` | Only when you build |
 | `ghcr.io` and `pkg-containers.githubusercontent.com`, for Berite's own images | Your Docker daemon | `docker compose pull`, or `up` when an image is missing | With `BERITE_REGISTRY=ghcr.io/berite-dev/` |
 
@@ -117,6 +117,14 @@ Your container registry is listed only while `BERITE_SCAN_REGISTRY_URL` is set, 
 ```json
 {"host":"harbor.example.com","feature":"Registry image downloads (when COMPOSE_PROFILES has registry)","internal":false}
 {"host":"s3.example.com","feature":"Registry image downloads (when COMPOSE_PROFILES has registry)","internal":false}
+```
+
+For AWS ECR, with `BERITE_SCAN_REGISTRY_URL=https://000000000000.dkr.ecr.eu-central-1.amazonaws.com`:
+
+```json
+{"host":"000000000000.dkr.ecr.eu-central-1.amazonaws.com","feature":"Registry image downloads (when COMPOSE_PROFILES has registry)","internal":false}
+{"host":"api.ecr.eu-central-1.amazonaws.com","feature":"Registry image downloads (when COMPOSE_PROFILES has registry)","internal":false}
+{"host":"prod-eu-central-1-starport-layer-bucket.s3.eu-central-1.amazonaws.com","feature":"Registry image downloads (when COMPOSE_PROFILES has registry)","internal":false}
 ```
 
 Your chat server is listed only while `BERITE_CHAT_URL` is set and the worker has `BERITE_CHAT_ALERT_TOKEN`; with `BERITE_CHAT_URL=https://mm.berite.test:8065` (a test install):
