@@ -3,7 +3,7 @@
 // whole menu over the page. It reads its numbers after the page has asked for its own data, and shows none it doesn't know.
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { token, signOut, getJson, getRepos, loadLatest, newScans, usePoll, latest, repoCount, triaged, reread, isLive } from '../api.js'
+import { me, may, signOut, getJson, getRepos, loadLatest, newScans, usePoll, latest, repoCount, triaged, reread, isLive } from '../api.js'
 import { KIND_NAMES, KIND_ORDER } from '../format.js'
 import { ICONS, MARKS } from '../icons.js'
 import { integrations, loadStates, readAt } from '../integrations.js'
@@ -40,7 +40,7 @@ const scansRead = ref(false)
 const live = computed(() => latest.value.filter((s) => isLive(s)).map((s) => s.id))
 const running = computed(() => (scansRead.value ? live.value.length : 0))
 // while a scan runs the menu looks after it, on every page; its end changes the numbers
-const kick = usePoll(() => newScans(latest).then(() => { scansRead.value = true }), () => token.value && live.value.length, 5000)
+const kick = usePoll(() => newScans(latest).then(() => { scansRead.value = true }), () => me.value && live.value.length, 5000)
 watch(live, (now, was) => { if (now.length) kick(); if (was.some((id) => !now.includes(id))) loadCounts() })
 const broken = computed(() => integrations.value?.filter((i) => i.state === 'attention').length ?? 0)
 const num = (n) => (Number.isInteger(n) ? n.toLocaleString('en') : null)
@@ -49,29 +49,30 @@ async function refresh() {
   getRepos().catch(() => { repoCount.value = null })
   // shortcut: the integrations' states are read again on a page change once they are 5 minutes old, and with the newest 100 scans
   // only, so a cloud that failed before those counts once Integrations has read them all; a count from the server would end both
-  const read = Date.now() - readAt.value > 300_000 ? loadStates() : loadLatest()
+  const read = may('admin') && Date.now() - readAt.value > 300_000 ? loadStates() : loadLatest() // only an Admin may read them all
   await read.then(() => { scansRead.value = true }, () => { scansRead.value = false })
 }
-watch([() => (token.value && route.matched.length ? route.path : ''), () => route.query.kind], ([path], [was]) => {
+watch([() => (me.value && route.matched.length ? route.path : ''), () => route.query.kind], ([path], [was]) => {
   if (path) path === was ? loadCounts() : refresh() // from kind to kind only the numbers of the findings can be old
-  else if (!token.value) readAt.value = 0
+  else if (!me.value) readAt.value = 0
 }, { immediate: true, flush: 'post' })
 watch(triaged, loadCounts)
 watch(reread, refresh)
 
 const at = (path) => route.path === path || route.path.startsWith(`${path}/`)
-const PAGES = [['/dashboard', 'Dashboard', 'dashboard'], ['/findings', 'Findings', 'findings'], ['/scans', 'Scans', 'scans'], ['/repos', 'Repositories', 'repos'], ['/network', 'Network', 'network']]
-const INTEGRATIONS = ['/integrations', 'Integrations', 'integrations']
+const PAGES = [['/dashboard', 'Dashboard', 'dashboard'], ['/findings', 'Findings', 'findings'], ['/scans', 'Scans', 'scans'], ['/repos', 'Repositories', 'repos'], ['/network', 'Network', 'network']] // Network: for Admins
+const SETTINGS = [['/integrations', 'Integrations', 'integrations'], ['/users', 'Users', 'users'], ['/log', 'Log', 'log']] // for Admins
 const groups = computed(() => {
   const kind = at('/findings') && Object.hasOwn(KIND_NAMES, route.query.kind ?? '') ? route.query.kind : ''
   const page = ([to, label, icon]) => ({ to, label, icon, on: at(to) })
-  const pages = PAGES.map(page)
+  const pages = PAGES.slice(0, may('admin') ? 5 : 4).map(page), settings = SETTINGS.map(page)
   Object.assign(pages[1], { count: num(counts.value?.open), on: at('/findings') && !kind })
   pages[2].note = running.value ? `${running.value} active` : '' // running or waiting
   pages[3].count = num(repoCount.value)
   const kinds = KIND_ORDER.map((k) =>
     ({ to: { path: '/findings', query: { kind: k } }, label: KIND_NAMES[k], icon: k, on: kind === k, count: num(counts.value?.kinds?.[k]) }))
-  return [{ rows: pages }, { name: 'Findings by kind', rows: kinds }, { name: 'Settings', rows: [{ ...page(INTEGRATIONS), broken: broken.value }] }]
+  settings[0].broken = broken.value
+  return [{ rows: pages }, { name: 'Findings by kind', rows: kinds }, ...(may('admin') ? [{ name: 'Settings', rows: settings }] : [])]
 })
 const tabs = PAGES.slice(0, 4) // with More, five fit a 320 px phone
 
@@ -115,7 +116,7 @@ onUnmounted(() => { phone.removeEventListener('change', onPhoneChange); removeEv
       </a>
       <button v-if="sheet" id="menu-close" class="nav icon-only" type="button" aria-label="Close menu" @click="closeSheet()"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="ICONS.close"/></svg></button>
     </div>
-    <template v-if="token">
+    <template v-if="me">
       <div class="rail-list">
         <div v-for="g in groups" :key="g.name" class="rail-group">
           <p v-if="g.name" :id="`menu-${g.name.split(' ').at(-1)}`">{{ g.name }}</p>
@@ -136,14 +137,15 @@ onUnmounted(() => { phone.removeEventListener('change', onPhoneChange); removeEv
         <li><a class="nav" href="/docs/" data-tip="Docs"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="ICONS.docs"/></svg><span>Docs</span></a></li>
         <!-- system → light → dark, like the docs' switch; the icon shows the current choice -->
         <li><button class="nav theme" type="button" :aria-label="themeName" :data-tip="`Theme: ${LABEL[theme]}`" @click="theme = next"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="ICONS[theme]"/></svg><span>Theme: {{ LABEL[theme] }}</span></button></li>
-        <li><button class="nav" type="button" data-tip="Sign out" @click="signOut()"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="ICONS.out"/></svg><span>Sign out</span></button></li>
+        <li><RouterLink class="nav" to="/account" :aria-current="at('/account') ? 'page' : null" data-tip="My account" @click="closeSheet('main')"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="ICONS.account"/></svg><span>My account</span></RouterLink></li>
+        <li><button class="nav" type="button" data-tip="Sign out" @click="signOut().catch(() => {})"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="ICONS.out"/></svg><span>Sign out</span></button></li>
         <li v-if="!onPhone"><button class="nav toggle" type="button" aria-controls="rail" :aria-expanded="open" :data-tip="open ? 'Fold menu' : 'Open menu'" @click="open = !open"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="open ? ICONS.fold : ICONS.unfold"/></svg><span>{{ open ? 'Fold menu' : 'Open menu' }}</span></button></li>
       </ul>
     </template>
     <span v-if="tip" class="tip" aria-hidden="true">{{ tip }}</span>
   </nav>
 
-  <nav v-else-if="token" class="tabs" aria-label="Main">
+  <nav v-else-if="me" class="tabs" aria-label="Main">
     <RouterLink v-for="[to, label, icon] in tabs" :key="to" :to="to" :aria-current="at(to) ? 'page' : null"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="ICONS[icon]"/></svg><span>{{ label }}</span></RouterLink>
     <button id="menu-more" type="button" aria-expanded="false" aria-haspopup="true" @click="openSheet"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="ICONS.more"/></svg><span>More</span></button>
   </nav>

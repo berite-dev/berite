@@ -11,6 +11,7 @@ A failed scan has the same error classes as on Docker Compose: [Troubleshooting 
 | `docker compose logs worker --since 1h` | `kubectl -n berite logs deployment/berite-worker --since 1h` |
 | `docker compose logs api` | `kubectl -n berite logs deployment/berite-api` |
 | `docker compose logs migrate` | `kubectl -n berite logs deployment/berite-worker -c migrate` |
+| `docker compose exec api /berite admin …` | `kubectl -n berite exec deploy/berite-api -- /berite admin …` |
 | `docker compose run --rm dbupdate` | A Job from the CronJob: [Run it now](vulnerability-data.md#run-it-now) |
 | A setting in `.env` | A value or a secret: [Change settings](settings.md) |
 | A profile in `COMPOSE_PROFILES` | A value: [Turn on a feature](settings.md#turn-on-a-feature) |

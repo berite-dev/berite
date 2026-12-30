@@ -272,7 +272,7 @@ func matrixService(t *testing.T, srv *httptest.Server, tok string) *Service {
 	}
 	c.client = srv.Client()
 	c.client.Timeout = 10 * time.Second
-	return &Service{Chat: c, PublicURL: "https://berite.example.org"}
+	return &Service{Chat: c, ChatRoles: chatRoles, PublicURL: "https://berite.example.org"}
 }
 
 // TestMatrixClient: the alert's three calls (join, the encryption check, the send with the scan's txn id), each

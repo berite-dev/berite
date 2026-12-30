@@ -24,7 +24,7 @@ const oldAlpine, newAlpine = "alpine:3.12.0", "alpine:3.20.3"
 // create posts body to Create and returns the status and the scan id (0 unless 202).
 func create(t *testing.T, s *Service, body string) (int, int64) {
 	t.Helper()
-	r := httptest.NewRequest("POST", "/v1/scans", strings.NewReader(body))
+	r := asAdmin(httptest.NewRequest("POST", "/v1/scans", strings.NewReader(body)))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	s.Create(w, r)

@@ -10,10 +10,12 @@ revision_date: 2026-12-30
 
 ```console
 $ curl -s http://127.0.0.1:8080/v1/meta
-{"ai":{"enabled":true,"model":"gemma4:e4b"},"license":"AGPL-3.0","mcp":{"enabled":true},"name":"berite","source":"https://github.com/berite-dev/berite","version":"dev"}
+{"accounts":true,"ai":{"enabled":true,"model":"gemma4:e4b"},"license":"AGPL-3.0","mcp":{"enabled":true},"name":"berite","source":"https://github.com/berite-dev/berite","version":"dev"}
 ```
 
 If you run a modified Berite, set `BERITE_SOURCE_URL` to where your version's source is.
+
+`accounts` is `false` until somebody has made the [first Admin](../use/accounts.md#make-the-first-admin). The sign-in page then shows the command for it.
 
 `ai` says whether [AI assist](findings.md#ai-assist) is on and which model it asks; `model` is `null` while it is off. The endpoint and its key are never shown.
 
@@ -21,7 +23,7 @@ If you run a modified Berite, set `BERITE_SOURCE_URL` to where your version's so
 
 ## Outbound
 
-`GET /v1/outbound` lists every host this install can reach outside your network with its current settings, and the feature that needs it. `internal: true` marks a host that never leaves the server, such as a DAST target.
+With an Admin's token, `GET /v1/outbound` lists every host this install can reach outside your network with its current settings, and the feature that needs it. `internal: true` marks a host that never leaves the server, such as a DAST target.
 
 ```json
 {
@@ -37,7 +39,7 @@ If you run a modified Berite, set `BERITE_SOURCE_URL` to where your version's so
 
 ## Chat
 
-`GET /v1/chat` says whether [chat alerts and commands](../use/chatops/index.md) are on and how the last alert went. It needs the token. While `BERITE_CHAT` is empty:
+`GET /v1/chat` says whether [chat alerts and commands](../use/chatops/index.md) are on and how the last alert went. It needs an Admin's token. While `BERITE_CHAT` is empty:
 
 ```console
 $ curl -s -H "$auth" http://127.0.0.1:8080/v1/chat
@@ -69,7 +71,7 @@ With Matrix (a test install with its homeserver at `matrix.example.org:8443`), t
 
 ## Registry
 
-`GET /v1/registry` lists the [images Berite watches in a registry](../use/registries.md) and how the last scan of each ended. It needs the token. While `BERITE_SCAN_REGISTRY_URL` is empty, and always on Kubernetes:
+`GET /v1/registry` lists the [images Berite watches in a registry](../use/registries.md) and how the last scan of each ended. It needs the token of a Member or more. While `BERITE_SCAN_REGISTRY_URL` is empty, and always on Kubernetes:
 
 ```console
 $ curl -s -H "$auth" http://127.0.0.1:8080/v1/registry

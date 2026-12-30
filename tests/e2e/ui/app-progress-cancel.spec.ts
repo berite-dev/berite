@@ -159,7 +159,7 @@ test('a scan queued 2 h ago still refreshes: the list and its page show it finis
 
   Object.assign(scans[0], { status: 'queued', started_at: null, finished_at: null });
   await page.goto('/app/#/scans/15');
-  await expect(page.locator('#scan-state')).toHaveText(/^queued · Queued at .+; it starts when the worker is free\. If it doesn’t start, Integrations says whether the worker runs\.$/);
+  await expect(page.locator('#scan-state')).toHaveText(/^queued · Queued at .+; it starts when the worker is free\. If it doesn’t start, the dashboard says whether the worker runs\.$/);
   Object.assign(scans[0], { status: 'done', started_at: ago(60), ...DONE });
   await expect(page.locator('#scan-state .state')).toHaveText('done', { timeout: 10_000 });
 });

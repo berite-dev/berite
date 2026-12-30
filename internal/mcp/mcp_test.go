@@ -21,6 +21,7 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/scan"
 )
 
@@ -46,7 +47,7 @@ func do(t *testing.T, h http.Handler, body string, hdr ...string) (*httptest.Res
 		r.Header.Set(hdr[i], hdr[i+1])
 	}
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
+	h.ServeHTTP(w, asAdmin(r))
 	var resp rpcResp
 	json.Unmarshal(w.Body.Bytes(), &resp)
 	return w, resp
@@ -75,7 +76,25 @@ func legacy(t *testing.T, h http.Handler, method, params string) (*httptest.Resp
 	return do(t, h, `{"jsonrpc":"2.0","id":"a","method":"`+method+`","params":{`+params+`}}`, "MCP-Protocol-Version", "2025-11-25")
 }
 
-func newServer(mode string) *Server { return New(&scan.Service{}, mode, "test", "tok") }
+func newServer(mode string) *Server { return server(&scan.Service{}, mode) }
+
+// server lets everybody use every tool: which tool needs which role is in cmd/berite.
+func server(svc *scan.Service, mode string) *Server {
+	roles := map[string]auth.Role{}
+	for _, t := range tools {
+		roles[t.name] = auth.Viewer
+	}
+	s, err := New(svc, mode, "test", roles)
+	if err != nil {
+		panic(err)
+	}
+	return s
+}
+
+// asAdmin is r from somebody who may do everything.
+func asAdmin(r *http.Request) *http.Request {
+	return r.WithContext(auth.With(r.Context(), auth.Person{Admin: true}))
+}
 
 // TestMain keeps the per-request log lines out of the test output (TestLogLine reads them itself).
 func TestMain(m *testing.M) {
@@ -452,9 +471,9 @@ func TestToolCallErrors(t *testing.T) {
 	if _, _, res := callTool(t, s, "list_scans", `{"cursor":"`+cur+`","status":"failed"}`); !res.IsError || !strings.Contains(res.Content[0].Text, "other filters") {
 		t.Errorf("cursor with other filters: %+v", res)
 	}
-	other := New(&scan.Service{}, "on", "test", "other-token")
+	other := newServer("on")
 	if _, _, res := callTool(t, other, "list_scans", `{"cursor":"`+cur+`"}`); !res.IsError || !strings.Contains(res.Content[0].Text, "invalid cursor") {
-		t.Errorf("cursor of another token: %+v", res)
+		t.Errorf("cursor from before a restart: %+v", res)
 	}
 }
 

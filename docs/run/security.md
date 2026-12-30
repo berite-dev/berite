@@ -71,7 +71,7 @@ NetworkPolicy can't block a pod from its own node, so a scanner pod can reach th
 ## The rest of the install
 
 - **The database** has no published port. The `api` and `worker` connect as roles that can read and write rows but not change the schema; only the `migrate` job can.
-- **The API** needs the bearer token on every `/v1` route except the webhooks, which check their own signature instead. It rejects unknown `Host` headers (`421`), so a web page you visit can't reach it through DNS rebinding. It answers to JSON bodies only, so another site's form can't post to it.
+- **The API** checks who you are and [what your role may do](../use/accounts.md#what-each-role-may-do) on every `/v1` route, except for signing in, `/v1/meta` and the webhooks, which check their own secret. It rejects unknown `Host` headers (`421`), so a web page you visit can't reach it through DNS rebinding. It answers to JSON bodies only, so another site's form can't post to it.
 - **The metrics token** (`BERITE_METRICS_TOKEN`, off by default) opens only `/metrics` and reads only totals there, no findings and no names; see [Monitoring with Prometheus](monitoring.md).
 - Secrets in findings are redacted. Secret findings never store the secret, and code snippets of credential rules have every string literal masked.
 - Tokens and cloud keys stay in the worker. They are never written to the database, logs, API answers or findings. Git gets the token through a short-lived file that only exists while it runs.
@@ -85,7 +85,23 @@ NetworkPolicy can't block a pod from its own node, so a scanner pod can reach th
 - **Finding fingerprints are keyed** with `BERITE_FINGERPRINT_KEY`, so a database dump doesn't let anyone confirm a guessed secret offline. Without the key, the fingerprints of secret, code and IaC findings, which hash scanned content, are left out of the API, MCP and SARIF exports. Setting the key also keys the fingerprints in stored SARIF exports in `BERITE_BLOB_DIR` at the next worker start. Without the key, the worker blanks those fingerprints in SARIF exports stored by older versions, once, at its next start.
 - **Certificates:** Berite trusts the public certificate authorities. Each CA file setting adds a CA for a few hosts only. `BERITE_GIT_CA_FILE` is for your GitLab and Gitea hosts: their clones and pull request feedback trust it next to the public CAs. `BERITE_AZURE_CA_FILE` and `BERITE_OCI_CA_FILE` are for that cloud emulator only, instead of the public CAs. `BERITE_OPENPROJECT_CA_FILE` is for your OpenProject's host only, next to the public CAs, and `BERITE_TAIGA_CA_FILE` for your Taiga's host only. `BERITE_SCAN_REGISTRY_CA_FILE` is for downloads from your registry and its storage only, next to the public CAs. Whoever holds the private key of a CA you add can pose as those hosts to Berite, so add only the CA that signed their certificates.
 
+## Signing in
+
+- **Passwords** are stored as slow hashes (PBKDF2 with SHA-256, 600,000 rounds), tokens and sessions as hashes. A copy of the database doesn't show them.
+- **The cookie** can't be read by scripts. Over HTTPS, browsers send it to this one host name only, and only encrypted.
+- **Requests from other sites** are refused, so a page you visit can't press a button in Berite.
+- **A stolen session** can't make a token, an account, an Admin or a link: each needs the person's own password again.
+- **Guessing:** after ten wrong passwords for a name, that name waits until 15 minutes after the first one.
+
+**What stays open:**
+
+- **Admins have no second factor.** Let a password manager make a long password, and use a second account without Admin rights for daily work.
+- **Another app on the same computer can receive Berite's cookie,** whatever its port. Use an HTTPS address of its own if you don't trust everything that runs there.
+- **Browsers keep a link to choose a password in their history.** It is worth nothing once it was used, or after 24 hours. So use a link soon after you get it.
+
 ## Your part
+
+- Give each person an account and each script a token of its own, with the lowest [role](../use/accounts.md#what-each-role-may-do) that works. After an upgrade, [switch the shared token off](../use/accounts.md#the-shared-token).
 
 - Keep `.env` at `chmod 600` and out of version control.
 - Keep `BERITE_SCAN_ROOT` writable only by people you trust. It is mounted into containers at the same path, and a folder swapped for a symlink at the wrong moment could point a scan elsewhere.
@@ -146,37 +162,72 @@ If somebody else signed it, the error starts with `no matching attestations` and
 
 ## Reverse proxy
 
-Berite listens on `127.0.0.1:8080` only. To use it from other machines, put a reverse proxy with TLS in front of it (Caddy, nginx, Traefik) and:
+Berite listens on `127.0.0.1:8080` only. To use it from other machines, put a reverse proxy with HTTPS in front of it (Caddy, nginx, Traefik). **Without HTTPS nobody can sign in from another machine,** because browsers don't keep the cookie. With nginx, for example:
 
-1. Add the public host name to `BERITE_ALLOWED_HOSTS`, for example `localhost,127.0.0.1,::1,berite.example.org`. Otherwise the API answers `421`. The port doesn't matter.
-2. If you changed the port as in [Port 8080 is in use](troubleshooting.md#port-8080-is-in-use), point the proxy at the new port.
-3. Let request bodies of up to 20 MiB through on `/v1/imports`, for SARIF uploads. nginx allows 1 MiB by default: set `client_max_body_size 20m;`.
-4. If GitHub webhooks come in through it, let the proxy read each request body whole before it passes it on (nginx does by default, `proxy_request_buffering on`). Berite reads only 4 unsigned GitHub bodies at a time, so without that, a client that keeps about 16 bodies trickling in gets every delivery refused with `429`.
-5. If chat commands come in through it, pass `/v1/hooks/zulip` only from your Zulip server's address (required), and `/v1/hooks/mattermost` only from your Mattermost's (recommended); see [Only the chat server may reach the hook](../use/chatops/index.md#only-the-chat-server-may-reach-the-hook).
-6. If it is nginx, set `proxy_http_version 1.1;`. Before version 1.29.7, nginx talks HTTP/1.0 to Berite by default, and then a download that broke off looks like a whole file.
-7. If you use [Prometheus](monitoring.md) and it doesn't come through the proxy, don't pass `/metrics` on. That route doesn't check the host name and doesn't limit wrong tokens.
+```nginx
+server {
+    listen 443 ssl;
+    server_name berite.example.org;
+    ssl_certificate     /etc/nginx/berite.crt;
+    ssl_certificate_key /etc/nginx/berite.key;
+    client_max_body_size 20m;
 
-There is one shared API token and no user accounts yet, so anyone who can reach the app and has the token can do everything. Put the app behind your VPN or single sign-on if more than a few people use it.
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+    }
+}
+```
 
-## Rotate the API token
+1. Set `BERITE_PUBLIC_URL=https://berite.example.org` in `.env` and run `docker compose up -d`. The API then accepts this host name, and links to choose a password start with it. Any other name goes into `BERITE_ALLOWED_HOSTS`, or the API answers `421`.
+2. **Give Berite a host name of its own.** Browsers send its cookie to every HTTPS app on the same name, also on another port.
+3. **Pass the `Host` header on,** as above. Signing in works without it. But if Berite sees `127.0.0.1` instead of the real name, an app on a sister name, such as `other.example.org`, can sign a visitor in to an account of its own.
+4. If you changed the port as in [Port 8080 is in use](troubleshooting.md#port-8080-is-in-use), point the proxy at the new port.
+5. Let request bodies of up to 20 MiB through on `/v1/imports`, for SARIF uploads. nginx allows 1 MiB by default: set `client_max_body_size 20m;`.
+6. If GitHub webhooks come in through it, let the proxy read each request body whole before it passes it on (nginx does by default, `proxy_request_buffering on`). Berite reads only 4 unsigned GitHub bodies at a time, so without that, a client that keeps about 16 bodies trickling in gets every delivery refused with `429`.
+7. If chat commands come in through it, pass `/v1/hooks/zulip` only from your Zulip server's address (required), and `/v1/hooks/mattermost` only from your Mattermost's (recommended); see [Only the chat server may reach the hook](../use/chatops/index.md#only-the-chat-server-may-reach-the-hook).
+8. If it is nginx, set `proxy_http_version 1.1;`. Before version 1.29.7, nginx talks HTTP/1.0 to Berite by default, and then a download that broke off looks like a whole file.
+9. If you use [Prometheus](monitoring.md) and it doesn't come through the proxy, don't pass `/metrics` on. That route doesn't check the host name and doesn't limit wrong tokens.
 
-Signing out of the app only removes the token from that browser tab. The token itself stays valid until you change it. Change it when it may have leaked, when someone who had it should lose access, or after you used it on a computer you don't trust.
+Berite also works behind a proxy that asks for a password of its own (HTTP Basic). We tried the nginx block above in Chromium, with and without that password.
 
-1. In Berite's folder, put a new token in `.env`:
+## After a break-in
 
-    ```sh
-    sed -i "s/^BERITE_API_TOKEN=.*/BERITE_API_TOKEN=$(openssl rand -hex 32)/" .env
+Do this if somebody signed in who shouldn't, or could read `.env` or a backup.
+
+1. Sign everybody out:
+
+    ```console
+    $ docker compose exec api /berite admin --signout
+    Ended: 1 sessions, 2 tokens and 1 open links. 4 browsers count as new ones. The shared token is off.
     ```
 
-2. Restart the api with it:
+2. Look for accounts you don't know. An Admin the intruder made is still there:
 
     ```sh
-    docker compose up -d api
+    docker compose exec api /berite admin --list
     ```
 
-3. Sign in again with the new token. Every request with the old token now gets `401`: an open app tab goes back to the sign-in prompt, and scripts or CI jobs that call the API need the new token.
+3. Get a new password for yourself with `docker compose exec api /berite admin yourname`. Then, under **Users**, switch off the accounts you don't know, and make a new link for everybody whose password may be known.
+4. Read the **Log**, and compare it with the api's output (`docker compose logs api`), which has the same lines. Somebody with the database's superuser password can change the log, but not that output.
+5. If somebody could read `.env` or was on the server, change the database passwords:
 
-Scans, findings and webhooks are not affected.
+    ```sh
+    new=$(openssl rand -hex 24)
+    echo "ALTER ROLE berite PASSWORD '$new'" | docker compose exec -T db psql -U berite -d berite
+    sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$new/" .env
+    for v in POSTGRES_APP_PASSWORD POSTGRES_API_PASSWORD POSTGRES_WORKER_PASSWORD; do
+      sed -i "s/^$v=.*/$v=$(openssl rand -hex 24)/" .env
+    done
+    docker compose up -d --wait
+    ```
+
+6. In that case, also replace every other secret in `.env`: `BERITE_METRICS_TOKEN`, which `--signout` doesn't know, the webhook secrets, and the tokens and keys for your git server, cloud, board, chat and registry. Keep `BERITE_FINGERPRINT_KEY`: a new one makes every finding look new.
+
+**What this doesn't undo:** `--signout` changes no password, role or account. What the intruder did to findings, VEX documents and repositories stays too. The log says what it was. To get the old state back, [restore a backup](backups.md#restore) from before.
+
+On Kubernetes, the first three commands start with `kubectl -n berite exec deploy/berite-api -- /berite admin`. For new passwords, see [Change the database passwords](helm/settings.md#change-the-database-passwords).
 
 ## Report a vulnerability
 

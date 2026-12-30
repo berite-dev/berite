@@ -38,7 +38,7 @@ func TestOwnerKubernetes(t *testing.T) {
 
 func postScan(s *Service, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/scans", strings.NewReader(body))
+	r := asAdmin(httptest.NewRequest(http.MethodPost, "/v1/scans", strings.NewReader(body)))
 	r.Header.Set("Content-Type", "application/json")
 	s.Create(w, r)
 	return w

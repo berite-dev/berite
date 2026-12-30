@@ -189,11 +189,13 @@
 <pre class="term"><code><span class="p">$</span> git clone https://github.com/berite-dev/berite.git &amp;&amp; cd berite
 <span class="p">$</span> git checkout "$(git describe --tags --abbrev=0)"
 <span class="p">$</span> cp .env.example .env &amp;&amp; chmod 600 .env
-<span class="c"># edit .env: database passwords, BERITE_API_TOKEN, BERITE_FINGERPRINT_KEY, BERITE_SCAN_ROOT</span>
+<span class="c"># edit .env: database passwords, BERITE_FINGERPRINT_KEY, BERITE_SCAN_ROOT</span>
 <span class="p">$</span> set -a; . ./.env; set +a
 <span class="p">$</span> docker compose up -d --wait
 <span class="p">$</span> docker compose run --rm dbupdate
-<span class="p">$</span> auth="Authorization: Bearer $BERITE_API_TOKEN"
+<span class="p">$</span> docker compose exec api /berite admin yourname
+<span class="c"># open the link, choose a password, then make a token under My account</span>
+<span class="p">$</span> read -rs BERITE_TOKEN &amp;&amp; auth="Authorization: Bearer $BERITE_TOKEN"
 <span class="p">$</span> curl -s -H "$auth" -H 'Content-Type: application/json' \
     -d '{"path":"myrepo"}' http://127.0.0.1:8080/v1/scans
 {"id":1,"status":"queued"}

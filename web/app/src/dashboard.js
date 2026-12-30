@@ -59,7 +59,7 @@ export function sumUp(list, lost) {
 
 const MOST = 3 // names in one row
 const more = (n, to) => (n > 0 ? [[{ ...to, text: `${num(n)} more` }]] : [])
-/** The five checks, always the same five in the same order: {id, label, state, lines}, a line being a sentence. */
+/** The five checks, always the same five in the same order: {id, label, state, lines}, a line being a sentence. ints false: without the integrations. */
 export function checks(d, ints, now, scans = []) {
   const { worker: w, kev, failed } = d, data = dataAge(d, now)
   const row = (id, label, state, ...lines) => ({ id, label, state, lines: lines.map((l) => [l].flat()) })
@@ -79,7 +79,7 @@ export function checks(d, ints, now, scans = []) {
       : data?.old && failed.stale === failed.total ? row('failed', 'Failed scans', 'attention', [failedLink(num(failed.total)), `, ${failed.total > 1 ? 'all ' : ''}because of the old data`])
         : row('failed', 'Failed scans', 'attention', ...(failed.scans ?? []).map((s) => [link(scanName(s, scans), `/scans/${s.id}`), ` ${failText(s.error)}`]),
           ...more(failed.total - (failed.scans?.length ?? 0), failedLink(''))),
-    !ints ? { id: 'ints', label: 'Integrations', state: 'reading', lines: [] }
+    ints === false ? null : !ints ? { id: 'ints', label: 'Integrations', state: 'reading', lines: [] }
       : ints.bad.length ? row('ints', 'Integrations', 'attention', ...ints.bad.slice(0, MOST).map((i) => [link(i.name, '/integrations', { open: i.id }), ` ${i.fact}`]),
         ...more(ints.bad.length - MOST, link('', '/integrations', { state: 'attention' })))
         : w?.state === 'stopped' ? unknown('ints', 'Integrations', 'Not known: the worker checks them')
@@ -87,7 +87,7 @@ export function checks(d, ints, now, scans = []) {
             : ints.connected + ints.unchecked === 0 ? row('ints', 'Integrations', 'off', 'None set up')
               : row('ints', 'Integrations', 'connected', [ints.connected && link(`${num(ints.connected)} connected`, '/integrations', { state: 'connected' }), ints.connected && ints.unchecked && ', ',
                 ints.unchecked && link(`${num(ints.unchecked)} not checked`, '/integrations', { state: 'unchecked' })].filter(Boolean)),
-  ]
+  ].filter(Boolean)
 }
 
 /** The page's first sentence. What stops every scan comes alone, else each thing by its name. */

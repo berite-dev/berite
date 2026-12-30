@@ -2,6 +2,7 @@
 // One answer from the user's own model (explain, fix or triage) in the finding detail. The model's words are data:
 // text interpolation only, never v-html, so a link or a tag in them stays inert text. It never changes the finding.
 import { computed } from 'vue'
+import { may } from '../api.js'
 import { aiBlocks, duration, whenShort, VERDICTS } from '../format.js'
 
 const props = defineProps({
@@ -41,6 +42,6 @@ const out = computed(() => (props.r.status === 'done' && !props.r.triage ? aiBlo
       </template>
     </template>
     <!-- stays in place while pending, so focus never drops to the page -->
-    <p><button class="link again" type="button" :aria-label="`Ask again for the ${label.toLowerCase()}`" :aria-disabled="pending" @click="pending || $emit('again')">Ask again</button></p>
+    <p v-if="may('member')"><button class="link again" type="button" :aria-label="`Ask again for the ${label.toLowerCase()}`" :aria-disabled="pending" @click="pending || $emit('again')">Ask again</button></p>
   </div>
 </template>

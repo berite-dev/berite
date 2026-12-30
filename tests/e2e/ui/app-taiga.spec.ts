@@ -7,7 +7,6 @@ import { TOKEN, signIn, axe0, noHScroll } from './app-helpers';
 // beside it. Project names and Taiga's messages are hostile text and must stay text. Any stack with a token works.
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:8093 npx playwright test ui/app-taiga --project chromium --project firefox --no-deps
 // Optional BERITE_E2E_OUT: a directory for the box's screenshots in every state, light and dark.
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 

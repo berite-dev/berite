@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/berite-dev/berite/internal/ai"
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/queue"
 	"github.com/berite-dev/berite/internal/web"
 )
@@ -123,31 +124,38 @@ func (s *Service) AIAsk(w http.ResponseWriter, r *http.Request) {
 
 // requestAI is one request for action on finding id, as AIAsk answers it: the stored answer when the latest one is
 // done for the finding as last scanned and the same model (again asks anew), the one already pending, or a new
-// pending one with its job (queued true). pgx.ErrNoRows: no such finding.
+// pending one with its job (queued true). pgx.ErrNoRows: no such finding. The hints in a PR/MR's comment are asked for by
+// nobody and leave no line in the log.
 func (s *Service) requestAI(ctx context.Context, id int64, action string, again bool, rec *aiRecord) (queued bool, err error) {
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+	err = auth.Change(ctx, s.Pool, func(tx pgx.Tx) (l auth.Line, err error) {
 		var seen int64
 		if err := tx.QueryRow(ctx, `SELECT last_seen_scan_id FROM finding WHERE id = $1`, id).Scan(&seen); err != nil {
-			return err
+			return l, err
 		}
-		err := rec.scan(tx.QueryRow(ctx, `SELECT `+aiCols+` FROM ai_result WHERE finding_id = $1 AND action = $2 ORDER BY id DESC LIMIT 1`, id, action))
+		err = rec.scan(tx.QueryRow(ctx, `SELECT `+aiCols+` FROM ai_result WHERE finding_id = $1 AND action = $2 ORDER BY id DESC LIMIT 1`, id, action))
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
+			return l, err
 		}
 		if err == nil && (rec.Status == "pending" || rec.Status == "done" && !again && rec.Model == s.AI.Model && rec.ScanID == seen) {
-			return nil
+			return l, nil
 		}
 		// a concurrent request for the same pair may have inserted its pending row first: that one is the answer
 		err = rec.scan(tx.QueryRow(ctx, `INSERT INTO ai_result (finding_id, action, model, scan_id) VALUES ($1, $2, $3, $4)
 			ON CONFLICT (finding_id, action) WHERE status = 'pending' DO NOTHING RETURNING `+aiCols, id, action, s.AI.Model, seen))
 		if errors.Is(err, pgx.ErrNoRows) {
-			return rec.scan(tx.QueryRow(ctx, `SELECT `+aiCols+` FROM ai_result WHERE finding_id = $1 AND action = $2 AND status = 'pending'`, id, action))
+			return l, rec.scan(tx.QueryRow(ctx, `SELECT `+aiCols+` FROM ai_result WHERE finding_id = $1 AND action = $2 AND status = 'pending'`, id, action))
 		}
 		if err != nil {
-			return err
+			return l, err
 		}
 		queued = true
-		return queue.EnqueueOnce(ctx, tx, AIJobKind, map[string]int64{"id": rec.ID}) // a retry would call the model twice
+		if auth.From(ctx).Via != "" {
+			l = auth.Line{Action: "ai.ask", Detail: map[string]any{"findings": []int64{id}, "question": action}}
+			if l.Thing, err = s.findingName(ctx, tx, id); err != nil {
+				return l, err
+			}
+		}
+		return l, queue.EnqueueOnce(ctx, tx, AIJobKind, map[string]int64{"id": rec.ID}) // a retry would call the model twice
 	})
 	return queued && err == nil, err
 }

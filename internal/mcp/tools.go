@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/scan"
 )
 
@@ -150,6 +151,9 @@ func (s *Server) call(r *http.Request, rawName, args json.RawMessage) (reply, st
 	if t.act && !s.act {
 		return fail(http.StatusOK, -32602, "unknown tool: act tools are off (BERITE_MCP=read)"), t.name
 	}
+	if text := s.refused(r, t); text != "" {
+		return reply{status: http.StatusOK, result: errorResult(text)}, t.name
+	}
 	if !s.acquire(r.Context()) { // before the rate limit, so a busy answer costs no act call
 		rep := fail(http.StatusServiceUnavailable, -32603, "server busy: too many tool calls at once; retry in 2 s")
 		rep.err.Data, rep.after = map[string]int{"retry_after_seconds": 2}, 2
@@ -157,14 +161,16 @@ func (s *Server) call(r *http.Request, rawName, args json.RawMessage) (reply, st
 	}
 	defer func() { <-s.slots }()
 	if t.act {
-		if wait := s.limit.take(time.Now()); wait > 0 {
+		if wait := s.limit.take(auth.From(r.Context()).ID, time.Now()); wait > 0 {
 			sec := ceilSeconds(wait)
 			rep := fail(http.StatusOK, -31429, fmt.Sprintf("rate limited: act tools allow %d calls a minute; retry in %d s", actPerMinute, sec))
 			rep.err.Data, rep.after = map[string]int{"retry_after_seconds": sec}, sec
 			return rep, t.name
 		}
 	}
-	v, err := t.run(s, r.Context(), args)
+	p := auth.From(r.Context())
+	p.Via = auth.ViaMCP // for the log
+	v, err := t.run(s, auth.With(r.Context(), p), args)
 	var te toolError
 	if err != nil && !errors.As(err, &te) {
 		slog.Error("mcp tool failed", "tool", t.name) // the REST handler logged the cause; no arguments here
@@ -229,7 +235,7 @@ func limitArg(v *int, def, max int) (int, error) {
 
 var errTooLarge = toolError("the page is too large to return: ask again with a smaller limit")
 
-// rest runs a REST handler in-process, as the mux does once the Host and token checks pass (the same code, so the
+// rest runs a REST handler in-process for the person in ctx, as the mux does once its checks pass (the same code, so the
 // same validation, limits and redaction). A 2xx gives its JSON body, made inert (clean); a 4xx a toolError with the
 // handler's own message; anything else an error.
 func rest(ctx context.Context, h http.HandlerFunc, method, target string, body []byte, pv ...string) (map[string]any, error) {

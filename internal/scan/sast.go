@@ -28,6 +28,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/jsonstream"
 	"github.com/berite-dev/berite/internal/queue"
@@ -1816,7 +1817,8 @@ var (
 // Import handles POST /v1/imports?path=<dir under BERITE_SCAN_ROOT> or ?repo_id=N[&ref=R] with a SARIF 2.1.0 body
 // (≤ 20 MiB). The api validates and normalises every result into import_result and queues a scan of type import; the
 // worker turns them into sast findings on that asset (runImport). 202 {"id", "status", "results"}; 400 invalid
-// SARIF or parameters; 413 over 20 MiB. A CycloneDX JSON, SPDX JSON or CSV Content-Type is an SBOM import (importSBOM).
+// SARIF or parameters; 403 for a folder Berite doesn't know yet, except for Admins; 413 over 20 MiB. A CycloneDX JSON,
+// SPDX JSON or CSV Content-Type is an SBOM import (importSBOM).
 func (s *Service) Import(w http.ResponseWriter, r *http.Request) {
 	switch ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct {
 	case "application/vnd.cyclonedx+json":
@@ -1869,9 +1871,16 @@ func (s *Service) Import(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "ref needs repo_id"})
 		return
 	default:
+		typed := s.typedPath(q.Get("path"))
+		if s.refused(w, r, typed, false, auth.Admin) {
+			return
+		}
 		var err error
 		if path, err = Resolve(s.Root, q.Get("path")); err != nil {
 			web.JSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if path != typed && s.refused(w, r, path, false, auth.Admin) { // as in Create
 			return
 		}
 		asset = path
@@ -1894,11 +1903,11 @@ func (s *Service) Import(w http.ResponseWriter, r *http.Request) {
 	var id int64
 	var tools []string
 	n := 0
-	err := pgx.BeginFunc(r.Context(), s.Pool, func(tx pgx.Tx) error {
+	err := auth.Change(r.Context(), s.Pool, func(tx pgx.Tx) (l auth.Line, err error) {
 		// scanner is set by the worker from the job's tool list (the api has no UPDATE on scan)
 		if err := tx.QueryRow(r.Context(), `INSERT INTO scan (path, scanner, type, repo_id, ref) VALUES ($1, 'import', 'import', $2, $3)
 			RETURNING id`, path, repoID, ref).Scan(&id); err != nil {
-			return err
+			return l, err
 		}
 		var rows [][]any
 		flush := func() error {
@@ -1923,12 +1932,13 @@ func (s *Service) Import(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		}); err != nil {
-			return err
+			return l, err
 		}
 		if err := flush(); err != nil {
-			return err
+			return l, err
 		}
-		return queue.Enqueue(r.Context(), tx, JobKind, map[string]any{"scan_id": id, "tools": tools})
+		return auth.Line{Action: "import.add", Thing: s.thing(asset), Detail: map[string]any{"scan": id, "format": "SARIF", "results": n}},
+			queue.Enqueue(r.Context(), tx, JobKind, map[string]any{"scan_id": id, "tools": tools})
 	})
 	var ie *sarif.InvalidError
 	var tooBig *http.MaxBytesError

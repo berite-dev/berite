@@ -1,16 +1,17 @@
 // Package mcp serves Berite's MCP endpoint, POST /mcp: MCP Streamable HTTP with JSON responses only, stateless.
 // It speaks 2026-07-28 (version and capabilities in each request's _meta, server/discover) and, for older clients,
 // 2025-11-25 and 2025-06-18 (initialize). Its tools (tools.go) run the REST handlers themselves, so they have the same
-// validation, limits and redaction as the token's REST API and no more power. Host, Origin and token checks wrap it
-// in cmd/berite.
+// validation, limits and redaction as the REST API, for the same person and with no more power. The list of routes in
+// cmd/berite puts it behind the Host and token checks.
 package mcp
 
 import (
 	"bytes"
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -21,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/scan"
 	"github.com/berite-dev/berite/internal/web"
 )
@@ -49,16 +51,29 @@ type Server struct {
 	svc     *scan.Service
 	act     bool
 	version string
-	key     []byte // HMAC key of list cursors, derived from the API token
+	roles   map[string]auth.Role // what each tool needs
+	key     []byte               // HMAC key of list cursors, new at each start
 	limit   limiter
 	slots   chan struct{} // maxCalls
 	waiting atomic.Int32  // calls in acquire
 }
 
-// New returns the handler for mode read or on (off: don't route /mcp, cmd/berite answers 404).
-func New(svc *scan.Service, mode, version, token string) *Server {
-	k := sha256.Sum256([]byte("berite mcp cursor\x00" + token))
-	return &Server{svc: svc, act: mode == "on", version: version, key: k[:], slots: make(chan struct{}, maxCalls)}
+// New returns the handler for mode read or on (off: don't route /mcp, cmd/berite answers 404). roles says what each tool
+// needs; a tool without a role is an error.
+func New(svc *scan.Service, mode, version string, roles map[string]auth.Role) (*Server, error) {
+	for _, t := range tools {
+		if roles[t.name] < auth.Viewer {
+			return nil, fmt.Errorf("the MCP tool %s has no role", t.name)
+		}
+	}
+	k := make([]byte, 32)
+	rand.Read(k)
+	return &Server{svc: svc, act: mode == "on", version: version, roles: roles, key: k, slots: make(chan struct{}, maxCalls)}, nil
+}
+
+// refused says why whoever sent r can't use t; "" = he can.
+func (s *Server) refused(r *http.Request, t *tool) string {
+	return auth.From(r.Context()).Refused(s.roles[t.name], t.act)
 }
 
 // Mode parses BERITE_MCP: "" or off (the default), read, on.
@@ -241,13 +256,13 @@ func (s *Server) request(r *http.Request, method string, raw json.RawMessage) (r
 	case method == "tools/list":
 		list := []map[string]any{}
 		for _, t := range tools {
-			if !t.act || s.act {
+			if (!t.act || s.act) && s.refused(r, t) == "" {
 				list = append(list, t.def())
 			}
 		}
 		res = map[string]any{"tools": list}
 		if modern {
-			res["ttlMs"], res["cacheScope"] = 300000, "private" // the list only changes with BERITE_MCP, on restart
+			res["ttlMs"], res["cacheScope"] = 300000, "private" // the list only changes with BERITE_MCP, on restart, and with the person's role
 		}
 	case method == "tools/call":
 		rep, tool = s.call(r, p.Name, p.Arguments)
@@ -320,23 +335,27 @@ func shallow(b []byte) bool {
 	return true
 }
 
-// limiter allows actPerMinute act tool calls in any minute, for the whole api process (one token).
+// limiter allows each account actPerMinute act tool calls in any minute. The shared token is account 0.
 type limiter struct {
 	mu sync.Mutex
-	at []time.Time // the last calls, oldest first
+	at map[int64][]time.Time // an account's last calls, oldest first
 }
 
-// take records a call at now, or returns how long to wait when the minute is full.
-func (l *limiter) take(now time.Time) time.Duration {
+// take records a call of the account at now, or returns how long to wait when its minute is full.
+func (l *limiter) take(account int64, now time.Time) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.at) == actPerMinute {
-		if wait := l.at[0].Add(time.Minute).Sub(now); wait > 0 {
+	at := l.at[account]
+	if len(at) == actPerMinute {
+		if wait := at[0].Add(time.Minute).Sub(now); wait > 0 {
 			return wait
 		}
-		l.at = l.at[1:]
+		at = at[1:]
 	}
-	l.at = append(l.at, now)
+	if l.at == nil {
+		l.at = map[int64][]time.Time{}
+	}
+	l.at[account] = append(at, now)
 	return 0
 }
 

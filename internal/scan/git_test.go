@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/berite-dev/berite/internal/auth"
 )
 
 // TestCloneNoMaintenance: `git fetch` starts a detached `git maintenance run --auto` that writes into .git
@@ -526,5 +528,13 @@ func TestHookAuth(t *testing.T) {
 		if got := send(h, c.body, c.hdr); got != c.want {
 			t.Errorf("%s: %d, want %d", name, got, c.want)
 		}
+	}
+}
+
+// A webhook acts as a Member with the name of its server.
+func TestHookPerson(t *testing.T) {
+	p := auth.From(asHook(httptest.NewRequest("POST", "/v1/hooks/gitlab", nil), "gitlab").Context())
+	if p.Name != "webhook GitLab" || p.Via != "webhook" || !p.May(auth.Member) || p.May(auth.Lead) || p.ID != 0 {
+		t.Errorf("%+v", p)
 	}
 }

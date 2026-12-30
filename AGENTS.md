@@ -8,9 +8,10 @@ Berite is a self-hosted AppSec platform. A Go server runs open-source scanners i
 
 | Path | What |
 |---|---|
-| `cmd/berite/` | The binary: settings, roles, HTTP routes |
+| `cmd/berite/` | The binary: settings, roles, HTTP routes (`routes.go`) |
 | `cmd/berite-exec/` | The first word of every scanner image's entrypoint |
 | `internal/scan/` | Scans, one file per feature (`sast.go`, `dast.go`, `image.go`, `registry.go`, `git.go`, `cloud.go`…) |
+| `internal/auth/` | Accounts, sessions, tokens, `berite admin` and the log |
 | `internal/{queue,docker,dockerguard,kube,ai,sarif,web,db,mcp}/` | Job queue, Docker client, the Docker API proxy, scanner pods on Kubernetes, AI assist, SARIF, HTTP helpers, DB, MCP endpoint |
 | `migrations/` | SQL migrations, embedded in the binary |
 | `deploy/<tool>/` | One Dockerfile per image: the scanners, the proxies, and `fetch`, which downloads registry images and is a Go module of its own |
@@ -44,6 +45,8 @@ Setup and the e2e environment: `docs/contribute/index.md`.
 - **No third-party requests** from the app, the landing page or the docs: no CDNs, web fonts, analytics or inline scripts (CSP is `default-src 'self'`). The app and the landing page describe what Berite does without naming its scanners: the names live in `lawyers.txt` and in the landing page's list of versions. The docs name one where the reader needs it. What a user connects (GitHub, Harbor, AWS…) is named everywhere. The comparison pages in `docs/compare/` name other products and link every claim about them to that vendor's public page.
 - **Accessibility:** the app, the landing page and the docs meet WCAG 2.2 AA, and a violation blocks the merge. Read `docs/contribute/accessibility.md` before a change there.
 - **Image tags:** a change in `deploy/<tool>/` bumps the `-b<n>` of its tag at every place `git grep` finds it. With the old tag, an install keeps its old image.
+- **Who may do what:** every route, MCP tool and chat command is one line in `cmd/berite/routes.go`, with the lowest role that may use it. Register none anywhere else. Every change goes through `auth.Change`, which writes its line of the log in the same transaction, and needs an entry in `TestEveryChangeHasItsLine`. A `GET` changes nothing.
+- **`BERITE_API_TOKEN`** is the shared token of old installs, optional and past every role. Don't build on it: people sign in, scripts use a token of an account.
 - **Dependencies:** use the Go standard library first. Add a module only when it saves real code, and say why in the PR.
 - **Migrations:** add a new numbered file. Never edit or rename one that has shipped: the file name is the schema version, and migrations only add.
 - **Secrets:** never commit or print one. Tests build fake secrets at runtime. `.env` is gitignored.

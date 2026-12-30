@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/db"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/dockerguard"
@@ -34,12 +35,23 @@ type routeCase struct {
 	ctype      string
 }
 
+// tokMux has the list's handlers without a database: "tok" is an Admin's token.
+func tokMux(svc *scan.Service) *http.ServeMux {
+	mux := http.NewServeMux()
+	for _, rt := range routes(svc, &auth.Service{}, site{files: http.NotFoundHandler()}, nil) {
+		if rt.Pattern == "GET /" {
+			continue
+		}
+		mux.HandleFunc(rt.Pattern, web.RequireHost([]string{"localhost"}, web.RequireToken("tok", func(w http.ResponseWriter, r *http.Request) {
+			rt.Do(w, r.WithContext(auth.With(r.Context(), auth.Person{Admin: true})))
+		})))
+	}
+	return mux
+}
+
 func checkRoutes(t *testing.T, svc *scan.Service, cases []routeCase) {
 	t.Helper()
-	mux := http.NewServeMux()
-	routeV1(mux, svc, func(h http.HandlerFunc) http.HandlerFunc {
-		return web.RequireHost([]string{"localhost"}, web.RequireToken("tok", h))
-	})
+	mux := tokMux(svc)
 	for _, c := range cases {
 		r := httptest.NewRequest("GET", "http://localhost"+c.path, nil)
 		if c.auth != "" {
@@ -88,27 +100,25 @@ func TestExportRoutes(t *testing.T) {
 		{"/v1/findings?status=closed", "Bearer tok", 400, ""},
 	})
 	// the 400 names every accepted status
-	mux := http.NewServeMux()
-	routeV1(mux, &scan.Service{}, func(h http.HandlerFunc) http.HandlerFunc { return h })
+	svc := &scan.Service{}
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest("GET", "/v1/findings?status=Open", nil))
+	svc.Findings(w, httptest.NewRequest("GET", "/v1/findings?status=Open", nil))
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "status must be open, fixed, ignored or all") {
 		t.Errorf("status=Open: %d %s", w.Code, w.Body)
 	}
 	// same for kind, the 400 lists the accepted kinds
 	for _, q := range []string{"kind=secrets", "kind=IAC", "kind=code", "status=open&kind=x"} {
 		w = httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest("GET", "/v1/findings?"+q, nil))
+		svc.Findings(w, httptest.NewRequest("GET", "/v1/findings?"+q, nil))
 		if w.Code != 400 || !strings.Contains(w.Body.String(), "kind must be secret, dependency, iac, license, dast, sast, cloud, crypto or all") {
 			t.Errorf("%s: %d %s", q, w.Code, w.Body)
 		}
 	}
 	// POST /v1/imports is behind the token; GET is not routed
-	mux = http.NewServeMux()
-	routeV1(mux, &scan.Service{}, func(h http.HandlerFunc) http.HandlerFunc { return web.RequireToken("tok", h) })
+	mux := tokMux(svc)
 	for method, want := range map[string]int{"POST": 401, "GET": 405} {
 		w = httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest(method, "/v1/imports?path=x", strings.NewReader("{}")))
+		mux.ServeHTTP(w, httptest.NewRequest(method, "http://localhost/v1/imports?path=x", strings.NewReader("{}")))
 		if w.Code != want {
 			t.Errorf("%s /v1/imports without token: %d, want %d", method, w.Code, want)
 		}
@@ -124,11 +134,8 @@ func TestAPINotFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
+	mux := tokMux(&scan.Service{})
 	mux.Handle("GET /", static)
-	routeV1(mux, &scan.Service{}, func(h http.HandlerFunc) http.HandlerFunc {
-		return web.RequireHost([]string{"localhost"}, web.RequireToken("tok", h))
-	})
 	h := apiNotFound(mux)
 	for _, c := range []struct {
 		method, path, auth string
@@ -172,10 +179,7 @@ func TestAPINotFound(t *testing.T) {
 // GET /v1/findings/groups and /counts, PATCH /v1/findings and GET /v1/dashboard need the token and check the request before
 // any DB access.
 func TestGroupsRoutes(t *testing.T) {
-	mux := http.NewServeMux()
-	routeV1(mux, &scan.Service{}, func(h http.HandlerFunc) http.HandlerFunc {
-		return web.RequireHost([]string{"localhost"}, web.RequireToken("tok", h))
-	})
+	mux := tokMux(&scan.Service{})
 	for _, c := range []struct {
 		method, path, auth string
 		code               int
@@ -232,10 +236,7 @@ func TestTriageRoute(t *testing.T) {
 		SELECT $1, $1, 'secret', 'gitleaks', 'private-key', 't', 'pem.go', 'high', id FROM s RETURNING id`, tag).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
-	routeV1(mux, &scan.Service{Pool: pool}, func(h http.HandlerFunc) http.HandlerFunc {
-		return web.RequireHost([]string{"localhost"}, web.RequireToken("tok", h))
-	})
+	mux := tokMux(&scan.Service{Pool: pool})
 	path := "/v1/findings/" + strconv.FormatInt(id, 10)
 	long := `"` + strings.Repeat("é", 501) + `"`
 	for _, c := range []struct {
@@ -631,6 +632,7 @@ func TestMCPRoutes(t *testing.T) {
 			t.Errorf("BERITE_MCP=%q accepted", v)
 		}
 	}
+	_, api := accountsDB(t)
 	list := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
 	type c struct {
 		method, host, origin, auth string
@@ -646,33 +648,41 @@ func TestMCPRoutes(t *testing.T) {
 			{"POST", "localhost:8080", "http://localhost:8080", "Bearer tok", 200},
 		},
 	} {
-		mux := http.NewServeMux()
-		mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("site")) })
-		routeMCP(mux, mode, mcp.New(&scan.Service{}, mode, "test", "tok"), []string{"localhost"}, "tok")
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "index.html"), []byte("site"), 0o644)
+		base, stop := startAPI(t, api, map[string]string{"BERITE_MCP": mode, "BERITE_WEB_DIR": dir})
 		for _, x := range cases {
-			r := httptest.NewRequest(x.method, "http://"+x.host+"/mcp", strings.NewReader(list))
+			r, _ := http.NewRequest(x.method, base+"/mcp", strings.NewReader(list))
+			r.Host = x.host
 			r.Header.Set("Content-Type", "application/json")
 			for k, v := range map[string]string{"Origin": x.origin, "Authorization": x.auth} {
 				if v != "" {
 					r.Header.Set(k, v)
 				}
 			}
-			w := httptest.NewRecorder()
-			mux.ServeHTTP(w, r)
-			if w.Code != x.code || w.Header().Get("Access-Control-Allow-Origin") != "" {
-				t.Errorf("%s %+v: %d %s", mode, x, w.Code, w.Body)
+			res, err := http.DefaultClient.Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if res.StatusCode != x.code || res.Header.Get("Access-Control-Allow-Origin") != "" {
+				t.Errorf("%s %+v: %d", mode, x, res.StatusCode)
 			}
 		}
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
-		if w.Body.String() != "site" {
-			t.Errorf("%s: GET / %d", mode, w.Code)
+		if code, out := newBrowser(t, base).ask("GET", "/", ""); code != 200 || out != "site" {
+			t.Errorf("%s: GET / %d %s", mode, code, out)
 		}
+		stop()
 	}
 }
 
 // GET /v1/meta is public and says whether MCP is on, never the mode. Anybody can already tell from /mcp without a token.
 func TestMetaMCP(t *testing.T) {
+	pool, err := db.Open(context.Background(), "postgres://nobody@127.0.0.1:1/none") // nothing listens there: meta answers without a database
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
 	for mode, want := range map[string]struct {
 		mcp  string
 		code int // POST /mcp without a token
@@ -689,7 +699,7 @@ func TestMetaMCP(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
-		go func() { done <- serve(ctx, nil, &scan.Service{}) }()
+		go func() { done <- serve(ctx, pool, &scan.Service{}) }()
 		var res *http.Response
 		for range 50 {
 			if res, err = http.Get("http://" + addr + "/v1/meta"); err == nil {
@@ -703,8 +713,8 @@ func TestMetaMCP(t *testing.T) {
 		var meta map[string]json.RawMessage
 		err = json.NewDecoder(res.Body).Decode(&meta)
 		res.Body.Close()
-		if err != nil || string(meta["mcp"]) != want.mcp {
-			t.Errorf("BERITE_MCP=%q: mcp %s, want %s (%v)", mode, meta["mcp"], want.mcp, err)
+		if err != nil || string(meta["mcp"]) != want.mcp || string(meta["accounts"]) != "true" { // no answer isn't "no accounts"
+			t.Errorf("BERITE_MCP=%q: mcp %s, want %s, accounts %s (%v)", mode, meta["mcp"], want.mcp, meta["accounts"], err)
 		}
 		if res, err = http.Post("http://"+addr+"/mcp", "application/json", strings.NewReader("{}")); err != nil {
 			t.Fatal(err)

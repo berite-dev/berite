@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-26
+revision_date: 2026-12-30
 ---
 
 # Change settings
@@ -9,7 +9,7 @@ On Kubernetes, Berite's settings live in three places:
 | Where | What | Example |
 |---|---|---|
 | Your values files | Everything that isn't secret | `git.enabled`, `worker.scanTimeout`, `api.allowedHosts` |
-| Secret `berite-env`, from `.env` | Passwords, tokens and keys | `BERITE_API_TOKEN`, `BERITE_GITHUB_TOKEN` |
+| Secret `berite-env`, from `.env` | Passwords, tokens and keys | `BERITE_FINGERPRINT_KEY`, `BERITE_GITHUB_TOKEN` |
 | Secret `berite-files` | CA certificates and key files | `git-ca.pem`, `oci-key.pem` |
 
 [Configuration → On Kubernetes](../configuration.md#on-kubernetes) lists which setting each value sets, and the keys the chart reads from `berite-env`.
@@ -33,7 +33,29 @@ kubectl -n berite create secret generic berite-env --from-env-file=.env --dry-ru
 kubectl -n berite rollout restart deployment/berite-api deployment/berite-worker
 ```
 
-To rotate the API token, put a new `BERITE_API_TOKEN` in `.env` and run these two commands. [Rotate the API token](../security.md#rotate-the-api-token) says what else changes.
+People's passwords and tokens aren't in this Secret. Change those in the app: see [Accounts, roles and tokens](../../use/accounts.md).
+
+## Change the database passwords
+
+You need this only [after a break-in](../security.md#after-a-break-in). Change the superuser's password in the database and all four in `.env`, then replace the Secret:
+
+```sh
+new=$(openssl rand -hex 24)
+echo "ALTER ROLE berite PASSWORD '$new'" | kubectl -n berite exec -i berite-postgres-0 -- psql -U berite -d berite
+sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$new/" .env
+for v in POSTGRES_APP_PASSWORD POSTGRES_API_PASSWORD POSTGRES_WORKER_PASSWORD; do
+  sed -i "s/^$v=.*/$v=$(openssl rand -hex 24)/" .env
+done
+kubectl -n berite create secret generic berite-env --from-env-file=.env --dry-run=client -o yaml | kubectl replace -f -
+kubectl -n berite rollout restart deployment/berite-worker
+kubectl -n berite rollout status deployment/berite-worker --timeout=5m
+kubectl -n berite rollout restart deployment/berite-api
+```
+
+The worker comes first, because it sets the other three passwords in the database when it starts.
+
+!!! warning "Not verified yet"
+    We ran the same change with Docker Compose, not on a cluster. With your own PostgreSQL (`externalDatabase`), change the passwords there.
 
 ## Add a file
 

@@ -23,7 +23,6 @@ type Gap = { file: string; ecosystem: string; count: number; examples: string[];
 type Scan = { id: number; path: string; status: string; type?: string; findings_by_kind?: Record<string, number>; coverage_gaps: Gap[] | null;
   unchecked_dependencies: number | null };
 
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN || !ROOT, 'BERITE_API_TOKEN / BERITE_SCAN_ROOT not set');
 
 async function api<T>(page: Page, path: string): Promise<{ status: number; body: T }> {
@@ -203,7 +202,7 @@ test('scan detail: per-kind counts, vulnerabilities + licenses gap groups, lockf
   const kpi = page.locator('.kpis .kpi-sub').first();
   await expect(kpi).toContainText(`${byKind.iac}\u00a0IaC`);
   const total = lic.reduce((n, g) => n + g.count, 0);
-  const panel = page.getByRole('region', { name: `Licenses not checked: ${total} packages` });
+  const panel = page.getByRole('region', { name: `Licenses not checked: ${total} package${total === 1 ? '' : 's'}` });
   await expect(panel).toBeVisible();
   await expect(panel.locator('li')).toHaveCount(lic.length);
   for (const g of lic) await expect(panel).toContainText(`${g.reason[0].toUpperCase()}${g.reason.slice(1)}.`);

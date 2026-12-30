@@ -6,7 +6,6 @@ import { TOKEN, signIn, axe0 } from './app-helpers';
 // answers where links and tags stay inert, the triage hint by the Ignore controls, a failure in plain words, Ask
 // again). Any stack with a token works; its data is never read.
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:8093 npx playwright test ui/app-ai --project chromium --no-deps
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const T0 = '2026-12-13T08:00:00Z';

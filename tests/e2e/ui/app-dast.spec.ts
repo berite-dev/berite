@@ -21,7 +21,6 @@ type Finding = { id: number; asset: string; kind: string; status: string; severi
 type Scan = { id: number; path: string | null; target: string | null; status: string; scanner: string;
   findings_by_kind?: Record<string, number> };
 
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 async function api<T>(page: Page, path: string): Promise<{ status: number; body: T }> {

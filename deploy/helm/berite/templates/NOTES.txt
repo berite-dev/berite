@@ -9,8 +9,10 @@ Berite {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }
 
 3. Open the app from this machine only:
      kubectl -n {{ .Release.Namespace }} port-forward --address 127.0.0.1 svc/berite-api 8080:8080
-   then http://127.0.0.1:8080. For anything else, put your own Ingress with TLS in front of Service berite-api:8080
-   and name its host in api.allowedHosts.
+   and make yourself the first Admin. This prints a link to choose a password:
+     kubectl -n {{ .Release.Namespace }} exec deploy/berite-api -- /berite admin yourname
+   Then the app is at http://berite.localhost:8080. For anything else, put your own Ingress with HTTPS in front of
+   Service berite-api:8080 and set worker.publicURL to its address.
 
 Known gaps against compose (accepted):
   - A sandbox can reach its own node: NetworkPolicy never blocks pod-to-own-node traffic. Sandboxes have no

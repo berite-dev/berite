@@ -19,7 +19,6 @@ type Scan = { id: number; image: string | null; status: string; crypto: Inventor
 type Finding = { id: number; asset: string; kind: string; rule_id: string; title: string; file: string; resource: string; status: string;
   confidence: string | null; description: string; resolution: string; last_seen_scan_id: number };
 
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN || !IMAGE, 'BERITE_API_TOKEN / BERITE_E2E_CRYPTO_IMAGE not set');
 
 const get = async <T>(page: Page, path: string) => (await (await page.request.get(path, { headers: auth })).json()) as T;

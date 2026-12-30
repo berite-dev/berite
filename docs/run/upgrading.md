@@ -6,6 +6,36 @@ revision_date: 2026-12-30
 
 This page is for Docker Compose. On Kubernetes, see [Upgrade with Helm](helm/upgrading.md).
 
+## Upgrade to accounts
+
+From 0.18.0 on, everybody signs in with a name and a password. `BERITE_API_TOKEN` no longer opens the app, but scripts and coding agents that send it keep working.
+
+!!! warning "From another computer, signing in needs HTTPS"
+    Over plain HTTP, your browser doesn't keep you signed in. If your team opens Berite at an address like `http://berite.example.org`, that worked with the token and stops now. Set up a [reverse proxy with HTTPS](security.md#reverse-proxy) before you upgrade. On the server itself and through an SSH tunnel, plain HTTP still works.
+
+1. [Upgrade](#upgrade) as always. If your `.env` sets `BERITE_ALLOWED_HOSTS`, add `berite.localhost` to it first, or Berite answers `421` at its new default address.
+2. Make yourself the first Admin. Run this in Berite's folder, with your own name instead of `yourname`:
+
+    ```sh
+    docker compose exec api /berite admin yourname
+    ```
+
+3. Open the link it prints, choose a password and sign in. If the link has the wrong address, set `BERITE_PUBLIC_URL` in `.env` to the one you open Berite at, run `docker compose up -d` and repeat step 2.
+4. Under **Users**, [make an account](../use/accounts.md#add-somebody) for each colleague.
+5. Give each script, build server and agent a token of its own, then [switch the shared token off](../use/accounts.md#the-shared-token). Until then, whoever has `BERITE_API_TOKEN` can do almost everything, past every role.
+
+**Also new:**
+
+- The default address is now `http://berite.localhost:8080`. `http://127.0.0.1:8080` still works.
+- Webhooks, chat commands and `BERITE_METRICS_TOKEN` work as before.
+- A request without a valid token now gets `401 {"error":"not signed in"}`. Before, the text was `unauthorized`.
+- A script that makes a token has to sign in and send your password as `confirm`: see [Tokens](../api/accounts.md#tokens).
+
+!!! warning "Not verified yet"
+    The images of 0.18.0 aren't published yet. We tried the upgrade from 0.17.0 and the way back on a small Compose install without a worker, with the new program in the old image.
+
+## Upgrade
+
 An upgrade is: back up, get the new source, rebuild, update the vulnerability data. The database schema updates itself: every start runs the `migrate` job before `api` and `worker`, and those two refuse to start on an old schema.
 
 We tested the steps below on an upgrade from 0.16.1 to 0.17.0 with the published images, and the way back: every scan, finding and repository and the ignored findings came across unchanged, and the same scans again found nothing new and closed nothing.
@@ -51,7 +81,9 @@ docker compose pull
 docker compose up -d --wait
 ```
 
-If you had already run step 5, run `docker compose run --rm dbupdate` again too: a version can expect other data. We tested this from 0.17.0 to 0.16.1. If the old version doesn't start on the new database, [restore the backup](backups.md) from step 1.
+If you had already run step 5, run `docker compose run --rm dbupdate` again too: a version can expect other data. We tested this from 0.17.0 to 0.16.1. If the old version doesn't start on the new database, [restore the backup](backups.md#over-a-running-install) from step 1.
+
+**Back to 0.17.0 or older, the accounts don't count:** those versions know only `BERITE_API_TOKEN`. It opens everything again, also if you switched it off, and without it in `.env` they don't start. When you upgrade again, the accounts, passwords and the switched-off token are as you left them.
 
 **Before you go back to 0.17.0 or older** after scanning [images from a registry](../use/registries.md), empty `BERITE_RESCAN_INTERVAL`: those versions look for the image in the server's Docker, and if it has one of the same name, that scan can mark the registry image's findings fixed.
 
@@ -87,8 +119,8 @@ Steps 1 to 3 run on the version you have now, before you get the new one.
     docker compose stop db
     ```
 
-4. Get the new version and compare `.env.example` with your `.env`, as in steps 2 and 3 at the top of this page.
-5. Download the new images, or build them, as in step 4 at the top of this page:
+4. Get the new version and compare `.env.example` with your `.env`, as in steps 2 and 3 of [Upgrade](#upgrade).
+5. Download the new images, or build them, as in step 4 of [Upgrade](#upgrade):
 
     ```sh
     docker compose pull

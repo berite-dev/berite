@@ -254,7 +254,7 @@ func TestCreateRejects(t *testing.T) { // a wrong content type (415) and trailin
 		{"application/json", `{"target":""}`, 400},
 		{"application/json", `{"target":null}`, 400}, // null = no target: a path scan of "" (missing → 400)
 	} {
-		r := httptest.NewRequest("POST", "/v1/scans", strings.NewReader(c.body))
+		r := asAdmin(httptest.NewRequest("POST", "/v1/scans", strings.NewReader(c.body)))
 		if c.ct != "" {
 			r.Header.Set("Content-Type", c.ct)
 		}
@@ -266,7 +266,7 @@ func TestCreateRejects(t *testing.T) { // a wrong content type (415) and trailin
 	}
 	// DAST off (empty BERITE_DAST_TARGETS): the exact message the UI shows.
 	s.DASTTargets = nil
-	r := httptest.NewRequest("POST", "/v1/scans", strings.NewReader(`{"target":"http://juice-shop:3000/"}`))
+	r := asAdmin(httptest.NewRequest("POST", "/v1/scans", strings.NewReader(`{"target":"http://juice-shop:3000/"}`)))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	s.Create(w, r)

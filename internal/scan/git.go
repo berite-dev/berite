@@ -24,6 +24,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/queue"
 	"github.com/berite-dev/berite/internal/web"
@@ -265,8 +266,11 @@ func (s *Service) CreateRepo(w http.ResponseWriter, r *http.Request) {
 	}
 	var row repoRow
 	created := true
-	err = s.Pool.QueryRow(r.Context(), `INSERT INTO repo (provider, url) VALUES ($1, $2) ON CONFLICT (lower(url)) DO NOTHING
-		RETURNING id, provider, url, created_at`, h.Name, canon).Scan(&row.ID, &row.Provider, &row.URL, &row.CreatedAt)
+	err = auth.Change(r.Context(), s.Pool, func(tx pgx.Tx) (auth.Line, error) {
+		err := tx.QueryRow(r.Context(), `INSERT INTO repo (provider, url) VALUES ($1, $2) ON CONFLICT (lower(url)) DO NOTHING
+			RETURNING id, provider, url, created_at`, h.Name, canon).Scan(&row.ID, &row.Provider, &row.URL, &row.CreatedAt)
+		return auth.Line{Action: "repo.add", Thing: row.URL, Detail: map[string]any{"repo": row.ID}}, err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		created = false
 		err = s.Pool.QueryRow(r.Context(), `SELECT id, provider, url, created_at FROM repo WHERE lower(url) = lower($1)`, canon).
@@ -394,14 +398,18 @@ func (s *Service) DeleteRepo(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
-	tag, err := s.Pool.Exec(r.Context(), `DELETE FROM repo WHERE id = $1`, id)
+	err = auth.Change(r.Context(), s.Pool, func(tx pgx.Tx) (auth.Line, error) {
+		var url string
+		err := tx.QueryRow(r.Context(), `DELETE FROM repo WHERE id = $1 RETURNING url`, id).Scan(&url)
+		return auth.Line{Action: "repo.delete", Thing: url, Detail: map[string]any{"repo": id}}, err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
 	if err != nil {
 		slog.Error("delete repo", "id", id, "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-	if tag.RowsAffected() == 0 {
-		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

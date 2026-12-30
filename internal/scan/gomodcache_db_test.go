@@ -549,7 +549,7 @@ func TestLostLicenseSBOM(t *testing.T) {
 		{lib + " MIT" + mod + " MIT", "npm/lib=fixed npm/gone=fixed golang/example.test/mod=fixed"},
 	} {
 		now = c.packages
-		r := httptest.NewRequest("POST", "/v1/imports?name="+product, strings.NewReader(licenseOut(syft.image, now)))
+		r := asAdmin(httptest.NewRequest("POST", "/v1/imports?name="+product, strings.NewReader(licenseOut(syft.image, now))))
 		r.Header.Set("Content-Type", "application/vnd.cyclonedx+json")
 		w := httptest.NewRecorder()
 		s.Import(w, r)

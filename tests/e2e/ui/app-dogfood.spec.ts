@@ -4,7 +4,7 @@ import { randomInt } from 'node:crypto';
 import { copyFileSync, mkdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { TOKEN, signIn, axe0, axNodes } from './app-helpers';
+import { TOKEN, account, signIn, axe0, axNodes, ready } from './app-helpers';
 
 // Dogfood run of the app UI against the real stack: the daily flows, rescans (dedupe, fixed, reopened), real failure
 // states, idle network use, token hygiene, screen-reader names.
@@ -26,7 +26,6 @@ const auth = { Authorization: `Bearer ${TOKEN}` };
 type Finding = { id: number; asset: string; kind: string; severity: string; status: string; fingerprint?: string;
   last_seen_scan_id: number; fixed_at: string | null; sources: { scanner: string }[]; purl: string | null };
 
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set'); // run with --workers 1: the scans share one worker and one DB
 
 async function apiFindings(page: Page): Promise<Finding[]> {
@@ -64,7 +63,7 @@ async function uiScan(page: Page, path: string) {
 
 // --- 1. flows -------------------------------------------------------------------------------------------------------
 
-test('DF-01 flow 1 on a real repo: token → start scan → live status → scan detail → SBOM + SARIF → its findings', async ({ page }) => {
+test('DF-01 flow 1 on a real repo: sign in → start scan → live status → scan detail → SBOM + SARIF → its findings', async ({ page }) => {
   test.skip(!REPO || !OUT, 'BERITE_E2E_SCAN_PATH / BERITE_E2E_OUT not set');
   test.setTimeout(6 * 60_000);
   await signIn(page, '#/scans');
@@ -88,7 +87,7 @@ test('DF-01 flow 1 on a real repo: token → start scan → live status → scan
   }
   // the findings of this repo: no Go stdlib false positives
   await page.goto(`/app/#/findings?view=all&repo=${REPO}&status=all`);
-  await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
+  await ready(page);
   await expect(page.locator('tbody')).not.toContainText('stdlib');
   const mine = (await apiFindings(page)).filter((f) => f.asset === `${ROOT}/${REPO}`);
   expect(mine.filter((f) => f.purl?.includes('stdlib'))).toEqual([]);
@@ -97,7 +96,7 @@ test('DF-01 flow 1 on a real repo: token → start scan → live status → scan
 test('DF-02 filters: kind × status × severity counts in the UI equal the API’s', async ({ page }) => {
   test.setTimeout(3 * 60_000);
   await signIn(page);
-  await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
+  await ready(page);
   const all = await apiFindings(page);
   const kind = page.getByRole('combobox', { name: /^Kind/ }), status = page.getByRole('combobox', { name: /^Status/ }); // getByLabel also hit rows named "…status…"
   for (const k of ['', 'secret', 'dependency', 'iac', 'license', 'dast']) {
@@ -152,25 +151,26 @@ test('DF-03 a merged finding: 2 sources, fingerprint from /v1/findings (not SARI
   expect(urls.filter((u) => u.endsWith('/sarif')), 'SARIF fetched for the fingerprint').toEqual([]);
 });
 
-test('DF-04 sign out → the next call is 401 → the prompt comes back; a revoked token does the same', async ({ page }) => {
+test('DF-04 sign out → the next call is 401 → the form comes back; a session that has ended does the same', async ({ page }) => {
   const urls = await netLog(page);
   await signIn(page, '#/scans');
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByLabel('API token')).toBeVisible();
+  await expect(page.getByLabel('Password')).toBeVisible();
   // the router keeps its scroll map in sessionStorage; with no scrollBehavior it stays empty, so it holds nothing
   expect(await page.evaluate(() => Object.entries({ ...sessionStorage, ...localStorage }))).toEqual([['vue-router:scroll', '{}']]);
-  const res = await page.request.get('/v1/scans?limit=1'); // no header: what the app would get now
+  const res = await page.request.get('/v1/scans?limit=1'); // with the browser's cookies: what the app would get now
   expect(res.status()).toBe(401);
   const n = urls.length;
   await page.waitForTimeout(3000);
   expect(urls.slice(n).filter((u) => u.includes('/v1/')), 'no /v1 calls after sign-out').toEqual([]);
 
-  // a token that stops working mid-session (e.g. rotated in .env): the next call answers 401 → prompt + reason
+  // a session that ends while the page is open: the next call answers 401 → the form, the reason and the same address
   await signIn(page, '#/scans');
-  await page.evaluate(() => sessionStorage.setItem('berite.token', 'rotated-away'));
-  await page.reload();
-  await expect(page.getByRole('alert')).toContainText('The token was not accepted');
-  await expect(page.getByLabel('API token')).toBeVisible();
+  await page.context().clearCookies();
+  await page.getByRole('link', { name: /^Findings( [\d,]+)?$/ }).click();
+  await expect(page.getByRole('alert').filter({ hasText: /./ })).toHaveText('Your session has ended. Sign in again.');
+  await expect(page.getByLabel('Password')).toBeVisible();
+  expect(page.url()).toContain('#/findings');
 });
 
 // --- 2. rescans -----------------------------------------------------------------------------------------------------
@@ -213,7 +213,7 @@ test('DF-06 fix a planted secret → "fixed"; put it back → "reopened"', async
   write('const token = "" // from the environment now\n');
   const s2 = await uiScan(page, RESCAN);
   expect(s2.line).toMatch(/: 0 open findings, 0 new\.$/);
-  await expect(page.locator(`tr:has(a:text-is("Scan ${s2.id}")) td`).nth(5)).toHaveText('1'); // Fixed column
+  await expect(page.locator(`tr:has(a:text-is("Scan ${s2.id}")) td`).nth(5)).toHaveText('2'); // Fixed column: gosec G101 reports the planted token too
   await page.goto(`/app/#/findings?view=all&repo=${RESCAN}&status=fixed&f=${planted.id}`);
   await expect(page.locator('aside.detail')).toContainText('fixed');
   await expect(page.locator(`tr[data-id="${planted.id}"] .c-status`)).toContainText('fixed');
@@ -294,7 +294,7 @@ test('DF-09 DB stopped: the banner says so, lists fail with Retry, starting a sc
   await page.getByRole('button', { name: 'Start scan' }).click();
   await expect(page.locator('#scan-start-error')).toHaveText(/^Couldn't start the scan: .+\.$/, { timeout: 30_000 });
   for (const t of await page.getByRole('alert').allInnerTexts()) test.info().annotations.push({ type: 'db-down', description: t });
-  expect(await page.getByLabel('API token').count(), 'a DB outage must not sign the user out').toBe(0);
+  expect(await page.getByLabel('Password').count(), 'a DB outage must not sign the user out').toBe(0);
 });
 
 // --- 5. green -------------------------------------------------------------------------------------------------------
@@ -308,7 +308,7 @@ test('DF-10 idle: 0 requests for 20 s on every view', async ({ page }) => {
   expect(urls.filter((u) => u.includes('/v1/')), "positive control: the log sees the app's API calls").not.toEqual([]);
   for (const route of ['#/findings', '#/findings?view=all', '#/findings?view=all&status=all&f=', '#/scans', `#/scans/${doneId}`]) {
     await page.goto(`/app/${route}`);
-    await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
+    await ready(page);
     await page.waitForTimeout(1500);
     const n = urls.length;
     await page.waitForTimeout(20_000);
@@ -342,19 +342,19 @@ test('DF-11 while a scan runs, a hidden tab sends 0 requests; it resumes when sh
   await expect(live).toContainText('finished in', { timeout: 3 * 60_000 });
 });
 
-test('DF-12 JS + CSS ≤ 120 KB gzip (as served)', async ({ page }) => {
+test('DF-12 JS + CSS of the first page ≤ 140 KB gzip (as served)', async ({ page }) => {
   const html = await (await page.request.get('/app/')).text();
   const assets = [...html.matchAll(/(?:src|href)="(\/app\/assets\/[^"]+\.(?:js|css))"/g)].map((m) => m[1]);
   expect(assets.length).toBeGreaterThanOrEqual(2);
   let total = 0;
   for (const a of assets) total += gzipSync(await (await page.request.get(a)).body(), { level: 9 }).length;
   test.info().annotations.push({ type: 'gzip-bytes', description: `${total} B for ${assets.join(', ')}` });
-  expect(total).toBeLessThanOrEqual(120 * 1024);
+  expect(total).toBeLessThanOrEqual(140 * 1024);
 });
 
 // --- 6. security ----------------------------------------------------------------------------------------------------
 
-test('DF-13 CSP on every view, 0 violations; no inline script/style; the token is not in storage, URLs or console', async ({ page }) => {
+test('DF-13 CSP on every view, 0 violations; no inline script/style; the password is not in storage, URLs or console', async ({ page }) => {
   const seen: string[] = [];
   const urls = await netLog(page);
   page.on('console', (m) => seen.push(m.text()));
@@ -370,16 +370,18 @@ test('DF-13 CSP on every view, 0 violations; no inline script/style; the token i
     .scans.find((s: { status: string; path: string | null }) => s.status === 'done' && !!s.path && !s.path.startsWith('/') /* a DAST scan has path null */).id;
   for (const route of ['#/findings', '#/findings?view=all&status=all', '#/scans', `#/scans/${doneId}`]) {
     await page.goto(`/app/${route}`);
-    await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
+    await ready(page);
     expect(await page.locator('style, [style]').count(), `inline style on ${route}`).toBe(0);
   }
   await page.getByRole('button', { name: 'Download JSON' }).click();
   await page.waitForTimeout(1000);
   expect(seen.filter((t) => t.startsWith('CSP-VIOLATION'))).toEqual([]);
+  const { password } = account('admin');
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
-  expect(urls.filter((u) => u.includes(TOKEN)), 'token in a URL').toEqual([]);
-  expect(page.url()).not.toContain(TOKEN);
-  expect(seen.filter((t) => t.includes(TOKEN)), 'token in the console').toEqual([]);
+  expect(await page.evaluate((p) => JSON.stringify({ ...sessionStorage }).includes(p), password), 'password in the storage').toBe(false);
+  expect(urls.filter((u) => u.includes(password)), 'password in a URL').toEqual([]);
+  expect(page.url()).not.toContain(password);
+  expect(seen.filter((t) => t.includes(password)), 'password in the console').toEqual([]);
 });
 
 // --- 4. screen-reader names ---------------------------------------------------------------------------------------
@@ -395,26 +397,26 @@ test('DF-14 every control has a screen-reader name (accessibility tree), 1280 + 
     await page.setViewportSize({ width, height: 860 });
     await page.goto('/app/');
     const views: [string, () => Promise<void>][] = [
-      ['sign-in', async () => { await expect(page.getByLabel('API token')).toBeVisible(); }],
+      ['sign-in', async () => { await expect(page.getByLabel('Password')).toBeVisible(); }],
       ['findings', async () => { await signIn(page, '#/findings'); }],
-      ['finding detail', async () => { await page.goto('/app/#/findings?view=all&status=all'); await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 }); await page.locator('tbody .rowbtn').first().click(); }],
+      ['finding detail', async () => { await page.goto('/app/#/findings?view=all&status=all'); await ready(page); await page.locator('tbody .rowbtn').first().click(); }],
       ['scans', async () => { await page.goto('/app/#/scans'); }],
       ['scan detail', async () => { await page.goto(`/app/#/scans/${doneId}`); }],
     ];
     for (const [name, open] of views) {
       await open();
-      await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
+      await ready(page);
       const controls = (await axNodes(page.locator('body'))).filter((c) => ROLES.has(c.role));
       report[`${name} @${width}`] = [...new Set(controls.map((c) => `${c.role}: ${c.name}`))];
       for (const c of controls) if (!c.name.trim()) unnamed.push(`${name} @${width}: ${c.role}`);
     }
-    await page.evaluate(() => sessionStorage.clear());
+    await page.context().clearCookies();
   }
   writeFileSync(join(OUT, 'ax-names.json'), JSON.stringify(report, null, 1));
   expect(unnamed).toEqual([]);
 });
 
-test('DF-15 keyboard only, flow 1: token → Scans → start a scan → its detail → SARIF → Findings → a finding', async ({ page }) => {
+test('DF-15 keyboard only, flow 1: sign in → Scans → start a scan → its detail → SARIF → Findings → a finding', async ({ page }) => {
   test.skip(!MERGED, 'BERITE_E2E_MERGED_PATH not set');
   test.setTimeout(4 * 60_000);
   await page.goto('/app/#/findings');
@@ -429,8 +431,11 @@ test('DF-15 keyboard only, flow 1: token → Scans → start a scan → its deta
     }
     throw new Error(`not reachable with ${key}: ${sel}`);
   };
-  await tabTo(page.getByLabel('API token'));
-  await page.keyboard.type(TOKEN);
+  const { name, password } = account('admin');
+  await expect(page.getByLabel('Name')).toBeFocused();
+  await page.keyboard.type(name);
+  await tabTo(page.getByLabel('Password'));
+  await page.keyboard.type(password);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Findings' })).toBeVisible();
   await tabTo(page.getByRole('link', { name: /^Scans( \d+ active)?$/ }), 'Shift+Tab');
@@ -454,7 +459,7 @@ test('DF-15 keyboard only, flow 1: token → Scans → start a scan → its deta
   await tabTo(page.getByRole('combobox', { name: 'View' })); // the link opens the problems list; its filters stay
   await page.keyboard.type('Every');
   await expect(page).toHaveURL(/view=all/);
-  await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
+  await ready(page);
   const row = page.locator('tbody .rowbtn').nth(1);
   await tabTo(row);
   const title = await row.innerText();

@@ -24,6 +24,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/jsonstream"
 	"github.com/berite-dev/berite/internal/queue"
@@ -677,6 +678,7 @@ var (
 	errSBOMNoProduct  = errors.New("give ?name=: this SBOM names no product")
 	errSBOMBadProduct = errors.New("give ?name=: the SBOM's product name is not usable (1-200 characters, no control characters, no leading /)")
 	errSBOMTaken      = errors.New("this SBOM names an existing product, ")
+	errSBOMNew        = errors.New(notYours)
 	// Content-Types of SBOM formats Berite can't read yet. shortcut: JSON 2.x/1.x only; add XML/tag-value/SPDX 3 when a
 	// real vendor file needs it.
 	unsupportedSBOM = map[string]string{
@@ -688,7 +690,8 @@ var (
 
 // importSBOM handles POST /v1/imports[?name=<product>] with a CycloneDX JSON, SPDX JSON or CSV body (≤ 50 MiB): 202 {"id",
 // "status", "product", "components", "without_purl"} (CSV: and "ignored_columns"); 400 an invalid SBOM, bad parameters, no
-// product or, without ?name=, a product that already has an SBOM scan; 413 over 50 MiB.
+// product or, without ?name=, a product that already has an SBOM scan; 403 for a new product, except for Admins and Team
+// leads; 413 over 50 MiB.
 // The product is ?name=, else the SBOM's own (CycloneDX metadata.component, the package an SPDX document describes; a CSV has none).
 func (s *Service) importSBOM(w http.ResponseWriter, r *http.Request, format string) {
 	q := r.URL.Query()
@@ -700,6 +703,9 @@ func (s *Service) importSBOM(w http.ResponseWriter, r *http.Request, format stri
 	if q.Has("name") {
 		if err := sbomProduct(name); err != nil {
 			web.JSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if s.refused(w, r, sbomAsset(name), false, auth.Lead) { // before the upload
 			return
 		}
 	}
@@ -719,11 +725,11 @@ func (s *Service) importSBOM(w http.ResponseWriter, r *http.Request, format stri
 	ctx := r.Context()
 	var id int64
 	var doc *sbomDoc
-	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+	err := auth.Change(ctx, s.Pool, func(tx pgx.Tx) (l auth.Line, err error) {
 		// Staged first: the scan row needs the product, and SPDX names it (DESCRIBES) after its packages.
 		if _, err := tx.Exec(ctx, `CREATE TEMP TABLE sbom_upload (type text, grp text, name text, version text, purl text, cpe text, licenses text[], ref text)
 			ON COMMIT DROP`); err != nil {
-			return err
+			return l, err
 		}
 		var rows [][]any
 		size := 0
@@ -732,7 +738,6 @@ func (s *Service) importSBOM(w http.ResponseWriter, r *http.Request, format stri
 			rows, size = rows[:0], 0
 			return err
 		}
-		var err error
 		if doc, err = normaliseSBOM(body, format, func(c *sbomComponent) error {
 			rows = append(rows, []any{c.typ, c.group, c.name, c.version, orNull(c.purl), orNull(c.cpe), c.licenses, c.ref})
 			size += len(c.group) + len(c.name) + len(c.version) + len(c.purl) + len(c.cpe) + len(c.ref) + 100
@@ -744,16 +749,16 @@ func (s *Service) importSBOM(w http.ResponseWriter, r *http.Request, format stri
 			}
 			return nil
 		}); err != nil {
-			return err
+			return l, err
 		}
 		if err := flush(); err != nil {
-			return err
+			return l, err
 		}
 		if len(doc.describes) > 0 {
 			var typ string
 			if err := tx.QueryRow(ctx, `SELECT type, name, version FROM sbom_upload WHERE ref = ANY($1) ORDER BY array_position($1, ref) LIMIT 1`,
 				doc.describes).Scan(&typ, &doc.Product, &doc.Version); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
+				return l, err
 			}
 			doc.Product, doc.Version = imageTag(typ, doc.Product, doc.Version)
 		}
@@ -761,18 +766,23 @@ func (s *Service) importSBOM(w http.ResponseWriter, r *http.Request, format stri
 		case name != "":
 			doc.Product = name
 		case doc.Product == "":
-			return errSBOMNoProduct
+			return l, errSBOMNoProduct
 		case sbomProduct(doc.Product) != nil:
-			return errSBOMBadProduct
+			return l, errSBOMBadProduct
 		}
 		// Only ?name= may add to a product: a vendor's SBOM naming another product would close its findings.
 		if name == "" {
+			if ok, err := mayUse(ctx, tx, sbomAsset(doc.Product), false, auth.Lead); err != nil {
+				return l, err
+			} else if !ok {
+				return l, errSBOMNew
+			}
 			var taken bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM scan WHERE path = $1 AND type = 'sbom')`, sbomAsset(doc.Product)).Scan(&taken); err != nil {
-				return err
+				return l, err
 			}
 			if taken {
-				return fmt.Errorf("%w%s; pass ?name=%[2]s to add a version of it", errSBOMTaken, doc.Product)
+				return l, fmt.Errorf("%w%s; pass ?name=%[2]s to add a version of it", errSBOMTaken, doc.Product)
 			}
 		}
 		// Duplicates staged once; the described packages are the product, and SPDX FILE packages no matcher reads.
@@ -783,27 +793,28 @@ func (s *Service) importSBOM(w http.ResponseWriter, r *http.Request, format stri
 			SELECT id, (sbom->>'components')::int, (sbom->>'without_purl')::int FROM s`,
 			sbomAsset(doc.Product), strings.Join([]string{grype.name, osv.name, grant.name}, ","), append([]string{}, doc.describes...),
 			doc.Format, doc.SpecVersion, doc.Product, doc.Version).Scan(&id, &doc.Components, &doc.WithoutPURL); err != nil {
-			return err
+			return l, err
 		}
 		// The product's VEX is its latest SBOM's: an earlier one's goes, also when this one has none.
 		if _, err := tx.Exec(ctx, `DELETE FROM vex_document WHERE asset = $1 AND source = 'sbom'`, sbomAsset(doc.Product)); err != nil {
-			return err
+			return l, err
 		}
 		if doc.vex != nil {
 			d, err := doc.vex.doc(time.Now())
 			if err != nil {
-				return err
+				return l, err
 			}
 			d.DocID = cmp.Or(d.DocID, "sbom scan "+strconv.FormatInt(id, 10))
 			if err := vexRoom(ctx, tx, sbomAsset(doc.Product), d); err != nil { // as an upload: the product's uploads are counted
-				return fmt.Errorf("the SBOM's VEX: %w", err)
+				return l, fmt.Errorf("the SBOM's VEX: %w", err)
 			}
 			// an upload that already holds the id stays; this document is then not stored
 			if _, err := storeVEX(ctx, tx, sbomAsset(doc.Product), "sbom", &id, d); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
+				return l, err
 			}
 		}
-		return queue.Enqueue(ctx, tx, JobKind, map[string]int64{"scan_id": id})
+		return auth.Line{Action: "import.add", Thing: s.thing(sbomAsset(doc.Product)), Detail: map[string]any{"scan": id, "format": format, "components": doc.Components}},
+			queue.Enqueue(ctx, tx, JobKind, map[string]int64{"scan_id": id})
 	})
 	var se *sbomError
 	var ve *vexError
@@ -816,6 +827,8 @@ func (s *Service) importSBOM(w http.ResponseWriter, r *http.Request, format stri
 	case errors.As(err, &se), errors.As(err, &ve), errors.Is(err, errSBOMNoProduct), errors.Is(err, errSBOMBadProduct), errors.Is(err, errSBOMTaken),
 		errors.Is(err, errVEXFull):
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	case errors.Is(err, errSBOMNew):
+		web.JSON(w, http.StatusForbidden, map[string]string{"error": notYours})
 	case err != nil:
 		slog.Error("sbom import", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})

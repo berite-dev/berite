@@ -24,6 +24,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/jsonstream"
 	"github.com/berite-dev/berite/internal/queue"
@@ -106,7 +108,9 @@ func (s *Service) createImage(w http.ResponseWriter, r *http.Request, raw string
 		web.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the api cannot reach Docker to look up the image (BERITE_DOCKER_SOCKET)"})
 		return
 	}
-	id, err := s.enqueue(r.Context(), s.Pool, ref, imageScanners, false, nil, nil, nil, nil, &ref, nil, "")
+	id, err := s.started(r.Context(), ref, "", func(tx pgx.Tx) (int64, error) {
+		return s.enqueue(r.Context(), tx, ref, imageScanners, false, nil, nil, nil, nil, &ref, nil, "")
+	})
 	if err != nil {
 		slog.Error("create image scan", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})

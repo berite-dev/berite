@@ -35,7 +35,7 @@ func csvDB(t *testing.T, prefix string) (api, owner *Service, ctx context.Contex
 	api = &Service{Pool: rolePool(t, ctx, "berite_api"), BlobDir: owner.BlobDir}
 	return api, owner, ctx, func(query, ctype, body string) (int, map[string]any) {
 		t.Helper()
-		r := httptest.NewRequest("POST", "/v1/imports?"+query, strings.NewReader(body))
+		r := asAdmin(httptest.NewRequest("POST", "/v1/imports?"+query, strings.NewReader(body)))
 		r.Header.Set("Content-Type", ctype)
 		w := httptest.NewRecorder()
 		api.Import(w, r)
@@ -96,7 +96,7 @@ func TestCSVImport(t *testing.T) {
 	defer func(d time.Duration) { importReadTimeout = d }(importReadTimeout)
 	importReadTimeout = 300 * time.Millisecond
 	api := &Service{Pool: s.Pool}
-	srv := httptest.NewServer(http.HandlerFunc(api.Import))
+	srv := adminServer(api.Import)
 	defer srv.Close()
 	for _, rows := range []int{1, 1500} { // 1500: a batch goes to the database before the next read
 		pr, pw := io.Pipe()

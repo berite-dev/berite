@@ -51,7 +51,7 @@ func TestSBOMScanE2E(t *testing.T) {
 	}
 	upload := func(query, ctype, body string) scanRow {
 		t.Helper()
-		r := httptest.NewRequest("POST", "/v1/imports?"+query, strings.NewReader(body))
+		r := asAdmin(httptest.NewRequest("POST", "/v1/imports?"+query, strings.NewReader(body)))
 		r.Header.Set("Content-Type", ctype)
 		w := httptest.NewRecorder()
 		s.Import(w, r)
@@ -329,7 +329,7 @@ func TestSBOMStaleBlob(t *testing.T) {
 	}
 	accept := func(name, body string) string {
 		t.Helper()
-		r := httptest.NewRequest("POST", "/v1/imports?name="+name, strings.NewReader(body))
+		r := asAdmin(httptest.NewRequest("POST", "/v1/imports?name="+name, strings.NewReader(body)))
 		r.Header.Set("Content-Type", "application/vnd.cyclonedx+json")
 		w := httptest.NewRecorder()
 		s.Import(w, r)
@@ -449,7 +449,7 @@ func TestSBOMRetrySuperseded(t *testing.T) {
 			name+`","version":"`+version+`","purl":"pkg:npm/`+name+`@`+version+`","licenses":[{"license":{"id":"MIT"}}]}]}`))
 		r.Header.Set("Content-Type", "application/vnd.cyclonedx+json")
 		w := httptest.NewRecorder()
-		if s.Import(w, r); w.Code != http.StatusAccepted {
+		if s.Import(w, asAdmin(r)); w.Code != http.StatusAccepted {
 			t.Fatalf("import: %d %s", w.Code, w.Body)
 		}
 		return queued()
@@ -513,7 +513,7 @@ func TestSBOMScanRealShapes(t *testing.T) {
 	// upload imports body and runs its scan here; staged is what the api left in import_component for the worker
 	upload := func(name, ctype, body string) (sc scanRow, staged string) {
 		t.Helper()
-		r := httptest.NewRequest("POST", "/v1/imports?name="+name, strings.NewReader(body))
+		r := asAdmin(httptest.NewRequest("POST", "/v1/imports?name="+name, strings.NewReader(body)))
 		r.Header.Set("Content-Type", ctype)
 		w := httptest.NewRecorder()
 		s.Import(w, r)

@@ -29,20 +29,26 @@ git clone https://github.com/berite-dev/berite.git && cd berite
 git checkout "$(git describe --tags --abbrev=0)"   # the newest release
 cp .env.example .env && chmod 600 .env
 # fill in .env: the four POSTGRES_*PASSWORD values (openssl rand -hex 24 each),
-#   BERITE_API_TOKEN and BERITE_FINGERPRINT_KEY (openssl rand -hex 32 each; back up the fingerprint key),
+#   BERITE_FINGERPRINT_KEY (openssl rand -hex 32; back it up),
 #   BERITE_SCAN_ROOT, SCAN_UID/SCAN_GID, DOCKER_GID, BERITE_VULNDB_DIR, BERITE_BLOB_DIR
 set -a; . ./.env; set +a
 mkdir -p "$BERITE_VULNDB_DIR" "$BERITE_BLOB_DIR" && chmod 750 "$BERITE_VULNDB_DIR" "$BERITE_BLOB_DIR"
 docker compose up -d --wait
 docker compose run --rm dbupdate   # vulnerability data, needed before the first scan
+docker compose exec api /berite admin yourname   # makes you the first Admin
 ```
 
-Open http://127.0.0.1:8080/app/ and sign in with `BERITE_API_TOKEN` from `.env`.
+Open the link the last command prints, choose a password and sign in. From then on, Berite is at http://berite.localhost:8080/app/.
+
+To use the API, make a token under **My account** → **New token**. Run this line, paste the token and press Enter:
+
+```sh
+read -rs BERITE_TOKEN && auth="Authorization: Bearer $BERITE_TOKEN"
+```
 
 Then scan a folder under `BERITE_SCAN_ROOT` and read the results:
 
 ```sh
-auth="Authorization: Bearer $BERITE_API_TOKEN"
 curl -s -H "$auth" -H 'Content-Type: application/json' -d '{"path":"myrepo"}' http://127.0.0.1:8080/v1/scans   # {"id":1,"status":"queued"}
 curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1   # status, findings, sources
 curl -s -H "$auth" http://127.0.0.1:8080/v1/findings   # one list, duplicates merged

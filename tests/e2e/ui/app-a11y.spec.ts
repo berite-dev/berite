@@ -1,13 +1,12 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { TOKEN, signIn } from './app-helpers';
+import { TOKEN, account, signIn, ready } from './app-helpers';
 import { contrast } from '../helpers';
 
 // The app UI at /app/: axe WCAG 2.2 AA on every view in dark + light at 1280 and 375 px, the keyboard flow,
 // and CSP (`default-src 'self'` from the Go server: no violations, no third-party requests).
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:8090 npx playwright test ui/app-a11y --project chromium --no-deps
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 async function axeViolations(page: Page) {
@@ -36,15 +35,19 @@ const VIEWS: [string, (page: Page) => Promise<string>][] = [
   ['scans', async () => '#/scans'],
   ['scan detail', async (page) => `#/scans/${await doneScanId(page, false)}`],
   ['network', async () => '#/network'], // the destinations and the Chat panel
+  ['my account', async () => '#/account'],
+  ['users', async () => '#/users'],
+  ['new account', async () => '#/users?open=new'],
+  ['log', async () => '#/log'],
 ];
 
 for (const scheme of ['dark', 'light'] as const) {
   for (const width of [1280, 375]) {
-    test(`APP-A11Y sign-in prompt, ${scheme}, ${width}px: axe 0`, async ({ page }) => {
+    test(`APP-A11Y sign-in, ${scheme}, ${width}px: axe 0`, async ({ page }) => {
       await page.setViewportSize({ width, height: 860 });
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto('/app/');
-      await expect(page.getByLabel('API token')).toBeVisible();
+      await expect(page.getByLabel('Password')).toBeVisible();
       expect(await axeViolations(page)).toEqual([]);
     });
     for (const [name, route] of VIEWS) {
@@ -52,8 +55,8 @@ for (const scheme of ['dark', 'light'] as const) {
         await page.setViewportSize({ width, height: 860 });
         await page.emulateMedia({ colorScheme: scheme });
         await signIn(page, await route(page));
-        await expect(page.locator('h1')).toBeVisible();
-        await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 }); // loaded
+        await expect(page.locator('main :is(h1, h2):visible').first()).toBeVisible(); // on a phone an open panel hides the h1
+        await ready(page); // loaded
         if (name === 'finding detail' && width < 700) await page.locator('tbody .rowbtn').first().click();
         expect(await axeViolations(page)).toEqual([]);
         const { scroll, client } = await page.evaluate(() => ({
@@ -80,8 +83,11 @@ test('APP-KBD keyboard only: sign in → Scans → a scan → Download CycloneDX
     }
     throw new Error(`not reachable with Tab: ${target}`);
   };
-  await tabTo(page.getByLabel('API token'));
-  await page.keyboard.type(TOKEN);
+  const { name, password } = account('admin');
+  await expect(page.getByLabel('Name')).toBeFocused();
+  await page.keyboard.type(name);
+  await tabTo(page.getByLabel('Password'));
+  await page.keyboard.type(password);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Findings' })).toBeVisible();
 
@@ -103,7 +109,7 @@ test('APP-KBD keyboard only: sign in → Scans → a scan → Download CycloneDX
   await tabTo(page.getByRole('combobox', { name: 'View' })); // the link opens the problems list
   await page.keyboard.type('Every');
   await expect(page).toHaveURL(/view=all/);
-  await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
+  await ready(page);
   const second = page.locator('tbody .rowbtn').nth(1);
   await tabTo(second);
   const title = await second.innerText();
@@ -115,7 +121,7 @@ test('APP-KBD keyboard only: sign in → Scans → a scan → Download CycloneDX
 test('APP-KBD-DETAIL 1440px: a keyboard pick reaches "Ignore…" in 5 Tabs or fewer, Esc returns to the row', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, '#/findings');
-  await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
+  await ready(page);
   const row = page.locator('tbody .rowbtn').first();
   test.skip(!(await row.count()), 'needs a done scan with open findings');
   await row.focus();
@@ -138,7 +144,7 @@ test('APP-CSP the app runs under the server’s CSP: header set, 0 violations, 0
   await page.evaluate(() => document.addEventListener('securitypolicyviolation', (e) => console.error(`Refused to: CSP ${e.violatedDirective}`)));
   await signIn(page, '#/scans');
   await page.getByRole('link', { name: /^Findings( [\d,]+)?$/ }).click();
-  await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
+  await ready(page);
   await page.locator('tbody .rowbtn').first().click();
   expect(problems).toEqual([]);
   expect(await page.locator('style, [style]').count(), 'no inline styles in the DOM').toBe(0);
@@ -165,4 +171,19 @@ test('Scans: the selected "What to scan" mode stands out at 3:1 in dark and ligh
       expect(cue, `${scheme} ${width}px: ${JSON.stringify(c)}`).toBeGreaterThanOrEqual(3);
     }
   }
+});
+
+// WCAG 1.4.12: a reader's own text spacing makes the scan form wider, and the title beside it must not pay for it.
+test('Scans, 1440px with wide text spacing: the title stays one line, and the form goes under it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, '#/scans');
+  await ready(page);
+  await page.evaluate(() => {
+    const own = new CSSStyleSheet();
+    own.replaceSync('* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, own];
+  });
+  const lines = (sel: string) => page.locator(sel).first().evaluate((el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
+  expect(await lines('main h1')).toBeLessThan(1.5);
+  expect(await lines('.title-row .sub'), 'the summary').toBeLessThan(6);
 });

@@ -48,11 +48,12 @@ In words:
 |---|---|
 | `cmd/berite/` | The binary: settings, roles, HTTP routes |
 | `internal/scan/` | Scans: one file per feature (`dast.go`, `cloud.go`, `image.go`, `git.go`, `sast.go`…) |
+| `internal/auth/` | Who may do what: accounts, sessions, tokens, `berite admin` and the log. The list of routes with their roles is in `cmd/berite/routes.go` |
 | `internal/queue/` | The Postgres job queue |
 | `internal/docker/` | A small Docker Engine API client |
 | `internal/dockerguard/` | `docker-guard`: the filtering Docker API proxy |
 | `internal/sarif/` | SARIF reading and writing |
-| `internal/web/` | HTTP helpers: security headers, host and token checks |
+| `internal/web/` | HTTP helpers: security headers, host and origin checks |
 | `internal/db/` | Database connection and migrations |
 | `migrations/` | SQL migrations, embedded in the binary |
 | `deploy/<tool>/` | One Dockerfile per scanner image |

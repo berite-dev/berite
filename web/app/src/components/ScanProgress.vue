@@ -2,7 +2,7 @@
 // Progress bar and cancel for one queued/running scan: full on the scan page, compact in a scans list row.
 // An ended scan or a running one without `progress` (from an older version) shows no bar: the view's own text stays.
 import { ref, computed, watch, onUnmounted } from 'vue'
-import { cancelScan, isLive } from '../api.js'
+import { cancelScan, isLive, may } from '../api.js'
 import { duration, whenShort, focusId } from '../format.js'
 
 const props = defineProps({ scan: { type: Object, required: true }, compact: Boolean, returnFocus: { type: String, default: '' } })
@@ -77,7 +77,8 @@ async function yes() {
         <progress v-else :max="p.total" :value="p.done" :aria-labelledby="compact ? null : `${uid}-count`"
           :aria-label="compact ? `Scan ${s.id}: ${p.done} of ${p.total} checks done` : null" />
         <!-- after a 202 the worker stops a running scan within 15 s; the button stays in place, so nothing moves -->
-        <button v-if="canceling" :class="compact ? 'link' : 'btn'" type="button" disabled>Canceling…</button>
+        <template v-if="!may('member')" />
+        <button v-else-if="canceling" :class="compact ? 'link' : 'btn'" type="button" disabled>Canceling…</button>
         <button v-else-if="!ask" :id="`${uid}-cancel`" :class="compact ? 'link' : 'btn'" type="button" @click="open">Cancel scan<span v-if="compact" class="sr-only">&nbsp;{{ s.id }}</span></button>
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Esc on a button inside bubbles up here; this element takes no focus -->
         <span v-else class="confirm" role="group" :aria-labelledby="`${uid}-q`" @keydown.esc.stop="close">

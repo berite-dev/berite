@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Repositories
@@ -8,7 +8,7 @@ Register a GitHub, GitLab, Gitea or Forgejo repository before you scan it with `
 
 ## Register a repository
 
-`POST /v1/repos` with the repository's `https://` URL. It answers `201 Created`, or `200 OK` with the same repository if it is already registered.
+`POST /v1/repos` with the repository's `https://` URL and an Admin's token. It answers `201 Created`, or `200 OK` with the same repository if it is already registered.
 
 ```console
 $ curl -s -i -H "$auth" -H 'Content-Type: application/json' -d '{"url":"https://github.com/berite-dev/berite"}' http://127.0.0.1:8080/v1/repos

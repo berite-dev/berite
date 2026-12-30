@@ -1,14 +1,41 @@
 import { ref, shallowRef, computed, onUnmounted } from 'vue'
 import { gitHosts } from './format.js'
 
-// shortcut: token in sessionStorage, single-user PoC; replace with session auth before multi-user
-const KEY = 'berite.token'
-export const token = ref(sessionStorage.getItem(KEY) ?? '')
-export const authNote = ref('') // why the prompt is back (a 401), shown above it
-export const apiDown = ref(false)
+sessionStorage.removeItem('berite.token') // versions before accounts kept the shared token there
 
-export function signIn(t) { sessionStorage.setItem(KEY, t); token.value = t; authNote.value = '' }
-export function signOut(note = '') { sessionStorage.removeItem(KEY); token.value = ''; authNote.value = note }
+/** Who is signed in, as GET /v1/me says: undefined = not asked yet, null = nobody. The cookie does the work, and no script can read it. */
+export const me = shallowRef()
+export const authNote = ref('') // why the sign-in page is there, shown on it
+export const apiDown = ref(false)
+export const linkSecret = ref('') // of a one-time link: main.js takes it out of the address
+
+/** The api's words when the cookie came twice, and when the address isn't in BERITE_ALLOWED_HOSTS. */
+export const TWICE = 'another app on this address uses the same cookie'
+export const STRANGE = 'host not allowed'
+
+const RANKS = { viewer: 1, member: 2, lead: 3 }
+/** Whether the signed-in person may do what needs `role`: viewer, member, lead or admin, as in cmd/berite/routes.go. */
+export const may = (role) => !!me.value && (me.value.admin || RANKS[me.value.role] >= (RANKS[role] ?? 4))
+
+/** Nobody is signed in any more: nothing one person has read is left for the next one. */
+export function signedOut(note = '') { me.value = null; authNote.value = note; latest.value = []; flying.clear() }
+/** Signs this browser out; with `everywhere` the person's other ones too. */
+export async function signOut(everywhere = false) {
+  await api(everywhere ? '/v1/sessions' : '/v1/session', { method: 'DELETE' }).catch((e) => { if (e.status !== 401) throw e })
+  signedOut()
+}
+export async function signIn(name, password) {
+  me.value = await (await send('POST', '/v1/session', { name, password })).json()
+  authNote.value = ''
+}
+export const meError = ref('') // why it isn't known who is signed in
+export async function loadMe() {
+  meError.value = ''
+  try { me.value = await getJson('/v1/me') } catch (e) {
+    if (e.status === 421) signedOut(STRANGE)
+    else if (e.status !== 401) meError.value = e.message // a 401 has brought the sign-in page
+  }
+}
 
 export class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status }
@@ -20,25 +47,26 @@ export async function checkReady() {
   return !apiDown.value
 }
 
-/** fetch() against /v1 with the bearer token. Throws ApiError; a 401 signs out so the prompt comes back. */
+/** fetch() against /v1; the browser adds the cookie. Throws ApiError; a 401 brings the sign-in page and leaves the address alone. */
 export async function api(path, init = {}) {
   let res
   try {
-    res = await fetch(path, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token.value}` } })
+    res = await fetch(path, init)
   } catch (e) {
     if (init.signal?.aborted) throw e // the page dropped this request itself
     await checkReady()
     throw new ApiError(0, 'Berite is not reachable')
   }
   if (init.method) flying.clear() // a GET sent before a change must not pass for one after it
-  if (res.status === 401) {
-    signOut('The token was not accepted. Paste it again.')
-    throw new ApiError(401, 'Signed out')
-  }
   if (!res.ok) {
     if (res.status >= 500) await checkReady()
-    const body = await res.json().catch(() => ({}))
-    throw new ApiError(res.status, body.error ?? `HTTP ${res.status}`)
+    const { error = `HTTP ${res.status}` } = await res.json().catch(() => ({}))
+    if (res.status === 401 && path !== '/v1/session') { // there it is a wrong password
+      if (error === TWICE) signedOut(TWICE)
+      else if (me.value !== null) signedOut(me.value ? 'Your session has ended. Sign in again.' : '') // of several requests at once only the first says why
+    }
+    if (res.status === 403 && me.value) loadMe() // perhaps an Admin has changed the role: then the buttons must follow
+    throw Object.assign(new ApiError(res.status, error), { after: Number(res.headers.get('Retry-After')) }) // seconds; 0 = not said
   }
   apiDown.value = false
   if (init.method === 'PATCH' || (init.method && path.startsWith('/v1/vex'))) triaged.value++
@@ -46,6 +74,9 @@ export async function api(path, init = {}) {
 }
 export const reread = ref(0) // goes up on a click on the open page's own menu entry: its list loads again
 export const triaged = ref(0) // goes up when findings were ignored or restored, by hand or by VEX: the menu counts again
+
+/** api() with a JSON body. */
+export const send = (method, path, body) => api(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
 const flying = new Map() // path → the GET under way
 /** GET a /v1 path as JSON. Callers at the same moment share one request: the menu reads some of what a page reads. */
@@ -98,9 +129,7 @@ export async function loadLatest(every = false) {
 }
 
 /** POST /v1/scans with `{path}`, `{target}` (DAST) or `{repo_id, ref}`; never two of them. */
-export const startScan = async (body) => (await api('/v1/scans', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-})).json()
+export const startScan = async (body) => (await send('POST', '/v1/scans', body)).json()
 
 /**
  * POST /v1/imports with a file as the body; the Content-Type says what it is. SARIF (?path=… or ?repo_id=…):
@@ -122,9 +151,7 @@ export async function getRepos() {
 }
 
 /** POST /v1/repos: the repo, new (201) or the one already registered (200). */
-export const addRepo = async (url) => (await api('/v1/repos', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
-})).json()
+export const addRepo = async (url) => (await send('POST', '/v1/repos', { url })).json()
 /** DELETE /v1/repos/{id}: its scans and findings stay. */
 export const removeRepo = (id) => api(`/v1/repos/${id}`, { method: 'DELETE' })
 
@@ -136,16 +163,12 @@ export const uploadVex = async (asset, file, type) => (await api(`/v1/vex?${new 
 export const deleteVex = (id) => api(`/v1/vex/${id}`, { method: 'DELETE' })
 
 /** PATCH /v1/findings/{id}: `{status: 'ignored', reason, note}` or `{status: 'open'}`; returns the finding. */
-export const triage = async (id, body) => (await api(`/v1/findings/${id}`, {
-  method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-})).json()
+export const triage = async (id, body) => (await send('PATCH', `/v1/findings/${id}`, body)).json()
 
 /** PATCH /v1/findings: the same change to 1 to 1,000 findings, all or nothing; returns how many changed. */
-export const triageMany = async (ids, body) => (await (await api('/v1/findings', {
-  method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, ...body }),
-})).json()).changed
+export const triageMany = async (ids, body) => (await (await send('PATCH', '/v1/findings', { ids, ...body })).json()).changed
 
-/** Saves an authenticated export (SBOM, SARIF, CSV) as a file; a plain link can't send the bearer header. */
+/** Saves an export (SBOM, SARIF, CSV) as a file; a plain link would save an error as one too. */
 export async function download(path, name) {
   const res = await api(path)
   // a server error midway ends the 200 body early: an error, never half a file

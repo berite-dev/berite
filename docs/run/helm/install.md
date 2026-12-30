@@ -34,7 +34,7 @@ kubectl label namespace berite pod-security.kubernetes.io/enforce=restricted \
 
 ## 3. Create the secrets
 
-Berite's passwords, its API token and its fingerprint key go into a Secret called `berite-env`, made from a `.env` file. The chart never renders a Secret itself. Write the file, readable only by you:
+Berite's database passwords and its fingerprint key go into a Secret called `berite-env`, made from a `.env` file. The chart never renders a Secret itself. Write the file, readable only by you:
 
 ```sh
 install -m 600 /dev/null .env
@@ -43,7 +43,6 @@ POSTGRES_PASSWORD=$(openssl rand -hex 24)
 POSTGRES_APP_PASSWORD=$(openssl rand -hex 24)
 POSTGRES_API_PASSWORD=$(openssl rand -hex 24)
 POSTGRES_WORKER_PASSWORD=$(openssl rand -hex 24)
-BERITE_API_TOKEN=$(openssl rand -hex 32)
 BERITE_FINGERPRINT_KEY=$(openssl rand -hex 32)
 EOF
 kubectl -n berite create secret generic berite-env --from-env-file=.env
@@ -150,19 +149,27 @@ It took about 3 minutes on the test clusters. [Vulnerability data with Helm](vul
 
 ## 8. Open the app
 
-From your own machine only, forward the api's port and keep the command running:
+From your own machine only, forward the api's port and keep the command running. Keep 8080 as the local port, because the link from the next command points there:
 
 ```sh
 kubectl -n berite port-forward --address 127.0.0.1 svc/berite-api 8080:8080
 ```
 
-Open <http://127.0.0.1:8080/app/> and paste `BERITE_API_TOKEN` from `.env`. `/` takes you to the app too. It opens on the [dashboard](../../use/dashboard.md), which shows until your first scan whether the worker runs and the vulnerability data is there. The api serves no docs: its docs links open docs.berite.dev. The forward stops when the api pod is replaced (an upgrade, a restore, a changed secret): start it again then.
+In a second terminal, make yourself the first Admin, with your own name instead of `yourname`:
 
-For everyone else, put your own Ingress with TLS in front of Service `berite-api`, port 8080, and add to `berite-values.yaml`:
+```sh
+kubectl -n berite exec deploy/berite-api -- /berite admin yourname
+```
+
+!!! warning "Not verified yet"
+    We haven't run this command on a cluster with this version. A trial of the same command worked on a test cluster.
+
+Open the link it prints, choose a password and sign in. From then on, the app is at <http://berite.localhost:8080/app/>, and at <http://127.0.0.1:8080/app/> if your browser doesn't find `berite.localhost`. It opens on the [dashboard](../../use/dashboard.md), which shows until your first scan whether the worker runs and the vulnerability data is there. The api serves no docs: its docs links open docs.berite.dev. The forward stops when the api pod is replaced (an upgrade, a restore, a changed secret): start it again then.
+
+For everyone else, put your own Ingress with HTTPS in front of Service `berite-api`, port 8080. Without HTTPS, nobody can sign in through it. Add to `berite-values.yaml`:
 
 ```yaml
 api:
-  allowedHosts: localhost,127.0.0.1,::1,berite.example.org
   ingressFrom:
     - namespaceSelector:
         matchLabels:
@@ -171,15 +178,16 @@ worker:
   publicURL: https://berite.example.org
 ```
 
-`allowedHosts` must name the Ingress's host, or the API answers `421`. `ingressFrom` lets only your ingress controller's namespace reach the api; empty means any pod in the cluster. If [Prometheus](../monitoring.md) reads Berite's numbers, its namespace must be on the list too. `publicURL` is the link pull request comments, OpenProject work packages and Taiga issues use. Apply them with an upgrade, as in [Change settings](settings.md). The rest of [Reverse proxy](../security.md#reverse-proxy) applies to your Ingress too, such as the 20 MiB request bodies for SARIF uploads.
+`publicURL` is the address people open, with `https://`. The API accepts its host, and Berite's links start with it: those to choose a password, and those in pull request comments, OpenProject work packages and Taiga issues. Other host names go into `api.allowedHosts`, or the API answers `421`.
+
+We recommend `ingressFrom`: it lets only your ingress controller's namespace reach the api. Without it, every pod in the cluster reaches the sign-in, Berite's own proxies too. If [Prometheus](../monitoring.md) reads Berite's numbers, its namespace must be on the list too. Apply the values with an upgrade, as in [Change settings](settings.md). The rest of [Reverse proxy](../security.md#reverse-proxy) applies to your Ingress too, such as the 20 MiB request bodies for SARIF uploads.
 
 ## 9. Run a first scan
 
-In a second terminal, with the port forward from step 8 running, load `.env` for the token:
+In the app, open **Scans** and start one. Or use the API: make a token under **My account** → **New token**, and in the second terminal, with the port forward from step 8 running, run this line, paste the token and press Enter. The shell doesn't show it:
 
 ```sh
-set -a; . ./.env; set +a
-auth="Authorization: Bearer $BERITE_API_TOKEN"
+read -rs BERITE_TOKEN && auth="Authorization: Bearer $BERITE_TOKEN"
 ```
 
 ### A folder

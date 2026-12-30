@@ -187,6 +187,10 @@ func TestMatrixSync(t *testing.T) {
 	if !strings.Contains(logs.String(), "matrix command skipped: older than 60 s") {
 		t.Error("no log line for the old command")
 	}
+	var logged int // the worker's user wrote it: commands from Matrix don't go through the api
+	if s.Pool.QueryRow(ctx, `SELECT count(*) FROM audit WHERE who = 'chat' AND via = 'chat' AND action = 'scan.start' AND detail->'scan' = to_jsonb($1::bigint)`, scanID).Scan(&logged); logged != 1 {
+		t.Errorf("alice's scan: %d lines in the log, want 1", logged)
+	}
 	// the same event again (a re-sent sync): the same scan, the same txn; mallory's status works
 	chatLimit.users = map[string]*chatUse{}
 	batches <- mxBatch("s2", map[string][]map[string]any{ops: {scan, mxEv("m.room.message", "$m2", "@mallory:example.org", "m.text", fmt.Sprintf("!berite status %d", scanID), 5)}})

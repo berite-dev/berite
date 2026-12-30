@@ -27,6 +27,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/queue"
 	"github.com/berite-dev/berite/internal/web"
 )
@@ -600,8 +601,10 @@ func (l *chatLimiter) use(key string, now time.Time) *chatUse {
 
 // chatCommand runs one command (help, status, scan) from user in channel, or in a direct message (dm, Zulip), and
 // returns the reply. replay: a scan command whose delivery (an id: Mattermost's client trigger id, Zulip's message id;
-// and body) was seen before. Users and channels are ids, never names, which users can change.
+// and body) was seen before. Users and channels are ids, never names, which users can change. Berite doesn't know the
+// person behind an id: all of them act as the chat, with a Member's rights.
 func (s *Service) chatCommand(ctx context.Context, provider, user, channel string, dm bool, delivery string, body []byte, text string) (reply string, replay bool) {
+	ctx = auth.With(ctx, auth.Person{Name: "chat", Role: "member", Via: "chat"})
 	listed := slices.Contains(s.Chat.Users, user)
 	switch {
 	case dm && !listed:
@@ -614,6 +617,9 @@ func (s *Service) chatCommand(ctx context.Context, provider, user, channel strin
 		f = []string{"help"}
 	}
 	cmd := strings.ToLower(f[0])
+	if !auth.From(ctx).May(s.ChatRoles[cmd]) {
+		cmd = "help"
+	}
 	if cmd == "scan" && listed { // a replay answers with the scan it got, even within the minute
 		var id int64
 		sum := sha256.Sum256(body)
@@ -678,7 +684,7 @@ func (s *Service) chatScan(ctx context.Context, provider, delivery string, body 
 	if repoID == 0 {
 		return no, false
 	}
-	_, id, fresh, err := s.hookQueue(ctx, provider, &delivery, sha256.Sum256(body), "HEAD", nil, "", false, `SELECT id, url FROM repo WHERE id = $1`, repoID)
+	_, id, fresh, err := s.hookQueue(ctx, "scan.start", provider, &delivery, sha256.Sum256(body), "HEAD", nil, "", false, `SELECT id, url FROM repo WHERE id = $1`, repoID)
 	switch {
 	case errors.Is(err, errHookSeen):
 		slog.Info("chat command already seen", "provider", provider, "repo", repoID, "scan", id)

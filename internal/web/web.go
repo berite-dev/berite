@@ -56,16 +56,20 @@ func BadJSON(err error) string {
 // page cannot talk to the API through its own domain name.
 func RequireHost(allowed []string, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		host := r.Host
-		if hn, _, err := net.SplitHostPort(host); err == nil {
-			host = hn
-		}
-		if !hostAllowed(allowed, strings.Trim(host, "[]")) {
+		if !hostAllowed(allowed, Hostname(r.Host)) {
 			JSON(w, http.StatusMisdirectedRequest, map[string]string{"error": "host not allowed"})
 			return
 		}
 		h(w, r)
 	}
+}
+
+// Hostname is a Host header without its port and an IPv6 address's brackets.
+func Hostname(hostport string) string {
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		hostport = h
+	}
+	return strings.Trim(hostport, "[]")
 }
 
 func hostAllowed(allowed []string, host string) bool {
@@ -105,14 +109,11 @@ func Headers(h http.Handler) http.Handler {
 	})
 }
 
-// RequireToken guards h with "Authorization: Bearer <token>". An empty token disables the check.
+// RequireToken guards h with "Authorization: Bearer <token>". With an empty token nobody gets in.
 func RequireToken(token string, h http.HandlerFunc) http.HandlerFunc {
-	if token == "" {
-		return h
-	}
 	want := []byte("Bearer " + token)
 	return func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
+		if token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
 			JSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}

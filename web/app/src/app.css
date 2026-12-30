@@ -54,10 +54,11 @@ code, .mono { font-family: var(--mono); font-size: 13px; font-variant-numeric: t
   .rail:not(.open) .rail-group > p { display: none; }
   .rail:not(.open) .rail-group + .rail-group { margin-top: 21px; padding-top: 20px; border-top: 1px solid var(--border); } /* as high as an open group's gap and name, so no icon moves */
 }
-@media (min-width: 701px) and (max-height: 729px) { /* a low window: every icon in sight counts more */
+@media (min-width: 701px) and (max-height: 824px) { /* a low window: every icon in sight counts more */
   .rail:not(.open) .rail-group + .rail-group { margin-top: 8px; padding-top: 8px; }
   .rail:not(.open) .nav { min-height: 28px; }
 }
+@media (min-width: 701px) and (max-height: 722px) { .rail:not(.open) .nav { min-height: 24px; } }
 .tip { position: absolute; left: calc(100% + 8px); height: 28px; padding: 0 10px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--raised); font-size: var(--fs-small); line-height: 26px; white-space: nowrap; }
 .tip::before { content: ""; position: absolute; inset: 0 100% 0 -9px; } /* the pointer can cross to it without losing it */
 .tabs { display: none; }
@@ -228,10 +229,12 @@ td .sub.phone { display: none; }
 /* ---------- sign-in ---------- */
 .signin { display: grid; gap: 8px; max-width: 420px; margin: 12vh auto 0; }
 .signin h1 { margin-bottom: 12px; }
-.signin label { font-weight: 500; }
+.signin .fields label, .signin > label { font-weight: 500; }
 .signin .hint, .signin .note { color: var(--muted); font-size: var(--fs-small); }
 .signin .note { color: var(--text); }
-.signin .btn { justify-self: start; margin-top: 8px; }
+.signin > .btn, .signin .fields > .btn { justify-self: start; margin-top: 8px; }
+.signin :is(.hint, .input) + label { margin-top: 8px; }
+.signin > * { min-width: 0; }
 
 /* ---------- tablet: the detail stacks under the list (966 = just under the canvas of a 1280px window with a 17px scrollbar, rail open) ---------- */
 @container canvas (max-width: 965px) {
@@ -329,6 +332,8 @@ td.mono.n { white-space: nowrap; }
 .btn.icon { width: 28px; height: 28px; padding: 0; }
 .btn.icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }
 
+.title-row:has(.start) { flex-wrap: wrap; }
+.title-row:has(.start) > div:first-child { flex: 1 0 8em; } /* with wide text spacing the form goes under the title, instead of squeezing it to one letter per line */
 /* the form with its eight modes is ~1000px wide: without that plus the title, it goes under the title */
 @container canvas (max-width: 1080px) {
   .title-row:has(.start) { flex-wrap: wrap; align-items: flex-start; }
@@ -672,9 +677,9 @@ progress:indeterminate { animation: prog-wait 1.2s ease-in-out infinite alternat
 .side-head h3 { color: var(--text); font-size: 15px; font-weight: 600; }
 .side-head .seg { margin: 0; }
 .side-steps ol { display: grid; gap: 14px; margin: 12px 0 0; padding: 0; list-style: none; counter-reset: step; }
-.side-steps li { position: relative; padding-left: 24px; counter-increment: step; }
-.side-steps li > p { white-space: pre-line; } /* the registry's steps have a line per server */
-.side-steps li::before { content: counter(step) "."; position: absolute; left: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.side-steps ol li { position: relative; padding-left: 24px; counter-increment: step; }
+.side-steps ol li > p { white-space: pre-line; } /* the registry's steps have a line per server */
+.side-steps ol li::before { content: counter(step) "."; position: absolute; left: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
 .copy { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; padding: 8px; border-radius: var(--radius); background: var(--raised); }
 .copy pre { flex: 1; min-width: 0; margin: 0; padding: 4px; font: 13px/20px var(--mono); white-space: pre-wrap; }
 .copy .btn { height: 28px; padding: 0 10px; font-size: var(--fs-small); }
@@ -811,3 +816,52 @@ progress:indeterminate { animation: prog-wait 1.2s ease-in-out infinite alternat
   .worst td.n { width: 64px; }
 }
 @media (max-width: 700px) { :is(.kindline, .sevline) :is(a, li > .muted) { min-height: 36px; } }
+
+/* ---------- accounts: the forms of the sign-in, My account and Users, one field under the other ---------- */
+.fields { display: grid; gap: 8px; max-width: 420px; }
+.fields label:not(.radio) { font-weight: 500; }
+.fields :is(.hint, .field-error) { font-size: var(--fs-small); line-height: 18px; }
+.fields .hint + label:not(.radio), .fields .input + label:not(.radio), .fields .radio + label { margin-top: 8px; }
+.fields > .btn { justify-self: start; margin-top: 8px; }
+.fields .select { max-width: none; }
+.fields + .fields { margin-top: 16px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fields .actions { margin-top: 8px; }
+.fields .btn, .side .actions .btn { height: auto; min-height: var(--control-h); white-space: normal; overflow-wrap: anywhere; } /* a name has up to 64 characters */
+.account .panel + .panel { margin-top: var(--gap); }
+.account .sub { max-width: 90ch; }
+.account .pad h2 { margin-bottom: 8px; }
+.account .pad > .btn, .account .pad > .fields, .token-list + .btn, .token-list + .fields, .side-steps > .btn, .side-steps > .actions, .tokens > :is(.none, .muted) + :is(.btn, .fields) { margin-top: 12px; }
+.done:not(:empty) { margin-bottom: 8px; }
+.once { margin-top: 12px; padding: 12px; border: 1px solid var(--brand); border-radius: var(--radius); overflow-wrap: anywhere; }
+.once:focus { outline: none; }
+.token-list { margin-top: 12px; }
+.token-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+.token-list strong { font-weight: 500; }
+.token-list .sub { display: block; color: var(--muted); font-size: var(--fs-small); line-height: 18px; }
+.tokens .none { margin-top: 12px; }
+.side-steps > :is(h2, h3) { margin-bottom: 8px; color: var(--text); font-size: 15px; font-weight: 600; }
+.side-steps .side-said:empty { display: none; }
+.shared { margin-top: 28px; }
+.shared > * + * { margin-top: 8px; }
+.banner-text { flex: 1 1 240px; }
+.banner .field-error { flex-basis: 100%; }
+.banner:has(+ .ints.with-side) { margin-bottom: 28px; }
+.plain tbody tr { cursor: default; }
+.plain td { overflow-wrap: anywhere; }
+.plain td strong { font-weight: 500; }
+.users :is(td, th), .c-when { white-space: nowrap; }
+.users td:first-child { width: 40%; white-space: normal; }
+.users .rowlink { white-space: normal; }
+.log .c-what { width: 60%; }
+.log-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
+@container list (max-width: 600px) {
+  .c-when, .c-how, .c-last { display: none; }
+  .log { table-layout: fixed; }
+  .log .c-who { width: 46%; padding-left: 16px; }
+}
+@media (max-width: 700px) {
+  .fields .input, .fields .btn { min-height: 44px; }
+  .log-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .log-filters .filter { display: grid; gap: 4px; }
+}
