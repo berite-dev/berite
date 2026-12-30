@@ -29,6 +29,7 @@ async function doneScanId(page: Page, needSbom = true) {
 }
 
 const VIEWS: [string, (page: Page) => Promise<string>][] = [
+  ['dashboard', async () => '#/dashboard'],
   ['problems', async () => '#/findings?view=problems'],
   ['findings', async () => '#/findings'],
   ['finding detail', async () => '#/findings?status=all&f='], // f= empty: wide screens open the first row
@@ -67,7 +68,7 @@ for (const scheme of ['dark', 'light'] as const) {
 test('APP-KBD keyboard only: sign in → Scans → a scan → Download CycloneDX → Findings → a finding', async ({ page }) => {
   const id = await doneScanId(page);
   test.skip(!id, 'needs a scanned folder with an SBOM (CI has no scanner images)');
-  await page.goto('/app/');
+  await page.goto('/app/#/findings');
   const tabTo = async (target: Locator, key = 'Tab') => {
     for (let i = 0; i < 80; i++) {
       await page.keyboard.press(key);
@@ -84,7 +85,7 @@ test('APP-KBD keyboard only: sign in → Scans → a scan → Download CycloneDX
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Findings' })).toBeVisible();
 
-  await tabTo(page.getByRole('link', { name: /^Scans( \d+ running)?$/ }), 'Shift+Tab'); // focus starts in main after sign-in
+  await tabTo(page.getByRole('link', { name: /^Scans( \d+ active)?$/ }), 'Shift+Tab'); // focus starts in main after sign-in
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Scans' })).toBeVisible();
   await tabTo(page.getByLabel('Directory')); // the main job is reachable

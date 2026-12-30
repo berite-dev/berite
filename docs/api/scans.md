@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Scans
@@ -197,7 +197,13 @@ A scheduled rescan of a product is a new `sbom` scan of the stored SBOM, without
 
 ## List scans
 
-`GET /v1/scans` returns `{"scans":[…]}`, newest first, each scan in the shape above. Filter with `status` (`queued`, `running`, `done`, `failed` or `canceled`) and `type` (`scan`, `import`, `sbom` or `registry`):
+`GET /v1/scans` returns `{"scans":[…]}`, newest first, each scan in the shape above. These filters work alone and together:
+
+| Parameter | Values |
+|---|---|
+| `status` | `queued`, `running`, `done`, `failed` or `canceled` |
+| `type` | `scan`, `import`, `sbom` or `registry` |
+| `newest` | `true`: only the newest finished scan of each target, see [below](#the-newest-scan-of-each-target) |
 
 ```console
 $ curl -s -H "$auth" 'http://127.0.0.1:8080/v1/scans?type=sbom' | jq -r '.scans[] | [.id, .path, .status, .sbom.version, .sbom.components] | @tsv'
@@ -214,6 +220,28 @@ It takes `limit` and `before` for paging:
 $ curl -s -H "$auth" 'http://127.0.0.1:8080/v1/scans?limit=0'
 {"error":"limit must be an integer 1-1000"}
 ```
+
+### The newest scan of each target
+
+With `newest=true`, the list has one scan for each target: the newest that ended as `done` or `failed`. A target is what the next scan looks at again: a folder, a repository's default branch or another branch, an image name, a web app, an SBOM's product, a cloud account, or the imports of one tool.
+
+With `status=failed` too, you get the scans that failed and haven't worked since:
+
+```console
+$ curl -s -H "$auth" 'http://127.0.0.1:8080/v1/scans?status=failed&newest=true' | jq -r '.scans[] | [.id, .path, .error, .finished_at] | @tsv'
+21	legacy-erp	repo_too_large	2026-12-29T15:08:07.075554+03:00
+```
+
+Some scans are never in this list:
+
+- a failed scan that ended more than 30 days ago: until its target is scanned again, the target is missing here
+- canceled scans
+- scans of pull and merge requests
+- scans of repositories you removed from Berite
+
+The default branch counts as a target of its own when you ask for it by name. So after a failed scan with `"ref":"main"`, a scan without `ref` doesn't replace it: scan `main` again.
+
+`newest` takes only `true`. Anything else answers `400 {"error":"newest must be true"}`.
 
 ## Cancel a scan
 

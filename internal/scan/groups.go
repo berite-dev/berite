@@ -103,17 +103,43 @@ func (s *Service) Groups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var out problemList
+	if !slowQuery(w, r, groupsSlot, groupsTimeout, "list problems", "the list took too long: filter by asset or kind", func(ctx context.Context) (err error) {
+		out, err = s.problems(ctx, f)
+		return err
+	}) {
+		return
+	}
+	// row by row: the whole answer in one piece would take the same memory once more
+	head, _ := json.Marshal(out)
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(head[:len(head)-1])
+	io.WriteString(w, `,"groups":[`)
+	enc := json.NewEncoder(w)
+	for i, g := range out.groups {
+		if i > 0 {
+			io.WriteString(w, ",")
+		}
+		enc.Encode(g)
+	}
+	io.WriteString(w, "]}\n")
+}
+
+// problemList is Groups' answer; groups is written apart, row by row.
+type problemList struct {
+	Total    json.RawMessage `json:"total"`     // {"groups", "places"} and the problems by severity, "critical" to "info"
+	PRCopies int             `json:"pr_copies"` // matching findings that are no place (prCopy)
+	Assets   json.RawMessage `json:"assets"`    // [{"asset", "account", "places", "mcp_ignored"}]
+	groups   []problemRow
+}
+
+// problems reads Groups' answer for f, whose first two arguments are the limit and the severity ("" = every one).
+func (s *Service) problems(ctx context.Context, f findingFilter) (out problemList, err error) {
 	order := ` ORDER BY g.sev DESC, g.kev IS TRUE DESC, g.newest DESC, g.id DESC`
 	if f.sort == "risk" {
 		order = strings.Replace(order, "BY ", "BY g.risk DESC NULLS LAST, ", 1)
 	}
 	const asked = `($3 IN ('', 'all') OR f.status = $3)`
-	var out struct {
-		Total    json.RawMessage `json:"total"`     // {"groups", "places"} and the problems by severity, "critical" to "info"
-		PRCopies int             `json:"pr_copies"` // matching findings that are no place (prCopy)
-		Assets   json.RawMessage `json:"assets"`    // [{"asset", "account", "places", "mcp_ignored"}]
-	}
-	var groups []problemRow // "groups"
 	query := `WITH p AS (
 		SELECT *, asked AND NOT copy AS hit FROM (SELECT f.id, f.kind, f.status, f.first_seen, f.reachable, f.kev, f.epss, f.risk, f.rule_id, f.fixed_in,
 			CASE WHEN cardinality(f.fixed_in) > 0 THEN f.rule_id END AS fixable, array_position(` + levels + `, f.severity) AS sev,
@@ -145,27 +171,13 @@ func (s *Service) Groups(w http.ResponseWriter, r *http.Request) {
 				'method', left(f.method, 500), 'resource', left(f.resource, 500)) AS place
 			FROM (SELECT * FROM g WHERE places > 0 AND ($2 = '' OR sev = array_position(` + levels + `, $2))` + order + ` LIMIT $1) g
 			JOIN finding f ON f.id = g.oldest` + order + `) r)`
-	if !slowQuery(w, r, groupsSlot, groupsTimeout, "list problems", "the list took too long: filter by asset or kind", func(ctx context.Context) error {
-		return s.Pool.QueryRow(ctx, query, uncached(f.args)...).Scan(&out.Total, &out.PRCopies, &out.Assets, &groups)
-	}) {
-		return
-	}
-	// row by row: the whole answer in one piece would take the same memory once more
-	head, _ := json.Marshal(out)
-	w.Header().Set("Content-Type", "application/json")
-	w.Write(head[:len(head)-1])
-	io.WriteString(w, `,"groups":[`)
-	enc := json.NewEncoder(w)
-	for i, g := range groups {
+	err = s.Pool.QueryRow(ctx, query, uncached(f.args)...).Scan(&out.Total, &out.PRCopies, &out.Assets, &out.groups)
+	for i, g := range out.groups {
 		if g.Kind == "dependency" && g.Place.PURL != nil {
-			g.Title = packageName(*g.Place.PURL)
+			out.groups[i].Title = packageName(*g.Place.PURL)
 		}
-		if i > 0 {
-			io.WriteString(w, ",")
-		}
-		enc.Encode(g)
 	}
-	io.WriteString(w, "]}\n")
+	return out, err
 }
 
 // countsSlot is the counts' own slot: they never wait for a list, and no list waits for them.
@@ -177,6 +189,9 @@ var countsTimeout = 5 * time.Second
 // levels (SQL): the severities, lowest first, so a higher position is worse.
 const levels = `ARRAY['info', 'low', 'medium', 'high', 'critical']`
 
+// openPlace (SQL): finding f is a place of an open problem, as in Groups with status=open.
+const openPlace = `f.status = 'open' AND NOT (` + prCopy + `)`
+
 // problemGroup is what openProblems counts by; the severity is the problem's highest, as in Groups.
 type problemGroup struct{ kind, severity string }
 
@@ -186,7 +201,7 @@ func (s *Service) openProblems(ctx context.Context) (map[problemGroup]int, error
 	n := map[problemGroup]int{}
 	rows, _ := s.Pool.Query(ctx, `SELECT kind, (`+levels+`)[sev], count(*)
 		FROM (SELECT f.kind, `+problemKey+` AS key, max(array_position(`+levels+`, f.severity)) AS sev
-			FROM finding f WHERE f.status = 'open' AND NOT (`+prCopy+`) GROUP BY 1, 2) p GROUP BY kind, sev`)
+			FROM finding f WHERE `+openPlace+` GROUP BY 1, 2) p GROUP BY kind, sev`)
 	var g problemGroup
 	var count int
 	_, err := pgx.ForEachRow(rows, []any{&g.kind, &g.severity, &count}, func() error { n[g] = count; return nil })

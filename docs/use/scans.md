@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Scans
@@ -78,10 +78,12 @@ The API answers `202` with `{"id":1,"status":"queued"}` and the scan's URL in `L
 
 **Scans** lists every scan, newest first, with its status, open, new and fixed findings and how long it took. An SBOM import shows as the product followed by **(SBOM)**, for example **shop-api (SBOM)**. Select a row to open the scan.
 
+A link on the [dashboard](dashboard.md) can open this list with a filter, for example only the failed scans. The line above the list then says which scans it shows, and **Show all scans** takes the filter away.
+
 <a href="../assets/screens/scans-list-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scans-list-mobile-light.webp 1.5x"><img src="../assets/screens/scans-list-light.webp#only-light" alt="The Scans page: the Start scan form and a list of scans of two images from Harbor with their tags, an imported SBOM, an image in the server's Docker and five folders, with their status and finding counts"></picture></a>
 <a href="../assets/screens/scans-list-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scans-list-mobile-dark.webp 1.5x"><img src="../assets/screens/scans-list-dark.webp#only-dark" alt="The Scans page: the Start scan form and a list of scans of two images from Harbor with their tags, an imported SBOM, an image in the server's Docker and five folders, with their status and finding counts"></picture></a>
 
-With the API: `GET /v1/scans`, or `GET /v1/scans?type=sbom` for SBOM imports only.
+With the API: `GET /v1/scans`, or `GET /v1/scans?type=sbom` for SBOM imports only. [More filters](../api/scans.md#list-scans).
 
 A scan is `queued`, then `running`, then `done` or `failed`. A failed scan has an error class that says why, such as `vulndb_stale` or `repo_too_large`. [Troubleshooting](../run/troubleshooting.md) lists them all.
 

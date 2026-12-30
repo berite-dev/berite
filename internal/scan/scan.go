@@ -111,6 +111,12 @@ type Service struct {
 		at   time.Time
 		text []byte
 	}
+	// shown is the last answer of Dashboard, its time zone and when its queries began; only for who holds countsSlot.
+	shown struct {
+		at     time.Time
+		tz     string
+		answer *dashboard
+	}
 }
 
 // Create handles POST /v1/scans {"path": "...", "include_untracked": false}, {"target": "http(s)://…"},
@@ -287,8 +293,8 @@ const scanCols = `id, CASE WHEN target IS NULL AND ref IS NULL AND image IS NULL
 		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type <> 'import' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled'
 			AND (n.type <> 'registry' OR n.saving_at IS NOT NULL)) -- a line's scan that saved nothing left the local image's findings alone
 		-- Rescan's other units: a repo's HEAD and push shas are one asset, so are an image ID's names (see Rescan)
-		AND NOT (repo_id IS NOT NULL AND (ref = 'HEAD' OR ref ~ '^([0-9a-f]{40}|[0-9a-f]{64})$') AND EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = scan.repo_id
-			AND (n.ref = 'HEAD' OR n.ref ~ '^([0-9a-f]{40}|[0-9a-f]{64})$') AND n.type <> 'import' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled'))
+		AND NOT (repo_id IS NOT NULL AND ref ~ ` + headRef + ` AND EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = scan.repo_id
+			AND n.ref ~ ` + headRef + ` AND n.type <> 'import' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled'))
 		AND NOT (image IS NOT NULL AND EXISTS (SELECT 1 FROM scan n WHERE n.id > scan.id AND n.status <> 'canceled'
 			AND n.image_digest = coalesce(scan.image_digest, (SELECT p.image_digest FROM scan p WHERE p.path = scan.path AND p.image_digest IS NOT NULL ORDER BY p.id DESC LIMIT 1))
 			-- n's name still points at this image: its newest scan saw no other ID
@@ -450,14 +456,14 @@ func stream(w http.ResponseWriter, rows pgx.Rows, name string, next func() (any,
 	io.WriteString(w, "]}\n")
 }
 
-// List handles GET /v1/scans?limit=100&before=<id>&status=queued|running|done|failed|canceled&type=scan|import|sbom|registry,
-// newest first.
+// List handles GET /v1/scans?limit=100&before=<id>&status=queued|running|done|failed|canceled&type=scan|import|sbom|registry
+// &newest=true, newest first. newest=true keeps the newest finished scan of each target, a failed one for 30 days (newestScan).
 func (s *Service) List(w http.ResponseWriter, r *http.Request) {
-	limit, before, ok := page(w, r, "status", "type")
+	limit, before, ok := page(w, r, "status", "type", "newest")
 	if !ok {
 		return
 	}
-	status, typ := r.URL.Query().Get("status"), r.URL.Query().Get("type")
+	status, typ, newest := r.URL.Query().Get("status"), r.URL.Query().Get("type"), r.URL.Query().Get("newest")
 	if status != "" && !slices.Contains([]string{"queued", "running", "done", "failed", "canceled"}, status) {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "status must be queued, running, done, failed or canceled"})
 		return
@@ -466,7 +472,16 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "type must be scan, import, sbom or registry"})
 		return
 	}
-	rows, err := s.Pool.Query(r.Context(), `SELECT `+scanCols+` FROM scan WHERE id < $1 AND ($3 = '' OR status = $3) AND ($4 = '' OR type = $4)
+	where := ""
+	switch newest {
+	case "":
+	case "true":
+		where = " AND " + newestScan
+	default:
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "newest must be true"})
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `SELECT `+scanCols+` FROM scan WHERE id < $1 AND ($3 = '' OR status = $3) AND ($4 = '' OR type = $4)`+where+`
 		ORDER BY id DESC LIMIT $2`, before, limit, status, typ)
 	if err != nil {
 		slog.Error("list scans", "err", err)

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-28
+revision_date: 2026-12-30
 ---
 
 # API
@@ -23,7 +23,7 @@ There is one token per install, with full access. Treat it like a password. Two 
 ## Requests
 
 - Send bodies as JSON with `Content-Type: application/json`. Anything else gets `415`.
-- A field a body can't have, or a parameter the lists of scans and findings don't know, gets `400` with its name, for example `{"error":"unknown parameter \"stauts\""}`. So a typo never runs a different request than you meant.
+- A field a body can't have, or a parameter that the dashboard or the lists of scans and findings don't know, gets `400` with its name, for example `{"error":"unknown parameter \"stauts\""}`. So a typo never runs a different request than you meant.
 - The `Host` header must be one of `BERITE_ALLOWED_HOSTS` (by default `localhost`, `127.0.0.1` and `::1`), or you get `421`. Behind a reverse proxy, add your public hostname there.
 - Lists are newest first. Page with `limit` (1 to 1000, default 100) and `before` (an id): `?limit=50&before=120` returns up to 50 items with an id below 120. The [list of problems](findings.md#list-problems) is different: the highest severity comes first, and it has no pages.
 
@@ -51,6 +51,7 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 
 | Method and path | What it does |
 |---|---|
+| [`GET /v1/dashboard`](dashboard.md) | Everything the dashboard shows, in one answer |
 | [`POST /v1/scans`](scans.md#start-a-scan) | Start a scan |
 | [`GET /v1/scans`](scans.md#list-scans) | List scans |
 | [`GET /v1/scans/{id}`](scans.md#get-a-scan) | One scan |

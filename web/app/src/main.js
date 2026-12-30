@@ -2,6 +2,7 @@ import { applyTheme, theme } from './theme.js'
 import { createApp, nextTick } from 'vue'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import App from './App.vue'
+import Dashboard from './views/Dashboard.vue'
 import Findings from './views/Findings.vue'
 import Scans from './views/Scans.vue'
 import Scan from './views/Scan.vue'
@@ -16,14 +17,15 @@ applyTheme(theme.value) // before the first render, so a forced theme never flas
 const router = createRouter({
   history: createWebHashHistory(), // hash mode: the Go server needs no SPA fallback route
   routes: [
-    { path: '/', redirect: '/findings' },
+    { path: '/', redirect: '/dashboard' },
+    { path: '/dashboard', component: Dashboard, meta: { title: 'Dashboard' } },
     { path: '/findings', component: Findings, meta: { title: 'Findings' } },
     { path: '/scans', component: Scans, meta: { title: 'Scans' } },
     { path: '/scans/:id(\\d+)', component: Scan, meta: { title: 'Scan' } },
     { path: '/repos', component: Repos, meta: { title: 'Repositories' } },
     { path: '/network', component: Network, meta: { title: 'Network' } },
     { path: '/integrations', component: Integrations, meta: { title: 'Integrations' } },
-    { path: '/:rest(.*)*', redirect: '/findings' },
+    { path: '/:rest(.*)*', redirect: '/dashboard' },
   ],
 })
 router.afterEach((to, from) => {

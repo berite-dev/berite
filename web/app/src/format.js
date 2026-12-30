@@ -37,8 +37,9 @@ function urlPath(f) {
 /** Where a finding lives: file:line for code, package@version for a dependency, method + URL path for DAST. */
 // the UI word for kind `sast` is "Code"; every other kind shows as the API spells it
 export const kindName = (k) => ({ sast: 'Code', cloud: 'Cloud', crypto: 'Crypto' }[k] ?? k)
-/** The kinds as the Kind filter and the menu list them. */
+/** The kinds as the Kind filter and the menu name them, and the order in which the menu and the dashboard list them. */
 export const KIND_NAMES = { secret: 'Secrets', dependency: 'Dependencies', iac: 'IaC', license: 'Licenses', dast: 'DAST', sast: 'Code', cloud: 'Cloud', crypto: 'Crypto' }
+export const KIND_ORDER = ['dependency', 'sast', 'secret', 'iac', 'cloud', 'dast', 'license', 'crypto']
 export const where = (f) => reveal(f.kind === 'dast' ? urlPath(f) : f.kind === 'cloud' ? shortResource(f.resource) : f.purl ? pkg(f.purl) : f.line && f.file ? `${f.file}:${f.line}` : f.file) || ''
 
 // format, default-ignorable and variation-selector runes, controls and U+2028/9; tab and newline stay (the API's gap text keeps them)
@@ -117,6 +118,9 @@ export const riskWhy = (f) => (f.kev == null && f.epss == null ? ''
 export const prTag = (url, n) => `${repoProvider(url) === 'gitlab' ? '!' : '#'}${n}`
 /** A repo scan's ref, + its PR: "0c5d8e1 #12" */
 export const refText = (s) => shortRef(s.ref) + (s.pr ? ` ${prTag(s.repo, s.pr)}` : '')
+
+/** A scan's name in a list: a registry's image goes without its host, else beside the open menu and on a phone every row would read the same. */
+export const scanName = (s, scans) => (s.type === 'registry' ? s.image.slice(s.image.indexOf('/') + 1) : scanLabel(s, scans))
 
 /** What a scan looked at: the directory, a DAST scan's target URL, an image ref, an SBOM's product, or a repo scan's owner/repo@ref, + its PR; `scans` tells twin repos apart. */
 export const scanLabel = (s, scans = []) => (s.sbom ? `${s.sbom.product} (SBOM)` : null) ?? s.path ?? s.target ?? s.image ?? (s.cloud ? cloudLabel(s.cloud, s.cloud_accounts) : null) ?? (s.repo ? `${fullName(s.repo)}@${refText(s)}${twin(s.repo, scans.map((x) => x.repo))}` : '')
@@ -284,7 +288,7 @@ export function duration(a, b) {
 
 // The scan's error is a class (internal/scan errClass + FailStale); these say what happened and what to do, so the UI
 // never shows the raw class. The age of a stale DB is not in the API yet.
-const ERRORS = {
+export const ERRORS = {
   vulndb_stale: 'The vulnerability database is out of date. Run berite dbupdate, then scan again.',
   vulndb_missing: 'The vulnerability database is missing. Run berite dbupdate, then scan again.',
   path_rejected: 'That path is not a directory under the scan root. Check the folder name, then scan again.',
@@ -332,6 +336,18 @@ const REGISTRY = {
   image_unsupported: 'Berite can’t read this image, so nothing was scanned: a layer is compressed with zstd or is damaged, or it isn’t a Linux container image. Push it again with gzip layers. The next scan picks it up.',
 }
 export const errorText = (e, type) => (type === 'sbom' && e === 'scanner_oom' ? SBOM_OOM : (type === 'registry' && REGISTRY[e]) || ERRORS[e]) ?? 'The scan failed. The worker log has the details; scan again.'
+// the same classes in a few words, for a line that starts with the scan's name
+const FAILS = {
+  vulndb_stale: 'vulnerability data too old', vulndb_missing: 'no vulnerability data', path_rejected: 'folder not found', scanner_failed: 'a scanner failed',
+  scanner_incomplete: 'a scanner didn’t finish', scanner_oom: 'a scanner ran out of memory', sandbox_error: 'a scanner couldn’t start', sandbox_denied: 'a scanner couldn’t start',
+  timeout: 'ran past its time limit', interrupted: 'the worker stopped', internal_error: 'internal error', git_unsupported: 'git checkout not readable', git_copy_failed: 'a file couldn’t be read',
+  target_rejected: 'URL not allowed', dast_artemis: 'settings changed', dast_nuclei: 'settings changed', dast_network: 'network not ready', request_cap: 'ran past its request limit',
+  git_network: 'network not ready', clone_failed: 'could not be cloned', git_cert: 'certificate not trusted', clone_timeout: 'the clone took too long', repo_too_large: 'too large',
+  repo_deleted: 'removed from Berite', repo_rejected: 'refused by the worker', image_missing: 'image not found', image_too_large: 'too large', image_unsupported: 'image not readable',
+  registry_auth: 'login not accepted', registry_unreachable: 'registry not reachable', registry_cert: 'certificate not trusted', registry_not_configured: 'not set up',
+  cloud_not_configured: 'not set up', cloud_network: 'network not ready', cloud_unreachable: 'not reachable', cloud_auth: 'login not accepted', sbom_missing: 'the stored SBOM is gone',
+}
+export const failText = (e) => FAILS[e] ?? 'failed'
 
 // providers as GET /v1/repos reports them: token_set comes from the worker (null = none has reported yet)
 const PROVIDERS = { github: ['GitHub', 'BERITE_GITHUB_TOKEN', 'BERITE_GITHUB_WEBHOOK_SECRET'], gitlab: ['GitLab', 'BERITE_GITLAB_TOKEN', 'BERITE_GITLAB_WEBHOOK_SECRET'],

@@ -4,7 +4,7 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { token, signOut, getJson, getRepos, loadLatest, newScans, usePoll, latest, repoCount, triaged, reread, isLive } from '../api.js'
-import { KIND_NAMES } from '../format.js'
+import { KIND_NAMES, KIND_ORDER } from '../format.js'
 import { ICONS, MARKS } from '../icons.js'
 import { integrations, loadStates, readAt } from '../integrations.js'
 import { THEMES, theme, applyTheme } from '../theme.js'
@@ -57,22 +57,23 @@ watch([() => (token.value && route.matched.length ? route.path : ''), () => rout
   else if (!token.value) readAt.value = 0
 }, { immediate: true, flush: 'post' })
 watch(triaged, loadCounts)
+watch(reread, refresh)
 
 const at = (path) => route.path === path || route.path.startsWith(`${path}/`)
-const PAGES = [['/findings', 'Findings', 'findings'], ['/scans', 'Scans', 'scans'], ['/repos', 'Repositories', 'repos'], ['/network', 'Network', 'network']]
+const PAGES = [['/dashboard', 'Dashboard', 'dashboard'], ['/findings', 'Findings', 'findings'], ['/scans', 'Scans', 'scans'], ['/repos', 'Repositories', 'repos'], ['/network', 'Network', 'network']]
 const INTEGRATIONS = ['/integrations', 'Integrations', 'integrations']
 const groups = computed(() => {
   const kind = at('/findings') && Object.hasOwn(KIND_NAMES, route.query.kind ?? '') ? route.query.kind : ''
   const page = ([to, label, icon]) => ({ to, label, icon, on: at(to) })
   const pages = PAGES.map(page)
-  Object.assign(pages[0], { count: num(counts.value?.open), on: at('/findings') && !kind })
-  pages[1].note = running.value ? `${running.value} running` : ''
-  pages[2].count = num(repoCount.value)
-  const kinds = ['dependency', 'sast', 'secret', 'iac', 'cloud', 'dast', 'license', 'crypto'].map((k) =>
+  Object.assign(pages[1], { count: num(counts.value?.open), on: at('/findings') && !kind })
+  pages[2].note = running.value ? `${running.value} active` : '' // running or waiting
+  pages[3].count = num(repoCount.value)
+  const kinds = KIND_ORDER.map((k) =>
     ({ to: { path: '/findings', query: { kind: k } }, label: KIND_NAMES[k], icon: k, on: kind === k, count: num(counts.value?.kinds?.[k]) }))
   return [{ rows: pages }, { name: 'Findings by kind', rows: kinds }, { name: 'Settings', rows: [{ ...page(INTEGRATIONS), broken: broken.value }] }]
 })
-const tabs = [PAGES[0], PAGES[1], PAGES[2], INTEGRATIONS]
+const tabs = PAGES.slice(0, 4) // with More, five fit a 320 px phone
 
 // ---- folded: the name of the entry under the pointer or the focus, beside the bar. Esc hides it (WCAG 1.4.13)
 const tip = ref('')
@@ -107,7 +108,7 @@ onUnmounted(() => { phone.removeEventListener('change', onPhoneChange); removeEv
   <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/mouse-events-have-key-events -- the tooltip only repeats an entry's own name; focusin shows it for the keyboard -->
   <nav v-if="!onPhone || sheet" id="rail" class="rail" :class="{ open: !folded, sheet }" aria-label="Main" @mouseover="showTip" @mouseleave="tip = ''" @focusin="onFocus" @focusout="tip = ''">
     <div class="rail-top">
-      <a class="mark" href="#/findings" aria-label="Berite" @click="closeSheet('main')">
+      <a class="mark" href="#/dashboard" aria-label="Berite" @click="closeSheet('main')">
         <!-- the bar is dark in both themes, so always the on-dark master -->
         <svg v-if="folded" class="symbol" viewBox="0 0 256 256" aria-hidden="true"><path d="M48 16H80V80H128C172.18 80 208 115.82 208 160C208 204.18 172.18 240 128 240H48V193.6H128V174.4H48V145.6H128V126.4H48Z"/></svg>
         <svg v-else class="lockup" viewBox="32 42 620 172" aria-hidden="true"><path d="M32 42H60V90H94C128.24 90 156 117.76 156 152C156 186.24 128.24 214 94 214H32V178.04H94V163.16H32V140.84H94V125.96H32Z"/><path class="word" d="M291.03 193.14 A64 64 0 1 1 305.72 158 L277.84 155.56 A36 38 0 1 0 269.58 176.43 Z M180 136 L304 136 L304 158 L180 158 Z M326 214 L326 90 L362 90 A40 40 0 0 1 402 130 L402 136 L378 136 L378 130 A16 16 0 0 0 362 114 L354 114 L354 214 Z M416 90 L444 90 L444 214 L416 214 Z M416 42 L444 42 L444 70 L416 70 Z M474 64 L502 64 L502 214 L474 214 Z M460 90 L526 90 L526 114 L460 114 Z M637.03 193.14 A64 64 0 1 1 651.72 158 L623.84 155.56 A36 38 0 1 0 615.58 176.43 Z M526 136 L650 136 L650 158 L526 158 Z"/></svg>

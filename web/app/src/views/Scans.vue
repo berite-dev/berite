@@ -1,8 +1,8 @@
 <script setup>
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
-import { page, newScans, api, getRepos, startScan, importFile, isLive, stateWord, usePoll } from '../api.js'
-import { when, whenShort, duration, plural, errorText, unchecked, scanLabel, providerName, noTokenText, twin, importText, bytes, shortDigest, CLOUDS, cloudName, sbomType, dash } from '../format.js'
+import { useRoute, useRouter } from 'vue-router'
+import { page, newScans, latest, liveKey, api, getRepos, startScan, importFile, isLive, stateWord, usePoll } from '../api.js'
+import { when, whenShort, duration, plural, errorText, unchecked, scanLabel, scanName, providerName, noTokenText, twin, importText, bytes, shortDigest, CLOUDS, cloudName, sbomType, dash } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 
 const router = useRouter()
@@ -44,8 +44,7 @@ const repoNote = computed(() => noTokenText(repoData.value?.providers.find((x) =
 
 // twin repos (one path on two providers) are told apart against the listed scans
 const label = (s) => scanLabel(s, scans.value ?? [])
-// in the list a registry's image goes without its host: beside the open menu and on a phone every row would read the same
-const rowName = (s) => (s.type === 'registry' ? s.image.slice(s.image.indexOf('/') + 1) : label(s))
+const rowName = (s) => scanName(s, scans.value ?? [])
 
 function line(s) {
   const of = `${s.type === 'import' ? 'Import' : 'Scan'} ${s.id} of ${label(s)}`
@@ -64,26 +63,54 @@ function patch(n) {
   kick()
 }
 
+// ?status= and ?newest=true, which the dashboard's numbers link to: as the API's query, '' = every scan
+const route = useRoute()
+const STATUSES = ['queued', 'running', 'done', 'failed', 'canceled']
+const filter = computed(() => {
+  const { status, newest } = route.query
+  return String(new URLSearchParams({ ...(STATUSES.includes(status) && { status }), ...(newest === 'true' && { newest }) }))
+})
+const filterText = computed(() => {
+  const { status, newest } = Object.fromEntries(new URLSearchParams(filter.value))
+  if (status === 'failed' && newest) return 'Only scans that failed in the last 30 days and haven’t worked since.'
+  return `Only ${status ? `${status} scans` : 'the newest scan of each repository, image or account'}${status && newest ? ' that are the newest of their repository, image or account' : ''}.`
+})
+const listPath = computed(() => `/v1/scans${filter.value && `?${filter.value}`}`)
+/** The button goes with the filter, so the focus goes to the page. */
+async function showAll() { await router.replace({ query: {} }); document.getElementById('main').focus() }
+
 // the newest 100 first; older pages only when asked, as nothing ever deletes a scan
 const older = ref(false) // a full last page: the API may have older scans
 const loadingOlder = ref(false)
 const olderError = ref('')
 async function load() {
+  const from = listPath.value
   error.value = ''
   try {
-    scans.value = await page('/v1/scans', 'scans', 100)
-    older.value = scans.value.length === 100
+    const p = await page(from, 'scans', 100)
+    if (from !== listPath.value) return // another filter meanwhile
+    scans.value = p
+    older.value = p.length === 100
     kick()
   } catch (e) {
-    if (e.status !== 401) error.value = `Couldn't load scans: ${e.message}.`
+    if (e.status !== 401 && from === listPath.value) error.value = `Couldn't load scans: ${e.message}.`
   }
 }
+watch(filter, () => {
+  if (route.path !== '/scans') return // on the way to another page
+  scans.value = null
+  older.value = false
+  olderError.value = ''
+  load()
+})
 async function loadOlder() {
   if (loadingOlder.value) return
+  const from = listPath.value
   loadingOlder.value = true
   olderError.value = ''
   try {
-    const p = await page('/v1/scans', 'scans', 100, scans.value.at(-1).id)
+    const p = await page(from, 'scans', 100, scans.value.at(-1).id)
+    if (from !== listPath.value) return
     scans.value = [...scans.value, ...p]
     older.value = p.length === 100
     if (!older.value) focusLast()
@@ -93,12 +120,26 @@ async function loadOlder() {
 }
 // the button is gone with the last page: focus stays at the end of the list
 const focusLast = () => nextTick(() => document.getElementById(`scan-link-${scans.value.at(-1)?.id}`)?.focus())
+/** A filtered list is read again as a whole, as a scan can leave it. */
+async function readAgain() {
+  const from = listPath.value, was = liveKey.value, had = document.activeElement
+  const p = await page(from, 'scans', Math.min(1000, Math.max(100, scans.value?.length ?? 0)))
+  if (from !== listPath.value) return
+  if (was !== liveKey.value) return readAgain() // a scan started or ended while the answer was on its way
+  scans.value = p
+  await nextTick()
+  if (had !== document.body && document.activeElement === document.body) document.getElementById('main').focus() // it was on a row that has left
+}
 async function refresh() {
-  await newScans(scans)
-  const m = scans.value.find((s) => s.id === mine.value)
+  await newScans(filter.value ? latest : scans)
+  if (filter.value) await readAgain()
+  const m = latest.value.find((s) => s.id === mine.value)
   if (m) live.value = line(m)
 }
-const kick = usePoll(refresh, () => scans.value?.some((s) => isLive(s)))
+// a filtered list can wait for a scan that isn't in it yet
+const kick = usePoll(refresh, () => scans.value?.some((s) => isLive(s)) || (filter.value && latest.value.some((s) => isLive(s))))
+// a scan that starts or ends changes which ones match, also when the menu saw it first
+watch(liveKey, () => { if (filter.value && scans.value) readAgain().then(kick, () => {}) })
 async function loadRepos() {
   try {
     repoData.value = await getRepos()
@@ -191,6 +232,7 @@ async function submitSbom(name) {
 const known = computed(() => (mode.value === 'repo_id' ? [] : [...new Set((scans.value ?? []).map((s) => (mode.value === 'sbom' ? s.sbom?.product : !s.sbom && s.type !== 'registry' && s[mode.value === 'import' ? 'path' : mode.value])).filter((p) => p && !p.startsWith('/')))]))
 const summary = computed(() => {
   const s = scans.value?.[0]
+  if (filter.value) return older.value ? `The newest ${scans.value.length.toLocaleString('en')} scans that match the filter.` : `${plural(scans.value.length, 'scan')} ${scans.value.length === 1 ? 'matches' : 'match'} the filter.`
   if (!s) return 'No scans yet.'
   if (s.status === 'done') return `The latest ${s.type === 'import' ? 'import' : 'scan'}, ${s.id} of ${rowName(s)}, finished at ${whenShort(s.finished_at)} with ${plural(s.findings ?? 0, 'open finding')}${unchecked(s) ? `; ${unchecked(s)}` : ''}.`
   if (s.status === 'failed') return `The latest ${s.type === 'import' ? 'import' : 'scan'}, ${s.id} of ${rowName(s)}, failed.`
@@ -308,8 +350,12 @@ const summary = computed(() => {
     <!-- the ignored columns stay while the text before them follows the import -->
     <p class="live" aria-live="polite">{{ live }}<span v-if="unused.text && unused.id === mine">{{ ` ${unused.text}` }}</span></p>
 
+    <!-- no control sets it, so a link with a filter says what it hides -->
+    <p v-if="filter" class="filtered">{{ filterText }} <button class="link" type="button" @click="showAll">Show all scans</button></p>
+
     <p v-if="error" class="banner" role="alert">{{ error }} <button class="link" type="button" @click="load">Retry</button></p>
 
+    <p v-else-if="scans && !scans.length && filter" class="panel empty"><strong>No scan matches the filter</strong></p>
     <div v-else-if="scans && !scans.length" class="panel empty">
       <strong>Start your first scan</strong>
       <p>Type a folder under the scan root in Directory above, for example a repository, and press Start scan.

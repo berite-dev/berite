@@ -96,6 +96,7 @@ const start = (mode, value) => async (p) => {
 // name: [route, crop (the first match of each selector; their union is kept, plus a 16 px margin), prepare, phone crop if not the same]
 // The shots that use S are getters, so they look up their scan only when taken.
 const SHOTS = {
+  dashboard: ['/dashboard', ['.dash'], null, ['.dash > .title-row', '[aria-labelledby="dash-trend"]']], // on a phone the whole page is too tall
   hero: ['/findings', null],
   'findings-list': ['/findings', ['.title-row', '.filters', '.list tbody tr:nth-child(6)'], unfold, ['.title-row', '.filters', '.list tbody tr:nth-child(3)']],
   // the package in the most assets, with two of its places ticked

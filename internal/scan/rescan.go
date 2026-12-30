@@ -71,7 +71,7 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 				WHEN image IS NOT NULL THEN 'image ' || coalesce(image_digest, -- a queued or failed scan has no ID yet: the asset's last known one
 					(SELECT p.image_digest FROM scan p WHERE p.path = last.path AND p.image_digest IS NOT NULL ORDER BY p.id DESC LIMIT 1), path)
 				WHEN target IS NOT NULL THEN 'dast ' || target
-				WHEN repo_id IS NOT NULL AND (ref = 'HEAD' OR ref ~ '^([0-9a-f]{40}|[0-9a-f]{64})$') THEN 'repo ' || repo_id
+				WHEN repo_id IS NOT NULL AND ref ~ `+headRef+` THEN 'repo ' || repo_id
 				ELSE 'path ' || path || ' ' || coalesce(ref, '') END AS unit FROM last) u
 			ORDER BY unit, id DESC)
 		-- an SBOM import re-matches the newest SBOM a scan finished on: one that failed (scanner_oom) would fail again

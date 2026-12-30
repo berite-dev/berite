@@ -112,7 +112,7 @@ jobs:
           npx playwright install --with-deps chromium firefox webkit
           # One retry: a test that passes on it is reported as flaky, not failed. The report is written either way.
           code=0
-          npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' \
+          npx playwright test 'ui/(a11y|app-a11y|app-aria|app-dashboard|docs)\.spec\.ts' \
             --project chromium --project firefox --project webkit --retries 1 --reporter=line,json || code=$?
           report=$(node a11y-report.mjs "$PLAYWRIGHT_JSON_OUTPUT_NAME" "$RUN_URL")
           printf '%s\n' "$report" >> "$GITHUB_STEP_SUMMARY"
