@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-18
+revision_date: 2026-12-30
 ---
 
 # Accessibility
@@ -8,13 +8,16 @@ The app, the landing page and these docs aim for [WCAG 2.2](https://www.w3.org/W
 
 ## The check on your pull request
 
-Every PR runs the **Accessibility** workflow (`.github/workflows/accessibility.yml`). When the PR changes `web/landing/`, `web/app/`, `docs/`, `zensical.toml`, `tests/e2e/` or the workflow itself, the workflow builds Berite from your branch, starts it with a throwaway PostgreSQL and one imported SARIF file as demo findings, then runs three Playwright specs against it, in Chromium and in Firefox:
+Every PR runs the **Accessibility** workflow (`.github/workflows/accessibility.yml`). When the PR changes `web/landing/`, `web/app/`, `docs/`, `zensical.toml`, `tests/e2e/` or the workflow itself, the workflow builds Berite from your branch, starts it with a throwaway PostgreSQL and one imported SARIF file as demo findings, then runs four Playwright specs against it, in Chromium, in Firefox and in WebKit, the engine behind Safari:
 
 | Spec | What it tests |
 |---|---|
 | `ui/a11y.spec.ts` | The landing pages and the 404 page: axe in light and dark, no sideways scrolling at 320 px wide, and the keyboard path to "Install Berite" |
 | `ui/app-a11y.spec.ts` | The app's sign-in, Findings, a finding, Scans and a scan: axe in dark and light at 1280 and 375 px wide, no sideways scrolling. Also the keyboard flow through the findings list, the server's Content-Security-Policy (no violations, no third-party requests) and the 3:1 contrast of the selected scan type |
+| `ui/app-aria.spec.ts` | What a screen reader is told on the app's main screens: names, roles, states and the order of the controls |
 | `ui/docs.spec.ts` | Four kinds of docs page and the search: axe and the CSP in dark and light. Also every internal link and `#anchor`, and at 390 px: no Tab stop off-screen or under a bar, the menu drawer by keyboard, the theme toggle's focus ring and names |
+
+WebKit on Linux isn't Safari itself. If you have a Mac, try your change in Safari too.
 
 axe runs with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`: its level A and AA rules for WCAG 2.0, 2.1 and 2.2.
 
@@ -24,9 +27,9 @@ The check must pass before your PR can be merged. When the PR changes none of th
 
 The workflow posts one comment and updates it on every push. A PR that changes none of the paths above gets no comment.
 
-- ✅ 141 passed · 2 skipped, then `Each of chromium, firefox: 69 passed · 1 skipped`: nothing found. When the two browsers' counts differ, the second line becomes one line per browser.
+- ✅ 288 passed · 3 skipped, then `Each of chromium, firefox, webkit: 95 passed · 1 skipped`: nothing found. When the browsers' counts differ, the second line becomes one line per browser.
 - `Flaky (failed once, passed on the retry):` then the test names. These don't fail the check, but tell us in the PR if one comes back.
-- ⚠️ **N failed** · N passed · N skipped, then a table with one row per failed test, starting with its browser (`chromium ›` or `firefox ›`). For an axe test, each line in the row is one violation: `rule-id: CSS selector of the element`. For other tests, the row shows the first line of the error.
+- ⚠️ **N failed** · N passed · N skipped, then a table with one row per failed test, starting with its browser (`chromium ›`, `firefox ›` or `webkit ›`). For an axe test, each line in the row is one violation: `rule-id: CSS selector of the element`. For other tests, the row shows the first line of the error.
 - ⚠️ The check could not run: open the run log from the link.
 
 A PR from a fork gets no comment, because its token can't write one. Open the run log of the **Accessibility (WCAG 2.2 AA)** job instead: the "Accessibility tests" step prints the same results.
@@ -80,25 +83,26 @@ This is the workflow's setup, on port 8090 so it doesn't clash with a Berite alr
 
     A second later, `curl -fsS -H "Authorization: Bearer $BERITE_API_TOKEN" "$BERITE_BASE_URL/v1/scans/1"` shows `"status":"done"`.
 
-5. Run the three specs, with the filter the workflow uses:
+5. Run the specs, with the filter the workflow uses:
 
     ```sh
-    cd tests/e2e && npm ci && npx playwright install chromium firefox
-    npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' --project chromium --project firefox
+    cd tests/e2e && npm ci && npx playwright install chromium firefox webkit
+    npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' \
+      --project chromium --project firefox --project webkit
     ```
 
     ```text
-      2 skipped
-      141 passed (56.9s)
+      3 skipped
+      288 passed
     ```
 
-    The count includes the three health checks that run first. Add `--project firefox` alone to run one browser. Add `--grep docs` (or any part of a test title) to run fewer tests while you fix something.
+    The count includes the three health checks that run first. Add `--project firefox` alone to run one browser. Playwright's WebKit runs on Ubuntu, Debian, macOS and Windows. On another Linux, leave `webkit` out of both commands: your pull request runs it. Add `--grep docs` (or any part of a test title) to run fewer tests while you fix something.
 
 To see the PR comment as the workflow writes it, run the specs as the workflow does, with one retry and the JSON reporter, and turn the report into Markdown:
 
 ```sh
 PLAYWRIGHT_JSON_OUTPUT_NAME=$A11Y/a11y.json npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' \
-  --project chromium --project firefox --retries 1 --reporter=line,json
+  --project chromium --project firefox --project webkit --retries 1 --reporter=line,json
 node a11y-report.mjs "$A11Y/a11y.json" local
 ```
 
@@ -111,7 +115,7 @@ docker stop berite-a11y-db
 
 ## Run the workflow with act (optional)
 
-[act](https://github.com/nektos/act) runs the workflow's own steps in Docker, which also tests a change to `accessibility.yml`. It takes about 5 minutes. Run it safely:
+[act](https://github.com/nektos/act) runs the workflow's own steps in Docker, which also tests a change to `accessibility.yml`. It takes several minutes. Run it safely:
 
 - Run only the `a11y` job. The `comment` job writes to GitHub, so never run it, and pass no tokens or secrets.
 - act runs jobs on the host network by default. Your own Berite on `127.0.0.1:8080` or PostgreSQL on `:5432` would then answer the job instead of its own. The commands below run the job inside the network of a throwaway PostgreSQL container.
@@ -139,29 +143,7 @@ act pull_request -W "$A/accessibility.yml" -j a11y -e "$A/event.json" \
 
 `ci-only` is the throwaway password the workflow's `DATABASE_URL` expects. `--env-file /dev/null` and the two flags after it stop act from reading a `.env`, `.secrets` or `.vars` file in the repository into the job. `--container-daemon-socket -` keeps the Docker socket out of the job. `--rm` removes the job's containers also when it fails.
 
-The job fails when a test fails, as on GitHub. The counts are near the end of the output:
-
-```text
-[Accessibility/Accessibility (WCAG 2.2 AA)]   |   2 skipped
-[Accessibility/Accessibility (WCAG 2.2 AA)]   |   141 passed (53.4s)
-[Accessibility/Accessibility (WCAG 2.2 AA)]   ✅  Success - Main Accessibility tests [3m29.941138329s]
-✅ 141 passed · 2 skipped
-Each of chromium, firefox: 69 passed · 1 skipped
-[Accessibility/Accessibility (WCAG 2.2 AA)] 🏁  Job succeeded
-```
-
-With a violation, here a logo image without `alt` text:
-
-```text
-[Accessibility/Accessibility (WCAG 2.2 AA)]   |   4 failed
-[Accessibility/Accessibility (WCAG 2.2 AA)]   |   2 skipped
-[Accessibility/Accessibility (WCAG 2.2 AA)]   |   137 passed (53.4s)
-[Accessibility/Accessibility (WCAG 2.2 AA)]   ❌  Failure - Main Accessibility tests [3m34.316439332s]
-⚠️ **4 failed** · 137 passed · 2 skipped
-Each of chromium, firefox: **2 failed** · 67 passed · 1 skipped
-[Accessibility/Accessibility (WCAG 2.2 AA)] 🏁  Job failed
-Error: Job 'Accessibility (WCAG 2.2 AA)' failed
-```
+The job fails when a test fails, as on GitHub. The end of its output has the lines of the PR comment.
 
 Two warnings that the runner can't contact the cache service are expected: `--no-cache-server` turns it off, because act would otherwise open it on your network address.
 
