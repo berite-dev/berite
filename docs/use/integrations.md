@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Integrations
@@ -59,7 +59,7 @@ Each tool proves its login in its own way:
 | [Coding agents (MCP)](mcp.md) | Nothing: it stays **Not checked** | Ask your agent for its list of servers, see [Set up your agent](mcp.md#set-up-your-agent) |
 
 !!! warning "Not verified yet"
-    We haven't tried the token check against github.com: it follows GitHub's documentation. We tried AWS with an emulator. Azure, Google Cloud, Oracle Cloud and Kubernetes use the same code. The steps for Helm haven't run on a cluster. We tried Harbor's states with a small stand-in.
+    We haven't tried the token check against github.com: it follows GitHub's documentation. We tried AWS with an emulator. Azure, Google Cloud, Oracle Cloud and Kubernetes use the same code. The steps for Helm haven't run on a cluster.
 
 ### Cause an alert
 

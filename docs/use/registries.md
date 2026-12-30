@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Images from a Harbor registry
@@ -73,6 +73,14 @@ Berite uses one login for all lines. If your lines are in more than one project,
     docker compose up -d --wait
     ```
 
+5. Check that the worker runs. This must say `Up`, not `Restarting`:
+
+    ```sh
+    docker compose ps -a worker
+    ```
+
+    If it restarts, `docker compose logs worker` names the setting that is wrong. Step 4 doesn't notice this.
+
 `BERITE_REGISTRY` at the top of `.env` is a different setting: it says where Berite's own images come from, so leave it as it is. [Configuration](../run/configuration.md#images-from-harbor) lists every setting.
 
 ### If Harbor has an internal certificate
@@ -89,7 +97,7 @@ Berite trusts this CA only for downloads from Harbor and its storage.
 
 Harbor then sends each download on to the storage's own address, and Berite's proxy refuses every address you didn't name. The scan fails with `registry_unreachable`, and the message names the storage host. Do one of these:
 
-- Fill in the storage's address in `.env`: `BERITE_SCAN_REGISTRY_STORAGE_URL=https://s3.example.com`.
+- Fill in the storage's address in `.env`: `BERITE_SCAN_REGISTRY_STORAGE_URL=https://s3.example.com`. On AWS, the bucket's name is part of the address: `https://my-bucket.s3.eu-central-1.amazonaws.com`, or `https://my-bucket.s3.amazonaws.com` in `us-east-1`.
 - Turn the redirect off in Harbor: set `storage_service.redirect.disable` to `true` in its `harbor.yml`. Harbor then sends the images itself.
 
 ### If a proxy stands in front of Harbor
@@ -169,7 +177,7 @@ Any other error is one that all scans can have: see [Troubleshooting](../run/tro
 
 ## What was tested
 
-We followed this page with a real Harbor 2.16.0 and Berite on Docker Compose, from the robot account to scheduled rescans. That covers one robot account for two projects, a private CA, both ways for S3 storage, and every error in the table but one: we saw `registry_not_configured` only with a small stand-in for Harbor.
+We followed this page with a real Harbor 2.16.0 and Berite on Docker Compose, from the robot account to scheduled rescans. That covers one robot account for two projects, a private CA, both ways for S3 storage, and every error in the table.
 
 Three things were tested with a shortcut:
 

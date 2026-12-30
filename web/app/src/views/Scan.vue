@@ -82,7 +82,7 @@ const statusLine = computed(() => {
   // progress is the last value at the cancel, null when it never started
   if (s.status === 'canceled') return s.progress ? `Canceled at ${s.progress.done} of ${s.progress.total} checks, ${when(s.finished_at)}.` : `Canceled before it started, ${when(s.finished_at)}.`
   if (s.status === 'running') return isLive(s) ? `Running since ${when(s.started_at)}.` : `Marked running since ${when(s.started_at)}, with no update since.`
-  return `Queued at ${when(s.created_at)}; it starts when the worker is free.`
+  return `Queued at ${when(s.created_at)}; it starts when the worker is free. If it doesn’t start, Integrations says whether the worker runs.`
 })
 // coverage gaps grouped by what was not checked (`check`; older scans have none, and theirs were all vulnerability gaps)
 const GAP_GROUPS = [
