@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2026-12-29
 ---
 
 # Troubleshooting with Helm
@@ -40,6 +40,8 @@ kubectl -n berite get pods
 ```
 
 A `Pending` pod usually waits for a claim: `kubectl -n berite get pvc` shows whether the StorageClass made them. A worker that is `Running` but not Ready failed its self-checks: see below.
+
+With your own PostgreSQL and `externalDatabase.sslmode: verify-ca`, the certificate must also be valid for the name in `externalDatabase.host`, as with `verify-full`; otherwise the `migrate` log says `certificate is valid for …, not …`.
 
 ## The worker isn't Ready
 

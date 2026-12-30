@@ -2,8 +2,8 @@
 # never run (1.3 GB; grype: 246 critical + 885 high, 1,101 of them OS packages, the rest Go 1.26.5 stdlib and old
 # x/net, x/crypto, kin-openapi, go-git, grpc). This is the same MIT release built from its own module (so its go.mod
 # replaces apply) with our Go toolchain and the lowest fixed versions grype names, on distroless static.
-# Build: docker compose build nuclei (or: docker build -t berite-nuclei:3.11.1-b1 deploy/nuclei)
-# Gate:  grype docker:berite-nuclei:3.11.1-b1 --fail-on high
+# Build: docker compose build nuclei (or: docker build -t berite-nuclei:3.11.1-b2 deploy/nuclei)
+# Gate:  grype docker:berite-nuclei:3.11.1-b2 --fail-on high
 # Pins: base images by digest; Nuclei + its deps by version, verified by the go command against go.sum / sum.golang.org.
 
 # berite-exec, the entrypoint's first word: on Kubernetes it sends stdout and stderr to files (a copy of
@@ -66,8 +66,10 @@ RUN go telemetry off
 RUN \
     dir=$(go mod download -json github.com/projectdiscovery/nuclei/v3@${NUCLEI_VERSION} | sed -n 's/^\t"Dir": "\(.*\)",$/\1/p') && \
     cp -r "$dir" /src && chmod -R u+w /src && cd /src && \
-    # x/net 0.62 pulls a fixed x/crypto; brotli 1.2.7 + compress 1.20.2: decoder DoS (GO-2026-6888, GO-2026-6865)
-    go get golang.org/x/net@v0.62.0 github.com/getkin/kin-openapi@v0.149.0 \
+    # x/net 0.64 fixes GO-2026-7051 (idna) but asks for an x/crypto without openpgp, which Nuclei still imports: keep
+    # 0.58, the last with it. brotli 1.2.7 + compress 1.20.2: decoder DoS (GO-2026-6888, GO-2026-6865)
+    go mod edit -replace golang.org/x/crypto=golang.org/x/crypto@v0.58.0 && \
+    go get ./cmd/nuclei golang.org/x/net@v0.64.0 github.com/getkin/kin-openapi@v0.149.0 \
       github.com/go-git/go-git/v5@v5.19.2 google.golang.org/grpc@v1.83.2 github.com/go-jose/go-jose/v4@v4.1.6 \
       github.com/andybalholm/brotli@v1.2.7 github.com/klauspost/compress@v1.20.2 && \
     go build -trimpath -o /out/nuclei -ldflags="-s -w" ./cmd/nuclei

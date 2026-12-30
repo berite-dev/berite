@@ -1,8 +1,10 @@
-# Berite's Trivy image: upstream aquasec/trivy:0.77.0 is Alpine with a shell, curl and OpenSSL (grype: 6 high, all
-# OpenSSL, which Trivy never calls). Its static Go binary is clean, so we copy that binary (same Apache-2.0
-# release, pinned by digest: Trivy's 2026 release-tag compromise is why a tag alone isn't trusted) onto distroless static.
-# Build: docker compose build trivy (or: docker build -t berite-trivy:0.77.0 deploy/trivy)
-# Gate:  grype docker:berite-trivy:0.77.0 --fail-on high
+# Berite's Trivy image: the same Apache-2.0 release as upstream aquasec/trivy:0.77.0, built with our Go toolchain, on
+# distroless static. Not the release binary: it is built with Go 1.27.4 and golang.org/x/net v0.62.0 (GO-2026-7051 and
+# four more High), so the gate fails on it. Upstream's Alpine image also has a shell, curl and OpenSSL.
+# Trivy's 2026 release-tag compromise is why a tag alone isn't trusted: sum.golang.org keeps v0.77.0's source from
+# changing, and it is commit 4443afacf0ed, the one the release binary was built from. Compare the two on every bump.
+# Build: docker compose build trivy (or: docker build -t berite-trivy:0.77.0-b1 deploy/trivy)
+# Gate:  grype docker:berite-trivy:0.77.0-b1 --fail-on high
 
 # berite-exec, the entrypoint's first word: on Kubernetes it sends stdout and stderr to files (a copy of
 # cmd/berite-exec/main.go, kept equal by its test). Standard library only, so the build needs no download.
@@ -56,11 +58,24 @@ func main() {
 EOF
 RUN go telemetry off && go build -trimpath -ldflags="-s -w" -o /berite-exec /src/main.go
 
-FROM docker.io/aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 AS upstream
+FROM golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001 AS build
+ARG TRIVY_VERSION=v0.77.0
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+RUN go telemetry off
+WORKDIR /src
+# No cache mounts: every build on the builder shares an id-less cache, so another project could plant code in it.
+# x/net 0.64.0 fixes GO-2026-7051 (idna); drop that `go get` once trivy requires it.
+RUN \
+    go mod init berite.local/trivy && \
+    go get github.com/aquasecurity/trivy/cmd/trivy@${TRIVY_VERSION} && \
+    go get golang.org/x/net@v0.64.0 && \
+    go build -trimpath -o /out/trivy \
+      -ldflags="-s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=${TRIVY_VERSION#v}" \
+      github.com/aquasecurity/trivy/cmd/trivy
 
 # Berite only runs `trivy config` offline on a checks bundle dbupdate downloaded: no shell, CA certs or git needed.
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-COPY --from=upstream /usr/local/bin/trivy /trivy
+COPY --from=build /out/trivy /trivy
 ENV TRIVY_DISABLE_TELEMETRY=true TRIVY_SKIP_VERSION_CHECK=true TRIVY_SKIP_CHECK_UPDATE=true
 # distroless' /home/nonroot is 0700: the sandbox runs as another uid and Trivy's ./trivy.yaml lookup there is a fatal
 # EACCES (ENOENT is fine)

@@ -33,10 +33,10 @@ x-images: &images
   BERITE_SYFT_IMAGE: ${BERITE_SYFT_IMAGE:-${BERITE_REGISTRY-}berite-syft:1.58.0-b1}
   BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-${BERITE_REGISTRY-}berite-grype:0.124.0-b1}
   BERITE_OSV_IMAGE: ${BERITE_OSV_IMAGE:-${BERITE_REGISTRY-}berite-osv-scanner:2.8.1-b1}
-  BERITE_TRIVY_IMAGE: ${BERITE_TRIVY_IMAGE:-${BERITE_REGISTRY-}berite-trivy:0.77.0}
+  BERITE_TRIVY_IMAGE: ${BERITE_TRIVY_IMAGE:-${BERITE_REGISTRY-}berite-trivy:0.77.0-b1}
   BERITE_GRANT_IMAGE: ${BERITE_GRANT_IMAGE:-${BERITE_REGISTRY-}berite-grant:0.8.1-b1}
   BERITE_ZAP_IMAGE: ${BERITE_ZAP_IMAGE:-${BERITE_REGISTRY-}berite-zap:2.17.1-b2}
-  BERITE_NUCLEI_IMAGE: ${BERITE_NUCLEI_IMAGE:-${BERITE_REGISTRY-}berite-nuclei:3.11.1-b1}
+  BERITE_NUCLEI_IMAGE: ${BERITE_NUCLEI_IMAGE:-${BERITE_REGISTRY-}berite-nuclei:3.11.1-b2}
   BERITE_ARTEMIS_IMAGE: ${BERITE_ARTEMIS_IMAGE:-${BERITE_REGISTRY-}berite-artemis:4.0.0-b7}
   BERITE_BANDIT_IMAGE: ${BERITE_BANDIT_IMAGE:-${BERITE_REGISTRY-}berite-bandit:1.9.4-b2}
   BERITE_GOSEC_IMAGE: ${BERITE_GOSEC_IMAGE:-${BERITE_REGISTRY-}berite-gosec:2.31.0-b1}
@@ -45,7 +45,7 @@ x-images: &images
   BERITE_GIT_IMAGE: ${BERITE_GIT_IMAGE:-${BERITE_REGISTRY-}berite-git:2.56.1}
   BERITE_PROWLER_IMAGE: ${BERITE_PROWLER_IMAGE:-${BERITE_REGISTRY-}berite-prowler:5.55.0-b1}
   BERITE_KUBESCAPE_IMAGE: ${BERITE_KUBESCAPE_IMAGE:-${BERITE_REGISTRY-}berite-kubescape:4.0.23-b1}
-  BERITE_FETCH_IMAGE: ${BERITE_FETCH_IMAGE:-${BERITE_REGISTRY-}berite-fetch:0.22.1-b2}
+  BERITE_FETCH_IMAGE: ${BERITE_FETCH_IMAGE:-${BERITE_REGISTRY-}berite-fetch:0.22.1-b3}
 
 x-app: &app
   <<: *hardening
@@ -160,11 +160,11 @@ services:
     image: ${BERITE_REGISTRY-}berite-osv-scanner:2.8.1-b1
     command: [--version]
   # Trivy config (iac, offline on dbupdate's checks bundle) + Grant (license, on the scan's SBOM).
-  # Trivy: upstream static binary on distroless (upstream is Alpine: OS-package CVEs); Grant: own build, bumped deps.
+  # Both are our own builds on distroless, with bumped deps.
   trivy:
     <<: *scanner
     build: deploy/trivy
-    image: ${BERITE_REGISTRY-}berite-trivy:0.77.0
+    image: ${BERITE_REGISTRY-}berite-trivy:0.77.0-b1
     command: [--version]
   grant:
     <<: *scanner
@@ -191,7 +191,7 @@ services:
   nuclei:
     <<: *oneshot
     build: deploy/nuclei
-    image: ${BERITE_REGISTRY-}berite-nuclei:3.11.1-b1
+    image: ${BERITE_REGISTRY-}berite-nuclei:3.11.1-b2
     command: [-duc, -version]
     environment: { HOME: /tmp }
     tmpfs: [/tmp]
@@ -267,7 +267,7 @@ services:
     <<: *scanner
     profiles: [registry]
     build: deploy/fetch
-    image: ${BERITE_REGISTRY-}berite-fetch:0.22.1-b2
+    image: ${BERITE_REGISTRY-}berite-fetch:0.22.1-b3
     command: [-h]
 
   # The only ways out for Git providers: CONNECT proxies (Tinyproxy), one per side. git-proxy, for clone
@@ -344,7 +344,7 @@ services:
   docker-proxy:
     <<: *hardening
     build: deploy/docker-proxy
-    image: ${BERITE_REGISTRY-}berite-docker-proxy:3.4.10-b1
+    image: ${BERITE_REGISTRY-}berite-docker-proxy:3.4.11-b1
     network_mode: none
     group_add: ["${DOCKER_GID:?set DOCKER_GID in .env}"]
     mem_limit: 32m

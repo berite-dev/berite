@@ -346,7 +346,7 @@ const (
 var nuclei = scanner{
 	name:  "nuclei",
 	title: "Nuclei",
-	image: "berite-nuclei:3.11.1-b1",
+	image: "berite-nuclei:3.11.1-b2",
 	cmd: []string{"-t", "/templates", "-ud", "/templates", "-duc", "-ni", "-dr", "-nmhe", "-pt", "http,ssl", "-tags", nucleiTags, "-etags", nucleiETags,
 		"-jsonl", "-or", "-ot", "-rsr", "1048576", "-silent", "-nc", "-timeout", "10", "-retries", "0", "-stats", "-sj", "-si", "3600"},
 	env:     []string{"HOME=/tmp"},
