@@ -32,6 +32,8 @@ import (
 	"testing"
 	"time"
 	"unicode"
+
+	"github.com/google/go-containerregistry/pkg/authn"
 )
 
 // The test binary is also the program: every test sees its real arguments, output and exit code.
@@ -72,6 +74,7 @@ type harbor struct {
 	artifacts map[string][]artifactJSON
 	versions  map[string][]versionJSON                          // Gitea's list, by owner
 	hook      func(w http.ResponseWriter, r *http.Request) bool // a test's own answers; true = answered
+	other     func(w http.ResponseWriter, r *http.Request) bool // the same, before those of aws
 }
 
 type stored struct {
@@ -125,7 +128,7 @@ func newHarbor(t *testing.T) *harbor {
 		t.Fatal(err)
 	}
 	cert := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test CA"}, NotBefore: time.Now().Add(-time.Hour),
-		NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, DNSNames: []string{host, storage},
+		NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, DNSNames: []string{host, storage, ecr, ecrAPI, ecrBucket},
 		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
 	if err != nil {
@@ -1144,6 +1147,266 @@ func TestBasicRegistry(t *testing.T) {
 	h.want(h.run("tools/app:1", "-login", h.file("wrong.json", []byte(`{"username":"a","password":"b"}`))), "registry_auth")
 	if hits > 0 || len(h.reqs) > 0 {
 		t.Errorf("a refused login went on to %q", h.reqs)
+	}
+}
+
+// AWS ECR takes the login itself on every request and sends layers from S3: the storage must be asked, without the login.
+func TestBasicRedirect(t *testing.T) {
+	h := newHarbor(t)
+	l := layer("in the storage")
+	h.push("tools/app", "1", ociImage, manifest(h.blob(ociConfig, config("linux", "amd64")), h.blob(ociLayer, l)))
+	var got []string // the Authorization headers the storage saw
+	h.routes[storage+":443"] = h.addr
+	h.hook = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Host == storage {
+			got = append(got, r.Header.Get("Authorization"))
+			w.Write(l)
+			return true
+		}
+		if user, pass, _ := r.BasicAuth(); user != h.user || pass != h.pass {
+			w.Header().Set("WWW-Authenticate", `Basic realm="registry"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return true
+		}
+		if strings.HasSuffix(r.URL.Path, digestOf(l)) {
+			http.Redirect(w, r, "https://"+storage+"/bucket/layer?X-Amz-Signature=x", http.StatusTemporaryRedirect)
+			return true
+		}
+		r.Header.Set("Authorization", "Bearer "+h.token)
+		return false
+	}
+	h.want(h.run("tools/app:1"), "")
+	if !slices.Equal(got, []string{""}) {
+		t.Errorf("the storage host must be asked once, without a login: %q", got)
+	}
+}
+
+// What AWS's names stand for in the tests. Only the test's own proxy is ever asked for them.
+const (
+	ecr       = "000000000000.dkr.ecr.eu-central-1.amazonaws.com"
+	ecrAPI    = "api.ecr.eu-central-1.amazonaws.com"
+	ecrBucket = "prod-eu-central-1-starport-layer-bucket.s3.eu-central-1.amazonaws.com"
+)
+
+// The signature the AWS SDK for Go (aws-sdk-go-v2 1.41.5, aws/signer/v4) makes of this request at this time with the
+// example key in AWS's documentation.
+func TestSignature(t *testing.T) {
+	r, err := http.NewRequest("POST", "https://"+ecrAPI+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := authn.Basic{Username: "AKIA" + "IOSFODNN7EXAMPLE", Password: "wJalrXUtn" + "FEMI/K7MDENG" + "/bPxRfiCYEXAMPLEKEY"}
+	signECR(r, "{}", "eu-central-1", key, time.Date(2026, 12, 30, 12, 8, 7, 0, time.FixedZone("", 3*3600)))
+	want := "AWS4-HMAC-SHA256 Credential=" + key.Username + "/20261230/eu-central-1/ecr/aws4_request, " +
+		"SignedHeaders=content-type;host;x-amz-date;x-amz-target, Signature=759ab08c80c0c8ee1a6f3aab8340976aa24218abf6589de5fa815d81097659f0"
+	if got := r.Header.Get("Authorization"); got != want || r.Header.Get("X-Amz-Date") != "20261230T090807Z" {
+		t.Errorf("got  %s at %s\nwant %s", got, r.Header.Get("X-Amz-Date"), want)
+	}
+}
+
+// aws makes h an ECR registry with its API and its bucket, as AWS describes them: the API gives h.token for a request
+// signed with h.user and h.pass, the registry takes only that password and sends every layer and config from the bucket.
+// h.other answers first if it returns true. What each host got as a login is in the map it returns.
+func (h *harbor) aws() map[string][]string {
+	h.user, h.pass = "AKIA"+strings.ToUpper(random()[:16]), random()+"/+"+random()[:8]
+	logins := map[string][]string{}
+	for _, name := range []string{ecr, ecrAPI, ecrBucket, strings.ToUpper(ecr)} {
+		h.routes[name+":443"] = h.addr
+	}
+	h.hook = func(w http.ResponseWriter, r *http.Request) bool {
+		r.Host = strings.ToLower(strings.TrimSuffix(r.Host, ":443"))
+		h.mu.Lock()
+		login := r.Header.Get("Authorization")
+		if !slices.Contains(logins[r.Host], login) {
+			logins[r.Host] = append(logins[r.Host], login)
+		}
+		h.mu.Unlock()
+		if h.other != nil && h.other(w, r) {
+			return true
+		}
+		switch r.Host {
+		case ecrAPI:
+			body, _ := io.ReadAll(r.Body)
+			at, _ := time.Parse("20060102T150405Z", r.Header.Get("X-Amz-Date"))
+			want, _ := http.NewRequest("POST", "https://"+ecrAPI+"/", nil)
+			signECR(want, "{}", "eu-central-1", authn.Basic{Username: h.user, Password: h.pass}, at)
+			id := strings.Contains(login, "Credential="+h.user+"/")
+			if r.Method != "POST" || r.URL.Path != "/" || string(body) != "{}" || r.Header.Get("X-Amz-Target") != want.Header.Get("X-Amz-Target") {
+				h.t.Errorf("not a GetAuthorizationToken: %s %s %s", r.Method, r.URL, body)
+			}
+			switch {
+			case !id:
+				awsError(w, 400, "UnrecognizedClientException")
+			case login != want.Header.Get("Authorization") || time.Since(at).Abs() > time.Minute:
+				awsError(w, 400, "InvalidSignatureException")
+			default:
+				fmt.Fprintf(w, `{"authorizationData":[{"authorizationToken":"%s","expiresAt":1.7986e9,"proxyEndpoint":"https://%s"}]}`,
+					base64.StdEncoding.EncodeToString([]byte("AWS:"+h.token)), storage) // not where the password may go
+			}
+			return true
+		case ecrBucket:
+			if login != "" || !strings.HasPrefix(r.URL.Path, "/layers/") {
+				http.Error(w, "Only one auth mechanism allowed", http.StatusBadRequest)
+				return true
+			}
+			w.Write(h.blobs[strings.TrimPrefix(r.URL.Path, "/layers/")])
+			return true
+		}
+		if user, pass, _ := r.BasicAuth(); user != "AWS" || pass != h.token {
+			w.Header().Set("WWW-Authenticate", `Basic realm="https://`+ecr+`/",service="ecr.amazonaws.com"`)
+			http.Error(w, `{"errors":[{"code":"DENIED","message":"Not Authorized"}]}`, http.StatusUnauthorized)
+			return true
+		}
+		if _, digest, ok := strings.Cut(r.URL.Path, "/blobs/"); ok {
+			http.Redirect(w, r, "https://"+ecrBucket+"/layers/"+digest+"?X-Amz-Signature="+h.token, http.StatusTemporaryRedirect)
+			return true
+		}
+		r.Header.Set("Authorization", "Bearer "+h.token)
+		return false
+	}
+	return logins
+}
+
+// awsError answers as AWS's JSON APIs do. The text must show up nowhere: AWS's can repeat the signed request.
+func awsError(w http.ResponseWriter, code int, kind string) {
+	w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+	w.WriteHeader(code)
+	fmt.Fprintf(w, `{"__type":%q,"message":"FREE TEXT"}`, kind)
+}
+
+func TestECR(t *testing.T) {
+	h := newHarbor(t)
+	logins := h.aws()
+	h.image("team/app", "1", "linux", "amd64")
+	h.image("web", "1", "linux", "amd64")
+	password := "Basic " + base64.StdEncoding.EncodeToString([]byte("AWS:"+h.token))
+	for _, c := range [][2]string{{"team/app:1", "https://" + ecr}, {"web:1", "https://" + ecr}, {"web:1", "https://" + strings.ToUpper(ecr) + ":443"}} {
+		clear(logins)
+		h.reqs = nil
+		h.want(h.run(c[0], "-url", c[1]), "")
+		if h.count("POST /") != 1 || len(logins[ecrAPI]) != 1 || !slices.Equal(logins[ecrBucket], []string{""}) || !slices.Equal(logins[ecr], []string{"", password}) {
+			t.Errorf("%v: the API must be asked once, only the registry gets the password, the bucket no login: %q", c, logins)
+		}
+	}
+	known := h.manifests["web:1"].body
+	if a := h.run("web:1", "-url", "https://"+ecr, "-known", digestOf(known)); !a.Unchanged {
+		t.Errorf("a known digest gave %+v", a)
+	}
+	if a := h.run("web:*", "-url", "https://"+ecr); a.Error != "registry_not_configured" || !strings.Contains(a.Message, "name one tag instead of the pattern *") {
+		t.Errorf("a pattern gave %+v", a)
+	}
+	h.want(h.run("web:2", "-url", "https://"+ecr), "image_missing")
+
+	// what isn't the id of a lasting access key is sent nowhere: a swapped pair would show the secret
+	clear(logins)
+	for _, user := range []string{"AWS", h.pass, "ASIA" + h.user[4:], h.user + "\n", h.user + "/x"} {
+		b, _ := json.Marshal(map[string]string{"username": user, "password": h.user})
+		if a := h.run("web:1", "-url", "https://"+ecr, "-login", h.file("odd.json", b)); a.Error != "registry_not_configured" || !strings.Contains(a.Message, "access key") {
+			t.Errorf("the user %q gave %+v", user, a)
+		}
+	}
+	if len(logins) > 0 {
+		t.Errorf("sent for an odd login: %q", logins)
+	}
+
+	// only ECR's own names make a login an access key: anywhere else, a look-alike or a mistyped name too, the secret would
+	// be the password
+	for _, other := range []string{host, ecr + ".example.org", ecr + ".cn", "0" + ecr, "x" + ecr[12:], strings.Replace(ecr, "eu-central-1", "eu.central-1", 1), strings.Replace(ecr, ".", "x", 1)} {
+		h.reqs = nil
+		if a := h.run("web:1", "-url", "https://"+other); a.Error != "registry_not_configured" || !strings.Contains(a.Message, "nothing was sent") || len(h.reqs) > 0 {
+			t.Errorf("%s gave %+v, and nobody may be asked: %q", other, a, h.reqs)
+		}
+	}
+	clear(logins)
+	for _, l := range [][2]string{{h.pass, h.user}, {" " + h.user, h.pass}, {h.user + "\n", h.pass}, {`"` + h.user + `"`, h.pass}, {"ASIA" + h.user[4:], h.pass}} {
+		b, _ := json.Marshal(map[string]string{"username": l[0], "password": l[1]})
+		if a := h.run("web:1", "-login", h.file("odd.json", b)); a.Error != "registry_not_configured" || !strings.Contains(a.Message, "nothing was sent") || len(logins) > 0 {
+			t.Errorf("the login %q gave %+v, and nobody may be asked: %q", l, a, logins)
+		}
+	}
+}
+
+func TestECRFailures(t *testing.T) {
+	h := newHarbor(t)
+	logins := h.aws()
+	h.image("team/app", "1", "linux", "amd64")
+	login := func(user, pass string) []string {
+		b, _ := json.Marshal(map[string]string{"username": user, "password": pass})
+		return []string{"-login", h.file(random(), b)}
+	}
+	at := func(host, path string, answer http.HandlerFunc) func(http.ResponseWriter, *http.Request) bool {
+		return func(w http.ResponseWriter, r *http.Request) bool {
+			if r.Host != host || !strings.Contains(r.URL.Path, path) {
+				return false
+			}
+			answer(w, r)
+			return true
+		}
+	}
+	says := func(code int, kind string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { awsError(w, code, kind) }
+	}
+	clock := func(off time.Duration) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Date", time.Now().Add(off).UTC().Format(http.TimeFormat))
+			awsError(w, 400, "InvalidSignatureException")
+		}
+	}
+	denied := func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"errors":[{"code":"DENIED","message":"FREE TEXT"}]}`, http.StatusForbidden)
+	}
+	text := func(s string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, s) }
+	}
+	for name, c := range map[string]struct {
+		other     func(http.ResponseWriter, *http.Request) bool
+		more      []string
+		class, in string
+	}{
+		"unknown key":   {nil, login("AKIA"+strings.Repeat("0", 16), h.pass), "registry_auth", "refused the access key (HTTP 400, UnrecognizedClientException)"},
+		"wrong secret":  {nil, login(h.user, random()), "registry_auth", "refused the access key (HTTP 400, InvalidSignatureException)"},
+		"too late":      {at(ecrAPI, "/", says(400, "RequestExpired")), nil, "registry_auth", "refused the access key (HTTP 400, RequestExpired)"},
+		"other 403":     {at(ecrAPI, "/", says(403, "<b>odd</b>")), nil, "registry_auth", "refused the access key (HTTP 403)"},
+		"clock behind":  {at(ecrAPI, "/", clock(42*time.Minute)), nil, "registry_auth", "clock of this computer is wrong by 42m0s"},
+		"clock ahead":   {at(ecrAPI, "/", clock(-3*time.Hour)), nil, "registry_auth", "clock of this computer is wrong by 3h0m0s"},
+		"clock is fine": {at(ecrAPI, "/", clock(-4*time.Minute)), nil, "registry_auth", "refused the access key"},
+		"may not log in": {at(ecrAPI, "/", says(400, "com.amazon.coral.service#AccessDeniedException")), nil, "registry_auth",
+			"(HTTP 400, AccessDeniedException): allow it ecr:GetAuthorizationToken"},
+		"may not pull":       {at(ecr, "/manifests/", denied), nil, "registry_auth", "ecr:BatchGetImage"},
+		"ends in the middle": {at(ecr, "/blobs/", denied), nil, "registry_auth", "password ended"},
+		"password refused": {at(ecr, "/v2/", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("WWW-Authenticate", "Basic")
+			w.WriteHeader(401)
+		}), nil, "registry_auth", "ECR refused"},
+		"the link has ended":  {at(ecrBucket, "/", denied), nil, "registry_unreachable", ecrBucket + " answered HTTP 403"},
+		"too many requests":   {at(ecrAPI, "/", says(400, "ThrottlingException")), nil, "registry_unreachable", ecrAPI + " answered HTTP 400, ThrottlingException"},
+		"API broken":          {at(ecrAPI, "/", says(500, "ServerException")), nil, "registry_unreachable", ecrAPI + " answered HTTP 500, ServerException"},
+		"API cut":             {at(ecrAPI, "/", drop([]byte("{"), 100)), nil, "registry_unreachable", "connection to " + ecrAPI},
+		"no password":         {at(ecrAPI, "/", text(`{"authorizationData":[]}`)), nil, "registry_unreachable", ecrAPI + " gave no usable answer"},
+		"half a password":     {at(ecrAPI, "/", text(`{"authorizationData":[{"authorizationToken":"QVdT"}]}`)), nil, "registry_unreachable", ecrAPI + " gave no usable answer"},
+		"a page":              {at(ecrAPI, "/", text("<html>")), nil, "registry_unreachable", ecrAPI + " gave no usable answer"},
+		"endless":             {at(ecrAPI, "/", text(strings.Repeat(" ", 1<<20+1))), nil, "registry_unreachable", "over 1 MiB"},
+		"API sends elsewhere": {at(ecrAPI, "/", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "https://"+ecrBucket+"/x", 307) }), nil, "registry_unreachable", ecrAPI + " answered HTTP 307"},
+	} {
+		clear(logins)
+		h.other = c.other
+		a := h.run("team/app:1", append([]string{"-url", "https://" + ecr}, c.more...)...) // it checks that no file is left
+		if a.Error != c.class || !strings.Contains(a.Message, c.in) || strings.Contains(a.Message, "FREE TEXT") || strings.Contains(a.Message, "odd") || len(a.Message) > 300 {
+			t.Errorf("%s gave %+v, want %s with %q", name, a, c.class, c.in)
+		}
+		if slices.ContainsFunc(logins[ecrBucket], func(l string) bool { return l != "" }) || name == "API sends elsewhere" && len(logins[ecrBucket]) > 0 {
+			t.Errorf("%s: the bucket got %q", name, logins[ecrBucket])
+		}
+		if strings.Contains(c.in, ecrAPI) && len(logins[ecr]) > 0 || c.more != nil && len(logins[ecr]) > 0 {
+			t.Errorf("%s: went on to the registry: %q", name, logins[ecr])
+		}
+	}
+	h.other = nil
+	for why, addr := range map[string]string{"the proxy blocks it": "", "nobody is there": "127.0.0.1:1"} {
+		h.routes[ecrAPI+":443"] = addr
+		if a := h.run("team/app:1", "-url", "https://"+ecr); a.Error != "registry_unreachable" || !strings.Contains(a.Message, ecrAPI) {
+			t.Errorf("the API, %s: %+v", why, a)
+		}
 	}
 }
 

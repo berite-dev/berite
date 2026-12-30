@@ -1,4 +1,4 @@
-// Command fetch downloads one container image from a registry (Harbor, Gitea or Forgejo) as a file, for Berite's image
+// Command fetch downloads one container image from a registry (Harbor, Gitea, Forgejo, AWS ECR) as a file, for Berite's image
 // scan: it finds the tag, checks what is behind it and writes a docker-archive. It prints one line of JSON (result) and
 // exits 0, or 1 with an error class in it.
 package main
@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -94,6 +96,13 @@ var (
 	platformRe  = regexp.MustCompile(`^linux(/[a-z0-9_.]{1,32}){1,2}$`)
 	// aboutImage are the paths where a 404 is about the image: a list, a manifest or a blob. /v2/ and a token's are not.
 	aboutImage = regexp.MustCompile(`^/api/|^/v2/.+/(manifests|blobs)/`)
+	imagePart  = regexp.MustCompile(`^/v2/.+/(manifests|blobs)/`)
+	// ecrHost is an AWS ECR registry's name, with its region. deploy/git-proxy and internal/scan have the same rule.
+	ecrHost = regexp.MustCompile(`^[0-9]{12}\.dkr\.ecr\.([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.amazonaws\.com$`)
+	keyID   = regexp.MustCompile(`^AKIA[A-Z0-9]{12,124}$`) // of an access key that doesn't expire
+	// awsKey is an access key's id anywhere in a login: a temporary key's, in the wrong field, in quotes, beside a space
+	awsKey  = regexp.MustCompile(`A[KS]IA[A-Z0-9]{12}`)
+	awsType = regexp.MustCompile(`^[A-Za-z]{1,64}$`)
 )
 
 func main() {
@@ -102,7 +111,7 @@ func main() {
 	flag.StringVar(&o.image, "image", "", "project/image:tag (Gitea: owner/image:tag), or a pattern with * and ? as the tag")
 	flag.StringVar(&o.known, "known", "", "digest already known: if the tag still points to it, nothing is downloaded")
 	flag.Int64Var(&o.max, "max-bytes", 0, "largest sum of the image's compressed layers")
-	flag.StringVar(&o.login, "login", "", `file with the login: {"username": "...", "password": "..."}`)
+	flag.StringVar(&o.login, "login", "", `file with the login: {"username": "...", "password": "..."}; for AWS ECR an access key's id and its secret`)
 	flag.StringVar(&o.ca, "ca", "", "file with a CA (PEM) to trust on top of the public ones")
 	flag.DurationVar(&o.timeout, "timeout", 10*time.Minute, "time limit of the whole run")
 	flag.StringVar(&o.out, "out", "/out/image.tar", "file to write")
@@ -176,6 +185,13 @@ func fetch(ctx context.Context, o options, res *result) error {
 		return fail(notConfigured, "the registry's address has no valid host name")
 	}
 	repo := reg.Repo(project, repository)
+	if region := ecrRegion(u); region != "" {
+		if login, err = ecrLogin(ctx, region, login, tr); err != nil {
+			return err
+		}
+	} else if awsKey.MatchString(login.Username + "\n" + login.Password) { // any other registry would get the secret itself
+		return fail(notConfigured, "the login is an AWS access key, but the address is not https://<account id>.dkr.ecr.<region>.amazonaws.com: nothing was sent")
+	}
 	w := &wire{tr, address(u), maxManifest}
 	// First the login alone, as docker login does it: a token that names no image. For an image in a public project
 	// Harbor gives a wrong login a token like nobody's, and the scan would pass. The library sends the login to the
@@ -231,6 +247,90 @@ func fetch(ctx context.Context, o options, res *result) error {
 		return err
 	}
 	return write(o.out, repo.Tag(res.Tag), img)
+}
+
+// ecrRegion is the AWS region of an ECR registry, "" for any other registry.
+func ecrRegion(u *url.URL) string {
+	if m := ecrHost.FindStringSubmatch(strings.ToLower(u.Hostname())); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// ecrLogin asks AWS for the login of its registries in region, which lasts 12 hours. Of the access key only the id and a
+// signature are sent. No error repeats AWS's text, which can hold both.
+func ecrLogin(ctx context.Context, region string, key authn.Basic, tr http.RoundTripper) (login authn.Basic, err error) {
+	if !keyID.MatchString(key.Username) { // the two swapped would send the secret
+		return login, fail(notConfigured, "AWS ECR needs an access key: its id (AKIA...) as the user and its secret as the password")
+	}
+	host := "api.ecr." + region + ".amazonaws.com"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/", strings.NewReader("{}"))
+	if err != nil {
+		return login, err
+	}
+	signECR(req, "{}", region, key, time.Now())
+	resp, err := (&http.Client{Transport: &wire{tr, address(req.URL), maxManifest}}).Do(req)
+	if err != nil {
+		return login, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body) // limited, see wire
+	if err != nil {
+		return login, err
+	}
+	var answer struct {
+		Type              string `json:"__type"` // of an error, some with a name space: com.amazon.x#AccessDeniedException
+		AuthorizationData []struct {
+			AuthorizationToken []byte // user:password; AWS sends it in base64
+		}
+	}
+	bad := json.Unmarshal(b, &answer)
+	if resp.StatusCode == http.StatusOK {
+		if bad == nil && len(answer.AuthorizationData) > 0 {
+			login.Username, login.Password, _ = strings.Cut(string(answer.AuthorizationData[0].AuthorizationToken), ":")
+		}
+		if login.Username == "" || login.Password == "" {
+			return login, fail(unreachable, "%s gave no usable answer", host)
+		}
+		return login, nil
+	}
+	kind, said := answer.Type[strings.LastIndex(answer.Type, "#")+1:], fmt.Sprintf("HTTP %d", resp.StatusCode)
+	if awsType.MatchString(kind) {
+		said += ", " + kind
+	}
+	switch kind { // the status is 400 for most of them
+	case "AccessDeniedException":
+		return login, fail(refused, "the access key may not ask for ECR's password (%s): allow it ecr:GetAuthorizationToken on the resource *", said)
+	case "UnrecognizedClientException", "InvalidSignatureException", "RequestExpired":
+	default:
+		if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
+			return login, fail(unreachable, "%s answered %s", host, said)
+		}
+	}
+	// AWS takes a signature for 5 minutes, and has the same type for a late one as for a wrong secret
+	if now, err := http.ParseTime(resp.Header.Get("Date")); err == nil && time.Since(now).Abs() > 5*time.Minute {
+		return login, fail(refused, "the clock of this computer is wrong by %s, so AWS refused the request (%s): set the clock", time.Since(now).Abs().Round(time.Minute), said)
+	}
+	return login, fail(refused, "AWS refused the access key (%s): its id or its secret is wrong, or it is disabled or deleted", said)
+}
+
+// signECR makes r, a POST of body to ECR's API, a GetAuthorizationToken signed with key (AWS Signature Version 4).
+func signECR(r *http.Request, body, region string, key authn.Basic, now time.Time) {
+	const kind, target = "application/x-amz-json-1.1", "AmazonEC2ContainerRegistry_V20150921.GetAuthorizationToken"
+	const signed = "content-type;host;x-amz-date;x-amz-target"
+	at := now.UTC().Format("20060102T150405Z")
+	r.Header.Set("Content-Type", kind)
+	r.Header.Set("X-Amz-Date", at)
+	r.Header.Set("X-Amz-Target", target)
+	request := fmt.Sprintf("POST\n/\n\ncontent-type:%s\nhost:%s\nx-amz-date:%s\nx-amz-target:%s\n\n%s\n%x", kind, r.URL.Host, at, target, signed, sha256.Sum256([]byte(body)))
+	scope := at[:8] + "/" + region + "/ecr/aws4_request"
+	mac := []byte("AWS4" + key.Password)
+	for _, s := range append(strings.Split(scope, "/"), fmt.Sprintf("AWS4-HMAC-SHA256\n%s\n%s\n%x", at, scope, sha256.Sum256([]byte(request)))) {
+		h := hmac.New(sha256.New, mac)
+		h.Write([]byte(s))
+		mac = h.Sum(nil)
+	}
+	r.Header.Set("Authorization", fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%x", key.Username, scope, signed, mac))
 }
 
 // newest is the tag pushed last of those that match pattern ("" if none does), from Harbor's artifact list at api. The
@@ -473,7 +573,7 @@ func (w *wire) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, &netError{req.URL.Host, err}
 	}
 	// Only an image's parts may lie elsewhere (a storage host): not the login, nor the answer that says where to send it.
-	if _, _, login := req.BasicAuth(); resp.StatusCode/100 == 3 && (login || req.URL.Path == "/v2/") {
+	if resp.StatusCode/100 == 3 && (req.Header.Get("Authorization") != "" || req.URL.Path == "/v2/") && !imagePart.MatchString(req.URL.Path) {
 		resp.Body.Close()
 		return nil, fail(unreachable, "%s answered HTTP %d", req.URL.Host, resp.StatusCode)
 	}
@@ -481,7 +581,9 @@ func (w *wire) RoundTrip(req *http.Request) (*http.Response, error) {
 		resp.Header.Del("Docker-Content-Digest")
 	}
 	b := body{http.MaxBytesReader(nil, resp.Body, w.max), resp.Body, req.URL.Host}
-	if resp.StatusCode >= 400 { // the status says it all, and a body longer than it states (Forgejo, HTTP/2) can't be read
+	// The status says it all, and a body longer than it states (Forgejo, HTTP/2) can't be read. Only AWS's API, the one
+	// asked with POST, gives its reason in the body alone.
+	if resp.StatusCode >= 400 && req.Method != http.MethodPost {
 		b.Reader = http.NoBody
 	}
 	resp.Body = b
@@ -529,6 +631,8 @@ func explain(ctx context.Context, o options, err error) *failure {
 		registry, _ := url.Parse(o.url)
 		switch {
 		case address(answer.Request.URL) != address(registry): // a storage host: its 403 says nothing about the login
+		case (code == http.StatusUnauthorized || code == http.StatusForbidden) && ecrRegion(registry) != "": // the access key itself was fine
+			return fail(refused, "ECR refused the download (HTTP %d): the access key needs ecr:BatchGetImage and ecr:GetDownloadUrlForLayer on this repository, or there is no such repository, or the password ended meanwhile (scan again)", code)
 		case code == http.StatusUnauthorized || code == http.StatusForbidden:
 			return fail(refused, "the registry refused the login (HTTP %d): it has expired, is disabled or deleted, its password is wrong, or it may not list and pull this image", code)
 		case code == http.StatusNotFound && aboutImage.MatchString(answer.Request.URL.Path): // image_missing says that the login works

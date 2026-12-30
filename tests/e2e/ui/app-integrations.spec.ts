@@ -86,7 +86,7 @@ test('IN-01 in use on top with the broken ones first, then the rest by section, 
   await expect(names(page, 'Cloud')).toHaveText(['Oracle Cloud', 'Kubernetes']);
   await expect(names(page, 'Container registries')).toHaveText(['Container registry']);
   await expect(card(page, 'Container registry').locator('.int-state')).toHaveText('Not set up');
-  await expect(card(page, 'Container registry').locator('.muted').first()).toHaveText('Scans the images you list. Works with Harbor, Gitea, Forgejo, Azure and Oracle registries.');
+  await expect(card(page, 'Container registry').locator('.muted').first()).toHaveText('Scans the images you list. Works with Harbor, Gitea, Forgejo, AWS ECR, Azure and Oracle registries.');
   await expect(card(page, 'Container registry').getByRole('link')).toHaveAccessibleName('Set up: Container registry');
   await expect(page.locator('.ints-group li')).toHaveCount(17);
   await expect(page.getByRole('group', { name: 'State' }).getByRole('button')).toHaveText(['All 17', 'Connected 3', 'Needs attention 2', 'Not checked 5', 'Not set up 7']);
@@ -332,9 +332,9 @@ test('IN-06 the steps name settings to copy and never a value, for Compose and H
   await side(page).getByRole('button', { name: 'Compose', exact: true }).click();
   await page.goto('/app/#/integrations?open=registry');
   await expect(side(page).locator('ol > li > p')).toHaveText([
-    /^Harbor: make a robot account in the project and note its expiry date\. .*\nGitea or Forgejo: make a token with only read:package, .* It doesn’t expire\.\nAzure or Oracle: make a login that may only pull\.$/, 'Fill in these lines in .env. Add the ones that aren’t there yet.',
+    /^Harbor: make a robot account in the project and note its expiry date\. .*\nGitea or Forgejo: make a token with only read:package, .* It doesn’t expire\.\nAWS ECR: make an IAM user that may only pull, and an access key for it\.\nAzure or Oracle: make a login that may only pull\.$/, 'Fill in these lines in .env. Add the ones that aren’t there yet.',
     'In BERITE_SCAN_REGISTRY_IMAGES, list each image by its full name in lower case and its tag, without the registry’s address, for example tools/app:stable,tools/api:v2.*. Name the tag you deploy. A pattern like v2.* works only on Harbor, Gitea and Forgejo.',
-    'Harbor: in BERITE_SCAN_REGISTRY_USER, put the robot’s name in single quotes, for example \'robot$tools+berite\'. Without them, Compose cuts it to robot+berite. Gitea or Forgejo: the token goes into BERITE_SCAN_REGISTRY_PASSWORD.',
+    'Harbor: in BERITE_SCAN_REGISTRY_USER, put the robot’s name in single quotes, for example \'robot$tools+berite\'. Without them, Compose cuts it to robot+berite. Gitea or Forgejo: the token goes into BERITE_SCAN_REGISTRY_PASSWORD. AWS ECR: the key’s id goes into BERITE_SCAN_REGISTRY_USER, its secret into BERITE_SCAN_REGISTRY_PASSWORD.',
     'Add registry to the COMPOSE_PROFILES line in .env. If there is none, or only one that starts with #, add COMPOSE_PROFILES=registry.', 'Restart Berite.',
   ]);
   await expect(side(page).locator('.copy pre').first()).toHaveText('BERITE_SCAN_REGISTRY_URL=\nBERITE_SCAN_REGISTRY_IMAGES=\nBERITE_SCAN_REGISTRY_USER=\nBERITE_SCAN_REGISTRY_PASSWORD=');

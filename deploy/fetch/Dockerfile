@@ -1,8 +1,8 @@
 # Berite's download program for registry scans: it writes one image from a registry to a file (main.go), built
 # with our Go toolchain into distroless static (no shell, no package manager; it holds the public CA certificates).
 # Tag: the version of go-containerregistry, the library in it, + -b<n>, bumped on every change of the program.
-# Build: docker build -t berite-fetch:0.22.1-b4 deploy/fetch
-# Gate:  grype docker:berite-fetch:0.22.1-b4 --fail-on high
+# Build: docker build -t berite-fetch:0.22.1-b5 deploy/fetch
+# Gate:  grype docker:berite-fetch:0.22.1-b5 --fail-on high
 # Pins: base images by digest, every module by its hash in go.sum. Both CPUs cross-compile on the build host.
 
 # berite-exec, the entrypoint's first word: on Kubernetes it sends stdout and stderr to files (a copy of

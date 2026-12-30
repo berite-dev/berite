@@ -276,6 +276,47 @@ func TestOutboundProxies(t *testing.T) {
 			t.Errorf("clone %v: %v", env, clone)
 		}
 	}
+	// AWS ECR: its region's API and the one bucket with its layers too, worked out from the address
+	const ecr, bucket = "000000000000.dkr.ecr.eu-central-1.amazonaws.com", "prod-eu-central-1-starport-layer-bucket.s3.eu-central-1.amazonaws.com"
+	for _, c := range []struct {
+		url, storage string
+		more         []string
+	}{
+		{"https://" + ecr, "", []string{"api.ecr.eu-central-1.amazonaws.com", bucket}},
+		{"https://" + strings.ToUpper(ecr) + ":443/", storage, []string{"api.ecr.eu-central-1.amazonaws.com", bucket, "s3.example.org"}},
+		{"https://" + ecr, "https://" + bucket, []string{"api.ecr.eu-central-1.amazonaws.com", bucket}},
+		{"https://123456789012.dkr.ecr.us-gov-west-1.amazonaws.com", "", []string{"api.ecr.us-gov-west-1.amazonaws.com", "prod-us-gov-west-1-starport-layer-bucket.s3.us-gov-west-1.amazonaws.com"}},
+		{"https://" + ecr + ".example.org", "", nil},
+		{"https://" + ecr + ".cn", "", nil},
+		{"https://x.dkr.ecr.eu-central-1.amazonaws.com", "", nil},
+		{"https://a." + ecr, "", nil},
+		{"https://000000000000.dkr.ecr.evil.eu-central-1.amazonaws.com", "", nil},
+		{"https://000000000000-dkr.ecr.eu-central-1.amazonaws.com", "", nil},
+	} {
+		reg, err := NewRegistry(envOf("BERITE_SCAN_REGISTRY_URL", c.url, "BERITE_SCAN_REGISTRY_STORAGE_URL", c.storage))
+		if err != nil || !slices.Equal(reg.Hosts[1:], c.more) || len(listed(reg.outbound(), "Registry image downloads")) != len(c.more)+1 {
+			t.Errorf("%s: outbound %q, %v, want it and %q", c.url, reg.Hosts, err, c.more)
+		}
+		lines := filter("BERITE_PROXY_ROLE=fetch", "BERITE_SCAN_REGISTRY_URL="+c.url, "BERITE_SCAN_REGISTRY_STORAGE_URL="+c.storage)
+		for i, l := range lines {
+			lines[i] = strings.ToLower(l) // Tinyproxy ignores the case
+		}
+		same("fetch "+c.url, reg.Hosts, lines)
+		for _, h := range []string{"api.ecr.us-east-1.amazonaws.com:443", "prod-us-east-1-starport-layer-bucket.s3.us-east-1.amazonaws.com:443", "prod-eu-central-1-starport-layer-bucket.s3.us-east-1.amazonaws.com:443",
+			"other-bucket.s3.eu-central-1.amazonaws.com:443", "s3.eu-central-1.amazonaws.com:443", "x-" + bucket + ":443", bucket + ":80", bucket + ".example.org:443", "sts.eu-central-1.amazonaws.com:443",
+			"ecr.eu-central-1.amazonaws.com:443", "111111111111.dkr.ecr.eu-central-1.amazonaws.com:443", "apixecr.eu-central-1.amazonaws.com:443"} {
+			if slices.ContainsFunc(lines, func(l string) bool { return regexp.MustCompile("(?i)" + l).MatchString(h) }) {
+				t.Errorf("%s: the proxy lets %s through", c.url, h)
+			}
+		}
+	}
+	// a name DNS can't have: Tinyproxy would read its bucket's line as two, and the second half would let any host through
+	long := exec.Command("sh", "-s")
+	long.Stdin = strings.NewReader(strings.ReplaceAll(string(script), "/tmp/", t.TempDir()+"/"))
+	long.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "BERITE_PROXY_ROLE=fetch", "BERITE_SCAN_REGISTRY_URL=https://000000000000.dkr.ecr.eu-" + strings.Repeat("a", 224) + "-1.amazonaws.com"}
+	if out, err := long.CombinedOutput(); err == nil || !strings.Contains(string(out), "over 253 characters") {
+		t.Errorf("fetch-proxy started with a host of 264 characters: %v %s", err, out)
+	}
 	if _, err := NewRegistry(envOf("BERITE_SCAN_REGISTRY_URL", harbor, "BERITE_SCAN_REGISTRY_STORAGE_URL", "http://s3.example.org")); err == nil {
 		t.Error("BERITE_SCAN_REGISTRY_STORAGE_URL over plain http, which the proxy refuses, was accepted")
 	}

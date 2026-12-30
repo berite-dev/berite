@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -64,9 +65,12 @@ func outbound(gitTokens map[string]bool, gitHosts []GitHost, clouds map[string][
 	return out
 }
 
-// Registry is the Harbor, Gitea or Forgejo that registry images are downloaded from (registry.go).
+// ecrHost is an AWS ECR registry's name, with its region. deploy/git-proxy and deploy/fetch have the same rule.
+var ecrHost = regexp.MustCompile(`^[0-9]{12}\.dkr\.ecr\.([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.amazonaws\.com$`)
+
+// Registry is where registry images are downloaded from: a Harbor, Gitea, Forgejo or AWS ECR (registry.go).
 type Registry struct {
-	Hosts []string // its host, then its storage's; empty = off
+	Hosts []string // its host, for AWS ECR its API's and its bucket's, then its storage's; empty = off
 	URL   string   // BERITE_SCAN_REGISTRY_URL as https://<host>[:port], host lower case
 	name  string   // what its images' names start with: the host, and the port unless it is 443
 	lines []string // BERITE_SCAN_REGISTRY_IMAGES: project/image:tag, where the tag may be a pattern
@@ -86,9 +90,15 @@ func NewRegistry(getenv func(string) string) (Registry, error) {
 		if err != nil {
 			return Registry{}, err
 		}
-		r.Hosts = append(r.Hosts, h.Host)
+		if !slices.Contains(r.Hosts, h.Host) { // someone may name ECR's bucket too
+			r.Hosts = append(r.Hosts, h.Host)
+		}
 		if r.URL == "" { // the default port is left out of the name: writing it or not must not rename every image
 			r.URL, r.name = h.Web, strings.TrimSuffix(h.Host, ":443")
+			host, _, _ := strings.Cut(h.Host, ":")
+			if m := ecrHost.FindStringSubmatch(host); m != nil {
+				r.Hosts = append(r.Hosts, "api.ecr."+m[1]+".amazonaws.com", "prod-"+m[1]+"-starport-layer-bucket.s3."+m[1]+".amazonaws.com")
+			}
 		}
 	}
 	var err error
