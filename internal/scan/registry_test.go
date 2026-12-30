@@ -123,4 +123,9 @@ func TestRegistrySaySpaces(t *testing.T) {
 	if got := r.say("no: " + r.password); got != "no: [redacted]" {
 		t.Error(got)
 	}
+	// `aws ecr get-login-password` goes with the user AWS, so many will try it: the message about it must stay whole
+	aws := &Registry{user: "AWS", password: "made-up"}
+	if got := aws.say("AWS ECR needs an access key, not made-up"); got != "AWS ECR needs an access key, not [redacted]" {
+		t.Error(got)
+	}
 }

@@ -86,7 +86,7 @@ For an [image from AWS ECR](../use/registries.md#aws-ecr), the scan page and `re
 
     Put the key's ID in `BERITE_SCAN_REGISTRY_USER` and its secret in `BERITE_SCAN_REGISTRY_PASSWORD`. A temporary key (`ASIA…`) and the user `AWS` don't work.
 
-- `the login is an AWS access key, but the address is not https://<account id>.dkr.ecr.<region>.amazonaws.com: nothing was sent`
+- `the login is an AWS access key, but the address is not <account id>.dkr.ecr.<region>.amazonaws.com: nothing was sent`
 
     Correct `BERITE_SCAN_REGISTRY_URL`. Addresses for China, IPv6 and FIPS aren't supported.
 

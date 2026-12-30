@@ -181,7 +181,9 @@ func parseFetch(out []byte, line, known string) (a fetchAnswer, err error) {
 func (r *Registry) say(s string) string {
 	s = scrub(oneLine(inert(s)))
 	for _, v := range []string{base64.StdEncoding.EncodeToString([]byte(r.user + ":" + r.password)), r.password, r.user} {
-		s = hide(s, oneLine(inert(v))) // as s is by now
+		if v != "AWS" { // everyone's user name at ECR, and a word of the messages about it
+			s = hide(s, oneLine(inert(v))) // as s is by now
+		}
 	}
 	return cut(urlQuery.ReplaceAllString(urlScheme.ReplaceAllString(s, ""), ""), 300)
 }

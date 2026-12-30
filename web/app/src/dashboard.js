@@ -153,8 +153,9 @@ export function trendNote(d, scans = []) {
   const t = totals(d.trend.days), first = d.trend.first ?? [], names = places(first, scans).map((p) => ({ text: p.name, whole: true }))
   const who = (n, of) => (t.new === 1 ? 'It' : n === t.new ? 'All of the new ones' : num(n) + of)
   const all = t.first === first.reduce((n, f) => n + f.new, 0)
+  const stop = (parts) => [...parts.slice(0, -1), { ...parts.at(-1), text: `${parts.at(-1).text}.` }] // in the name's own box: after a name of two lines it would stand alone
   return [
-    t.first && [`${who(t.first, ' of the new ones')} ${t.first === 1 ? 'comes' : 'come'} from `, ...(!names.length ? ['first scans'] : all ? [`the first ${names.length > 1 ? 'scans' : 'scan'} of `, ...and(names)] : ['first scans, the most from ', names[0]]), '.'],
+    t.first && [`${who(t.first, ' of the new ones')} ${t.first === 1 ? 'comes' : 'come'} from `, ...(!names.length ? ['first scans.'] : stop(all ? [`the first ${names.length > 1 ? 'scans' : 'scan'} of `, ...and(names)] : ['first scans, the most from ', names[0]]))],
     t.reopened && [`${who(t.reopened, '')} had been fixed before and came back.`],
     t.missing && t.missing < t.ran && [`${plural(t.missing, 'day')} of the 30 ${t.missing === 1 ? 'isn’t' : 'aren’t'} counted: the scans are from before Berite counted this.`],
   ].filter(Boolean).flatMap((s, i) => (i ? [' ', ...s] : s))
