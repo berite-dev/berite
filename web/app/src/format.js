@@ -317,10 +317,10 @@ export const ERRORS = {
   image_missing: 'The image was no longer in this host’s Docker when the scan started. Pull or build it again, then scan again.',
   image_too_large: 'The image is over the size or file limit (BERITE_IMAGE_MAX_BYTES, BERITE_IMAGE_MAX_FILES; 8\u00a0GiB and 500,000 files by default), so it was not scanned. Raise the limits or scan a smaller image.',
   image_unsupported: 'A layer of this image is compressed with zstd or is damaged, so Berite can’t read it and nothing was scanned. Rebuild the image with gzip layers, then scan again.',
-  registry_auth: 'Harbor refused the login, so nothing was downloaded. Check in Harbor when the robot account expires, then its password and permissions. Set the new login in BERITE_SCAN_REGISTRY_USER and BERITE_SCAN_REGISTRY_PASSWORD, run docker compose up -d, then scan again.',
-  registry_unreachable: 'Harbor could not be reached, gave an answer Berite can’t use, or took over 10 minutes. Check that it is running and that BERITE_SCAN_REGISTRY_URL is right, then scan again.',
-  registry_cert: 'Harbor’s certificate isn’t trusted, so nothing was downloaded. If it is internal or self-signed, set BERITE_SCAN_REGISTRY_CA_FILE to its CA (PEM), run docker compose up -d, then scan again.',
-  registry_not_configured: 'Berite isn’t set up to scan this image, so nothing was downloaded. Check that BERITE_SCAN_REGISTRY_IMAGES has its line, that the login is set and that COMPOSE_PROFILES has registry, run docker compose up -d, then scan again.',
+  registry_auth: 'The registry refused the login, so nothing was downloaded. Check there whether the login has expired or was deleted, then its password and permissions. Set the new login in BERITE_SCAN_REGISTRY_USER and BERITE_SCAN_REGISTRY_PASSWORD, run docker compose up -d, then scan again.',
+  registry_unreachable: 'The registry could not be reached, gave an answer Berite can’t use, or took over 10 minutes. Check that it is running and that BERITE_SCAN_REGISTRY_URL is right, then scan again.',
+  registry_cert: 'The registry’s certificate isn’t trusted, so nothing was downloaded. If it is internal or self-signed, set BERITE_SCAN_REGISTRY_CA_FILE to its CA (PEM), run docker compose up -d, then scan again.',
+  registry_not_configured: 'Berite isn’t set up to scan this image, so nothing was downloaded. Check that BERITE_SCAN_REGISTRY_IMAGES has its line (a pattern like v2.* works only on Harbor, Gitea and Forgejo), that the login is set and that COMPOSE_PROFILES has registry. Then run docker compose up -d and scan again.',
   cloud_not_configured: 'The worker has no credentials for this cloud provider or cluster, so nothing was checked. Set them on the worker (see “Cloud accounts” or “Kubernetes clusters” in the docs), restart it, then scan again.',
   cloud_network: 'The cloud scan network (BERITE_CLOUD_NETWORK) is missing or not internal, so the scanner did not start. Add cloud to COMPOSE_PROFILES, run docker compose up -d, then scan again.',
   cloud_unreachable: 'The scanner could not reach the API of the cloud provider or cluster, or its certificate didn’t match, so nothing was checked. Check the address and the CA file on the worker, and that cloud-proxy runs, then scan again.',
@@ -331,7 +331,7 @@ export const ERRORS = {
 const SBOM_OOM = 'A scanner ran out of memory in its sandbox. The worker log names it; split the SBOM, for example one per image or service, and import each part under its own product.'
 // A registry's image is scanned again on its own, and nobody pulls it by hand.
 const REGISTRY = {
-  image_missing: 'Harbor has no such repository or tag, or no tag matches the pattern. Push the image, or correct its line in BERITE_SCAN_REGISTRY_IMAGES. The next scan looks for it again.',
+  image_missing: 'The registry has no such image or tag, or no tag matches the pattern. Push the image, or correct its line in BERITE_SCAN_REGISTRY_IMAGES. The next scan looks for it again.',
   image_too_large: 'The image is over the size or file limit (BERITE_IMAGE_MAX_BYTES, BERITE_IMAGE_MAX_FILES; 8\u00a0GiB and 500,000 files by default), so it was not scanned. Raise the limits or push a smaller image. The next scan picks it up.',
   image_unsupported: 'Berite can’t read this image, so nothing was scanned: a layer is compressed with zstd or is damaged, or it isn’t a Linux container image. Push it again with gzip layers. The next scan picks it up.',
 }

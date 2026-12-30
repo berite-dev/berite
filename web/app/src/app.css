@@ -673,6 +673,7 @@ progress:indeterminate { animation: prog-wait 1.2s ease-in-out infinite alternat
 .side-head .seg { margin: 0; }
 .side-steps ol { display: grid; gap: 14px; margin: 12px 0 0; padding: 0; list-style: none; counter-reset: step; }
 .side-steps li { position: relative; padding-left: 24px; counter-increment: step; }
+.side-steps li > p { white-space: pre-line; } /* the registry's steps have a line per server */
 .side-steps li::before { content: counter(step) "."; position: absolute; left: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
 .copy { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; padding: 8px; border-radius: var(--radius); background: var(--raised); }
 .copy pre { flex: 1; min-width: 0; margin: 0; padding: 4px; font: 13px/20px var(--mono); white-space: pre-wrap; }

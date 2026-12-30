@@ -1,12 +1,12 @@
 ---
-revision_date: 2026-12-28
+revision_date: 2026-12-30
 ---
 
 # Container images
 
 An image scan lists the packages inside a container image and checks them for known vulnerabilities, with Syft, Grype and OSV-Scanner. It also looks for secrets in every layer and in the image config with Gitleaks and Betterleaks, and checks the image config for risky settings, such as running as root, with Trivy. Trivy also lists the image's certificates and keys, and Berite checks them: see [Crypto findings](crypto.md).
 
-This page is about images that are already in the server's Docker. Berite never pulls one there. To have Berite download images from your Harbor, see [Images from a Harbor registry](registries.md).
+This page is about images that are already in the server's Docker. Berite never pulls one there. To have Berite download images from your Harbor, Gitea or Forgejo registry, see [Images from a container registry](registries.md).
 
 Pull or build the image first:
 

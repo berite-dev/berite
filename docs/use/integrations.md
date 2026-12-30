@@ -4,21 +4,21 @@ revision_date: 2026-12-30
 
 # Integrations
 
-Berite works with other tools: it scans the repositories on your git server and the images in your Harbor, sends findings to your team's board, posts alerts in your chat and checks your cloud accounts. **Integrations** lists all these tools and says for each one whether Berite's login for it works.
+Berite works with other tools: it scans the repositories on your git server and the images in your container registry, sends findings to your team's board, posts alerts in your chat and checks your cloud accounts. **Integrations** lists all these tools and says for each one whether Berite's login for it works.
 
 You find the page in the [menu](index.md#the-menu), under **Settings**. When a tool needs attention, the menu shows how many do.
 
 You can't enter a login here. Your administrator sets each one on the server, and Berite reads them when it starts:
 
 - With Docker Compose: in `.env`, see [Configuration](../run/configuration.md).
-- With Helm: in the values and Secrets, see [Change settings](../run/helm/settings.md). Harbor works only with Docker Compose so far.
+- With Helm: in the values and Secrets, see [Change settings](../run/helm/settings.md). A container registry works only with Docker Compose so far.
 
 ## What the page shows
 
-The tools you use are on top under **In use**, broken ones first. The others are below, by what they are for: repositories, tickets, chat, cloud, container registries and AI. Find a tool by name, or show only one state.
+The tools you use are on top under **In use**, broken ones first. The others are below, by what they are for: repositories, tickets, chat, cloud, container registries and AI. Find a tool by its name or a word on its card, for example `harbor`, or show only one state.
 
-<a href="../assets/screens/integrations-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/integrations-mobile-light.webp 1.5x"><img src="../assets/screens/integrations-light.webp#only-light" alt="The Integrations page: a search box, the filter All 17, Connected 3, Needs attention 1, Not checked 3 and Not set up 10. Under In use: Taiga needs attention because its login is not accepted, Gitea, OpenProject and Harbor are connected, Zulip and AWS are not checked"></picture></a>
-<a href="../assets/screens/integrations-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/integrations-mobile-dark.webp 1.5x"><img src="../assets/screens/integrations-dark.webp#only-dark" alt="The Integrations page: a search box, the filter All 17, Connected 3, Needs attention 1, Not checked 3 and Not set up 10. Under In use: Taiga needs attention because its login is not accepted, Gitea, OpenProject and Harbor are connected, Zulip and AWS are not checked"></picture></a>
+<a href="../assets/screens/integrations-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/integrations-mobile-light.webp 1.5x"><img src="../assets/screens/integrations-light.webp#only-light" alt="The Integrations page: a search box, the filter All 17, Connected 3, Needs attention 1, Not checked 3 and Not set up 10. Under In use: Taiga needs attention because its login is not accepted, Gitea, OpenProject and Container registry are connected, Zulip and AWS are not checked"></picture></a>
+<a href="../assets/screens/integrations-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/integrations-mobile-dark.webp 1.5x"><img src="../assets/screens/integrations-dark.webp#only-dark" alt="The Integrations page: a search box, the filter All 17, Connected 3, Needs attention 1, Not checked 3 and Not set up 10. Under In use: Taiga needs attention because its login is not accepted, Gitea, OpenProject and Container registry are connected, Zulip and AWS are not checked"></picture></a>
 
 Select a tool to open its panel, which has:
 
@@ -54,7 +54,7 @@ Each tool proves its login in its own way:
 | [Mattermost](chatops/mattermost.md) and [Zulip](chatops/zulip.md) | An alert arrives | [Cause an alert](#cause-an-alert), or wait for the next one |
 | [Matrix](chatops/matrix.md) | An alert arrives or, with commands on, the homeserver answers Berite | With commands on: nothing. For alerts only: as for Mattermost |
 | [AWS, Azure, Google Cloud, Oracle Cloud](cloud-accounts.md) and [Kubernetes](kubernetes.md) | A scan of it ends as done | Start one in **Scans**. Unless your administrator changed it, a cloud account has to wait an hour between two scans |
-| [Harbor](registries.md) | A scan of an image you listed ends as done | Start one in **Scans**, under **Container image** |
+| [Container registry](registries.md) | A scan of an image you listed ends as done | Start one in **Scans**, under **Container image** |
 | [Your model server](ai-assist.md) | Nothing: it stays **Not checked** | Select **Explain** in a finding. If an answer comes, it works |
 | [Coding agents (MCP)](mcp.md) | Nothing: it stays **Not checked** | Ask your agent for its list of servers, see [Set up your agent](mcp.md#set-up-your-agent) |
 
@@ -88,8 +88,8 @@ Only a new critical or high finding causes an alert, so a quiet install can say 
 - **OpenProject and Taiga:** Berite can read the projects. A project can still refuse a finding, for example because of a required field.
 - **Chat:** the part that the panel names works. On Mattermost and Zulip that is the alerts: Berite can't tell whether a command has ever arrived.
 - **Cloud and Kubernetes:** the last scan ended as done. What the login wasn't allowed to read is in that scan's [coverage gaps](coverage-gaps.md).
-- **Harbor:** an image that Berite hasn't scanned yet can still be refused, for example because the robot account doesn't cover its project.
-- **Later changes:** a git token that expires shows after the next repository scan or start, not at once. A robot account in Harbor that expires shows after the next scan of an image there.
+- **Container registry:** an image that Berite hasn't scanned yet can still be refused, for example because the login doesn't cover its project or organization.
+- **Later changes:** a git token that expires shows after the next repository scan or start, not at once. A registry login that expires or is deleted shows after the next scan of an image there.
 
 ## Change the chat server
 

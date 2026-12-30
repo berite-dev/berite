@@ -187,9 +187,9 @@ func (b *harborBox) download(sp docker.Spec) (int, string) {
 	case b.down:
 		return fail("registry_unreachable", "no connection to harbor.example.com: connection refused", "")
 	case login.Username != b.user || login.Password != b.pass:
-		return fail("registry_auth", "Harbor refused the login (HTTP 401): the robot account has expired", "")
+		return fail("registry_auth", "the registry refused the login (HTTP 401): it has expired", "")
 	case img == nil:
-		return fail("image_missing", "not in Harbor", "")
+		return fail("image_missing", "not in the registry", "")
 	}
 	res := map[string]any{"tag": img.tag, "digest": img.digest}
 	if img.digest == argOf(sp, "-known") {
@@ -500,9 +500,9 @@ func TestRegistryFailuresKeepFindings(t *testing.T) {
 		retry bool
 		msg   string
 	}{
-		{"refused login", func() { h.pass = randHex(16) }, "registry_auth", false, "Harbor refused the login (HTTP 401): the robot account has expired"},
+		{"refused login", func() { h.pass = randHex(16) }, "registry_auth", false, "the registry refused the login (HTTP 401): it has expired"},
 		{"stopped registry", func() { h.down = true }, "registry_unreachable", true, "connection refused"},
-		{"deleted tag", func() { h.set("app:stable", nil) }, "image_missing", false, "not in Harbor"},
+		{"deleted tag", func() { h.set("app:stable", nil) }, "image_missing", false, "not in the registry"},
 		{"no network", func() { h.noNetwork = errors.New("404 no such network") }, "registry_not_configured", false, "add registry to COMPOSE_PROFILES"},
 		{"no login", func() { h.s.Registry.password = "" }, "registry_not_configured", false, "BERITE_SCAN_REGISTRY_USER and BERITE_SCAN_REGISTRY_PASSWORD are not set"},
 		// sandbox_error: the message is fixed, and what is wanted here is the detail in the job's error
@@ -902,7 +902,7 @@ func TestRegistryInfo(t *testing.T) {
 	if l := got.Lines[0]; l.Image != h.name("app:stable") || *l.ScanID != done.ID || *l.Status != "done" || l.Error != nil || l.Message != nil || l.FinishedAt == nil {
 		t.Errorf("a good line: %s", body)
 	}
-	if l := got.Lines[1]; l.Image != h.name("api:v2.*") || *l.ScanID != missing.ID || *l.Status != "failed" || *l.Error != "image_missing" || *l.Message != "not in Harbor" {
+	if l := got.Lines[1]; l.Image != h.name("api:v2.*") || *l.ScanID != missing.ID || *l.Status != "failed" || *l.Error != "image_missing" || *l.Message != "not in the registry" {
 		t.Errorf("a failed line: %s", body)
 	}
 	if strings.Contains(body, h.user) || strings.Contains(body, h.pass) {

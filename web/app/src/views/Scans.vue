@@ -339,7 +339,7 @@ const summary = computed(() => {
           <p v-else-if="mode === 'image' && listed" id="scan-path-hint" class="hint">Berite downloads this image from {{ registry.host }} as a file and never starts it.<template v-if="pattern"> It takes the newest tag that matches <code>{{ pattern }}</code>.</template><strong v-if="registry.login_set === false" class="warn"> The worker has no login for {{ registry.host }}: set <code>BERITE_SCAN_REGISTRY_USER</code> and <code>BERITE_SCAN_REGISTRY_PASSWORD</code>.</strong></p>
           <p v-else-if="mode === 'image'" id="scan-path-hint" class="hint">An image already in this host’s Docker, such as <code>alpine:3.20.3</code>; Berite never pulls one.
             <template v-if="lines.length">It downloads only the images listed under {{ registry.host }}.</template>
-            <template v-else-if="registry">To scan images in Harbor, <a href="/docs/use/registries/">set up a registry</a>.</template>
+            <template v-else-if="registry">For other images, <a href="/docs/use/registries/">set up a container registry</a>.</template>
             <template v-else-if="registry === false">Couldn’t load the registry’s images. <button class="link" type="button" @click="loadRegistry">Retry</button></template></p>
           <p v-else id="scan-path-hint" class="hint">Only URLs on the server’s allow-list (<code>BERITE_DAST_TARGETS</code>) can be scanned.</p>
         </template>

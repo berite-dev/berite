@@ -47,7 +47,7 @@ if ((!only.length || only.some((n) => n.startsWith('triage'))) && !findings.some
 const S = {
   get code() { return scan((s) => s.path === 'nodegoat', 'nodegoat') },
   get image() { return scan((s) => s.image && s.type === 'scan', 'an image') },
-  get registry() { return scan((s) => s.type === 'registry' && s.registry.pushed_at, 'an image from Harbor, listed with a pattern') },
+  get registry() { return scan((s) => s.type === 'registry' && s.registry.pushed_at, 'an image from a registry, listed with a pattern') },
   get dast() { return scan((s) => s.target, 'a web app') },
   get cloud() { return scan((s) => s.cloud, 'a cloud account') },
   get azure() { return scan((s) => s.cloud === 'azure', 'an Azure subscription') },

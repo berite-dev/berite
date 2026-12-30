@@ -53,7 +53,7 @@ docker compose up -d --wait
 
 If you had already run step 5, run `docker compose run --rm dbupdate` again too: a version can expect other data. We tested this from 0.17.0 to 0.16.1. If the old version doesn't start on the new database, [restore the backup](backups.md) from step 1.
 
-**Before you go back to 0.17.0 or older** after scanning [images from Harbor](../use/registries.md), empty `BERITE_RESCAN_INTERVAL`: those versions look for the image in the server's Docker, and if it has one of the same name, that scan can mark the Harbor image's findings fixed.
+**Before you go back to 0.17.0 or older** after scanning [images from a registry](../use/registries.md), empty `BERITE_RESCAN_INTERVAL`: those versions look for the image in the server's Docker, and if it has one of the same name, that scan can mark the registry image's findings fixed.
 
 ## Database major versions
 

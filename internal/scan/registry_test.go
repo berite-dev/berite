@@ -29,10 +29,13 @@ func TestRegistrySettings(t *testing.T) {
 	if r, err := NewRegistry(envOf("BERITE_SCAN_REGISTRY_URL", url, "BERITE_SCAN_REGISTRY_IMAGES", strings.Join(many[:100], ","))); err != nil || len(r.images()) != 100 {
 		t.Errorf("100 lines: %d %v", len(r.images()), err)
 	}
+	if r, err := NewRegistry(envOf("BERITE_SCAN_REGISTRY_URL", url, "BERITE_SCAN_REGISTRY_IMAGES", "web:v1")); err != nil || !slices.Equal(r.images(), []string{"harbor.example.com/web:v1"}) {
+		t.Errorf("an image without a project: %q %v", r.images(), err)
+	}
 	for name, c := range map[string]struct{ url, images, want string }{
 		"101 lines":            {url, strings.Join(many, ","), "BERITE_SCAN_REGISTRY_IMAGES: at most 100"},
 		"no tag":               {url, "tools/ok:1,secret/app", "BERITE_SCAN_REGISTRY_IMAGES: line 2 names no tag"},
-		"no project":           {url, "secret:1", "BERITE_SCAN_REGISTRY_IMAGES: line 1"},
+		"no image":             {url, "/secret:1", "BERITE_SCAN_REGISTRY_IMAGES: line 1"},
 		"upper case":           {url, "tools/Secret:1", "BERITE_SCAN_REGISTRY_IMAGES: line 1"},
 		"an address":           {url, "https://harbor.example.com/tools/secret:1", "BERITE_SCAN_REGISTRY_IMAGES: line 1"},
 		"Harbor's name":        {url, "harbor.example.com/tools/secret:1", "BERITE_SCAN_REGISTRY_IMAGES: line 1"},
@@ -101,6 +104,15 @@ func TestParseFetch(t *testing.T) {
 		a, err := parseFetch([]byte(`{"tag":"v2.7","digest":"`+c.digest+`"`+c.more+"}\n"), "tools/api:v2.*", c.known)
 		if (err == nil) != c.ok || c.ok && a.Digest != c.digest {
 			t.Errorf("%s, known %q%s: %+v %v", c.digest, c.known, c.more, a, err)
+		}
+	}
+	// Gitea and Forgejo keep tags in lower case, whatever the line says; any other tag is still an odd answer
+	for _, c := range []struct {
+		line, tag string
+		ok        bool
+	}{{"tools/api:V2.*", "v2.7", true}, {"tools/api:V2.*", "V2.7", true}, {"tools/api:v2.*", "V2.7", false}, {"tools/api:V2.*", "v3.0", false}} {
+		if _, err := parseFetch([]byte(`{"tag":"`+c.tag+`","digest":"`+sha256+`"}`), c.line, ""); (err == nil) != c.ok {
+			t.Errorf("%s, tag %s: %v", c.line, c.tag, err)
 		}
 	}
 }

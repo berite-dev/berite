@@ -12,7 +12,7 @@ test('registryFacts lists what is known only: no 0, no dash, no field it does no
   assert.equal(bytes(1073741823), '1024.0\u00a0MiB')
 })
 
-test('a registry image that fails says what to do in Harbor, a local one keeps its own words', () => {
+test('a registry image that fails says what to do in the registry, a local one keeps its own words', () => {
   for (const e of ['image_missing', 'image_too_large', 'image_unsupported']) {
     assert.notEqual(errorText(e, 'registry'), errorText(e, 'scan'))
     assert.match(errorText(e, 'registry'), /The next scan /) // it goes on by itself

@@ -27,18 +27,18 @@ import (
 	"github.com/berite-dev/berite/internal/web"
 )
 
-// Images from a registry (Harbor): each line of BERITE_SCAN_REGISTRY_IMAGES is one thing Berite watches.
+// Images from a registry (Harbor, Gitea or Forgejo): each line of BERITE_SCAN_REGISTRY_IMAGES is one thing Berite watches.
 
 // maxRegistryLines: the worker runs one scan at a time and scheduled lines last, so with more of them one round could
 // take over a day.
 const maxRegistryLines = 100
 
-// registryLine is project/repository:tag as the download program takes it (deploy/fetch): / in the repository, * and ?
-// in the tag make it a pattern.
-var registryLine = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*/[a-z0-9]+(?:(?:[._]|__|-+|/)[a-z0-9]+)*` +
+// registryLine is project/image:tag as the download program takes it (deploy/fetch), on Gitea and Forgejo owner/image:tag:
+// / in the image's name, * and ? in the tag make it a pattern.
+var registryLine = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+|/)[a-z0-9]+)*` +
 	`(:[A-Za-z0-9_*?][A-Za-z0-9_.*?-]{0,127})?$`)
 
-// registryLines reads BERITE_SCAN_REGISTRY_IMAGES (comma-separated) for the Harbor called host. Its errors give a line's
+// registryLines reads BERITE_SCAN_REGISTRY_IMAGES (comma-separated) for the registry called host. Its errors give a line's
 // place, never its text.
 func registryLines(v, host string) (lines []string, err error) {
 	for i, l := range strings.Split(v, ",") {
@@ -50,7 +50,7 @@ func registryLines(v, host string) (lines []string, err error) {
 		case host == "":
 			return nil, errors.New("BERITE_SCAN_REGISTRY_IMAGES needs BERITE_SCAN_REGISTRY_URL")
 		case m == nil || len(l) > 255 || strings.HasPrefix(l, host+"/"):
-			return nil, fmt.Errorf("BERITE_SCAN_REGISTRY_IMAGES: line %d is not <project>/<repository>:<tag> without Harbor's address (* and ? make the tag a pattern)", i+1)
+			return nil, fmt.Errorf("BERITE_SCAN_REGISTRY_IMAGES: line %d is not [<project or owner>/]<image>:<tag> without the registry's address (* and ? make the tag a pattern)", i+1)
 		case m[1] == "": // the newest of all tags could be a test build, whose scan would close production's findings
 			return nil, fmt.Errorf("BERITE_SCAN_REGISTRY_IMAGES: line %d names no tag: add one (:stable) or a pattern (:v2.*)", i+1)
 		}
@@ -84,7 +84,7 @@ func RegistryLogin(getenv func(string) string, r *Registry) error {
 	return nil
 }
 
-// images are the lines' names: Harbor's host in front. The name is a scan's path and image and its findings' asset, so
+// images are the lines' names: the registry's host in front. The name is a scan's path and image and its findings' asset, so
 // a change of how it is made would close and reopen every finding.
 func (r *Registry) images() []string {
 	out := make([]string, len(r.lines))
@@ -162,8 +162,9 @@ func parseFetch(out []byte, line, known string) (a fetchAnswer, err error) {
 	}
 	_, pattern, _ := strings.Cut(line, ":")
 	named, _ := path.Match(pattern, a.Tag)
+	lower, _ := path.Match(strings.ToLower(pattern), a.Tag) // Gitea and Forgejo keep tags in lower case
 	switch {
-	case !fetchTag.MatchString(a.Tag) || !named:
+	case !fetchTag.MatchString(a.Tag) || !named && !lower:
 		return a, errors.New("a tag the line doesn't name")
 	case !fetchDigest.MatchString(a.Digest):
 		return a, errors.New("no digest")
