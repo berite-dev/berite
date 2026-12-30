@@ -107,9 +107,9 @@ jobs:
       - name: Install Helm and kubeconform
         run: |
           mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
-          curl -fsSLO https://get.helm.sh/helm-v4.2.0-linux-amd64.tar.gz
-          echo "97dbeb971be4ac4b27e3839976d9564c0fb35c6f3b1da89dd1e292d236af4096  helm-v4.2.0-linux-amd64.tar.gz" | sha256sum -c
-          tar -xzf helm-v4.2.0-linux-amd64.tar.gz -C bin --strip-components=1 linux-amd64/helm
+          curl -fsSLO https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
+          echo "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  helm-v4.3.3-linux-amd64.tar.gz" | sha256sum -c
+          tar -xzf helm-v4.3.3-linux-amd64.tar.gz -C bin --strip-components=1 linux-amd64/helm
           curl -fsSLO https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
           echo "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  kubeconform-linux-amd64.tar.gz" | sha256sum -c
           tar -xzf kubeconform-linux-amd64.tar.gz -C bin kubeconform

@@ -36,14 +36,14 @@ Go 1.27.5
              https://github.com/golang/go/blob/go1.27.5/LICENSE
   URL:       https://go.dev/
   Used for:  the language, compiler and standard library of Berite and of
-             our Gitleaks, Betterleaks, Syft, Grype, OSV-Scanner, Grant, Nuclei,
-             katana, gosec, govulncheck and image download builds; the gosec
-             and govulncheck images carry the Go toolchain itself
+             our Gitleaks, Betterleaks, Syft, Grype, OSV-Scanner, Trivy, Grant,
+             Nuclei, katana, gosec, govulncheck and image download builds; the
+             gosec and govulncheck images carry the Go toolchain itself
 
-pgx 5.13.0
+pgx 5.14.1
   Copyright: Copyright (c) 2013-2021 Jack Christensen
   Licence:   MIT
-             https://github.com/jackc/pgx/blob/v5.13.0/LICENSE
+             https://github.com/jackc/pgx/blob/v5.14.1/LICENSE
   URL:       https://github.com/jackc/pgx
   Used for:  the PostgreSQL driver and connection pool
 
@@ -74,10 +74,10 @@ Vue 3.5.48
   URL:       https://vuejs.org/
   Used for:  the app UI (bundled into /app)
 
-Vue Router 5.7.6
+Vue Router 5.7.7
   Copyright: Copyright (c) 2019-present Eduardo San Martin Morote
   Licence:   MIT
-             https://github.com/vuejs/router/blob/v5.7.6/LICENSE
+             https://github.com/vuejs/router/blob/v5.7.7/LICENSE
   URL:       https://router.vuejs.org/
   Used for:  page routing in the app UI (bundled into /app)
 
@@ -194,8 +194,8 @@ Trivy 0.77.0
   Licence:   Apache-2.0
              https://github.com/aquasecurity/trivy/blob/v0.77.0/LICENSE
   URL:       https://github.com/aquasecurity/trivy
-  Used for:  finding misconfigurations in infrastructure code; we copy the
-             upstream release binary into our own image
+  Used for:  finding misconfigurations in infrastructure code; we build it
+             from source
   See section 6 for its NOTICE.
 
 Grant 0.8.1
@@ -463,11 +463,11 @@ Tinyproxy 1.11.3
              host and, for cloud scans, to your cloud provider's API; the
              Alpine Linux build, unmodified
 
-HAProxy 3.4.10
+HAProxy 3.4.11
   Copyright: Willy Tarreau and the HAProxy contributors
   Licence:   GPL-2.0-or-later WITH OpenSSL-Exception (as Alpine records
              it; upstream: GPL-2.0, its include files LGPL-2.1)
-             https://www.haproxy.org/download/3.4/src/haproxy-3.4.10.tar.gz
+             https://www.haproxy.org/download/3.4/src/haproxy-3.4.11.tar.gz
              (LICENSE in the source archive)
   URL:       https://www.haproxy.org/
   Used for:  the filter in front of the Docker socket that lets the api
@@ -485,28 +485,28 @@ go-containerregistry 0.22.1
              our own small program and image
 
 Go modules in that program
-  docker/cli 29.7.2                 Apache-2.0    Docker, Inc. (NOTICE in
+  docker/cli 29.10.2                Apache-2.0    Docker, Inc. (NOTICE in
                                                   section 6)
-  docker-credential-helpers 0.9.3   MIT           David Calavera
-  klauspost/compress 1.20.2         BSD-3-Clause  The Go Authors, Klaus
+  docker-credential-helpers 0.9.14  MIT           David Calavera
+  klauspost/compress 1.21.0         BSD-3-Clause  The Go Authors, Klaus
                                                   Post, The Snappy-Go
                                                   Authors; its xxhash:
                                                   MIT, Caleb Spare
   opencontainers/go-digest 1.0.0    Apache-2.0    OCI Contributors;
                                                   Docker, Inc.
   opencontainers/image-spec 1.1.1   Apache-2.0    The Linux Foundation
-  sirupsen/logrus 1.9.4             MIT           Simon Eskildsen
-  golang.org/x/sync 0.22.0          BSD-3-Clause  The Go Authors
-  golang.org/x/sys 0.47.0           BSD-3-Clause  The Go Authors
+  sirupsen/logrus 1.10.2            MIT           Simon Eskildsen
+  golang.org/x/sync 0.25.0          BSD-3-Clause  The Go Authors
+  golang.org/x/sys 0.51.0           BSD-3-Clause  The Go Authors
   Licence files (checked 2026-12-28), also in the image under /licenses:
-    https://github.com/docker/cli/blob/v29.7.2/LICENSE
-    https://github.com/docker/docker-credential-helpers/blob/v0.9.3/LICENSE
-    https://github.com/klauspost/compress/blob/v1.20.2/LICENSE
+    https://github.com/docker/cli/blob/v29.10.2/LICENSE
+    https://github.com/docker/docker-credential-helpers/blob/v0.9.14/LICENSE
+    https://github.com/klauspost/compress/blob/v1.21.0/LICENSE
     https://github.com/opencontainers/go-digest/blob/v1.0.0/LICENSE
     https://github.com/opencontainers/image-spec/blob/v1.1.1/LICENSE
-    https://github.com/sirupsen/logrus/blob/v1.9.4/LICENSE
-    https://github.com/golang/sync/blob/v0.22.0/LICENSE
-    https://github.com/golang/sys/blob/v0.47.0/LICENSE
+    https://github.com/sirupsen/logrus/blob/v1.10.2/LICENSE
+    https://github.com/golang/sync/blob/v0.25.0/LICENSE
+    https://github.com/golang/sys/blob/v0.51.0/LICENSE
   Used for:  go-containerregistry's image formats, logins and compression
 
 
@@ -594,10 +594,9 @@ Docker Official Image "postgres"
   URL:       https://github.com/docker-library/postgres
   Used for:  the PostgreSQL image Berite runs (19.0 on Alpine)
 
-Upstream release images we take files from
-  aquasec/trivy 0.77.0 (the Trivy binary) and zaproxy/zaproxy 2.17.1
-  (the /zap folder and the Python API client). Their licences are listed
-  in section 2 under Trivy and ZAP.
+Upstream release image we take files from
+  zaproxy/zaproxy 2.17.1 (the /zap folder and the Python API client). Its
+  licences are listed in section 2 under ZAP.
 
 
 4. Data and rules
@@ -814,7 +813,7 @@ Their complete source code for the exact versions is published here:
   Debian packages: https://sources.debian.org/
   Git: https://github.com/git/git/tree/v2.56.1
   Tinyproxy: https://github.com/tinyproxy/tinyproxy/tree/1.11.3
-  HAProxy: https://www.haproxy.org/download/3.4/src/haproxy-3.4.10.tar.gz
+  HAProxy: https://www.haproxy.org/download/3.4/src/haproxy-3.4.11.tar.gz
   OpenJDK 17: https://github.com/openjdk/jdk17u/tree/jdk-17.0.21.0.3-ga
   psycopg2 (the source of psycopg2-binary, in the Artemis image; the
   libraries its wheel bundles are built by its scripts/build):

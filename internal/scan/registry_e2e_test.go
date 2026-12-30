@@ -46,7 +46,7 @@ func relay(t *testing.T, ctx context.Context, network string) (ip, sock string) 
 			Networks map[string]struct{ IPAddress string }
 		}
 	}
-	dockerAPI(t, ctx, "POST", "/containers/create?name=berite-registry-test-"+randHex(4), map[string]any{"Image": "berite-docker-proxy:3.4.10-b1",
+	dockerAPI(t, ctx, "POST", "/containers/create?name=berite-registry-test-"+randHex(4), map[string]any{"Image": "berite-docker-proxy:3.4.11-b1",
 		"Entrypoint": []string{"timeout", "1800", "haproxy", "-db", "-f", "/relay/cfg"}, "User": fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"HostConfig": map[string]any{"NetworkMode": network, "Binds": []string{dir + ":/relay"}, "Memory": 64 << 20}}, &c)
 	t.Cleanup(func() { dockerAPI(t, context.Background(), "DELETE", "/containers/"+c.ID+"?force=1", nil, nil) })

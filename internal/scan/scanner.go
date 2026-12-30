@@ -134,7 +134,7 @@ func (f *stdlibFix) flush() error {
 var sarifTools = []*scanner{&gitleaks, &betterleaks, &grype, &osv, &trivy, &grant, &zap, &nuclei, &artemis, &artemisInject, &nucleiActive, &bandit, &gosec, &opengrep, &prowler, &kubescape}
 
 // fetchImage downloads one image from a registry as a file (deploy/fetch); BERITE_FETCH_IMAGE overrides it.
-const fetchImage = "berite-fetch:0.22.1-b2"
+const fetchImage = "berite-fetch:0.22.1-b3"
 
 // SandboxImages is every image a sandbox can run: per scanner name the override in images (BERITE_*_IMAGE, as the
 // worker and dbupdate read them) or else the default. docker-guard creates containers from these only. New ones go
