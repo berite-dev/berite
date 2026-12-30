@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Troubleshooting with Helm
@@ -66,6 +66,16 @@ kubectl -n berite logs deployment/berite-worker --previous
 | `network canary did not run` | The check's own pod didn't start. | `kubectl -n berite get events` names the reason, for example an image the node can't pull. |
 
 `helm test berite -n berite` runs the same network check from outside the worker. A failed `berite-test-network-canary` means the network plugin doesn't enforce the policy.
+
+## A scan fails with `sandbox_error`
+
+Often the node couldn't download a scanner image. The worker's log then says `ErrImagePull`, and the events name the image and the reason:
+
+```sh
+kubectl -n berite get events
+```
+
+Kubernetes deletes unused images when the disk is over 85% full. The next scan downloads them again, which took about 2 minutes in our test.
 
 ## A scan fails with `sandbox_denied`
 
