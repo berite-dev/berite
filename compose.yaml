@@ -346,6 +346,7 @@ services:
     build: deploy/docker-proxy
     image: ${BERITE_REGISTRY-}berite-docker-proxy:3.4.11-b1
     network_mode: none
+    stop_signal: SIGUSR1 # HAProxy's own; as the container's first process it ignores SIGTERM, so every stop took 10 s and a kill
     group_add: ["${DOCKER_GID:?set DOCKER_GID in .env}"]
     mem_limit: 32m
     cpus: 0.25

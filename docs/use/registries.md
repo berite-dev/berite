@@ -252,6 +252,8 @@ All three use the settings of [step 2](#2-fill-in-the-settings), and every line 
     - **`BERITE_SCAN_REGISTRY_USER`** and **`BERITE_SCAN_REGISTRY_PASSWORD`:** the access key's ID, which starts with `AKIA`, and its secret. Berite can't use an IAM role or a temporary key.
     - Leave `BERITE_SCAN_REGISTRY_STORAGE_URL` and `BERITE_SCAN_REGISTRY_CA_FILE` empty. Berite knows where AWS stores the images.
 
+5. Add `registry` to `COMPOSE_PROFILES`, restart Berite and check the worker: points 2, 4 and 5 of [step 2](#2-fill-in-the-settings).
+
 What to know:
 
 - **You don't have to renew a password.** The registry's own password [ends after 12 hours](https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry_auth.html), so Berite uses the access key to get a new one before each download.
