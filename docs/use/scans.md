@@ -29,7 +29,7 @@ In the app, open **Scans**, pick what to scan, fill in the field and select **St
     <a href="../assets/screens/scan-start-image-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-image-mobile-light.webp 1.5x"><img src="../assets/screens/scan-start-image-light.webp#only-light" alt="The Start scan form with Container image selected and node:16.20.2-alpine3.18 typed in the Image field"></picture></a>
     <a href="../assets/screens/scan-start-image-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-image-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-start-image-dark.webp#only-dark" alt="The Start scan form with Container image selected and node:16.20.2-alpine3.18 typed in the Image field"></picture></a>
 
-    An image already in the server's Docker, see [Container images](container-images.md), or one from your Harbor, see [Images from a Harbor registry](registries.md).
+    An image already in the server's Docker, see [Container images](container-images.md), or one from your registry, see [Images from a container registry](registries.md).
 
 === "Web app URL"
 
@@ -66,7 +66,7 @@ curl -s -H "$auth" -H 'Content-Type: application/json' -d '{"path":"myrepo"}' ht
 |---|---|
 | Directory | `{"path":"myrepo"}` |
 | Repository | `{"repo_id":1,"ref":"main"}` |
-| Container image | `{"image":"alpine:3.20.3"}`, or for a line of your Harbor `{"image":"harbor.example.com/tools/app:stable"}` |
+| Container image | `{"image":"alpine:3.20.3"}`, or for a line of your registry `{"image":"harbor.example.com/tools/app:stable"}` |
 | Web app URL | `{"target":"http://app:8080/"}` |
 | Cloud account | `{"cloud":"aws"}` |
 | Import SARIF | `POST /v1/imports`, see [below](#import-results-from-another-tool) |

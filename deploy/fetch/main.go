@@ -1,6 +1,6 @@
-// Command fetch downloads one container image from Harbor as a file, for Berite's image scan: it finds the tag, checks
-// what is behind it and writes a docker-archive. It prints one line of JSON (result) and exits 0, or 1 with an error
-// class in it.
+// Command fetch downloads one container image from a registry (Harbor, Gitea or Forgejo) as a file, for Berite's image
+// scan: it finds the tag, checks what is behind it and writes a docker-archive. It prints one line of JSON (result) and
+// exits 0, or 1 with an error class in it.
 package main
 
 import (
@@ -35,8 +35,8 @@ import (
 )
 
 const (
-	maxArtifacts = 5000    // in one repository, for a pattern
-	maxPage      = 4 << 20 // bytes of one page of Harbor's artifact list (25 images, all their labels): decoding a hostile one takes 80 times as much
+	maxArtifacts = 5000    // in the list for a pattern; no page is empty but the last, so there are no more pages than that
+	maxPage      = 4 << 20 // bytes of one page of the list (Harbor: 25 images, all their labels): decoding a hostile one takes 80 times as much
 	maxConfig    = 4 << 20 // bytes of an image config, as much as the worker reads
 	maxManifest  = 1 << 20 // bytes of a manifest or an index
 	maxLayers    = 500
@@ -84,19 +84,22 @@ type options struct {
 }
 
 var (
-	// lineRe is project/repository[:tag], with / in the repository; a pattern has * and ? in the tag.
-	lineRe = regexp.MustCompile(`^([a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)/([a-z0-9]+(?:(?:[._]|__|-+|/)[a-z0-9]+)*)` +
+	// lineRe is project/repository[:tag], with / in the repository; a pattern has * and ? in the tag. Some registries (Azure)
+	// also have images without a project.
+	lineRe = regexp.MustCompile(`^(?:([a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)/)?([a-z0-9]+(?:(?:[._]|__|-+|/)[a-z0-9]+)*)` +
 		`(?::([A-Za-z0-9_*?][A-Za-z0-9_.*?-]{0,127}))?$`)
 	tagRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 	// signatureRe is a tag signing tools make for what belongs to an image: sha256-<its digest>[.sig]
 	signatureRe = regexp.MustCompile(`^sha256-[0-9a-f]{64}`)
 	platformRe  = regexp.MustCompile(`^linux(/[a-z0-9_.]{1,32}){1,2}$`)
+	// aboutImage are the paths where a 404 is about the image: a list, a manifest or a blob. /v2/ and a token's are not.
+	aboutImage = regexp.MustCompile(`^/api/|^/v2/.+/(manifests|blobs)/`)
 )
 
 func main() {
 	var o options
-	flag.StringVar(&o.url, "url", "", "Harbor's address, https://host[:port]")
-	flag.StringVar(&o.image, "image", "", "project/repository:tag, or a pattern with * and ? as the tag")
+	flag.StringVar(&o.url, "url", "", "the registry's address, https://host[:port]")
+	flag.StringVar(&o.image, "image", "", "project/image:tag (Gitea: owner/image:tag), or a pattern with * and ? as the tag")
 	flag.StringVar(&o.known, "known", "", "digest already known: if the tag still points to it, nothing is downloaded")
 	flag.Int64Var(&o.max, "max-bytes", 0, "largest sum of the image's compressed layers")
 	flag.StringVar(&o.login, "login", "", `file with the login: {"username": "...", "password": "..."}`)
@@ -137,11 +140,11 @@ func fetch(ctx context.Context, o options, res *result) error {
 	os.Remove(o.out) // an older run's file must not pass for this one's
 	u, err := url.Parse(o.url)
 	if err != nil || u.Hostname() == "" || *u != (url.URL{Scheme: "https", Host: u.Host, Path: u.Path}) || strings.Trim(u.Path, "/") != "" {
-		return fail(notConfigured, "Harbor's address must be https://host or https://host:port") // not repeated: it may hold a login
+		return fail(notConfigured, "the registry's address must be https://host or https://host:port") // not repeated: it may hold a login
 	}
 	line := lineRe.FindStringSubmatch(o.image)
 	if line == nil {
-		return fail(notConfigured, "%q is not project/repository:tag, where the tag may be a pattern like v2.*", o.image)
+		return fail(notConfigured, "%q is not [<project or owner>/]<image>:<tag>, where the tag may be a pattern like v2.*", o.image)
 	}
 	project, repository, tag := line[1], line[2], line[3]
 	if tag == "" {
@@ -170,12 +173,23 @@ func fetch(ctx context.Context, o options, res *result) error {
 	}
 	reg, err := name.NewRegistry(u.Host)
 	if err != nil {
-		return fail(notConfigured, "Harbor's address has no valid host name")
+		return fail(notConfigured, "the registry's address has no valid host name")
 	}
 	repo := reg.Repo(project, repository)
 	w := &wire{tr, address(u), maxManifest}
-	// First the login alone: in a public project Harbor answers a wrong one like nobody's, and the scan would pass.
-	if _, err := get(ctx, "https://"+u.Host+"/v2/", login, w); err != nil {
+	// First the login alone, as docker login does it: a token that names no image. For an image in a public project
+	// Harbor gives a wrong login a token like nobody's, and the scan would pass. The library sends the login to the
+	// address the registry names, so wire checks that it is the registry's own.
+	challenge, err := transport.Ping(ctx, reg, w)
+	if err != nil {
+		return err
+	}
+	if strings.EqualFold(challenge.Scheme, "bearer") {
+		_, err = transport.Exchange(ctx, reg, &login, w, nil, challenge)
+	} else { // a registry without tokens
+		_, err = get(ctx, "https://"+u.Host+"/v2/", login, w)
+	}
+	if err != nil {
 		return err
 	}
 	puller, err := remote.NewPuller(remote.WithAuth(&login), remote.WithTransport(w))
@@ -184,15 +198,24 @@ func fetch(ctx context.Context, o options, res *result) error {
 	}
 
 	if strings.ContainsAny(tag, "*?") {
-		// Harbor wants the / in a repository's name encoded twice
-		api := fmt.Sprintf("https://%s/api/v2.0/projects/%s/repositories/%s/artifacts", u.Host, project, url.PathEscape(url.PathEscape(repository)))
-		if *res, err = newest(ctx, api, login, tag, &wire{tr, address(u), maxPage}); err != nil {
+		list := &wire{tr, address(u), maxPage}
+		if isGitea(challenge) {
+			*res, err = newestGitea(ctx, fmt.Sprintf("https://%s/api/v1/packages/%s", u.Host, project), repository, login, strings.ToLower(tag), list)
+		} else if challenge.Parameters["service"] != "harbor-registry" {
+			return fail(notConfigured, "Berite can't list the tags of this kind of registry: name one tag instead of the pattern %s", tag)
+		} else { // Harbor wants the / in a repository's name encoded twice
+			api := fmt.Sprintf("https://%s/api/v2.0/projects/%s/repositories/%s/artifacts", u.Host, project, url.PathEscape(url.PathEscape(repository)))
+			*res, err = newest(ctx, api, login, tag, list)
+		}
+		if err != nil {
 			return err
 		}
 		if res.Tag == "" {
 			return fail(missing, "no tag in %s/%s matches %s", project, repository, tag)
 		}
-	} else {
+		tag = res.Tag
+	}
+	if res.Digest == "" { // only Harbor's list has it
 		head, err := puller.Head(ctx, repo.Tag(tag))
 		if err != nil {
 			return err
@@ -251,16 +274,58 @@ func newest(ctx context.Context, api string, login authn.Basic, pattern string, 
 	}
 }
 
-// get asks Harbor for link with the login itself, not a token made from it, and follows no redirect. Any answer but 200
-// is an error.
+// isGitea tells Gitea and Forgejo from Harbor by where they send clients for a token. The service alone is GitLab's too,
+// and in front of the path there may be ROOT_URL's. It only chooses the list: the login goes to the same address either way.
+func isGitea(c *transport.Challenge) bool {
+	realm, err := url.Parse(c.Parameters["realm"])
+	return err == nil && c.Parameters["service"] == "container_registry" && strings.HasSuffix(realm.Path, "/v2/token")
+}
+
+// newestGitea is newest for Gitea and Forgejo, without the digest. Each tag is a version of the package and is made anew
+// on every push, so its created_at is the tag's push time. Both servers keep tags in lower case.
+func newestGitea(ctx context.Context, api, name string, login authn.Basic, pattern string, tr http.RoundTripper) (result, error) {
+	var best result
+	for page, n := 1, 0; ; page++ { // q finds every package with name in its own
+		b, err := get(ctx, fmt.Sprintf("%s?type=container&q=%s&limit=50&page=%d", api, url.QueryEscape(name), page), login, tr)
+		if err != nil {
+			return result{}, err
+		}
+		var versions []struct {
+			Name, Version string
+			CreatedAt     time.Time `json:"created_at"`
+		}
+		if err := json.Unmarshal(b, &versions); err != nil {
+			return result{}, err
+		}
+		if len(versions) == 0 {
+			return best, nil
+		}
+		if n += len(versions); n > maxArtifacts {
+			return result{}, fail(notConfigured, "over %d tags in the list for this image: name one tag instead of the pattern %s", maxArtifacts, pattern)
+		}
+		for _, v := range versions {
+			ok, _ := path.Match(pattern, v.Version)
+			if !ok || v.Name != name || signatureRe.MatchString(v.Version) || strings.HasPrefix(v.Version, "sha256:") { // the last: pushed without a tag
+				continue
+			}
+			if !tagRe.MatchString(v.Version) || v.CreatedAt.IsZero() || unwritable(v.CreatedAt) {
+				return result{}, errors.New("a tag without a valid name or push time")
+			}
+			if cmp.Or(v.CreatedAt.Compare(best.PushedAt), strings.Compare(v.Version, best.Tag)) > 0 {
+				best = result{Tag: v.Version, PushedAt: v.CreatedAt}
+			}
+		}
+	}
+}
+
+// get asks the registry for link with the login itself, not a token made from it. Any answer but 200 is an error.
 func get(ctx context.Context, link string, login authn.Basic, tr http.RoundTripper) ([]byte, error) {
-	client := http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.SetBasicAuth(login.Username, login.Password)
-	resp, err := client.Do(req)
+	resp, err := (&http.Client{Transport: tr}).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +440,8 @@ func write(out string, tag name.Tag, img v1.Image) error {
 }
 
 // wire is the only way to the network. It never speaks plain http, which the library falls back to on a private
-// address, login included, and it marks each network error, so what comes unmarked is about the content.
+// address, login included, and lets nobody redirect the login. It marks each network error, so what comes unmarked is
+// about the content.
 type wire struct {
 	next  http.RoundTripper
 	login string // the only address that may get an Authorization header
@@ -400,11 +466,16 @@ func (w *wire) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, &netError{req.URL.Host, errors.New("not https")}
 	}
 	if req.Header.Get("Authorization") != "" && address(req.URL) != w.login {
-		return nil, fail(unreachable, "Harbor asks for the login at %s, which is not its own address: a proxy in front of Harbor must pass on the Host header", req.URL.Host)
+		return nil, fail(unreachable, "the registry asks for the login at %s, which is not the address in Berite's settings: use the address the registry has in its own settings, and let a proxy in front of it pass on the Host header", req.URL.Host)
 	}
 	resp, err := w.next.RoundTrip(req)
 	if err != nil {
 		return nil, &netError{req.URL.Host, err}
+	}
+	// Only an image's parts may lie elsewhere (a storage host): not the login, nor the answer that says where to send it.
+	if _, _, login := req.BasicAuth(); resp.StatusCode/100 == 3 && (login || req.URL.Path == "/v2/") {
+		resp.Body.Close()
+		return nil, fail(unreachable, "%s answered HTTP %d", req.URL.Host, resp.StatusCode)
 	}
 	if req.Method == http.MethodGet { // the library would believe it for an old manifest type instead of hashing
 		resp.Header.Del("Docker-Content-Digest")
@@ -455,13 +526,13 @@ func explain(ctx context.Context, o options, err error) *failure {
 		return fail(unreachable, "its manifest is over %d MiB", maxManifest>>20)
 	case errors.As(err, &answer):
 		host, code := answer.Request.URL.Host, answer.StatusCode
-		harbor, _ := url.Parse(o.url)
+		registry, _ := url.Parse(o.url)
 		switch {
-		case address(answer.Request.URL) != address(harbor): // a storage or login host: its 403 says nothing about the robot account
+		case address(answer.Request.URL) != address(registry): // a storage host: its 403 says nothing about the login
 		case code == http.StatusUnauthorized || code == http.StatusForbidden:
-			return fail(refused, "Harbor refused the login (HTTP %d): the robot account has expired, is disabled or deleted, its password is wrong, or it may not list and pull in this project", code)
-		case code == http.StatusNotFound && answer.Request.URL.Path != "/v2/": // there it means no registry at this address
-			return fail(missing, "not in Harbor, or a part of it is missing (HTTP 404): %s", o.image)
+			return fail(refused, "the registry refused the login (HTTP %d): it has expired, is disabled or deleted, its password is wrong, or it may not list and pull this image", code)
+		case code == http.StatusNotFound && aboutImage.MatchString(answer.Request.URL.Path): // image_missing says that the login works
+			return fail(missing, "not in the registry, or a part of it is missing (HTTP 404): %s", o.image)
 		}
 		return fail(unreachable, "%s answered HTTP %d", host, code)
 	case errors.As(err, &broken) && errors.As(broken, &cert):
@@ -474,7 +545,7 @@ func explain(ctx context.Context, o options, err error) *failure {
 	case errors.As(err, &broken):
 		return fail(unreachable, "the connection to %s was cut, or it is not https", broken.host)
 	case errors.As(err, &req): // a redirect the library refuses, e.g. to a private address
-		host := "Harbor"
+		host := "the registry"
 		if u, err := url.Parse(req.URL); err == nil {
 			host = u.Host
 		}
@@ -484,5 +555,5 @@ func explain(ctx context.Context, o options, err error) *failure {
 	case errors.Is(err, errDamaged): // the image itself or only this transfer: nobody can tell, so it is tried again
 		return fail(unreachable, "a part of the image is damaged, or not what its manifest states")
 	}
-	return fail(unreachable, "the answer is not one Harbor gives: check the address")
+	return fail(unreachable, "the answer is not one a registry gives: check the address")
 }

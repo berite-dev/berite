@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Run Berite
@@ -16,7 +16,7 @@ Every Berite install has the same parts:
 | `worker` | Takes scans from the queue and runs the scanners, each in its own sandbox. |
 | Database | PostgreSQL 19. Holds scans, findings and the job queue. |
 | `dbupdate` | Downloads vulnerability data. Scans refuse data older than 48 hours by default. |
-| Proxies | `git-proxy`, `git-api-proxy`, `cloud-proxy`, `ai-proxy` and `fetch-proxy`: allow-list proxies for repository, OpenProject, Taiga, cloud, AI and Harbor traffic. Off until you turn those features on. |
+| Proxies | `git-proxy`, `git-api-proxy`, `cloud-proxy`, `ai-proxy` and `fetch-proxy`: allow-list proxies for repository, OpenProject, Taiga, cloud, AI and container registry traffic. Off until you turn those features on. |
 
 It also needs disk for the vulnerability data (3.6 GB, up to 7 GB during an update), the scan results and the database, and internet access once a day for the vulnerability data.
 
@@ -28,7 +28,7 @@ It also needs disk for the vulnerability data (3.6 GB, up to 7 GB during an upda
 | Scanner sandboxes | One container per scanner, through `docker-guard` | One pod per scanner, checked by admission policies |
 | Images | Built on the server from the source | Pulled from `ghcr.io/berite-dev`, or built into your own registry |
 | Folder scans | Folders under `BERITE_SCAN_ROOT` on the server | Folders on a volume claim you fill |
-| Container image scans | Yes, of images on the server's Docker and [in a Harbor registry](../use/registries.md) | No |
+| Container image scans | Yes, of images on the server's Docker and [in a container registry](../use/registries.md) | No |
 | What the `api` serves | The app, the API, these docs and the landing page | The app and the API only. Docs links go to docs.berite.dev. |
 
 Pick **Docker Compose** if you have one server for Berite. It is the simplest install and has every feature. Start with [Prerequisites](prerequisites.md), then [Install with Docker Compose](install.md).

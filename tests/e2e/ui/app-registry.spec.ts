@@ -6,7 +6,7 @@ import { TOKEN, signIn, axe0, ready, noHScroll } from './app-helpers';
 // Env: BERITE_API_TOKEN, optional BERITE_E2E_OUT (screenshots).
 // Run: npx playwright test ui/app-registry --project chromium --no-deps --workers 1
 const OUT = process.env.BERITE_E2E_OUT ?? '';
-const HOST = 'harbor.example.com';
+const HOST = 'registry.example.com';
 const DIGEST = `sha256:1d4c5e6f7a8b${'9'.repeat(52)}`;
 
 test.use({ extraHTTPHeaders: {}, viewport: { width: 1440, height: 900 } });
@@ -75,8 +75,8 @@ test('RG-01 no registry: the form as before, a link to the setup, and a typed im
   const field = page.getByLabel('Image', { exact: true });
   await expect(field).toHaveJSProperty('tagName', 'INPUT');
   await expect(page.locator('form.start select')).toHaveCount(0);
-  await expect(hint(page)).toHaveText(/^An image already in this host’s Docker, such as alpine:3\.20\.3; Berite never pulls one\.\s+To scan images in Harbor, set up a registry\.\s*$/);
-  await expect(hint(page).getByRole('link', { name: 'set up a registry' })).toHaveAttribute('href', '/docs/use/registries/');
+  await expect(hint(page)).toHaveText(/^An image already in this host’s Docker, such as alpine:3\.20\.3; Berite never pulls one\.\s+For other images, set up a container registry\.\s*$/);
+  await expect(hint(page).getByRole('link', { name: 'set up a container registry' })).toHaveAttribute('href', '/docs/use/registries/');
   await axe0(page, 'image form without a registry');
   await field.fill('alpine:3.20.3');
   await start(page).click();
@@ -87,10 +87,10 @@ test('RG-01 no registry: the form as before, a link to the setup, and a typed im
   await expect(hint(page)).toHaveText('A folder under the scan root, such as berite.');
 });
 
-test('RG-02 one line: it is offered beside a local image, and the API gets its full name', async ({ page }) => {
-  const { posted } = await stub(page, on(['tools/api:v2.*']), [scan(5, null, { image: `${HOST}/tools/old:1` }), scan(4, null, { type: 'scan', image: 'alpine:3.20.3' })]);
+test('RG-02 the lines are offered beside a local image, also one without a project, and the API gets the full name', async ({ page }) => {
+  const { posted } = await stub(page, on(['tools/api:v2.*', 'web:v1']), [scan(5, null, { image: `${HOST}/tools/old:1` }), scan(4, null, { type: 'scan', image: 'alpine:3.20.3' })]);
   await imageForm(page);
-  await expect(list(page).locator('option')).toHaveText(['In this host’s Docker…', 'tools/api:v2.*']);
+  await expect(list(page).locator('option')).toHaveText(['In this host’s Docker…', 'tools/api:v2.*', 'web:v1']);
   await expect(list(page).locator('optgroup')).toHaveAttribute('label', HOST);
   // first a local one: the same field as without a registry, and what the hint says is still true
   await expect(hint(page)).toContainText('Berite never pulls one.');
@@ -107,7 +107,11 @@ test('RG-02 one line: it is offered beside a local image, and the API gets its f
   await expect(hint(page)).toHaveText(`Berite downloads this image from ${HOST} as a file and never starts it. It takes the newest tag that matches v2.*.`);
   await start(page).click();
   await expect(page.locator('.live')).toHaveText(`Scan 77 of ${HOST}/tools/api:v2.* is queued.`);
-  expect(posted).toEqual([{ image: 'alpine:3.20.3' }, { image: `${HOST}/tools/api:v2.*` }]);
+  await list(page).selectOption('web:v1');
+  await expect(hint(page)).toHaveText(`Berite downloads this image from ${HOST} as a file and never starts it.`);
+  await start(page).click();
+  await expect(page.locator('.live')).toHaveText(`Scan 77 of ${HOST}/web:v1 is queued.`);
+  expect(posted).toEqual([{ image: 'alpine:3.20.3' }, { image: `${HOST}/tools/api:v2.*` }, { image: `${HOST}/web:v1` }]);
   // another mode leaves nothing of it behind
   await page.getByRole('button', { name: 'Directory' }).click();
   await expect(page.getByLabel('Directory', { exact: true }).and(page.locator('input'))).toBeVisible();
@@ -253,11 +257,11 @@ test('RG-09 the same image again: a link to the full scan, only once the package
 
 // [class, what happened, what to do]
 const ERRORS: [string, RegExp, RegExp][] = [
-  ['registry_auth', /^Harbor refused the login, so nothing was downloaded\. Check in Harbor when the robot account expires, then its password and permissions\./, /Set the new login in BERITE_SCAN_REGISTRY_USER and BERITE_SCAN_REGISTRY_PASSWORD, run docker compose up -d, then scan again\./],
-  ['registry_unreachable', /^Harbor could not be reached/, /Check that it is running and that BERITE_SCAN_REGISTRY_URL is right/],
-  ['registry_cert', /^Harbor’s certificate isn’t trusted/, /set BERITE_SCAN_REGISTRY_CA_FILE to its CA/],
-  ['registry_not_configured', /^Berite isn’t set up to scan this image/, /BERITE_SCAN_REGISTRY_IMAGES has its line.*login.*COMPOSE_PROFILES has registry/],
-  ['image_missing', /^Harbor has no such repository or tag, or no tag matches the pattern\./, /Push the image, or correct its line in BERITE_SCAN_REGISTRY_IMAGES\. The next scan looks for it again\./],
+  ['registry_auth', /^The registry refused the login, so nothing was downloaded\. Check there whether the login has expired or was deleted, then its password and permissions\./, /Set the new login in BERITE_SCAN_REGISTRY_USER and BERITE_SCAN_REGISTRY_PASSWORD, run docker compose up -d, then scan again\./],
+  ['registry_unreachable', /^The registry could not be reached/, /Check that it is running and that BERITE_SCAN_REGISTRY_URL is right/],
+  ['registry_cert', /^The registry’s certificate isn’t trusted/, /set BERITE_SCAN_REGISTRY_CA_FILE to its CA/],
+  ['registry_not_configured', /^Berite isn’t set up to scan this image/, /BERITE_SCAN_REGISTRY_IMAGES has its line \(a pattern like v2\.\* works only on Harbor, Gitea and Forgejo\), .*login.*COMPOSE_PROFILES has registry/],
+  ['image_missing', /^The registry has no such image or tag, or no tag matches the pattern\./, /Push the image, or correct its line in BERITE_SCAN_REGISTRY_IMAGES\. The next scan looks for it again\./],
   ['image_too_large', /^The image is over the size or file limit/, /Raise the limits or push a smaller image\. The next scan picks it up\./],
   ['image_unsupported', /^Berite can’t read this image/, /Push it again with gzip layers\. The next scan picks it up\./],
 ];
@@ -281,14 +285,14 @@ test('RG-10 each failure: what happened, what to do, that the findings stay open
 test('RG-11 a failure without a message has no empty reason, and a local image keeps its own words', async ({ page }) => {
   await stub(page, OFF, [failed(40, 'registry_auth'), { ...failed(41, 'image_missing'), type: 'scan', image: 'alpine:3.20.3', registry: null }]);
   await signIn(page, '#/scans/40');
-  await expect(panel(page)).toContainText('Harbor refused the login');
+  await expect(panel(page)).toContainText('The registry refused the login');
   await expect(panel(page)).not.toContainText('Reason');
   await page.goto('/app/#/scans/41');
   await expect(panel(page)).toHaveText('The image was no longer in this host’s Docker when the scan started. Pull or build it again, then scan again.');
 });
 
 test('RG-13 the scans list: the image without its host, the tag and digest under it, never cut beside the open menu or on a phone', async ({ page }) => {
-  await stub(page, on(['tools/api:v2.*']), [failed(3, 'registry_auth'), scan(2, { tag: 'v2.7', digest: DIGEST }), scan(1, { digest: DIGEST })]);
+  await stub(page, on(['tools/api:v2.*']), [failed(3, 'registry_auth'), scan(2, { tag: 'v2.7', digest: DIGEST }), scan(1, { digest: DIGEST }), scan(0, null, { image: `${HOST}/web:v1` })]);
   await page.addInitScript(() => localStorage.setItem('berite.rail', 'open'));
   await signIn(page, '#/scans');
   await ready(page);
@@ -299,6 +303,7 @@ test('RG-13 the scans list: the image without its host, the tag and digest under
   await expect(cell(2).locator('.path')).toHaveAttribute('title', `${HOST}/tools/api:v2.*`);
   await expect(cell(2).locator('.sub')).toHaveText('v2.7 · 1d4c5e6f7a8b');
   await expect(cell(1).locator('.sub')).toHaveText('1d4c5e6f7a8b');
+  await expect(cell(0).locator('.path')).toHaveText('web:v1'); // a registry can have names without a project
   for (const width of [1440, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await cell(2).locator('.path').evaluate((e) => e.scrollWidth - e.clientWidth), `not cut at ${width}`).toBeLessThanOrEqual(0);

@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -52,14 +53,15 @@ const (
 	ociLayer  = "application/vnd.oci.image.layer.v1.tar+gzip"
 )
 
-// harbor is a small registry with Harbor's login, artifact list and answers, behind a proxy that lets through only
-// the hosts in routes, as in production.
+// harbor is a small registry with Harbor's login, artifact list and answers, or Gitea's, behind a proxy that lets through
+// only the hosts in routes, as in production.
 type harbor struct {
 	t                 *testing.T
 	user, pass, token string
 	dir, ca, proxy    string
 	addr              string // the server's own address
 	public            bool   // its projects are public: a wrong login gets in, as nobody's does
+	challenge         string // WWW-Authenticate; Harbor's if empty
 	certs             []tls.Certificate
 
 	mu        sync.Mutex
@@ -68,6 +70,7 @@ type harbor struct {
 	manifests map[string]stored // "repository:tag" and "repository@digest"
 	blobs     map[string][]byte
 	artifacts map[string][]artifactJSON
+	versions  map[string][]versionJSON                          // Gitea's list, by owner
 	hook      func(w http.ResponseWriter, r *http.Request) bool // a test's own answers; true = answered
 }
 
@@ -87,6 +90,14 @@ type artifactJSON struct {
 	PushTime string    `json:"push_time"`
 	Tags     []tagJSON `json:"tags"`
 	Extra    string    `json:"extra_attrs,omitempty"` // Harbor puts the image's config here, labels included
+}
+
+// versionJSON is an entry of Gitea's list: a tag, or an image pushed without one.
+type versionJSON struct {
+	Type      string `json:"type"`
+	Name      string `json:"name"`
+	Version   string `json:"version"`
+	CreatedAt string `json:"created_at,omitempty"`
 }
 
 type desc struct {
@@ -174,7 +185,7 @@ func (h *harbor) connect(w http.ResponseWriter, r *http.Request) {
 
 func (h *harbor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
-	if r.URL.Path != "/v2/" && r.URL.Path != "/service/token" {
+	if r.URL.Path != "/v2/" && !strings.HasSuffix(r.URL.Path, "/token") {
 		h.reqs = append(h.reqs, r.Method+" "+r.URL.EscapedPath())
 	}
 	hook := h.hook
@@ -191,9 +202,14 @@ func (h *harbor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	gitea := strings.Contains(h.challenge, "/v2/token")
+	if token := strings.HasSuffix(r.URL.Path, "/token"); token && !loggedIn && (gitea || !r.URL.Query().Has("scope")) {
+		http.Error(w, `{"errors":[{"code":"UNAUTHORIZED"}]}`, http.StatusUnauthorized)
+		return
+	}
 	loggedIn = loggedIn || h.public
 	switch {
-	case r.URL.Path == "/service/token": // Harbor answers 200 to a wrong password too: its token then opens only what is public
+	case strings.HasSuffix(r.URL.Path, "/token"): // for an image Harbor answers 200 to a wrong password too: its token then opens only what is public
 		tok := h.token
 		if !loggedIn {
 			tok = "nothing"
@@ -204,9 +220,13 @@ func (h *harbor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"errors":[{"code":"UNAUTHORIZED"}]}`, http.StatusUnauthorized)
 			return
 		}
+		if gitea {
+			h.listGitea(w, r)
+			return
+		}
 		h.list(w, r)
 	case r.Header.Get("Authorization") != "Bearer "+h.token:
-		w.Header().Set("WWW-Authenticate", `Bearer realm="https://`+host+`/service/token",service="harbor-registry"`)
+		w.Header().Set("WWW-Authenticate", cmp.Or(h.challenge, `Bearer realm="https://`+host+`/service/token",service="harbor-registry"`))
 		http.Error(w, `{"errors":[{"code":"UNAUTHORIZED"}]}`, http.StatusUnauthorized)
 	case r.URL.Path == "/v2/":
 	case strings.Contains(r.URL.Path, "/manifests/"):
@@ -263,6 +283,30 @@ func (h *harbor) list(w http.ResponseWriter, r *http.Request) {
 	}
 	from := min((page-1)*size, len(all))
 	w.Header().Set("X-Total-Count", fmt.Sprint(len(all)))
+	json.NewEncoder(w).Encode(all[from:min(from+size, len(all))])
+}
+
+// listGitea is the list of Gitea and Forgejo: an entry per tag of every package with q in its name, at most 50 per page.
+func (h *harbor) listGitea(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	owner, ok := strings.CutPrefix(r.URL.Path, "/api/v1/packages/")
+	if !ok || strings.Contains(owner, "/") || q.Get("type") != "container" {
+		http.Error(w, "404 page not found", http.StatusNotFound)
+		return
+	}
+	var page, size int
+	fmt.Sscan(q.Get("page"), &page)
+	fmt.Sscan(q.Get("limit"), &size)
+	all := []versionJSON{}
+	h.mu.Lock()
+	for _, v := range h.versions[owner] {
+		if strings.Contains(v.Name, q.Get("q")) {
+			all = append(all, v)
+		}
+	}
+	h.mu.Unlock()
+	size = min(size, 50)
+	from := min((page-1)*size, len(all))
 	json.NewEncoder(w).Encode(all[from:min(from+size, len(all))])
 }
 
@@ -482,7 +526,7 @@ func TestLine(t *testing.T) {
 	if a := h.run("tools/app"); a.Error != "registry_not_configured" || !strings.Contains(a.Message, "names no tag") {
 		t.Errorf("a bare repository gave %+v", a)
 	}
-	for _, line := range []string{"", "app:1", "tools/app:", "tools/../app:1", "tools/app:v[12]", `tools/app:v\*`, "tools/app:a/b", "Tools/app:1",
+	for _, line := range []string{"", "/app:1", "tools/app:", "tools/../app:1", "tools/app:v[12]", `tools/app:v\*`, "tools/app:a/b", "Tools/app:1",
 		"tools/app@" + digestOf(nil), "tools/app:1 ", "tools//app:1", "tools/app:" + strings.Repeat("a", 129), strings.Repeat("é", 1000)} {
 		if a := h.run(line); a.Error != "registry_not_configured" {
 			t.Errorf("%q gave %+v", line, a)
@@ -505,6 +549,8 @@ func TestLine(t *testing.T) {
 	if len(h.reqs) > 0 {
 		t.Errorf("a refused setting must send nothing: %q", h.reqs)
 	}
+	h.image("app", "1", "linux", "amd64")
+	h.want(h.run("app:1"), "") // Azure has images without a project
 }
 
 func TestKnownDigest(t *testing.T) {
@@ -750,41 +796,45 @@ func TestLoginHost(t *testing.T) {
 	h.image("tools/app", "1", "linux", "amd64")
 	h.routes[storage+":443"] = h.addr
 	var got []string
-	realm, moved := "", ""
+	realm := ""
 	h.on("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.Host == storage {
 			got = append(got, r.Header.Get("Authorization"))
 		}
-		if _, _, basic := r.BasicAuth(); basic && r.Host == host { // the login is right, only the way to a token isn't
-			return
-		}
-		if r.Host == host && moved != "" {
-			http.Redirect(w, r, moved, http.StatusTemporaryRedirect)
-			return
-		}
 		w.Header().Set("WWW-Authenticate", `Bearer realm="`+realm+`",service="x"`)
 		w.WriteHeader(http.StatusUnauthorized)
 	})
-	for _, c := range [][2]string{{"https://" + storage + "/token", ""}, {"https://" + host + "@" + storage + "/token", ""}, {"https://" + host + ":8443/token", ""},
-		{"https://" + storage + "/token", "https://" + storage + "/v2/"}} {
-		realm, moved = c[0], c[1]
+	for _, realm = range []string{"https://" + storage + "/token", "https://" + host + "@" + storage + "/token", "https://" + host + ":8443/token"} {
 		if a := h.run("tools/app:1"); a.Error != "registry_unreachable" || !strings.Contains(a.Message, "asks for the login at") {
-			t.Errorf("%q gave %+v", c, a)
+			t.Errorf("%q gave %+v", realm, a)
 		}
 	}
-	if s := strings.Join(got, ""); s != "" {
-		t.Errorf("another host got the login: %q", got)
-	}
-	// a redirect of the login check isn't followed, not even without the login
-	got = nil
-	h.on("GET /", func(w http.ResponseWriter, r *http.Request) {
-		if r.Host == storage {
-			got = append(got, r.URL.Path)
+	realm = "http://" + host + "/token" // the proxy complains if it is followed
+	h.want(h.run("tools/app:1"), "registry_unreachable")
+	// no redirect is followed on the way to a token, not even without the login or to the same host
+	var asked []string // what the registry was asked for
+	for _, from := range []string{"/v2/", "/token"} {
+		for _, to := range []string{"https://" + storage + "/token", "https://" + host + "/elsewhere"} {
+			asked = nil
+			h.on("GET /", func(w http.ResponseWriter, r *http.Request) {
+				if r.Host == storage {
+					got = append(got, r.URL.Path)
+				}
+				asked = append(asked, r.URL.Path)
+				if r.URL.Path == from {
+					http.Redirect(w, r, to, http.StatusTemporaryRedirect)
+					return
+				}
+				w.Header().Set("WWW-Authenticate", `Bearer realm="https://`+host+`/token",service="x"`)
+				w.WriteHeader(http.StatusUnauthorized)
+			})
+			if a := h.run("tools/app:1"); a.Error != "registry_unreachable" || !strings.Contains(a.Message, host+" answered HTTP 307") || asked[len(asked)-1] != from {
+				t.Errorf("a redirect from %s to %s gave %+v after %q", from, to, a, asked)
+			}
 		}
-		http.Redirect(w, r, "https://"+storage+"/v2/", http.StatusTemporaryRedirect)
-	})
-	if a := h.run("tools/app:1"); a.Error != "registry_unreachable" || !strings.Contains(a.Message, host+" answered HTTP 307") || len(got) > 0 {
-		t.Errorf("a redirected login check gave %+v, and the other host saw %q", a, got)
+	}
+	if len(got) > 0 {
+		t.Errorf("the other host was asked: %q", got)
 	}
 	// the same address, written with its port
 	h.hook = nil
@@ -906,6 +956,7 @@ func TestAnswers(t *testing.T) {
 		{"502 everywhere", "", text(502, "text/html", page), "registry_unreachable"},
 		{"no registry there", "GET /v2/", text(404, "text/html", page), "registry_unreachable"}, // image_missing would mean the login works
 		{"login check 403", "GET /v2/", text(403, "application/json", lie), "registry_auth"},
+		{"no token there", "GET /service/token", text(404, "text/html", page), "registry_unreachable"}, // the same
 		{"login check 500", "GET /v2/", text(500, "application/json", lie), "registry_unreachable"},
 		{"token refused", "GET /service/token", text(401, "application/json", lie), "registry_auth"},
 		{"token page", "GET /service/token", text(200, "text/html", page), "registry_unreachable"},
@@ -945,6 +996,154 @@ func TestWrongLogin(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The headers of Gitea, Forgejo and GitLab. GitLab's names the same service.
+const (
+	giteaChallenge  = `Bearer realm="https://` + host + `/v2/token",service="container_registry",scope="*"` // Forgejo's too
+	gitlabChallenge = `Bearer realm="https://` + host + `/jwt/auth",service="container_registry"`
+)
+
+func TestGitea(t *testing.T) {
+	h := newHarbor(t)
+	h.challenge = giteaChallenge
+	const repo = "tools/team/api"
+	old, moved := h.image(repo, "v2.9", "linux", "amd64"), h.image(repo, "v2.0", "linux", "amd64")
+	tag := func(name, version string, pushed int) versionJSON {
+		return versionJSON{"container", name, version, ago(pushed)}
+	}
+	signature := strings.Replace(moved.Digest, ":", "-", 1)
+	h.versions = map[string][]versionJSON{"tools": {
+		tag("team/api", signature, 0), tag("team/api", signature+".sig", 0), tag("team/api", "sha256:"+strings.Repeat("a", 64), 0),
+		tag("team/api-old", "v2.7", 1), tag("my/team/api", "v2.8", 1), // q finds these too
+		tag("team/api", "v2.9", 10), tag("team/api", "v21", 5),
+	}}
+	for i := range 60 {
+		h.versions["tools"] = append(h.versions["tools"], tag("team/api", fmt.Sprint("nightly-", i), 20+i))
+	}
+	h.versions["tools"] = append(h.versions["tools"], tag("team/api", "v2.0", 2)) // on the second page, moved last
+	pushed := h.versions["tools"][len(h.versions["tools"])-1].CreatedAt
+
+	for _, pattern := range []string{"v2.*", "V2.*"} { // both servers keep tags in lower case
+		h.reqs = nil
+		a := h.run(repo + ":" + pattern)
+		if a.Tag != "v2.0" || a.Digest != moved.Digest || a.Error != "" {
+			t.Errorf("%s gave %+v, want the tag pushed last, v2.0", pattern, a)
+		}
+		if got, err := time.Parse(time.RFC3339, a.PushedAt); err != nil || got.UTC().Format("2006-01-02T15:04:05.000Z") != pushed {
+			t.Errorf("pushed_at %q, want %s", a.PushedAt, pushed)
+		}
+		if h.count("HEAD ") != 1 || h.count("GET /api/v1/") != 3 || h.count("GET /api/") != 3 {
+			t.Errorf("want three pages of Gitea's list and one HEAD: %q", h.reqs)
+		}
+	}
+	if a := h.run(repo + ":*"); a.Tag != "v2.0" { // the signatures and the image without a tag are newer
+		t.Errorf("* gave %+v, want v2.0", a)
+	}
+	if a := h.run(repo+":v2.*", "-known", moved.Digest); !a.Unchanged || a.Tag != "v2.0" {
+		t.Errorf("a known digest gave %+v", a)
+	}
+	if a := h.run(repo + ":v2.9"); a.Digest != old.Digest || a.PushedAt != "" {
+		t.Errorf("a named tag gave %+v", a)
+	}
+	h.want(h.run(repo+":v3*"), "image_missing")
+	h.want(h.run("tools/gone:*"), "image_missing")
+
+	delete(h.manifests, repo+":v2.0") // deleted after the list was read
+	h.want(h.run(repo+":v2.*"), "image_missing")
+
+	for name, list := range map[string][]versionJSON{
+		"no push time": {{"container", "app", "1", ""}}, "odd tag": {tag("app", "1\n"+h.pass, 1)},
+		"time JSON can't hold": {{"container", "app", "1", "2026-01-01T00:00:00+24:00"}}} {
+		h.versions["tools"] = list
+		if a := h.run("tools/app:*"); a.Error != "registry_unreachable" {
+			t.Errorf("%s gave %+v", name, a)
+		}
+	}
+	h.versions["tools"] = slices.Repeat([]versionJSON{tag("app", "1", 1)}, 5001)
+	if a := h.run("tools/app:*"); a.Error != "registry_not_configured" || !strings.Contains(a.Message, "name one tag") {
+		t.Errorf("5,001 tags gave %+v", a)
+	}
+	// the limits hold for a server that never ends its list, sends too much, or nothing
+	for name, c := range map[string]struct {
+		answer    http.HandlerFunc
+		class, in string
+		asked     int
+	}{
+		"endless":   {func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "["+strings.Repeat("{},", 49)+"{}]") }, "registry_not_configured", "over 5000 tags", 101},
+		"long page": {func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "["+strings.Repeat(" ", 4<<20)+"]") }, "registry_unreachable", "too big", 1},
+		"hangs":     {func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, "registry_unreachable", "limit of 2s", 1},
+		"redirect":  {func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/user/login", http.StatusSeeOther) }, "registry_unreachable", "HTTP 303", 1},
+	} {
+		h.reqs = nil
+		h.on("GET /api/v1/", c.answer)
+		limit := "20s"
+		if name == "hangs" {
+			limit = "2s"
+		}
+		if a := h.run("tools/app:*", "-timeout", limit); a.Error != c.class || !strings.Contains(a.Message, c.in) || len(h.reqs) != c.asked {
+			t.Errorf("%s gave %+v after %d requests, want %s after %d", name, a, len(h.reqs), c.class, c.asked)
+		}
+	}
+	h.hook = nil
+
+	h.versions["tools"] = []versionJSON{tag("team/api", "v2.9", 1)}
+	wrong := h.file("wrong.json", []byte(`{"username":"`+h.user+`","password":"`+random()+`"}`))
+	for _, h.public = range []bool{false, true} {
+		for _, line := range []string{repo + ":v2.9", repo + ":v2.*"} {
+			h.reqs = nil
+			h.want(h.run(line, "-login", wrong), "registry_auth")
+			if len(h.reqs) > 0 {
+				t.Errorf("public %t, %s: a refused login went on to %q", h.public, line, h.reqs)
+			}
+		}
+	}
+	h.on("GET /api/v1/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }) // a token without read:package
+	h.want(h.run(repo+":v2.*"), "registry_auth")
+}
+
+// Whose list a pattern is looked up in.
+func TestKind(t *testing.T) {
+	h := newHarbor(t)
+	for _, c := range [][2]string{{"", "GET /api/v2.0/"}, {giteaChallenge, "GET /api/v1/packages/"},
+		{strings.Replace(giteaChallenge, "/v2/token", "/git/v2/token", 1), "GET /api/v1/packages/"}} { // Forgejo's with a path in ROOT_URL
+		h.challenge, h.reqs = c[0], nil
+		h.want(h.run("tools/app:*"), "image_missing")
+		if h.count("GET /api/") != 1 || h.count(c[1]) != 1 {
+			t.Errorf("%q asked %q, want %s", c[0], h.reqs, c[1])
+		}
+	}
+	// any other registry has no list Berite knows: the pattern is the reason, not the image or the login
+	h.on("GET /jwt/auth", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"token":"`+h.token+`"}`) })
+	for _, c := range []string{gitlabChallenge, strings.Replace(giteaChallenge, "container_registry", "other", 1)} {
+		h.challenge, h.reqs = c, nil
+		if a := h.run("tools/app:*"); a.Error != "registry_not_configured" || !strings.Contains(a.Message, "name one tag") || h.count("GET /api/") != 0 {
+			t.Errorf("%q gave %+v and asked %q", c, a, h.reqs)
+		}
+	}
+}
+
+// A registry that takes the login itself, without tokens.
+func TestBasicRegistry(t *testing.T) {
+	h := newHarbor(t)
+	h.image("tools/app", "1", "linux", "amd64")
+	hits := 0
+	h.hook = func(w http.ResponseWriter, r *http.Request) bool {
+		if user, pass, _ := r.BasicAuth(); user != h.user || pass != h.pass {
+			w.Header().Set("WWW-Authenticate", `Basic realm="registry"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return true
+		}
+		hits++
+		r.Header.Set("Authorization", "Bearer "+h.token)
+		return false
+	}
+	h.want(h.run("tools/app:1"), "")
+	hits, h.reqs = 0, nil
+	h.want(h.run("tools/app:1", "-login", h.file("wrong.json", []byte(`{"username":"a","password":"b"}`))), "registry_auth")
+	if hits > 0 || len(h.reqs) > 0 {
+		t.Errorf("a refused login went on to %q", h.reqs)
 	}
 }
 

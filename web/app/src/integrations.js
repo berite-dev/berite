@@ -110,13 +110,13 @@ export const INTEGRATIONS = [
     make: 'Make a read-only service account for Berite in the cluster. Save its token and the cluster’s CA as files.',
     renew: 'Make a new token for Berite’s service account in the cluster, and save it as a file.',
     env: ['BERITE_K8S_URL', 'BERITE_K8S_CLUSTER', 'BERITE_K8S_TOKEN_FILE', 'BERITE_K8S_CA_FILE'], login: ['BERITE_K8S_TOKEN_FILE'], ca: 'BERITE_K8S_CA_FILE' },
-  { id: 'harbor', sec: 'registry', name: 'Harbor', text: 'Scans the images you list from your Harbor.', docs: 'use/registries', read: harbor,
-    make: 'Make a robot account in the Harbor project. Set the expiry date and note it down. Tick two permissions and no others: Pull in the row Repository, and List in the row Artifact.',
-    renew: 'In Harbor, check the expiry date of the robot account first, then its two permissions. After a change there, only scan again. If both are right, give the account a new secret.',
+  { id: 'registry', sec: 'registry', name: 'Container registry', text: 'Scans the images you list. Works with Harbor, Gitea, Forgejo, Azure and Oracle registries.', docs: 'use/registries', read: registry,
+    make: 'Harbor: make a robot account in the project and note its expiry date. Tick two permissions and no others: Pull in the row Repository, and List in the row Artifact.\nGitea or Forgejo: make a token with only `read:package`, for a user who can read the images. It doesn’t expire.\nAzure or Oracle: make a login that may only pull.',
+    renew: 'Harbor: check the robot account’s expiry date first, then its two permissions. After a change there, only scan again. If both are right, give it a new secret.\nGitea or Forgejo: the token doesn’t expire. Check that its user can read the images, then make a new one with only `read:package`.\nAzure or Oracle: make a new login that may only pull.',
     env: ['BERITE_SCAN_REGISTRY_URL', 'BERITE_SCAN_REGISTRY_IMAGES', 'BERITE_SCAN_REGISTRY_USER', 'BERITE_SCAN_REGISTRY_PASSWORD'], login: ['BERITE_SCAN_REGISTRY_USER', 'BERITE_SCAN_REGISTRY_PASSWORD'],
     notes: {
-      BERITE_SCAN_REGISTRY_IMAGES: 'In `BERITE_SCAN_REGISTRY_IMAGES`, list each image as `<project>/<repository>:<tag>`, without Harbor’s address, for example `tools/app:stable,tools/api:v2.*`. Name the tag you deploy.',
-      BERITE_SCAN_REGISTRY_USER: 'In `BERITE_SCAN_REGISTRY_USER`, put the robot’s name in single quotes, for example `\'robot$tools+berite\'`. Without them, Compose reads `$tools` as a variable and cuts the name to `robot+berite`, and Harbor refuses the login.',
+      BERITE_SCAN_REGISTRY_IMAGES: 'In `BERITE_SCAN_REGISTRY_IMAGES`, list each image by its full name in lower case and its tag, without the registry’s address, for example `tools/app:stable,tools/api:v2.*`. Name the tag you deploy. A pattern like `v2.*` works only on Harbor, Gitea and Forgejo.',
+      BERITE_SCAN_REGISTRY_USER: 'Harbor: in `BERITE_SCAN_REGISTRY_USER`, put the robot’s name in single quotes, for example `\'robot$tools+berite\'`. Without them, Compose cuts it to `robot+berite`.\nGitea or Forgejo: the token goes into `BERITE_SCAN_REGISTRY_PASSWORD`.',
     },
     profile: 'registry', on: [], ca: 'BERITE_SCAN_REGISTRY_CA_FILE', storage: 'BERITE_SCAN_REGISTRY_STORAGE_URL' },
   { id: 'model', sec: 'ai', name: 'Your model server', text: 'Explains a finding and suggests a fix.', docs: 'use/ai-assist', read: model,
@@ -262,25 +262,25 @@ function cloud(i, d) {
   return connected(d, ranAt(last), `last scan ${day(last).slice(0, 10)}`, facts, undefined, 'The next scan checks them.')
 }
 
-function harbor(i, d) {
+function registry(i, d) {
   const r = d.registry
   if (r?.host === undefined || !r.lines) return lost(d, 'registry')
   if (!r.host) return off()
-  // done, or an image refused: Harbor let the scan in. registry_*: it didn't. Any other failure says nothing about Harbor
+  // done, or an image refused: the registry let the scan in. registry_*: it didn't. Any other failure says nothing about it
   const told = r.lines.filter((l) => l.status === 'done' || /^(registry|image)_/.test(l.error)).sort((a, b) => Date.parse(b.finished_at) - Date.parse(a.finished_at))
-  // the address is the same for every line, so the newest scan counts; but a robot account can lack one project or permission,
+  // the address is the same for every line, so the newest scan counts; but a login can lack one project or permission,
   // so a line refused since the last start isn't hidden by another one that works
   const last = told.find((l) => /_(auth|configured)$/.test(l.error) && !(Date.parse(l.finished_at) < lastStart(d))) ?? told[0]
   const broken = last?.error?.startsWith('registry_') ? last.error : null, bad = r.lines.filter((l) => l.status === 'failed').length
   const facts = [['Address', r.host], ['Login', token(r.login_set, broken)], ['Images', `${r.lines.length}${bad ? `, the last scan of ${bad} failed` : ''}`],
     last && [last.status === 'failed' ? 'Last scan failed' : 'Last scan', `${last.image.replace(`${r.host}/`, '')}, ${when(last.finished_at)}`]]
-  if (!r.lines.length) return attention('no image listed', 'Berite has Harbor’s address, but no image to scan.', facts, { env: ['BERITE_SCAN_REGISTRY_IMAGES'] })
-  if (r.login_set === false) return attention('no login', 'The worker has no login for Harbor. Set BERITE_SCAN_REGISTRY_USER and BERITE_SCAN_REGISTRY_PASSWORD, then run docker compose up -d.', facts, { text: i.make, env: i.login })
+  if (!r.lines.length) return attention('no image listed', 'Berite has the registry’s address, but no image to scan.', facts, { env: ['BERITE_SCAN_REGISTRY_IMAGES'] })
+  if (r.login_set === false) return attention('no login', 'The worker has no login for the registry. Set BERITE_SCAN_REGISTRY_USER and BERITE_SCAN_REGISTRY_PASSWORD, then run docker compose up -d.', facts, { text: i.make, env: i.login })
   if (r.login_set == null) return unchecked(NO_WORKER, 'No worker has reported yet, so it isn’t known whether the login is set.', facts)
   if (!last) return unchecked('login set', 'Login set. Berite can’t check it before the first scan.', facts)
   // Compose stops the old worker before the new one starts, so a scan that ended since the start used today's settings
   if (broken) return attention(short(broken, 'the last scan failed'), errorText(broken, 'registry'), facts, fix(i, broken, i.login), last.message, restarted(d, last.finished_at, 'scan'))
-  return connected(d, last.finished_at, plural(r.lines.length, 'image'), facts, 'Harbor let the last scan in.', 'The next scan checks them.')
+  return connected(d, last.finished_at, plural(r.lines.length, 'image'), facts, 'The registry let the last scan in.', 'The next scan checks them.')
 }
 
 function model(i, d) {

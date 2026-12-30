@@ -28,7 +28,7 @@ const steps = computed(() => {
   const { id, sec, name, state, fix, make, pick, notes, profile, on, env, replaces } = props.of
   const isNew = state === 'off', w = isNew ? 0 : fix ? (fix.text ? 1 : 2) : 3
   const names = fix?.env ?? env, values = names.map((e) => SETTINGS[e]).filter(Boolean)
-  if (how.value === 'helm' && names.some((e) => SETTINGS[e] === null)) return [{ text: `Not possible yet: Berite on Kubernetes can’t scan images from ${name}.` }]
+  if (how.value === 'helm' && names.some((e) => SETTINGS[e] === null)) return [{ text: 'Not possible yet: Berite on Kubernetes can’t scan images from a registry.' }]
   const lines = (list) => list.map((e) => `${e}=`)
   const block = (kind, copy) => {
     const say = copy.length > 1 ? SAY[kind][w].replace(/this (line|file|Helm value)/, 'these $1s') : SAY[kind][w]

@@ -31,7 +31,7 @@ const count = (f) => integrations.value.filter((i) => matches(i, f)).length
 const term = ref('')
 const found = computed(() => {
   const t = term.value.trim().toLowerCase()
-  return (integrations.value ?? []).filter((i) => matches(i, filter.value) && `${i.name} ${SECTIONS.find(([id]) => id === i.sec)[1]}`.toLowerCase().includes(t))
+  return (integrations.value ?? []).filter((i) => matches(i, filter.value) && `${i.name} ${i.text} ${SECTIONS.find(([id]) => id === i.sec)[1]}`.toLowerCase().includes(t))
 })
 const inUse = (i) => ['attention', 'connected', 'unchecked'].includes(i.state)
 const groups = computed(() => [

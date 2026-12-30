@@ -64,13 +64,13 @@ func outbound(gitTokens map[string]bool, gitHosts []GitHost, clouds map[string][
 	return out
 }
 
-// Registry is the Harbor that registry images are downloaded from (registry.go).
+// Registry is the Harbor, Gitea or Forgejo that registry images are downloaded from (registry.go).
 type Registry struct {
 	Hosts []string // its host, then its storage's; empty = off
 	URL   string   // BERITE_SCAN_REGISTRY_URL as https://<host>[:port], host lower case
 	name  string   // what its images' names start with: the host, and the port unless it is 443
-	lines []string // BERITE_SCAN_REGISTRY_IMAGES: project/repository:tag, where the tag may be a pattern
-	// Worker only (RegistryLogin): the robot's login, the path of a private CA, the download sandbox's network and proxy.
+	lines []string // BERITE_SCAN_REGISTRY_IMAGES: project/image:tag, where the tag may be a pattern
+	// Worker only (RegistryLogin): the login, the path of a private CA, the download sandbox's network and proxy.
 	user, password, ca, network, proxy string
 }
 
@@ -80,9 +80,9 @@ func NewRegistry(getenv func(string) string) (Registry, error) {
 	var r Registry
 	for _, k := range []string{"BERITE_SCAN_REGISTRY_URL", "BERITE_SCAN_REGISTRY_STORAGE_URL"} {
 		if getenv(k) == "" {
-			break // without Harbor the proxy denies the storage host too
+			break // without a registry the proxy denies the storage host too
 		}
-		h, err := forgeHost("harbor", k, getenv(k), "")
+		h, err := forgeHost("registry", k, getenv(k), "")
 		if err != nil {
 			return Registry{}, err
 		}
@@ -99,7 +99,7 @@ func NewRegistry(getenv func(string) string) (Registry, error) {
 // outbound is GET /v1/outbound's lines for it: fetch-proxy allows exactly these hosts.
 func (r Registry) outbound() (out []destination) {
 	for _, h := range r.Hosts {
-		out = append(out, destination{Host: h, Feature: "Harbor image downloads (when COMPOSE_PROFILES has registry)"})
+		out = append(out, destination{Host: h, Feature: "Registry image downloads (when COMPOSE_PROFILES has registry)"})
 	}
 	return out
 }

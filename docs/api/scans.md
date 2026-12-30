@@ -13,7 +13,7 @@ revision_date: 2026-12-30
 | `path` | A folder under the scan root, relative or absolute | `{"path":"myrepo"}` |
 | `include_untracked` | With `path`: also files Git doesn't track (default `false`) | `{"path":"myrepo","include_untracked":true}` |
 | `repo_id`, `ref` | A [registered repository](repos.md) at a branch, tag or commit (the full 40-character sha); no `ref` means the default branch | `{"repo_id":1,"ref":"main"}` |
-| `image` | An image in the server's Docker, or a line of `BERITE_SCAN_REGISTRY_IMAGES` with Harbor's host in front ([images from Harbor](#images-from-harbor)) | `{"image":"alpine:3.20.3"}` |
+| `image` | An image in the server's Docker, or a line of `BERITE_SCAN_REGISTRY_IMAGES` with the registry's host in front ([images from a registry](#images-from-a-registry)) | `{"image":"alpine:3.20.3"}` |
 | `target` | An allow-listed web app | `{"target":"http://app:8080/"}` |
 | `cloud` | A cloud account (`aws`, `azure`, `gcp` or `oci`) or the [Kubernetes cluster](../use/kubernetes.md) (`kubernetes`) | `{"cloud":"aws"}` |
 
@@ -33,7 +33,7 @@ Errors you'll meet:
 | `400 {"error":"path does not exist"}` | No such folder under the scan root |
 | `400 {"error":"DAST disabled"}` | `BERITE_DAST_TARGETS` is empty |
 | `400 {"error":"no such image in this host's Docker; Berite scans local images only (docker pull it first)"}` | Pull or build the image first |
-| `400 {"error":"no such image in this host's Docker (docker pull it first), and no line of BERITE_SCAN_REGISTRY_IMAGES (written harbor.example.com/<line>)"}` | The same, on an install with Harbor. For an [image from Harbor](#images-from-harbor), send the line exactly as it is in the settings, with Harbor's host in front |
+| `400 {"error":"no such image in this host's Docker (docker pull it first), and no line of BERITE_SCAN_REGISTRY_IMAGES (written harbor.example.com/<line>)"}` | The same, on an install with a registry. For an [image from it](#images-from-a-registry), send the line exactly as it is in the settings, with the registry's host in front |
 | `400 {"error":"image must be an image reference (name[:tag][@sha256:…]) or an image ID (sha256:…), or a line of BERITE_SCAN_REGISTRY_IMAGES (written harbor.example.com/<line>)"}` | Not a valid image name, for example a pattern that isn't one of your lines |
 | `400 {"error":"cloud scanning not configured: set BERITE_AWS_ACCESS_KEY_ID and BERITE_AWS_SECRET_ACCESS_KEY for the worker"}` | See [Cloud accounts](../use/cloud-accounts.md) |
 | `429` with `Retry-After` | A cloud scan of that provider finished less than `BERITE_CLOUD_MIN_INTERVAL` ago |
@@ -120,9 +120,9 @@ An image scan's `crypto` field is its crypto inventory, and `findings_by_kind` c
 
 `crypto` is `null` for other scans, and when the crypto check couldn't run; then a coverage gap with check `crypto` says why. [Crypto findings](../use/crypto.md#with-the-api) explains each field.
 
-### Images from Harbor
+### Images from a registry
 
-To scan a line of `BERITE_SCAN_REGISTRY_IMAGES`, send its name: Harbor's host, a slash and the line, pattern included. The port is part of the host unless it is 443. [`GET /v1/registry`](meta.md#registry) lists the names.
+To scan a line of `BERITE_SCAN_REGISTRY_IMAGES`, send its name: the registry's host, a slash and the line, pattern included. The port is part of the host unless it is 443. [`GET /v1/registry`](meta.md#registry) lists the names.
 
 ```console
 $ curl -s -H "$auth" -H 'Content-Type: application/json' -d '{"image":"harbor.example.com/tools/api:v2.*"}' http://127.0.0.1:8080/v1/scans
@@ -156,13 +156,13 @@ A field Berite doesn't know is left out:
 | `same_as` | The id of the scan that read this same image. This scan downloaded nothing and [checked only the packages again](../use/registries.md#what-same-image-means) |
 | `message` | Why the scan failed. Part of it can come from the registry, so show it as plain text |
 
-A failed one, for a tag that isn't in Harbor:
+A failed one, for a tag that isn't in the registry:
 
 ```json
 "status": "failed",
 "error": "image_missing",
 "registry": {
-  "message": "not in Harbor, or a part of it is missing (HTTP 404): tools/web:stable"
+  "message": "not in the registry, or a part of it is missing (HTTP 404): tools/web:stable"
 }
 ```
 
@@ -170,7 +170,7 @@ A failed one, for a tag that isn't in Harbor:
 
 ### SBOM imports
 
-`type` is `scan` for a scan you started, `import` for a [SARIF import](imports.md#sarif), `sbom` for an [SBOM import](imports.md#sbom) and `registry` for an [image from Harbor](#images-from-harbor). An SBOM import's `path` is `sbom://` and the product, and its `sbom` field says what the file held (`null` for every other scan):
+`type` is `scan` for a scan you started, `import` for a [SARIF import](imports.md#sarif), `sbom` for an [SBOM import](imports.md#sbom) and `registry` for an [image from a registry](#images-from-a-registry). An SBOM import's `path` is `sbom://` and the product, and its `sbom` field says what the file held (`null` for every other scan):
 
 ```json
 "sbom": {

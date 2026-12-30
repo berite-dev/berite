@@ -44,7 +44,7 @@ test('answers without the fields the page needs read as not known, never as conn
     const states = Object.fromEntries(readStates(d).map((i) => [i.id, i.state]))
     assert.ok(Object.values(states).every((s) => s in MARKS), 'each state has its mark')
     assert.ok(!Object.values(states).includes('connected'))
-    for (const id of ['github', 'zulip', 'aws', 'harbor', 'model', 'mcp']) assert.equal(states[id], 'unknown', id)
+    for (const id of ['github', 'zulip', 'aws', 'registry', 'model', 'mcp']) assert.equal(states[id], 'unknown', id)
   }
 })
 

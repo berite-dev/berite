@@ -266,7 +266,7 @@ func TestOutboundProxies(t *testing.T) {
 	}{{"", "", 0}, {"", storage, 0}, {harbor, "", 1}, {harbor, storage, 2}} {
 		env := []string{"BERITE_SCAN_REGISTRY_URL=" + c.harbor, "BERITE_SCAN_REGISTRY_STORAGE_URL=" + c.storage}
 		reg, err := NewRegistry(envOf("BERITE_SCAN_REGISTRY_URL", c.harbor, "BERITE_SCAN_REGISTRY_STORAGE_URL", c.storage))
-		lines, hosts := filter(append(env, "BERITE_PROXY_ROLE=fetch")...), listed(reg.outbound(), "Harbor image downloads")
+		lines, hosts := filter(append(env, "BERITE_PROXY_ROLE=fetch")...), listed(reg.outbound(), "Registry image downloads")
 		if err != nil || len(lines) != c.n || len(hosts) != c.n {
 			t.Errorf("fetch %v: proxy %v, outbound %v, %v", env, lines, hosts, err)
 		} else if c.n > 0 {

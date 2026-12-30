@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Meta and outbound
@@ -69,7 +69,7 @@ With Matrix (a test install with its homeserver at `matrix.example.org:8443`), t
 
 ## Registry
 
-`GET /v1/registry` lists the [images Berite watches in Harbor](../use/registries.md) and how the last scan of each ended. It needs the token. While `BERITE_SCAN_REGISTRY_URL` is empty, and always on Kubernetes:
+`GET /v1/registry` lists the [images Berite watches in a registry](../use/registries.md) and how the last scan of each ended. It needs the token. While `BERITE_SCAN_REGISTRY_URL` is empty, and always on Kubernetes:
 
 ```console
 $ curl -s -H "$auth" http://127.0.0.1:8080/v1/registry
@@ -103,7 +103,7 @@ On, after three scans (a test install):
       "scan_id": 5,
       "status": "failed",
       "error": "image_missing",
-      "message": "not in Harbor, or a part of it is missing (HTTP 404): tools/web:stable",
+      "message": "not in the registry, or a part of it is missing (HTTP 404): tools/web:stable",
       "finished_at": "2026-12-28T21:08:22.399235Z"
     }
   ],
@@ -113,10 +113,10 @@ On, after three scans (a test install):
 
 | Field | Meaning |
 |---|---|
-| `host` | Harbor's host, with the port unless it is 443. `null` while it is off |
-| `login_set` | Whether the worker has the robot account's login; `null` until a worker has started with Harbor set. The login itself is never shown |
+| `host` | The registry's host, with the port unless it is 443. `null` while it is off |
+| `login_set` | Whether the worker has the registry's login; `null` until a worker has started with the registry set. The login itself is never shown |
 | `lines` | One entry per line of `BERITE_SCAN_REGISTRY_IMAGES`, in that order |
-| `lines[].image` | The name to send to [`POST /v1/scans`](scans.md#images-from-harbor) |
+| `lines[].image` | The name to send to [`POST /v1/scans`](scans.md#images-from-a-registry) |
 | `lines[].scan_id`, `status`, `finished_at` | The line's last scan that ended `done` or `failed`; `null` before the first |
 | `lines[].error`, `message` | Why that scan failed: the [error](../use/registries.md#when-a-scan-fails) and the reason in words; else `null` |
 

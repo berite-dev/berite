@@ -45,7 +45,7 @@ x-images: &images
   BERITE_GIT_IMAGE: ${BERITE_GIT_IMAGE:-${BERITE_REGISTRY-}berite-git:2.56.1}
   BERITE_PROWLER_IMAGE: ${BERITE_PROWLER_IMAGE:-${BERITE_REGISTRY-}berite-prowler:5.55.0-b1}
   BERITE_KUBESCAPE_IMAGE: ${BERITE_KUBESCAPE_IMAGE:-${BERITE_REGISTRY-}berite-kubescape:4.0.23-b1}
-  BERITE_FETCH_IMAGE: ${BERITE_FETCH_IMAGE:-${BERITE_REGISTRY-}berite-fetch:0.22.1-b3}
+  BERITE_FETCH_IMAGE: ${BERITE_FETCH_IMAGE:-${BERITE_REGISTRY-}berite-fetch:0.22.1-b4}
 
 x-app: &app
   <<: *hardening
@@ -267,7 +267,7 @@ services:
     <<: *scanner
     profiles: [registry]
     build: deploy/fetch
-    image: ${BERITE_REGISTRY-}berite-fetch:0.22.1-b3
+    image: ${BERITE_REGISTRY-}berite-fetch:0.22.1-b4
     command: [-h]
 
   # The only ways out for Git providers: CONNECT proxies (Tinyproxy), one per side. git-proxy, for clone
@@ -604,7 +604,7 @@ services:
       # Clones live in the blobs dir: owned by SCAN_UID, outside the scan root, already mounted rw at the same path.
       # <scan id>/ (0700) + <scan id>.token (0400) exist only while a repo scan runs.
       BERITE_CLONE_DIR: ${BERITE_BLOB_DIR}/clones
-      # Registry images (off while the URL is empty; COMPOSE_PROFILES=registry starts fetch-proxy). The robot's login
+      # Registry images (off while the URL is empty; COMPOSE_PROFILES=registry starts fetch-proxy). The login
       # lives only here; the download sandbox gets it through a 0400 file, never env/argv.
       BERITE_SCAN_REGISTRY_URL: ${BERITE_SCAN_REGISTRY_URL:-} # same value as the api and fetch-proxy
       BERITE_SCAN_REGISTRY_IMAGES: ${BERITE_SCAN_REGISTRY_IMAGES:-} # same value as the api

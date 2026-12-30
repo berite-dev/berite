@@ -60,7 +60,7 @@ Everything you can do in the app, you can also do with the [API](../api/index.md
 - Project management: [Send to OpenProject](openproject.md) turns a finding into a work package in an OpenProject project, and [Send to Taiga](taiga.md) into an issue in a Taiga project.
 - [Chat alerts and commands](chatops/index.md): an alert in Mattermost, Zulip or Matrix when a scan finds new critical or high findings, and scan status from chat.
 - [Exports](exports.md): SBOM, SARIF and CSV files.
-- [Repositories and pull requests](repositories/index.md) ([GitHub](repositories/github.md), [GitLab](repositories/gitlab.md), [Gitea](repositories/gitea.md), [Forgejo](repositories/forgejo.md)), [Web apps](web-apps.md), [Cloud accounts](cloud-accounts.md), [Container images](container-images.md), [Images from a Harbor registry](registries.md) and [Scheduled rescans](rescans.md).
+- [Repositories and pull requests](repositories/index.md) ([GitHub](repositories/github.md), [GitLab](repositories/gitlab.md), [Gitea](repositories/gitea.md), [Forgejo](repositories/forgejo.md)), [Web apps](web-apps.md), [Cloud accounts](cloud-accounts.md), [Container images](container-images.md), [Images from a container registry](registries.md) and [Scheduled rescans](rescans.md).
 - [Import an SBOM](sbom-import.md): check the components of software you can't scan yourself.
 - [Crypto findings](crypto.md): private keys, weak keys and expiring certificates in a container image.
 - [VEX](vex.md): apply a vendor's or your own statements on which vulnerabilities affect you.
