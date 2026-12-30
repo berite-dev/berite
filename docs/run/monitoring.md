@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Monitoring with Prometheus
@@ -24,6 +24,8 @@ Prometheus can read Berite's totals at `/metrics`: open problems, scans, the wor
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
           podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}
         ```
+
+        If you take Prometheus off the list again, restart the api (`kubectl -n berite rollout restart deployment/berite-api`): a connection that is already open stays open until then.
 
 3. Check the answer. With Helm, keep the [port forward](helm/install.md#8-open-the-app) running for this:
 
@@ -74,8 +76,7 @@ Prometheus can read Berite's totals at `/metrics`: open problems, scans, the wor
       SUCCESS: 3 rules found
     ```
 
-!!! warning "Not verified yet"
-    Prometheus in a Kubernetes cluster, and `/metrics` of a Berite installed with Helm. The scrape and the alerts were tried with Prometheus 3.17.0 and a Berite outside Kubernetes.
+We tried the scrape and the alerts with Prometheus 3.17.0, outside Kubernetes and in the same cluster as a Berite installed with Helm.
 
 ## The numbers
 

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Upgrade and uninstall with Helm
@@ -8,8 +8,9 @@ revision_date: 2026-12-29
 
 An upgrade is: back up, get the new chart and image list, upgrade, update the vulnerability data. The schema updates itself: the worker's `migrate` init container applies new migrations before the worker starts, and the api refuses to start on an old schema.
 
-!!! warning "Not verified yet"
-    0.10.0 is the first release with the chart, so no upgrade from one release to the next has been tested yet. The `helm upgrade` command below was tested between two builds of the chart: every scan, finding and repository came across unchanged.
+We tested the steps below on an upgrade from 0.16.1 to 0.17.0 with the published images: every scan, finding and repository came across unchanged, and the same scans again found nothing new and closed nothing.
+
+Upgrade when no scan is running: a running one starts again by itself, but only about 15 minutes later. In our test, the app didn't answer for about 20 seconds, because the release had a new PostgreSQL image, and new scans waited a little over a minute.
 
 1. [Back up](backups.md) the database and `.env`.
 2. Check out the new release's chart and download its `berite-images.yaml`, as in [Install, step 1](install.md#1-get-the-chart-and-the-image-list):
@@ -33,6 +34,14 @@ An upgrade is: back up, get the new chart and image list, upgrade, update the vu
     The worker is recreated with `Recreate`, so the old and new worker never run at the same time.
 
 4. Update the vulnerability data, since a new version can pin newer data: [Run it now](vulnerability-data.md#run-it-now). Until this has run, web app scans can fail with `vulndb_stale`.
+
+## Go back to the version before
+
+```sh
+helm rollback berite -n berite --wait --timeout 15m
+```
+
+Your scans and findings stay, also those from after the upgrade. We tested this from 0.17.0 to 0.16.1.
 
 ## Uninstall
 

@@ -165,7 +165,9 @@ dbupdate:
 
 # ResourceQuota berite: bounds what a compromised worker can create
 quota:
-  pods: 12
+  # 13 at most in an upgrade during a scan: api, worker, postgres, 4 proxies and a scan sandbox, then a second api and
+  # 4 more proxies
+  pods: 14
   secrets: 30
   # 9 at most: api .5 + worker .5 + postgres 1 + 4 proxies x .5 + dbupdate 1 + a scan sandbox 2 + dbupdate's Grype
   # import sandbox 2
