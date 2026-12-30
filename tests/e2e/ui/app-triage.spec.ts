@@ -52,7 +52,7 @@ const focusedId = (page: Page) => page.evaluate(() => document.activeElement?.id
 /** Keyboard only: Scans link → Directory → Enter; waits for the live line. */
 async function keyboardScan(page: Page, path: string) {
   await page.goto('/app/#/findings?view=all');
-  await tabTo(page, page.getByRole('link', { name: /^Scans( \d+ running)?$/ }));
+  await tabTo(page, page.getByRole('link', { name: /^Scans( \d+ active)?$/ }));
   await page.keyboard.press('Enter');
   await tabTo(page, page.getByLabel('Directory'));
   await page.keyboard.type(path);

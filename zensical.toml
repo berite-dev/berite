@@ -42,6 +42,7 @@ nav = [
   ] },
   { "Use Berite" = [
     "use/index.md",
+    "use/dashboard.md",
     "use/scans.md",
     "use/checks.md",
     "use/findings.md",
@@ -80,6 +81,7 @@ nav = [
   ] },
   { "API" = [
     "api/index.md",
+    "api/dashboard.md",
     "api/scans.md",
     "api/findings.md",
     "api/imports.md",

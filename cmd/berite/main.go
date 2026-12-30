@@ -662,6 +662,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 
 // routeV1 registers the token-guarded scan API; v1 wraps each handler with the Host + bearer checks.
 func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) http.HandlerFunc) {
+	mux.HandleFunc("GET /v1/dashboard", v1(svc.Dashboard))
 	mux.HandleFunc("POST /v1/scans", v1(svc.Create))
 	mux.HandleFunc("GET /v1/scans", v1(svc.List))
 	mux.HandleFunc("GET /v1/scans/{id}", v1(svc.Get))

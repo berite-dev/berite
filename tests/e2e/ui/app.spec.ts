@@ -13,7 +13,7 @@ test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 test('APP-01 a wrong token brings the prompt back; sign out clears the tab’s token', async ({ page }) => {
-  await page.goto('/app/');
+  await page.goto('/app/#/findings');
   await page.getByLabel('API token').fill('not-the-token');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('alert')).toContainText('The token was not accepted');

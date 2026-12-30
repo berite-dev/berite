@@ -8,13 +8,14 @@ The app, the landing page and these docs aim for [WCAG 2.2](https://www.w3.org/W
 
 ## The check on your pull request
 
-Every PR runs the **Accessibility** workflow (`.github/workflows/accessibility.yml`). When the PR changes `web/landing/`, `web/app/`, `docs/`, `zensical.toml`, `tests/e2e/` or the workflow itself, the workflow builds Berite from your branch, starts it with a throwaway PostgreSQL and one imported SARIF file as demo findings, then runs four Playwright specs against it, in Chromium, in Firefox and in WebKit, the engine behind Safari:
+Every PR runs the **Accessibility** workflow (`.github/workflows/accessibility.yml`). When the PR changes `web/landing/`, `web/app/`, `docs/`, `zensical.toml`, `tests/e2e/` or the workflow itself, the workflow builds Berite from your branch, starts it with a throwaway PostgreSQL and one imported SARIF file as demo findings, then runs five Playwright specs against it, in Chromium, in Firefox and in WebKit, the engine behind Safari:
 
 | Spec | What it tests |
 |---|---|
 | `ui/a11y.spec.ts` | The landing pages and the 404 page: axe in light and dark, no sideways scrolling at 320 px wide, and the keyboard path to "Install Berite" |
-| `ui/app-a11y.spec.ts` | The app's sign-in, Findings, a finding, Scans and a scan: axe in dark and light at 1280 and 375 px wide, no sideways scrolling. Also the keyboard flow through the findings list, the server's Content-Security-Policy (no violations, no third-party requests) and the 3:1 contrast of the selected scan type |
 | `ui/app-aria.spec.ts` | What a screen reader is told on the app's main screens: names, roles, states and the order of the controls |
+| `ui/app-a11y.spec.ts` | The app's sign-in, the dashboard, Findings, a finding, Scans and a scan: axe in dark and light at 1280 and 375 px wide, no sideways scrolling. Also the keyboard flow through the findings list, the server's Content-Security-Policy (no violations, no third-party requests) and the 3:1 contrast of the selected scan type |
+| `ui/app-dashboard.spec.ts` | The dashboard with made-up answers: its numbers and links, the keyboard in the chart, where the focus goes after an answer, and **Stop updating** |
 | `ui/docs.spec.ts` | Four kinds of docs page and the search: axe and the CSP in dark and light. Also every internal link and `#anchor`, and at 390 px: no Tab stop off-screen or under a bar, the menu drawer by keyboard, the theme toggle's focus ring and names |
 
 WebKit on Linux isn't Safari itself. If you have a Mac, try your change in Safari too.
@@ -27,7 +28,7 @@ The check must pass before your PR can be merged. When the PR changes none of th
 
 The workflow posts one comment and updates it on every push. A PR that changes none of the paths above gets no comment.
 
-- ✅ 288 passed · 3 skipped, then `Each of chromium, firefox, webkit: 95 passed · 1 skipped`: nothing found. When the browsers' counts differ, the second line becomes one line per browser.
+- ✅ 414 passed · 3 skipped, then `Each of chromium, firefox, webkit: 137 passed · 1 skipped`: nothing found. When the browsers' counts differ, the second line becomes one line per browser.
 - `Flaky (failed once, passed on the retry):` then the test names. These don't fail the check, but tell us in the PR if one comes back.
 - ⚠️ **N failed** · N passed · N skipped, then a table with one row per failed test, starting with its browser (`chromium ›`, `firefox ›` or `webkit ›`). For an axe test, each line in the row is one violation: `rule-id: CSS selector of the element`. For other tests, the row shows the first line of the error.
 - ⚠️ The check could not run: open the run log from the link.
@@ -87,13 +88,13 @@ This is the workflow's setup, on port 8090 so it doesn't clash with a Berite alr
 
     ```sh
     cd tests/e2e && npm ci && npx playwright install chromium firefox webkit
-    npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' \
+    npx playwright test 'ui/(a11y|app-a11y|app-aria|app-dashboard|docs)\.spec\.ts' \
       --project chromium --project firefox --project webkit
     ```
 
     ```text
       3 skipped
-      288 passed
+      414 passed
     ```
 
     The count includes the three health checks that run first. Add `--project firefox` alone to run one browser. Playwright's WebKit runs on Ubuntu, Debian, macOS and Windows. On another Linux, leave `webkit` out of both commands: your pull request runs it. Add `--grep docs` (or any part of a test title) to run fewer tests while you fix something.
@@ -101,7 +102,7 @@ This is the workflow's setup, on port 8090 so it doesn't clash with a Berite alr
 To see the PR comment as the workflow writes it, run the specs as the workflow does, with one retry and the JSON reporter, and turn the report into Markdown:
 
 ```sh
-PLAYWRIGHT_JSON_OUTPUT_NAME=$A11Y/a11y.json npx playwright test 'ui/(a11y|app-a11y|app-aria|docs)\.spec\.ts' \
+PLAYWRIGHT_JSON_OUTPUT_NAME=$A11Y/a11y.json npx playwright test 'ui/(a11y|app-a11y|app-aria|app-dashboard|docs)\.spec\.ts' \
   --project chromium --project firefox --project webkit --retries 1 --reporter=line,json
 node a11y-report.mjs "$A11Y/a11y.json" local
 ```

@@ -417,7 +417,7 @@ test('DF-14 every control has a screen-reader name (accessibility tree), 1280 + 
 test('DF-15 keyboard only, flow 1: token → Scans → start a scan → its detail → SARIF → Findings → a finding', async ({ page }) => {
   test.skip(!MERGED, 'BERITE_E2E_MERGED_PATH not set');
   test.setTimeout(4 * 60_000);
-  await page.goto('/app/');
+  await page.goto('/app/#/findings');
   const tabTo = async (sel: ReturnType<Page['locator']>, key = 'Tab') => {
     for (let i = 0; i < 120; i++) {
       await page.keyboard.press(key);
@@ -433,7 +433,7 @@ test('DF-15 keyboard only, flow 1: token → Scans → start a scan → its deta
   await page.keyboard.type(TOKEN);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Findings' })).toBeVisible();
-  await tabTo(page.getByRole('link', { name: /^Scans( \d+ running)?$/ }), 'Shift+Tab');
+  await tabTo(page.getByRole('link', { name: /^Scans( \d+ active)?$/ }), 'Shift+Tab');
   await page.keyboard.press('Enter');
   await tabTo(page.getByLabel('Directory'));
   await page.keyboard.type(MERGED);

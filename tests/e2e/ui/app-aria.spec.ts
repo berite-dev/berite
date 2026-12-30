@@ -46,6 +46,8 @@ test('app shell: the main navigation, in order, and the menu toggle’s expanded
       - link "Berite"
       - list:
         - listitem:
+          - link "Dashboard"
+        - listitem:
           - link /^Findings/
         - listitem:
           - link /^Scans/

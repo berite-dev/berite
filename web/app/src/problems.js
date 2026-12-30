@@ -28,7 +28,8 @@ export function labelled(assets, scans) {
   for (const { label } of out) n.set(label, (n.get(label) ?? 0) + 1)
   return out.map((a) => (n.get(a.label) > 1 ? { ...a, shared: a.label, label: a.asset } : a))
 }
-const pick = (list, label) => list.find((a) => a.label === label) ?? list.find((a) => a.shared === label)
+/** The asset ?repo= names: by its label, or by its stored name, as the dashboard links to it. A cloud account has only its label. */
+export const byName = (list, name) => list.find((a) => a.label === name) ?? list.find((a) => a.shared === name) ?? list.find((a) => a.asset === name && a.account == null)
 
 /**
  * The list for the page's filters `q` while `on`, and the problem whose places are shown: ?p=, else the first row on a
@@ -56,11 +57,11 @@ export function useProblems(q, on, wide, scans) {
     loading.value = true
     error.value = ''
     slow.value = false
-    let a = repo ? pick(assets.value, repo) ?? { asset: repo } : {} // many labels are the asset itself
+    let a = repo ? byName(assets.value, repo) ?? { asset: repo } : {} // many labels are the asset itself
     try {
       names ??= Promise.all([all('/v1/scans', 'scans').then((s) => { scans.value = s }), getRepos().catch(() => {})])
       let [d] = await Promise.all([ask(a), names])
-      const b = repo && pick(labelled(d.assets, scans.value), repo)
+      const b = repo && byName(labelled(d.assets, scans.value), repo)
       if (b && (b.asset !== a.asset || (b.account ?? null) !== (a.account ?? null))) d = await ask(a = b) // a link's label, known only now
       if (!signal.aborted) data.value = d
     } catch (e) {

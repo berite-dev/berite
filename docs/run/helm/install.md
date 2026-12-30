@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Install with Helm
@@ -156,7 +156,7 @@ From your own machine only, forward the api's port and keep the command running:
 kubectl -n berite port-forward --address 127.0.0.1 svc/berite-api 8080:8080
 ```
 
-Open <http://127.0.0.1:8080/app/> and paste `BERITE_API_TOKEN` from `.env`. `/` takes you to the app too. The api serves no docs: its docs links open docs.berite.dev. The forward stops when the api pod is replaced (an upgrade, a restore, a changed secret): start it again then.
+Open <http://127.0.0.1:8080/app/> and paste `BERITE_API_TOKEN` from `.env`. `/` takes you to the app too. It opens on the [dashboard](../../use/dashboard.md), which shows until your first scan whether the worker runs and the vulnerability data is there. The api serves no docs: its docs links open docs.berite.dev. The forward stops when the api pod is replaced (an upgrade, a restore, a changed secret): start it again then.
 
 For everyone else, put your own Ingress with TLS in front of Service `berite-api`, port 8080, and add to `berite-values.yaml`:
 

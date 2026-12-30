@@ -35,6 +35,12 @@ func groupsDB(t *testing.T, prefix string) (api *Service, put func(asset, suffix
 	if err := s.Pool.QueryRow(ctx, `INSERT INTO scan (path, scanner, status) VALUES ($1, 'x', 'done') RETURNING id`, prefix).Scan(&scan); err != nil {
 		t.Fatal(err)
 	}
+	put, set = findingsOf(t, s, ctx, scan)
+	return api, put, set
+}
+
+// findingsOf writes findings as scan reported them; set changes one with SQL.
+func findingsOf(t *testing.T, s *Service, ctx context.Context, scan int64) (put func(asset, suffix string, u up) int64, set func(id int64, sql string)) {
 	put = func(asset, suffix string, u up) (id int64) {
 		t.Helper()
 		u.key = key(u.kind, asset, u.scanner, u.ruleID, u.purl, u.title, u.file, u.account, u.resource) + suffix
@@ -53,7 +59,7 @@ func groupsDB(t *testing.T, prefix string) (api *Service, put func(asset, suffix
 			t.Fatalf("%s: %v", sql, err)
 		}
 	}
-	return api, put, set
+	return put, set
 }
 
 // ignored is set's SQL for a finding ignored with a reason and a note.

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-30
 ---
 
 # Install with Docker Compose
@@ -89,6 +89,8 @@ For about 3 minutes it prints only Docker's container lines, until the first dat
 ## 6. Sign in
 
 Open <http://127.0.0.1:8080/app/> on the server (or through an SSH tunnel: `ssh -L 8080:127.0.0.1:8080 you@server`) and paste `BERITE_API_TOKEN` from `.env`. The token stays in that browser tab only.
+
+The app opens on the [dashboard](../use/dashboard.md). Until your first scan, it shows whether the worker runs and the vulnerability data is there.
 
 ## 7. Run a first scan
 

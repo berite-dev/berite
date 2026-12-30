@@ -1,41 +1,42 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Use Berite
 
 Berite's web app lives at `/app/` on your install, for example <http://127.0.0.1:8080/app/>. Sign in with the API token your administrator gave you (`BERITE_API_TOKEN`). The token stays in that browser tab and is gone when you close it.
 
-The app has five pages:
+The app has six pages:
 
+- **[Dashboard](dashboard.md):** the first page: what needs you, how much is open and where it is worst.
 - **Findings:** one row per problem and the places it is in, with filters for asset, kind, severity, status and reachability.
 - **Scans:** start a scan and see every past one.
 - **Repositories:** the GitHub, GitLab, Gitea and Forgejo repositories Berite may clone.
 - **Network:** every host your install can reach outside your network, and why.
 - **[Integrations](integrations.md):** the tools Berite works with, such as your git server, board or chat, and whether each login works.
 
-<a href="../assets/screens/hero-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/hero-mobile-light.webp 1.5x"><img src="../assets/screens/hero-light.webp#only-light" alt="The Findings page of the app: the page menu, open problems counted by severity, the Filters button, the list of problems and the places of the selected one"></picture></a>
-<a href="../assets/screens/hero-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/hero-mobile-dark.webp 1.5x"><img src="../assets/screens/hero-dark.webp#only-dark" alt="The Findings page of the app: the page menu, open problems counted by severity, the Filters button, the list of problems and the places of the selected one"></picture></a>
+<a href="../assets/screens/dashboard-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/dashboard-mobile-light.webp 1.5x"><img src="../assets/screens/dashboard-light.webp#only-light" alt="The dashboard: 2 known exploited problems, 1 failed scan and Taiga need you, with the five checks below. 14 problems are open, 5 of them critical. A chart of the last 30 days: 113 findings fixed, 152 new. No scan is running or waiting, and the last four scans. A table of the five worst places, with web-portal (SBOM) on top"></picture></a>
+<a href="../assets/screens/dashboard-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/dashboard-mobile-dark.webp 1.5x"><img src="../assets/screens/dashboard-dark.webp#only-dark" alt="The dashboard: 2 known exploited problems, 1 failed scan and Taiga need you, with the five checks below. 14 problems are open, 5 of them critical. A chart of the last 30 days: 113 findings fixed, 152 new. No scan is running or waiting, and the last four scans. A table of the five worst places, with web-portal (SBOM) on top"></picture></a>
 
 ## The menu
 
-The menu is on the left. It has the five pages and, under **Findings by kind**, a link to each kind of finding, such as **Secrets** or **Cloud**. **Docs**, the theme and **Sign out** are at the bottom.
+The menu is on the left. It has the six pages and, under **Findings by kind**, a link to each kind of finding, such as **Secrets** or **Cloud**. **Docs**, the theme and **Sign out** are at the bottom.
 
-<a href="../assets/screens/integrations-light.webp"><img src="../assets/screens/integrations-light.webp#only-light" alt="The open menu beside the Integrations page: Findings 16, Scans, Repositories 3 and Network, then Findings by kind with Dependencies 8, Code 2, Secrets 3, IaC 2, Cloud, DAST, Licenses and Crypto 1, then Integrations with one tool that needs attention, and at the bottom Docs, Theme, Sign out and Fold menu"></a>
-<a href="../assets/screens/integrations-dark.webp"><img src="../assets/screens/integrations-dark.webp#only-dark" alt="The open menu beside the Integrations page: Findings 16, Scans, Repositories 3 and Network, then Findings by kind with Dependencies 8, Code 2, Secrets 3, IaC 2, Cloud, DAST, Licenses and Crypto 1, then Integrations with one tool that needs attention, and at the bottom Docs, Theme, Sign out and Fold menu"></a>
+<a href="../assets/screens/integrations-light.webp"><img src="../assets/screens/integrations-light.webp#only-light" alt="The open menu beside the Integrations page: Dashboard, Findings 16, Scans, Repositories 3 and Network, then Findings by kind with Dependencies 8, Code 2, Secrets 3, IaC 2, Cloud, DAST, Licenses and Crypto 1, then Integrations with one tool that needs attention, and at the bottom Docs, Theme, Sign out and Fold menu"></a>
+<a href="../assets/screens/integrations-dark.webp"><img src="../assets/screens/integrations-dark.webp#only-dark" alt="The open menu beside the Integrations page: Dashboard, Findings 16, Scans, Repositories 3 and Network, then Findings by kind with Dependencies 8, Code 2, Secrets 3, IaC 2, Cloud, DAST, Licenses and Crypto 1, then Integrations with one tool that needs attention, and at the bottom Docs, Theme, Sign out and Fold menu"></a>
 
 **What the numbers mean:**
 
 - **Findings** and each kind: the open problems, not the places they are in. A vulnerable package in three repositories is one problem, so it counts once.
-- **Scans:** how many are running now.
+- **Scans:** how many are running or waiting now, for example **2 active**.
 - **Repositories:** how many are registered.
 - **Integrations:** how many tools need attention.
 
-An entry without a number has nothing to count, or its number couldn't be loaded. When a scan ends, the numbers change by themselves, but an open list of findings doesn't. Select **Findings** again to load it.
+An entry without a number has nothing to count, or its number couldn't be loaded. When a scan ends, the numbers change by themselves, and so does the [dashboard](dashboard.md). An open list of findings doesn't: select **Findings** again to load it.
 
 **Fold it:** select **Fold menu** at the bottom for more room, and **Open menu** to bring it back. Folded, it shows only the icons, without names and numbers: point at one to see its name. The menu starts open in a window at least 1300 pixels wide, and folded in a narrower one. Once you choose, this browser remembers it.
 
-**On a phone,** a bar at the bottom has **Findings**, **Scans**, **Repositories** and **Integrations**. **More** opens the whole menu, with **Network**, the kinds and **Sign out**.
+**On a phone,** a bar at the bottom has **Dashboard**, **Findings**, **Scans** and **Repositories**. **More** opens the whole menu, with **Network**, the kinds, **Integrations** and **Sign out**.
 
 ## Your first scan
 
@@ -44,10 +45,13 @@ An entry without a number has nothing to count, or its number couldn't be loaded
 3. In **Scans**, pick **Directory**, type `myrepo` and select **Start scan**.
 4. A small project is done in under a minute. Open the scan to see what it found, what it couldn't check and its exports.
 
+From then on, the [dashboard](dashboard.md) shows what is open.
+
 Everything you can do in the app, you can also do with the [API](../api/index.md).
 
 ## Pages in this section
 
+- [The dashboard](dashboard.md): its five parts, and what its numbers count.
 - [Scans](scans.md): what you can scan and what a scan reports.
 - [What Berite checks](checks.md): the scanners and what each one looks for.
 - [Findings](findings.md), [Triage](triage.md) and [Coverage gaps](coverage-gaps.md): reading and working through the results.

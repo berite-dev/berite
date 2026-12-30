@@ -169,7 +169,8 @@ func TestAPINotFound(t *testing.T) {
 	}
 }
 
-// GET /v1/findings/groups and /counts and PATCH /v1/findings need the token and check the request before any DB access.
+// GET /v1/findings/groups and /counts, PATCH /v1/findings and GET /v1/dashboard need the token and check the request before
+// any DB access.
 func TestGroupsRoutes(t *testing.T) {
 	mux := http.NewServeMux()
 	routeV1(mux, &scan.Service{}, func(h http.HandlerFunc) http.HandlerFunc {
@@ -185,6 +186,9 @@ func TestGroupsRoutes(t *testing.T) {
 		{"GET", "/v1/findings/groups?severity=x", "Bearer tok", 400, `{"error":"severity must be critical, high, medium, low or info"}`},
 		{"GET", "/v1/findings/counts", "", 401, `{"error":"unauthorized"}`},
 		{"GET", "/v1/findings/counts?kind=sast", "Bearer tok", 400, `{"error":"unknown parameter \"kind\""}`},
+		{"GET", "/v1/dashboard", "", 401, `{"error":"unauthorized"}`},
+		{"GET", "/v1/dashboard?tz=Nowhere", "Bearer wrong", 401, `{"error":"unauthorized"}`},
+		{"GET", "/v1/dashboard?tz=Nowhere", "Bearer tok", 400, `{"error":"tz must be the name of a time zone, for example Europe/Istanbul"}`},
 		{"PATCH", "/v1/findings", "Bearer tok", 400, `{"error":"ids must be a list of 1 to 1000 positive integers"}`},
 	} {
 		r := httptest.NewRequest(c.method, "http://localhost"+c.path, strings.NewReader("{}"))

@@ -3,7 +3,7 @@ import { ref, computed, watch, watchEffect, onMounted, onUpdated, onUnmounted, n
 import { useRoute, useRouter } from 'vue-router'
 import { api, all, triage, getRepos, usePoll, apiDown, reread } from '../api.js'
 import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, KIND_NAMES, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal, VERDICTS, focusId, problemFacts } from '../format.js'
-import { useProblems, isCloud, MOST } from '../problems.js'
+import { useProblems, isCloud, byName, MOST } from '../problems.js'
 import { ICONS } from '../icons.js'
 import AiAnswer from '../components/AiAnswer.vue'
 import Places from '../components/Places.vue'
@@ -197,7 +197,7 @@ async function showMore() {
 }
 const shownStatus = computed(() => new URLSearchParams(data.value?.filters).get('status') ?? 'open') // of the rows on screen
 const matching = computed(() => (q.value.sev ? total.value?.[q.value.sev] : total.value?.groups) ?? 0)
-const picked = computed(() => menu.value.find((a) => a.label === q.value.repo) ?? menu.value.find((a) => a.shared === q.value.repo))
+const picked = computed(() => byName(menu.value, q.value.repo))
 const labelOf = (f) => menu.value.find((a) => a.asset === f.asset && (a.account ?? null) === (f.account ?? null))?.label ?? assetOf({ ...f, kind: isCloud(f) ? 'cloud' : '' }, scans.value)
 watch(reread, () => { if (problems.value) reload(); else { got.value = []; load() } }) // a scan may have ended since
 watch(problems, () => { store.value = []; got.value = []; error.value = ''; load() }) // each view reads its own list, so a change in one shows in the other

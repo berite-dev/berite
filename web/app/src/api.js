@@ -1,4 +1,4 @@
-import { ref, shallowRef, onUnmounted } from 'vue'
+import { ref, shallowRef, computed, onUnmounted } from 'vue'
 import { gitHosts } from './format.js'
 
 // shortcut: token in sessionStorage, single-user PoC; replace with session auth before multi-user
@@ -91,6 +91,8 @@ const onTop = (newer, rows) => { const min = newer.at(-1)?.id ?? Infinity; retur
 
 /** The newest scans read so far: the menu counts the running ones, Integrations takes each login's last result from them. */
 export const latest = shallowRef([])
+/** Which scans are live, as text: it changes when one starts or ends, not with its progress. */
+export const liveKey = computed(() => latest.value.filter((s) => isLive(s)).map((s) => `${s.id} ${s.status}`).join())
 export async function loadLatest(every = false) {
   latest.value = onTop(await (every ? all('/v1/scans', 'scans') : page('/v1/scans', 'scans', 100)), latest.value)
 }
