@@ -1,6 +1,6 @@
 // OpenProject and Taiga: their words, and the project list both the finding's panel and the Integrations page refresh.
 import { ref } from 'vue'
-import { api, usePoll } from './api.js'
+import { api, may, usePoll } from './api.js'
 import { plural } from './format.js'
 
 // p: the prefix of the element ids; path: where the tool's own links to a ticket start; num: the ticket's number as the tool shows it
@@ -17,13 +17,16 @@ export const TOOLS = {
   },
 }
 
+/** What to do once the user is let in there; only a Team lead has the button. */
+export const thenRefresh = (again = 'Refresh') => (may('lead') ? `, then select ${again}.` : '. Then a Team lead must refresh the project list.')
+
 /** Why a send or a refresh failed, by the API's error class; `again`: the button that reads the project list there. */
 export function ticketWhy(tool, error, again = 'Refresh') {
   const t = TOOLS[tool]
   const ERRORS = {
     [`${tool}_off`]: `The worker has no BERITE_${tool.toUpperCase()}_TOKEN. Set it, then run docker compose up -d.`,
     [`${tool}_auth`]: `${t.name} didn’t accept the token: ${t.auth}.`,
-    [`${tool}_forbidden`]: `Berite’s ${t.name} user can’t add ${t.ticket}s in this project. ${t.join}, then select ${again}.`,
+    [`${tool}_forbidden`]: `Berite’s ${t.name} user can’t add ${t.ticket}s in this project. ${t.join}${thenRefresh(again)}`,
     [`${tool}_invalid`]: `${t.name} refused the ${t.ticket}${t.invalid}.`,
     [`${tool}_cert`]: `${t.name}’s certificate isn’t trusted.`,
     [`${tool}_unreachable`]: `Berite can’t reach ${t.name}: check the URL, and that ${tool} is in COMPOSE_PROFILES.`,

@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/berite-dev/berite/internal/auth"
 )
 
 // forge is a fake GitHub, GitLab or Gitea REST API: commit statuses, the token owner (/user), PR comments / MR notes. It
@@ -167,7 +169,7 @@ func gitDBService(t *testing.T) (*Service, context.Context, string) {
 		t.Fatal(err)
 	}
 	s.GitHub, s.GitLab, s.Gitea = gh, gl, gt
-	s.RepoMaxBytes, s.RepoMaxFiles = 1<<30, 300000
+	s.RepoMaxBytes, s.RepoMaxFiles, s.ChatRoles = 1<<30, 300000, chatRoles
 	owner := "bt" + randHex(4)
 	t.Cleanup(func() {
 		c := context.Background()
@@ -180,9 +182,22 @@ func gitDBService(t *testing.T) (*Service, context.Context, string) {
 	return s, ctx, owner
 }
 
-// req calls h with a JSON body (and path values) and returns status + body.
+// chatRoles is the list in cmd/berite.
+var chatRoles = map[string]auth.Role{"help": auth.Viewer, "status": auth.Viewer, "scan": auth.Member}
+
+// asAdmin is r from somebody who may do everything.
+func asAdmin(r *http.Request) *http.Request {
+	return r.WithContext(auth.With(r.Context(), auth.Person{Admin: true}))
+}
+
+// adminServer serves h for an Admin.
+func adminServer(h http.HandlerFunc) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h(w, asAdmin(r)) }))
+}
+
+// req calls h with a JSON body (and path values) as an Admin and returns status + body.
 func req(h http.HandlerFunc, method, target, body string, hdr map[string]string, pv ...string) (int, []byte) {
-	r := httptest.NewRequest(method, target, strings.NewReader(body))
+	r := asAdmin(httptest.NewRequest(method, target, strings.NewReader(body)))
 	r.Header.Set("Content-Type", "application/json")
 	for k, v := range hdr {
 		r.Header.Set(k, v)

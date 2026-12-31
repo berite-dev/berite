@@ -6,7 +6,6 @@ import { TOKEN, signIn, axe0, noHScroll } from './app-helpers';
 // error class), commands off, on, and on with nobody allowed to scan. The host and the chat server's message are
 // hostile text and must stay text; the panel's only links are Berite's docs and its scan page.
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:18432 npx playwright test ui/app-chat --project chromium --project firefox --no-deps
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 
@@ -29,10 +28,15 @@ async function stub(page: Page, body: object | number) {
 }
 async function open(page: Page) {
   await signIn(page, '#/network');
+  return read(page);
+}
+async function read(page: Page) {
   const box = page.getByRole('region', { name: 'Chat' });
+  await expect(box).toBeVisible(); // the app asks who is signed in before it shows a page
   await expect(box.locator('.skel')).toHaveCount(0);
   return box;
 }
+const again = async (page: Page) => { await page.reload(); await read(page); };
 /** "Alerts" → its dd's text, for every row of the panel. */
 const rows = async (page: Page) => Object.fromEntries(await page.locator('.chat dt').evaluateAll((dts) =>
   dts.map((dt) => [dt.textContent, (dt.nextElementSibling as HTMLElement).innerText.replace(/\s+/g, ' ').trim()])));
@@ -123,7 +127,7 @@ for (const width of [1280, 390]) {
     await open(page);
     await shot(page, 'ready');
     s.body = with_({ last: sent });
-    await page.reload();
+    await again(page);
     await expect(page.locator('.chat [role="status"]')).toHaveText(/^Sent for scan 41 at \d{4}-\d\d-\d\d \d\d:\d\d\.$/);
     await linksAreOurs(page);
     await noHScroll(page);
@@ -131,23 +135,23 @@ for (const width of [1280, 390]) {
     await shot(page, 'sent');
     // a 300-character message without a space, as the API caps it, wraps instead of widening the page
     s.body = with_({ last: failed('chat_rejected', `${EVIL} ${'x'.repeat(200)}`) });
-    await page.reload();
+    await again(page);
     const status = page.locator('.chat [role="status"]');
     await expect(status).toContainText('Failed for scan 41');
     await noHScroll(page);
     await axe0(page, `chat failed ${width}`);
     await shot(page, 'failed');
     s.body = with_({ on: false, token_set: false }, { users: 0 });
-    await page.reload();
+    await again(page);
     await expect(page.locator('.chat .conn').first()).toHaveText('Off');
     await shot(page, 'notoken');
     s.body = { server: null };
-    await page.reload();
+    await again(page);
     await expect(page.locator('.chat p')).toContainText('Off. Set BERITE_CHAT');
     await shot(page, 'off');
     // keyboard: Tab reaches the scan link, Enter opens the scan
     s.body = with_({ last: sent });
-    await page.reload();
+    await again(page);
     const link = page.locator('.chat').getByRole('link', { name: 'scan 41' });
     for (let i = 0; i < 60 && !(await link.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
     await expect(link).toBeFocused();
@@ -185,14 +189,14 @@ test('every error class reads its text; an unknown class or a missing scan id st
   await open(page);
   for (const [cls, text] of want) {
     s.body = with_({ last: failed(cls, cls === 'chat_cert' ? 'the chat server\'s certificate isn\'t trusted: set BERITE_CHAT_CA_FILE' : null) });
-    await page.reload();
+    await again(page);
     const status = page.locator('.chat [role="status"]');
     await expect(status, String(cls)).toContainText(text);
     if (cls === 'chat_cert') await expect(status.locator('.op-msg')).toHaveText('the chat server\'s certificate isn\'t trusted: set BERITE_CHAT_CA_FILE');
     else await expect(status.locator('.op-msg')).toHaveCount(0);
   }
   s.body = with_({ last: { ...sent, scan_id: 'javascript:alert(1)' } });
-  await page.reload();
+  await again(page);
   await expect(page.locator('.chat [role="status"]')).toHaveText(/^Sent for a scan at /);
   await linksAreOurs(page);
 });
@@ -270,7 +274,7 @@ test('Matrix, commands off: no room listed, no token, no worker yet', async ({ p
   const cmds = async () => (await rows(page)).Commands;
   expect(await cmds()).toBe('Off BERITE_CHAT_CHANNELS lists no room. How commands work');
   s.body = mx({ on: false, token_set: false }, { on: false });
-  await page.reload();
+  await again(page);
   expect(await rows(page)).toEqual({
     Server: 'Matrix at matrix.example.org Set up Matrix',
     Alerts: 'Off The worker has no BERITE_CHAT_ALERT_TOKEN. Set it, then run docker compose up -d. How alerts work',
@@ -278,7 +282,7 @@ test('Matrix, commands off: no room listed, no token, no worker yet', async ({ p
   });
   await expect(page.locator('.chat .conn')).toHaveClass(['conn off', 'conn off']);
   s.body = mx({ on: false, token_set: null }, { on: false }, { at: null });
-  await page.reload();
+  await again(page);
   expect(await cmds()).toBe('Not known yet No worker has reported yet. How commands work');
   await expect(page.locator('.chat .conn')).toHaveClass(['conn', 'conn']); // grey: not known
   await axe0(page, 'matrix commands off');
@@ -297,7 +301,7 @@ test('Matrix, every class reads the homeserver\'s text for alerts and for the sy
   await open(page);
   for (const [cls, alert, cmds] of want) {
     s.body = mx({ last: failed(cls, EVIL) }, {}, { error: cls, message: EVIL });
-    await page.reload();
+    await again(page);
     const r = await rows(page);
     expect(r['Last alert'], String(cls)).toContain(`. ${alert} ${EVIL} Troubleshooting`);
     expect(r.Commands, String(cls)).toBe(`Not listening ${WHO} ${cmds} ${EVIL} Troubleshooting How commands work`);
@@ -327,7 +331,7 @@ for (const width of [1280, 390]) {
     await open(page);
     for (const [name, body] of states) {
       s.body = body;
-      await page.reload();
+      await again(page);
       await expect(page.locator('.chat a').first()).toHaveAttribute('href', '/docs/use/chatops/matrix/');
       await noHScroll(page);
       await linksAreOurs(page);

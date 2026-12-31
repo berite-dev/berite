@@ -4,6 +4,30 @@ revision_date: 2026-12-30
 
 # Upgrade and uninstall with Helm
 
+## Upgrade to accounts
+
+From 0.18.0 on, everybody signs in with a name and a password. `BERITE_API_TOKEN` no longer opens the app, but scripts and coding agents that send it keep working.
+
+!!! warning "An Ingress needs HTTPS"
+    Over plain HTTP, your browser doesn't keep you signed in. Before you upgrade, give your Ingress HTTPS and set `worker.publicURL` to its address, with `https://`. A port forward to your own machine still works without it.
+
+1. If your values set `api.allowedHosts`, add `berite.localhost` to it. The chart's default has it now.
+2. [Upgrade](#upgrade) as always.
+3. Make yourself the first Admin, with your own name instead of `yourname`:
+
+    ```sh
+    kubectl -n berite exec deploy/berite-api -- /berite admin yourname
+    ```
+
+4. Open the link it prints, choose a password and sign in. Without `worker.publicURL`, the link points to `http://berite.localhost:8080`: forward [local port 8080](install.md#8-open-the-app) first.
+5. Under **Users**, [make an account](../../use/accounts.md#add-somebody) for each colleague.
+6. Give each script, build server and agent a token of its own, then [switch the shared token off](../../use/accounts.md#the-shared-token).
+
+What else is new is on the [page for Compose](../upgrading.md#upgrade-to-accounts).
+
+!!! warning "Not verified yet"
+    We haven't run this upgrade on a cluster: the images of 0.18.0 aren't published yet. A trial of the command in step 3 worked on a test cluster.
+
 ## Upgrade
 
 An upgrade is: back up, get the new chart and image list, upgrade, update the vulnerability data. The schema updates itself: the worker's `migrate` init container applies new migrations before the worker starts, and the api refuses to start on an old schema.
@@ -42,6 +66,8 @@ helm rollback berite -n berite --wait --timeout 15m
 ```
 
 Your scans and findings stay, also those from after the upgrade. We tested this from 0.17.0 to 0.16.1.
+
+**Back to 0.17.0 or older, the accounts don't count:** those versions know only `BERITE_API_TOKEN`. It opens everything again, also if you switched it off, and without it in `berite-env` the api doesn't start.
 
 ## Uninstall
 

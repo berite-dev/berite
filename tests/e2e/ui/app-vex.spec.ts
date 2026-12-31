@@ -24,7 +24,6 @@ type FindingVex = { status: string; justification: string; statement: string; ac
 type Finding = { id: number; asset: string; rule_id: string; purl: string; status: string; ignored_reason: string | null; vex: FindingVex | null; last_seen_scan_id: number };
 type Doc = { id: number; source: string; scan_id: number | null; author: string; version: number; statements: number; matched: number };
 
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const purl = (n: string, v: string) => `pkg:npm/${n}@${v}`;

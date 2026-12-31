@@ -129,7 +129,6 @@ Read it with `docker compose logs worker` (or `api`), fix `.env`, and run `docke
 
 | Message starts with | Fix |
 |---|---|
-| `BERITE_API_TOKEN is required` | Set the token in `.env`. |
 | `BERITE_FINGERPRINT_KEY: want >= 32 bytes as hex` | Make one with `openssl rand -hex 32`. |
 | `BERITE_AWS_ACCESS_KEY_ID and BERITE_AWS_SECRET_ACCESS_KEY: set both or neither` | Set both AWS keys, or empty both. |
 | `BERITE_AZURE_TENANT_ID, BERITE_AZURE_CLIENT_ID, BERITE_AZURE_CLIENT_SECRET: set all three or none` | Set all three Azure settings, or empty all three. |
@@ -199,7 +198,7 @@ Read it with `docker compose logs worker` (or `api`), fix `.env`, and run `docke
 
 A send to OpenProject that fails says why in the app; see [Send to OpenProject → Troubleshooting](../use/openproject.md#troubleshooting). The same goes for Taiga: [Send to Taiga → Troubleshooting](../use/taiga.md#troubleshooting). A chat alert or command that fails: see [Chat alerts and commands → Troubleshooting](../use/chatops/index.md#troubleshooting).
 
-`docker compose up` itself stops early when a required value is missing, with a message such as `set BERITE_API_TOKEN in .env`.
+`docker compose up` itself stops early when a required value is missing, with a message such as `set BERITE_FINGERPRINT_KEY in .env`.
 
 ## Port 8080 is in use
 
@@ -212,7 +211,7 @@ services:
       - "127.0.0.1:8081:8080"
 ```
 
-Then run `docker compose up -d --wait` again, and use the new port in every address in these docs: <http://127.0.0.1:8081/app/>. `!override` needs Docker Compose 2.24 or later. Without it, Compose adds your port and still asks for 8080.
+So that the links to choose a password have the new port, set `BERITE_PUBLIC_URL=http://berite.localhost:8081` in `.env`. Then run `docker compose up -d --wait` again, and use the new port in every address in these docs. `!override` needs Docker Compose 2.24 or later. Without it, Compose adds your port and still asks for 8080.
 
 To run a second Berite on the same server, for example a test install next to the real one, use another checkout with its own `.env`. In that `.env`, set a new port as above, and give these settings values the first install doesn't use:
 
@@ -223,6 +222,8 @@ BERITE_GIT_NETWORK=berite-test_git
 BERITE_CLOUD_NETWORK=berite-test_cloud
 BERITE_FETCH_NETWORK=berite-test_fetch
 ```
+
+Give it a name of its own too, for example `BERITE_PUBLIC_URL=http://berite-test.localhost:8081`, and open it there. Browsers don't keep the cookies of two ports apart, so under the same name, signing in to one signs you out of the other.
 
 Also give it its own `BERITE_VULNDB_DIR` and `BERITE_BLOB_DIR`. Without a new `COMPOSE_PROJECT_NAME`, the second checkout takes over the first install's containers.
 
@@ -270,12 +271,30 @@ With another `COMPOSE_PROJECT_NAME`, the volume is `<project>_pg19`.
 
 Don't point PostgreSQL 19 at the old volume instead: the `db` container then stops at once, and `docker compose logs db` shows `Error: in 18+, these Docker images are configured to store database data in a` … `there appears to be PostgreSQL data in:` `/var/lib/postgresql/18/docker`.
 
+## You can't sign in
+
+| What you see | What to do |
+|---|---|
+| "Nobody has an account yet" | Make the first Admin on the server: `docker compose exec api /berite admin yourname`. |
+| "Signing in needs HTTPS at this address" | You opened Berite over plain HTTP from another computer. Use a [reverse proxy with HTTPS](security.md#reverse-proxy), or an SSH tunnel and `http://berite.localhost:8080`. |
+| "Berite doesn't know this address" | Set `BERITE_PUBLIC_URL` to the address you opened, or add its host to `BERITE_ALLOWED_HOSTS`. Then run `docker compose up -d`. |
+| "The name or the password is wrong" | Berite says the same when the name doesn't exist or the account is switched off. An Admin sees which under **Users** and can make a link for a new password. |
+| "Too many tries", or `429` | Somebody typed ten wrong passwords for this name. Wait 15 minutes, or run the command from the first line with your name: it ends the wait and prints a new link. |
+| "This link was used before, or it is older than 24 hours" | Ask an Admin for a new one, or run that command again. |
+| "Another app on this address uses the same cookie as Berite" | Open Berite at `http://berite.localhost:8080`, or give it a host name of its own. |
+
+No Admin can get in any more? The command always works for whoever can run it on the server: see [Locked out](../use/accounts.md#make-the-first-admin).
+
 ## The API answers with an error
 
 | Status | Usual cause |
 |---|---|
-| `401 {"error":"unauthorized"}` | The `Authorization: Bearer` header is missing or holds the wrong token. |
-| `421 {"error":"host not allowed"}` | You reached Berite under a host name that isn't in `BERITE_ALLOWED_HOSTS`. |
+| `401 {"error":"not signed in"}` | The `Authorization: Bearer` header is missing, or its token is wrong, deleted or past its end. The shared token also gets this once an Admin has switched it off. |
+| `403 {"error":"your role can't do this"}` | The account's [role](../use/accounts.md#what-each-role-may-do) is too low, or the route takes no token. |
+| `403 {"error":"this token may only read"}` | Make a token without **It may only read**. |
+| `403 {"error":"Not in one of your teams. Ask an Admin"}` | Only an Admin may scan or import [something new](../use/accounts.md#what-counts-as-new). |
+| `403 {"error":"this request came from another address"}` | A proxy without HTTPS changes the `Host` header. Pass it on (nginx: `proxy_set_header Host $host;`), or better, use HTTPS. |
+| `421 {"error":"host not allowed"}` | You reached Berite under a host name that isn't in `BERITE_ALLOWED_HOSTS` or `BERITE_PUBLIC_URL`. |
 | `415` | The request body isn't sent as `Content-Type: application/json`. |
 | `400 {"error":"path is outside BERITE_SCAN_ROOT"}` | The path isn't inside the scan root. Give it relative to the scan root (`myrepo`) or as an absolute path inside it. |
 

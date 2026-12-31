@@ -14,7 +14,7 @@ Every PR runs the **Accessibility** workflow (`.github/workflows/accessibility.y
 |---|---|
 | `ui/a11y.spec.ts` | The landing pages and the 404 page: axe in light and dark, no sideways scrolling at 320 px wide, and the keyboard path to "Install Berite" |
 | `ui/app-aria.spec.ts` | What a screen reader is told on the app's main screens: names, roles, states and the order of the controls |
-| `ui/app-a11y.spec.ts` | The app's sign-in, the dashboard, Findings, a finding, Scans and a scan: axe in dark and light at 1280 and 375 px wide, no sideways scrolling. Also the keyboard flow through the findings list, the server's Content-Security-Policy (no violations, no third-party requests) and the 3:1 contrast of the selected scan type |
+| `ui/app-a11y.spec.ts` | The app's sign-in, the dashboard, Findings, a finding, Scans, a scan, My account, Users and Log: axe in dark and light at 1280 and 375 px wide, no sideways scrolling. Also the keyboard flow through the findings list, the server's Content-Security-Policy (no violations, no third-party requests) and the 3:1 contrast of the selected scan type |
 | `ui/app-dashboard.spec.ts` | The dashboard with made-up answers: its numbers and links, the keyboard in the chart, where the focus goes after an answer, and **Stop updating** |
 | `ui/docs.spec.ts` | Four kinds of docs page and the search: axe and the CSP in dark and light. Also every internal link and `#anchor`, and at 390 px: no Tab stop off-screen or under a bar, the menu drawer by keyboard, the theme toggle's focus ring and names |
 
@@ -28,7 +28,7 @@ The check must pass before your PR can be merged. When the PR changes none of th
 
 The workflow posts one comment and updates it on every push. A PR that changes none of the paths above gets no comment.
 
-- ✅ 414 passed · 3 skipped, then `Each of chromium, firefox, webkit: 137 passed · 1 skipped`: nothing found. When the browsers' counts differ, the second line becomes one line per browser.
+- ✅ 465 passed · 3 skipped, then `Each of chromium, firefox, webkit: 154 passed · 1 skipped`: nothing found. When the browsers' counts differ, the second line becomes one line per browser.
 - `Flaky (failed once, passed on the retry):` then the test names. These don't fail the check, but tell us in the PR if one comes back.
 - ⚠️ **N failed** · N passed · N skipped, then a table with one row per failed test, starting with its browser (`chromium ›`, `firefox ›` or `webkit ›`). For an axe test, each line in the row is one violation: `rule-id: CSS selector of the element`. For other tests, the row shows the first line of the error.
 - ⚠️ The check could not run: open the run log from the link.
@@ -88,13 +88,16 @@ This is the workflow's setup, on port 8090 so it doesn't clash with a Berite alr
 
     ```sh
     cd tests/e2e && npm ci && npx playwright install chromium firefox webkit
+    export BERITE_ADMIN='../../bin/berite admin'
     npx playwright test 'ui/(a11y|app-a11y|app-aria|app-dashboard|docs)\.spec\.ts' \
       --project chromium --project firefox --project webkit
     ```
 
+    `BERITE_ADMIN` is the command that makes an Admin on this server. With it the tests make one account per role, sign in with them, and switch them off at the end. Without it they ask the Compose project in this folder. Don't run the browser tests against a Berite that people use: a run that is killed leaves its Admin behind.
+
     ```text
       3 skipped
-      414 passed
+      465 passed
     ```
 
     The count includes the three health checks that run first. Add `--project firefox` alone to run one browser. Playwright's WebKit runs on Ubuntu, Debian, macOS and Windows. On another Linux, leave `webkit` out of both commands: your pull request runs it. Add `--grep docs` (or any part of a test title) to run fewer tests while you fix something.

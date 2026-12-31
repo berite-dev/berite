@@ -1,12 +1,12 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { TOKEN, axe0, noHScroll, ready } from './app-helpers';
+import { ADMIN, TOKEN, axe0, noHScroll, ready } from './app-helpers';
 
 // The Integrations page: what is connected, what is broken first, and the steps for the chosen one. Every state comes
 // from a stubbed /v1 (page.route), so no server and no real account is needed. The menu has its own tests in app-shell.
 // Env: BERITE_API_TOKEN (any value), optional BERITE_E2E_OUT (screenshots).
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:4173 BERITE_API_TOKEN=x npx playwright test ui/app-integrations --project chromium --project firefox --no-deps
 const OUT = process.env.BERITE_E2E_OUT ?? '';
-test.use({ extraHTTPHeaders: {}, viewport: { width: 1440, height: 900 } });
+test.use({ viewport: { width: 1440, height: 900 } });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const day = (d: number) => `2026-12-${String(d).padStart(2, '0')}T08:12:00Z`;
@@ -32,6 +32,7 @@ const registry = (lines: (null | number | [number, string, string])[], login_set
 type Answers = Record<string, any>;
 /** Nothing set up. A number as an answer is an error status. */
 const NOTHING: Answers = {
+  '/v1/me': ADMIN,
   '/v1/meta': { name: 'berite', version: '0.0.0', ai: { enabled: false }, mcp: { enabled: false } },
   '/v1/repos': { repos: [], providers: [git('github', 'github.com', false), git('gitlab', 'gitlab.com', false)] },
   '/v1/openproject': { enabled: false }, '/v1/taiga': { enabled: false }, '/v1/chat': { server: null }, '/v1/registry': { host: null, lines: [], login_set: null },
@@ -64,7 +65,6 @@ async function stub(page: Page, answers: Answers = MIXED, on: (r: Route, path: s
   return asked;
 }
 async function open(page: Page, hash = '#/integrations') {
-  await page.addInitScript((t) => sessionStorage.setItem('berite.token', t), TOKEN);
   await page.goto(`/app/${hash}`);
   await ready(page);
   await expect(page.locator('main :is(h1, h2):visible').first()).toBeVisible(); // on a phone an open panel hides the h1

@@ -24,6 +24,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/web"
 )
@@ -366,7 +367,7 @@ func (s *Service) createCloud(w http.ResponseWriter, r *http.Request, provider s
 	var status string
 	wait := -1.0 // seconds until the minimum interval has passed; < 0 = may start now
 	if err == nil {
-		err = pgx.BeginFunc(r.Context(), s.Pool, func(tx pgx.Tx) error {
+		err = auth.Change(r.Context(), s.Pool, func(tx pgx.Tx) (auth.Line, error) {
 			// One queued or running scan per provider (the worker has one account per provider), and none within
 			// CloudMinInterval of the last finished one, so a token can't sweep the account back to back (a cluster
 			// scan is a few list calls and what you run after each fix, so it has no such pause). Concurrent
@@ -376,22 +377,22 @@ func (s *Service) createCloud(w http.ResponseWriter, r *http.Request, provider s
 				pause = 0
 			}
 			if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(47, hashtext($1))`, provider); err != nil {
-				return err
+				return auth.Line{}, err
 			}
 			err := tx.QueryRow(r.Context(), `SELECT id, status FROM scan WHERE cloud = $1 AND status IN ('queued', 'running') ORDER BY id LIMIT 1`,
 				provider).Scan(&id, &status)
 			if !errors.Is(err, pgx.ErrNoRows) {
-				return err
+				return auth.Line{}, err
 			}
 			if err := tx.QueryRow(r.Context(), `SELECT coalesce(extract(epoch FROM max(finished_at) + $2::float8 * interval '1 second' - now()), -1)
 				-- a run that reached the account counts, even if it did not finish
 				FROM scan WHERE cloud = $1 AND (status = 'done' OR status IN ('canceled', 'failed') AND started_at IS NOT NULL)`,
 				provider, pause.Seconds()).Scan(&wait); err != nil || wait > 0 {
-				return err
+				return auth.Line{}, err
 			}
 			status = "queued"
 			id, err = s.enqueue(r.Context(), tx, provider, cloudScanner(provider).name, false, nil, nil, nil, nil, nil, &provider, "")
-			return err
+			return s.startLine(provider, "", id), err
 		})
 	}
 	if err != nil {

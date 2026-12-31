@@ -8,7 +8,7 @@ A scan is one run of Berite's scanners against one thing: a folder, a repository
 
 ## Start a scan
 
-In the app, open **Scans**, pick what to scan, fill in the field and select **Start scan**.
+In the app, open **Scans**, pick what to scan, fill in the field and select **Start scan**. Members can scan again what Berite knows. [Something new](accounts.md#what-counts-as-new) needs an Admin.
 
 === "Directory"
 

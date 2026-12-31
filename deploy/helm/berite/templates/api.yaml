@@ -52,7 +52,7 @@ spec:
             - {name: GOMEMLIMIT, value: 48MiB}
             - {name: BERITE_HTTP_ADDR, value: "0.0.0.0:8080"}
             - {name: BERITE_SANDBOX, value: kubernetes}
-            {{- include "berite.secretEnv" (dict "name" "BERITE_API_TOKEN") | nindent 12 }}
+            {{- include "berite.secretEnv" (dict "name" "BERITE_API_TOKEN" "optional" true) | nindent 12 }}
             {{- include "berite.secretEnv" (dict "name" "BERITE_METRICS_TOKEN" "optional" true) | nindent 12 }}
             - {name: BERITE_ALLOWED_HOSTS, value: {{ $v.api.allowedHosts | quote }}}
             - {name: BERITE_MCP, value: {{ $v.api.mcp | quote }}}

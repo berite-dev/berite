@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/web"
 )
 
@@ -302,11 +303,20 @@ func (s *Service) TriageMany(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": bad})
 		return
 	}
-	var tag pgconn.CommandTag
+	var changed []int64
 	for end := time.Now().Add(500 * time.Millisecond); ; time.Sleep(50 * time.Millisecond) {
 		// NOWAIT, not lock_timeout: what never waits while it holds rows is never half of a deadlock, which a scan's save could lose
-		tag, err = s.Pool.Exec(r.Context(), setTriage+`f.id IN (SELECT l.id FROM finding l WHERE l.id = ANY($1) FOR NO KEY UPDATE NOWAIT)
-			AND CASE WHEN $2 = 'ignored' THEN f.status = 'open' ELSE f.ignored_reason IN ('false_positive', 'accepted_risk') END`, in.IDs, in.Status, in.Reason, in.Note)
+		err = auth.Change(r.Context(), s.Pool, func(tx pgx.Tx) (auth.Line, error) {
+			rows, _ := tx.Query(r.Context(), setTriage+`f.id IN (SELECT l.id FROM finding l WHERE l.id = ANY($1) FOR NO KEY UPDATE NOWAIT)
+				AND CASE WHEN $2 = 'ignored' THEN f.status = 'open' ELSE f.ignored_reason IN ('false_positive', 'accepted_risk') END RETURNING f.id`,
+				in.IDs, in.Status, in.Reason, in.Note)
+			var err error
+			if changed, err = pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil || len(changed) == 0 {
+				return auth.Line{}, err
+			}
+			slices.Sort(changed)
+			return in.line(r.Context(), s, tx, changed)
+		})
 		if pe := (*pgconn.PgError)(nil); !errors.As(err, &pe) || pe.Code != "55P03" {
 			break
 		}
@@ -320,5 +330,5 @@ func (s *Service) TriageMany(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	web.JSON(w, http.StatusOK, map[string]int64{"changed": tag.RowsAffected()})
+	web.JSON(w, http.StatusOK, map[string]int{"changed": len(changed)})
 }

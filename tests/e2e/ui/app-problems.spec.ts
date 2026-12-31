@@ -1,11 +1,11 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { TOKEN, axe0, breakOff, noHScroll, ready } from './app-helpers';
+import { ADMIN, TOKEN, axe0, breakOff, noHScroll, ready } from './app-helpers';
 
 // The Findings page's default: one row per problem, the places of the chosen one, and ignoring or restoring several at
 // once. A stubbed /v1 (page.route) that groups, filters and changes made-up findings like the API does.
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:4173 BERITE_API_TOKEN=x npx playwright test ui/app-problems --project chromium --project firefox --no-deps
-test.use({ extraHTTPHeaders: {}, viewport: { width: 1280, height: 800 } });
+test.use({ viewport: { width: 1280, height: 800 } });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const SHOP = 'https://github.com/acme/shop', MAIL = 'https://github.com/acme/mail';
@@ -50,6 +50,7 @@ async function stub(page: Page, store = findings(), on: (r: Route, url: URL) => 
     if (req.method() === 'PATCH') log.patches.push(req.postDataJSON());
     if (await on(r, url)) return;
     if (url.pathname === '/v1/scans') return json({ scans: [{ id: 1, repo: SHOP, status: 'done', created_at: day(24) }, { id: 2, image: WEB, status: 'done', created_at: day(24) }, { id: 3, image: API, status: 'done', created_at: day(24) }] });
+    if (url.pathname === '/v1/me') return json(ADMIN);
     if (url.pathname === '/v1/repos') return json({ repos: [], providers: [] });
     if (url.pathname === '/v1/findings/groups') {
       const by = Map.groupBy(pick(p), (f) => f.problem);
@@ -79,7 +80,6 @@ async function stub(page: Page, store = findings(), on: (r: Route, url: URL) => 
 }
 /** Opens the route as typed: signIn() of the helpers would add ?view=all. */
 async function open(page: Page, hash = '#/findings') {
-  await page.addInitScript((t) => sessionStorage.setItem('berite.token', t), TOKEN);
   await page.goto(`/app/${hash}`);
   await ready(page);
 }
@@ -424,16 +424,16 @@ const csvButton = (page: Page) => page.locator('main').getByRole('button', { nam
 const isCsv = (url: URL) => url.pathname === '/v1/findings.csv';
 const TABLE = '\uFEFFid,severity\r\n1,critical\r\n';
 
-test('PB-32 "Download CSV" says how many rows come, copies in pull requests too, asks with the token and saves the file as it came', async ({ page }) => {
+test('PB-32 "Download CSV" says how many rows come, copies in pull requests too, asks with the cookie alone and saves the file as it came', async ({ page }) => {
   const asked: string[] = [];
-  await stub(page, findings(), (r, url) => (isCsv(url) ? r.fulfill({ contentType: 'text/csv; charset=utf-8', body: TABLE }).then(() => asked.push(`${url.search} ${r.request().headers().authorization}`)) : undefined));
+  await stub(page, findings(), (r, url) => (isCsv(url) ? r.fulfill({ contentType: 'text/csv; charset=utf-8', body: TABLE }).then(() => asked.push(`${url.search} ${r.request().headers().authorization ?? 'no header'}`)) : undefined));
   await open(page);
   await expect(page.locator('.title-row')).toContainText('4 problems in 10 open places'); // and 3 copies
   await expect(csvButton(page)).toHaveText('Download CSV, 13 rows');
   const [d] = await Promise.all([page.waitForEvent('download'), csvButton(page).click()]);
   expect(d.suggestedFilename()).toMatch(/^berite-findings-\d{4}-\d\d-\d\d\.csv$/);
   expect(readFileSync((await d.path())!, 'utf8')).toBe(TABLE);
-  expect(asked).toEqual([`?status=open Bearer ${TOKEN}`]);
+  expect(asked).toEqual(['?status=open no header']);
 });
 
 test('PB-33 "Download CSV" sends the filters the list was asked with, in both views; without a match there is no button', async ({ page }) => {

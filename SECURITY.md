@@ -34,12 +34,13 @@ Before version 1.0, only the newest 0.x release gets security fixes.
 
 In scope: the code in this repository, which includes the API, the worker, docker-guard, the web app, the rule packs, the compose files and the images built from them.
 
-Berite has one API token with full access for now. Anything a token holder can already do through the API is not a vulnerability. A bug that lets someone get past that is in scope, for example:
+Berite has accounts with four roles, and tokens that can do at most what their account can. What a role is allowed to do is not a vulnerability. A bug that lets someone get past that is in scope, for example:
 
-- using Berite without the token, or with a token it should refuse;
+- using Berite without signing in, or with a token it should refuse;
+- doing more than your role or a read-only token allows;
 - making a scanner reach the network, the host or files outside the scan root, when its sandbox should stop it;
 - making a scanned repository, image, SBOM, VEX file or web target run code, change data or crash the service;
-- crashing or exhausting the API or the worker with requests, even with the token.
+- crashing or exhausting the API or the worker with requests, also when signed in.
 
 A vulnerability in one of the bundled scanners themselves belongs to that scanner's project. Report it there, and tell us too if Berite's sandbox doesn't contain it.
 

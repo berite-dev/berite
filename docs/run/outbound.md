@@ -67,15 +67,15 @@ Web app targets are pods in another namespace of the cluster, so that traffic ne
 
 ## Ask your install
 
-In the app, open **Network**. It lists the hosts your running configuration can reach and the feature that needs each one. Some lines are summaries: OCI shows as `*.oraclecloud.com`, and `cloud-proxy` lets through only the patterns in the table above.
+In the app, open **Network**. Only [Admins](../use/accounts.md#what-each-role-may-do) see it. It lists the hosts your running configuration can reach and the feature that needs each one. Some lines are summaries: OCI shows as `*.oraclecloud.com`, and `cloud-proxy` lets through only the patterns in the table above.
 
 <a href="../assets/screens/network-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/network-mobile-light.webp 1.5x"><img src="../assets/screens/network-light.webp#only-light" alt="The Network page: the vulnerability data hosts, the GitHub and GitLab clone hosts, the cloud API endpoint and the DAST target, each with the feature that needs it"></picture></a>
 <a href="../assets/screens/network-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/network-mobile-dark.webp 1.5x"><img src="../assets/screens/network-dark.webp#only-dark" alt="The Network page: the vulnerability data hosts, the GitHub and GitLab clone hosts, the cloud API endpoint and the DAST target, each with the feature that needs it"></picture></a>
 
-With the API, `GET /v1/outbound` returns the same list:
+With the API and an Admin's token, `GET /v1/outbound` returns the same list (`$auth` is set as in [API → Authentication](../api/index.md#authentication)):
 
 ```sh
-curl -s -H "Authorization: Bearer $BERITE_API_TOKEN" http://127.0.0.1:8080/v1/outbound | jq -c '.destinations[]'
+curl -s -H "$auth" http://127.0.0.1:8080/v1/outbound | jq -c '.destinations[]'
 ```
 
 On a fresh install with nothing turned on:

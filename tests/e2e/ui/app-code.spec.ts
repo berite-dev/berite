@@ -23,7 +23,6 @@ type Gap = { file: string; ecosystem: string; count: number; examples: string[];
 type Scan = { id: number; path: string | null; status: string; type: string; scanner: string; coverage_gaps: Gap[] | null;
   sast_not_reported: { count: number; by_tool: Record<string, number | null>; min_severity: string } | null };
 
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN || !ROOT, 'BERITE_API_TOKEN / BERITE_SCAN_ROOT not set');
 
 const get = async <T>(page: Page, path: string) => (await (await page.request.get(path, { headers: auth })).json()) as T;
@@ -96,7 +95,7 @@ test('Code detail: rule, file:line, CWE links, confidence, snippet and hostile S
   await expect(cwe.first()).toHaveAttribute('rel', /noopener/);
   await expect(dd(page, 'Confidence')).toHaveText(b!.confidence ?? 'Not given');
   await expect(dd(page, 'Code').locator('pre')).toHaveText(b!.snippet!.trim());
-  await expect(dd(page, 'Reported by')).toHaveText('bandit');
+  await expect(dd(page, 'Reported by')).toHaveText(b!.sources.map((s) => s.scanner).join(', '));
   await axe0(page, 'Bandit detail');
   if (OUT) await page.screenshot({ path: `${OUT}/code-bandit-detail-1280.png`, fullPage: true });
   // an imported result whose message and snippet carry HTML: literal text, no element made from it

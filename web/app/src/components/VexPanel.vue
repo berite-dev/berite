@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue'
-import { api, uploadVex, deleteVex } from '../api.js'
+import { api, may, uploadVex, deleteVex } from '../api.js'
 import { when, plural, bytes, focusId } from '../format.js'
 
 // The asset's VEX documents (uploads and SBOM-embedded ones), an upload form and a delete with a one-step confirm.
@@ -98,7 +98,8 @@ async function remove(d) {
             <template v-if="d.source === 'sbom'">in the SBOM of <RouterLink :to="`/scans/${d.scan_id}`">scan {{ d.scan_id }}</RouterLink></template>
             <template v-else>uploaded <span class="mono">{{ when(d.uploaded_at) }}</span></template></span>
         </div>
-        <button v-if="ask !== d.id" :id="`vex-del-${d.id}`" class="btn" type="button" @click="openAsk(d)">Delete<span class="sr-only"> the document by {{ name(d) }}</span></button>
+        <template v-if="!may('member')" />
+        <button v-else-if="ask !== d.id" :id="`vex-del-${d.id}`" class="btn" type="button" @click="openAsk(d)">Delete<span class="sr-only"> the document by {{ name(d) }}</span></button>
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Esc on a button inside bubbles up here; this element takes no focus -->
         <div v-else class="confirm" role="group" :aria-labelledby="`vex-q-${d.id}`" @keydown.esc.stop="close(d)">
           <span :id="`vex-q-${d.id}`">{{ question(d) }}</span>
@@ -111,7 +112,7 @@ async function remove(d) {
     <p v-else-if="docs">No documents for this asset yet.</p>
     <p v-if="tree" class="hint vex-tree">VEX files at the root of the scanned code (<code>.openvex.json</code>, <code>.vex/*.json</code>) apply on every scan without an upload; the scan’s VEX line counts them.</p>
 
-    <form class="vex-up" novalidate aria-label="Upload VEX" @submit.prevent="upload">
+    <form v-if="may('member')" class="vex-up" novalidate aria-label="Upload VEX" @submit.prevent="upload">
       <label for="vex-file">VEX file</label>
       <input id="vex-file" type="file" name="vex" class="file" accept=".json,application/json,application/openvex+json,application/vnd.cyclonedx+json"
         aria-describedby="vex-file-hint vex-error" :aria-invalid="error ? 'true' : null" @change="pick">

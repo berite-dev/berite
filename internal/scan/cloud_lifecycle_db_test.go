@@ -327,7 +327,7 @@ func TestCloudScanLimit(t *testing.T) {
 		t.Errorf("while running: %d %d", c, id)
 	}
 	s.Pool.Exec(ctx, "UPDATE scan SET status = 'done', finished_at = now() WHERE id = $1", ids[0])
-	r := httptest.NewRequest("POST", "/v1/scans", strings.NewReader(`{"cloud": "aws"}`))
+	r := asAdmin(httptest.NewRequest("POST", "/v1/scans", strings.NewReader(`{"cloud": "aws"}`)))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	s.Create(w, r)
@@ -343,7 +343,7 @@ func TestCloudScanLimit(t *testing.T) {
 	_, gid := create(t, s, `{"cloud": "gcp"}`)
 	s.Pool.Exec(ctx, "UPDATE scan SET status = 'done', finished_at = now() WHERE id = $1", gid)
 	w = httptest.NewRecorder()
-	r = httptest.NewRequest("POST", "/v1/scans", strings.NewReader(`{"cloud": "gcp"}`))
+	r = asAdmin(httptest.NewRequest("POST", "/v1/scans", strings.NewReader(`{"cloud": "gcp"}`)))
 	r.Header.Set("Content-Type", "application/json")
 	s.Create(w, r)
 	if !strings.Contains(w.Body.String(), `"a GCP scan finished less than`) {

@@ -34,7 +34,7 @@ func FuzzMCP(f *testing.F) {
 	f.Cleanup(pool.Close)
 	gh, gl, _, _ := scan.NewGitHosts(func(string) string { return "" })
 	svc := &scan.Service{Pool: pool, Root: f.TempDir(), BlobDir: f.TempDir(), Docker: docker.New(f.TempDir() + "/docker.sock"), GitHub: gh, GitLab: gl}
-	s := New(svc, "on", "fuzz", token)
+	s := server(svc, "on")
 	meta := `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`
 	call := func(name, args string) string {
 		return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{` + meta + `,"name":"` + name + `","arguments":` + args + `}}`
@@ -73,7 +73,7 @@ func FuzzMCP(f *testing.F) {
 			}
 		}
 		w := httptest.NewRecorder()
-		s.ServeHTTP(w, r)
+		s.ServeHTTP(w, asAdmin(r))
 		out := w.Body.String()
 		sent := string(body) + version + method + name
 		for _, secret := range []string{token, dbPass, "127.0.0.1:1", "berite_fuzz", "postgres://"} {

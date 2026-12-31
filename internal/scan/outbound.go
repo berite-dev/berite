@@ -38,7 +38,7 @@ func outbound(gitTokens map[string]bool, gitHosts []GitHost, clouds map[string][
 		if g.Host == "" { // Gitea without BERITE_GITEA_URL
 			continue
 		}
-		name := map[string]string{"github": "GitHub", "gitlab": "GitLab", "gitea": "Gitea"}[g.Name]
+		name := providerNames[g.Name]
 		if !gitTokens[g.Name] {
 			out = append(out, destination{Host: g.Host, Feature: name + " repo scans (public clones, when COMPOSE_PROFILES has git)"})
 			continue

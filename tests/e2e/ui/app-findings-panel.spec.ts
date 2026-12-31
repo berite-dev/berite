@@ -1,11 +1,11 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { TOKEN, signIn, axe0, ready, noHScroll } from './app-helpers';
+import { ADMIN, TOKEN, signIn, axe0, ready, noHScroll } from './app-helpers';
 
 // The Findings page's All card, the resizable detail (a WAI-ARIA window splitter whose width is kept in localStorage),
 // Expand with Back and Esc, the two-line rows of a narrowed list, and no divider once the detail stacks. A stubbed
 // /v1 (page.route) with made-up findings, so any server with a token works, or `vite preview` of the built app.
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:4173 BERITE_API_TOKEN=x npx playwright test ui/app-findings-panel --project chromium --project firefox --no-deps
-test.use({ extraHTTPHeaders: {}, viewport: { width: 1280, height: 800 } });
+test.use({ viewport: { width: 1280, height: 800 } });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const REPO = 'https://git.example.com/acme/shop-api';
@@ -20,6 +20,7 @@ const FINDINGS = SEVS.map((severity, i) => ({
 
 async function stub(page: Page) {
   await page.route(/\/v1\//, (r: Route) => r.fulfill({ json: { enabled: false } })); // OpenProject, Taiga: off
+  await page.route(/\/v1\/me$/, (r: Route) => r.fulfill({ json: ADMIN }));
   await page.route(/\/v1\/meta$/, (r: Route) => r.fulfill({ json: { ai: { enabled: false } } }));
   await page.route(/\/v1\/repos(\?|$)/, (r: Route) => r.fulfill({ json: { repos: [{ id: 1, url: REPO }], providers: [] } }));
   await page.route(/\/v1\/scans(\?|$)/, (r: Route) => r.fulfill({ json: { scans: [{ id: 7, repo: REPO, ref: 'main', kind: 'repo', status: 'done', created_at: T(21) }] } }));

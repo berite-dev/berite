@@ -16,7 +16,7 @@ import (
 func TestNoImagesOnKubernetes(t *testing.T) {
 	s := &Service{NoImages: true}
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/scans", strings.NewReader(`{"image":"alpine:3.20"}`))
+	r := asAdmin(httptest.NewRequest(http.MethodPost, "/v1/scans", strings.NewReader(`{"image":"alpine:3.20"}`)))
 	r.Header.Set("Content-Type", "application/json")
 	s.Create(w, r)
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "not available with BERITE_SANDBOX=kubernetes") {

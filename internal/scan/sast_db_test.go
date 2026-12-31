@@ -312,7 +312,7 @@ func TestImportLimits(t *testing.T) {
 	// One import at a time.
 	importSlot <- struct{}{}
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest("POST", "/v1/imports?path=app", strings.NewReader(`{}`))
+	r := asAdmin(httptest.NewRequest("POST", "/v1/imports?path=app", strings.NewReader(`{}`)))
 	r.Header.Set("Content-Type", "application/sarif+json")
 	s.Import(w, r)
 	<-importSlot
@@ -323,7 +323,7 @@ func TestImportLimits(t *testing.T) {
 	// A stalled upload on a real connection → 408, no scan, no address in the answer.
 	defer func(d time.Duration) { importReadTimeout = d }(importReadTimeout)
 	importReadTimeout = time.Second
-	srv := httptest.NewServer(http.HandlerFunc(s.Import))
+	srv := adminServer(s.Import)
 	defer srv.Close()
 	pr, pw := io.Pipe()
 	defer pw.Close()

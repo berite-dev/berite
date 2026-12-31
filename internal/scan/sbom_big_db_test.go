@@ -88,7 +88,7 @@ func TestSBOMScanBig(t *testing.T) {
 				pw.Write([]byte("]}"))
 				pw.Close()
 			}()
-			r := httptest.NewRequest("POST", "/v1/imports?name="+tag+"-"+v.name, pr)
+			r := asAdmin(httptest.NewRequest("POST", "/v1/imports?name="+tag+"-"+v.name, pr))
 			r.Header.Set("Content-Type", "application/vnd.cyclonedx+json")
 			w := httptest.NewRecorder()
 			s.Import(w, r)
@@ -183,7 +183,7 @@ func TestSBOMScanKernels(t *testing.T) {
 				strings.Join(comps, ",")+`]}`))
 			r.Header.Set("Content-Type", "application/vnd.cyclonedx+json")
 			w := httptest.NewRecorder()
-			s.Import(w, r)
+			s.Import(w, asAdmin(r))
 			var out struct{ ID int64 }
 			if json.Unmarshal(w.Body.Bytes(), &out); w.Code != 202 {
 				t.Fatalf("import: %d %s", w.Code, w.Body)
@@ -254,7 +254,7 @@ func TestSBOMScanBatches(t *testing.T) {
 		{"name":"linux","version":"5.10.237-1","purl":"pkg:deb/debian/linux@5.10.237-1?distro=debian-11"}]}`))
 	r.Header.Set("Content-Type", "application/vnd.cyclonedx+json")
 	w := httptest.NewRecorder()
-	s.Import(w, r)
+	s.Import(w, asAdmin(r))
 	var out struct{ ID int64 }
 	if json.Unmarshal(w.Body.Bytes(), &out); w.Code != 202 {
 		t.Fatalf("import: %d %s", w.Code, w.Body)

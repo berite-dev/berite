@@ -482,7 +482,7 @@ func (s *Service) createLine(w http.ResponseWriter, r *http.Request, name string
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": errNoRegistry})
 		return
 	}
-	id, err := s.enqueueLine(r.Context(), s.Pool, name, false)
+	id, err := s.started(r.Context(), name, "", func(tx pgx.Tx) (int64, error) { return s.enqueueLine(r.Context(), tx, name, false) })
 	if err != nil {
 		slog.Error("create registry scan", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})

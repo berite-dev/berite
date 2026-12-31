@@ -1,11 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { TOKEN, signIn } from './app-helpers';
+import { ADMIN, TOKEN, signIn, ready } from './app-helpers';
 
 // The app shell and the scan start form: the rail opens and closes from its own button and remembers the choice,
 // and each control in the start form is as wide as what it holds.
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:8090 npx playwright test ui/app-shell --project chromium --no-deps
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -72,7 +71,7 @@ test('on a phone the menu is a bottom bar, even when it was left open; the toggl
   expect(bar.height).toBe(56);
   expect(bar.y + bar.height).toBe(844);
   expect(bar.width).toBe(390);
-  await page.getByRole('button', { name: 'More' }).click(); // the whole menu has no toggle either
+  await page.getByRole('button', { name: 'More', exact: true }).click(); // the whole menu has no toggle either
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
   await expect(page.getByRole('button', { name: /^(Fold|Open) menu$/ })).toHaveCount(0);
 });
@@ -83,7 +82,7 @@ for (const scheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     await signIn(page, '#/scans');
     await page.getByRole('button', { name: 'Open menu' }).click();
-    await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
+    await ready(page);
     const { violations } = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
   });
@@ -316,7 +315,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme === 'light' ? 'dark' : 'light', reducedMotion: 'reduce' });
       await forceTheme(page, theme);
       await signIn(page, hash);
-      await expect(page.locator('.skel')).toHaveCount(0, { timeout: 30_000 });
+      await ready(page);
       expect((await look(page)).bg).toBe(BG[theme]);
       const { violations } = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
       expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
@@ -333,7 +332,7 @@ async function stub(page: Page, answers: Record<string, any> = {}) {
     '/v1/findings/counts': COUNTS, '/v1/repos': { repos: [{ id: 1, provider: 'github', url: 'https://github.com/acme/a', full_name: 'acme/a' }], providers: [] },
     '/v1/scans': { scans: [{ id: 3, path: 'c', status: 'queued', created_at: now }, { id: 2, path: 'b', status: 'running', created_at: now, started_at: now }, { id: 1, path: 'a', status: 'done', created_at: now }] },
     '/v1/taiga': { enabled: true, host: 'taiga.example.org', token_set: true, projects: [], refreshed_at: now, error: 'taiga_auth', message: null },
-    '/v1/openproject': { enabled: false }, '/v1/chat': { server: null }, '/v1/outbound': { destinations: [] }, '/v1/meta': { ai: { enabled: false }, mcp: { enabled: false } }, '/v1/findings': { findings: [] },
+    '/v1/me': ADMIN, '/v1/openproject': { enabled: false }, '/v1/chat': { server: null }, '/v1/outbound': { destinations: [] }, '/v1/meta': { ai: { enabled: false }, mcp: { enabled: false } }, '/v1/findings': { findings: [] },
     '/v1/findings/groups': { total: { groups: 0, places: 0, critical: 0, high: 0, medium: 0, low: 0, info: 0 }, pr_copies: 0, assets: [], groups: [] }, ...answers };
   await page.route(/\/(v1|readyz)\b/, async (r) => {
     const { pathname } = new URL(r.request().url());
@@ -344,7 +343,7 @@ async function stub(page: Page, answers: Record<string, any> = {}) {
   return asked;
 }
 async function start(page: Page, hash = '#/network', rail = '') {
-  await page.addInitScript(([t, r]) => { sessionStorage.setItem('berite.token', t); if (r) localStorage.setItem('berite.rail', r); }, [TOKEN, rail]);
+  await page.addInitScript((r) => { if (r) localStorage.setItem('berite.rail', r); }, rail);
   await page.goto(`/app/${hash}`);
   await expect(page.locator('main h1')).toBeVisible();
 }
@@ -357,9 +356,9 @@ test('the menu: its groups in order, the numbers of the API, and one current pag
   await page.setViewportSize({ width: 1440, height: 900 });
   await stub(page);
   await start(page);
-  await expect(main(page).locator('.nav > span')).toHaveText(['Dashboard', 'Findings', 'Scans', 'Repositories', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Docs', 'Theme: System', 'Sign out', 'Fold menu']);
+  await expect(main(page).locator('.nav > span')).toHaveText(['Dashboard', 'Findings', 'Scans', 'Repositories', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Users', 'Log', 'Docs', 'Theme: System', 'My account', 'Sign out', 'Fold menu']);
   await expect(main(page).getByRole('list', { name: 'Findings by kind' }).getByRole('link')).toHaveCount(8);
-  await expect(main(page).getByRole('list', { name: 'Settings' }).getByRole('link')).toHaveAccessibleName('Integrations 1 needs attention');
+  await expect(main(page).getByRole('list', { name: 'Settings' }).getByRole('link').first()).toHaveAccessibleName('Integrations 1 needs attention');
   await expect(entry(page, 'Findings')).toHaveAccessibleName('Findings 1,047');
   expect(Object.fromEntries(await Promise.all(['Findings', 'Scans', 'Repositories', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Crypto'].map(async (n) => [n, await number(page, n)]))))
     .toEqual({ Findings: '1,047', Scans: '2 active', Repositories: '1', Network: '', Dependencies: '1,000', Code: '21', Secrets: '12', IaC: '8', Cloud: '6', DAST: '', Crypto: '' });
@@ -456,8 +455,8 @@ test('folded: each entry keeps its name, and shows it beside the bar for the mou
   await page.setViewportSize({ width: 1440, height: 900 });
   await stub(page);
   await start(page, '#/network', 'closed');
-  await expect(main(page).getByRole('link')).toHaveCount(16); // Berite, five pages, eight kinds, Integrations, Docs
-  const names = ['Dashboard', 'Findings', 'Scans', 'Repositories', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Docs', 'Theme: System', 'Sign out', 'Open menu'];
+  await expect(main(page).getByRole('link')).toHaveCount(19); // Berite, five pages, eight kinds, three settings, Docs, My account
+  const names = ['Dashboard', 'Findings', 'Scans', 'Repositories', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Users', 'Log', 'Docs', 'Theme: System', 'My account', 'Sign out', 'Open menu'];
   const tip = page.locator('.tip');
   for (const name of names) {
     await entry(page, name).hover();
@@ -495,7 +494,7 @@ test('no icon moves when the menu folds or opens', async ({ page }) => {
   await expect(entry(page, 'Integrations')).toContainText('needs attention');
   const icons = () => page.locator('.rail .nav > svg').evaluateAll((l) => l.map((e) => { const { x, y } = e.getBoundingClientRect(); return [x, y]; }));
   const open = await icons();
-  expect(open).toHaveLength(18);
+  expect(open).toHaveLength(21);
   await entry(page, 'Fold menu').click();
   await expect(entry(page, 'Open menu')).toBeVisible();
   expect(await icons()).toEqual(open);
@@ -506,7 +505,7 @@ test('folded, every icon fits a small laptop without scrolling', async ({ page }
   await stub(page);
   await start(page, '#/network', 'closed');
   await expect(entry(page, 'Crypto').locator('svg')).toBeVisible();
-  for (const height of [650, 729, 730]) { // 730: from here on the groups are as far apart as in the open menu
+  for (const height of [650, 722, 723, 824, 825]) { // 825: from here on the groups are as far apart as in the open menu
     await page.setViewportSize({ width: 1366, height });
     expect(await page.locator('.rail-list').evaluate((e) => e.scrollHeight - e.clientHeight), `${height}px`).toBe(0);
   }
@@ -528,7 +527,7 @@ test('in a low window the menu scrolls by itself, never the page, and Tab brings
   const bar = await box(page, 'nav.rail');
   expect(bar).toMatchObject({ y: 0, height: 420 });
   await page.locator('.mark').focus();
-  for (const name of ['Dashboard', 'Findings', 'Scans', 'Repositories', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Docs', 'Theme: System', 'Sign out', 'Fold menu']) {
+  for (const name of ['Dashboard', 'Findings', 'Scans', 'Repositories', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Users', 'Log', 'Docs', 'Theme: System', 'My account', 'Sign out', 'Fold menu']) {
     await page.keyboard.press('Tab');
     if (await list.evaluate((e) => e === document.activeElement)) await page.keyboard.press('Tab'); // Firefox stops at a scrolling box
     await expect(entry(page, name)).toBeFocused();

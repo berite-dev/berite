@@ -16,7 +16,6 @@ You set these once during the [install](install.md).
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
-| `BERITE_API_TOKEN` | api | none, required | The bearer token for the `/v1` API and the web app sign-in. Make it with `openssl rand -hex 32`. The api refuses to start without it. |
 | `BERITE_FINGERPRINT_KEY` | worker | none, required by Compose | The key for finding fingerprints, at least 32 bytes as hex (`openssl rand -hex 32`). Keep it stable and back it up: a new key makes every finding new. |
 | `BERITE_SCAN_ROOT` | api, worker, docker-guard | none, required by Compose | Absolute path of the folder whose subfolders you can scan. Mounted read-only at the same path. Without it, folder scans are off. |
 | `BERITE_VULNDB_DIR` | worker, dbupdate, docker-guard | none, required by Compose | Absolute path for the vulnerability data (3.6 GB, up to 7 GB during an update). Must belong to `SCAN_UID`. |
@@ -39,7 +38,8 @@ You set these once during the [install](install.md).
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
-| `BERITE_ALLOWED_HOSTS` | api | `localhost,127.0.0.1,::1` | `Host` header values the `/v1` routes and `/mcp` accept; others get `421`. Add your public host name when you run behind a reverse proxy. |
+| `BERITE_API_TOKEN` | api | empty (off) | The shared token from before 0.18.0. Whoever sends it can do almost everything, past every role, until an Admin switches it off. A new install leaves it empty and uses [accounts and their tokens](../use/accounts.md). |
+| `BERITE_ALLOWED_HOSTS` | api | `localhost,127.0.0.1,::1,berite.localhost` | `Host` header values the `/v1` routes and `/mcp` accept; others get `421`. The host of `BERITE_PUBLIC_URL` always works, or `berite.localhost` while that is empty. Add any other name, such as the one a chat server calls. |
 | `BERITE_MCP` | api | `off` | The MCP endpoint `/mcp` for coding agents: `off` (answers `404`), `read` (read tools only) or `on` (read tools plus starting and cancelling scans and ignoring findings). Any other value stops the api from starting. See [Connect a coding agent](../use/mcp.md). |
 | `BERITE_METRICS_TOKEN` | api | empty (off) | The bearer token for `/metrics`, where Prometheus reads totals. Make it with `openssl rand -hex 32`. Empty: `/metrics` answers `404`. The api refuses to start when it is the same as `BERITE_API_TOKEN`, a webhook secret or `BERITE_CHAT_COMMAND_TOKEN`. See [Monitoring with Prometheus](monitoring.md). |
 | `BERITE_SOURCE_URL` | api | `https://github.com/berite-dev/berite` | The source-code link `/v1/meta` returns, as the AGPL asks. Change it if you run a modified version. |
@@ -92,7 +92,7 @@ Dormant until you set them. Read [Repositories and pull requests](../use/reposit
 | `BERITE_GITEA_TOKEN` | worker | empty | Access token of Berite's Gitea or Forgejo user, for private clones and pull request feedback. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GITEA_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the Gitea or Forgejo webhook. Empty: `/v1/hooks/gitea` answers `404`. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GIT_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your GitLab's, Gitea's or Forgejo's HTTPS certificate, for example `/etc/berite/git-ca.pem`. Covers both: put both CAs in the file if they differ. Needs `BERITE_GITLAB_URL` or `BERITE_GITEA_URL`. Trusted only for the hosts in those two settings, next to the public CAs; github.com, the vulnerability data update and cloud scans never trust it. For gitlab.com, leave `BERITE_GITLAB_URL` empty, or gitlab.com trusts the CA too. Certificates only: a file that also holds a private key is refused. The path must be plain, without `..` or `.`. Compose mounts it read-only at the same path, and a path that doesn't exist stops `docker compose up`. See [A private certificate authority](../use/repositories/index.md#a-private-certificate-authority). |
-| `BERITE_PUBLIC_URL` | api, worker | empty | The URL your team opens Berite at. Pull request statuses and comments, and [chat alerts and replies](../use/chatops/index.md), link to `<url>/app/#/scans/<id>`, and [OpenProject work packages](../use/openproject.md), [Taiga issues](../use/taiga.md) and the [findings table](../api/findings.md#findings-as-a-table-csv) to `<url>/app/#/findings?f=<id>&status=all`. |
+| `BERITE_PUBLIC_URL` | api, worker | empty | The URL your team opens Berite at, without `/app/`. Empty means `http://berite.localhost:8080`. The [links to choose a password](../use/accounts.md#add-somebody) start with it, and its host is always allowed. Pull request statuses and comments, and [chat alerts and replies](../use/chatops/index.md), link to `<url>/app/#/scans/<id>`, and [OpenProject work packages](../use/openproject.md), [Taiga issues](../use/taiga.md) and the [findings table](../api/findings.md#findings-as-a-table-csv) to `<url>/app/#/findings?f=<id>&status=all`. |
 | `BERITE_REPO_MAX_BYTES` | worker | `2147483648` (2 GiB) | Largest repository tree a scan checks out, and the most a folder scan copies of the files Git tracks. Bigger fails with `repo_too_large`. |
 | `BERITE_REPO_MAX_FILES` | worker | `300000` | Most files a scanned repository may have. More fails with `repo_too_large`. |
 | `BERITE_GIT_NETWORK` | worker, docker-guard | `berite_git` | The internal Docker network clone containers join. Compose creates it. |
@@ -303,13 +303,14 @@ The rest are for the chart itself: `storage` and `postgres` size the claims, `ex
 The chart reads these keys from `berite-env`, and passes each one only to the pods that need it:
 
 - `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD`, `POSTGRES_API_PASSWORD`, `POSTGRES_WORKER_PASSWORD`;
-- `BERITE_API_TOKEN` and `BERITE_FINGERPRINT_KEY`;
+- `BERITE_FINGERPRINT_KEY`;
+- `BERITE_API_TOKEN`, only while old scripts need the [shared token](../use/accounts.md#the-shared-token);
 - `BERITE_METRICS_TOKEN`;
 - `BERITE_GITHUB_TOKEN`, `BERITE_GITLAB_TOKEN`, `BERITE_GITEA_TOKEN` and the three `*_WEBHOOK_SECRET` keys;
 - `BERITE_AWS_ACCESS_KEY_ID`, `BERITE_AWS_SECRET_ACCESS_KEY`, `BERITE_AWS_SESSION_TOKEN`, `BERITE_AWS_ROLE_ARN`, `BERITE_AZURE_TENANT_ID`, `BERITE_AZURE_CLIENT_ID`, `BERITE_AZURE_CLIENT_SECRET`, `BERITE_OCI_TENANCY_ID`, `BERITE_OCI_USER_ID`;
 - `BERITE_AI_API_KEY`, `BERITE_OPENPROJECT_TOKEN`, `BERITE_TAIGA_TOKEN`, `BERITE_CHAT_ALERT_TOKEN` and `BERITE_CHAT_COMMAND_TOKEN`.
 
-The first six are required; with your own PostgreSQL, `POSTGRES_PASSWORD` isn't used. Other keys in the Secret are ignored.
+The first five are required; with your own PostgreSQL, `POSTGRES_PASSWORD` isn't used. Other keys in the Secret are ignored.
 
 ### Set by the chart
 

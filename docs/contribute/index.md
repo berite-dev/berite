@@ -32,16 +32,16 @@ go test -race -p 1 ./...
 
 `-p 1` tests one package at a time, as CI does, because the packages share the database. On 4 CPU cores the run takes about 8 minutes, or about 1 minute without `-race`. Tests that need the vulnerability data or a locally built scanner image skip themselves unless those are there, in CI too.
 
-Run Berite from source, with the API and the worker in one process. It needs `DATABASE_URL` from above, pointing at a database that `bin/berite migrate` has set up, and a token to sign in with:
+Run Berite from source, with the API and the worker in one process. It needs `DATABASE_URL` from above, pointing at a database that `bin/berite migrate` has set up. `bin/berite admin` makes the first Admin and prints the link to choose a password:
 
 ```sh
 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o bin/berite ./cmd/berite
 bin/berite migrate
-export BERITE_API_TOKEN=$(openssl rand -hex 32); echo "$BERITE_API_TOKEN"
+bin/berite admin yourname
 BERITE_SCAN_ROOT=$HOME/code bin/berite all
 ```
 
-It listens on <http://127.0.0.1:8080>. Scans need the scanner images, which `docker compose build` makes.
+It listens on `127.0.0.1:8080`: open <http://berite.localhost:8080>. Scans need the scanner images, which `docker compose build` makes.
 
 ## The web app
 
@@ -53,7 +53,7 @@ cd web/app && npm ci && npm run build
 
 ## End-to-end tests
 
-The Playwright tests in `tests/e2e/` run against a stack on `127.0.0.1:8080`:
+The Playwright tests in `tests/e2e/` run against a stack on `127.0.0.1:8080`. **Don't run them against a Berite that people use:** they make accounts, an Admin too, and a run that is killed leaves them behind. Set `BERITE_API_TOKEN` in the stack's `.env` first (`openssl rand -hex 32`):
 
 ```sh
 docker compose up -d --build --wait
@@ -80,7 +80,7 @@ type(scope): what changed, in one sentence
 ```text
 fix(scan): keep a scan running when Syft runs out of memory
 feat(api): add a CSV export for findings
-docs: explain how to rotate the API token
+docs: explain how to give a build server a token
 ```
 
 Pull requests are squash-merged and the **PR title becomes the commit**, so the title must follow the same rule. A check on every PR tests the title and each commit with commitlint (`commitlint.config.mjs`). Check a message locally:

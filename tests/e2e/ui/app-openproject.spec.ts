@@ -6,7 +6,6 @@ import { TOKEN, signIn, axe0, noHScroll } from './app-helpers';
 // placeholder), sending with polling, sent (link, Send again), failed (Try again), no answer after 90 s, and HTTP
 // errors. Project names are hostile text and must stay text. Any stack with a token works; its data is never read.
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:8093 npx playwright test ui/app-openproject --project chromium --no-deps
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const T0 = '2026-12-13T08:00:00Z';

@@ -2,9 +2,9 @@
 // Send to OpenProject or Taiga in the finding detail: one ticket per finding, made by the worker. Project names and the
 // tool's messages are data: text interpolation only, never v-html.
 import { ref, computed, watch, nextTick } from 'vue'
-import { api, usePoll } from '../api.js'
+import { api, may, usePoll } from '../api.js'
 import { focusId } from '../format.js'
-import { TOOLS, WAIT, ticketWhy, noProjects, useProjectList } from '../tickets.js'
+import { TOOLS, WAIT, ticketWhy, thenRefresh, noProjects, useProjectList } from '../tickets.js'
 
 // tool: a key of TOOLS, also its name in the API; id: the finding; the parent keys this on it
 const props = defineProps({ tool: { type: String, required: true }, id: { type: Number, required: true } })
@@ -47,7 +47,8 @@ async function load() {
 }
 const kick = usePoll(load, () => pending.value && !late.value, 2000)
 
-loadInfo().then(() => { since = Date.now(); return info.value.enabled && load().then(kick) })
+// a Viewer may read where the finding went, but not the project list
+;(may('member') ? loadInfo() : Promise.resolve()).then(() => { since = Date.now(); return (!info.value || info.value.enabled) && load().then(kick) })
   .catch((e) => { if (e.status !== 401) err.value = `Couldn’t load the ${t.name} state: ${e.message}.` })
 
 async function send(again = false) {
@@ -79,13 +80,13 @@ watch(() => rec.value?.status, async (s) => {
 </script>
 
 <template>
-  <section ref="box" class="op" :aria-labelledby="`${t.p}-h`">
+  <section v-if="may('member') || rec?.status === 'sent'" ref="box" class="op" :aria-labelledby="`${t.p}-h`">
     <h3 :id="`${t.p}-h`">{{ t.name }}</h3>
     <template v-if="info">
       <p v-if="state === 'off'" :id="`${t.p}-what`" class="hint">Off. Set <code>{{ env }}_URL</code> and <code>{{ env }}_TOKEN</code> to turn it on. <a :href="`/docs/run/configuration/#${tool}`">{{ t.name }} settings</a></p>
       <p v-else-if="state === 'notoken'" :id="`${t.p}-what`" class="hint">The worker has no <code>{{ env }}_TOKEN</code>. Set it, then run <code>docker compose up -d</code>.</p>
-      <p v-else-if="state === 'noworker'" :id="`${t.p}-what`" class="hint">No worker has read the project list from <span class="mono">{{ info.host }}</span> yet. It does when it starts; select Refresh to ask again.</p>
-      <p v-else-if="state === 'noprojects'" :id="`${t.p}-what`" class="hint">{{ noProjects(t) }}, then select Refresh.</p>
+      <p v-else-if="state === 'noworker'" :id="`${t.p}-what`" class="hint">No worker has read the project list from <span class="mono">{{ info.host }}</span> yet. It does when it starts{{ may('lead') ? '; select Refresh to ask again' : '' }}.</p>
+      <p v-else-if="state === 'noprojects'" :id="`${t.p}-what`" class="hint">{{ noProjects(t) }}{{ thenRefresh() }}</p>
       <p v-else :id="`${t.p}-what`" class="hint">Creates one {{ t.ticket }} on <span class="mono">{{ info.host }}</span> with the severity, title, rule, location and a link back. Never code or evidence.</p>
       <p v-if="refreshError" class="hint warn">{{ refreshError }}</p>
 
@@ -107,10 +108,11 @@ watch(() => rec.value?.status, async (s) => {
       </template>
       <div v-if="rec?.status !== 'sent'" class="actions">
         <button :id="`${t.p}-send`" class="btn" type="button" :aria-disabled="state !== 'ready' || pending || busy" :aria-describedby="`${t.p}-what`" @click="send()">{{ sendLabel }}</button>
-        <button v-if="['noworker', 'noprojects', 'ready'].includes(state) || refreshError" class="link op-refresh" type="button" :aria-disabled="refreshing" @click="refresh">{{ refreshing ? 'Refreshing…' : 'Refresh' }}</button>
+        <button v-if="may('lead') && (['noworker', 'noprojects', 'ready'].includes(state) || refreshError)" class="link op-refresh" type="button" :aria-disabled="refreshing" @click="refresh">{{ refreshing ? 'Refreshing…' : 'Refresh' }}</button>
       </div>
       <p v-if="late" class="hint">No answer after 90 seconds. The worker may be busy or stopped; Berite marks a stopped send as failed. <button class="link" type="button" @click="checkAgain">Check again</button></p>
     </template>
+    <p v-else-if="rec" class="op-sent">Sent to <strong>{{ rec.project_name }}</strong> as {{ t.ticket }} #{{ t.num(rec) }}.</p>
     <p class="field-error" role="alert">{{ err }}</p>
     <p class="sr-only" aria-live="polite">{{ said }}</p>
   </section>

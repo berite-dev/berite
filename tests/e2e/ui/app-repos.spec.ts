@@ -14,7 +14,6 @@ type Provider = { name: string; host: string; token_set: boolean | null; webhook
 type Repo = { id: number; provider: string; url: string; full_name: string };
 type Scan = { id: number; path: string | null; repo: string | null; repo_id: number | null; ref: string | null; commit: string | null; status: string; type?: string };
 
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const repos = async (page: Page) => (await (await page.request.get('/v1/repos', { headers: auth })).json()) as { repos: Repo[]; providers: Provider[] };

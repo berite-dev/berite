@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch, watchEffect, onMounted, onUpdated, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, all, triage, getRepos, usePoll, apiDown, reread } from '../api.js'
+import { may, api, all, triage, getRepos, usePoll, apiDown, reread } from '../api.js'
 import { SEVERITIES, sevRank, sevClass, when, where, assetOf, plural, REASONS, rowNote, licenseText, licenseWhy, cryptoRows, blocks, cweUrl, dedent, kindName, KIND_NAMES, reachText, CLOUDS, plainMd, findingTitle, statusText, kevText, epssText, riskText, riskWhy, viaMcp, vexStatus, vexBase, reveal, VERDICTS, focusId, problemFacts } from '../format.js'
 import { useProblems, isCloud, byName, MOST } from '../problems.js'
 import { ICONS } from '../icons.js'
@@ -876,6 +876,7 @@ async function back() {
               <template v-if="!['upload', 'sbom'].includes(selected.vex?.source)">edit <span class="mono">{{ selected.vex?.source ?? 'the VEX file' }}</span>, and the next scan reopens it.</template>
               <template v-else>delete its document on the page of <RouterLink :to="`/scans/${selected.last_seen_scan_id}`">scan {{ selected.last_seen_scan_id }}</RouterLink>, or {{ selected.vex.source === 'sbom' ? 'import the product’s next SBOM without it' : 'upload a newer version without it' }}, and it reopens at once.</template>
             </p>
+            <template v-else-if="!may('member')" />
             <template v-else-if="selected.status === 'ignored'">
               <button id="restore-btn" class="btn" type="button" :aria-disabled="busy" aria-describedby="restore-what" @click="setStatus({ status: 'open' })">{{ busy ? 'Restoring…' : 'Restore' }}</button>
               <p id="restore-what" class="hint">Makes it open again, so it counts in scans.</p>
@@ -909,11 +910,12 @@ async function back() {
           </ul>
           <TicketPanel v-for="tool in ['openproject', 'taiga']" :id="selected.id" :key="`${tool}-${selected.id}`" :tool="tool" />
           <!-- off: the buttons stay, aria-disabled, so they are still read and announced; nothing is sent -->
-          <section class="ai" aria-labelledby="ai-h">
+          <section v-if="may('member') || aiRes.explain || aiRes.fix" class="ai" aria-labelledby="ai-h">
             <h3 id="ai-h">AI assist</h3>
-            <p v-if="ai?.enabled" id="ai-what" class="hint">Asks <span class="mono">{{ ai.model }}</span>. Each request sends this finding and up to 20 lines of code around it, with secrets masked.</p>
+            <template v-if="!may('member')" />
+            <p v-else-if="ai?.enabled" id="ai-what" class="hint">Asks <span class="mono">{{ ai.model }}</span>. Each request sends this finding and up to 20 lines of code around it, with secrets masked.</p>
             <p v-else-if="ai" id="ai-what" class="hint">Off. Set <code>BERITE_AI_BASE_URL</code> and <code>BERITE_AI_MODEL</code> to turn it on. <a href="/docs/run/configuration/#ai-assist">AI assist settings</a></p>
-            <div class="actions">
+            <div v-if="may('member')" class="actions">
               <button v-for="[a, name] in [['explain', 'Explain'], ['fix', 'Suggest a fix'], ['triage', 'Triage hint']]" :key="a" class="btn" type="button"
                 :aria-disabled="!ai?.enabled || aiRes[a]?.status === 'pending'" :aria-describedby="ai ? 'ai-what' : null" @click="ai?.enabled && aiAsk(a)">{{ name }}</button>
             </div>

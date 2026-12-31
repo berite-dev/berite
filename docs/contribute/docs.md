@@ -44,7 +44,7 @@ Take them from a demo install with public data only, never a real one: open-sour
 
 ```sh
 cd tests/e2e && npm ci && npx playwright install chromium && cd ../..
-BERITE_URL=http://127.0.0.1:8091 BERITE_TOKEN_FILE=/path/to/token node docs/scripts/screenshots.mjs
+BERITE_URL=http://127.0.0.1:8091 BERITE_NAME=admin BERITE_PASSWORD_FILE=/path/to/password node docs/scripts/screenshots.mjs
 ```
 
 The script finds the scans and findings it needs, says which one is missing, and writes WebP files of at most 150 KB: the desktop ones from a 1104-pixel-wide window (the narrowest that keeps the list and the details side by side), cropped to the part the page needs, and the phone ones from a 390-pixel-wide window at 1.5x. Name shots to retake only those, for example `node docs/scripts/screenshots.mjs network repos`. Look at every new image before you commit it.

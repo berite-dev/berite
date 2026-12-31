@@ -5,7 +5,7 @@ import { TOKEN, signIn, ready, noHScroll } from './app-helpers';
 // .beriteignore in the app UI: an ignore_file finding's detail (pattern + line, no Restore), the
 // Status filter's Ignored rows with their reason, and the scan's "N ignored by .beriteignore" + its gaps. Read-only.
 // Isolated stack only. Needs a done scan of BERITE_E2E_IGNORE_FILE_PATH (default qa-ignore-file) holding:
-//   .beriteignore  "# …", "fixtures/" (line 2), "**" (over-broad), "[abc" (bad line)
+//   .beriteignore  "# …", "fixtures/" (line 2), "/" (over-broad, also in a folder scan), "[abc" (bad line)
 //   fixtures/app.py + src/app.py  the same Bandit findings (B404, B602, B307): fixtures/ ignored, src/ open
 // Env: BERITE_API_TOKEN, optional BERITE_E2E_IGNORE_FILE_PATH, BERITE_E2E_OUT (screenshots).
 // Run: npx playwright test ui/app-ignore-file --project chromium --no-deps --workers 1
@@ -16,7 +16,6 @@ const auth = { Authorization: `Bearer ${TOKEN}` };
 type Scan = { id: number; path: string | null; status: string; ignore_file: { patterns: number; ignored: number; gaps: number } | null };
 type Finding = { id: number; file: string; rule_id: string; status: string; ignored_reason: string | null; ignored_note: string | null; last_seen_scan_id: number };
 
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const get = async <T>(page: Page, path: string) => (await (await page.request.get(path, { headers: auth })).json()) as T;
@@ -69,7 +68,7 @@ test('Status = Ignored lists the file-ignored rows with their reason; Open lists
   const scan = (await latest(page))!;
   const ids = (await fileIgnored(page, scan.id)).map((f) => String(f.id));
   expect(ids.length, 'ignore_file findings in the scan').toBe(scan.ignore_file!.ignored);
-  await expect(page.getByLabel('Status')).toHaveValue('ignored');
+  await expect(page.getByRole('combobox', { name: /^Status/ })).toHaveValue('ignored');
   for (const id of ids) {
     const row = page.locator(`tr[data-id="${id}"]`);
     await expect(row.locator('.rowbtn')).toHaveAccessibleName(/, ignored by \.beriteignore$/);
@@ -84,7 +83,7 @@ test('Status = Ignored lists the file-ignored rows with their reason; Open lists
     if (phone) await expect(row.locator('.sub.phone')).toContainText('ignored by .beriteignore');
   });
   await page.getByRole('button', { name: /^Filters/ }).click(); // still at phone width, where the menus are folded
-  await page.getByLabel('Status').selectOption('open');
+  await page.getByRole('combobox', { name: /^Status/ }).selectOption('open');
   await ready(page);
   for (const id of ids) await expect(page.locator(`tr[data-id="${id}"]`)).toHaveCount(0);
   // how many src/ twins are open depends on BERITE_SAST_MIN_SEVERITY, so the API says how many rows to expect
@@ -111,6 +110,6 @@ test('Scan detail: "N findings ignored by .beriteignore", and its bad + over-bro
     await expect(gaps).toContainText('These .beriteignore lines could not be read, so they were not applied.');
     await expect(gaps).toContainText('line 4: [abc (unclosed [)');
     await expect(gaps).toContainText('These .beriteignore patterns match half or more of the scanned files, so they were not applied; name the folders or files to ignore instead.');
-    await expect(gaps).toContainText('line 3: **');
+    await expect(gaps).toContainText('line 3: /');
   });
 });

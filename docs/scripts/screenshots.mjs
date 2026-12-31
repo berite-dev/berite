@@ -1,6 +1,7 @@
 // Regenerates the app screenshots in docs/assets/screens/ (dark + light WebP, desktop + mobile) from a running Berite.
 // Point it at a demo install with public data only (see docs/contribute/docs.md, "Screenshots"), never a real one:
-//   BERITE_URL=http://127.0.0.1:8091 BERITE_TOKEN_FILE=/path/to/token node docs/scripts/screenshots.mjs [name ...]
+//   BERITE_URL=http://127.0.0.1:8091 BERITE_NAME=admin BERITE_PASSWORD_FILE=/path/to/password node docs/scripts/screenshots.mjs [name ...]
+// The account is an Admin's. Switch the shared token off first, or its red line is in every picture.
 // Uses the Playwright of tests/e2e (cd tests/e2e && npm ci && npx playwright install chromium). Writes nothing else,
 // except that it ignores one secret finding through the API when the demo has no ignored finding yet (for "Restore").
 import { createRequire } from 'node:module'
@@ -9,15 +10,18 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 const root = new URL('../../', import.meta.url)
 const { chromium } = createRequire(new URL('tests/e2e/package.json', root))('@playwright/test')
 const base = process.env.BERITE_URL ?? 'http://127.0.0.1:8091'
-const token = readFileSync(process.env.BERITE_TOKEN_FILE ?? '', 'utf8').trim()
+const person = { name: process.env.BERITE_NAME ?? '', password: readFileSync(process.env.BERITE_PASSWORD_FILE ?? '', 'utf8').trim() }
 const out = new URL('docs/assets/screens/', root)
 const MAX = 150_000 // bytes per image (docs/contribute/docs.md)
 
+const browser = await chromium.launch()
+const { request } = await browser.newContext()
 const api = async (path, init = {}) => {
-  const r = await fetch(base + path, { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } })
-  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`)
+  const r = await request.fetch(base + path, init)
+  if (!r.ok()) throw new Error(`${path}: HTTP ${r.status()}`)
   return r.json()
 }
+await api('/v1/session', { method: 'POST', data: person })
 async function all(path, field) { // every page, like the app's api.js all()
   const items = []
   for (let page; (page = (await api(`${path}?limit=1000${items.length ? `&before=${items.at(-1).id}` : ''}`))[field]).length;) {
@@ -39,7 +43,7 @@ const restorable = (f) => f.status === 'ignored' && !['ignore_file', 'vex'].incl
 // only the triage shots need an ignored finding (a demo of cloud emulators alone has no secret to ignore)
 if ((!only.length || only.some((n) => n.startsWith('triage'))) && !findings.some(restorable)) {
   const f = pick((f) => f.kind === 'secret' && f.status === 'open', 'an open secret to ignore')
-  await api(`/v1/findings/${f.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'ignored', reason: 'false_positive', note: 'Test fixture in the demo app' }) })
+  await api(`/v1/findings/${f.id}`, { method: 'PATCH', data: { status: 'ignored', reason: 'false_positive', note: 'Test fixture in the demo app' } })
   findings = findings.map((x) => (x.id === f.id ? { ...x, status: 'ignored' } : x))
 }
 
@@ -150,8 +154,19 @@ const SHOTS = {
   'finding-crypto': ['/findings?view=all&kind=crypto', detail, select(F.crypto)],
   repos: ['/repos', ['.title-row', '.list']],
   network: ['/network', ['.title-row', '.note']],
-  // with the menu open, which the browser then keeps: so the last shot
-  integrations: ['/integrations', null, async (p) => { if (p.viewportSize().width > 700) await p.getByRole('button', { name: 'Open menu' }).click() }, ['.title-row', '[aria-labelledby="int-use"]']],
+  users: ['/users?open=new', ['.title-row', '.shared', '.side header', '.side form'], (p) => p.locator('#acc-name').fill('burak'), ['.side header', '.side form']],
+  'account-token': ['/account', ['.tokens'], async (p) => {
+    await p.locator('#token-new').click()
+    await p.locator('#token-name').fill('nightly-report')
+    await p.getByLabel('It may only read').check()
+  }],
+  log: ['/log', ['.title-row', '.log-filters', '.list tbody tr:nth-child(12)'], null, ['.title-row', '.log-filters', '.list tbody tr:nth-child(6)']],
+  // the menu open, which the browser then keeps: so the last shot. 850 high, or the last entry is under the scroll
+  integrations: ['/integrations', null, async (p) => {
+    if (p.viewportSize().width < 700) return
+    await p.setViewportSize({ width: 1104, height: 850 })
+    await p.getByRole('button', { name: 'Open menu' }).click()
+  }, ['.title-row', '[aria-labelledby="int-use"]']],
 }
 
 // Desktop: 1104 wide, just above the app's 1100 px breakpoint, so the list and the details still sit side by side
@@ -159,11 +174,10 @@ const SHOTS = {
 // (the pages mark it 1.5x, so it shows at 390 CSS px). [suffix, width, height of an uncropped shot, device scale]
 const SIZES = [['', 1104, 800, 1], ['-mobile', 390, 844, 1.5]]
 mkdirSync(out, { recursive: true })
-const browser = await chromium.launch()
+const storageState = await request.storageState() // the session's cookie
 const enc = await (await browser.newContext()).newPage() // a page without the app's CSP, to encode WebP
 for (const scheme of ['dark', 'light']) for (const [suffix, width, height, deviceScaleFactor] of SIZES) {
-  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor, colorScheme: scheme, reducedMotion: 'reduce' })
-  await ctx.addInitScript((t) => sessionStorage.setItem('berite.token', t), token)
+  const ctx = await browser.newContext({ storageState, viewport: { width, height }, deviceScaleFactor, colorScheme: scheme, reducedMotion: 'reduce' })
   const page = await ctx.newPage()
   for (const name of Object.keys(SHOTS)) { // keys, not entries: entries would run every getter
     if (only.length && !only.includes(name)) continue

@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/jsonstream"
 	"github.com/berite-dev/berite/internal/queue"
 	"github.com/berite-dev/berite/internal/web"
@@ -664,38 +665,39 @@ func (s *Service) OpenProjectSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, queued := r.Context(), false
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		var found bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM finding WHERE id = $1)`, id).Scan(&found); err != nil || !found {
-			return cmp.Or(err, pgx.ErrNoRows)
+	err = auth.Change(ctx, s.Pool, func(tx pgx.Tx) (l auth.Line, err error) {
+		thing, err := s.findingName(ctx, tx, id)
+		if err != nil {
+			return l, err
 		}
 		var name, status string
-		err := tx.QueryRow(ctx, `SELECT p->>'name' FROM openproject_state, jsonb_array_elements(projects) p WHERE id = 1 AND p->'id' = to_jsonb($1::bigint)`,
+		err = tx.QueryRow(ctx, `SELECT p->>'name' FROM openproject_state, jsonb_array_elements(projects) p WHERE id = 1 AND p->'id' = to_jsonb($1::bigint)`,
 			in.ProjectID).Scan(&name)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errNotListed
+			return l, errNotListed
 		}
 		if err != nil {
-			return err
+			return l, err
 		}
 		// a concurrent first send may have inserted the row first: then it is the one to answer with
 		err = tx.QueryRow(ctx, `INSERT INTO openproject_send (finding_id, project_id, project_name) VALUES ($1, $2, $3)
 			ON CONFLICT (finding_id) DO NOTHING RETURNING status`, id, in.ProjectID, name).Scan(&status)
 		if errors.Is(err, pgx.ErrNoRows) {
 			if err = tx.QueryRow(ctx, `SELECT status FROM openproject_send WHERE finding_id = $1 FOR UPDATE`, id).Scan(&status); err != nil {
-				return err
+				return l, err
 			}
 			if status == "pending" || status == "sent" && again == "" {
-				return nil
+				return l, nil
 			}
 			_, err = tx.Exec(ctx, `UPDATE openproject_send SET status = 'pending', project_id = $2, project_name = $3, again = $4, error = NULL,
 				message = NULL, requested_at = now() WHERE finding_id = $1`, id, in.ProjectID, name, status == "sent")
 		}
 		if err != nil {
-			return err
+			return l, err
 		}
 		queued = true
-		return queue.EnqueueOnce(ctx, tx, OpenProjectSendJob, map[string]int64{"finding_id": id})
+		l = auth.Line{Action: "ticket.send", Thing: thing, Detail: map[string]any{"findings": []int64{id}, "to": "OpenProject", "project": name}}
+		return l, queue.EnqueueOnce(ctx, tx, OpenProjectSendJob, map[string]int64{"finding_id": id})
 	})
 	var rec opRecord
 	if err == nil {

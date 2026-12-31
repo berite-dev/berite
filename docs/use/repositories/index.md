@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2026-12-30
 ---
 
 # Repositories and pull requests
@@ -12,8 +12,8 @@ Repository scans are off until your administrator turns on the `git` profile (`C
 
 ## Register and scan
 
-1. In **Repositories**, paste the URL, for example `https://github.com/owner/repo`, and select **Add repository**. Only `https://` URLs on github.com, your GitLab host or your Gitea or Forgejo host are accepted.
-2. In **Scans**, pick **Repository**, choose it, and type a branch, a tag or a commit. A commit must be its full 40-character sha; for a branch or tag whose name looks like a short sha, type `refs/heads/<name>` or `refs/tags/<name>`. Leave it empty for the default branch. If a name is both a branch and a tag, Berite scans the branch.
+1. As an [Admin](../accounts.md#what-each-role-may-do), open **Repositories**, paste the URL, for example `https://github.com/owner/repo`, and select **Add repository**. Only `https://` URLs on github.com, your GitLab host or your Gitea or Forgejo host are accepted.
+2. As a Member or more, open **Scans**, pick **Repository**, choose it, and type a branch, a tag or a commit. A commit must be its full 40-character sha; for a branch or tag whose name looks like a short sha, type `refs/heads/<name>` or `refs/tags/<name>`. Leave it empty for the default branch. If a name is both a branch and a tag, Berite scans the branch.
 
 <a href="../../assets/screens/repos-light.webp"><picture><source media="(max-width: 600px)" srcset="../../assets/screens/repos-mobile-light.webp 1.5x"><img src="../../assets/screens/repos-light.webp#only-light" alt="The Repositories page: GitHub and GitLab not set up, Gitea connected because it accepts the token, with its webhook secret set, and three registered repositories: juice-shop/juice-shop and OWASP/NodeGoat on GitHub, not scanned yet, and demo/NodeGoat on Gitea, whose last scan 5 of pull request #1 is done"></picture></a>
 <a href="../../assets/screens/repos-dark.webp"><picture><source media="(max-width: 600px)" srcset="../../assets/screens/repos-mobile-dark.webp 1.5x"><img src="../../assets/screens/repos-dark.webp#only-dark" alt="The Repositories page: GitHub and GitLab not set up, Gitea connected because it accepts the token, with its webhook secret set, and three registered repositories: juice-shop/juice-shop and OWASP/NodeGoat on GitHub, not scanned yet, and demo/NodeGoat on Gitea, whose last scan 5 of pull request #1 is done"></picture></a>

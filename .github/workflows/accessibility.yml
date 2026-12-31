@@ -107,6 +107,7 @@ jobs:
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/a11y.json
+          BERITE_ADMIN: ../../bin/berite admin # makes the accounts the app's specs sign in with
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npx playwright install --with-deps chromium firefox webkit

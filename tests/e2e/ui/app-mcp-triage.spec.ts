@@ -82,7 +82,7 @@ test('Triage filter: Via MCP keeps both marks, survives a reload, Show all clear
   await page.reload();
   await ready(page);
   await expect(page.getByLabel('Triage')).toHaveValue('mcp');
-  await page.getByLabel('Kind').selectOption('dependency');
+  await page.getByRole('combobox', { name: /^Kind/ }).selectOption('dependency');
   await page.getByRole('button', { name: 'Show all' }).click();
   await expect(page.getByLabel('Triage')).toHaveValue('');
   expect(await ids(page)).toEqual([1, 3, 2, 4]);

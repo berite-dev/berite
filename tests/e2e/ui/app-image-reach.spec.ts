@@ -21,7 +21,6 @@ type Gap = { file: string; count: number; examples: string[]; reason: string; ch
 type Scan = { id: number; path: string | null; image: string | null; image_digest: string | null; status: string;
   type: string; coverage_gaps: Gap[] | null; next_rescan_at: string | null; finished_at: string | null };
 
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN || !ROOT, 'BERITE_API_TOKEN / BERITE_SCAN_ROOT not set');
 
 const get = async <T>(page: Page, path: string) => (await (await page.request.get(path, { headers: auth })).json()) as T;

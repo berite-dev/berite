@@ -1,10 +1,10 @@
 ---
-revision_date: 2026-12-27
+revision_date: 2026-12-30
 ---
 
 # Webhooks
 
-GitHub, GitLab, Gitea and Forgejo call these routes on every push and pull or merge request, and Berite queues a scan. They don't take the API token; each checks its own secret instead.
+GitHub, GitLab, Gitea and Forgejo call these routes on every push and pull or merge request, and Berite queues a scan. They take no API token; each checks its own secret instead.
 
 | Route | Checks | Secret setting |
 |---|---|---|
@@ -80,7 +80,7 @@ Gitea and Forgejo also send the signature as `X-Hub-Signature-256` with a `sha25
 
 ## Chat commands
 
-Mattermost and Zulip post [chat commands](../use/chatops/index.md#commands) to two more routes. They don't take the API token either. Matrix has no route: the worker fetches its commands from the homeserver, and with `BERITE_CHAT=matrix` both routes answer `404 {"error":"not found"}`.
+Mattermost and Zulip post [chat commands](../use/chatops/index.md#commands) to two more routes. They take no API token either. Matrix has no route: the worker fetches its commands from the homeserver, and with `BERITE_CHAT=matrix` both routes answer `404 {"error":"not found"}`.
 
 | Route | Checks | Token setting |
 |---|---|---|

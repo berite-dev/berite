@@ -6,7 +6,7 @@ revision_date: 2026-12-30
 
 Berite works with other tools: it scans the repositories on your git server and the images in your container registry, sends findings to your team's board, posts alerts in your chat and checks your cloud accounts. **Integrations** lists all these tools and says for each one whether Berite's login for it works.
 
-You find the page in the [menu](index.md#the-menu), under **Settings**. When a tool needs attention, the menu shows how many do.
+Only [Admins](accounts.md#what-each-role-may-do) see the page. You find it in the [menu](index.md#the-menu), under **Settings**. When a tool needs attention, the menu shows how many do.
 
 You can't enter a login here. Your administrator sets each one on the server, and Berite reads them when it starts:
 

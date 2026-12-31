@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { page, newScans, latest, liveKey, api, getRepos, startScan, importFile, isLive, stateWord, usePoll } from '../api.js'
+import { page, newScans, latest, liveKey, may, api, getRepos, startScan, importFile, isLive, stateWord, usePoll } from '../api.js'
 import { when, whenShort, duration, plural, errorText, unchecked, scanLabel, scanName, providerName, noTokenText, twin, importText, bytes, shortDigest, CLOUDS, cloudName, sbomType, dash } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 
@@ -149,7 +149,7 @@ async function loadRepos() {
 async function loadRegistry() {
   try { registry.value = await (await api('/v1/registry')).json() } catch { registry.value = false }
 }
-onMounted(() => { load(); loadRepos(); loadRegistry() })
+onMounted(() => { load(); if (may('member')) { loadRepos(); loadRegistry() } }) // the form's; a Viewer has none
 
 async function submit() {
   const p = (mode.value === 'image' && listed.value) || path.value.trim()
@@ -251,7 +251,7 @@ const summary = computed(() => {
           <span v-else-if="!error" class="skel" />
         </p>
       </div>
-      <form class="start" @submit.prevent="submit">
+      <form v-if="may('member')" class="start" @submit.prevent="submit">
         <div class="seg" role="group" aria-label="What to scan">
           <button v-for="[m, word] in MODES" :key="m" type="button" :aria-pressed="mode === m" @click="mode = m">{{ word }}</button>
         </div>
@@ -269,7 +269,7 @@ const summary = computed(() => {
           </template>
           <p v-else class="hint span-all">
             <template v-if="repoData === false">Couldn't load the repositories. <button class="link" type="button" @click="loadRepos">Retry</button></template>
-            <template v-else-if="repoData">No repositories yet. <RouterLink to="/repos">Add one under Repositories</RouterLink>.</template>
+            <template v-else-if="repoData">No repositories yet. <RouterLink v-if="may('admin')" to="/repos">Add one under Repositories</RouterLink><template v-else>An Admin adds them</template>.</template>
           </p>
         </template>
         <template v-else-if="mode === 'import'">
@@ -343,6 +343,7 @@ const summary = computed(() => {
             <template v-else-if="registry === false">Couldn’t load the registry’s images. <button class="link" type="button" @click="loadRegistry">Retry</button></template></p>
           <p v-else id="scan-path-hint" class="hint">Only URLs on the server’s allow-list (<code>BERITE_DAST_TARGETS</code>) can be scanned.</p>
         </template>
+        <p v-if="!may('admin') && !(mode === 'sbom' && may('lead'))" class="hint">You can use what Berite has scanned or imported before. Ask an Admin for anything new.</p>
         <p id="scan-start-error" class="field-error" role="alert">{{ startError }}</p>
       </form>
     </div>
@@ -356,6 +357,7 @@ const summary = computed(() => {
     <p v-if="error" class="banner" role="alert">{{ error }} <button class="link" type="button" @click="load">Retry</button></p>
 
     <p v-else-if="scans && !scans.length && filter" class="panel empty"><strong>No scan matches the filter</strong></p>
+    <p v-else-if="scans && !scans.length && !may('admin')" class="panel empty"><strong>Nothing is scanned yet</strong> An Admin starts the first scan.</p>
     <div v-else-if="scans && !scans.length" class="panel empty">
       <strong>Start your first scan</strong>
       <p>Type a folder under the scan root in Directory above, for example a repository, and press Start scan.

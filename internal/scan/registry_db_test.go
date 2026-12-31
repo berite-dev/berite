@@ -427,7 +427,7 @@ func TestRegistryScan(t *testing.T) {
 
 // post is POST /v1/scans {"image": image}: the status and the body.
 func (h *harborTest) post(image string) (int, string) {
-	r := httptest.NewRequest(http.MethodPost, "/v1/scans", strings.NewReader(fmt.Sprintf(`{"image":%q}`, image)))
+	r := asAdmin(httptest.NewRequest(http.MethodPost, "/v1/scans", strings.NewReader(fmt.Sprintf(`{"image":%q}`, image))))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	h.api.Create(w, r)

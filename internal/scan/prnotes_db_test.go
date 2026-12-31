@@ -125,6 +125,10 @@ func TestFeedbackAIHints(t *testing.T) {
 			if len(st) != 2 || st[1] != offSt[0] || queued != 2 || calls() != 0 || strings.Contains(body, "AI") {
 				t.Fatalf("notes on, before the answers: statuses %q, %d jobs, %d calls, comment:\n%s", st, queued, calls(), body)
 			}
+			logged := -1 // nobody asked for the hints
+			if ownerPool.QueryRow(ctx, `SELECT count(*) FROM audit WHERE action = 'ai.ask' AND thing LIKE '%' || $1`, base+project+"#pr/5").Scan(&logged); logged != 0 {
+				t.Errorf("the hints have %d lines in the log, want none", logged)
+			}
 			runAI()
 			st, body = state()
 			hint := `AI (test\-model): likely a false positive. Only test data\. See x 1 \!`

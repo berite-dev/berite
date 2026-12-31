@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/web"
 )
 
@@ -30,6 +32,13 @@ var (
 	hookSlots       = make(chan struct{}, 4)
 	hookReadTimeout = 5 * time.Second
 )
+
+var providerNames = map[string]string{"github": "GitHub", "gitlab": "GitLab", "gitea": "Gitea"}
+
+// asHook is r of a webhook that proved its secret: from here on it acts as a Member.
+func asHook(r *http.Request, provider string) *http.Request {
+	return r.WithContext(auth.With(r.Context(), auth.Person{Name: "webhook " + providerNames[provider], Role: "member", Via: "webhook"}))
+}
 
 // GitHubHook handles POST /v1/hooks/github. 404 while BERITE_GITHUB_WEBHOOK_SECRET is unset; 401 unless
 // X-Hub-Signature-256 is the HMAC-SHA256 of this exact body (constant-time compare). push to the default branch →
@@ -71,6 +80,7 @@ func (s *Service) signedHook(w http.ResponseWriter, r *http.Request, provider, s
 		web.JSON(w, http.StatusUnauthorized, map[string]string{"error": "bad signature"})
 		return
 	}
+	r = asHook(r, provider)
 	var ev struct {
 		Ref, After, Action string
 		Deleted            bool
@@ -136,6 +146,7 @@ func (s *Service) GitLabHook(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusUnauthorized, map[string]string{"error": "bad token"})
 		return
 	}
+	r = asHook(r, "gitlab")
 	body, ok := hookBody(w, r)
 	if !ok {
 		return
@@ -236,23 +247,25 @@ func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte,
 	var fixed, repoID int64
 	var url string
 	errSeen := errors.New("seen")
-	err = pgx.BeginFunc(r.Context(), s.Pool, func(tx pgx.Tx) error {
+	err = auth.Change(r.Context(), s.Pool, func(tx pgx.Tx) (l auth.Line, err error) {
 		// a repo Berite doesn't know: nothing, not even the delivery's row (ErrNoRows → 204)
-		err := tx.QueryRow(r.Context(), `SELECT id, url FROM repo WHERE lower(url) = lower($1) AND provider = $2`, canon, provider).Scan(&repoID, &url)
+		err = tx.QueryRow(r.Context(), `SELECT id, url FROM repo WHERE lower(url) = lower($1) AND provider = $2`, canon, provider).Scan(&repoID, &url)
 		if err != nil {
-			return err
+			return l, err
 		}
 		if _, err := tx.Exec(r.Context(), `DELETE FROM hook_delivery WHERE received_at < now() - $1::interval`, hookWindow); err != nil {
-			return err
+			return l, err
 		}
 		// the unique keys make this the seen check too, also for two copies at once
 		tag, err := tx.Exec(r.Context(), `INSERT INTO hook_delivery (provider, delivery, body_sha256) VALUES ($1, $2, $3)
 			ON CONFLICT DO NOTHING`, provider, delivery, sum[:])
 		if err == nil && tag.RowsAffected() == 0 {
-			return errSeen
+			return l, errSeen
 		}
+		var canceled int64
 		if err == nil { // first, so a scan stopped here can't save its findings open after they turn fixed
-			_, err = tx.Exec(r.Context(), cancelScans+`repo_id = $1 AND pr = $2`, repoID, pr)
+			tag, err = tx.Exec(r.Context(), cancelScans+`repo_id = $1 AND pr = $2`, repoID, pr)
+			canceled = tag.RowsAffected()
 		}
 		if err == nil {
 			// the CASE keeps an open finding's MCP restore mark, which the ignored_note CHECK allows
@@ -261,7 +274,10 @@ func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte,
 				WHERE asset = $1 AND (status = 'open' OR ignored_reason IN ('ignore_file', 'vex'))`, url+"#pr/"+strconv.Itoa(pr))
 			fixed = tag.RowsAffected()
 		}
-		return err
+		if fixed+canceled > 0 {
+			l = auth.Line{Action: "hook.close", Thing: url + "#pr/" + strconv.Itoa(pr), Detail: map[string]any{"fixed": fixed, "canceled": canceled}}
+		}
+		return l, err
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -358,7 +374,7 @@ func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, 
 		ref = "HEAD"
 	}
 	delivery, sum := hookKey(r, provider, body)
-	repoID, id, _, err := s.hookQueue(r.Context(), provider, delivery, sum, ref, pr, base, retarget,
+	repoID, id, _, err := s.hookQueue(r.Context(), "hook.scan", provider, delivery, sum, ref, pr, base, retarget,
 		`SELECT id, url FROM repo WHERE lower(url) = lower($1) AND provider = $2`, canon, provider)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -384,13 +400,14 @@ var errHookFull, errHookSeen = errors.New("full"), errors.New("seen")
 
 // hookQueue is hookScan's transaction, shared with chat commands: the repo lookup (id, url; pgx.ErrNoRows = none)
 // with args, the delivery seen before (errHookSeen + the scan it got then), the PR/MR's stale scans canceled, a queued
-// or running scan to reuse, or a new one at ref (errHookFull at queueCap). fresh: the scan is new.
-func (s *Service) hookQueue(ctx context.Context, provider string, delivery *string, sum [32]byte, ref string, pr *int, base string, retarget bool,
+// or running scan to reuse, or a new one at ref (errHookFull at queueCap). fresh: the scan is new. action is the log's, for
+// a new scan or canceled ones.
+func (s *Service) hookQueue(ctx context.Context, action, provider string, delivery *string, sum [32]byte, ref string, pr *int, base string, retarget bool,
 	lookup string, args ...any) (repoID, id int64, fresh bool, err error) {
 	var queued int
 	var url string
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, lookup, args...).Scan(&repoID, &url)
+	err = auth.Change(ctx, s.Pool, func(tx pgx.Tx) (l auth.Line, err error) {
+		err = tx.QueryRow(ctx, lookup, args...).Scan(&repoID, &url)
 		if err == nil {
 			// Concurrent deliveries for one repo take turns, so a replay always sees the scan it repeats. An advisory lock,
 			// not FOR UPDATE: berite_api has no UPDATE on repo. 39 = this lock's key space; hashint8 never overflows.
@@ -403,15 +420,19 @@ func (s *Service) hookQueue(ctx context.Context, provider string, delivery *stri
 			err = tx.QueryRow(ctx, `SELECT scan_id FROM hook_delivery WHERE provider = $1 AND (delivery = $2 OR body_sha256 = $3)
 				AND scan_id IS NOT NULL ORDER BY received_at LIMIT 1`, provider, delivery, sum[:]).Scan(&id) // NULL: a close's
 			if err == nil {
-				return errHookSeen
+				return l, errHookSeen
 			}
 			if errors.Is(err, pgx.ErrNoRows) {
 				err = nil
 			}
 		}
+		asset, canceled := url, int64(0)
 		if err == nil && pr != nil {
+			asset += "#pr/" + strconv.Itoa(*pr)
 			// As POST /v1/scans/{id}/cancel: a running scan stops at its next progress write or failure, never retried.
-			_, err = tx.Exec(ctx, cancelScans+`repo_id = $1 AND pr = $2 AND (ref <> $3 OR $4)`, repoID, *pr, ref, retarget)
+			var tag pgconn.CommandTag
+			tag, err = tx.Exec(ctx, cancelScans+`repo_id = $1 AND pr = $2 AND (ref <> $3 OR $4)`, repoID, *pr, ref, retarget)
+			canceled = tag.RowsAffected()
 		}
 		if err == nil {
 			// one cap per class, PR/MR scans apart from the rest (pushes, chat, API scans), so outside contributors'
@@ -422,7 +443,7 @@ func (s *Service) hookQueue(ctx context.Context, provider string, delivery *stri
 		}
 		if err == nil && id == 0 {
 			if queued >= queueCap(pr) {
-				return errHookFull
+				return l, errHookFull
 			}
 			fresh = true
 			id, err = s.enqueue(ctx, tx, url, scanners, false, nil, &repoID, &ref, pr, nil, nil, base)
@@ -431,7 +452,14 @@ func (s *Service) hookQueue(ctx context.Context, provider string, delivery *stri
 			_, err = tx.Exec(ctx, `INSERT INTO hook_delivery (provider, delivery, body_sha256, scan_id) VALUES ($1, $2, $3, $4)
 				ON CONFLICT DO NOTHING`, provider, delivery, sum[:], id)
 		}
-		return err
+		if fresh || canceled > 0 {
+			l = s.startLine(asset, ref, id)
+			l.Action = action
+			if canceled > 0 {
+				l.Detail["canceled"] = canceled
+			}
+		}
+		return l, err
 	})
 	return repoID, id, fresh && err == nil, err
 }

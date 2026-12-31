@@ -8,7 +8,7 @@ Prometheus can read Berite's totals at `/metrics`: open problems, scans, the wor
 
 ## Turn it on
 
-1. Put a new token in `.env`. It must differ from `BERITE_API_TOKEN`, from your webhook secrets and from `BERITE_CHAT_COMMAND_TOKEN`, or the api doesn't start:
+1. Put a new token in `.env`. It must differ from `BERITE_API_TOKEN` if you still have one, from your webhook secrets and from `BERITE_CHAT_COMMAND_TOKEN`, or the api doesn't start:
 
     ```sh
     sed -i '/^BERITE_METRICS_TOKEN=/d' .env

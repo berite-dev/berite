@@ -51,7 +51,7 @@ func TestSBOMImport(t *testing.T) {
 	}
 	post := func(query, ctype, body string) (int, map[string]any, http.Header) {
 		t.Helper()
-		r := httptest.NewRequest("POST", "/v1/imports?"+query, strings.NewReader(body))
+		r := asAdmin(httptest.NewRequest("POST", "/v1/imports?"+query, strings.NewReader(body)))
 		r.Header.Set("Content-Type", ctype)
 		w := httptest.NewRecorder()
 		s.Import(w, r)
@@ -241,7 +241,7 @@ func TestSBOMImport(t *testing.T) {
 	}
 	defer func(d time.Duration) { importReadTimeout = d }(importReadTimeout)
 	importReadTimeout = 500 * time.Millisecond
-	srv := httptest.NewServer(http.HandlerFunc(s.Import))
+	srv := adminServer(s.Import)
 	defer srv.Close()
 	pr, pw := io.Pipe()
 	defer pw.Close()
@@ -349,7 +349,7 @@ func TestSBOMImportBig(t *testing.T) {
 		}
 	}()
 	start := time.Now()
-	r := httptest.NewRequest("POST", "/v1/imports?name="+product, pr)
+	r := asAdmin(httptest.NewRequest("POST", "/v1/imports?name="+product, pr))
 	r.Header.Set("Content-Type", "application/vnd.cyclonedx+json")
 	w := httptest.NewRecorder()
 	s.Import(w, r)

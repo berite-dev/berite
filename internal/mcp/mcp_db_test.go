@@ -74,7 +74,7 @@ func newDBFixture(t *testing.T) *dbFixture {
 		owner.Exec(c, `DELETE FROM scan WHERE path LIKE $1`, root+"/%")
 	})
 	svc := &scan.Service{Pool: api, Root: root, BlobDir: t.TempDir()}
-	return &dbFixture{owner: owner, svc: svc, s: New(svc, "on", "test", "tok"), app: app, ctx: ctx}
+	return &dbFixture{owner: owner, svc: svc, s: server(svc, "on"), app: app, ctx: ctx}
 }
 
 func (f *dbFixture) scanRow(t *testing.T, status string) int64 {
@@ -112,7 +112,7 @@ func twin(h http.HandlerFunc, method, target, body string, pv ...string) (int, a
 		r.SetPathValue(pv[i], pv[i+1])
 	}
 	w := httptest.NewRecorder()
-	h(w, r)
+	h(w, asAdmin(r))
 	var v any
 	json.Unmarshal(w.Body.Bytes(), &v)
 	return w.Code, v
@@ -327,7 +327,7 @@ func TestToolsVsREST(t *testing.T) {
 			t.Errorf("start_scan %s: %q, REST %q", body, e, restErr(rest))
 		}
 	}
-	unset := New(&scan.Service{Pool: svc.Pool}, "on", "test", "tok") // bad scan root: BERITE_SCAN_ROOT unset
+	unset := server(&scan.Service{Pool: svc.Pool}, "on") // bad scan root: BERITE_SCAN_ROOT unset
 	_, rest = twin((&scan.Service{Pool: svc.Pool}).Create, "POST", "/v1/scans", `{"path":"app"}`)
 	if _, e := mcpCall(t, unset, "start_scan", `{"path":"app"}`); e != restErr(rest) || !strings.Contains(e, "BERITE_SCAN_ROOT") {
 		t.Errorf("unset root: %q vs %q", e, restErr(rest))

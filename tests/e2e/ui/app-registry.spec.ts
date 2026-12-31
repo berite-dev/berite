@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import { TOKEN, signIn, axe0, ready, noHScroll } from './app-helpers';
+import { ADMIN, TOKEN, signIn, axe0, ready, noHScroll } from './app-helpers';
 
 // Images from a registry in the app: picking a configured line in the scan form, the image's facts on the scan page,
 // "same image as scan N", and what each failure says. Stubbed /v1 (page.route), so any running Berite serves the app.
@@ -9,7 +9,7 @@ const OUT = process.env.BERITE_E2E_OUT ?? '';
 const HOST = 'registry.example.com';
 const DIGEST = `sha256:1d4c5e6f7a8b${'9'.repeat(52)}`;
 
-test.use({ extraHTTPHeaders: {}, viewport: { width: 1440, height: 900 } });
+test.use({ viewport: { width: 1440, height: 900 } });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 type Registry = { host: string | null; login_set: boolean | null; lines: object[] };
@@ -40,6 +40,7 @@ async function stub(page: Page, registry: Registry | number, scans: Scan[] = [],
     }
     if (path === '/v1/scans') return r.fulfill({ json: { scans } });
     if (one) { const s = scans.find((x) => x.id === Number(one[1])); return s ? r.fulfill({ json: s }) : r.fulfill({ status: 404, json: { error: 'not found' } }); }
+    if (path === '/v1/me') return r.fulfill({ json: ADMIN });
     if (path === '/v1/repos') return r.fulfill({ json: { repos: [], providers: [] } });
     if (path === '/v1/vex') return r.fulfill({ json: { documents: [] } });
     if (path.startsWith('/v1/findings')) return r.fulfill({ json: { findings: [] } });

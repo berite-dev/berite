@@ -11,6 +11,8 @@
 //	                    BERITE_GUARD_SOCKET set, the docker-guard's); `healthcheck ready`: 0 once a worker on
 //	                    Kubernetes has passed its sandbox self-checks (/run/berite/ready exists)
 //	berite migrate      applies the embedded migrations, then exits; run it as the owner role
+//	berite admin        for whoever has a shell in the api's container: makes an Admin and prints a one-time link,
+//	                    lists the accounts and tokens (--list), signs everybody out and ends all tokens (--signout)
 //	berite dbupdate     downloads the vulnerability DBs, the Trivy checks bundle and the DAST data (Nuclei templates, a
 //	                    ZAP add-on) into BERITE_VULNDB_DIR, then exits; the only step with network
 //	                    (grype.anchore.io, osv-vulnerabilities.storage.googleapis.com, ghcr.io +
@@ -22,6 +24,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -43,6 +46,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/berite-dev/berite/internal/ai"
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/db"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/dockerguard"
@@ -84,12 +88,19 @@ func main() {
 		}
 		os.Exit(healthcheck())
 	}
-	if !slices.Contains([]string{"api", "worker", "all", "migrate", "dbupdate", "docker-guard"}, role) {
-		fmt.Fprintln(os.Stderr, "usage: berite api|worker|all|migrate|dbupdate|docker-guard|healthcheck")
+	if !slices.Contains([]string{"api", "worker", "all", "migrate", "dbupdate", "docker-guard", "admin"}, role) {
+		fmt.Fprintln(os.Stderr, "usage: berite api|worker|all|migrate|dbupdate|docker-guard|healthcheck|admin")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if role == "admin" {
+		if err := admin(ctx, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	var err error
 	if role == "docker-guard" {
 		err = dockerGuard(ctx)
@@ -102,6 +113,42 @@ func main() {
 		slog.Error("exit", "err", err)
 		os.Exit(1)
 	}
+}
+
+// admin is `berite admin`. The person at the terminal gets the link, the container's output gets the log's line.
+func admin(ctx context.Context, args []string) error {
+	pool, err := db.Open(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := db.Check(ctx, pool); err != nil {
+		return err
+	}
+	address, err := publicURL()
+	if err != nil {
+		return err
+	}
+	// This process has an output of its own. In a container, process 1 is the api. Elsewhere this isn't allowed, and the
+	// line stays on the terminal.
+	if f, err := os.OpenFile("/proc/1/fd/2", os.O_WRONLY|os.O_APPEND, 0); err == nil {
+		defer f.Close()
+		slog.SetDefault(slog.New(slog.NewTextHandler(f, nil)))
+	}
+	accounts := auth.New(pool, cmp.Or(address, auth.DefaultAddress))
+	accounts.SharedToken = strings.TrimSpace(os.Getenv("BERITE_API_TOKEN")) // --list says whether it is on
+	return accounts.Command(ctx, args, os.Stdout)
+}
+
+// publicURL is BERITE_PUBLIC_URL without a / at the end; "" = not set.
+func publicURL() (string, error) {
+	v := strings.TrimSuffix(os.Getenv("BERITE_PUBLIC_URL"), "/")
+	if v != "" {
+		if u, err := url.Parse(v); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+			return "", errors.New("BERITE_PUBLIC_URL: want the app's public http(s) URL, e.g. https://berite.example.com")
+		}
+	}
+	return v, nil
 }
 
 func run(ctx context.Context, role string) error {
@@ -127,7 +174,7 @@ func run(ctx context.Context, role string) error {
 		return errors.New("BERITE_SANDBOX: want docker or kubernetes (default docker)")
 	}
 	svc := &scan.Service{Pool: pool, Started: started, Root: os.Getenv("BERITE_SCAN_ROOT"), BlobDir: absEnv("BERITE_BLOB_DIR", "/var/lib/berite/blobs"),
-		Tool: sarif.Tool{Name: "Berite", Version: version, InformationURI: env("BERITE_SOURCE_URL", "https://github.com/berite-dev/berite")}}
+		Tool: sarif.Tool{Name: "Berite", Version: version, InformationURI: env("BERITE_SOURCE_URL", "https://github.com/berite-dev/berite")}, ChatRoles: chatRoles}
 	// Both roles check targets: the api on POST /v1/scans, the worker again before it runs a dast scan.
 	if svc.DASTTargets, err = scan.ParseTargets(os.Getenv("BERITE_DAST_TARGETS")); err != nil {
 		return err
@@ -163,10 +210,8 @@ func run(ctx context.Context, role string) error {
 		svc.Chat.CommandToken = ""
 	}
 	// Both roles: the app's links in PR/MR comments, OpenProject work packages and chat messages.
-	if svc.PublicURL = strings.TrimSuffix(os.Getenv("BERITE_PUBLIC_URL"), "/"); svc.PublicURL != "" {
-		if u, err := url.Parse(svc.PublicURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
-			return errors.New("BERITE_PUBLIC_URL: want the app's public http(s) URL, e.g. https://berite.example.com")
-		}
+	if svc.PublicURL, err = publicURL(); err != nil {
+		return err
 	}
 	if svc.Taiga, err = scan.NewTaiga(os.Getenv); err != nil { // the same for BERITE_TAIGA_*
 		return err
@@ -298,6 +343,8 @@ func run(ctx context.Context, role string) error {
 			slog.Warn("stale scans marked failed", "n", n)
 		}
 		failStaleRequests(ctx, svc)
+		auth.Prune(ctx, pool)
+		pruned := time.Now()
 		svc.Sandbox = svc.Docker
 		if sandbox == "kubernetes" {
 			if svc.GoModCache != "" || svc.OpengrepRules != "" {
@@ -373,6 +420,10 @@ func run(ctx context.Context, role string) error {
 						slog.Error("delete old PR findings", "err", err)
 					} else if n > 0 {
 						slog.Info("PR findings fixed over 90 days ago deleted", "n", n)
+					}
+					if time.Since(pruned) >= 24*time.Hour {
+						auth.Prune(ctx, pool)
+						pruned = time.Now()
 					}
 					// Docker's sweep runs only between scans (sweepFirst): it would take a running scan's sandbox; Kubernetes' skips it
 					if kc, ok := svc.Sandbox.(*kube.Client); ok {
@@ -580,22 +631,25 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 	default:
 		return fmt.Errorf("BERITE_SITE=%q: want on or off", site)
 	}
-	token := os.Getenv("BERITE_API_TOKEN")
-	if token == "" { // fail closed: an open API can be driven by any web page the user visits
-		return errors.New("BERITE_API_TOKEN is required for the api role (generate: openssl rand -hex 32)")
-	}
 	metricsToken := strings.TrimSpace(os.Getenv("BERITE_METRICS_TOKEN")) // no request can send a line break a Secret ends with
 	for _, name := range []string{"BERITE_API_TOKEN", "BERITE_GITHUB_WEBHOOK_SECRET", "BERITE_GITLAB_WEBHOOK_SECRET", "BERITE_GITEA_WEBHOOK_SECRET", "BERITE_CHAT_COMMAND_TOKEN"} {
 		if metricsToken != "" && metricsToken == strings.TrimSpace(os.Getenv(name)) {
 			return fmt.Errorf("BERITE_METRICS_TOKEN must not be %s: it may only read /metrics (generate: openssl rand -hex 32)", name)
 		}
 	}
-	hosts := strings.Split(env("BERITE_ALLOWED_HOSTS", "localhost,127.0.0.1,::1"), ",")
+	accounts := auth.New(pool, cmp.Or(svc.PublicURL, auth.DefaultAddress))
+	// no BERITE_API_TOKEN: there is no shared token, and only people and their own tokens get in
+	accounts.SharedToken, accounts.MetricsToken = strings.TrimSpace(os.Getenv("BERITE_API_TOKEN")), metricsToken
+	own, err := url.Parse(accounts.Address)
+	if err != nil {
+		return fmt.Errorf("BERITE_PUBLIC_URL: %w", err)
+	}
+	// the api's own address always works: a list that forgets it would open the page and refuse every request behind it
+	hosts := append(strings.Split(env("BERITE_ALLOWED_HOSTS", "localhost,127.0.0.1,::1,berite.localhost"), ","), own.Hostname())
 	mcpMode, err := mcp.Mode(os.Getenv("BERITE_MCP"))
 	if err != nil {
 		return err
 	}
-	v1 := func(h http.HandlerFunc) http.HandlerFunc { return web.RequireHost(hosts, web.RequireToken(token, h)) }
 	// ai: whether AI assist is on and its model, never the endpoint or the key
 	// mcp: never the mode; whether it is on, anybody can tell from /mcp (404 or 401)
 	aiModel := (*string)(nil)
@@ -605,35 +659,25 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 	meta := map[string]any{"name": "berite", "version": version, "license": "AGPL-3.0", "source": svc.Tool.InformationURI,
 		"ai": map[string]any{"enabled": svc.AI.Enabled(), "model": aiModel}, "mcp": map[string]bool{"enabled": mcpMode != "off"}}
 
-	mux := http.NewServeMux()
-	mux.Handle("GET /", static)
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		c, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := pool.Ping(c); err != nil {
-			http.Error(w, "db unreachable", http.StatusServiceUnavailable)
-			return
-		}
-		w.Write([]byte("ok\n"))
-	})
-	mux.HandleFunc("GET /v1/meta", func(w http.ResponseWriter, r *http.Request) { web.JSON(w, http.StatusOK, meta) })
-	routeV1(mux, svc, v1)
-	routeMCP(mux, mcpMode, mcp.New(svc, mcpMode, version, token), hosts, token)
-	if metricsToken != "" {
-		// no Host check: Prometheus on Kubernetes asks by pod address, which nobody can list, and no browser has this token
-		mux.HandleFunc("GET /metrics", web.RequireToken(metricsToken, svc.Metrics))
+	if err := chatRolesSet(); err != nil {
+		return err
 	}
-	// Webhooks authenticate with their own secret (HMAC / token), not the API token; the Host check stays.
-	mux.HandleFunc("POST /v1/hooks/github", web.RequireHost(hosts, svc.GitHubHook))
-	mux.HandleFunc("POST /v1/hooks/gitlab", web.RequireHost(hosts, svc.GitLabHook))
-	mux.HandleFunc("POST /v1/hooks/gitea", web.RequireHost(hosts, svc.GiteaHook))
-	mux.HandleFunc("POST /v1/hooks/mattermost", web.RequireHost(hosts, svc.MattermostHook))
-	mux.HandleFunc("POST /v1/hooks/zulip", web.RequireHost(hosts, svc.ZulipHook))
+	tools, err := mcp.New(svc, mcpMode, version, toolRoles)
+	if err != nil {
+		return err
+	}
+	mcpDo := web.RequireOrigin(hosts, tools.ServeHTTP) // MCP's rule against DNS rebinding
+	if mcpMode == "off" {
+		mcpDo = nil
+	}
+	mux, err := accounts.Mux(hosts, routes(svc, accounts, site{static, meta}, mcpDo))
+	if err != nil {
+		return err
+	}
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           web.Headers(apiNotFound(mux)),
+		Handler:           web.Headers(sameOrigin(apiNotFound(mux))),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -645,7 +689,16 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 		return err
 	}
 	slog.Info("http listening", "addr", ln.Addr().String(), "version", version, "mcp", mcpMode)
-	stopped := make(chan struct{})
+	stopped, logged := make(chan struct{}), make(chan struct{})
+	actx, stopLog := context.WithCancel(context.WithoutCancel(ctx))
+	go func() {
+		accounts.Run(actx)
+		close(logged)
+	}()
+	defer func() { // after the last request
+		stopLog()
+		<-logged
+	}()
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -660,44 +713,14 @@ func serve(ctx context.Context, pool *pgxpool.Pool, svc *scan.Service) error {
 	return nil
 }
 
-// routeV1 registers the token-guarded scan API; v1 wraps each handler with the Host + bearer checks.
-func routeV1(mux *http.ServeMux, svc *scan.Service, v1 func(http.HandlerFunc) http.HandlerFunc) {
-	mux.HandleFunc("GET /v1/dashboard", v1(svc.Dashboard))
-	mux.HandleFunc("POST /v1/scans", v1(svc.Create))
-	mux.HandleFunc("GET /v1/scans", v1(svc.List))
-	mux.HandleFunc("GET /v1/scans/{id}", v1(svc.Get))
-	mux.HandleFunc("POST /v1/scans/{id}/cancel", v1(svc.Cancel))
-	mux.HandleFunc("GET /v1/scans/{id}/sbom", v1(svc.SBOM))
-	mux.HandleFunc("GET /v1/scans/{id}/sbom.csv", v1(svc.SBOMCSV))
-	mux.HandleFunc("GET /v1/scans/{id}/spdx", v1(svc.SPDX))
-	mux.HandleFunc("GET /v1/scans/{id}/sarif", v1(svc.SARIF))
-	mux.HandleFunc("GET /v1/findings", v1(svc.Findings))
-	mux.HandleFunc("GET /v1/findings.csv", v1(svc.FindingsCSV))
-	mux.HandleFunc("PATCH /v1/findings", v1(svc.TriageMany))
-	mux.HandleFunc("GET /v1/findings/groups", v1(svc.Groups))
-	mux.HandleFunc("GET /v1/findings/counts", v1(svc.Counts))
-	mux.HandleFunc("GET /v1/findings/{id}", v1(svc.Finding))
-	mux.HandleFunc("PATCH /v1/findings/{id}", v1(svc.Triage))
-	mux.HandleFunc("POST /v1/findings/{id}/ai/{action}", v1(svc.AIAsk))
-	mux.HandleFunc("GET /v1/findings/{id}/ai", v1(svc.AIResults))
-	mux.HandleFunc("GET /v1/findings/{id}/openproject", v1(svc.OpenProjectFinding))
-	mux.HandleFunc("POST /v1/findings/{id}/openproject", v1(svc.OpenProjectSend))
-	mux.HandleFunc("GET /v1/openproject", v1(svc.OpenProjectInfo))
-	mux.HandleFunc("POST /v1/openproject/refresh", v1(svc.OpenProjectRefresh))
-	mux.HandleFunc("GET /v1/chat", v1(svc.ChatInfo))
-	mux.HandleFunc("GET /v1/registry", v1(svc.RegistryInfo))
-	mux.HandleFunc("GET /v1/findings/{id}/taiga", v1(svc.TaigaFinding))
-	mux.HandleFunc("POST /v1/findings/{id}/taiga", v1(svc.TaigaSend))
-	mux.HandleFunc("GET /v1/taiga", v1(svc.TaigaInfo))
-	mux.HandleFunc("POST /v1/taiga/refresh", v1(svc.TaigaRefresh))
-	mux.HandleFunc("POST /v1/imports", v1(svc.Import))
-	mux.HandleFunc("POST /v1/repos", v1(svc.CreateRepo))
-	mux.HandleFunc("GET /v1/repos", v1(svc.ListRepos))
-	mux.HandleFunc("DELETE /v1/repos/{id}", v1(svc.DeleteRepo))
-	mux.HandleFunc("GET /v1/outbound", v1(svc.Outbound))
-	mux.HandleFunc("POST /v1/vex", v1(svc.PostVEX))
-	mux.HandleFunc("GET /v1/vex", v1(svc.ListVEX))
-	mux.HandleFunc("DELETE /v1/vex/{id}", v1(svc.DeleteVEX))
+// sameOrigin refuses every change that a page of another address asks for, also of another port on this computer:
+// SameSite cookies don't stop those. Scripts, webhooks and coding agents send neither header it looks at and pass.
+func sameOrigin(h http.Handler) http.Handler {
+	p := http.NewCrossOriginProtection()
+	p.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		web.JSON(w, http.StatusForbidden, map[string]string{"error": "this request came from another address"})
+	}))
+	return p.Handler(h)
 }
 
 // apiNotFound answers JSON 404 for a /v1/ path no API route has, where the mux would answer with the landing
@@ -860,18 +883,4 @@ func healthcheck() int {
 		return 1
 	}
 	return 0
-}
-
-// routeMCP registers /mcp for every method. off: 404 before any check, as if there were no endpoint. read, on:
-// the API's Host and token checks plus the Origin check (MCP's DNS-rebinding rule), then the MCP server.
-func routeMCP(mux *http.ServeMux, mode string, srv http.Handler, hosts []string, token string) {
-	h := web.RequireHost(hosts, web.RequireOrigin(hosts, web.RequireToken(token, srv.ServeHTTP)))
-	if mode == "off" {
-		h = func(w http.ResponseWriter, r *http.Request) {
-			web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
-		}
-	}
-	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} { // a bare "/mcp" would clash with "GET /"
-		mux.HandleFunc(m+" /mcp", h)
-	}
 }

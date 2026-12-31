@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, computed, nextTick, onUnmounted } from 'vue'
-import { page, all, triageMany } from '../api.js'
+import { page, all, may, triageMany } from '../api.js'
 import { isCloud } from '../problems.js'
 import { sevRank, sevClass, when, where, pkg, plural, reveal, kindName, reachText, REASONS, statusText, viaMcp, packageUrl, findingTitle, blocks, plainMd, focusId } from '../format.js'
 
@@ -98,8 +98,8 @@ const names = computed(() => {
 })
 
 // what the server would change: it leaves fixed places alone, and those .beriteignore or VEX ignores come back with the next scan
-const ignorable = (f) => f.status === 'open'
-const restorable = (f) => f.status === 'ignored' && ['false_positive', 'accepted_risk'].includes(f.ignored_reason)
+const ignorable = (f) => may('member') && f.status === 'open'
+const restorable = (f) => may('member') && f.status === 'ignored' && ['false_positive', 'accepted_risk'].includes(f.ignored_reason)
 const canTick = (f) => ignorable(f) || restorable(f)
 const ticked = reactive(new Set())
 function tick(list, on) {

@@ -31,7 +31,6 @@ Open `.env` in an editor and set these values. The rest can stay as they are for
 | Setting | What to put there |
 |---|---|
 | `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD`, `POSTGRES_API_PASSWORD`, `POSTGRES_WORKER_PASSWORD` | Four different passwords, one per database role. Make each with `openssl rand -hex 24`. Use hex only: they end up in a URL. |
-| `BERITE_API_TOKEN` | The token you sign in with. Make it with `openssl rand -hex 32`. |
 | `BERITE_FINGERPRINT_KEY` | The key Berite uses to recognise a finding across scans. Make it with `openssl rand -hex 32` and back it up: a new key makes every finding look new. |
 | `BERITE_SCAN_ROOT` | The absolute path of the folder that holds the code you want to scan, for example `/home/you/code`. Berite can scan only folders inside it. Step 3 creates it if it doesn't exist yet. |
 | `SCAN_UID`, `SCAN_GID` | The owner of that folder: the output of `id -u` and `id -g`. |
@@ -41,7 +40,7 @@ Open `.env` in an editor and set these values. The rest can stay as they are for
 
 `BERITE_REGISTRY` is already set, so Berite's images are downloaded. To build them yourself instead, see [Build the images yourself](#build-the-images-yourself).
 
-[Configuration](configuration.md) explains every other setting.
+Leave `BERITE_API_TOKEN` empty: it is only for installs from before 0.18.0. [Configuration](configuration.md) explains every other setting.
 
 ## 3. Create the folders
 
@@ -88,17 +87,33 @@ For about 3 minutes it prints only Docker's container lines, until the first dat
 
 ## 6. Sign in
 
-Open <http://127.0.0.1:8080/app/> on the server (or through an SSH tunnel: `ssh -L 8080:127.0.0.1:8080 you@server`) and paste `BERITE_API_TOKEN` from `.env`. The token stays in that browser tab only.
+Make yourself the first Admin, with your own name instead of `yourname`:
+
+```sh
+docker compose exec api /berite admin yourname
+```
+
+It prints a link that works once, for 24 hours. Open it in a browser on the server, choose a password and sign in. If you work from another computer, open an SSH tunnel there first and keep it running: `ssh -L 8080:127.0.0.1:8080 you@server`.
+
+From then on, Berite is at <http://berite.localhost:8080/app/>. <http://127.0.0.1:8080/app/> works too, for example if your browser doesn't find `berite.localhost`.
+
+To open Berite from other computers without a tunnel, put it behind a [reverse proxy with HTTPS](security.md#reverse-proxy). Over plain HTTP, nobody can sign in from another computer.
 
 The app opens on the [dashboard](../use/dashboard.md). Until your first scan, it shows whether the worker runs and the vulnerability data is there.
 
 ## 7. Run a first scan
 
-Put a project under `BERITE_SCAN_ROOT`, for example `$BERITE_SCAN_ROOT/myrepo`, and start a scan from the app, or with the API:
+Put a project under `BERITE_SCAN_ROOT`, for example `$BERITE_SCAN_ROOT/myrepo`, and start a scan from the app: in **Scans**, pick **Directory**, type `myrepo` and select **Start scan**.
+
+Or use the API. Make a token under **My account** → **New token**. Run this line, paste the token and press Enter. The shell doesn't show it:
 
 ```sh
-set -a; . ./.env; set +a
-auth="Authorization: Bearer $BERITE_API_TOKEN"
+read -rs BERITE_TOKEN && auth="Authorization: Bearer $BERITE_TOKEN"
+```
+
+Then start the scan:
+
+```sh
 curl -s -H "$auth" -H 'Content-Type: application/json' -d '{"path":"myrepo"}' http://127.0.0.1:8080/v1/scans
 ```
 
@@ -113,7 +128,7 @@ curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1
 curl -s -H "$auth" http://127.0.0.1:8080/v1/findings
 ```
 
-Next: [Configuration](configuration.md), or [Use Berite](../use/index.md) to learn what the findings mean.
+Next: [add your colleagues](../use/accounts.md#add-somebody), or read [Use Berite](../use/index.md) to learn what the findings mean.
 
 ## Stop and start
 

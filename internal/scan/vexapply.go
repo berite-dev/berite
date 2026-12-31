@@ -22,6 +22,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/web"
 )
 
@@ -505,37 +506,38 @@ func (s *Service) PostVEX(w http.ResponseWriter, r *http.Request) {
 		Ignored    int   `json:"ignored"`
 		Unmatched  int   `json:"unmatched"`
 	}
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+	err = auth.Change(ctx, s.Pool, func(tx pgx.Tx) (l auth.Line, err error) {
 		var old int64
 		var version int
 		// no FOR UPDATE: the api may not update documents; a concurrent upload of the id meets the UNIQUE (a 409)
-		err := tx.QueryRow(ctx, `SELECT id, version FROM vex_document WHERE asset = $1 AND doc_id = $2`, asset, d.DocID).Scan(&old, &version)
+		err = tx.QueryRow(ctx, `SELECT id, version FROM vex_document WHERE asset = $1 AND doc_id = $2`, asset, d.DocID).Scan(&old, &version)
 		switch {
 		case err == nil && d.Version <= version:
-			return &vexConflict{version}
+			return l, &vexConflict{version}
 		case err == nil:
 			_, err = tx.Exec(ctx, `DELETE FROM vex_document WHERE id = $1`, old)
 		case errors.Is(err, pgx.ErrNoRows):
 			err = nil
 		}
 		if err != nil {
-			return err
+			return l, err
 		}
 		if err := vexRoom(ctx, tx, asset, d); err != nil {
-			return err
+			return l, err
 		}
 		if out.ID, err = storeVEX(ctx, tx, asset, "upload", nil, d); errors.Is(err, pgx.ErrNoRows) {
-			return &vexConflict{d.Version} // a concurrent upload of the same document
+			return l, &vexConflict{d.Version} // a concurrent upload of the same document
 		} else if err != nil {
-			return err
+			return l, err
 		}
 		_, unmatched, _, err := applyVEX(ctx, tx, 0, asset, "", nil)
 		if err != nil {
-			return err
+			return l, err
 		}
 		out.Statements, out.Unmatched = len(d.Statements), unmatched[out.ID]+d.Unmatched
-		return tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE status = 'ignored' AND ignored_reason = 'vex') FROM finding
+		err = tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE status = 'ignored' AND ignored_reason = 'vex') FROM finding
 			WHERE kind = 'dependency' AND vex->'document_id' = to_jsonb($1::bigint)`, out.ID).Scan(&out.Matched, &out.Ignored)
+		return auth.Line{Action: "vex.add", Thing: s.thing(asset), Detail: map[string]any{"document": out.ID, "statements": out.Statements, "ignored": out.Ignored}}, err
 	})
 	if err != nil {
 		vexFail(w, "upload vex", err)
@@ -608,13 +610,13 @@ func (s *Service) DeleteVEX(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+	err = auth.Change(ctx, s.Pool, func(tx pgx.Tx) (auth.Line, error) {
 		var asset string
 		if err := tx.QueryRow(ctx, `DELETE FROM vex_document WHERE id = $1 RETURNING asset`, id).Scan(&asset); err != nil {
-			return err
+			return auth.Line{}, err
 		}
 		_, _, _, err := applyVEX(ctx, tx, 0, asset, "", nil)
-		return err
+		return auth.Line{Action: "vex.delete", Thing: s.thing(asset), Detail: map[string]any{"document": id}}, err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})

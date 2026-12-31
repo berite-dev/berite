@@ -176,3 +176,19 @@ func TestAppOnly(t *testing.T) {
 		}
 	}
 }
+
+// Without a token there is nothing to guess: no header gets in, also not the one that would match an empty token.
+func TestRequireToken(t *testing.T) {
+	for _, c := range []struct {
+		token, header string
+		code          int
+	}{{"tok", "Bearer tok", 200}, {"tok", "Bearer tok2", 401}, {"tok", "tok", 401}, {"tok", "", 401}, {"", "Bearer ", 401}, {"", "Bearer", 401}, {"", "", 401}} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", c.header)
+		w := httptest.NewRecorder()
+		RequireToken(c.token, func(w http.ResponseWriter, r *http.Request) {})(w, r)
+		if w.Code != c.code {
+			t.Errorf("token %q, Authorization %q: %d, want %d", c.token, c.header, w.Code, c.code)
+		}
+	}
+}

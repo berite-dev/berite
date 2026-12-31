@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { TOKEN, signIn, axe0, breakOff, ready, noHScroll } from './app-helpers';
+import { ADMIN, TOKEN, signIn, axe0, breakOff, ready, noHScroll } from './app-helpers';
 
 // SBOM import in the app: the Import SBOM mode of the scan form and the scan page of an SBOM import. Isolated stack
 // only: it imports small CycloneDX and SPDX files under fresh product names, so a vulnerability DB must be in place.
@@ -16,7 +16,6 @@ type Sbom = { format: string; spec_version: string; product: string; version: st
 type Scan = { id: number; path: string | null; type: string; status: string; error: string | null; fixed_findings: number | null;
   sbom: Sbom | null };
 
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const purl = (n: string, v: string, type = 'npm') => `pkg:${type}/${n}@${v}`;
@@ -215,14 +214,14 @@ async function stub(page: Page, scan: object, on: (r: Route, url: URL) => Promis
   await page.route(/\/v1\//, async (r) => {
     const url = new URL(r.request().url());
     if (await on(r, url)) return;
-    await r.fulfill({ json: /\/scans\/\d+$/.test(url.pathname) ? scan : { scans: [scan], findings: [], documents: [], repos: [], providers: [] } });
+    await r.fulfill({ json: url.pathname === '/v1/me' ? ADMIN : /\/scans\/\d+$/.test(url.pathname) ? scan : { scans: [scan], findings: [], documents: [], repos: [], providers: [] } });
   });
 }
 const exportNames = (page: Page) => panel(page).getByRole('button');
 /** The panel from top to bottom: its headings and buttons. */
 const outline = (page: Page) => panel(page).getByRole('heading').or(exportNames(page));
 
-test('CSV-01 exports: SBOM and Findings, each a list under its heading; every button has a sentence, asks with the token and saves its own file as it came', async ({ page }) => {
+test('CSV-01 exports: SBOM and Findings, each a list under its heading; every button has a sentence, asks with the cookie alone and saves its own file as it came', async ({ page }) => {
   const asked: string[] = [];
   const body: Record<string, string> = { '/v1/scans/7/sbom': '{"bomFormat":"CycloneDX"}\n', '/v1/scans/7/spdx': '{"spdxVersion":"SPDX-2.3"}\n', '/v1/scans/7/sbom.csv': `${BOM}name,version\r\nşehir,1.0\r\n`,
     '/v1/scans/7/sarif': '{"version":"2.1.0"}\n', '/v1/findings.csv': `${BOM}id,severity\r\n4,high\r\n` };
@@ -230,7 +229,7 @@ test('CSV-01 exports: SBOM and Findings, each a list under its heading; every bu
   await stub(page, {}, (r, url) => {
     if (/\/scans\/7$/.test(url.pathname)) return r.fulfill({ json: scan }).then(() => true);
     if (!body[url.pathname]) return undefined;
-    asked.push(`${url.pathname}${url.search} ${r.request().headers().authorization}`);
+    asked.push(`${url.pathname}${url.search} ${r.request().headers().authorization ?? 'no header'}`);
     return r.fulfill({ contentType: url.pathname.endsWith('.csv') ? 'text/csv; charset=utf-8' : 'application/json', body: body[url.pathname] }).then(() => true);
   });
   await signIn(page, '#/scans/7');
@@ -252,7 +251,7 @@ test('CSV-01 exports: SBOM and Findings, each a list under its heading; every bu
     expect(d.suggestedFilename()).toBe(`berite-shop-api-scan-7.${ext}`);
     expect(readFileSync((await d.path())!, 'utf8')).toBe(body[path]);
   }
-  expect(asked).toEqual(['/v1/scans/7/sbom', '/v1/scans/7/spdx', '/v1/scans/7/sbom.csv', '/v1/scans/7/sarif', '/v1/findings.csv?scan=7'].map((p) => `${p} Bearer ${TOKEN}`));
+  expect(asked).toEqual(['/v1/scans/7/sbom', '/v1/scans/7/spdx', '/v1/scans/7/sbom.csv', '/v1/scans/7/sarif', '/v1/findings.csv?scan=7'].map((p) => `${p} no header`)); // a header would count, and not the cookie
 
   scan = { ...done, status: 'failed', error: 'scanner_failed' };
   await page.reload();

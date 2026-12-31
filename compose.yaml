@@ -470,9 +470,9 @@ services:
       DATABASE_URL: postgres://berite_api:${POSTGRES_API_PASSWORD}@db:5432/berite?sslmode=disable&pool_max_conns=4
       GOMEMLIMIT: 48MiB
       BERITE_SCAN_ROOT: ${BERITE_SCAN_ROOT:?set BERITE_SCAN_ROOT in .env}
-      # Required: without it any web page the user visits can drive the API.
-      BERITE_API_TOKEN: ${BERITE_API_TOKEN:?set BERITE_API_TOKEN in .env (openssl rand -hex 32)}
-      BERITE_ALLOWED_HOSTS: ${BERITE_ALLOWED_HOSTS:-localhost,127.0.0.1,::1} # Host allowlist on /v1/*
+      # The token everybody shared before there were accounts; empty = none, and only people and their own tokens get in.
+      BERITE_API_TOKEN: ${BERITE_API_TOKEN:-}
+      BERITE_ALLOWED_HOSTS: ${BERITE_ALLOWED_HOSTS:-localhost,127.0.0.1,::1,berite.localhost} # Host allowlist on /v1/*
       BERITE_MCP: ${BERITE_MCP:-off} # /mcp for coding agents: off (404) | read | on (+ act tools)
       BERITE_METRICS_TOKEN: ${BERITE_METRICS_TOKEN:-} # /metrics for Prometheus: its own token; empty = 404
       BERITE_SOURCE_URL: ${BERITE_SOURCE_URL:-https://github.com/berite-dev/berite}

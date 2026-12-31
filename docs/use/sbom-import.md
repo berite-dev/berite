@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-28
+revision_date: 2026-12-30
 ---
 
 # Import an SBOM
@@ -10,7 +10,7 @@ Each import belongs to a **product**, such as `shop-api`. The next SBOM of the s
 
 ## Import in the app
 
-In **Scans**, pick **Import SBOM**, choose the file and select **Import**. **Product** is optional: left empty, Berite takes the name from the SBOM, for a product you haven't imported yet. If that product has imports already, Berite refuses the file at **Product** and fills the field with the name: select **Import** again to add the file as the product's next version. The field suggests the products you imported before. A [CSV table](#import-a-table-csv) names no product, so type one: without it, the app sends nothing and asks for the name.
+In **Scans**, pick **Import SBOM**, choose the file and select **Import**. **Product** is optional: left empty, Berite takes the name from the SBOM, for a product you haven't imported yet. The first import of a product needs a [Team lead](accounts.md#what-each-role-may-do) or an Admin, a new version of it only a Member. If that product has imports already, Berite refuses the file at **Product** and fills the field with the name: select **Import** again to add the file as the product's next version. The field suggests the products you imported before. A [CSV table](#import-a-table-csv) names no product, so type one: without it, the app sends nothing and asks for the name.
 
 <a href="../assets/screens/scan-start-sbom-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-sbom-mobile-light.webp 1.5x"><img src="../assets/screens/scan-start-sbom-light.webp#only-light" alt="The Start scan form with Import SBOM selected, the file shop-api-1.6.0.cdx.json chosen and shop-api typed under Product"></picture></a>
 <a href="../assets/screens/scan-start-sbom-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/scan-start-sbom-mobile-dark.webp 1.5x"><img src="../assets/screens/scan-start-sbom-dark.webp#only-dark" alt="The Start scan form with Import SBOM selected, the file shop-api-1.6.0.cdx.json chosen and shop-api typed under Product"></picture></a>

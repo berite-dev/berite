@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/berite-dev/berite/internal/auth"
 )
 
 // mmKey is a Mattermost-like signing key: the private key and AsymmetricSigningPublicKey (base64 DER).
@@ -293,6 +295,13 @@ func TestChatHooksOff(t *testing.T) {
 		code, b := req(c.h, "POST", "/v1/hooks/x", c.body, c.hdr)
 		if code != c.code || !strings.HasPrefix(string(b), c.want) {
 			t.Errorf("%s: %d %s, want %d %s", c.name, code, b, c.code, c.want)
+		}
+	}
+	// a command without a role in the list doesn't run: no database call, only the help
+	zu.ChatRoles = map[string]auth.Role{"help": auth.Viewer, "scan": auth.Lead}
+	for _, cmd := range []string{"status 1", "scan app"} {
+		if reply, _ := zu.chatCommand(t.Context(), "zulip", "9", "7", false, "1", nil, cmd); !strings.HasPrefix(reply, "Berite commands") {
+			t.Errorf("%s without the role: %s", cmd, reply)
 		}
 	}
 	// the right trigger in an unlisted channel: 200, ephemeral, refused

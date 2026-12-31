@@ -1,33 +1,30 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { TOKEN, signIn } from './app-helpers';
+import { TOKEN, account, signIn, submitSignIn } from './app-helpers';
 
 // The app UI at /app/: sign-in, start scan → live status → findings → SBOM/SARIF, states.
-// Needs BERITE_API_TOKEN (the server's). The start-scan flow also needs BERITE_E2E_SCAN_PATH, a directory under the
+// Needs BERITE_API_TOKEN (the server's), and an account that global-setup.ts makes. The start-scan flow also needs BERITE_E2E_SCAN_PATH, a directory under the
 // server's BERITE_SCAN_ROOT (e.g. `berite` with the root at ~/Projects); without it that test is skipped.
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:8090 npx playwright test ui/app --project chromium --no-deps
 const SCAN_PATH = process.env.BERITE_E2E_SCAN_PATH ?? '';
 
-// the app sends its own bearer header from the token typed into it; the suite-wide header would hide 401s
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
-test('APP-01 a wrong token brings the prompt back; sign out clears the tab’s token', async ({ page }) => {
+test('APP-01 a wrong password keeps the form; signing in and out leaves nothing in the browser’s storage', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('berite.token', 'from-an-older-version'));
   await page.goto('/app/#/findings');
-  await page.getByLabel('API token').fill('not-the-token');
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('alert')).toContainText('The token was not accepted');
-  await expect(page.getByLabel('API token')).toBeVisible();
-  expect(await page.evaluate(() => sessionStorage.getItem('berite.token'))).toBeNull();
+  await submitSignIn(page, { ...account('viewer'), password: 'not the password' });
+  await expect(page.getByRole('alert').filter({ hasText: /./ })).toHaveText('The name or the password is wrong.');
+  const stored = () => page.evaluate(() => Object.entries({ ...sessionStorage, ...localStorage }).filter(([k]) => k !== 'vue-router:scroll'));
+  expect(await stored(), 'an old token goes too').toEqual([]);
 
-  await page.getByLabel('API token').fill(TOKEN);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await submitSignIn(page, account('viewer'));
   await expect(page.getByRole('heading', { level: 1, name: 'Findings' })).toBeVisible();
-  expect(await page.evaluate(() => localStorage.length)).toBe(0); // sessionStorage only
+  expect(await stored()).toEqual([]);
 
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByLabel('API token')).toBeVisible();
-  expect(await page.evaluate(() => sessionStorage.getItem('berite.token'))).toBeNull();
+  await expect(page.getByRole('heading', { name: 'Sign in to Berite' })).toBeVisible();
+  expect(await stored()).toEqual([]);
 });
 
 test('APP-02 start a scan → live status → scan detail → SBOM + SARIF → findings with fingerprint', async ({ page }) => {

@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { TOKEN, axe0, noHScroll, ready } from './app-helpers';
+import { ADMIN, TOKEN, axe0, noHScroll, ready } from './app-helpers';
 
 // The dashboard, the app's first screen: five short answers, each with its proof beside it, in every state it can be in.
 // Every answer is a stubbed /v1 (page.route) with made-up data, and the clock stands still, so no server is needed.
@@ -7,7 +7,7 @@ import { TOKEN, axe0, noHScroll, ready } from './app-helpers';
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:4173 BERITE_API_TOKEN=x npx playwright test ui/app-dashboard --project chromium --no-deps
 const OUT = process.env.BERITE_E2E_OUT ?? '';
 const NOW = '2026-12-29T04:42:00Z'; // 07:42 on a Tuesday in Istanbul
-test.use({ extraHTTPHeaders: {}, viewport: { width: 1440, height: 900 }, timezoneId: 'Europe/Istanbul' });
+test.use({ viewport: { width: 1440, height: 900 }, timezoneId: 'Europe/Istanbul' });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 // ---------- made-up data
@@ -101,7 +101,7 @@ async function stub(page: Page, d: any, more: Answer = integrations(['gitlab']))
   const own = () => (typeof d === 'object' ? d : NORMAL);
   const kinds = () => Object.fromEntries(Object.entries(own().open?.kinds ?? {}).filter(([, n]) => n)); // the counts leave out a kind that has none
   const answers: Answer = {
-    '/v1/dashboard': d, '/v1/scans': () => ({ scans: own().scans?.latest ?? [] }), '/v1/findings/counts': () => ({ open: own().open?.total ?? null, kinds: kinds() }),
+    '/v1/me': ADMIN, '/v1/dashboard': d, '/v1/scans': () => ({ scans: own().scans?.latest ?? [] }), '/v1/findings/counts': () => ({ open: own().open?.total ?? null, kinds: kinds() }),
     '/v1/findings/groups': { total: { groups: 0, places: 0, critical: 0, high: 0, medium: 0, low: 0, info: 0 }, pr_copies: 0, assets: [], groups: [] }, ...more,
   };
   await page.clock.setFixedTime(new Date(NOW));
@@ -114,7 +114,7 @@ async function stub(page: Page, d: any, more: Answer = integrations(['gitlab']))
   return asked;
 }
 async function open(page: Page, hash = '#/dashboard') {
-  await page.addInitScript((t) => { sessionStorage.setItem('berite.token', t); if (!localStorage.getItem('berite.rail')) localStorage.setItem('berite.rail', 'open'); }, TOKEN);
+  await page.addInitScript(() => { if (!localStorage.getItem('berite.rail')) localStorage.setItem('berite.rail', 'open'); });
   await page.goto('about:blank');
   await page.goto(`/app/${hash}`);
 }

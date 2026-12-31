@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
-import { all, newScans, getRepos, repoCount, addRepo, removeRepo, startScan, isLive, stateWord, usePoll } from '../api.js'
+import { all, may, newScans, getRepos, repoCount, addRepo, removeRepo, startScan, isLive, stateWord, usePoll } from '../api.js'
 import { readStates } from '../integrations.js'
 import IntegrationState from '../components/IntegrationState.vue'
 import { when, plural, providerName, tokenText, noTokenText, webhookText, refText, twin, focusId } from '../format.js'
@@ -120,7 +120,7 @@ async function remove(r) {
   live.value = `Removed ${name(r)}. Its scans and findings stay.`
   liveScan.value = 0
   busy.value = false
-  focusId('repo-url')
+  focusId(may('admin') ? 'repo-url' : 'main')
 }
 
 const summary = computed(() => (repos.value.length
@@ -138,7 +138,7 @@ const summary = computed(() => (repos.value.length
           <span v-else-if="!error" class="skel" />
         </p>
       </div>
-      <form class="start" @submit.prevent="add">
+      <form v-if="may('admin')" class="start" @submit.prevent="add">
         <label for="repo-url">Repository URL</label>
         <input id="repo-url" v-model="url" name="url" class="input mono" inputmode="url" autocomplete="off" spellcheck="false" required
           aria-describedby="repo-url-hint repo-add-error" :aria-invalid="addError ? 'true' : null">
@@ -171,8 +171,9 @@ const summary = computed(() => (repos.value.length
       </section>
 
       <div v-if="data && !repos.length" class="panel empty">
-        <strong>Add your first repository</strong>
-        <p>Paste a {{ provider('gitea') ? 'GitHub, GitLab or Gitea' : 'GitHub or GitLab' }} URL above. Then scan a branch or a commit; the findings show up like a directory’s.</p>
+        <strong>{{ may('admin') ? 'Add your first repository' : 'No repositories yet' }}</strong>
+        <p v-if="!may('admin')">An Admin adds the first one.</p>
+        <p v-else>Paste a {{ provider('gitea') ? 'GitHub, GitLab or Gitea' : 'GitHub or GitLab' }} URL above. Then scan a branch or a commit; the findings show up like a directory’s.</p>
       </div>
 
       <div v-else class="list panel">
@@ -184,7 +185,7 @@ const summary = computed(() => (repos.value.length
               <th scope="col" class="c-wide">Provider</th>
               <th scope="col" class="c-dir">Last scan</th>
               <th scope="col" class="c-wide">Added</th>
-              <th scope="col"><span class="sr-only">Actions</span></th>
+              <th v-if="may('member')" scope="col"><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody v-if="!data">
@@ -208,10 +209,10 @@ const summary = computed(() => (repos.value.length
                   <span v-else class="muted">Not scanned yet</span>
                 </td>
                 <td class="c-wide c-seen mono">{{ when(r.created_at).slice(0, 10) }}</td>
-                <td class="actions">
+                <td v-if="may('member')" class="actions">
                   <button :id="`scan-${r.id}`" class="btn" type="button" :aria-expanded="open?.id === r.id && open.what === 'scan'"
                     @click="open?.id === r.id && open.what === 'scan' ? close() : show(r, 'scan')">Scan<span class="sr-only"> {{ name(r) }}</span></button>
-                  <button :id="`remove-${r.id}`" class="btn" type="button" :aria-expanded="open?.id === r.id && open.what === 'remove'"
+                  <button v-if="may('lead')" :id="`remove-${r.id}`" class="btn" type="button" :aria-expanded="open?.id === r.id && open.what === 'remove'"
                     @click="open?.id === r.id && open.what === 'remove' ? close() : show(r, 'remove')">Remove<span class="sr-only"> {{ name(r) }}</span></button>
                 </td>
               </tr>

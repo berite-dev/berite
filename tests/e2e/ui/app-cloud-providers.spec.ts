@@ -20,7 +20,6 @@ type Scan = { id: number; cloud: string | null; status: string; cloud_accounts: 
   cloud_results: { pass: number; fail: number; manual: number; muted: number } | null; coverage_gaps: Gap[] | null };
 type Dest = { host: string; feature: string };
 
-test.use({ extraHTTPHeaders: {} });
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 const get = async <T>(page: Page, path: string) => (await (await page.request.get(path, { headers: auth })).json()) as T;

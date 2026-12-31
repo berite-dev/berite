@@ -6,7 +6,7 @@ import { TOKEN, signIn } from './app-helpers';
 // so only a real name, role, state or order change fails. Data: one import of fixtures/a11y-demo.sarif at "demo",
 // as the Accessibility workflow sets it up.
 // Run alone: BERITE_BASE_URL=http://127.0.0.1:8090 npx playwright test ui/app-aria --project chromium --no-deps
-test.use({ extraHTTPHeaders: {}, viewport: { width: 1600, height: 900 } }); // wide: beside the open menu and the detail, the list has room for every column
+test.use({ viewport: { width: 1600, height: 900 } }); // wide: beside the open menu and the detail, the list has room for every column
 test.skip(!TOKEN, 'BERITE_API_TOKEN not set');
 
 /** The demo import's scan id, or undefined on a stack without it. */
@@ -20,7 +20,7 @@ test.beforeEach(async ({ page }) => {
   test.skip(!(await demoScan(page)), 'needs the demo SARIF import at "demo" (see the Accessibility workflow)');
 });
 
-test('sign-in prompt: a heading, the labelled token field and the Sign in button; the menu only links home', async ({ page }) => {
+test('sign-in: a heading, the labelled fields and the Sign in button; the menu only links home', async ({ page }) => {
   await page.goto('/app/');
   await expect(page.getByRole('navigation', { name: 'Main' })).toMatchAriaSnapshot(`
     - navigation "Main":
@@ -30,9 +30,8 @@ test('sign-in prompt: a heading, the labelled token field and the Sign in button
   await expect(page.getByRole('main')).toMatchAriaSnapshot(`
     - main:
       - heading "Sign in to Berite" [level=1]
-      - textbox "API token"
-      - paragraph:
-        - code: BERITE_API_TOKEN
+      - textbox "Name"
+      - textbox "Password"
       - button "Sign in"
   `);
 });
@@ -61,11 +60,17 @@ test('app shell: the main navigation, in order, and the menu toggle’s expanded
       - list "Settings":
         - listitem:
           - link /^Integrations/
+        - listitem:
+          - link "Users"
+        - listitem:
+          - link "Log"
       - list:
         - listitem:
           - link "Docs"
         - listitem:
           - 'button /^Theme: \\w+\\. Switch to \\w+ theme$/'
+        - listitem:
+          - link "My account"
         - listitem:
           - button "Sign out"
         - listitem:

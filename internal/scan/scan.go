@@ -30,6 +30,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/berite-dev/berite/internal/ai"
+	"github.com/berite-dev/berite/internal/auth"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/kube"
 	"github.com/berite-dev/berite/internal/queue"
@@ -98,8 +99,10 @@ type Service struct {
 	// Send to OpenProject (openproject.go): the URL in both roles ("" = off), the token and CA in the worker only.
 	OpenProject OpenProject
 	// ChatOps (chat.go): the server and URL in both roles (BERITE_CHAT; "" = off), the alert token in the worker only
-	// (finish queues alerts while it is set), the command token and allow-lists in the api only.
-	Chat Chat
+	// (finish queues alerts while it is set), the command token and allow-lists in the api only. ChatRoles (both roles):
+	// what each chat command needs; one without a role doesn't run.
+	Chat      Chat
+	ChatRoles map[string]auth.Role
 	// Send to Taiga (taiga.go): the URL in both roles ("" = off), the token and CA in the worker only.
 	Taiga Taiga
 	// Registry images (outbound.go): the hosts GET /v1/outbound lists; empty = off.
@@ -123,7 +126,7 @@ type Service struct {
 // {"repo_id": n, "ref": "…"} or {"image": "<ref>"} (one already in the host's Docker, or a line of
 // BERITE_SCAN_REGISTRY_IMAGES, which the worker has downloaded in a sandbox). In a
 // git work tree the scanners see only tracked files unless include_untracked is true. A target must have its origin
-// in BERITE_DAST_TARGETS.
+// in BERITE_DAST_TARGETS. Only an Admin may scan something Berite doesn't know yet: 403 for everybody else.
 func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 	// A non-JSON type is a CORS "simple" request any web page can send without a preflight.
 	if !web.IsJSON(r) {
@@ -144,6 +147,25 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path, names, target := "", scanners, (*string)(nil)
+	asset := s.typedPath(in.Path)
+	switch {
+	case in.Cloud != nil:
+		asset = *in.Cloud
+	case in.Image != nil:
+		asset = *in.Image
+		if ref, ok := normImage(asset); ok {
+			asset = ref
+		}
+	case in.Target != nil:
+		asset = *in.Target
+		if u, err := normTarget(asset); err == nil {
+			asset = u.String()
+		}
+	}
+	// a repo_id is a registered repository or none
+	if in.RepoID == nil && s.refused(w, r, asset, in.Cloud == nil && in.Image == nil && in.Target != nil, auth.Admin) {
+		return
+	}
 	var err error
 	if in.Cloud != nil {
 		s.createCloud(w, r, *in.Cloud, in.Path != "" || in.IncludeUntracked || in.Target != nil || in.RepoID != nil || in.Ref != nil || in.Image != nil)
@@ -175,7 +197,9 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 		}
 		if err == nil {
 			var id int64
-			if id, err = s.enqueue(r.Context(), s.Pool, path, names, false, nil, in.RepoID, ref, nil, nil, nil, ""); err == nil {
+			if id, err = s.started(r.Context(), path, *ref, func(tx pgx.Tx) (int64, error) {
+				return s.enqueue(r.Context(), tx, path, names, false, nil, in.RepoID, ref, nil, nil, nil, "")
+			}); err == nil {
 				w.Header().Set("Location", "/v1/scans/"+strconv.FormatInt(id, 10))
 				web.JSON(w, http.StatusAccepted, map[string]any{"id": id, "status": "queued"})
 				return
@@ -198,12 +222,16 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 	} else if path, err = Resolve(s.Root, in.Path); err != nil {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
+	} else if path != asset && s.refused(w, r, path, false, auth.Admin) { // a known folder that became a link to another one
+		return
 	} else if rel, _ := filepath.Rel(s.realRoot(), path); s.NoImages && rel != "." && !kubePath.MatchString(rel) {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("path %q can't be scanned with BERITE_SANDBOX=kubernetes: "+
 			"each folder name must start with a letter, digit or _ and hold only letters, digits, '.', '_' and '-'", rel)})
 		return
 	}
-	id, err := s.enqueue(r.Context(), s.Pool, path, names, in.IncludeUntracked, target, nil, nil, nil, nil, nil, "")
+	id, err := s.started(r.Context(), path, "", func(tx pgx.Tx) (int64, error) {
+		return s.enqueue(r.Context(), tx, path, names, in.IncludeUntracked, target, nil, nil, nil, nil, nil, "")
+	})
 	if err != nil {
 		slog.Error("create scan", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
@@ -211,6 +239,48 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Location", "/v1/scans/"+strconv.FormatInt(id, 10))
 	web.JSON(w, http.StatusAccepted, map[string]any{"id": id, "status": "queued"})
+}
+
+// started runs enqueue, which queues the scan of asset (at ref; "" = none) that the person in ctx asked for, and writes
+// the log's line about it.
+func (s *Service) started(ctx context.Context, asset, ref string, enqueue func(pgx.Tx) (int64, error)) (id int64, err error) {
+	err = auth.Change(ctx, s.Pool, func(tx pgx.Tx) (_ auth.Line, err error) {
+		id, err = enqueue(tx)
+		return s.startLine(asset, ref, id), err
+	})
+	return id, err
+}
+
+func (s *Service) startLine(asset, ref string, id int64) auth.Line {
+	l := auth.Line{Action: "scan.start", Thing: s.thing(asset), Detail: map[string]any{"scan": id}}
+	if ref != "" {
+		l.Detail["ref"] = ref
+	}
+	return l
+}
+
+// thing is the name of an asset in the log, as the app shows it: never the host's folders above BERITE_SCAN_ROOT.
+func (s *Service) thing(asset string) string {
+	if product, ok := strings.CutPrefix(asset, sbomAsset("")); ok {
+		return product + " (SBOM)"
+	}
+	return cmp.Or(cloudEco[asset], relative(s.realRoot(), asset))
+}
+
+// relative is path relative to root if it lies in it, else path.
+func relative(root, path string) string {
+	if rel, err := filepath.Rel(root, path); root != "" && err == nil && within(root, path) {
+		return rel
+	}
+	return path
+}
+
+// findingName is what the log calls finding id: its rule and asset, not the title, which can be any text of a tool's.
+// pgx.ErrNoRows: no such finding.
+func (s *Service) findingName(ctx context.Context, tx pgx.Tx, id int64) (string, error) {
+	var rule, asset string
+	err := tx.QueryRow(ctx, `SELECT rule_id, asset FROM finding WHERE id = $1`, id).Scan(&rule, &asset)
+	return fmt.Sprintf("finding %d: %s in %s", id, rule, s.thing(asset)), err
 }
 
 // enqueue inserts a queued scan and its job in one transaction (db: the pool, or a tx to nest in). path is the asset
@@ -321,9 +391,7 @@ func (sc *scanRow) scan(row pgx.Row, root string, interval time.Duration, target
 	if sc.Path == nil {
 		return err
 	}
-	if rel, rerr := filepath.Rel(root, *sc.Path); root != "" && rerr == nil && within(root, *sc.Path) {
-		sc.Path = &rel // the UI never needs the host layout
-	}
+	sc.Path = new(relative(root, *sc.Path)) // the UI never needs the host layout
 	return err
 }
 
@@ -376,7 +444,14 @@ func (s *Service) Cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var sc scanRow
-	err = sc.scan(s.Pool.QueryRow(r.Context(), cancelScans+`id = $1 RETURNING `+scanCols, id), s.realRoot(), s.RescanInterval, s.DASTTargets, s.Registry.images())
+	err = auth.Change(r.Context(), s.Pool, func(tx pgx.Tx) (auth.Line, error) {
+		if err := sc.scan(tx.QueryRow(r.Context(), cancelScans+`id = $1 RETURNING `+scanCols, id), s.realRoot(), s.RescanInterval, s.DASTTargets, s.Registry.images()); err != nil {
+			return auth.Line{}, err
+		}
+		var asset string
+		err := tx.QueryRow(r.Context(), `SELECT path FROM scan WHERE id = $1`, id).Scan(&asset)
+		return auth.Line{Action: "scan.cancel", Thing: s.thing(asset), Detail: map[string]any{"scan": id}}, err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		var found bool
 		if err = s.Pool.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM scan WHERE id = $1)`, id).Scan(&found); err == nil && !found {
@@ -784,6 +859,18 @@ const setTriage = `UPDATE finding f SET
 	ignored_reason = NULLIF($3, ''), ignored_note = NULLIF($4, ''), ignored_at = CASE WHEN $2 = 'ignored' THEN now() END
 	WHERE `
 
+// line is the log's line about that change of the findings ids.
+func (in triage) line(ctx context.Context, s *Service, tx pgx.Tx, ids []int64) (l auth.Line, err error) {
+	l = auth.Line{Action: "finding.restore", Thing: fmt.Sprintf("%d findings", len(ids)), Detail: map[string]any{"findings": ids}}
+	if in.Status == "ignored" {
+		l.Action, l.Detail["reason"] = "finding.ignore", in.Reason
+	}
+	if len(ids) == 1 {
+		l.Thing, err = s.findingName(ctx, tx, ids[0])
+	}
+	return l, err
+}
+
 // Triage handles PATCH /v1/findings/{id} {"status": "ignored"|"open", "reason": …, "note": …}. Ignoring needs a
 // reason (false_positive | accepted_risk) and takes an optional note (≤ 500 characters); "open" restores an ignored
 // finding to the status it had before (fixed_at set = it was fixed and no scan has seen it since, see upsertFinding)
@@ -809,7 +896,17 @@ func (s *Service) Triage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var f findingRow
-	err = f.scan(s.Pool.QueryRow(r.Context(), setTriage+`f.id = $1 RETURNING `+findingCols, id, in.Status, in.Reason, in.Note))
+	ctx := r.Context()
+	err = auth.Change(ctx, s.Pool, func(tx pgx.Tx) (auth.Line, error) {
+		var marked bool // "open" changes only an ignored finding, or one with the note an agent's restore left
+		if err := tx.QueryRow(ctx, `SELECT status = 'ignored' OR ignored_note IS NOT NULL FROM finding WHERE id = $1 FOR NO KEY UPDATE`, id).Scan(&marked); err != nil {
+			return auth.Line{}, err
+		}
+		if err := f.scan(tx.QueryRow(ctx, setTriage+`f.id = $1 RETURNING `+findingCols, id, in.Status, in.Reason, in.Note)); err != nil || in.Status == "open" && !marked {
+			return auth.Line{}, err
+		}
+		return in.line(ctx, s, tx, []int64{id})
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
