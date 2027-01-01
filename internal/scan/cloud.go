@@ -914,9 +914,10 @@ func secretsOut(msg string, c *CloudAccount) string {
 }
 
 // runCloud is the cloud scan of provider: Prowler (a cluster: Kubescape, kubescape.go) in a sandbox on BERITE_CLOUD_NETWORK (internal; the cloud API
-// is reached through BERITE_CLOUD_PROXY or an emulator on that network), its FAIL results upserted as cloud findings,
-// its errors as coverage gaps. A finding is fixed when its check ran in its region and no longer fails there; where a
-// check reported nothing and it or its service errored, its open findings stay open (never a silent pass).
+// is reached through BERITE_CLOUD_PROXY, open for it while the sandbox runs, or an emulator on that network), its FAIL
+// results upserted as cloud findings, its errors as coverage gaps. A finding is fixed when its check ran in its region
+// and no longer fails there; where a check reported nothing and it or its service errored, its open findings stay open
+// (never a silent pass).
 func (s *Service) runCloud(ctx context.Context, scanID int64, provider string) error {
 	c := s.Clouds[provider]
 	if c == nil {
@@ -953,16 +954,30 @@ func (s *Service) runCloud(ctx context.Context, scanID int64, provider string) e
 		pr.cmd, pids = slices.Concat([]string{cmp.Or(prowlerProvider[provider], provider)}, pr.cmd, c.Args), prowlerPids
 	}
 	pr.env = slices.Concat(pr.env, c.Env)
-	if s.CloudProxy != "" && !c.Direct {
-		pr.env = append(pr.env, "HTTPS_PROXY="+s.CloudProxy, "HTTP_PROXY="+s.CloudProxy, "https_proxy="+s.CloudProxy, "http_proxy="+s.CloudProxy)
+	proxy, open := s.CloudProxy, "cloud "+provider
+	if provider == k8s {
+		open = "host " + hostPort(c.Hosts[0])
 	}
-	spec := docker.Spec{User: user, Network: s.CloudNetwork, Pids: pids, Hosts: hostOf(s.CloudProxy),
+	if c.Direct {
+		proxy = ""
+	}
+	if proxy != "" {
+		pr.env = append(pr.env, "HTTPS_PROXY="+proxy, "HTTP_PROXY="+proxy, "https_proxy="+proxy, "http_proxy="+proxy)
+	}
+	spec := docker.Spec{User: user, Network: s.CloudNetwork, Pids: pids, Hosts: hostOf(proxy),
 		Mounts: slices.Concat([]docker.Mount{{Type: "bind", Source: out, Target: "/out"}, docker.Tmp}, c.Mounts)}
 	if c.Direct {
 		spec.Hosts = c.Hosts // an emulator's endpoint (tests)
 	}
 	steps(ctx).start(pr.title)
-	err := s.sandboxed(ctx, &pr, spec, func(r io.Reader) error { _, err := io.Copy(io.Discard, r); return err })
+	err := func() error {
+		closeProxy, err := s.openProxy(ctx, proxy, open)
+		if err != nil {
+			return err
+		}
+		defer closeProxy()
+		return s.sandboxed(ctx, &pr, spec, func(r io.Reader) error { _, err := io.Copy(io.Discard, r); return err })
+	}()
 	clear(pr.env)
 	if err != nil {
 		return &classErr{errClass(ctx, err), errors.New(secretsOut(err.Error(), c))}

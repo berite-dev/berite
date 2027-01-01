@@ -381,7 +381,9 @@ func (g *Guard) container(w http.ResponseWriter, r *http.Request, id, rest strin
 
 // list serves the worker's sweep of sandboxes left by an earlier run of it: GET /containers/json?all=1 with
 // filters {"label": ["io.berite.sandbox=1", "io.berite.worker=<id>"]} and nothing else. Docker gets that filter plus
-// the guard's own label, and the client gets only the IDs (no mounts, commands or labels of any container).
+// the guard's own label, and the client gets only the IDs (no mounts, commands or labels of any container). To them come
+// all sandboxes of this guard on a network: a recreated worker (`up -d`) has a new id, and a sandbox that only the last
+// one knew would reach the next scan's server, with the login of its own scan.
 func (g *Guard) list(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	var f map[string][]string
@@ -390,24 +392,26 @@ func (g *Guard) list(w http.ResponseWriter, r *http.Request) error {
 		!strings.HasPrefix(f["label"][1], "io.berite.worker=") || !idRe.MatchString(strings.TrimPrefix(f["label"][1], "io.berite.worker=")) {
 		return errors.New(`container list takes only all=1&filters={"label":["io.berite.sandbox=1","io.berite.worker=<id>"]}`)
 	}
-	f["label"] = append(f["label"], Label+"="+g.own)
-	fb, _ := json.Marshal(f)
-	resp, err := g.get(r, "http://docker"+api+"containers/json?all=1&filters="+url.QueryEscape(string(fb)))
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	var cs []struct{ Id string }
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("list: %d", resp.StatusCode)
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&cs); err != nil { // ~2,000 summaries
-		return fmt.Errorf("list: %w", err)
-	}
-	out := make([]map[string]string, 0, len(cs))
-	for _, c := range cs {
-		if fullID.MatchString(c.Id) {
-			out = append(out, map[string]string{"Id": c.Id})
+	own := Label + "=" + g.own
+	out := []map[string]string{}
+	for _, f := range []map[string][]string{{"label": append(f["label"], own)}, {"label": {"io.berite.sandbox=1", own}, "network": g.networks}} {
+		fb, _ := json.Marshal(f)
+		resp, err := g.get(r, "http://docker"+api+"containers/json?all=1&filters="+url.QueryEscape(string(fb)))
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		var cs []struct{ Id string }
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("list: %d", resp.StatusCode)
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&cs); err != nil { // ~2,000 summaries
+			return fmt.Errorf("list: %w", err)
+		}
+		for _, c := range cs {
+			if fullID.MatchString(c.Id) && !slices.ContainsFunc(out, func(o map[string]string) bool { return o["Id"] == c.Id }) {
+				out = append(out, map[string]string{"Id": c.Id})
+			}
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")

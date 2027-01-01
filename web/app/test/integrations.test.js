@@ -122,6 +122,9 @@ test('git: a failed clone comes before an accepted token, and no scan of another
   assert.deepEqual([hidden.state, hidden.fact], ['attention', 'the last clone failed'])
   assert.match(hidden.facts.find(([k]) => k === 'Last clone failed')[1], /^acme\/app-1, /)
   assert.equal(github({}, { repos: { repos }, scans: [good(7, 1), good(6, 2), failed] }).state, 'connected', 'its own newer scan worked')
+  const shut = github({ token_set: false }, { repos: { repos }, scans: [{ ...failed, error: 'proxy_not_ready' }] })
+  assert.deepEqual([shut.state, shut.fact, shut.fix], ['attention', 'the last clone failed', undefined])
+  assert.match(shut.why, /Restart the proxy/)
   assert.equal(github({}, { repos: { repos: repos.slice(1) }, scans: [good(6, 2), failed] }).state, 'connected', 'the repository was removed')
 })
 

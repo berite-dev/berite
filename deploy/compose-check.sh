@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs Berite with Compose from published images only (nothing may build), with every image an install can use, and
-# checks that it answers and that each scanner started once. CI job "Build images"; needs Docker, port 8080 and no other
-# Berite on the machine: it removes its containers and volumes at the end.
+# checks that it answers, that each scanner started once and that the sandboxes' proxies follow their lists. CI job "Build
+# images"; needs Docker, jq, port 8080 and no other Berite on the machine: it removes its containers and volumes at the end.
 # Usage: sh deploy/compose-check.sh ghcr.io/berite-dev/
 set -eu
 
@@ -31,6 +31,14 @@ if dc --profile update config | grep -oE 'BERITE_[A-Z]+_IMAGE: .*' | sort -u | c
 	exit 1
 fi
 
+# a proxy's list (in) and its answer (out): only the worker and that proxy mount them, and neither can write the other's
+dc --profile '*' config --format json >"$work/config.json"
+jq -r '.services | to_entries[] | .key as $s | .value.volumes[]? | select(.source // "" | test("-proxy-(in|out)$")) |
+	"\(.source) \($s) \(if .read_only then "ro" else "rw" end)"' "$work/config.json" | sort >"$work/lists"
+for p in git-proxy cloud-proxy fetch-proxy; do
+	printf '%s\n' "$p-in $p ro" "$p-in worker rw" "$p-out $p rw" "$p-out worker ro"
+done | sort | diff - "$work/lists" || { echo "compose-check: < is who may mount the proxies' lists, > is who does" >&2; exit 1; }
+
 dc pull -q
 dc up -d --wait --no-build || { dc ps -a; dc logs --tail 20; exit 1; }
 curl -fsS http://127.0.0.1:8080/readyz
@@ -39,4 +47,18 @@ echo
 docker inspect --format '{{.Name}} {{.State.Status}} {{.State.ExitCode}}' $(dc ps -aq) >"$work/ps"
 sort "$work/ps"
 if grep -vE ' (running|exited) 0$' "$work/ps"; then echo "compose-check: the containers above failed" >&2; exit 1; fi
+
+# The worker's part, as its user in its volumes: a list, the proxy's answer, an empty list
+image=$(jq -r '.services["git-proxy"].image' "$work/config.json")
+for p in git-proxy cloud-proxy fetch-proxy; do
+	in=$(jq -r --arg v "$p-in" '.volumes[$v].name' "$work/config.json") out=$(jq -r --arg v "$p-out" '.volumes[$v].name' "$work/config.json")
+	docker run --rm --network none --user "$(id -u):$(id -g)" -v "$in:/in" -v "$out:/out:ro" --entrypoint sh "$image" -euc '
+		echo "1 $(($(date +%s) + 60))" >/in/new && echo "host registry.example.test:443" >>/in/new && mv /in/new /in/list
+		i=0
+		until [ "$(cat /out/taken 2>/dev/null)" = "1 ok" ]; do i=$((i + 1)); [ $i -le 10 ]; sleep 1; done
+		echo "2 0" >/in/new && mv /in/new /in/list' ||
+		{ echo "compose-check: $p did not take its list" >&2; dc logs --tail 20 "$p" >&2; exit 1; }
+	if dc exec -T "$p" sh -c 'echo >/run/proxy/in/list' 2>/dev/null; then echo "compose-check: $p can change its own list" >&2; exit 1; fi
+	echo "$p follows its list"
+done
 docker image inspect --format '{{.Architecture}}' $(dc config --images | sort -u) | sort | uniq -c

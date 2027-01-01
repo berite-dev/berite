@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2026-12-31
 ---
 
 # Security model
@@ -27,11 +27,23 @@ Betterleaks can check whether a key it found still works by sending the key to i
 | Scanner | Network | What it can reach |
 |---|---|---|
 | Web app scanners (ZAP, Nuclei, Artemis) | `berite_dast`: internal, and its gateway has no address | Only containers on that network. Before each scan, the worker checks that every other container there is an allow-listed target and refuses to scan if not. The host and its ports are unreachable. Artemis sends every request through a proxy in its own sandbox that refuses any origin but the target's, and its database and queue listen only inside that sandbox. |
-| Repository clone (git) | `berite_git`: internal, gateway without an address | Only `git-proxy`, which lets through `github.com`, your GitLab host and your Gitea host. git reads your provider token from a read-only file in this sandbox. On GitHub, the proxy refuses `api.github.com`, so the token can't reach the API from there. On GitLab and Gitea, the API is on the clone host, so it can. With `BERITE_GIT_CA_FILE`, git trusts that CA for your GitLab and Gitea hosts only; for github.com it keeps the public CAs alone. Give the token only the scopes in [Tokens](../use/repositories/index.md#tokens): read-only for cloning, plus the check scopes only if you want pull and merge request checks. |
-| Cloud and cluster scanners (Prowler, Kubescape) | `berite_cloud`: internal, gateway without an address | Only `cloud-proxy`, which lets through the cloud provider's API hosts for the providers you configured, and exactly the host and port of `BERITE_K8S_URL`. No cloud metadata endpoint. Some of those hosts serve every customer of the provider: S3 on AWS, and Object Storage, vault management and identity domains on OCI. A tricked cloud scanner could still send data to someone else's bucket there. |
+| Repository clone (git) | `berite_git`: internal, gateway without an address | Only `git-proxy`, which lets through only the server the repository is on: `github.com`, your GitLab host or your Gitea host. git reads your provider token from a read-only file in this sandbox. On GitHub, the proxy refuses `api.github.com`, so the token can't reach the API from there. On GitLab and Gitea, the API is on the clone host, so it can. With `BERITE_GIT_CA_FILE`, git trusts that CA for your GitLab and Gitea hosts only; for github.com it keeps the public CAs alone. Give the token only the scopes in [Tokens](../use/repositories/index.md#tokens): read-only for cloning, plus the check scopes only if you want pull and merge request checks. |
+| Cloud and cluster scanners (Prowler, Kubescape) | `berite_cloud`: internal, gateway without an address | Only `cloud-proxy`, which lets through the API hosts of the one provider that is scanned or, for a cluster scan, exactly the host and port of `BERITE_K8S_URL`. No cloud metadata endpoint. Some of those hosts serve every customer of the provider: S3 on AWS, and Object Storage, vault management and identity domains on OCI. A tricked cloud scanner could still send data to someone else's bucket there. |
 | Image download (container registry) | `berite_fetch`: internal, gateway without an address | Only `fetch-proxy`, which lets through exactly the host and port of `BERITE_SCAN_REGISTRY_URL`, and of `BERITE_SCAN_REGISTRY_STORAGE_URL` if set. For AWS ECR, these are also the region's ECR API and the one S3 bucket with its images. The container reads the registry's login from a read-only file, so [create one that can only read](../use/registries.md#1-create-a-login-that-can-only-read). It writes the image to a file and never unpacks or starts it. The scanners that read the file have no network. |
 
 The worker checks that each of these networks exists and is `internal` before it uses it. If not, the scan fails (`dast_network`, `git_network`, `cloud_network`, or `registry_not_configured` for downloads).
+
+### One server per scan
+
+A tricked scanner can send data only to the server that its own scan is for: one Git server, one cloud provider, one cluster, or one registry with its storage. `git-proxy`, `cloud-proxy` and `fetch-proxy` have no fixed list of hosts:
+
+1. Before the container starts, the worker writes the server of this scan into the proxy's list. It waits until the proxy has opened for that server and nothing else. In our tests this took about half a second, and never more than 1.5 seconds.
+2. When the container ends, also after an error or a cancel, the worker empties the list. The proxy closes about a second later.
+3. Until the next scan, nothing listens on that proxy.
+
+If the worker dies during a scan, the proxy closes when the worker starts again. It also closes by itself, a minute after the container's time limit: 6 minutes after the start of a clone, 11.5 minutes for a download, and `BERITE_SCAN_TIMEOUT` plus a minute for a cloud or cluster scan. Until then, only the server of that scan is open.
+
+Only the worker writes these lists. A proxy can read its own and no other, and scan containers can't see any. [Three ports](outbound.md#ports-a-scan-cant-use) are refused for every server.
 
 ## The Docker socket
 
@@ -62,7 +74,8 @@ The Helm chart keeps the same sandbox rules, with Kubernetes' own tools instead 
 - **RBAC instead of the socket.** The worker and `dbupdate` may create, read and delete pods and create and delete Secrets in Berite's namespace, and nothing cluster-wide. Their ServiceAccount tokens last one hour. Scanner pods run as a ServiceAccount without a token.
 - **Pod Security `restricted`** on the namespace refuses root, host namespaces and privileged pods. The chart refuses to install without it.
 - **Two admission policies instead of `docker-guard`.** `berite-sandbox-pods.<namespace>` and `berite-sandbox-secrets.<namespace>` check every pod and Secret the worker and `dbupdate` create or delete, whatever it carries. A pod must be a scanner pod by name and labels, run one pinned Berite scanner image with its own entrypoint, stay on the worker's node, get no DNS and no network except through its `net` label, stay within the limits (4 GiB, 2 CPUs, a deadline), and mount only its own Secret, memory and Berite's data claims: the scan root and the vulnerability data read-only. `dbupdate` may start the Grype image only.
-- **NetworkPolicies instead of Docker networks.** `berite-default-deny` blocks all traffic in the namespace, and one policy per part allows what it needs. A scanner pod without a network gets nothing. A clone pod may reach only `git-proxy`, a cloud scan only `cloud-proxy` and its emulators, a web app scan only its targets' pods. Only `dbupdate` (port 443) and the proxies may reach outside the cluster, never the link-local `169.254.0.0/16` range.
+- **NetworkPolicies instead of Docker networks.** `berite-default-deny` blocks all traffic in the namespace, and one policy per part allows what it needs. A scanner pod without a network gets nothing. A clone pod may reach only `git-proxy`, a cloud scan only `cloud-proxy` and its emulators, a web app scan only its targets' pods. The worker may reach `git-api-proxy` only while [a feature that needs it](outbound.md#on-kubernetes) is on. Only `dbupdate` (port 443) and the proxies may reach outside the cluster, never the link-local `169.254.0.0/16` range.
+- **[One server per scan](#one-server-per-scan)** works the same. The lists are in the folder `proxy` of the claim `berite-blobs`. `git-proxy` and `cloud-proxy` mount only their own list, read-only, and the admission policy refuses a scanner pod that mounts one.
 - **A ResourceQuota** bounds how many pods and Secrets the namespace may hold, and their CPU and memory.
 - **The worker checks the cluster** at every start: it asks for scanner pods that break the rules, which must be refused, and starts a pod without a network that must get no answer from cluster DNS. Until both checks pass, it takes no scans: see [The worker isn't Ready](helm/troubleshooting.md#the-worker-isnt-ready).
 

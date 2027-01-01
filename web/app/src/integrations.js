@@ -52,7 +52,7 @@ export const STATES = { connected: 'Connected', attention: 'Needs attention', un
 const GITEA_ENV = ['BERITE_GITEA_URL', 'BERITE_GITEA_TOKEN', 'BERITE_GITEA_WEBHOOK_SECRET']
 const REPOS = { sec: 'repos', read: git, profile: 'git', on: ['git.enabled'], ca: 'BERITE_GIT_CA_FILE' }
 const CHAT = { sec: 'chat', read: chat, profile: 'chat', on: [], ca: 'BERITE_CHAT_CA_FILE' }
-const CLOUD = { sec: 'cloud', read: cloud, profile: 'cloud', on: ['cloud.enabled', 'cloud.providers'], docs: 'use/cloud-accounts' }
+const CLOUD = { sec: 'cloud', read: cloud, profile: 'cloud', on: [], docs: 'use/cloud-accounts' }
 /**
  * make: what to do on the other side first, renew: the same for a login that no longer works; pick: which of the fixed
  * words a setting takes; notes: how to write a setting's value. `code` in backticks.
@@ -180,13 +180,13 @@ function git(i, d) {
   if (i.id === 'forgejo') return unknown('Berite can’t tell it from Gitea', `${p.host} is set. It may be a Gitea or a Forgejo server: Berite can’t tell the two apart, so its state is under Gitea.`)
   const repos = d.repos.repos.filter((r) => r.provider === name)
   // each repository's newest scan that says whether a clone worked: it has the commit it cloned, or failed on the way there
-  const cloned = (id) => d.scans?.find((s) => s.repo_id === id && (s.commit || ['clone_failed', 'clone_timeout', 'git_cert', 'git_network'].includes(s.error)))
+  const cloned = (id) => d.scans?.find((s) => s.repo_id === id && (s.commit || ['clone_failed', 'clone_timeout', 'git_cert', 'git_network', 'proxy_not_ready'].includes(s.error)))
   const clones = repos.map((r) => ({ ...cloned(r.id), name: r.full_name })).filter((s) => s.id).sort((a, b) => b.id - a.id)
   const last = clones.find((s) => !s.commit) ?? clones[0] // a public repository that works must not hide a private one that doesn't
   const facts = [['Address', p.host], ['Token', token(p.token_set, p.check_error === 'refused' ? 'git_auth' : null)], ['Webhook secret', p.webhook ? 'Set' : 'Not set'], ['Repositories', repos.length.toLocaleString('en')],
     last && [last.commit ? 'Last clone' : 'Last clone failed', `${last.name}, ${when(last.finished_at ?? last.created_at)}`]]
   const login = i.env.filter((e) => e.endsWith('_TOKEN'))
-  if (last && !last.commit) return attention('the last clone failed', noTokenText(p) || errorText(last.error), facts, last.error === 'clone_failed' ? { text: i.renew, env: login } : fix(i, last.error),
+  if (last && !last.commit) return attention('the last clone failed', (last.error !== 'proxy_not_ready' && noTokenText(p)) || errorText(last.error), facts, last.error === 'clone_failed' ? { text: i.renew, env: login } : fix(i, last.error),
     undefined, restarted(d, ranAt(last), 'scan'))
   if (p.token_set === false) return off(facts, repos.length ? 'public repositories only' : name === 'gitea' ? 'no token yet' : '')
   if (p.token_set == null) return unchecked(NO_WORKER, tokenText(p), facts)

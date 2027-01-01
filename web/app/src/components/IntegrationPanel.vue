@@ -25,7 +25,7 @@ const SAY = { // set it up | a new login | a setting to check | change it
 }
 const AND = new Intl.ListFormat('en-GB')
 const steps = computed(() => {
-  const { id, sec, name, state, fix, make, pick, notes, profile, on, env, replaces } = props.of
+  const { sec, name, state, fix, make, pick, notes, profile, on, env, replaces } = props.of
   const isNew = state === 'off', w = isNew ? 0 : fix ? (fix.text ? 1 : 2) : 3
   const names = fix?.env ?? env, values = names.map((e) => SETTINGS[e]).filter(Boolean)
   if (how.value === 'helm' && names.some((e) => SETTINGS[e] === null)) return [{ text: 'Not possible yet: Berite on Kubernetes can’t scan images from a registry.' }]
@@ -53,7 +53,6 @@ const steps = computed(() => {
     block('file', values.map((v) => FILES[v]).filter(Boolean)),
     block('helm', [...(fix ? [] : on), ...values]),
     isNew && pick && { text: `Set \`${SETTINGS[pick[0]]}\` to \`${pick[1]}\`.` },
-    isNew && sec === 'cloud' && { text: `Add \`${id}\` to \`cloud.providers\`.` },
     { text: 'Run `helm upgrade`, then restart the api and the worker.', link: ['/docs/run/helm/settings/', 'How to change Helm settings'] },
   ]).filter((s) => s?.text)
 })

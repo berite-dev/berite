@@ -140,10 +140,11 @@ func (c *Client) Run(ctx context.Context, s docker.Spec, stdout func(io.Reader) 
 	c.mu.Lock()
 	c.active[name] = true
 	c.mu.Unlock()
+	ended := false // its container has exited
 	defer func() {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		if rerr := c.remove(rctx, name); rerr != nil && err == nil {
+		if rerr := c.remove(rctx, name, ended); rerr != nil && err == nil {
 			err = rerr
 		}
 		c.mu.Lock()
@@ -171,6 +172,7 @@ func (c *Client) Run(ctx context.Context, s docker.Spec, stdout func(io.Reader) 
 	if err != nil {
 		return 0, "", err
 	}
+	ended = true
 	root, err := os.OpenRoot(dir) // the sandbox wrote this dir: never follow a link out of it
 	if err != nil {
 		return exit, "", err
@@ -596,7 +598,7 @@ func (c *Client) RemoveLeftovers(ctx context.Context) (int, error) {
 		if mine || !strings.HasPrefix(name, c.prefix()) {
 			continue
 		}
-		if err := c.remove(ctx, name); err != nil {
+		if err := c.remove(ctx, name, false); err != nil {
 			errs = append(errs, err) // one stuck name must not keep every later leftover's Secret
 			continue
 		}
@@ -607,8 +609,20 @@ func (c *Client) RemoveLeftovers(ctx context.Context) (int, error) {
 
 // remove deletes a sandbox's pod and Secret, then its out dir, which stays as the sweep's marker until both are gone.
 // A dir the sandbox made undeletable is only logged: with pod and Secret gone it costs disk, not the run's result.
-func (c *Client) remove(ctx context.Context, name string) error {
-	for _, p := range []string{c.path("pods", name) + "?gracePeriodSeconds=0", c.path("secrets", name)} {
+//
+// Unless its container has ended, the pod gets a second to end first: then the API keeps it until the kubelet says that
+// its container is dead. Deleted with 0, it is gone at once and its container about 2 s later, when the next scan's server
+// may be open already. After every scanner, that wait would cost a repository scan about 20 s.
+func (c *Client) remove(ctx context.Context, name string, ended bool) error {
+	pod := c.path("pods", name)
+	if !ended {
+		err := c.do(ctx, http.MethodDelete, pod+"?gracePeriodSeconds=1", nil, nil)
+		for end := time.Now().Add(10 * time.Second); err == nil && time.Now().Before(end); { // a dead kubelet never says so
+			time.Sleep(c.poll / 10)
+			err = c.do(ctx, http.MethodGet, pod, nil, nil)
+		}
+	}
+	for _, p := range []string{pod + "?gracePeriodSeconds=0", c.path("secrets", name)} {
 		if err := c.do(ctx, http.MethodDelete, p, nil, nil); err != nil && !notFound(err) {
 			return fmt.Errorf("delete sandbox %s: %w", name, err)
 		}

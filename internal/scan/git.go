@@ -760,8 +760,8 @@ func (s *Service) runRepo(ctx context.Context, scanID int64, asset string, repoI
 // clone fetches repoURL at ref into BERITE_CLONE_DIR/<scan id> in the git sandbox and returns that dir (the caller
 // removes it, also on error), the commit sha and whether it is the default branch (ref HEAD or its name, or the
 // commit is HEAD's); a tree over BERITE_REPO_MAX_BYTES or BERITE_REPO_MAX_FILES fails repo_too_large. The sandbox
-// joins BERITE_GIT_NETWORK, which must be internal: it reaches the repo host only through BERITE_GIT_PROXY (or, in
-// tests, a git server on that network). The token is a
+// joins BERITE_GIT_NETWORK, which must be internal: it reaches the repo host only through BERITE_GIT_PROXY, open for
+// this host and until clone returns (or, in tests, a git server on that network). The token is a
 // 0400 file next to the clone dir, bind-mounted read-only and removed when git exits; git reads it through a
 // credential helper (cat), so it is never in a URL, argv, env, log, .git/config or the DB. ignoreRefs (a PR/MR scan:
 // branch names or HEAD, the default branch last): ignore holds each one's .beriteignore with its tree (baseIgnores).
@@ -820,6 +820,11 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 	var out []byte
 	cctx, cancel := context.WithTimeout(ctx, cloneTimeout)
 	defer cancel()
+	closeProxy, err := s.openProxy(cctx, s.GitProxy, "host "+hostPort(h.Host))
+	if err != nil {
+		return dir, "", false, nil, err
+	}
+	defer closeProxy()
 	exit, stderr, err := s.sandbox().Run(cctx, docker.Spec{Image: cmp.Or(s.Images["git"], gitImage),
 		Cmd: []string{"sh", "-c", cloneScript, "sh", cloneURL, ref, strconv.FormatInt(s.RepoMaxBytes, 10), strconv.FormatInt(s.RepoMaxFiles, 10),
 			strings.Join(ignoreRefs, " "), strconv.Itoa(maxIgnoreBytes + 1), name, soft},

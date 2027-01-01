@@ -149,7 +149,7 @@ func TestGitLabE2E(t *testing.T) {
 	api("GET", "/version", rootToken, "", nil, &version)
 	t.Logf("GitLab %s (%s) up and seeded in %s", version.Version, version.Revision, time.Since(start).Round(time.Second))
 
-	cloneProxy, cloneProxyName := f.proxy("clone", "BERITE_GITLAB_URL="+webURL)
+	cloneProxy, cloneProxyName := f.cloneProxy()
 	apiProxy, apiProxyName := f.proxy("feedback", "BERITE_GITLAB_URL="+webURL)
 	apiProxyURL, _ := url.Parse(apiProxy)
 	s.GitLabSecret = secret

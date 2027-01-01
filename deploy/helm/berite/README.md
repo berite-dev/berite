@@ -15,7 +15,7 @@ docs: <https://docs.berite.dev/run/helm/> (source: [docs/run/helm/](../../../doc
 | api Deployment + Service (8080, no Ingress: bring your own). It serves the app only (`BERITE_SITE=off`): `/` goes to `/app/`, docs links to docs.berite.dev, and there's no landing page | `berite-api` |
 | worker Deployment (1 replica, `Recreate`), init containers `db-init`, `migrate` | `berite-worker` |
 | PostgreSQL StatefulSet + Service, claim `pg19` | `berite-postgres` |
-| Proxies: Deployment `berite-<name>` + Service `<name>` | `git-proxy`, `git-api-proxy`, `cloud-proxy`, `ai-proxy` |
+| Proxies: Deployment `berite-<name>` + Service `<name>`, all four always. `git-proxy` and `cloud-proxy` run on the worker's node and open only the server of the running scan, which the worker writes into `proxy/<name>/in` of `berite-blobs` | `git-proxy`, `git-api-proxy`, `cloud-proxy`, `ai-proxy` |
 | Daily CronJob | `berite-dbupdate` |
 | Data claims, kept on uninstall | `berite-blobs`, `berite-vulndb` |
 | Admission policies + bindings (cluster-scoped) | `berite-sandbox-pods.<ns>`, `berite-sandbox-secrets.<ns>` |
@@ -31,6 +31,7 @@ No Secret is rendered and no secret value is in any pod spec: passwords come fro
 
 `sh deploy/helm/check.sh` runs what CI runs: `helm lint --strict`, kubeconform against the 1.35, 1.36 and 1.37
 schemas (pinned to a commit), the no-secret-in-a-pod-spec check, the checks that dbupdate mounts only its own out
-dirs and the api only the scan results, and the check that every Pod field of those versions is classified for the
+dirs and the api only the scan results, the check that each proxy mounts only its own list and never runs twice, and the
+check that every Pod field of those versions is classified for the
 sandbox policy (`deploy/helm/pod-fields.txt`). With `BERITE_CHECK_CONTEXT=<kube context>` it also checks the installed
 policies' type-checking warnings against the reviewed allow-list.

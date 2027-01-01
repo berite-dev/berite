@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2026-12-31
 ---
 
 # Upgrading
@@ -28,6 +28,7 @@ From 0.18.0 on, everybody signs in with a name and a password. `BERITE_API_TOKEN
 
 - The default address is now `http://berite.localhost:8080`. `http://127.0.0.1:8080` still works.
 - Webhooks, chat commands and `BERITE_METRICS_TOKEN` work as before.
+- A scan's container now reaches only [the server of that scan](security.md#one-server-per-scan). There is nothing to set. Only a Git server, registry or cluster on port 80, 3128 or 10250 [needs another port](outbound.md#ports-a-scan-cant-use).
 - A request without a valid token now gets `401 {"error":"not signed in"}`. Before, the text was `unauthorized`.
 - A script that makes a token has to sign in and send your password as `confirm`: see [Tokens](../api/accounts.md#tokens).
 

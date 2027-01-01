@@ -107,7 +107,10 @@ spec:
     {{- include "berite.dnsEgress" . | nindent 4 }}
     {{- include "berite.apiServerEgress" $api | nindent 4 }}
     - to:
+        {{- /* it always lets api.github.com and GitLab through: with all of these off, the worker has no way out */ -}}
+        {{- if or $v.git.enabled $v.openproject.enabled $v.taiga.enabled $v.chat.url }}
         - {{- include "berite.peer" (dict "root" . "component" "git-api-proxy") | nindent 10 }}
+        {{- end }}
         - {{- include "berite.peer" (dict "root" . "component" "ai-proxy") | nindent 10 }}
       ports: [{protocol: TCP, port: 3128}]
 ---

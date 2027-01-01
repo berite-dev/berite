@@ -35,12 +35,14 @@ type fakeAPI struct {
 	objs   map[string][]byte // "pods/<name>", "secrets/<name>"
 	calls  []string
 	gets   map[string]int
+	gone   map[string]bool // deleted with a grace period, the container still runs
 	status func(name string, n int) string
 	out    map[string]string // file → content, written when status reports terminated
 	token  string            // the one accepted; others get 401
 	on401  func()
 	list   []string // extra pod names a label list returns
 	dry    func(kind string, obj []byte) (int, string)
+	dying  int                                 // how many more GETs find a pod that got a grace period
 	dirAt  map[string]bool                     // whether the out dir existed when the Secret was created
 	fail   func(r *http.Request) (int, string) // a status != 0 answers the request with it and the message
 }
@@ -103,6 +105,13 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
 			return
 		}
+		if f.gone[name] {
+			if f.dying--; f.dying < 0 {
+				delete(f.objs, "pods/"+name)
+				http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
+				return
+			}
+		}
 		f.gets[name]++
 		st := f.status(name, f.gets[name])
 		if strings.Contains(st, `"terminated"`) {
@@ -116,7 +125,11 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
 			return
 		}
-		delete(f.objs, kind+"/"+name)
+		if f.dying > 0 && r.URL.Query().Get("gracePeriodSeconds") == "1" {
+			f.gone = map[string]bool{name: true}
+		} else {
+			delete(f.objs, kind+"/"+name)
+		}
 		w.Write([]byte(`{}`))
 	default:
 		http.NotFound(w, r)
@@ -564,7 +577,7 @@ func TestCheckPolicy(t *testing.T) {
 		t.Errorf("everything refused: %v", err)
 	}
 	// a policy without one rule (an older chart): that rule's negative is admitted, so the check fails
-	for _, what := range []string{"a grace period of an hour", "an annotated Secret", "the out dir outside sandbox/<client>", "a scanner image on net=dns"} {
+	for _, what := range []string{"a grace period of an hour", "an annotated Secret", "the out dir outside sandbox/<client>", "a proxy's list", "a scanner image on net=dns"} {
 		f.dry = vapDeny(c, "berite-sandbox", what)
 		if err := c.CheckPolicy(context.Background(), testImages); err == nil || !strings.Contains(err.Error(), "with "+what+" was admitted") {
 			t.Errorf("a policy without the rule for %s: %v", what, err)
@@ -804,5 +817,42 @@ func TestTransient(t *testing.T) {
 		if got := Transient(c.err); got != c.want {
 			t.Errorf("Transient(%v) = %v, want %v", c.err, got, c.want)
 		}
+	}
+}
+
+// TestRunWaitsForTheEnd: a canceled Run returns only when the API no longer has the pod, so when its container is dead:
+// after Run, the proxy may open the next scan's server.
+func TestRunWaitsForTheEnd(t *testing.T) {
+	c, f, _ := setup(t, "worker")
+	f.status = func(string, int) string { return `{"phase":"Running"}` }
+	f.dying = 5
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, _, err := c.Run(ctx, docker.Spec{Image: "x@sha256:1", User: "65532:65532", Network: "git"}, func(io.Reader) error { return nil }); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Run: %v, want the time limit", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i := slices.IndexFunc(f.calls, func(s string) bool { return strings.HasSuffix(s, "?gracePeriodSeconds=1") })
+	j := slices.IndexFunc(f.calls, func(s string) bool { return strings.HasSuffix(s, "?gracePeriodSeconds=0") })
+	if f.dying >= 0 || i < 0 || j != i+7 { // 6 GETs in between: 5 find it, the last one doesn't
+		t.Errorf("%d polls left, calls %q", f.dying, f.calls)
+	}
+}
+
+// TestRunDoesNotWaitAfterTheEnd: a container that exited by itself reaches nothing any more, so its pod is deleted at once.
+func TestRunDoesNotWaitAfterTheEnd(t *testing.T) {
+	c, f, _ := setup(t, "worker")
+	f.status = func(string, int) string {
+		return `{"containerStatuses":[{"state":{"terminated":{"exitCode":0,"reason":"Completed"}}}]}`
+	}
+	f.out = map[string]string{"stdout": "", "stderr": ""}
+	if _, _, err := c.Run(t.Context(), docker.Spec{Image: "x@sha256:1", User: "65532:65532", Network: "git"}, func(io.Reader) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if slices.ContainsFunc(f.calls, func(s string) bool { return strings.HasSuffix(s, "?gracePeriodSeconds=1") }) {
+		t.Errorf("waits for a container that has ended: %q", f.calls)
 	}
 }

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2026-12-31
 ---
 
 # What leaves your network
@@ -12,10 +12,12 @@ Nothing else has a route out. The `api`, `worker`, database and every scanner co
 
 All of them are HTTPS on port 443 unless a port is named.
 
+**A scan reaches only its own server.** The table lists what each feature can need. While a scan runs, `git-proxy`, `cloud-proxy` or `fetch-proxy` lets through only the server of that scan. A clone from your GitLab can't reach `github.com`, and an AWS scan can't reach your cluster. Between scans, these three let nothing through; see [One server per scan](security.md#one-server-per-scan). `git-api-proxy` and `ai-proxy` serve the worker itself and stay open for the hosts the table names.
+
 | Destination | Who connects | Turned on by | Default |
 |---|---|---|---|
 | `grype.anchore.io`, `osv-vulnerabilities.storage.googleapis.com`, `vuln.go.dev`, `ghcr.io`, `pkg-containers.githubusercontent.com`, `github.com`, `codeload.github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | `dbupdate`; redirects to other hosts are refused | running `docker compose run --rm dbupdate`, by hand or from your cron | Only when you run it |
-| `github.com`, your GitLab host (`gitlab.com` unless `BERITE_GITLAB_URL` says otherwise), and your Gitea host and port (`BERITE_GITEA_URL`, only when set) | Clone containers, through `git-proxy` | `COMPOSE_PROFILES=git` | Off |
+| `github.com`, your GitLab host (`gitlab.com` unless `BERITE_GITLAB_URL` says otherwise), and your Gitea host and port (`BERITE_GITEA_URL`, only when set) | Clone containers, through `git-proxy`: only the server the repository is on | `COMPOSE_PROFILES=git` | Off |
 | `api.github.com`, your GitLab host, and your Gitea host and port | The `worker`'s pull request feedback and its [check of the token](#the-token-check), through `git-api-proxy` | `COMPOSE_PROFILES=git` and a provider token | Off |
 | AWS API hosts: `<service>[.<region>].amazonaws.com` for the services the cloud scanner reads, `<bucket>.s3[.<region>].amazonaws.com`, `<account>.s3-control.<region>.amazonaws.com` and `<account>.ddb.<region>.amazonaws.com` | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and AWS keys | Off |
 | Azure: `login.microsoftonline.com`, `management.azure.com`, `graph.microsoft.com`, `api.loganalytics.io` and `<vault>.vault.azure.net` | The cloud scanner (Prowler), through `cloud-proxy` | `COMPOSE_PROFILES=cloud` and the Azure service principal | Off |
@@ -41,6 +43,10 @@ An endpoint setting (`BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BE
 
 The proxies refuse everything not on their list with `403` before they connect anywhere: other host names (also look-alikes such as `github.com.evil` or a trailing dot), IP addresses, other ports and plain HTTP. They log one line per request (client, method, host and port), never headers, so never a token.
 
+### Ports a scan can't use
+
+`git-proxy`, `cloud-proxy` and `fetch-proxy` refuse ports 80, 3128 and 10250 for every host. A cloud's key service, Berite's own proxies and the kubelet listen there. If your Git server, registry or cluster has its HTTPS address on one of these ports, its scans fail with `proxy_not_ready`. Give it another port, such as 443, and change its address in Berite's settings.
+
 The worker itself never connects to a registry. A separate container downloads the images you list from it, as files. Every scanner image must already be on the host; a missing one fails the scan with `sandbox_error` and makes no network call.
 
 ## The token check
@@ -57,7 +63,13 @@ The request carries the token and nothing about your code. It ends after 10 seco
 
 ## On Kubernetes
 
-The destinations are the same, with values in place of Compose profiles: `git.enabled` for `git`, `cloud.enabled` for `cloud`, `ai.enabled` for `ai`, `openproject.enabled` for `openproject` and `taiga.enabled` for `taiga` (see [Configuration → On Kubernetes](configuration.md#on-kubernetes)). Images from a registry aren't available there yet. The `dbupdate` CronJob runs every day by itself.
+The destinations are the same, and a scan reaches only its own server there too. `git-proxy`, `git-api-proxy`, `cloud-proxy` and `ai-proxy` always run. What they let through depends on your [values](configuration.md#on-kubernetes):
+
+- **Clones, cloud scans and cluster scans** have no switch: `git-proxy` and `cloud-proxy` let something through only while such a scan runs.
+- **The worker** can use `git-api-proxy` only if `git.enabled`, `openproject.enabled` or `taiga.enabled` is `true`, or `chat.url` is set. Each of these opens all the hosts of `git-api-proxy`: `api.github.com`, your GitLab host (`gitlab.com` by default) and those in your other settings. With all of them off, the worker can't reach GitHub or GitLab. If you switch the last one off later, also run `kubectl -n berite rollout restart deployment/berite-worker`: until then, the worker can go on using a connection it already has.
+- **AI assist:** `ai-proxy` lets nothing through unless `ai.enabled` is `true`.
+
+Images from a registry aren't available there yet. The `dbupdate` CronJob runs every day by itself.
 
 NetworkPolicies take the place of Docker's internal networks. Only the `dbupdate` pods (on port 443) and the proxies may connect outside the cluster, to any IPv4 address except the link-local range `169.254.0.0/16`; the proxies' own allow-lists do the rest. The `api`, the worker and every scanner pod can't. The worker, `dbupdate` and the proxies use cluster DNS, which passes names outside the cluster to the node's resolvers.
 
@@ -94,7 +106,7 @@ On a fresh install with nothing turned on:
 {"host":"gitlab.com","feature":"GitLab repo scans (public clones, when COMPOSE_PROFILES has git)","internal":false}
 ```
 
-The API can't see which Compose profiles are on, so it always lists the public clone hosts. They are reachable only when the `git` profile runs `git-proxy`. Your Gitea is listed only while `BERITE_GITEA_URL` is set; with `BERITE_GITEA_URL=https://gitea.berite.test:3000` (a test install), the last line is:
+The API can't see which Compose profiles are on, so it always lists the public clone hosts. They are reachable only while the `git` profile is on and a repository there is being cloned. Your Gitea is listed only while `BERITE_GITEA_URL` is set; with `BERITE_GITEA_URL=https://gitea.berite.test:3000` (a test install), the last line is:
 
 ```json
 {"host":"gitea.berite.test:3000","feature":"Gitea repo scans (clone, API, PR/MR feedback)","internal":false}
