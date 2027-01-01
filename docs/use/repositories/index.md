@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2026-12-31
 ---
 
 # Repositories and pull requests
@@ -8,7 +8,7 @@ Berite can clone a GitHub, GitLab, Gitea or Forgejo repository and scan any bran
 
 This page covers what every provider shares. Each provider's page has its token, settings, webhook and troubleshooting: [GitHub](github.md), [GitLab](gitlab.md), [Gitea](gitea.md) and [Forgejo](forgejo.md).
 
-Repository scans are off until your administrator turns on the `git` profile (`COMPOSE_PROFILES=git`). Without it, you can register a repository but its scans fail with `clone_failed`.
+Repository scans are off until your administrator turns on the `git` profile (`COMPOSE_PROFILES=git`). Without it, you can register a repository but its scans fail with `proxy_not_ready`.
 
 ## Register and scan
 

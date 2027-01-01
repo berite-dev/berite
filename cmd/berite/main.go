@@ -155,6 +155,13 @@ func run(ctx context.Context, role string) error {
 	started := time.Now()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	proxyDir, cloneDir := os.Getenv("BERITE_PROXY_DIR"), absEnv("BERITE_CLONE_DIR", "/var/lib/berite/clones")
+	if role == "worker" || role == "all" {
+		// Before anything that can wait or fail: a worker that died in a scan left its server open and its login on disk.
+		left := &scan.Service{ProxyDir: proxyDir, CloneDir: cloneDir}
+		left.EmptyLists()
+		left.RemoveTokens()
+	}
 	pool, err := db.Open(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return err
@@ -290,7 +297,7 @@ func run(ctx context.Context, role string) error {
 		if err := scan.RegistryLogin(os.Getenv, &svc.Registry); err != nil {
 			return err
 		}
-		svc.GitNetwork, svc.CloneDir = env("BERITE_GIT_NETWORK", "berite_git"), absEnv("BERITE_CLONE_DIR", "/var/lib/berite/clones")
+		svc.GitNetwork, svc.CloneDir, svc.ProxyDir = env("BERITE_GIT_NETWORK", "berite_git"), cloneDir, proxyDir
 		if svc.RepoMaxBytes, err = strconv.ParseInt(env("BERITE_REPO_MAX_BYTES", "2147483648"), 10, 64); err != nil || svc.RepoMaxBytes < 1 {
 			return errors.New("BERITE_REPO_MAX_BYTES: want the largest repo tree to scan in bytes, an integer >= 1 (default 2147483648 = 2 GiB)")
 		}
@@ -336,7 +343,6 @@ func run(ctx context.Context, role string) error {
 		} else if n > 0 {
 			slog.Info("findings rekeyed with BERITE_FINGERPRINT_KEY", "n", n)
 		}
-		svc.RemoveTokens()
 		if n, err := svc.FailStale(ctx); err != nil {
 			slog.Error("fail stale scans", "err", err)
 		} else if n > 0 {

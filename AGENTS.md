@@ -34,6 +34,7 @@ cd web/app && npm ci && npm run build                 # the app
 cd web/app && npm test && npm run lint:a11y && npm run size  # size: after a build
 sh deploy/helm/check.sh                               # the chart, no cluster needed; helm, kubeconform, jq
 sh rules/test.sh                                      # rule tests, in the Opengrep image
+sh deploy/git-proxy/test.sh                           # the sandboxes' proxies, in their image (build it first)
 cd tests/e2e && npx playwright test                   # against a stack on 127.0.0.1:8080
 ```
 

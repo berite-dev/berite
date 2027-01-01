@@ -76,9 +76,9 @@ sandbox:
   # Require user namespaces (hostUsers: false) for every sandbox: needs containerd 2.0+, Linux 6.3+, idmap mounts
   userNamespaces: false
 
-# Git hosts (compose profile `git`): git-proxy for clones, git-api-proxy for PR/MR feedback
+# Git hosts: git-proxy for clones, git-api-proxy for PR/MR feedback
 git:
-  enabled: false
+  enabled: false # true: the worker may use git-api-proxy, for PR/MR feedback and the token check. Clones don't need it
   gitlabURL: ""
   giteaURL: ""
 
@@ -111,9 +111,9 @@ taiga:
   enabled: false
   url: ""
 
-# Cloud scans (compose profile `cloud`): cloud-proxy. providers = the ones whose keys are in berite-env.
+# Cloud scans, through cloud-proxy: the clouds whose keys are in berite-env
 cloud:
-  enabled: false
+  enabled: false # these two change nothing any more, only old values files have them: during a scan, the worker names its one provider
   providers: []
   awsEndpointURL: ""
   azureEndpointURL: ""
@@ -127,7 +127,7 @@ cloud:
   # Pods an AWS/Azure/GCP/OCI-compatible test API runs in: [{namespace, podSelector, port}], port = the pod's port
   emulators: []
 
-# AI assist (compose profile `ai`): ai-proxy
+# AI assist (compose profile `ai`): ai-proxy, which lets nothing through while enabled is false
 ai:
   enabled: false
   baseURL: ""
@@ -165,11 +165,11 @@ dbupdate:
 
 # ResourceQuota berite: bounds what a compromised worker can create
 quota:
-  # 13 at most in an upgrade during a scan: api, worker, postgres, 4 proxies and a scan sandbox, then a second api and
-  # 4 more proxies
+  # 11 at most, in an upgrade during a scan and the nightly update: api, worker, postgres, 4 proxies, a scan sandbox,
+  # dbupdate and its Grype import sandbox, then a second api
   pods: 14
   secrets: 30
-  # 9 at most: api .5 + worker .5 + postgres 1 + 4 proxies x .5 + dbupdate 1 + a scan sandbox 2 + dbupdate's Grype
-  # import sandbox 2
+  # 9.5 at most then: 2 x api .5 + worker .5 + postgres 1 + 4 proxies x .5 + dbupdate 1 + a scan sandbox 2 + dbupdate's
+  # Grype import sandbox 2
   limitsCPU: "10"
   limitsMemory: 8Gi

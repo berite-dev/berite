@@ -68,6 +68,9 @@ jobs:
       - name: Install with Compose from those images
         if: github.event_name == 'pull_request'
         run: sh deploy/compose-check.sh "$REGISTRY/"
+      - name: Test that a sandbox's proxy opens only its list
+        if: github.event_name == 'pull_request'
+        run: BERITE_REGISTRY="$REGISTRY/" sh deploy/git-proxy/test.sh
 
   publish:
     name: Publish images

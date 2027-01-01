@@ -13,8 +13,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/iotest"
+	"time"
 )
 
 // logRec is one record as Prowler's file formatter writes it (prowler/lib/logger.py: a printf template, the message
@@ -119,17 +121,19 @@ func TestParseProwlerCaps(t *testing.T) {
 }
 
 // TestOutboundProxies: GET /v1/outbound against what git-proxy really lets through. The real
-// deploy/git-proxy/entrypoint.sh runs here (its /tmp moved to a test dir, tinyproxy a no-op) per role and config;
-// every allow-list line must be covered by a listed host and every listed host must cover a line, so the list and
-// the proxies can't drift apart.
+// deploy/git-proxy/entrypoint.sh runs here (its folders moved to a test dir, tinyproxy a no-op) per role and config, or
+// for a sandbox's proxy per list; every allow-list line must be covered by a listed host and every listed host must
+// cover a line, so the list and the proxies can't drift apart.
 func TestOutboundProxies(t *testing.T) {
 	script, err := os.ReadFile(filepath.Join("..", "..", "deploy", "git-proxy", "entrypoint.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "tinyproxy"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, f := range []string{"tinyproxy", "grep"} { // the script greps /proc/net/tcp for Tinyproxy's port
+		if err := os.WriteFile(filepath.Join(bin, f), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	filter := func(env ...string) []string {
 		t.Helper()
@@ -145,6 +149,47 @@ func TestOutboundProxies(t *testing.T) {
 			t.Fatal(err)
 		}
 		return strings.Fields(string(b))
+	}
+	// list gives a sandbox's proxy the worker's list, and returns what it lets through then and its answer, ok or bad
+	list := func(role string, lines ...string) ([]string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		text := fmt.Sprintf("1 %d\n", time.Now().Add(time.Minute).Unix())
+		for _, l := range lines {
+			text += l + "\n"
+		}
+		if err := errors.Join(os.Mkdir(dir+"/in", 0o700), os.Mkdir(dir+"/out", 0o700), os.WriteFile(dir+"/in/list", []byte(text), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", "-s")
+		cmd.Stdin = strings.NewReader(strings.NewReplacer("/tmp/", dir+"/", "/run/proxy/", dir+"/").Replace(string(script)))
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "BERITE_PROXY_ROLE=" + role}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { cmd.Process.Signal(syscall.SIGTERM); cmd.Wait() }()
+		for range 200 {
+			if b, err := os.ReadFile(dir + "/out/taken"); err == nil {
+				f, _ := os.ReadFile(dir + "/filter")
+				return strings.Fields(string(f)), strings.TrimSpace(strings.TrimPrefix(string(b), "1 "))
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("%s %q: no answer within 10 s", role, lines)
+		return nil, ""
+	}
+	// opened: the list's lines for these hosts, which the proxy must take
+	opened := func(role string, hosts ...string) []string {
+		t.Helper()
+		var lines []string
+		for _, h := range hosts {
+			lines = append(lines, "host "+hostPort(h))
+		}
+		f, said := list(role, lines...)
+		if said != "ok" {
+			t.Errorf("%s %q: %s", role, lines, said)
+		}
+		return f
 	}
 	covers := func(host, line string) bool { // host: name[:port] or *.suffix; line: ^…:port$ (ERE)
 		h, port, ok := strings.Cut(host, ":")
@@ -196,7 +241,13 @@ func TestOutboundProxies(t *testing.T) {
 			t.Fatal(err)
 		}
 		name := strings.Join(c, " ")
-		clone, feedback := filter(append([]string{"BERITE_PROXY_ROLE=clone"}, c...)...), filter(append([]string{"BERITE_PROXY_ROLE=feedback"}, c...)...)
+		var clone []string // one clone from each
+		for _, h := range []GitHost{gh, gl, gt} {
+			if h.Host != "" {
+				clone = append(clone, opened("clone", h.Host)...)
+			}
+		}
+		feedback := filter(append([]string{"BERITE_PROXY_ROLE=feedback"}, c...)...)
 		all := func(d []destination) []string {
 			return slices.Concat(listed(d, "GitHub"), listed(d, "GitLab"), listed(d, "Gitea"))
 		}
@@ -212,21 +263,20 @@ func TestOutboundProxies(t *testing.T) {
 		}
 	}
 
-	// OpenProject: the feedback role (the worker's own calls) gets exactly BERITE_OPENPROJECT_URL's host:port, the
-	// clone role never; /v1/outbound lists it once
+	// OpenProject: the feedback role (the worker's own calls) gets exactly BERITE_OPENPROJECT_URL's host:port;
+	// /v1/outbound lists it once
 	opURL := "BERITE_OPENPROJECT_URL=https://op.example.org:8443"
 	op, err := NewOpenProject(envOf("BERITE_OPENPROJECT_URL", strings.TrimPrefix(opURL, "BERITE_OPENPROJECT_URL=")))
 	gh, gl, gt, _ := NewGitHosts(envOf())
 	if err != nil {
 		t.Fatal(err)
 	}
-	clone, feedback := filter("BERITE_PROXY_ROLE=clone", opURL), filter("BERITE_PROXY_ROLE=feedback", opURL)
+	clone, feedback := opened("clone", gh.Host, gl.Host), filter("BERITE_PROXY_ROLE=feedback", opURL)
 	d := append(outbound(map[string]bool{"github": true, "gitlab": true}, []GitHost{gh, gl, gt}, nil, nil), op.outbound()...)
 	same("openproject", slices.Concat(listed(d, "GitHub"), listed(d, "GitLab"), listed(d, "OpenProject")),
 		slices.Compact(slices.Sorted(slices.Values(slices.Concat(clone, feedback)))))
-	if slices.ContainsFunc(clone, func(l string) bool { return strings.Contains(l, "example") }) || len(listed(d, "OpenProject")) != 1 ||
-		!slices.Contains(feedback, `^op\.example\.org:8443$`) {
-		t.Errorf("OpenProject: clone %v, feedback %v, outbound %v", clone, feedback, listed(d, "OpenProject"))
+	if len(listed(d, "OpenProject")) != 1 || !slices.Contains(feedback, `^op\.example\.org:8443$`) {
+		t.Errorf("OpenProject: feedback %v, outbound %v", feedback, listed(d, "OpenProject"))
 	}
 	// Chat alerts: the same for BERITE_CHAT_URL, listed only while the worker has the alert token
 	chatURL := "BERITE_CHAT_URL=https://chat.example.org:8065"
@@ -234,13 +284,12 @@ func TestOutboundProxies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clone, feedback = filter("BERITE_PROXY_ROLE=clone", chatURL), filter("BERITE_PROXY_ROLE=feedback", chatURL)
+	feedback = filter("BERITE_PROXY_ROLE=feedback", chatURL)
 	d = append(outbound(map[string]bool{"github": true, "gitlab": true}, []GitHost{gh, gl, gt}, nil, nil), chat.outbound(true)...)
 	same("chat", slices.Concat(listed(d, "GitHub"), listed(d, "GitLab"), listed(d, "Chat alerts (Zulip)")),
 		slices.Compact(slices.Sorted(slices.Values(slices.Concat(clone, feedback)))))
-	if slices.ContainsFunc(clone, func(l string) bool { return strings.Contains(l, "example") }) || len(listed(d, "Chat alerts")) != 1 ||
-		!slices.Contains(feedback, `^chat\.example\.org:8065$`) || len(chat.outbound(false)) != 0 {
-		t.Errorf("chat: clone %v, feedback %v, outbound %v", clone, feedback, listed(d, "Chat alerts"))
+	if len(listed(d, "Chat alerts")) != 1 || !slices.Contains(feedback, `^chat\.example\.org:8065$`) || len(chat.outbound(false)) != 0 {
+		t.Errorf("chat: feedback %v, outbound %v", feedback, listed(d, "Chat alerts"))
 	}
 	// Taiga: the same, with OpenProject on too (both may be): the feedback role gets each URL's host:port once
 	tgURL := "BERITE_TAIGA_URL=https://taiga.example.org:8443"
@@ -248,32 +297,26 @@ func TestOutboundProxies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clone, feedback = filter("BERITE_PROXY_ROLE=clone", opURL, tgURL), filter("BERITE_PROXY_ROLE=feedback", opURL, tgURL)
+	feedback = filter("BERITE_PROXY_ROLE=feedback", opURL, tgURL)
 	d = slices.Concat(outbound(map[string]bool{"github": true, "gitlab": true}, []GitHost{gh, gl, gt}, nil, nil), op.outbound(), tg.outbound())
 	same("taiga", slices.Concat(listed(d, "GitHub"), listed(d, "GitLab"), listed(d, "OpenProject"), listed(d, "Taiga")),
 		slices.Compact(slices.Sorted(slices.Values(slices.Concat(clone, feedback)))))
-	if slices.ContainsFunc(clone, func(l string) bool { return strings.Contains(l, "example") }) || len(listed(d, "Taiga")) != 1 ||
-		!slices.Contains(feedback, `^taiga\.example\.org:8443$`) || d[len(d)-1].Feature != "Taiga issues (Send to Taiga)" {
-		t.Errorf("Taiga: clone %v, feedback %v, outbound %v", clone, feedback, listed(d, "Taiga"))
+	if len(listed(d, "Taiga")) != 1 || !slices.Contains(feedback, `^taiga\.example\.org:8443$`) || d[len(d)-1].Feature != "Taiga issues (Send to Taiga)" {
+		t.Errorf("Taiga: feedback %v, outbound %v", feedback, listed(d, "Taiga"))
 	}
 
-	// Registry images: the fetch role gets exactly Harbor's host:port and its storage's, no Git host, and nothing at all
-	// without BERITE_SCAN_REGISTRY_URL; the clone role never gets them
+	// Registry images: exactly Harbor's host:port and its storage's, and nothing at all without BERITE_SCAN_REGISTRY_URL
 	harbor, storage := "https://harbor.example.org:8443", "https://s3.example.org"
 	for _, c := range []struct {
 		harbor, storage string
 		n               int
 	}{{"", "", 0}, {"", storage, 0}, {harbor, "", 1}, {harbor, storage, 2}} {
-		env := []string{"BERITE_SCAN_REGISTRY_URL=" + c.harbor, "BERITE_SCAN_REGISTRY_STORAGE_URL=" + c.storage}
 		reg, err := NewRegistry(envOf("BERITE_SCAN_REGISTRY_URL", c.harbor, "BERITE_SCAN_REGISTRY_STORAGE_URL", c.storage))
-		lines, hosts := filter(append(env, "BERITE_PROXY_ROLE=fetch")...), listed(reg.outbound(), "Registry image downloads")
+		lines, hosts := opened("fetch", reg.Hosts...), listed(reg.outbound(), "Registry image downloads")
 		if err != nil || len(lines) != c.n || len(hosts) != c.n {
-			t.Errorf("fetch %v: proxy %v, outbound %v, %v", env, lines, hosts, err)
+			t.Errorf("fetch %+v: proxy %v, outbound %v, %v", c, lines, hosts, err)
 		} else if c.n > 0 {
-			same("fetch "+strings.Join(env, " "), hosts, lines)
-		}
-		if clone := filter(append(env, "BERITE_PROXY_ROLE=clone")...); strings.Contains(strings.Join(clone, " "), "example") {
-			t.Errorf("clone %v: %v", env, clone)
+			same(fmt.Sprintf("fetch %+v", c), hosts, lines)
 		}
 	}
 	// AWS ECR: its region's API and the one bucket with its layers too, worked out from the address
@@ -297,10 +340,7 @@ func TestOutboundProxies(t *testing.T) {
 		if err != nil || !slices.Equal(reg.Hosts[1:], c.more) || len(listed(reg.outbound(), "Registry image downloads")) != len(c.more)+1 {
 			t.Errorf("%s: outbound %q, %v, want it and %q", c.url, reg.Hosts, err, c.more)
 		}
-		lines := filter("BERITE_PROXY_ROLE=fetch", "BERITE_SCAN_REGISTRY_URL="+c.url, "BERITE_SCAN_REGISTRY_STORAGE_URL="+c.storage)
-		for i, l := range lines {
-			lines[i] = strings.ToLower(l) // Tinyproxy ignores the case
-		}
+		lines := opened("fetch", reg.Hosts...)
 		same("fetch "+c.url, reg.Hosts, lines)
 		for _, h := range []string{"api.ecr.us-east-1.amazonaws.com:443", "prod-us-east-1-starport-layer-bucket.s3.us-east-1.amazonaws.com:443", "prod-eu-central-1-starport-layer-bucket.s3.us-east-1.amazonaws.com:443",
 			"other-bucket.s3.eu-central-1.amazonaws.com:443", "s3.eu-central-1.amazonaws.com:443", "x-" + bucket + ":443", bucket + ":80", bucket + ".example.org:443", "sts.eu-central-1.amazonaws.com:443",
@@ -311,11 +351,8 @@ func TestOutboundProxies(t *testing.T) {
 		}
 	}
 	// a name DNS can't have: Tinyproxy would read its bucket's line as two, and the second half would let any host through
-	long := exec.Command("sh", "-s")
-	long.Stdin = strings.NewReader(strings.ReplaceAll(string(script), "/tmp/", t.TempDir()+"/"))
-	long.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "BERITE_PROXY_ROLE=fetch", "BERITE_SCAN_REGISTRY_URL=https://000000000000.dkr.ecr.eu-" + strings.Repeat("a", 224) + "-1.amazonaws.com"}
-	if out, err := long.CombinedOutput(); err == nil || !strings.Contains(string(out), "over 253 characters") {
-		t.Errorf("fetch-proxy started with a host of 264 characters: %v %s", err, out)
+	if _, said := list("fetch", "host 000000000000.dkr.ecr.eu-"+strings.Repeat("a", 224)+"-1.amazonaws.com:443"); said != "bad" {
+		t.Errorf("fetch-proxy took a host of 264 characters: %s", said)
 	}
 	if _, err := NewRegistry(envOf("BERITE_SCAN_REGISTRY_URL", harbor, "BERITE_SCAN_REGISTRY_STORAGE_URL", "http://s3.example.org")); err == nil {
 		t.Error("BERITE_SCAN_REGISTRY_STORAGE_URL over plain http, which the proxy refuses, was accepted")
@@ -334,11 +371,19 @@ func TestOutboundProxies(t *testing.T) {
 	for _, p := range cloudNames {
 		d := outbound(nil, nil, map[string][]string{p: clouds[p].Hosts}, nil)
 		feature := cloudEco[p] + " cl" // "AWS cloud scans …", "Kubernetes cluster scans …"
-		same(p, listed(d, feature), filter("BERITE_PROXY_ROLE=cloud", "BERITE_CLOUD_PROVIDERS="+p, "BERITE_K8S_URL="+k8sEnv("BERITE_K8S_URL")))
+		line := "cloud " + p
+		if p == k8s {
+			line = "host " + hostPort(clouds[p].Hosts[0])
+		}
+		lines, said := list("cloud", line)
+		if said != "ok" {
+			t.Errorf("cloud %q: %s", line, said)
+		}
+		same(p, listed(d, feature), lines)
 	}
 	// OCI's lines (ERE, matched case-insensitively against CONNECT's host:port): the SDK's per-region service hosts,
 	// a vault's management host and identity domains; no other name under oraclecloud.com
-	lines := filter("BERITE_PROXY_ROLE=cloud", "BERITE_CLOUD_PROVIDERS=oci")
+	lines, _ := list("cloud", "cloud oci")
 	allowed := func(target string) bool {
 		return slices.ContainsFunc(lines, func(l string) bool { return regexp.MustCompile("(?i)" + l).MatchString(target) })
 	}

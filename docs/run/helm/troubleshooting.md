@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2026-12-31
 ---
 
 # Troubleshooting with Helm
@@ -12,6 +12,7 @@ A failed scan has the same error classes as on Docker Compose: [Troubleshooting 
 | `docker compose logs api` | `kubectl -n berite logs deployment/berite-api` |
 | `docker compose logs migrate` | `kubectl -n berite logs deployment/berite-worker -c migrate` |
 | `docker compose exec api /berite admin …` | `kubectl -n berite exec deploy/berite-api -- /berite admin …` |
+| `docker compose restart git-proxy` | `kubectl -n berite rollout restart deployment/berite-git-proxy` |
 | `docker compose run --rm dbupdate` | A Job from the CronJob: [Run it now](vulnerability-data.md#run-it-now) |
 | A setting in `.env` | A value or a secret: [Change settings](settings.md) |
 | A profile in `COMPOSE_PROFILES` | A value: [Turn on a feature](settings.md#turn-on-a-feature) |
@@ -67,6 +68,27 @@ kubectl -n berite logs deployment/berite-worker --previous
 | `network canary did not run` | The check's own pod didn't start. | `kubectl -n berite get events` names the reason, for example an image the node can't pull. |
 
 `helm test berite -n berite` runs the same network check from outside the worker. A failed `berite-test-network-canary` means the network plugin doesn't enforce the policy.
+
+## The worker stops with `permission denied`
+
+The worker isn't Ready, and the last line of its log is:
+
+```
+level=ERROR msg=exit err="mkdir /var/lib/berite/blobs/sandbox/worker: permission denied"
+```
+
+The log of `git-proxy` or `cloud-proxy` can say `65532:65532 must be able to read /run/proxy/in and to write /run/proxy/out`.
+
+The disk behind `berite-blobs` doesn't belong to Berite's group, 65532. This can happen on `local` volumes of an install that began with 0.17.0 or older. Kubernetes sets the group only while no pod uses the disk, so stop all Deployments once and start them again:
+
+```sh
+kubectl -n berite scale deployment --all --replicas=0
+kubectl -n berite wait --for=delete pod -l 'app.kubernetes.io/component in (api,worker,git-proxy,cloud-proxy)' --timeout=2m
+kubectl -n berite scale deployment --all --replicas=1
+kubectl -n berite rollout status deployment/berite-worker --timeout=5m
+```
+
+This took about a minute on a test cluster. The database keeps running.
 
 ## A scan fails with `sandbox_error`
 

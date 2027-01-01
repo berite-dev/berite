@@ -328,7 +328,8 @@ test('IN-06 the steps name settings to copy and never a value, for Compose and H
   await expect(side(page).locator('ol'), 'all of its lines are needed').not.toContainText('may stay empty');
   await side(page).getByRole('button', { name: 'Helm' }).click();
   await page.goto('/app/#/integrations?open=aws');
-  await expect(side(page).locator('ol')).toContainText('Add aws to cloud.providers.');
+  await expect(side(page).locator('ol')).toContainText('helm upgrade');
+  await expect(side(page).locator('ol'), 'a cloud needs its keys only, no switch').not.toContainText(/cloud\.(enabled|providers)/);
   await side(page).getByRole('button', { name: 'Compose', exact: true }).click();
   await page.goto('/app/#/integrations?open=registry');
   await expect(side(page).locator('ol > li > p')).toHaveText([

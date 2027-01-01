@@ -21,4 +21,5 @@ test('a registry image that fails says what to do in the registry, a local one k
   assert.match(errorText('image_missing', 'scan'), /this host’s Docker/)
   for (const e of ['registry_auth', 'registry_unreachable', 'registry_cert', 'registry_not_configured', 'timeout']) assert.doesNotMatch(errorText(e, 'registry'), /^The scan failed/)
   assert.match(errorText('a_new_class', 'registry'), /^The scan failed\. The worker log/)
+  assert.match(errorText('proxy_not_ready', 'registry'), /80, 3128 or 10250/) // no restart opens these
 })

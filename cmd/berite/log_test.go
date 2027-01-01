@@ -452,7 +452,7 @@ func TestWorkerPrunesLog(t *testing.T) {
 	}
 	defer pool.Close()
 	exec(t, pool, `INSERT INTO audit (at, who, via, action, thing) SELECT now() - make_interval(days => d), 'w', 'v', 'prune-test', d::text FROM unnest(ARRAY[400, 10]) d`)
-	// as in TestWorkerStartRemovesTokens: refused after it has tidied up
+	// a pair the worker refuses after it has tidied up: this start takes no job and needs no Docker
 	t.Setenv("BERITE_CLONE_DIR", t.TempDir())
 	t.Setenv("BERITE_SANDBOX", "kubernetes")
 	t.Setenv("BERITE_OPENGREP_RULES", t.TempDir())

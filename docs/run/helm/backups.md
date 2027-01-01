@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2026-12-31
 ---
 
 # Backups with Helm
@@ -28,11 +28,14 @@ This works while Berite is running. `berite.dump` holds every finding, so store 
 These steps restore into a new install, for example on a new cluster or after losing the claim, or over a running one. They were tested over a running install: a scan started after the dump was gone, and the scans from before it were back.
 
 1. Install as in [Install with Helm](install.md), with the `.env` from your backup, so `berite-env` has the same `BERITE_FINGERPRINT_KEY`.
-2. Stop the api and the worker:
+2. Stop everything except the database:
 
     ```sh
-    kubectl -n berite scale deployment/berite-api deployment/berite-worker --replicas=0
+    kubectl -n berite scale deployment --all --replicas=0
+    kubectl -n berite wait --for=delete pod -l 'app.kubernetes.io/component in (api,worker,git-proxy,cloud-proxy)' --timeout=2m
     ```
+
+    If you have a backup of the claim `berite-blobs`, put it back now. The proxies must not run meanwhile, because `git-proxy` and `cloud-proxy` use the claim too. If they do, scans fail with `proxy_not_ready` until you restart both.
 
 3. Load the dump:
 
@@ -43,7 +46,7 @@ These steps restore into a new install, for example on a new cluster or after lo
 4. Start them again and wait for the worker's self-checks:
 
     ```sh
-    kubectl -n berite scale deployment/berite-api deployment/berite-worker --replicas=1
+    kubectl -n berite scale deployment --all --replicas=1
     kubectl -n berite rollout status deployment/berite-worker --timeout=5m
     ```
 
@@ -64,4 +67,4 @@ kubectl -n berite exec berite-postgres-0 -- psql -U berite -d postgres \
 ```
 
 !!! warning "Not verified yet"
-    We ran step 5 and the last command with Docker Compose, not on a cluster.
+    We put the files of `berite-blobs` back with a copy on the node, not from a storage snapshot.

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2026-12-31
 ---
 
 # Install with Helm
@@ -111,7 +111,7 @@ To change the code later, start the same pod again. Folder names on Kubernetes m
 
 ## 5. Write your values file
 
-Settings that aren't secret go into a values file. Each key is checked against the chart's schema, and [Configuration → On Kubernetes](../configuration.md#on-kubernetes) lists which setting each one sets. For the claim from step 4 and repository scans, write `berite-values.yaml`:
+Settings that aren't secret go into a values file. Each key is checked against the chart's schema, and [Configuration → On Kubernetes](../configuration.md#on-kubernetes) lists which setting each one sets. For the claim from step 4 and Berite's comments on pull requests, write `berite-values.yaml`:
 
 ```yaml
 scanRoot:
@@ -119,6 +119,11 @@ scanRoot:
 git:
   enabled: true
 ```
+
+Berite's data goes on your cluster's default StorageClass. For another one, set `storage.storageClassName`, and `postgres.storageClassName` for the database.
+
+!!! warning "Not verified yet"
+    Berite was tested on the node's own disk only. Don't use storage over a network, such as NFS: the worker and the proxies agree on each scan's server through small files on `berite-blobs`, and nobody has tried yet whether that works there.
 
 ## 6. Install
 
@@ -160,9 +165,6 @@ In a second terminal, make yourself the first Admin, with your own name instead 
 ```sh
 kubectl -n berite exec deploy/berite-api -- /berite admin yourname
 ```
-
-!!! warning "Not verified yet"
-    We haven't run this command on a cluster with this version. A trial of the same command worked on a test cluster.
 
 Open the link it prints, choose a password and sign in. From then on, the app is at <http://berite.localhost:8080/app/>, and at <http://127.0.0.1:8080/app/> if your browser doesn't find `berite.localhost`. It opens on the [dashboard](../../use/dashboard.md), which shows until your first scan whether the worker runs and the vulnerability data is there. The api serves no docs: its docs links open docs.berite.dev. The forward stops when the api pod is replaced (an upgrade, a restore, a changed secret): start it again then.
 
@@ -211,7 +213,7 @@ curl -s -H "$auth" http://127.0.0.1:8080/v1/findings
 
 ### A repository
 
-With `git.enabled: true`, register a public GitHub repository and scan its default branch. Use the `id` the first command returns:
+Register a public GitHub repository and scan its default branch. Use the `id` the first command returns:
 
 ```sh
 curl -s -H "$auth" -H 'Content-Type: application/json' -d '{"url":"https://github.com/berite-dev/berite"}' http://127.0.0.1:8080/v1/repos

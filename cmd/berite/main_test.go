@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -356,17 +357,19 @@ func TestExportRoutesDone(t *testing.T) {
 	})
 }
 
-// The worker's start deletes the token files a killed worker left in BERITE_CLONE_DIR and nothing else; one it can't
-// delete is logged without its content and doesn't stop the start. Needs a throwaway Postgres (DATABASE_URL).
-func TestWorkerStartRemovesTokens(t *testing.T) {
-	if os.Getenv("DATABASE_URL") == "" {
-		t.Skip("DATABASE_URL not set")
+// Before it waits for the database, the worker empties the lists of the sandboxes' proxies and deletes the token files a
+// killed worker left in BERITE_CLONE_DIR, and nothing else; a file it can't delete is logged without its content. The api
+// touches neither.
+func TestWorkerStartTidiesUpFirst(t *testing.T) {
+	lists := t.TempDir()
+	list := func(name string) string { return filepath.Join(lists, name, "in", "list") }
+	open := "4711 1798480000\nhost git.example.org:443\n"
+	for _, name := range []string{"git-proxy", "cloud-proxy", "fetch-proxy"} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(list(name)), 0o700), os.WriteFile(list(name), []byte(open), 0o600)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if err := run(ctx, "migrate"); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("BERITE_PROXY_DIR", lists)
 	dir, target := t.TempDir(), filepath.Join(t.TempDir(), "target")
 	token, link := filepath.Join(dir, "7.token"), filepath.Join(dir, "8.token")
 	stay := []string{filepath.Join(dir, "7", "a.token"), filepath.Join(dir, "7.token.txt"), target}
@@ -383,16 +386,28 @@ func TestWorkerStartRemovesTokens(t *testing.T) {
 	os.Mkdir(empty, 0o700)
 
 	t.Setenv("BERITE_CLONE_DIR", dir)
-	// a pair the worker refuses after it has tidied up: this start takes no job and needs no Docker
-	t.Setenv("BERITE_SANDBOX", "kubernetes")
-	t.Setenv("BERITE_OPENGREP_RULES", dir)
-	start := func() {
+	t.Setenv("DATABASE_URL", "postgres://x@127.0.0.1:1/x") // nobody there
+	start := func(role string) {
 		t.Helper()
-		if err := run(ctx, "worker"); err == nil || !strings.Contains(err.Error(), "BERITE_OPENGREP_RULES are host dirs") {
-			t.Fatalf("worker start: %v", err)
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		if err := run(ctx, role); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("%s start: %v", role, err)
 		}
 	}
-	start()
+	start("api")
+	if b, err := os.ReadFile(list("git-proxy")); string(b) != open {
+		t.Errorf("the api's start changed a list: %q, %v", b, err)
+	}
+	if _, err := os.Lstat(token); err != nil {
+		t.Errorf("the api's start touched a token file: %v", err)
+	}
+	start("worker")
+	for _, name := range []string{"git-proxy", "cloud-proxy", "fetch-proxy"} {
+		if b, err := os.ReadFile(list(name)); !regexp.MustCompile("^[0-9]+ 0\n$").Match(b) {
+			t.Errorf("%s's list after the start: %q, %v", name, b, err)
+		}
+	}
 	if _, err := os.Lstat(token); !os.IsNotExist(err) {
 		t.Errorf("leftover token file after the start: %v", err)
 	}
@@ -414,7 +429,7 @@ func TestWorkerStartRemovesTokens(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	defer slog.SetDefault(old)
-	start()
+	start("worker")
 	if out := buf.String(); !strings.Contains(out, token) || strings.Contains(out, "made-up") {
 		t.Errorf("log: %s", out)
 	}

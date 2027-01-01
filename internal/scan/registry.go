@@ -215,7 +215,7 @@ func (s *Service) runRegistry(ctx context.Context, scanID int64, asset string, s
 		if detail != nil {
 			err = fmt.Errorf("%w: %s", err, s.Registry.say(detail.Error()))
 		}
-		if !fetchClasses[class] {
+		if !fetchClasses[class] && class != "proxy_not_ready" { // that one is the worker's own
 			err = fmt.Errorf("%w: %w", queue.ErrNoRetry, err)
 		}
 		return &classErr{class, errors.Join(err, save())}
@@ -408,9 +408,10 @@ func (s *Service) rescanLines(ctx context.Context, tx pgx.Tx, interval time.Dura
 const errNoRegistry = "images from a registry can't be scanned with BERITE_SANDBOX=kubernetes yet"
 
 // fetch runs the download program for line in a sandbox on BERITE_FETCH_NETWORK, which reaches the registry only through
-// BERITE_FETCH_PROXY. It writes out/image.tar, or no file if the tag still points at the digest known. The login is a
-// 0400 file, bind-mounted read-only and removed when the program ends: never in argv, env, a log or the DB. A failure is
-// the answer's Error, whether the program or the worker saw it; err is what only the log should have about it.
+// BERITE_FETCH_PROXY, open for the registry's hosts until fetch returns. It writes out/image.tar, or no file if the tag
+// still points at the digest known. The login is a 0400 file, bind-mounted read-only and removed when the program ends:
+// never in argv, env, a log or the DB. A failure is the answer's Error, whether the program or the worker saw it; err is
+// what only the log should have about it.
 func (s *Service) fetch(ctx context.Context, scanID int64, line, known string, maxBytes int64, out string) (a fetchAnswer, err error) {
 	r := &s.Registry
 	noRun := fetchAnswer{Error: "sandbox_error", Message: "the download container could not run"}
@@ -455,6 +456,15 @@ func (s *Service) fetch(ctx context.Context, scanID int64, line, known string, m
 	var answer []byte
 	fctx, cancel := context.WithTimeout(ctx, fetchTimeout+fetchKill)
 	defer cancel()
+	var open []string
+	for _, h := range r.Hosts {
+		open = append(open, "host "+hostPort(h))
+	}
+	closeProxy, err := s.openProxy(fctx, r.proxy, open...)
+	if err != nil {
+		return fetchAnswer{Error: "proxy_not_ready", Message: err.Error()}, nil
+	}
+	defer closeProxy()
 	exit, stderr, err := s.sandbox().Run(fctx, spec, func(r io.Reader) (err error) {
 		answer, err = io.ReadAll(io.LimitReader(r, maxFetchAnswer+1))
 		return err

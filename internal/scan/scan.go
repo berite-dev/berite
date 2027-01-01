@@ -92,6 +92,9 @@ type Service struct {
 	// docker network the Prowler sandbox joins and the allow-list proxy on it ("" = none: an emulator on the network).
 	Clouds                   map[string]*CloudAccount
 	CloudNetwork, CloudProxy string
+	// ProxyDir is BERITE_PROXY_DIR (worker): where the sandboxes' proxies read what they may let through (proxylist.go);
+	// "" = no list, as outside Compose and the chart.
+	ProxyDir string
 	// BERITE_CLOUD_MIN_INTERVAL (api): no new cloud scan of a provider within this long after its last done one.
 	CloudMinInterval time.Duration
 	// AI assist (ai.go), both roles: the api answers 409 while it is off and records the model; the worker calls it.

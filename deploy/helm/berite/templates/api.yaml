@@ -39,6 +39,10 @@ spec:
       {{- end }}
       securityContext:
         {{- include "berite.podSecurity" . | nindent 8 }}
+        # Some storage gives a fresh disk the group of the first pod that mounts it, and no other later. This pod can be
+        # the first: without the worker's group, or with a claim that is read-only itself, the worker could never write.
+        fsGroup: {{ $v.podSecurity.runAsGroup }}
+        fsGroupChangePolicy: OnRootMismatch
       affinity:
         {{- include "berite.withWorker" . | nindent 8 }}
       containers:
@@ -113,7 +117,7 @@ spec:
             {{- end }}
       volumes:
         - name: blobs
-          persistentVolumeClaim: {claimName: berite-blobs, readOnly: true}
+          persistentVolumeClaim: {claimName: berite-blobs}
         {{- with $v.scanRoot.existingClaim }}
         - name: scan-root
           persistentVolumeClaim: {claimName: {{ . }}, readOnly: true}

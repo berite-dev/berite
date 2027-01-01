@@ -65,7 +65,7 @@ func outbound(gitTokens map[string]bool, gitHosts []GitHost, clouds map[string][
 	return out
 }
 
-// ecrHost is an AWS ECR registry's name, with its region. deploy/git-proxy and deploy/fetch have the same rule.
+// ecrHost is an AWS ECR registry's name, with its region. deploy/fetch has the same rule.
 var ecrHost = regexp.MustCompile(`^[0-9]{12}\.dkr\.ecr\.([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.amazonaws\.com$`)
 
 // Registry is where registry images are downloaded from: a Harbor, Gitea, Forgejo or AWS ECR (registry.go).

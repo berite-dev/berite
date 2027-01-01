@@ -134,6 +134,8 @@ spec:
             {{- include "berite.secretEnv" (dict "name" "BERITE_TAIGA_TOKEN" "optional" true) | nindent 12 }}
             {{- end }}
             - {name: BERITE_GIT_NETWORK, value: git}
+            # where the worker tells git-proxy and cloud-proxy what the running scan may reach, see proxies.yaml
+            - {name: BERITE_PROXY_DIR, value: /var/lib/berite/blobs/proxy}
             - {name: BERITE_GIT_PROXY, value: "http://git-proxy:3128"}
             # the worker's own HTTPS is PR/MR feedback, OpenProject, Taiga and chat only; its Kubernetes client ignores proxies
             - {name: HTTPS_PROXY, value: "http://git-api-proxy:3128"}
@@ -190,7 +192,7 @@ spec:
         - name: blobs
           persistentVolumeClaim: {claimName: berite-blobs}
         - name: vulndb
-          persistentVolumeClaim: {claimName: berite-vulndb, readOnly: true}
+          persistentVolumeClaim: {claimName: berite-vulndb} # only the mount is read-only, see api.yaml
         {{- with $v.scanRoot.existingClaim }}
         - name: scan-root
           persistentVolumeClaim: {claimName: {{ . }}, readOnly: true}

@@ -105,6 +105,9 @@ var negatives = []negative{
 	{"the whole claim", "pods", "subPath", func(o map[string]any) {
 		ctr(o)["volumeMounts"] = append(ctr(o)["volumeMounts"].([]any), vm("blobs", "/all", "./", true))
 	}},
+	{"a proxy's list", "pods", "never a proxy's list", func(o map[string]any) {
+		ctr(o)["volumeMounts"] = append(ctr(o)["volumeMounts"].([]any), vm("blobs", "/list", "proxy/git-proxy/in", true))
+	}},
 	{"a typed Secret", "secrets", "Opaque", func(o map[string]any) { o["type"] = "berite.dev/other" }},
 	{"a Secret of the other client", "secrets", "not a sandbox of this client", rename},
 	{"an annotated Secret", "secrets", "no annotations", annotate},

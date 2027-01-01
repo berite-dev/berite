@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2026-12-31
 ---
 
 # Kubernetes clusters
@@ -61,8 +61,6 @@ kubectl -n berite-scan delete secret berite-scan-token
 
         ```yaml
         cloud:
-          enabled: true
-          providers: [kubernetes]
           k8sURL: https://kubernetes.default.svc
           k8sCluster: production
         files:

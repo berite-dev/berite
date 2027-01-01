@@ -31,6 +31,7 @@ var (
 // fakeDocker answers like the Engine API and records each request the guard forwards (not its own inspects).
 type fakeDocker struct {
 	method, path, body string
+	lists              []string // the filters of each container list
 }
 
 func (f *fakeDocker) serve(w http.ResponseWriter, r *http.Request) {
@@ -43,7 +44,12 @@ func (f *fakeDocker) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.URL.Path == "/v1.45/containers/json":
-		w.Write([]byte(`[{"Id":"` + ownID + `","Names":["/s"],"Command":"bandit -r /src","Labels":{"io.berite.guard":"1"},"Mounts":[{"Source":"/home"}]},{"Id":"../x"}]`))
+		f.lists = append(f.lists, r.URL.Query().Get("filters"))
+		last := "" // on a network: also a sandbox of the worker's last container
+		if strings.Contains(f.lists[len(f.lists)-1], "network") {
+			last = `{"Id":"` + otherID + `"},`
+		}
+		w.Write([]byte(`[` + last + `{"Id":"` + ownID + `","Names":["/s"],"Command":"bandit -r /src","Labels":{"io.berite.guard":"1"},"Mounts":[{"Source":"/home"}]},{"Id":"../x"}]`))
 		return
 	case r.URL.Path == "/v1.45/networks/berite_dast", r.URL.Path == "/v1.45/networks/berite_fetch":
 		w.Write([]byte(`{"Name":"berite_dast","Internal":true}`))
@@ -145,6 +151,10 @@ func TestCreate(t *testing.T) {
 	vdb, gomod := filepath.Dir(out)+"/vdb", filepath.Dir(out)+"/gomod"
 	realGomod, _ := filepath.EvalSymlinks(gomod)
 	os.MkdirAll(gomod+"-evil", 0o700)
+	lists := filepath.Dir(out) + "/run/proxy/git-proxy/in" // what a sandbox's proxy may let through (BERITE_PROXY_DIR)
+	os.MkdirAll(lists, 0o700)
+	os.WriteFile(lists+"/list", nil, 0o600)
+	os.Symlink(lists, blob+"/clones/lists")
 	for _, c := range []struct {
 		name string
 		mod  func(map[string]any)
@@ -198,6 +208,10 @@ func TestCreate(t *testing.T) {
 		{name: "bind a dir outside the roots", mod: mount(out, true), code: 403},
 		{name: "scan root writable", mod: mount(root+"/repo", false), code: 403},
 		{name: "volume mount", mod: hc("Mounts", []map[string]any{{"Type": "volume", "Source": "x", "Target": "/src"}}), code: 403},
+		{name: "a proxy's list", mod: mount(lists+"/list", true), code: 403},
+		{name: "the folder of a proxy's list", mod: mount(lists, true), code: 403},
+		{name: "a proxy's list through a link in the blobs", mod: mount(blob+"/clones/lists/list", true), code: 403},
+		{name: "the volume of a proxy's list", mod: hc("Mounts", []map[string]any{{"Type": "volume", "Source": "berite_git-proxy-in", "Target": "/src"}}), code: 403},
 		{name: "Binds string", mod: hc("Binds", []string{"/:/host"}), code: 403},
 		{name: "VolumesFrom", mod: hc("VolumesFrom", []string{"berite-worker-1"}), code: 403},
 		{name: "host network", mod: hc("NetworkMode", "host"), code: 403},
@@ -435,17 +449,18 @@ func TestInspectOther(t *testing.T) {
 }
 
 // TestList: the worker's leftover sweep may list sandboxes by its own worker label only; Docker gets that
-// filter plus the guard's label, and the reply carries only well-formed IDs, nothing else of any container.
+// filter plus the guard's label, then the guard's label and networks (a sandbox that the worker's last container left
+// would reach the next scan's server), and the reply carries only well-formed IDs, nothing else of any container.
 func TestList(t *testing.T) {
 	g, f, _, _, _ := setup(t)
 	q := func(filters string) string { return "/v1.45/containers/json?all=1&filters=" + url.QueryEscape(filters) }
 	ok := `{"label":["io.berite.sandbox=1","io.berite.worker=0123456789ab"]}`
 	f.path = ""
 	w := do(g, "GET", q(ok), "")
-	want, _ := url.QueryUnescape(strings.TrimPrefix(f.path, "/v1.45/containers/json?all=1&filters="))
-	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `[{"Id":"`+ownID+`"}]` ||
-		want != `{"label":["io.berite.sandbox=1","io.berite.worker=0123456789ab","io.berite.guard=1"]}` {
-		t.Fatalf("list: %d %s; forwarded %s", w.Code, w.Body, f.path)
+	want := []string{`{"label":["io.berite.sandbox=1","io.berite.worker=0123456789ab","io.berite.guard=1"]}`,
+		`{"label":["io.berite.sandbox=1","io.berite.guard=1"],"network":["berite_dast","berite_open","berite_fetch"]}`}
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `[{"Id":"`+ownID+`"},{"Id":"`+otherID+`"}]` || !slices.Equal(f.lists, want) {
+		t.Fatalf("list: %d %s; forwarded %q", w.Code, w.Body, f.lists)
 	}
 	for _, target := range []string{
 		q(`{"label":["io.berite.sandbox=1"]}`),

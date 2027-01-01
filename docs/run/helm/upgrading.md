@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2026-12-31
 ---
 
 # Upgrade and uninstall with Helm
@@ -23,10 +23,12 @@ From 0.18.0 on, everybody signs in with a name and a password. `BERITE_API_TOKEN
 5. Under **Users**, [make an account](../../use/accounts.md#add-somebody) for each colleague.
 6. Give each script, build server and agent a token of its own, then [switch the shared token off](../../use/accounts.md#the-shared-token).
 
-What else is new is on the [page for Compose](../upgrading.md#upgrade-to-accounts).
+What else is new is on the [page for Compose](../upgrading.md#upgrade-to-accounts). On Kubernetes, all four proxies now always run. Clones and cloud scans no longer need `git.enabled`, `cloud.enabled` or `cloud.providers`. Your values files work as they are.
+
+If the worker isn't Ready after the upgrade and its log says `permission denied`, [stop and start all Deployments once](troubleshooting.md#the-worker-stops-with-permission-denied).
 
 !!! warning "Not verified yet"
-    We haven't run this upgrade on a cluster: the images of 0.18.0 aren't published yet. A trial of the command in step 3 worked on a test cluster.
+    The images of 0.18.0 aren't published yet. With images built from the source, we ran the upgrade from 0.17.0 on a test cluster, and the command in step 3 on a new install. We haven't tried it with an Ingress.
 
 ## Upgrade
 
@@ -34,7 +36,7 @@ An upgrade is: back up, get the new chart and image list, upgrade, update the vu
 
 We tested the steps below on an upgrade from 0.16.1 to 0.17.0 with the published images: every scan, finding and repository came across unchanged, and the same scans again found nothing new and closed nothing.
 
-Upgrade when no scan is running: a running one starts again by itself, but only about 15 minutes later. In our test, the app didn't answer for about 20 seconds, because the release had a new PostgreSQL image, and new scans waited a little over a minute.
+Upgrade when no scan is running: a running one is cut, and starts over by itself as soon as the new worker is ready. Only if the old worker was killed, for example because its node went down, does that take about 15 minutes. In our test, the app didn't answer for about 20 seconds, because the release had a new PostgreSQL image, and new scans waited a little over a minute.
 
 1. [Back up](backups.md) the database and `.env`.
 2. Check out the new release's chart and download its `berite-images.yaml`, as in [Install, step 1](install.md#1-get-the-chart-and-the-image-list):
@@ -83,8 +85,8 @@ This removes every object the chart made, the cluster-scoped admission policies 
 Installing again with the same `berite-env` finds the data again. To delete the data too:
 
 ```sh
-kubectl -n berite delete pod -l berite.dev/sandbox=1
+kubectl -n berite delete pod,secret -l berite.dev/sandbox=1
 kubectl -n berite delete pvc berite-blobs berite-vulndb pg19-berite-postgres-0
 ```
 
-The first command removes a scanner pod left behind when you uninstall during a scan. It still uses the claim `berite-blobs`, so without it the second command waits until that pod is gone. When there is none, it prints `No resources found`.
+The first command removes a scanner pod left behind when you uninstall during a scan, and its Secret, which can hold the login for that scan. The pod still uses the claim `berite-blobs`, so without the first command the second one waits until that pod is gone. When there is none, it prints `No resources found`.

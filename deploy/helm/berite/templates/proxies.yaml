@@ -1,22 +1,16 @@
 {{- /*
-The egress allow-list proxies (compose's git-proxy, git-api-proxy, cloud-proxy, ai-proxy): one image, one role each.
-Service names stay as on compose, so the worker's settings don't change.
+The egress allow-list proxies (compose's git-proxy, git-api-proxy, cloud-proxy, ai-proxy): one image, one role each, all
+of them always. Service names stay as on compose, so the worker's settings don't change.
+git-proxy and cloud-proxy serve sandboxes and open only what the worker writes into their list, for the running scan
+(format: deploy/git-proxy/entrypoint.sh). It is in berite-blobs, in proxy/<name>/in, and the answer in out. Two mounts,
+because all these pods run as one user: only the read-only one keeps a proxy from changing its own list.
 */ -}}
 {{- $v := .Values -}}
 {{- $proxies := list -}}
-{{- if $v.git.enabled }}
-{{- $proxies = append $proxies (dict "name" "git-proxy" "role" "clone" "env" (dict "BERITE_GITLAB_URL" $v.git.gitlabURL "BERITE_GITEA_URL" $v.git.giteaURL)) }}
-{{- end }}
-{{- /* also with openproject, taiga or chat alone: none needs repo scans */ -}}
-{{- if or $v.git.enabled $v.openproject.enabled $v.taiga.enabled $v.chat.url }}
-{{- $proxies = append $proxies (dict "name" "git-api-proxy" "role" "feedback" "env" (dict "BERITE_GITLAB_URL" $v.git.gitlabURL "BERITE_GITEA_URL" $v.git.giteaURL "BERITE_OPENPROJECT_URL" $v.openproject.url "BERITE_CHAT_URL" $v.chat.url "BERITE_TAIGA_URL" $v.taiga.url)) }}
-{{- end }}
-{{- if $v.cloud.enabled }}
-{{- $proxies = append $proxies (dict "name" "cloud-proxy" "role" "cloud" "env" (dict "BERITE_CLOUD_PROVIDERS" (join " " $v.cloud.providers) "BERITE_K8S_URL" $v.cloud.k8sURL)) }}
-{{- end }}
-{{- if $v.ai.enabled }}
-{{- $proxies = append $proxies (dict "name" "ai-proxy" "role" "ai" "env" (dict "BERITE_AI_BASE_URL" $v.ai.baseURL)) }}
-{{- end }}
+{{- $proxies = append $proxies (dict "name" "git-proxy" "role" "clone" "list" true) -}}
+{{- $proxies = append $proxies (dict "name" "git-api-proxy" "role" "feedback" "env" (dict "BERITE_GITLAB_URL" $v.git.gitlabURL "BERITE_GITEA_URL" $v.git.giteaURL "BERITE_OPENPROJECT_URL" $v.openproject.url "BERITE_CHAT_URL" $v.chat.url "BERITE_TAIGA_URL" $v.taiga.url)) -}}
+{{- $proxies = append $proxies (dict "name" "cloud-proxy" "role" "cloud" "list" true) -}}
+{{- $proxies = append $proxies (dict "name" "ai-proxy" "role" "ai" "env" (dict "BERITE_AI_BASE_URL" (ternary $v.ai.baseURL "" $v.ai.enabled))) -}}
 {{- range $p := $proxies }}
 ---
 apiVersion: v1
@@ -41,6 +35,11 @@ metadata:
     {{- include "berite.labels" (dict "root" $ "component" $p.name) | nindent 4 }}
 spec:
   replicas: 1
+  # never two pods of one proxy: the old one would still let the last scan's server through. Not Recreate: Helm 4 can't
+  # change a Deployment of an older release to it.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
   selector:
     matchLabels:
       {{- include "berite.selector" (dict "root" $ "component" $p.name) | nindent 6 }}
@@ -53,6 +52,13 @@ spec:
       enableServiceLinks: false
       securityContext:
         {{- include "berite.podSecurity" $ | nindent 8 }}
+        {{- if $p.list }}
+        # as the worker: some storage gives a fresh disk the group of the first pod that mounts it, and no other later
+        fsGroup: {{ $v.podSecurity.runAsGroup }}
+        fsGroupChangePolicy: OnRootMismatch
+      affinity:
+        {{- include "berite.withWorker" $ | nindent 8 }}
+        {{- end }}
       containers:
         - name: proxy
           image: {{ include "berite.image" (dict "root" $ "key" "gitProxy") }}
@@ -71,7 +77,15 @@ spec:
             limits: {cpu: 500m, memory: 128Mi} # the kernel's buffers count too, see git-proxy in compose.yaml
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
+            {{- if $p.list }}
+            - {name: blobs, mountPath: /run/proxy/in, subPath: proxy/{{ $p.name }}/in, readOnly: true}
+            - {name: blobs, mountPath: /run/proxy/out, subPath: proxy/{{ $p.name }}/out}
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {medium: Memory, sizeLimit: 8Mi}
+        {{- if $p.list }}
+        - name: blobs
+          persistentVolumeClaim: {claimName: berite-blobs}
+        {{- end }}
 {{- end }}

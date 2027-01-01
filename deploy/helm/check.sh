@@ -5,6 +5,10 @@
 #   C5 no secret value in any rendered pod spec, and the chart renders no Secret
 #   D1 dbupdate mounts only its own sandboxes' out dirs of berite-blobs
 #   D2 the api mounts only the scan results of berite-blobs, read-only
+#   D3 all four proxies are there whatever is on, and never two pods of one; the sandboxes' two mount only their own list,
+#      read-only, and their answer, with the worker's group and on its node; the policy keeps sandboxes away from both;
+#      with every feature off, the worker can't reach git-api-proxy, which always lets api.github.com through
+#   D4 every pod that can be the first on a fresh data disk gives it the worker's group
 #   M5 every Pod field in those schemas is classified in pod-fields.txt
 #   V1 Chart.yaml's version and appVersion, and compose.yaml's berite image, are the release in
 #      .release-please-manifest.json
@@ -139,6 +143,50 @@ grep -q '{name: blobs, mountPath: /var/lib/berite/blobs/scans, subPath: scans, r
 	[ "$(grep -c 'name: blobs' "$tmp/api.yaml")" -eq 2 ] ||
 	{ echo "D2: the api must mount berite-blobs once, only by subPath scans, read-only" && exit 1; }
 echo "D2: one blobs mount, subPath scans, read-only"
+
+echo "== D3 the proxies and their lists"
+sed '/^# every optional object on/,$d' "$values" >"$tmp/plain.yaml" # an install with every feature off
+for v in "$values" "$tmp/plain.yaml"; do
+	helm template berite "$chart" -n berite -f "$v" --show-only templates/proxies.yaml >"$tmp/proxies.yaml"
+	for p in git-proxy git-api-proxy cloud-proxy ai-proxy; do
+		awk -v name="$p" '
+		function out() { if (doc ~ /\nkind: Deployment\n/ && index(doc, "\n  name: berite-" name "\n")) printf "%s", doc; doc = "\n" }
+		/^---/ { out(); next }
+		{ doc = doc $0 "\n" }
+		END { out() }' "$tmp/proxies.yaml" >"$tmp/$p.yaml"
+		set -- "rollingUpdate: {maxSurge: 0, maxUnavailable: 1}"
+		mounts=0
+		case $p in git-proxy | cloud-proxy)
+			mounts=3 # the two mounts and the volume
+			set -- "$@" "fsGroup: 65532" "fsGroupChangePolicy: OnRootMismatch" "app.kubernetes.io/component: worker" \
+				"{name: blobs, mountPath: /run/proxy/in, subPath: proxy/$p/in, readOnly: true}" "{name: blobs, mountPath: /run/proxy/out, subPath: proxy/$p/out}"
+			;;
+		esac
+		for want; do grep -qF -- "$want" "$tmp/$p.yaml" || { echo "D3: Deployment berite-$p has no '$want'" && exit 1; }; done
+		[ "$(grep -c 'name: blobs' "$tmp/$p.yaml")" -eq $mounts ] || { echo "D3: berite-$p must mount nothing else of berite-blobs" && exit 1; }
+	done
+done
+# the values, then how many of the worker's own rules name git-api-proxy
+for want in "$tmp/plain.yaml 0" "$values 1"; do
+	got=$(helm template berite "$chart" -n berite -f "${want% *}" --show-only templates/networkpolicies.yaml |
+		awk '/^  name: / {w = $2 == "berite-worker"} w && /component: git-api-proxy$/ {n++} END {print n + 0}')
+	[ "$got" -eq "${want##* }" ] || { echo "D3: with ${want% *}, $got rules let the worker reach git-api-proxy, want ${want##* }" && exit 1; }
+done
+grep -qF "(!(m.name in variables.blobsVols) || !m.subPath.matches('^proxy(/|\$)'))" "$tmp/out.yaml" ||
+	{ echo "D3: the policy lets a sandbox mount a proxy's list" && exit 1; }
+echo "D3: 4 proxies with everything on and off, one pod each, two lists"
+
+echo "== D4 a fresh disk gets the worker's group from any pod"
+if grep -nE 'claimName: berite-(blobs|vulndb), readOnly' "$tmp/out.yaml"; then echo "D4: a read-only claim leaves a fresh disk without the group; make the mount read-only instead" && exit 1; fi
+awk '
+function out() {
+	if (doc ~ /claimName: berite-(blobs|vulndb)}/) { n++; if (doc !~ /fsGroup: 65532\n *fsGroupChangePolicy: OnRootMismatch\n/) { print "D4: no fsGroup:" doc; bad = 1 } }
+	doc = "\n"
+}
+/^---/ { out(); next }
+{ doc = doc $0 "\n" }
+END { out(); print "D4: " n " pods with a data claim"; exit bad || n != 5 }' "$tmp/out.yaml" >"$tmp/d4.txt" || { sed -n 1,12p "$tmp/d4.txt" && echo "D4: want 5 pods with a data claim, each with the group" && exit 1; }
+tail -n 1 "$tmp/d4.txt"
 
 echo "== M5 Pod fields classified"
 # the union over every version C2 checks: the policy is a deny-list, so a newer field must be classified too

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2026-12-31
 ---
 
 # Change settings
@@ -91,16 +91,16 @@ Then upgrade with the value turned on, as in [Change a value](#change-a-value).
 
 ## Turn on a feature
 
-Compose turns features on with `COMPOSE_PROFILES`; the chart does it with values. Each one starts its allow-list proxy and its network rules:
+Compose turns features on with `COMPOSE_PROFILES`; the chart does it with values. The allow-list proxies always run. These values turn each feature on:
 
 | Feature | Compose profile | Values |
 |---|---|---|
-| [Repositories and pull requests](../../use/repositories/index.md) | `git` | `git.enabled: true`, and `git.gitlabURL` or `git.giteaURL` for your own GitLab or Gitea |
+| [Repositories and pull requests](../../use/repositories/index.md) | `git` | `git.gitlabURL` or `git.giteaURL` for your own GitLab or Gitea, and `git.enabled: true` for comments on pull requests and the token check. Clones from github.com need no value |
 | [Send to OpenProject](#send-to-openproject) | `openproject` | `openproject.enabled: true`, `openproject.url` |
 | [Send to Taiga](#send-to-taiga) | `taiga` | `taiga.enabled: true`, `taiga.url` |
 | [Chat alerts and commands](#chat-alerts-and-commands) | `chat` | `chat.server`, `chat.url` |
-| [Cloud accounts](../../use/cloud-accounts.md) | `cloud` | `cloud.enabled: true`, `cloud.providers` (the ones whose keys are in `berite-env`: `aws`, `azure`, `gcp`, `oci`) |
-| [Kubernetes clusters](../../use/kubernetes.md) | `cloud` | `cloud.enabled: true`, `kubernetes` in `cloud.providers`, `cloud.k8sURL`, `cloud.k8sCluster`, `files.k8sToken`, `files.k8sCA` |
+| [Cloud accounts](../../use/cloud-accounts.md) | `cloud` | The cloud's keys in `berite-env` are enough for AWS and Azure. Google Cloud needs `files.gcpCredentials`, OCI `files.ociKey` and `cloud.ociRegion` |
+| [Kubernetes clusters](../../use/kubernetes.md) | `cloud` | `cloud.k8sURL`, `cloud.k8sCluster`, `files.k8sToken`, `files.k8sCA` |
 | [AI assist](../configuration.md#ai-assist) | `ai` | `ai.enabled: true`, `ai.baseURL`, `ai.model` |
 | [Web apps](../../use/web-apps.md) | `artemis` for Artemis | `dast.targets`, `dast.nuclei: active` for Nuclei's active checks, and `dast.artemis` for Artemis |
 
@@ -137,7 +137,7 @@ Read [Send to OpenProject](../../use/openproject.md) first: it needs an OpenProj
     helm upgrade berite deploy/helm/berite -n berite -f berite-images.yaml -f berite-values.yaml -f openproject.yaml --wait
     ```
 
-`openproject.enabled` starts `git-api-proxy`, also with `git.enabled: false`. The worker reaches OpenProject only through it, and it allows only the URL's host and port.
+`openproject.enabled` lets the worker use `git-api-proxy`, also with `git.enabled: false`. The worker reaches OpenProject only through it, and it allows only the URL's host and port.
 
 An OpenProject on a private address works like a self-hosted GitLab or Gitea. The proxies may connect to any IPv4 address except link-local `169.254.0.0/16`, on any port; their own host allow-list does the rest. The proxy looks the host name up in cluster DNS, which passes names outside the cluster to the node's resolvers. So use a name the node can resolve, or, for an OpenProject in the cluster, its Service name (`https://openproject.<namespace>.svc.cluster.local:<port>`). The certificate must be valid for that name.
 
@@ -165,7 +165,7 @@ Read [Send to Taiga](../../use/taiga.md) first: it needs a Taiga user for Berite
     helm upgrade berite deploy/helm/berite -n berite -f berite-images.yaml -f berite-values.yaml -f taiga.yaml --wait
     ```
 
-`taiga.enabled` starts `git-api-proxy`, also with `git.enabled: false`. The worker reaches Taiga only through it, and it allows only the URL's host and port. A Taiga on a private address or in the cluster works as for [OpenProject](#send-to-openproject), with its Service name (`https://taiga.<namespace>.svc.cluster.local:<port>`).
+`taiga.enabled` lets the worker use `git-api-proxy`, also with `git.enabled: false`. The worker reaches Taiga only through it, and it allows only the URL's host and port. A Taiga on a private address or in the cluster works as for [OpenProject](#send-to-openproject), with its Service name (`https://taiga.<namespace>.svc.cluster.local:<port>`).
 
 To turn it off, upgrade with `taiga.enabled: false`, `url: ""` and `files.taigaCA: false`. The token may stay in `berite-env`: the worker gets it only while `taiga.enabled` is on.
 
@@ -187,6 +187,6 @@ files:
 ```
 
 - The alert token is `BERITE_CHAT_ALERT_TOKEN` in `berite-env`: only the worker gets it. The command token is `BERITE_CHAT_COMMAND_TOKEN`: only the api gets it. Each is read only while `chat.server` is set.
-- `chat.url` starts `git-api-proxy`, also with `git.enabled: false`. The worker reaches the chat server only through it, and it allows only the URL's host and port.
+- `chat.url` lets the worker use `git-api-proxy`, also with `git.enabled: false`. The worker reaches the chat server only through it, and it allows only the URL's host and port.
 - Commands come in through your Ingress: route `/v1/hooks/mattermost` or `/v1/hooks/zulip` to Service `berite-api`, and add the host the chat server calls to `api.allowedHosts`. Zulip signs nothing, so a source IP allow-list on `/v1/hooks/zulip` in your Ingress controller, for the Zulip server's outgoing address only, is required (and recommended on `/v1/hooks/mattermost`). It works only if the controller sees client addresses (`externalTrafficPolicy: Local` on its Service, or the PROXY protocol); otherwise it sees a node's address.
 - Matrix (`server: matrix`): `url` is the homeserver's client API (`https://matrix.example.org[:port]`), `alertChannel` the alert room's id (`!…`), `channels` room ids, `users` user ids on the bot's own server (`@alice:example.org`). `BERITE_CHAT_ALERT_TOKEN` is the bot's access token: the worker sends alerts and reads commands with it (it long-polls the homeserver through `git-api-proxy`). Leave `signingKey`, `alertBot` and `BERITE_CHAT_COMMAND_TOKEN` empty: Berite refuses to start with them. Nothing comes in, so there is no Ingress path.

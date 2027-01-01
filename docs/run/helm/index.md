@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2026-12-31
 ---
 
 # Run on Kubernetes
@@ -19,9 +19,9 @@ The chart was tested on two local clusters: minikube (Kubernetes 1.35.12, contai
 | `worker` | Deployment `berite-worker`, one replica. Its init containers `db-init` and `migrate` create the database roles and update the schema on every start. |
 | Database | StatefulSet `berite-postgres`, PostgreSQL 19, with claim `pg19-berite-postgres-0`. Or your own PostgreSQL. |
 | `dbupdate` | CronJob `berite-dbupdate`, daily. |
-| Proxies | Deployment `berite-<name>` and Service `<name>` for `git-proxy`, `git-api-proxy`, `cloud-proxy` and `ai-proxy`, each only when its feature is on. |
+| Proxies | Deployment `berite-<name>` and Service `<name>` for `git-proxy`, `git-api-proxy`, `cloud-proxy` and `ai-proxy`. All four always run, but let through [only what your values and the running scan need](../outbound.md#on-kubernetes). |
 | Scanners | One pod per scanner run, named `berite-sbx-w-…` (or `berite-sbx-d-…` for `dbupdate`), deleted when it ends. |
-| Data | Claims `berite-blobs` (scan results, 20 Gi) and `berite-vulndb` (vulnerability data, 10 Gi). |
+| Data | Claims `berite-blobs` (scan results and the proxies' lists, 20 Gi) and `berite-vulndb` (vulnerability data, 10 Gi). |
 
 The chart also makes the NetworkPolicies, two admission policies, the ServiceAccounts and Roles, and a ResourceQuota. [Security model → On Kubernetes](../security.md#on-kubernetes) explains them.
 
@@ -29,7 +29,7 @@ The chart also makes the NetworkPolicies, two admission policies, the ServiceAcc
 
 - Kubernetes 1.35 or newer, and cluster-admin for the install: the two admission policies and their bindings are cluster-scoped.
 - A network plugin that enforces NetworkPolicy, egress included, such as Calico. Without one, `helm test` fails and the worker refuses to start.
-- A `ReadWriteOnce` StorageClass with about 35 Gi free on one node. Berite's pods that share data run on one node. Claim sizes aren't limits on hostPath or local-path storage, so a scanner could fill the node's disk: use a StorageClass that enforces capacity, or a node for Berite alone.
+- A `ReadWriteOnce` StorageClass with about 35 Gi free on one node. Berite's pods that share data run on one node. Claim sizes aren't limits on hostPath or local-path storage, so a scanner could fill the node's disk: use a StorageClass that enforces capacity, or a node for Berite alone. Use a disk, not [storage over a network](install.md#5-write-your-values-file).
 - The kubelet's `podPidsLimit` at 1024 or more on that node.
 - No PriorityClass with `globalDefault: true`. The cluster would put it on every scanner pod, the admission policy refuses any priority class, and no scan would start. `kubectl get priorityclass` must show `GLOBAL-DEFAULT false` for every class.
 - Nodes that can pull from `ghcr.io` (linux/amd64, and linux/arm64 after 0.12.1), or your own registry with images you build: see [Your own images](install.md#your-own-images).
@@ -59,11 +59,12 @@ These features aren't in the chart yet:
 
 ## Known gaps
 
-These are accepted limits of NetworkPolicy and the kubelet, not bugs:
+These are accepted limits of Kubernetes, not bugs:
 
 1. **A scanner pod can reach its own node.** NetworkPolicy never blocks traffic from a pod to the node it runs on. Scanner pods have no ServiceAccount token. Keep unauthenticated services off the Berite node, on any address family, or give Berite a node of its own.
 2. **The worker uses cluster DNS** to look up the names it pins into scanner pods. Scanner pods get no DNS, except the one the worker starts to check the network at start-up.
 3. **Process limits are per node** (`podPidsLimit`), not per scanner pod.
+4. **`git-proxy` and `cloud-proxy` have no disk limit of their own.** They write their answer to the worker into `berite-blobs`, and Kubernetes can't limit a single folder. A proxy that somebody has taken over could fill the claim and so stop scans. It can't read the scan results there.
 
 ### IPv6 to the node
 

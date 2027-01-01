@@ -199,11 +199,12 @@ spec:
         (!has(m.mountPropagation) || m.mountPropagation == 'None') && !has(m.subPathExpr) &&
         (!(m.name in variables.pvcVols) ||
         (has(m.subPath) && m.subPath.matches('^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$') &&
+        (!(m.name in variables.blobsVols) || !m.subPath.matches('^proxy(/|$)')) &&
         (!(m.name in variables.vulndbVols) || (has(m.readOnly) && m.readOnly) ||
         (variables.client == 'dbupdate' && m.subPath == 'grype.new')) &&
         (!(m.name in variables.rootVols) || (has(m.readOnly) && m.readOnly))) ||
         (!has(m.subPath) && m.name in variables.rootVols && has(m.readOnly) && m.readOnly))))
-      message: "data claims only by a plain relative subPath (the scan root also whole); vulndb read-only (dbupdate may write grype.new); scan root read-only"
+      message: "data claims only by a plain relative subPath (the scan root also whole), never a proxy's list; vulndb read-only (dbupdate may write grype.new); scan root read-only"
     - expression: >-
         !variables.pod || object.spec.containers.all(c, has(c.volumeMounts) && c.volumeMounts.exists(m,
         m.mountPath == '/run/out' && m.name in variables.blobsVols && has(m.subPath) &&

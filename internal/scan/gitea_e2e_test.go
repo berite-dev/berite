@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -99,7 +100,7 @@ func forgeE2E(t *testing.T, kind, image string) {
 	base := "https://" + webIP + ":3000"
 	seed := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: webHost}}}
 
-	cloneProxy, cloneProxyName := f.proxy("clone", "BERITE_GITEA_URL="+webURL)
+	cloneProxy, cloneProxyName := f.cloneProxy()
 	apiProxy, apiProxyName := f.proxy("feedback", "BERITE_GITEA_URL="+webURL)
 	apiProxyURL, _ := url.Parse(apiProxy)
 	api := func(method, path, user, pw string, in, out any) int {
@@ -347,8 +348,23 @@ func (f *forgeRun) logTail(name string) []byte {
 	return raw
 }
 
-// proxy runs git-proxy (the real image and entrypoint, hardened as in compose.yaml) in role clone or feedback with the
-// forge's URL setting, and returns its URL and container name.
+// cloneProxy runs git-proxy for clones, as proxy does. It follows the worker's list, so nothing listens yet.
+func (f *forgeRun) cloneProxy() (string, string) {
+	f.t.Helper()
+	name, dir := f.name+"-clone", filepath.Join(f.tmp, "proxy", "git-proxy")
+	if err := errors.Join(os.MkdirAll(dir+"/in", 0o755), os.Mkdir(dir+"/out", 0o755), os.Chmod(dir+"/out", 0o777)); err != nil {
+		f.t.Fatal(err)
+	}
+	f.s.ProxyDir = filepath.Dir(dir)
+	f.container(name, map[string]any{"Image": f.proxyImage, "Env": []string{"BERITE_PROXY_ROLE=clone"},
+		"HostConfig": map[string]any{"NetworkMode": f.network, "ReadonlyRootfs": true, "CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges:true"},
+			"Tmpfs": map[string]string{"/tmp": ""}, "Binds": []string{dir + "/in:/run/proxy/in:ro", dir + "/out:/run/proxy/out"}},
+		"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{f.network: map[string]any{"Aliases": []string{"git-proxy"}}}}})
+	return "http://git-proxy:3128", name
+}
+
+// proxy runs git-proxy (the real image and entrypoint, hardened as in compose.yaml) in role feedback with the forge's
+// URL setting, and returns its URL and container name.
 func (f *forgeRun) proxy(role, forgeURL string) (string, string) {
 	f.t.Helper()
 	name := f.name + "-" + role
@@ -563,7 +579,7 @@ func (f *forgeRun) noCA(h *GitHost, repoID int64, apiProxy *url.URL) {
 		t.Logf("API call without the CA: %v", err)
 	}
 	_, defGL, _, _ := NewGitHosts(envOf())
-	defGL.Web = noCA.Web // tests point Web at a local server: the same forge, cloned as gitlab.com
+	defGL.Host, defGL.Web = noCA.Host, noCA.Web // the same forge, cloned with gitlab.com's rules (Host: git-proxy opens only that)
 	dir, _, _, _, err := s.clone(ctx, neg.ID+1_000_000, &defGL, "https://gitlab.com/"+f.owner+"/app", "main")
 	os.RemoveAll(dir)
 	if errClass(ctx, err) != "clone_failed" || strings.Contains(fmt.Sprint(err), untrustedCert) || !certBad.MatchString(fmt.Sprint(err)) {

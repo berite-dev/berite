@@ -493,6 +493,8 @@ func TestRegistryFailuresKeepFindings(t *testing.T) {
 			return exit, out, nil
 		}
 	}
+	lists := t.TempDir()
+	proxyFolders(t, lists, "fetch-proxy")
 	for _, c := range []struct {
 		name  string
 		set   func()
@@ -504,6 +506,8 @@ func TestRegistryFailuresKeepFindings(t *testing.T) {
 		{"stopped registry", func() { h.down = true }, "registry_unreachable", true, "connection refused"},
 		{"deleted tag", func() { h.set("app:stable", nil) }, "image_missing", false, "not in the registry"},
 		{"no network", func() { h.noNetwork = errors.New("404 no such network") }, "registry_not_configured", false, "add registry to COMPOSE_PROFILES"},
+		{"the proxy doesn't open", func() { h.s.ProxyDir, listWait = lists, 50*time.Millisecond }, "proxy_not_ready", true,
+			"fetch-proxy didn't open for this scan: no answer within 50ms. Check that it runs, and restart the proxies"},
 		{"no login", func() { h.s.Registry.password = "" }, "registry_not_configured", false, "BERITE_SCAN_REGISTRY_USER and BERITE_SCAN_REGISTRY_PASSWORD are not set"},
 		// sandbox_error: the message is fixed, and what is wanted here is the detail in the job's error
 		{"no line", func() { h.program = answer(0, "") }, "sandbox_error", true, "unexpected end of JSON input"},
@@ -553,7 +557,7 @@ func TestRegistryFailuresKeepFindings(t *testing.T) {
 		c.set()
 		_, id := create(t, h.api, fmt.Sprintf(`{"image":%q}`, h.name("app:stable")))
 		sc, err := h.run(id)
-		fetchTimeout, fetchKill = 10*time.Minute, 30*time.Second
+		fetchTimeout, fetchKill, listWait, h.s.ProxyDir = 10*time.Minute, 30*time.Second, 10*time.Second, ""
 		status := map[bool]string{false: "failed", true: "queued"}[c.retry]
 		if err == nil || sc.Status != status || sc.Error == nil || *sc.Error != c.class || errors.Is(err, queue.ErrNoRetry) == c.retry {
 			t.Errorf("%s: %s %q %v, want %s %s", c.name, sc.Status, deref(sc.Error), err, status, c.class)

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2026-12-31
 ---
 
 # Configuration
@@ -85,10 +85,10 @@ Dormant until you set them. Read [Repositories and pull requests](../use/reposit
 |---|---|---|---|
 | `BERITE_GITHUB_TOKEN` | worker | empty | Fine-grained GitHub token for private clones and pull request feedback. Empty: public repositories only, no feedback. |
 | `BERITE_GITLAB_TOKEN` | worker | empty | GitLab project or group access token, for private clones and merge request feedback. |
-| `BERITE_GITLAB_URL` | api, worker, proxies | `https://gitlab.com` | Your GitLab, `https://host[:port]` with no path. |
+| `BERITE_GITLAB_URL` | api, worker, git-api-proxy | `https://gitlab.com` | Your GitLab, `https://host[:port]` with no path. |
 | `BERITE_GITHUB_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the GitHub webhook. Empty: `/v1/hooks/github` answers `404`. |
 | `BERITE_GITLAB_WEBHOOK_SECRET` | api | empty (webhook off) | Secret token of the GitLab webhook. Empty: `/v1/hooks/gitlab` answers `404`. |
-| `BERITE_GITEA_URL` | api, worker, proxies | empty (Gitea off) | Your Gitea or Forgejo, `https://host[:port]` with no path, on a host other than github.com and your GitLab's. Set alone, public repositories clone. A certificate from your own CA, or a self-signed one, also needs `BERITE_GIT_CA_FILE`. |
+| `BERITE_GITEA_URL` | api, worker, git-api-proxy | empty (Gitea off) | Your Gitea or Forgejo, `https://host[:port]` with no path, on a host other than github.com and your GitLab's. Set alone, public repositories clone. A certificate from your own CA, or a self-signed one, also needs `BERITE_GIT_CA_FILE`. |
 | `BERITE_GITEA_TOKEN` | worker | empty | Access token of Berite's Gitea or Forgejo user, for private clones and pull request feedback. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GITEA_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the Gitea or Forgejo webhook. Empty: `/v1/hooks/gitea` answers `404`. Needs `BERITE_GITEA_URL`. |
 | `BERITE_GIT_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your GitLab's, Gitea's or Forgejo's HTTPS certificate, for example `/etc/berite/git-ca.pem`. Covers both: put both CAs in the file if they differ. Needs `BERITE_GITLAB_URL` or `BERITE_GITEA_URL`. Trusted only for the hosts in those two settings, next to the public CAs; github.com, the vulnerability data update and cloud scans never trust it. For gitlab.com, leave `BERITE_GITLAB_URL` empty, or gitlab.com trusts the CA too. Certificates only: a file that also holds a private key is refused. The path must be plain, without `..` or `.`. Compose mounts it read-only at the same path, and a path that doesn't exist stops `docker compose up`. See [A private certificate authority](../use/repositories/index.md#a-private-certificate-authority). |
@@ -97,6 +97,7 @@ Dormant until you set them. Read [Repositories and pull requests](../use/reposit
 | `BERITE_REPO_MAX_FILES` | worker | `300000` | Most files a scanned repository may have. More fails with `repo_too_large`. |
 | `BERITE_GIT_NETWORK` | worker, docker-guard | `berite_git` | The internal Docker network clone containers join. Compose creates it. |
 | `BERITE_GIT_PROXY` | worker | `http://git-proxy:3128` in Compose | The allow-list proxy clones go through. Compose sets it. |
+| `BERITE_PROXY_DIR` | worker | `/run/proxy` in Compose | Where the worker tells the allow-list proxies of clones, cloud scans and registry downloads which server the running scan may reach. Compose and the chart set it. |
 | `BERITE_CLONE_DIR` | worker | `$BERITE_BLOB_DIR/clones` in Compose | Where clones live while a scan runs. Must be inside `BERITE_BLOB_DIR` (`docker-guard` refuses clones anywhere else) and not inside `BERITE_SCAN_ROOT`. |
 
 ## Cloud accounts
@@ -118,7 +119,7 @@ Off until you set credentials. Read [Cloud accounts](../use/cloud-accounts.md) f
 | `BERITE_OCI_KEY_FILE` | worker, docker-guard | empty (off) | Absolute path of that user's API private key: PEM, RSA, not encrypted, mode `0400`, owned by `SCAN_UID`. Berite works out the fingerprint from it. |
 | `BERITE_OCI_ENDPOINT_URL` | worker | empty (real OCI) | An OCI-compatible API on the cloud network, for tests against an emulator, for example `https://floci-oci:4599`. HTTPS only: signed requests never go over plain HTTP. Needs the four OCI settings above. |
 | `BERITE_OCI_CA_FILE` | worker, docker-guard | empty | Absolute path of the PEM file of that emulator's CA, for example `/etc/berite/floci-oci-ca.pem`. Only with `BERITE_OCI_ENDPOINT_URL`. OCI scans then trust this CA instead of the public ones; no other scan does. |
-| `BERITE_K8S_URL`, `BERITE_K8S_CLUSTER` | worker, cloud-proxy | empty (off) | The API server of the [Kubernetes cluster](../use/kubernetes.md) to scan, for example `https://10.0.0.5:6443`, and the name its findings are kept under. Set these two and the two files below, or none. |
+| `BERITE_K8S_URL`, `BERITE_K8S_CLUSTER` | worker | empty (off) | The API server of the [Kubernetes cluster](../use/kubernetes.md) to scan, for example `https://10.0.0.5:6443`, and the name its findings are kept under. Set these two and the two files below, or none. |
 | `BERITE_K8S_TOKEN_FILE`, `BERITE_K8S_CA_FILE` | worker, docker-guard | empty (off) | Absolute paths of a read-only service account token (mode `0400`, owned by `SCAN_UID`) and of the cluster's CA certificate (PEM). |
 | `BERITE_CLOUD_MIN_INTERVAL` | api | `1h` | No new cloud scan of a provider within this long after its last one finished; `0` turns it off. Cluster scans don't wait. Not passed by Compose. |
 | `BERITE_CLOUD_NETWORK` | worker, docker-guard | `berite_cloud` | The internal Docker network the cloud scanner joins. Compose creates it. |
@@ -134,11 +135,11 @@ A download container fetches each image. It reaches the registry only through `f
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
-| `BERITE_SCAN_REGISTRY_URL` | api, worker, fetch-proxy | empty (off) | The registry's address, `https://host[:port]` with no path, for example `https://harbor.example.com`. For Forgejo, the address in its `ROOT_URL`. For AWS ECR, `https://<account ID>.dkr.ecr.<region>.amazonaws.com`. `http://`, a path, a user name or password, a query and a fragment are refused. |
+| `BERITE_SCAN_REGISTRY_URL` | api, worker | empty (off) | The registry's address, `https://host[:port]` with no path, for example `https://harbor.example.com`. For Forgejo, the address in its `ROOT_URL`. For AWS ECR, `https://<account ID>.dkr.ecr.<region>.amazonaws.com`. `http://`, a path, a user name or password, a query and a fragment are refused. |
 | `BERITE_SCAN_REGISTRY_IMAGES` | api, worker | empty | The images to watch: at most 100 lines `<project>/<image>:<tag>` (Gitea and Forgejo: `<owner>/<image>:<tag>`, in lower case), comma-separated, without the registry's address, for example `tools/app:stable,tools/api:v2.*`. With `*` or `?` in the tag, Berite takes the matching tag that was pushed last. This works only on Harbor, Gitea and Forgejo. A line without a tag is refused. Needs `BERITE_SCAN_REGISTRY_URL`. |
 | `BERITE_SCAN_REGISTRY_USER`, `BERITE_SCAN_REGISTRY_PASSWORD` | worker | empty | The login. Harbor: the name and secret of the robot account. The name has a `$`, so put it in single quotes: `'robot$tools+berite'`. Gitea and Forgejo: a user's name and its token with only `read:package`. AWS ECR: the ID (`AKIA…`) and the secret of an IAM user's access key. Set both or neither; half set, the worker refuses to start. Only the worker gets them, and passes them to the download container in a file that exists only while it runs. They are never logged, stored or returned by the API. |
 | `BERITE_SCAN_REGISTRY_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed the registry's HTTPS certificate, for example `/etc/berite/registry-ca.pem`. Trusted only for downloads from the registry and its storage, next to the public CAs. Leave it empty for AWS ECR. Needs `BERITE_SCAN_REGISTRY_URL`. Certificates only: a file that also holds a private key is refused. Compose mounts it read-only at the same path. |
-| `BERITE_SCAN_REGISTRY_STORAGE_URL` | api, fetch-proxy | empty | Only if the registry sends downloads on to another host, such as its S3 storage: that host's `https://host[:port]`. Leave it empty for AWS ECR. See [If the registry stores images in S3](../use/registries.md#if-the-registry-stores-images-in-s3). |
+| `BERITE_SCAN_REGISTRY_STORAGE_URL` | api, worker | empty | Only if the registry sends downloads on to another host, such as its S3 storage: that host's `https://host[:port]`. Leave it empty for AWS ECR. See [If the registry stores images in S3](../use/registries.md#if-the-registry-stores-images-in-s3). |
 | `BERITE_FETCH_NETWORK` | worker, docker-guard | `berite_fetch` | The internal Docker network the download container joins. Compose creates it. |
 | `BERITE_FETCH_PROXY` | worker | `http://fetch-proxy:3128` in Compose | The allow-list proxy downloads go through. Compose sets it. |
 
@@ -250,7 +251,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 
 `DATABASE_URL` is the PostgreSQL connection string. Compose builds one per service from the passwords above, so you don't set it yourself in a Compose install.
 
-Compose also sets `BERITE_PROXY_ROLE` and `BERITE_CLOUD_PROVIDERS` on the proxy containers itself, gives `ai-proxy` only `BERITE_AI_BASE_URL`, `fetch-proxy` only `BERITE_SCAN_REGISTRY_URL` and `BERITE_SCAN_REGISTRY_STORAGE_URL`, and `git-api-proxy` only the Git host URLs, `BERITE_OPENPROJECT_URL`, `BERITE_TAIGA_URL` and `BERITE_CHAT_URL`. Leave them alone.
+Compose also sets `BERITE_PROXY_ROLE` on the proxy containers itself, gives `ai-proxy` only `BERITE_AI_BASE_URL`, and `git-api-proxy` only the Git host URLs, `BERITE_OPENPROJECT_URL`, `BERITE_TAIGA_URL` and `BERITE_CHAT_URL`. Leave them alone.
 
 ## On Kubernetes
 
@@ -274,20 +275,20 @@ Every value is checked by the chart's `values.schema.json`; the defaults are in 
 | `worker.repoMaxBytes`, `worker.repoMaxFiles` | `BERITE_REPO_MAX_BYTES`, `BERITE_REPO_MAX_FILES` |
 | `worker.publicURL` | `BERITE_PUBLIC_URL` |
 | `scanRoot.existingClaim` | `BERITE_SCAN_ROOT`: the claim, mounted read-only. Empty: folder scans are off. |
-| `git.enabled` | Starts `git-proxy` and `git-api-proxy`, like the Compose profile `git`. |
+| `git.enabled` | Lets the worker use `git-api-proxy`, for comments on pull requests and the [token check](outbound.md#the-token-check). Clones work without it. |
 | `git.gitlabURL`, `git.giteaURL` | `BERITE_GITLAB_URL`, `BERITE_GITEA_URL` |
-| `openproject.enabled` | Starts `git-api-proxy` and gives the worker `BERITE_OPENPROJECT_TOKEN`, like the Compose profile `openproject`. |
+| `openproject.enabled` | Lets the worker use `git-api-proxy` and gives it `BERITE_OPENPROJECT_TOKEN`. |
 | `openproject.url` | `BERITE_OPENPROJECT_URL` |
-| `taiga.enabled` | Starts `git-api-proxy` and gives the worker `BERITE_TAIGA_TOKEN`, like the Compose profile `taiga`. |
+| `taiga.enabled` | Lets the worker use `git-api-proxy` and gives it `BERITE_TAIGA_TOKEN`. |
 | `taiga.url` | `BERITE_TAIGA_URL` |
-| `chat.server`, `chat.url` | `BERITE_CHAT`, `BERITE_CHAT_URL`. With a URL, starts `git-api-proxy`, like the Compose profile `chat`. |
+| `chat.server`, `chat.url` | `BERITE_CHAT`, `BERITE_CHAT_URL`. A URL lets the worker use `git-api-proxy`. |
 | `chat.alertBot`, `chat.alertChannel`, `chat.signingKey`, `chat.channels`, `chat.users` | `BERITE_CHAT_ALERT_BOT`, `BERITE_CHAT_ALERT_CHANNEL`, `BERITE_CHAT_SIGNING_KEY`, `BERITE_CHAT_CHANNELS`, `BERITE_CHAT_USERS` |
-| `cloud.enabled`, `cloud.providers` | Starts `cloud-proxy` for those providers, like the Compose profile `cloud`. |
+| `cloud.enabled`, `cloud.providers` | Nothing any more: the keys in `berite-env` and `berite-files` are enough. They remain so that older values files still work. |
 | `cloud.awsEndpointURL`, `cloud.azureEndpointURL`, `cloud.gcpEndpointURL`, `cloud.ociEndpointURL` | `BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BERITE_GCP_ENDPOINT_URL`, `BERITE_OCI_ENDPOINT_URL` |
 | `cloud.ociRegion` | `BERITE_OCI_REGION` |
 | `cloud.k8sURL`, `cloud.k8sCluster` | `BERITE_K8S_URL`, `BERITE_K8S_CLUSTER` |
 | `cloud.emulators` | The pods an emulator runs in, which cloud scans may reach. |
-| `ai.enabled` | Starts `ai-proxy`, like the Compose profile `ai`. |
+| `ai.enabled` | Lets `ai-proxy` through to the host in `ai.baseURL`. |
 | `ai.baseURL`, `ai.model`, `ai.monthlyTokens`, `ai.timeout`, `ai.prNotes` | `BERITE_AI_BASE_URL`, `BERITE_AI_MODEL`, `BERITE_AI_MONTHLY_TOKENS`, `BERITE_AI_TIMEOUT`, `BERITE_AI_PR_NOTES` |
 | `dast.targets` | `BERITE_DAST_TARGETS`, and the pods web app scans may reach. |
 | `dast.nuclei`, `dast.artemis`, `dast.rate`, `dast.maxRequests` | `BERITE_DAST_NUCLEI`, `BERITE_DAST_ARTEMIS`, `BERITE_DAST_RATE`, `BERITE_DAST_MAX_REQUESTS` |
