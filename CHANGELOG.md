@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.18.0](https://github.com/berite-dev/berite/compare/v0.17.0...v0.18.0) (2027-01-01)
+
+
+### Features
+
+* **api:** add a metrics endpoint for Prometheus ([#264](https://github.com/berite-dev/berite/issues/264)) ([fa56a49](https://github.com/berite-dev/berite/commit/fa56a49a88cb979b2ab2964519b2bfe0c38597a9))
+* **app:** open on a dashboard that says what needs you ([#268](https://github.com/berite-dev/berite/issues/268)) ([a267882](https://github.com/berite-dev/berite/commit/a267882d3160086f9dfe29f4182027bc6f856f91))
+* **auth:** accounts, roles, API tokens and a log ([#275](https://github.com/berite-dev/berite/issues/275)) ([015afd0](https://github.com/berite-dev/berite/commit/015afd0c050ae110dc5772bb760f20757a3e0e3d))
+* **release:** sign every published container image ([#263](https://github.com/berite-dev/berite/issues/263)) ([14da362](https://github.com/berite-dev/berite/commit/14da362e2b84a8aa36248cc2dfe570b05c00bd9c))
+* **scan:** let each scan reach only its own server ([#276](https://github.com/berite-dev/berite/issues/276)) ([9532487](https://github.com/berite-dev/berite/commit/9532487b988b9529627888d1c7c6b087419253b1))
+* **scan:** scan container images from a Harbor registry ([#261](https://github.com/berite-dev/berite/issues/261)) ([f5d8bf1](https://github.com/berite-dev/berite/commit/f5d8bf1b4c9f8e5818305ddb94f2be1064ff35c4))
+* **scan:** scan images from AWS ECR ([#273](https://github.com/berite-dev/berite/issues/273)) ([427cb52](https://github.com/berite-dev/berite/commit/427cb5245a7c75b664bffdbb6b7cba5e832a87af))
+* **scan:** scan images from Gitea and Forgejo registries ([#270](https://github.com/berite-dev/berite/issues/270)) ([0aa8248](https://github.com/berite-dev/berite/commit/0aa8248c2c549a72ef1a65c3b6b32569741f717a))
+
+
+### Bug Fixes
+
+* **app:** keep scan type names whole with wide text spacing ([#277](https://github.com/berite-dev/berite/issues/277)) ([e3f09f7](https://github.com/berite-dev/berite/commit/e3f09f705160b20b2642fe4253bd53bee8b5cd65))
+* **app:** say where to look when a queued scan doesn't start ([#269](https://github.com/berite-dev/berite/issues/269)) ([3cfa14c](https://github.com/berite-dev/berite/commit/3cfa14c4361ec2be48a17bcb41803f4ce5179024))
+* **deps:** update nuclei-templates to v10.5.5 ([#265](https://github.com/berite-dev/berite/issues/265)) ([cf38db7](https://github.com/berite-dev/berite/commit/cf38db7a64e1b1276050dddc6d8af1eb36bd0af3))
+* **deps:** update pgx, HAProxy, vue-router, Nuclei and Trivy builds ([#267](https://github.com/berite-dev/berite/issues/267)) ([66f39b6](https://github.com/berite-dev/berite/commit/66f39b6f7c650f0bb368b65dba8795a4cd6be5ec))
+* **docs:** let the keyboard scroll every wide code block ([#278](https://github.com/berite-dev/berite/issues/278)) ([dc9c581](https://github.com/berite-dev/berite/commit/dc9c5816e07f74731a000c218c1e28d43415a002))
+* **helm:** leave room for the extra pods of an upgrade ([#271](https://github.com/berite-dev/berite/issues/271)) ([942b199](https://github.com/berite-dev/berite/commit/942b19910f91da96a58922cb883260096e930425))
+* **scan:** keep the message about a wrong AWS login whole ([#274](https://github.com/berite-dev/berite/issues/274)) ([3882e51](https://github.com/berite-dev/berite/commit/3882e51bc9c15a6c4cd32241dc9ea77f01eb2858))
+
+
+### Documentation
+
+* bring AGENTS.md up to date with the layout and the checks ([#272](https://github.com/berite-dev/berite/issues/272)) ([1bfeb19](https://github.com/berite-dev/berite/commit/1bfeb19067d2ed78bbfa5d2d8382244a35f2e3a5))
+
 ## [0.17.0](https://github.com/berite-dev/berite/compare/v0.16.1...v0.17.0) (2026-12-29)
 
 
