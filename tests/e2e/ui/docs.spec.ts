@@ -72,6 +72,19 @@ test('TC-59 docs: every internal link and #anchor resolves', async ({ request })
   expect(broken).toEqual([]);
 });
 
+// The code font is wider than the fallback: a block that fits until the font arrives must still become a Tab stop.
+test('docs: a code block that scrolls only in the code font is reachable by keyboard, also when the font is late', async ({ page }) => {
+  await page.route('**/mono.woff2', async (route) => {
+    await new Promise((done) => setTimeout(done, 1500));
+    await route.continue();
+  });
+  await page.goto('/docs/api/scans/');
+  await page.waitForLoadState('networkidle');
+  expect(await page.evaluate(() => document.fonts.check('16px "JetBrains Mono"')), 'the code font is in').toBe(true);
+  await expect.poll(() => page.locator('.md-typeset pre > code').evaluateAll((all) =>
+    all.filter((c) => c.scrollWidth > c.clientWidth && c.getAttribute('tabindex') !== '0').map((c) => c.parentElement!.id))).toEqual([]);
+});
+
 // A long error answer in a table's first column must not push "Why" off-screen on a desktop (phones may scroll).
 test('DOCS-TABLES /docs/api/scans/ at 1440: no table is wider than its column', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
