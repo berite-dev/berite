@@ -393,7 +393,7 @@ func TestGroupsRow(t *testing.T) {
 	const prefix = "/groups-row/"
 	s, put, set := groupsDB(t, prefix)
 	ids := groupsFixture(t, prefix, put, set)
-	set(ids["ssl2"], "first_seen = '2027-01-01T00:00:00Z'")
+	set(ids["ssl2"], "first_seen = '2999-01-01T00:00:00Z'")
 	row := func(name, q string) problemRow {
 		t.Helper()
 		a := groupsOf(t, s, q+"&"+like(ids[name]))
@@ -404,7 +404,7 @@ func TestGroupsRow(t *testing.T) {
 	}
 	g := row("ssl2", "status=open")
 	if g.ID != ids["ssl1"] || g.Kind != "dependency" || g.Title != "openssl" || g.Severity != "high" || g.Places != 2 || g.Assets != 2 || g.Rules != 1 || g.Fixable != 1 ||
-		g.Open != 2 || g.Ignored != 2 || g.Fixed != 0 || !g.Newest.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)) || !*g.KEV || *g.EPSS != 0.9 || *g.Risk != 80 ||
+		g.Open != 2 || g.Ignored != 2 || g.Fixed != 0 || !g.Newest.Equal(time.Date(2999, 1, 1, 0, 0, 0, 0, time.UTC)) || !*g.KEV || *g.EPSS != 0.9 || *g.Risk != 80 ||
 		len(g.FixedIn) != 0 || g.Place.ID != ids["ssl1"] || g.Place.Asset != prefix+"img:1" || *g.Place.PURL != "pkg:deb/debian/openssl@3" || g.Place.RuleID != "CVE-1" {
 		t.Errorf("openssl, open: %+v", g)
 	}
