@@ -187,3 +187,21 @@ test('Scans, 1440px with wide text spacing: the title stays one line, and the fo
   expect(await lines('main h1')).toBeLessThan(1.5);
   expect(await lines('.title-row .sub'), 'the summary').toBeLessThan(6);
 });
+
+// WCAG 1.4.12: with that spacing a mode's name can need two lines, and its button must grow with it instead of cutting it.
+test('Scans with wide text spacing: no "What to scan" mode is cut, from wide to phone', async ({ page }) => {
+  await signIn(page, '#/scans');
+  await ready(page);
+  await page.evaluate(() => {
+    const own = new CSSStyleSheet();
+    own.replaceSync('* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, own];
+  });
+  const modes = page.getByRole('group', { name: 'What to scan' }).getByRole('button');
+  await expect(modes).toHaveCount(8);
+  for (const width of [1440, 960, 890, 760, 375, 320]) {
+    await page.setViewportSize({ width, height: 860 });
+    const cut = await modes.evaluateAll((all) => all.filter((b) => b.scrollHeight > b.clientHeight + 1 || b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent!.trim()));
+    expect(cut, `${width}px`).toEqual([]);
+  }
+});
