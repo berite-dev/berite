@@ -17,6 +17,7 @@ function later() {
 }
 new MutationObserver(later).observe(document.body, { childList: true, subtree: true })
 addEventListener("resize", later)
+document.fonts.addEventListener("loadingdone", later) // the code font arrives after the page and is wider than the fallback
 later()
 
 // 3. On narrow screens the "On this page" button is a <label> for a hidden checkbox, which a keyboard can't reach.
