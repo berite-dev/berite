@@ -130,6 +130,7 @@ cloud:
 # AI assist (compose profile `ai`): ai-proxy, which lets nothing through while enabled is false
 ai:
   enabled: false
+  api: openai # or anthropic, for the Claude API
   baseURL: ""
   model: ""
   monthlyTokens: "1000000"

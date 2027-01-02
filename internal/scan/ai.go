@@ -35,6 +35,7 @@ var aiMessages = map[string]string{
 	ai.ErrTimeout:     "The model didn't answer in time (BERITE_AI_TIMEOUT).",
 	ai.ErrUnreachable: "Berite couldn't reach the AI endpoint.",
 	ai.ErrEndpoint:    "The AI endpoint answered with an error.",
+	ai.ErrRefused:     "The model declined to answer about this finding.",
 	"invalid_answer":  "The model's answer wasn't valid.",
 	"cap_reached":     "This month's AI token cap is reached (BERITE_AI_MONTHLY_TOKENS). It resets on the 1st (UTC).",
 	"off":             "AI assist is off in the worker.",

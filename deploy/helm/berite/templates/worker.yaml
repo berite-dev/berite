@@ -159,6 +159,7 @@ spec:
             {{- end }}
             - {name: BERITE_CLOUD_NETWORK, value: cloud}
             - {name: BERITE_CLOUD_PROXY, value: "http://cloud-proxy:3128"}
+            - {name: BERITE_AI_API, value: {{ $v.ai.api | quote }}}
             - {name: BERITE_AI_BASE_URL, value: {{ $v.ai.baseURL | quote }}}
             - {name: BERITE_AI_MODEL, value: {{ $v.ai.model | quote }}}
             - {name: BERITE_AI_MONTHLY_TOKENS, value: {{ $v.ai.monthlyTokens | quote }}}

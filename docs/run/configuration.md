@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Configuration
@@ -147,13 +147,14 @@ A download container fetches each image. It reaches the registry only through `f
 
 ## AI assist
 
-Off until you set `BERITE_AI_BASE_URL` and `BERITE_AI_MODEL`. Then the **Explain**, **Suggest a fix** and **Triage hint** buttons of a finding ask a model you choose, through any OpenAI-compatible API: a local Ollama, a model server on your network or a hosted one ([which servers work](../use/ai-assist.md#which-servers-work), with an Ollama example). The answers are suggestions only: they never change a finding.
+Off until you set `BERITE_AI_BASE_URL` and `BERITE_AI_MODEL`. Then the **Explain**, **Suggest a fix** and **Triage hint** buttons of a finding ask a model you choose, through any OpenAI-compatible API or the Claude API: a local Ollama, a model server on your network or a hosted one ([which servers work](../use/ai-assist.md#which-servers-work), with an Ollama example). The answers are suggestions only: they never change a finding.
 
 The worker reaches the model only through `ai-proxy`, which lets through the host and port of `BERITE_AI_BASE_URL` and nothing else. Turn it on with `ai` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,ai` (a second line replaces the first).
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
-| `BERITE_AI_BASE_URL` | api, worker, ai-proxy | empty (off) | Base URL of an OpenAI-compatible API, ending in `/v1`, for example `http://<ollama-host>:11434/v1`. Its host must be a name or an IPv4 address. |
+| `BERITE_AI_BASE_URL` | api, worker, ai-proxy | empty (off) | Base URL of the model's API, ending in `/v1`, for example `http://<ollama-host>:11434/v1`. Its host must be a name or an IPv4 address. |
+| `BERITE_AI_API` | worker | `openai` | The API that URL speaks: `openai` for an OpenAI-compatible one, `anthropic` for [the Claude API](../use/ai-assist.md#claude). Any other value stops the worker from starting. |
 | `BERITE_AI_MODEL` | api, worker | empty | The model the endpoint serves, for example `gemma4:e4b`. Required with `BERITE_AI_BASE_URL`. |
 | `BERITE_AI_API_KEY` | worker | empty | Sent as a bearer token, for endpoints that need one. Only the worker gets it; it is never logged or returned by the API. |
 | `BERITE_AI_MONTHLY_TOKENS` | api, worker | `1000000` | Most prompt and completion tokens per calendar month (UTC). Once reached, the buttons refuse until the 1st. |
@@ -289,7 +290,7 @@ Every value is checked by the chart's `values.schema.json`; the defaults are in 
 | `cloud.k8sURL`, `cloud.k8sCluster` | `BERITE_K8S_URL`, `BERITE_K8S_CLUSTER` |
 | `cloud.emulators` | The pods an emulator runs in, which cloud scans may reach. |
 | `ai.enabled` | Lets `ai-proxy` through to the host in `ai.baseURL`. |
-| `ai.baseURL`, `ai.model`, `ai.monthlyTokens`, `ai.timeout`, `ai.prNotes` | `BERITE_AI_BASE_URL`, `BERITE_AI_MODEL`, `BERITE_AI_MONTHLY_TOKENS`, `BERITE_AI_TIMEOUT`, `BERITE_AI_PR_NOTES` |
+| `ai.api`, `ai.baseURL`, `ai.model`, `ai.monthlyTokens`, `ai.timeout`, `ai.prNotes` | `BERITE_AI_API`, `BERITE_AI_BASE_URL`, `BERITE_AI_MODEL`, `BERITE_AI_MONTHLY_TOKENS`, `BERITE_AI_TIMEOUT`, `BERITE_AI_PR_NOTES` |
 | `dast.targets` | `BERITE_DAST_TARGETS`, and the pods web app scans may reach. |
 | `dast.nuclei`, `dast.artemis`, `dast.rate`, `dast.maxRequests` | `BERITE_DAST_NUCLEI`, `BERITE_DAST_ARTEMIS`, `BERITE_DAST_RATE`, `BERITE_DAST_MAX_REQUESTS` |
 | `files.*` | The `BERITE_*_FILE` settings, from Secret `berite-files`: see [Add a file](helm/settings.md#add-a-file). |

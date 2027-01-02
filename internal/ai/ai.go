@@ -1,9 +1,10 @@
-// Package ai is AI assist's model side: its settings, secret masking, prompts and the one Chat Completions call to
-// an OpenAI-compatible endpoint. It never reads findings or files itself; internal/scan hands it the text.
+// Package ai is AI assist's model side: its settings, secret masking, prompts and the one call to an OpenAI-compatible
+// endpoint or the Claude API. It never reads findings or files itself; internal/scan hands it the text.
 package ai
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,7 +21,8 @@ import (
 
 // Config is the AI assist settings (BERITE_AI_BASE_URL and the others ParseConfig reads). BaseURL "" = off.
 type Config struct {
-	BaseURL       string        // ends without "/": the client adds /chat/completions
+	API           string        // BERITE_AI_API: openai (Chat Completions) or anthropic (Claude's Messages API)
+	BaseURL       string        // ends without "/": the client adds /chat/completions or /messages
 	Model         string        // sent as is and shown in /v1/meta
 	MonthlyTokens int64         // prompt + completion tokens per calendar month (UTC)
 	Timeout       time.Duration // per call
@@ -42,6 +44,11 @@ const DefaultProxy = "http://ai-proxy:3128"
 // compose) is the proxy of every AI call; the worker's HTTPS_PROXY doesn't apply to them.
 func ParseConfig(getenv func(string) string) (Config, error) {
 	c := Config{BaseURL: strings.TrimSuffix(getenv("BERITE_AI_BASE_URL"), "/"), Model: getenv("BERITE_AI_MODEL"), apiKey: getenv("BERITE_AI_API_KEY")}
+	switch c.API = cmp.Or(getenv("BERITE_AI_API"), "openai"); c.API {
+	case "openai", "anthropic":
+	default:
+		return Config{}, errors.New("BERITE_AI_API: want openai or anthropic (default openai)")
+	}
 	// its own opt-in: it sends code from every pull request, not one finding a user picked
 	switch getenv("BERITE_AI_PR_NOTES") {
 	case "", "off":
@@ -58,7 +65,7 @@ func ParseConfig(getenv func(string) string) (Config, error) {
 	}
 	u, err := url.Parse(c.BaseURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return Config{}, errors.New("BERITE_AI_BASE_URL: want the http(s) base URL of an OpenAI-compatible API, e.g. http://<ollama-host>:11434/v1 (no user info, query or fragment)")
+		return Config{}, errors.New("BERITE_AI_BASE_URL: want the http(s) base URL of an OpenAI-compatible API or the Claude API, e.g. http://<ollama-host>:11434/v1 (no user info, query or fragment)")
 	}
 	if c.Model == "" || len(c.Model) > 200 || strings.ContainsFunc(c.Model, unicode.IsControl) {
 		return Config{}, errors.New("BERITE_AI_MODEL: want the model name the endpoint serves (required with BERITE_AI_BASE_URL)")
@@ -99,7 +106,8 @@ func ParseConfig(getenv func(string) string) (Config, error) {
 const (
 	ErrTimeout     = "timeout"        // no answer within BERITE_AI_TIMEOUT
 	ErrUnreachable = "unreachable"    // no connection to the endpoint (or the proxy)
-	ErrEndpoint    = "endpoint_error" // the endpoint answered with an error or not as an OpenAI-compatible API
+	ErrEndpoint    = "endpoint_error" // the endpoint answered with an error or not as the API in BERITE_AI_API
+	ErrRefused     = "refused"        // the model declined to answer (Claude only)
 )
 
 // CallError is a failed call. Class is one of the Err* constants; Detail is for the log only (never the prompt, the
@@ -117,19 +125,25 @@ type Answer struct {
 
 const maxAnswer = 1 << 20 // bytes of response body read
 
-// Chat sends one Chat Completions request at temperature 0. jsonMode asks for a JSON object (response_format).
+// Chat asks the model once, at temperature 0 where the API has one. jsonMode asks for the triage JSON object.
 func (c Config) Chat(ctx context.Context, system, user string, maxTokens int, jsonMode bool) (Answer, error) {
-	req := map[string]any{"model": c.Model, "temperature": 0, "stream": false, "max_tokens": maxTokens,
+	path, req := "/chat/completions", map[string]any{"model": c.Model, "temperature": 0, "stream": false, "max_tokens": maxTokens,
 		"messages": []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}}}
 	if jsonMode {
 		req["response_format"] = map[string]string{"type": "json_object"}
 	}
+	if c.API == "anthropic" {
+		path, req = "/messages", c.claudeRequest(system, user, maxTokens, jsonMode)
+	}
 	body, _ := json.Marshal(req)
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/chat/completions", bytes.NewReader(body))
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return Answer{}, &CallError{ErrEndpoint, "request: " + err.Error()}
 	}
 	r.Header.Set("Content-Type", "application/json")
+	if c.API == "anthropic" {
+		r.Header.Set("anthropic-version", claudeVersion)
+	}
 	if c.apiKey != "" {
 		r.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
@@ -162,6 +176,9 @@ func (c Config) Chat(ctx context.Context, system, user string, maxTokens int, js
 	}
 	if len(b) > maxAnswer {
 		return spent, &CallError{ErrEndpoint, fmt.Sprintf("answer over %d bytes", maxAnswer)}
+	}
+	if c.API == "anthropic" {
+		return claudeAnswer(b, spent)
 	}
 	var out struct {
 		Choices []struct {

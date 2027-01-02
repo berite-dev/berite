@@ -223,6 +223,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {"type": "boolean"},
+        "api": {"enum": ["openai", "anthropic"]},
         "baseURL": {"$ref": "#/definitions/url"},
         "model": {"type": "string"},
         "monthlyTokens": {"type": "string", "pattern": "^[0-9]+$"},
