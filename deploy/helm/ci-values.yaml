@@ -21,6 +21,7 @@ images:
   prowler: {repository: registry.example.test/berite/berite-prowler, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000012"}
   betterleaks: {repository: registry.example.test/berite/berite-betterleaks, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000013"}
   kubescape: {repository: registry.example.test/berite/berite-kubescape, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000014"}
+  vuls: {repository: registry.example.test/berite/berite-vuls, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000015"}
 kubeAPI:
   cidrs: [192.0.2.10/32]
   ports: [6443]
@@ -31,6 +32,7 @@ chat: {server: mattermost, url: "https://chat.example.test", alertBot: "", alert
 taiga: {enabled: true, url: "https://taiga.example.test:8443"}
 cloud: {enabled: true, providers: [aws, kubernetes], k8sURL: "https://kubernetes.default.svc", k8sCluster: ci, emulators: [{namespace: cloud-lab, podSelector: {app: emulator}, port: 4566}]}
 ai: {enabled: true, baseURL: "http://ai.example.test:11434/v1", model: example-model}
+vm: {windows: "on"}
 dast:
   artemis: detect
   nuclei: active

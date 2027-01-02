@@ -53,6 +53,8 @@ test('app shell: the main navigation, in order, and the menu toggle’s expanded
         - listitem:
           - link /^Repositories/
         - listitem:
+          - link "VMs"
+        - listitem:
           - link "Network"
       - paragraph: Findings by kind
       - list "Findings by kind"

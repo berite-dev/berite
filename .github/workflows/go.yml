@@ -39,12 +39,15 @@ jobs:
           go-version-file: go.mod
       - name: gofmt
         run: |
-          unformatted=$(gofmt -l cmd internal deploy/fetch)
+          unformatted=$(gofmt -l cmd internal deploy/fetch deploy/vuls)
           if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
       - run: go vet ./...
       # Its own module, so its libraries stay out of Berite's go.mod: ./... above doesn't reach it.
       - name: Image download program (deploy/fetch)
         working-directory: deploy/fetch
+        run: go build -o /dev/null . && go vet ./... && go test -race ./...
+      - name: Program around Vuls (deploy/vuls)
+        working-directory: deploy/vuls
         run: go build -o /dev/null . && go vet ./... && go test -race ./...
       # Built as the Dockerfile header says (compose needs a .env); about a minute, most of it the release download.
       - name: Build the Opengrep image

@@ -1,5 +1,5 @@
 {{- /*
-dbupdate (compose's one-shot, profile update), daily. It starts the Grype import sandbox as client dbupdate: the
+dbupdate (compose's one-shot, profile update), daily. It starts the import sandboxes (Grype's, and Vuls' with vm.windows) as client dbupdate: the
 only pod the policy lets write vulndb/grype.new. The last finished Job is kept an hour for its logs (a hand-made
 `kubectl create job --from=cronjob/...` too); its pod's 1-hour token expires within that hour anyway.
 First run after install: kubectl -n <ns> create job --from=cronjob/berite-dbupdate dbupdate-first
@@ -43,6 +43,10 @@ spec:
                 - {name: BERITE_VULNDB_DIR, value: /var/lib/berite/vulndb}
                 - {name: BERITE_BLOB_DIR, value: /var/lib/berite/blobs}
                 - {name: BERITE_GRYPE_IMAGE, value: {{ include "berite.image" (dict "root" . "key" "grype") | quote }}}
+                {{- if eq .Values.vm.windows "on" }}
+                - {name: BERITE_VM_WINDOWS, value: "on"}
+                - {name: BERITE_VULS_IMAGE, value: {{ include "berite.image" (dict "root" . "key" "vuls") | quote }}}
+                {{- end }}
                 - {name: BERITE_SANDBOX, value: kubernetes}
                 - {name: BERITE_SANDBOX_CLIENT, value: dbupdate}
                 - name: BERITE_SANDBOX_NAMESPACE

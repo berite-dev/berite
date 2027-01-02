@@ -54,11 +54,14 @@ code, .mono { font-family: var(--mono); font-size: 13px; font-variant-numeric: t
   .rail:not(.open) .rail-group > p { display: none; }
   .rail:not(.open) .rail-group + .rail-group { margin-top: 21px; padding-top: 20px; border-top: 1px solid var(--border); } /* as high as an open group's gap and name, so no icon moves */
 }
-@media (min-width: 701px) and (max-height: 824px) { /* a low window: every icon in sight counts more */
+@media (min-width: 701px) and (max-height: 855px) { /* a low window: every icon in sight counts more */
   .rail:not(.open) .rail-group + .rail-group { margin-top: 8px; padding-top: 8px; }
   .rail:not(.open) .nav { min-height: 28px; }
 }
-@media (min-width: 701px) and (max-height: 722px) { .rail:not(.open) .nav { min-height: 24px; } }
+@media (min-width: 701px) and (max-height: 751px) {
+  .rail:not(.open) .rail-group + .rail-group { margin-top: 4px; padding-top: 4px; }
+  .rail:not(.open) .nav { min-height: 24px; }
+}
 .tip { position: absolute; left: calc(100% + 8px); height: 28px; padding: 0 10px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--raised); font-size: var(--fs-small); line-height: 26px; white-space: nowrap; }
 .tip::before { content: ""; position: absolute; inset: 0 100% 0 -9px; } /* the pointer can cross to it without losing it */
 .tabs { display: none; }
@@ -680,6 +683,10 @@ progress:indeterminate { animation: prog-wait 1.2s ease-in-out infinite alternat
 .side-steps ol li { position: relative; padding-left: 24px; counter-increment: step; }
 .side-steps ol li > p { white-space: pre-line; } /* the registry's steps have a line per server */
 .side-steps ol li::before { content: counter(step) "."; position: absolute; left: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.setup { margin-bottom: 16px; padding: 16px; }
+.setup h2, .setup p { margin: 0 0 8px; }
+.setup fieldset { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0 0 8px; padding: 0; border: 0; }
+.setup > .btn { margin-top: 12px; }
 .copy { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; padding: 8px; border-radius: var(--radius); background: var(--raised); }
 .copy pre { flex: 1; min-width: 0; margin: 0; padding: 4px; font: 13px/20px var(--mono); white-space: pre-wrap; }
 .copy .btn { height: 28px; padding: 0 10px; font-size: var(--fs-small); }

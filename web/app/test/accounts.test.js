@@ -42,7 +42,7 @@ test('the log: each action as a short sentence, and what the name of the thing l
 
 test('the log’s menu has every action the server writes, and no other', () => {
   const go = ['auth', 'scan', 'mcp'].flatMap((d) => { const dir = new URL(`../../../internal/${d}/`, import.meta.url); return readdirSync(dir).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go')).map((f) => readFileSync(new URL(f, dir), 'utf8')) }).join('\n')
-  const written = new Set([...go.matchAll(/"((?:session|password|account|link|token|shared_token|scan|hook|import|finding|vex|repo|ticket|ai)\.[a-z]+)"/g)].map((m) => m[1])).difference(new Set(['ai.run', 'scan.run'])) // those two are kinds of jobs
+  const written = new Set([...go.matchAll(/"((?:session|password|account|link|token|shared_token|scan|hook|import|finding|vex|vm|repo|ticket|ai)\.[a-z]+)"/g)].map((m) => m[1])).difference(new Set(['ai.run', 'scan.run'])) // those two are kinds of jobs
   assert.deepEqual(Object.keys(ACTIONS).sort(), [...written].sort())
 })
 

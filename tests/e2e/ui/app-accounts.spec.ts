@@ -293,7 +293,7 @@ test('AC-09 My account: a token is shown once, works, may only read if asked, an
 });
 
 // ---------- what each role sees
-const MENU = ['Dashboard', 'Findings', 'Scans', 'Repositories', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Users', 'Log', 'Docs', 'Theme: System', 'My account', 'Sign out', 'Fold menu'];
+const MENU = ['Dashboard', 'Findings', 'Scans', 'Repositories', 'VMs', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Users', 'Log', 'Docs', 'Theme: System', 'My account', 'Sign out', 'Fold menu'];
 const ADMINS = ['Network', 'Integrations', 'Users', 'Log'];
 const RANK = { viewer: 1, member: 2, lead: 3, admin: 4 };
 for (const role of ['viewer', 'member', 'lead', 'admin'] as const) {

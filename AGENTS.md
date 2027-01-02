@@ -14,7 +14,7 @@ Berite is a self-hosted AppSec platform. A Go server runs open-source scanners i
 | `internal/auth/` | Accounts, sessions, tokens, `berite admin` and the log |
 | `internal/{queue,docker,dockerguard,kube,ai,sarif,web,db,mcp}/` | Job queue, Docker client, the Docker API proxy, scanner pods on Kubernetes, AI assist, SARIF, HTTP helpers, DB, MCP endpoint |
 | `migrations/` | SQL migrations, embedded in the binary |
-| `deploy/<tool>/` | One Dockerfile per image: the scanners, the proxies, and `fetch`, which downloads registry images and is a Go module of its own |
+| `deploy/<tool>/` | One Dockerfile per image: the scanners, the proxies, and two with a Go module of their own: `fetch`, which downloads registry images, and `vuls`, which checks Windows VMs |
 | `deploy/helm/` | The Helm chart |
 | `rules/` | Berite's own Opengrep rules, with tests |
 | `web/app/` | The app (Vue 3); builds into `web/landing/app/` |
@@ -30,6 +30,7 @@ More: `docs/contribute/architecture.md`.
 go build ./... && go vet ./... && go test ./...      # DB tests skip without DATABASE_URL
 DATABASE_URL=postgres://… go test -race ./...         # needs roles berite_api and berite_worker
 cd deploy/fetch && go vet ./... && go test ./...      # its own module: the lines above leave it out
+cd deploy/vuls && go vet ./... && go test ./...       # the same
 cd web/app && npm ci && npm run build                 # the app
 cd web/app && npm test && npm run lint:a11y && npm run size  # size: after a build
 sh deploy/helm/check.sh                               # the chart, no cluster needed; helm, kubeconform, jq

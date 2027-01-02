@@ -1,7 +1,7 @@
 // Unit tests of format.js. Run: npm test (node's own runner, no extra dependency).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pkg, assetOf, sbomText, sbomType } from '../src/format.js'
+import { pkg, assetOf, vmFindings, vmText, sbomText, sbomType } from '../src/format.js'
 
 test('pkg decodes a purl, and shows a malformed or non-UTF-8 escape as stored instead of throwing', () => {
   assert.equal(pkg('pkg:npm/%40scope/name@1.2.3?x=y'), '@scope/name@1.2.3')
@@ -27,6 +27,10 @@ test('assetOf with a shared memo labels each asset once, with the same labels as
   // a cloud or SBOM finding's label doesn't come from the scans, so it never takes a memo slot
   assert.equal(assetOf({ kind: 'cloud', asset: 'aws', account: '0' }, scans, memo), 'AWS · 0')
   assert.equal(assetOf({ kind: 'dependency', asset: 'sbom://shop' }, scans, memo), 'shop (SBOM)')
+  assert.equal(assetOf({ kind: 'dependency', asset: 'vm://web-1' }, scans, memo), 'web-1 (VM)')
+  assert.deepEqual([{}, { low: 3 }, { critical: 1, high: 2000, medium: 4 }].map(vmFindings), ['None', '3 in all', '1 critical, 2,000 high, 2,005 in all'])
+  assert.equal(vmText({ os: 'debian 12', kernel: '6.1.0', packages: 1 }), 'debian 12, kernel 6.1.0, 1 package')
+  assert.equal(vmText({ os: 'Microsoft Windows Server 2022', kernel: '10.0.20348.587', packages: 3, windows: {} }), 'Microsoft Windows Server 2022, version 10.0.20348.587, 3 updates')
   assert.equal(memo.size, new Set(findings.map((f) => f.asset)).size)
 })
 

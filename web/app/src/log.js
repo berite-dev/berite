@@ -14,6 +14,7 @@ export const ACTIONS = {
   'finding.ignore': ['Ignored findings', 'Ignored'], 'finding.restore': ['Restored findings', 'Restored'], 'ticket.send': ['Sent a ticket', 'Sent a ticket for'], 'ai.ask': ['Asked the AI', 'Asked the AI about'],
   'vex.add': ['Added a VEX document', 'Added a VEX document for'], 'vex.delete': ['Deleted a VEX document', 'Deleted a VEX document of'],
   'repo.add': ['Added a repository', 'Added the repository'], 'repo.delete': ['Removed a repository', 'Removed the repository'],
+  'vm.add': ['Added a VM', 'Added the VM'], 'vm.report': ['Report of a VM', 'Sent a report of'], 'vm.delete': ['Removed a VM', 'Removed the VM'],
 }
 export const actionText = ({ action }) => ACTIONS[action]?.at(-1) ?? action
 /** The thing's name; '' where the line has said it. */
@@ -41,6 +42,8 @@ export function detailText({ action, detail: d }) {
     case 'ticket.send': return `To ${d.to}, ${d.project}`
     case 'ai.ask': return { explain: 'Explain', fix: 'Suggest a fix', triage: 'Triage hint' }[d.question] ?? d.question ?? ''
     case 'scan.start': case 'hook.scan': return d.ref && d.ref !== 'HEAD' ? d.ref : ''
+    case 'vm.report': return plural(d.packages, 'package')
+    case 'vm.delete': return d.fixed ? `${plural(d.fixed, 'finding')} marked fixed` : ''
     case 'hook.close': return [d.fixed && `${plural(d.fixed, 'finding')} marked fixed`, d.canceled && `${plural(d.canceled, 'scan')} canceled`].filter(Boolean).join(', ')
     default: return ''
   }

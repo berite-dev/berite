@@ -192,7 +192,7 @@ func TestSBOMImport(t *testing.T) {
 	r := httptest.NewRequest("GET", "/v1/scans?type=bogus", nil)
 	rw := httptest.NewRecorder()
 	s.List(rw, r)
-	if rw.Code != 400 || !strings.Contains(rw.Body.String(), "type must be scan, import, sbom or registry") {
+	if rw.Code != 400 || !strings.Contains(rw.Body.String(), "type must be scan, import, sbom, registry or vm") {
 		t.Errorf("?type=bogus: %d %s", rw.Code, rw.Body)
 	}
 

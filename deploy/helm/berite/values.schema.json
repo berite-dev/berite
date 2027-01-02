@@ -40,6 +40,7 @@
         "zap": {"$ref": "#/definitions/image"},
         "nuclei": {"$ref": "#/definitions/image"},
         "artemis": {"$ref": "#/definitions/image"},
+        "vuls": {"$ref": "#/definitions/image"},
         "bandit": {"$ref": "#/definitions/image"},
         "gosec": {"$ref": "#/definitions/image"},
         "govulncheck": {"$ref": "#/definitions/image"},
@@ -254,6 +255,13 @@
         "nuclei": {"enum": ["detect", "active"]},
         "rate": {"type": "string", "pattern": "^[0-9]+$"},
         "maxRequests": {"type": "string", "pattern": "^[0-9]+$"}
+      }
+    },
+    "vm": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "windows": {"enum": ["off", "on"]}
       }
     },
     "files": {

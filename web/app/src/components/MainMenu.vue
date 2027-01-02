@@ -60,12 +60,12 @@ watch(triaged, loadCounts)
 watch(reread, refresh)
 
 const at = (path) => route.path === path || route.path.startsWith(`${path}/`)
-const PAGES = [['/dashboard', 'Dashboard', 'dashboard'], ['/findings', 'Findings', 'findings'], ['/scans', 'Scans', 'scans'], ['/repos', 'Repositories', 'repos'], ['/network', 'Network', 'network']] // Network: for Admins
+const PAGES = [['/dashboard', 'Dashboard', 'dashboard'], ['/findings', 'Findings', 'findings'], ['/scans', 'Scans', 'scans'], ['/repos', 'Repositories', 'repos'], ['/vms', 'VMs', 'vms'], ['/network', 'Network', 'network']] // Network: for Admins
 const SETTINGS = [['/integrations', 'Integrations', 'integrations'], ['/users', 'Users', 'users'], ['/log', 'Log', 'log']] // for Admins
 const groups = computed(() => {
   const kind = at('/findings') && Object.hasOwn(KIND_NAMES, route.query.kind ?? '') ? route.query.kind : ''
   const page = ([to, label, icon]) => ({ to, label, icon, on: at(to) })
-  const pages = PAGES.slice(0, may('admin') ? 5 : 4).map(page), settings = SETTINGS.map(page)
+  const pages = PAGES.slice(0, may('admin') ? 6 : 5).map(page), settings = SETTINGS.map(page)
   Object.assign(pages[1], { count: num(counts.value?.open), on: at('/findings') && !kind })
   pages[2].note = running.value ? `${running.value} active` : '' // running or waiting
   pages[3].count = num(repoCount.value)

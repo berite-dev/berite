@@ -31,6 +31,7 @@ import (
 //	osv/osv-scalibr/<ecosystem>/all.zip  OSV-Scanner's offline DBs (OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=osv)
 //	trivy/policy/content/                Trivy's checks bundle (its --cache-dir layout), world-readable
 //	govulndb/                            the Go vuln DB for govulncheck (index/, ID/), world-readable
+//	vuls/                                what Vuls reads for Windows, and its own updated; only with BERITE_VM_WINDOWS
 //	updated                              RFC 3339 time of the last complete update (the age guard reads it)
 const (
 	grypeDBBase = "https://grype.anchore.io/databases/v6/"
@@ -193,12 +194,7 @@ func UpdateVulnDB(ctx context.Context, d Sandbox, dir, grypeImage string) error 
 	if err != nil {
 		return err
 	}
-	hc := &http.Client{Timeout: 30 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if r.URL.Scheme != "https" || !slices.Contains(vulnDBHosts, r.URL.Hostname()) || len(via) > 5 {
-			return fmt.Errorf("redirect to %s not allowed", r.URL.Host)
-		}
-		return nil
-	}}
+	hc := vulnDBClient()
 
 	// Grype: latest.json names one archive + its sha256.
 	var latest struct{ Path, Checksum string }
@@ -261,6 +257,82 @@ func UpdateVulnDB(ctx context.Context, d Sandbox, dir, grypeImage string) error 
 		return err
 	}
 	slog.Info("Go vuln DB updated")
+	return writeStamp(dir)
+}
+
+func vulnDBClient() *http.Client {
+	return &http.Client{Timeout: 30 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" || !slices.Contains(vulnDBHosts, r.URL.Hostname()) || len(via) > 5 {
+			return fmt.Errorf("redirect to %s not allowed", r.URL.Host)
+		}
+		return nil
+	}}
+}
+
+// The data of the check of Windows: one file of about 325 MB that unpacks to over 16 GB, most of it about other systems.
+const (
+	vulsDBRepo  = "vulsio/vuls-nightly-db"
+	vulsDBTag   = "0" // the layout Vuls 0.43 reads
+	vulsDBLayer = "application/vnd.vulsio.vuls.db.layer.v1+zstd"
+	vulsDBSpace = 20 << 30
+)
+
+// UpdateVuls downloads Vuls' database and has the Vuls image (image, "" = the default) cut it down to what Windows needs,
+// into dir/vuls, in a sandbox without network. Only for BERITE_VM_WINDOWS.
+func UpdateVuls(ctx context.Context, d Sandbox, dir, image string) error {
+	user, err := owner(dir)
+	if err != nil {
+		return err
+	}
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(dir, &fs); err != nil {
+		return err
+	}
+	if free := fs.Bavail * uint64(fs.Bsize); free < vulsDBSpace { // a full disk would stop the database too
+		return fmt.Errorf("vuls DB: unpacking it needs 20 GiB of free space in %s for a few minutes, and there are %d GiB", dir, free>>30)
+	}
+	tmp := filepath.Join(dir, "tmp")
+	os.RemoveAll(tmp)
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	digest, err := downloadLayer(ctx, vulnDBClient(), vulsDBRepo, vulsDBTag, vulsDBLayer, filepath.Join(tmp, "vuls.db.zst"))
+	if err != nil {
+		return fmt.Errorf("vuls DB %w", err)
+	}
+	// Grype's folder again, which its own import has left: the one folder docker-guard and the cluster's policy let an
+	// import write.
+	next := filepath.Join(dir, "grype.new")
+	os.RemoveAll(next)
+	defer os.RemoveAll(next) // the 16 GB of an import that failed
+	if err := os.Mkdir(next, 0o700); err != nil {
+		return err
+	}
+	exit, stderr, err := d.Run(ctx, docker.Spec{Image: cmp.Or(image, vuls.image), Cmd: []string{"import"}, User: user, Mounts: []docker.Mount{
+		{Type: "bind", Source: tmp, Target: "/in", ReadOnly: true}, {Type: "bind", Source: next, Target: "/db"}, docker.Tmp}},
+		func(r io.Reader) error { _, err := io.Copy(io.Discard, r); return err })
+	if err == nil && exit != 0 {
+		err = fmt.Errorf("vuls DB import exited %d: %s", exit, stderr)
+	}
+	if err != nil {
+		return err
+	}
+	if err := writeStamp(next); err != nil {
+		return err
+	}
+	if err := os.Rename(next, filepath.Join(dir, "vuls.new")); err != nil {
+		return err
+	}
+	if err := swapIn(dir, "vuls"); err != nil {
+		return err
+	}
+	slog.Info("vuls DB updated", "digest", digest)
+	return nil
+}
+
+// writeStamp dates dir's data, for checkStamp.
+func writeStamp(dir string) error {
 	return writeFile(filepath.Join(dir, "updated"), func(w io.Writer) error {
 		_, err := io.WriteString(w, time.Now().UTC().Format(time.RFC3339)+"\n")
 		return err

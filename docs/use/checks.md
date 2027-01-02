@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-26
+revision_date: 2027-01-02
 ---
 
 # What Berite checks
@@ -16,6 +16,8 @@ Berite doesn't write its own scanners. It runs well-known open-source ones, each
 | `dast` | DAST | ZAP 2.17.1, Nuclei 3.11.1, optionally Artemis 4.0.0 | Problems a running web app shows from the outside; if you turn them on, also known vulnerabilities checked with exploit payloads (Nuclei), and exposed files and injection flaws (Artemis). Off by default, see [Web apps](web-apps.md). |
 | `cloud` | Cloud | Prowler 5.55.0, or Kubescape 4.0.23 for a Kubernetes cluster | Risky settings in a cloud account or a running cluster, see [Cloud accounts](cloud-accounts.md) and [Kubernetes clusters](kubernetes.md) |
 | `crypto` | Crypto | Trivy 0.77.0 | Private keys, weak keys and expired or expiring certificates in a container image, see [Crypto findings](crypto.md) |
+
+A [VM](vms.md) gets only the `dependency` check, on the packages it reports: Grype and OSV-Scanner for Linux, the optional Vuls 0.43.0 for Windows.
 
 An [imported SBOM](sbom-import.md) gets only the `dependency` and `license` checks: Grype and OSV-Scanner match its components, Grant reads its licenses. The SBOM already lists the packages, so Syft only converts it for the SPDX export, and there are no files for the other checks.
 

@@ -13,6 +13,7 @@ Berite runs open-source security scanners on your own server and merges their re
 - **Secrets and dependencies:** keys and tokens in code; known vulnerabilities and licences in dependencies, with the versions that fix them.
 - **Code and infrastructure:** static checks for source code and infrastructure-as-code files.
 - **Web apps and container images:** checks against web apps you own (off by default) and images on your Docker host or in your Harbor, Gitea or Forgejo registry.
+- **Servers:** known vulnerabilities in Linux VMs and, if you switch it on, Windows VMs. Each sends its own report; Berite never logs in.
 - **Cloud accounts:** read-only checks of AWS, Azure, Google Cloud and Oracle Cloud (OCI) accounts.
 - **Pull requests, triage and exports:** checks on GitHub, GitLab, Gitea and Forgejo pull requests; mark findings as false positive or accepted risk; export SBOMs (CycloneDX, SPDX) and SARIF.
 

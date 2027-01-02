@@ -57,6 +57,8 @@ func planned(typ, names string, cloud, image, target, ref *string) int {
 		return 1 // SARIF import; Prowler or Kubescape
 	case typ == "sbom":
 		return 4 // Syft (the SPDX export), Grype, OSV-Scanner, Grant
+	case typ == "vm":
+		return strings.Count(names, ",") + 2 // Syft (the SPDX export), then Grype and OSV-Scanner, or Vuls
 	case image != nil:
 		return 8 // Image export or download, Syft, Gitleaks, Betterleaks, Trivy, Crypto inventory, Grype, OSV-Scanner
 	case target != nil:

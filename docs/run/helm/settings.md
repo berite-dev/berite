@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Change settings
@@ -102,6 +102,7 @@ Compose turns features on with `COMPOSE_PROFILES`; the chart does it with values
 | [Cloud accounts](../../use/cloud-accounts.md) | `cloud` | The cloud's keys in `berite-env` are enough for AWS and Azure. Google Cloud needs `files.gcpCredentials`, OCI `files.ociKey` and `cloud.ociRegion` |
 | [Kubernetes clusters](../../use/kubernetes.md) | `cloud` | `cloud.k8sURL`, `cloud.k8sCluster`, `files.k8sToken`, `files.k8sCA` |
 | [AI assist](../configuration.md#ai-assist) | `ai` | `ai.enabled: true`, `ai.baseURL`, `ai.model` |
+| [Windows VMs](../../use/vms.md#windows) | `windows` | `vm.windows: "on"`, and `storage.vulndb: 30Gi` at the first install: the data unpacks to 17 GB for a few minutes |
 | [Web apps](../../use/web-apps.md) | `artemis` for Artemis | `dast.targets`, `dast.nuclei: active` for Nuclei's active checks, and `dast.artemis` for Artemis |
 
 A web app target must be a pod in another namespace, named by its URL, its namespace, its pods' labels and the pod's port (the Service's `targetPort`):

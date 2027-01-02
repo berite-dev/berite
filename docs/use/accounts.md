@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # Accounts, roles and tokens
@@ -43,8 +43,8 @@ An account has one of four roles. Each may do everything the one before it may:
 |---|---|
 | **Viewer** | Read the dashboard, scans, findings, repositories and VEX documents, and download exports. Change nothing |
 | **Member** | Scan again what Berite knows, cancel scans, ignore and restore findings, send them to OpenProject or Taiga, ask the AI, upload and delete VEX documents, and import a new version of a known SBOM or SARIF file |
-| **Team lead** | Import the SBOM of a new product, remove a repository, and refresh the project lists of OpenProject and Taiga |
-| **Admin** | Scan something new, add a repository, and see **Network**, **Integrations**, **Users** and **Log** |
+| **Team lead** | Import the SBOM of a new product, remove a repository or a VM, and refresh the project lists of OpenProject and Taiga |
+| **Admin** | Scan something new, add a repository or a VM, and see **Network**, **Integrations**, **Users** and **Log** |
 
 Everybody may change their own password and make tokens for themselves. All accounts see the same scans and findings: Berite has no teams yet.
 

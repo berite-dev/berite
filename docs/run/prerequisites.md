@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-25
+revision_date: 2027-01-02
 ---
 
 # Prerequisites
@@ -18,8 +18,8 @@ Disk space, as measured on a fresh install:
 
 | What | Size |
 |---|---|
-| Docker images (Berite, the scanners, PostgreSQL) | about 3.5 GB; 2.5 GB more with `cloud` in `COMPOSE_PROFILES`, 0.4 GB more with `artemis` |
-| Vulnerability data (`BERITE_VULNDB_DIR`) | 3.6 GB, and up to 7 GB while an update runs |
+| Docker images (Berite, the scanners, PostgreSQL) | about 3.5 GB; 2.5 GB more with `cloud` in `COMPOSE_PROFILES`, 0.4 GB more with `artemis`, 0.14 GB more with `windows` |
+| Vulnerability data (`BERITE_VULNDB_DIR`) | 3.6 GB, and up to 7 GB while an update runs. With [Windows VMs](../use/vms.md#windows) 1 GB more, and 20 GB more must be free while an update runs |
 | Scan results (`BERITE_BLOB_DIR`) | a few KB to a few MB per scan, kept until you delete them |
 | Database | grows with findings; a few MB for a small team |
 

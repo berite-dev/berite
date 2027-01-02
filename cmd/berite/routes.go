@@ -110,9 +110,14 @@ func routes(svc *scan.Service, a *auth.Service, s site, mcp http.HandlerFunc) []
 		{Pattern: "GET /v1/repos", Role: auth.Viewer, Do: svc.ListRepos},
 		{Pattern: "POST /v1/repos", Role: auth.Admin, Do: svc.CreateRepo},
 		{Pattern: "DELETE /v1/repos/{id}", Role: auth.Lead, Do: svc.DeleteRepo},
+		{Pattern: "GET /v1/vms", Role: auth.Viewer, Do: svc.ListVMs},
+		{Pattern: "POST /v1/vms", Role: auth.Admin, Do: svc.CreateVM},
+		{Pattern: "DELETE /v1/vms/{id}", Role: auth.Lead, Do: svc.DeleteVM},
 		{Pattern: "GET /v1/vex", Role: auth.Viewer, Do: svc.ListVEX},
 		{Pattern: "POST /v1/vex", Role: auth.Member, Do: svc.PostVEX},
 		{Pattern: "DELETE /v1/vex/{id}", Role: auth.Member, Do: svc.DeleteVEX},
+
+		{Pattern: "POST /v1/vms/report", Role: auth.Open, Do: svc.ReportVM}, // checks the VM's own token, good for nothing else
 
 		// each checks its own secret and then acts as a Member
 		{Pattern: "POST /v1/hooks/github", Role: auth.Open, Do: svc.GitHubHook},

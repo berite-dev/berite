@@ -17,6 +17,12 @@ import (
 // tokenPrefix lets secret scanners find a leaked token.
 const tokenPrefix = "brt_"
 
+// MakeToken makes a token for what has no account, such as a VM. Its owner keeps only TokenHash of it.
+func MakeToken() string { return tokenPrefix + secret() }
+
+// TokenHash is what the database stores of a token.
+func TokenHash(token string) []byte { return digest(token) }
+
 // bearer finds who a token belongs to. An empty one belongs to nobody, whatever the settings say.
 func (s *Service) bearer(ctx context.Context, token string) (p Person, err error) {
 	if strings.HasPrefix(token, tokenPrefix) {

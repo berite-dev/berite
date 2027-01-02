@@ -70,7 +70,7 @@ const scanSchema = `{"type":"object","required":["id","status","type","created_a
 	`"id":{"type":"integer"},"path":` + strNull + `,"target":` + strNull + `,"repo":` + strNull + `,"repo_id":` + intNull +
 	`,"ref":` + strNull + `,"commit":` + strNull + `,"pr":` + intNull + `,"image":` + strNull + `,"image_digest":` + strNull +
 	`,"cloud":` + strNull + `,"cloud_accounts":{"type":["array","null"],"items":{"type":"string"}},"cloud_results":` + objNull +
-	`,"scanner":` + str + `,"type":{"enum":["scan","import","sbom","registry"]},"registry":` + objNull + `,"include_untracked":{"type":"boolean"}` +
+	`,"scanner":` + str + `,"type":{"enum":["scan","import","sbom","registry","vm"]},"registry":` + objNull + `,"include_untracked":{"type":"boolean"}` +
 	`,"status":{"enum":["queued","running","done","failed","canceled"]},"error":` + strNull +
 	`,"findings":` + intNull + `,"findings_by_kind":` + objNull + `,"new_findings":` + intNull + `,"fixed_findings":` + intNull +
 	`,"reopened_findings":` + intNull + `,"raw_findings":` + intNull + `,"dup_ratio":` + numNull +

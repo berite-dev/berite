@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # Scans
@@ -115,6 +115,7 @@ With the API, `GET /v1/scans/{id}`. The main numbers:
 | `ignore_file` | What the repository's `.beriteignore` did: `patterns` applied, findings it `ignored`, lines not applied (`gaps`). `null` without the file: see [Triage](triage.md#ignore-whole-folders-with-beriteignore) |
 | `vex` | What VEX statements did: findings they `ignored`, those `affected` or `under_investigation` kept open, and the files, documents and statements read. `null` without VEX: see [VEX](vex.md#what-a-scan-reports) |
 | `sbom` | For an SBOM import: the product, its version, the format and the number of components, see [Import an SBOM](sbom-import.md#what-an-import-reports). `null` for every other scan |
+| `vm` | For the report of a [VM](vms.md): its system, kernel and number of packages. `null` for every other scan |
 | `crypto` | For an image scan: the certificates, keys and algorithms it found, see [Crypto findings](crypto.md#with-the-api). `null` for every other scan, and when the crypto check couldn't run |
 
 Ignored findings are never counted. On our test project, the first scan merged 20 scanner reports into 10 findings (`dup_ratio` 2).
