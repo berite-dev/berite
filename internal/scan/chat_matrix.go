@@ -156,13 +156,13 @@ func (s *Service) matrixSend(ctx context.Context, cl *http.Client, room, txn, md
 	return class, msg
 }
 
-// matrixAlert posts scan scanID's alert md in the alert room, unless the room is encrypted or the bot can't join it.
-func (s *Service) matrixAlert(ctx context.Context, scanID int64, md string) (string, string) {
+// matrixAlert posts md in the alert room, unless the room is encrypted or the bot can't join it.
+func (s *Service) matrixAlert(ctx context.Context, txn, md string) (string, string) {
 	cl := s.chatClient()
 	if class, msg := s.matrixRoom(ctx, cl, s.Chat.AlertChannel); class != "" {
 		return class, msg
 	}
-	return s.matrixSend(ctx, cl, s.Chat.AlertChannel, "berite-alert-"+strconv.FormatInt(scanID, 10), md, "")
+	return s.matrixSend(ctx, cl, s.Chat.AlertChannel, txn, md, "")
 }
 
 // mxTxn is a transaction id for what Berite posts about key (an event or room id): the same key posts once a day.

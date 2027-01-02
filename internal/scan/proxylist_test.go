@@ -32,8 +32,13 @@ func playProxy(t *testing.T, dir, name, role string) (open func() []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	own, bin, tmp := proxyFolders(t, dir, name), t.TempDir(), t.TempDir()
-	for f, text := range map[string]string{"tinyproxy": "echo $$ >" + tmp + "/new && mv " + tmp + "/new " + tmp + "/pid && exec sleep 300",
+	own, bin, tmp, names := proxyFolders(t, dir, name), t.TempDir(), t.TempDir(), "/filter"
+	tinyproxy := "echo $$ >" + tmp + "/new && mv " + tmp + "/new " + tmp + "/pid && exec sleep 300"
+	if role == "feedback" { // it reads its names from a pipe, at the start and after each signal
+		names = "/has"
+		tinyproxy = strings.ReplaceAll("read_names() { cat T/pipe >T/has; }\ntrap read_names USR1\necho $$ >T/new && mv T/new T/pid\nread_names\nwhile :; do sleep 0.02; done", "T/", tmp+"/")
+	}
+	for f, text := range map[string]string{"tinyproxy": tinyproxy,
 		"grep": "kill -0 $(cat " + tmp + "/pid)"} { // the script greps /proc/net/tcp for Tinyproxy's port
 		if err := os.WriteFile(filepath.Join(bin, f), []byte("#!/bin/sh\n"+text+"\n"), 0o755); err != nil {
 			t.Fatal(err)
@@ -51,7 +56,7 @@ func playProxy(t *testing.T, dir, name, role string) (open func() []string) {
 		if pid, _ := strconv.Atoi(strings.TrimSpace(string(b))); pid == 0 || syscall.Kill(pid, 0) != nil {
 			return nil
 		}
-		f, _ := os.ReadFile(tmp + "/filter")
+		f, _ := os.ReadFile(tmp + names)
 		return strings.Fields(string(f))
 	}
 }
@@ -146,6 +151,9 @@ func proxiedScans(t *testing.T) []proxied {
 // proxyService is a worker with every proxy, whose sandboxes run as box does.
 func proxyService(t *testing.T, box Sandbox) *Service {
 	t.Helper()
+	old := reportFirst // it needs a database
+	reportFirst = func(*Service, context.Context, bool, ...string) error { return nil }
+	t.Cleanup(func() { reportFirst = old })
 	tmp := t.TempDir()
 	gh, gl, gt, err := NewGitHosts(envOf("BERITE_GITLAB_URL", "https://gitlab.example.org:8443", "BERITE_GITEA_URL", "https://gitea.example.org"))
 	if err != nil {

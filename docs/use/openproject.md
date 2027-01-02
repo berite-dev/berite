@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2027-01-02
 ---
 
 # Send to OpenProject
@@ -86,8 +86,7 @@ OpenProject suggests 30 days. When the token expires, sends fail with "OpenProje
 
 ### 3. Berite's settings
 
-1. In `.env`, add `openproject` to your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,openproject`, or `COMPOSE_PROFILES=openproject` if there is no such line yet. Don't add a second line: only the last one counts. This starts `git-api-proxy`, the worker's only way to OpenProject.
-2. Set the URL and the token:
+1. In `.env`, set the URL and the token:
 
     ```sh
     BERITE_OPENPROJECT_URL=https://openproject.example.org
@@ -95,14 +94,14 @@ OpenProject suggests 30 days. When the token expires, sends fail with "OpenProje
     ```
 
     The URL is `https://` with your OpenProject's host and, if it isn't 443, its port, with no path. OpenProject under a sub-path, such as `https://example.org/openproject`, isn't supported.
-3. If your OpenProject's certificate comes from your own certificate authority, or is self-signed, put that CA's certificate in a PEM file on the server and set its absolute path:
+2. If your OpenProject's certificate comes from your own certificate authority, or is self-signed, put that CA's certificate in a PEM file on the server and set its absolute path:
 
     ```sh
     BERITE_OPENPROJECT_CA_FILE=/etc/berite/openproject-ca.pem
     ```
 
-4. If you set your own `DATABASE_URL` for the worker instead of the one Compose builds, raise its `pool_max_conns` to at least 4: OpenProject sends get their own worker connection.
-5. Run `docker compose up -d` in Berite's folder.
+3. If you set your own `DATABASE_URL` for the worker instead of the one Compose builds, raise its `pool_max_conns` to at least 4: OpenProject sends get their own worker connection.
+4. Run `docker compose up -d` in Berite's folder.
 
 The worker reads the project list when it starts. To see whether it could, open [Integrations](integrations.md): OpenProject says **Connected** and how many projects it found. When you add Berite's user to another project later, select **Test** there, or **Refresh** in the OpenProject section of a finding.
 
@@ -144,9 +143,8 @@ All the settings are in [Configuration → OpenProject](../run/configuration.md#
 
 ## Turn it off
 
-1. In `.env`, empty `BERITE_OPENPROJECT_URL`, `BERITE_OPENPROJECT_TOKEN` and `BERITE_OPENPROJECT_CA_FILE`, and take `openproject` out of `COMPOSE_PROFILES`.
+1. In `.env`, empty `BERITE_OPENPROJECT_URL`, `BERITE_OPENPROJECT_TOKEN` and `BERITE_OPENPROJECT_CA_FILE`.
 2. Run `docker compose up -d`. The section says "Off" again. Berite keeps the links to work packages already sent, and the API still returns them, but the app doesn't show them.
-3. If `git` isn't in `COMPOSE_PROFILES` either, run `docker compose stop git-api-proxy`: `up -d` leaves running a service whose profile you turned off.
 
 ## Troubleshooting
 
@@ -164,7 +162,7 @@ The same reasons show when **Refresh** fails, after "The project list wasn't ref
 | "Berite's OpenProject user can't add work packages in this project. Give it the Member role there, then select Refresh." OpenProject adds "You are not authorized to access this resource." | `openproject_forbidden` | Berite's user isn't a Member of that project (any more). | Give the user the Member role there, or pick another project. Select **Refresh**, then **Try again**. |
 | "OpenProject refused the work package, for example for a required custom field." | `openproject_invalid` | OpenProject answered 422. Its message says which field. | Make the field optional for the project's default type, or give it a default value. |
 | "OpenProject's certificate isn't trusted." with "the OpenProject server's certificate isn't trusted: set BERITE_OPENPROJECT_CA_FILE" | `openproject_cert` | The certificate is from a CA the worker doesn't trust. | Set `BERITE_OPENPROJECT_CA_FILE` to that CA's certificate, run `docker compose up -d`. |
-| "Berite can't reach OpenProject: check the URL, and that openproject is in COMPOSE_PROFILES." | `openproject_unreachable` | The host name doesn't resolve, nothing answers, the call took more than 20 seconds, or `git-api-proxy` isn't running. The message names the cause, for example `proxyconnect tcp: … connection refused` when the proxy isn't running. | Check `BERITE_OPENPROJECT_URL`, and that `COMPOSE_PROFILES` has `openproject` (or `git`). |
+| "Berite can't reach OpenProject: check the URL, and that git-api-proxy runs." | `openproject_unreachable` | The host name doesn't resolve, nothing answers, the call took more than 20 seconds, or `git-api-proxy` isn't running. The message names the cause, for example `proxyconnect tcp: … connection refused` when the proxy isn't running. | Check `BERITE_OPENPROJECT_URL`. If `docker compose ps` doesn't list `git-api-proxy`, run `docker compose up -d`. |
 | "OpenProject answered with an error. Try again later." | `openproject_error` | OpenProject failed (a 5xx), or answered something Berite didn't expect. | Try again later; OpenProject's log says more. |
 | "The worker stopped during the send." | `interrupted` | The worker was stopped or restarted before the send finished. | Select **Try again**. Berite looks for the work package first, so this never makes a second one. |
 

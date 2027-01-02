@@ -20,6 +20,7 @@ BERITE_BLOB_DIR=$work/blobs
 SCAN_UID=$(id -u)
 SCAN_GID=$(id -g)
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
+BERITE_CONNECTION_KEY=$(openssl rand -hex 32)
 COMPOSE_PROFILES=git,cloud,artemis,registry
 EOF
 dc() { docker compose --env-file "$work/.env" "$@"; }
@@ -33,9 +34,16 @@ fi
 
 # a proxy's list (in) and its answer (out): only the worker and that proxy mount them, and neither can write the other's
 dc --profile '*' config --format json >"$work/config.json"
+# the key that opens the saved logins: whoever gets into the api must not find it there
+key=$(jq -r '.services | to_entries[] | select(.value | tostring | contains("BERITE_CONNECTION_KEY")) | .key' "$work/config.json")
+[ "$key" = worker ] || { echo "compose-check: only the worker may get BERITE_CONNECTION_KEY, not: $key" >&2; exit 1; }
+# a Git server saved in the browser works without a change in .env, so these are always on
+for s in git git-proxy git-api-proxy; do
+	jq -e --arg s $s '.services[$s] | has("profiles") | not' "$work/config.json" >/dev/null || { echo "compose-check: $s needs a profile" >&2; exit 1; }
+done
 jq -r '.services | to_entries[] | .key as $s | .value.volumes[]? | select(.source // "" | test("-proxy-(in|out)$")) |
 	"\(.source) \($s) \(if .read_only then "ro" else "rw" end)"' "$work/config.json" | sort >"$work/lists"
-for p in git-proxy cloud-proxy fetch-proxy; do
+for p in git-proxy git-api-proxy cloud-proxy fetch-proxy; do
 	printf '%s\n' "$p-in $p ro" "$p-in worker rw" "$p-out $p rw" "$p-out worker ro"
 done | sort | diff - "$work/lists" || { echo "compose-check: < is who may mount the proxies' lists, > is who does" >&2; exit 1; }
 
@@ -50,7 +58,7 @@ if grep -vE ' (running|exited) 0$' "$work/ps"; then echo "compose-check: the con
 
 # The worker's part, as its user in its volumes: a list, the proxy's answer, an empty list
 image=$(jq -r '.services["git-proxy"].image' "$work/config.json")
-for p in git-proxy cloud-proxy fetch-proxy; do
+for p in git-proxy git-api-proxy cloud-proxy fetch-proxy; do
 	in=$(jq -r --arg v "$p-in" '.volumes[$v].name' "$work/config.json") out=$(jq -r --arg v "$p-out" '.volumes[$v].name' "$work/config.json")
 	docker run --rm --network none --user "$(id -u):$(id -g)" -v "$in:/in" -v "$out:/out:ro" --entrypoint sh "$image" -euc '
 		echo "1 $(($(date +%s) + 60))" >/in/new && echo "host registry.example.test:443" >>/in/new && mv /in/new /in/list

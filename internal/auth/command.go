@@ -28,8 +28,8 @@ func (s *Service) Command(ctx context.Context, args []string, out io.Writer) err
 		return s.signOutEverybody(ctx, out)
 	case strings.HasPrefix(name, "-"):
 		return errUsage
-	case !validName(name):
-		return errName
+	case !ValidName(name):
+		return ErrName
 	default:
 		return s.makeAdmin(ctx, name, out)
 	}

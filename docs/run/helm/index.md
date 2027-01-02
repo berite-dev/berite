@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Run on Kubernetes
@@ -19,7 +19,7 @@ The chart was tested on two local clusters: minikube (Kubernetes 1.35.12, contai
 | `worker` | Deployment `berite-worker`, one replica. Its init containers `db-init` and `migrate` create the database roles and update the schema on every start. |
 | Database | StatefulSet `berite-postgres`, PostgreSQL 19, with claim `pg19-berite-postgres-0`. Or your own PostgreSQL. |
 | `dbupdate` | CronJob `berite-dbupdate`, daily. |
-| Proxies | Deployment `berite-<name>` and Service `<name>` for `git-proxy`, `git-api-proxy`, `cloud-proxy` and `ai-proxy`. All four always run, but let through [only what your values and the running scan need](../outbound.md#on-kubernetes). |
+| Proxies | Deployment `berite-<name>` and Service `<name>` for `git-proxy`, `git-api-proxy`, `cloud-proxy` and `ai-proxy`. All four always run, but let through [only what your settings, saved logins and the running scan need](../outbound.md#on-kubernetes). |
 | Scanners | One pod per scanner run, named `berite-sbx-w-…` (or `berite-sbx-d-…` for `dbupdate`), deleted when it ends. |
 | Data | Claims `berite-blobs` (scan results and the proxies' lists, 20 Gi) and `berite-vulndb` (vulnerability data, 10 Gi). |
 

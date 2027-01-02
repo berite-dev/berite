@@ -258,7 +258,7 @@ test('Gitea: provider row, column, URL hint, twin names and #n pull requests com
   await expect(page.locator('dt', { hasText: 'Pull request' }).locator('+ dd')).toHaveText('#12');
   await axe0(page, 'Gitea PR scan');
   await page.goto('/app/#/scans/14');
-  await expect(page.locator('main')).toContainText('BERITE_GITEA_TOKEN');
+  await expect(page.locator('main')).toContainText('a private repository also needs a login that may read it. An Admin sets it under Integrations.');
 
   await page.goto('/app/#/findings?view=all');
   await expect(page.locator('tr[data-id="1"]')).toContainText(/acme\/app #12\s·\sGitea/);

@@ -518,9 +518,15 @@ html:has(.bar p:not(:empty)), .detail:has(.bar p:not(:empty)) { scroll-padding-b
 .warn { color: var(--text); font-weight: 500; }
 .repos tbody tr { cursor: default; }
 .repos .name { display: block; font-weight: 500; }
+.repos :is(.name, .path) { white-space: normal; overflow-wrap: anywhere; } /* a long address wraps, so Remove isn't cut off */
 .repos .c-dir { width: 28%; }
-.repos td.actions { white-space: nowrap; text-align: right; }
+.repos td.actions { display: table-cell; white-space: nowrap; text-align: right; }
 .repos td.actions .btn + .btn { margin-left: 8px; }
+@container list (max-width: 600px) { /* beside the open menu: stacked, as on the phone, so Remove isn't cut off */
+  .repos td.actions { white-space: normal; }
+  .repos td.actions .btn { display: flex; width: 100%; }
+  .repos td.actions .btn + .btn { margin: 8px 0 0; }
+}
 .rowform-row td { background: var(--raised); }
 .rowform { display: grid; grid-template-columns: auto minmax(160px, 280px) auto auto; justify-content: start; align-items: center; gap: 4px 8px; }
 .rowform label { color: var(--muted); }
@@ -630,8 +636,8 @@ progress:indeterminate { animation: prog-wait 1.2s ease-in-out infinite alternat
 /* ---------- Integrations: cards by state and section, and the chosen one's panel docked at the window's edge ---------- */
 .ints.with-side { display: grid; grid-template-columns: minmax(0, 1fr) 400px; }
 .ints-list { min-width: 0; container: ints / inline-size; }
-.tools { display: flex; gap: 12px 16px; }
-.search { position: relative; flex: 0 1 260px; min-width: 150px; }
+.tools { display: flex; flex-wrap: wrap; gap: 12px 16px; } /* wide text spacing: the filter gets its own row instead of running under the panel */
+.search { position: relative; flex: 1 1 150px; max-width: 260px; }
 .search svg { position: absolute; left: 10px; top: 8px; width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; }
 .search .input { width: 100%; padding-left: 36px; }
 .search .input::placeholder { color: var(--muted); opacity: 1; }
@@ -680,6 +686,25 @@ progress:indeterminate { animation: prog-wait 1.2s ease-in-out infinite alternat
 .side-steps ol li { position: relative; padding-left: 24px; counter-increment: step; }
 .side-steps ol li > p { white-space: pre-line; } /* the registry's steps have a line per server */
 .side-steps ol li::before { content: counter(step) "."; position: absolute; left: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* a Git server saved here: what is known of it, each with the link that changes it at the right */
+.git .side-head h3 { min-width: 0; }
+.git .side-head h3 .link { font-weight: 600; text-align: left; }
+.git .facts dd { display: flex; justify-content: space-between; gap: 12px; }
+.git .facts .link, .git .side-head > .link { flex: none; min-height: 24px; }
+.git .facts dt { line-height: 24px; }
+.git .facts dd > * { line-height: 24px; }
+.git .side-acts .btn:last-child:not(:first-child) { margin-left: auto; } /* Delete stands apart */
+.side-steps > * + :is(p, div, form) { margin-top: 8px; }
+.side-steps.side-acts > .btn { margin-top: 0; }
+.env-lines:not(:empty) { margin-top: 12px; }
+.env-lines ul { margin-top: 4px; }
+.fields p:not(.hint) + label { margin-top: 8px; }
+.fields summary { width: fit-content; min-height: 24px; color: var(--brand); line-height: 24px; cursor: pointer; }
+@media (max-width: 700px) {
+  .git .side-head .link, .fields summary { min-height: 44px; line-height: 44px; }
+  .git .facts dt, .git .facts dd > * { padding-block: 10px; }
+}
+.fields details > :is(label, .input, .hint) { display: block; margin-top: 8px; }
 .copy { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; padding: 8px; border-radius: var(--radius); background: var(--raised); }
 .copy pre { flex: 1; min-width: 0; margin: 0; padding: 4px; font: 13px/20px var(--mono); white-space: pre-wrap; }
 .copy .btn { height: 28px; padding: 0 10px; font-size: var(--fs-small); }
@@ -687,9 +712,9 @@ progress:indeterminate { animation: prog-wait 1.2s ease-in-out infinite alternat
 /* the search and the filter: one row, or each a full row of even cells */
 @container ints (max-width: 735px) {
   .tools { flex-direction: column; }
-  .search { flex: none; }
+  .search { flex: none; max-width: none; }
   .tools .seg { display: grid; grid-template-columns: repeat(5, auto); gap: 1px; overflow: hidden; background: var(--control); }
-  .tools .seg button { padding: 0 4px; border: 0; border-radius: 0; background: var(--surface); }
+  .tools .seg button { height: auto; min-height: 32px; padding: 0 4px; white-space: normal; border: 0; border-radius: 0; background: var(--surface); }
   .tools .seg button[aria-pressed="true"], .tools .seg button:hover { background: var(--raised); }
 }
 @container ints (max-width: 559px) {
@@ -702,10 +727,12 @@ progress:indeterminate { animation: prog-wait 1.2s ease-in-out infinite alternat
   .ints.with-side { display: block; }
   .with-side .ints-list > :not(.title-row) { display: none; }
   .with-side .title-row { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* the page keeps its h1 for screen readers */
+  .with-side .title-row .btn { display: none; } /* Users' "New account": what nobody sees must not take the focus */
   .side { position: static; height: auto; min-height: 100svh; margin-left: calc(-1 * var(--pad)); padding-inline: var(--pad); border: 0; }
 }
 @media (max-width: 700px) {
-  .search .input, .tools .seg button { height: 44px; }
+  .search .input { height: 44px; }
+  .tools .seg button { min-height: 44px; }
   .search svg { top: 13px; }
   .card-top .btn, .copy .btn { height: 44px; padding: 0 14px; }
   .copy pre { padding-block: 12px; } /* one line stands level with its button */
@@ -861,7 +888,7 @@ progress:indeterminate { animation: prog-wait 1.2s ease-in-out infinite alternat
   .log .c-who { width: 46%; padding-left: 16px; }
 }
 @media (max-width: 700px) {
-  .fields .input, .fields .btn { min-height: 44px; }
+  .fields .input, .fields .btn, .side .actions .btn { min-height: 44px; }
   .log-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .log-filters .filter { display: grid; gap: 4px; }
 }

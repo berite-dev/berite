@@ -23,29 +23,33 @@ type destination struct {
 }
 
 // outbound lists every destination for this config: dbupdate's hosts (always: it is how the vuln data arrives;
-// air-gapped installs copy the DB dir in instead), each Git provider's clone host (always: git-proxy's clone role lets
-// public clones through without a token; the api can't see COMPOSE_PROFILES), its API host when the worker has
-// its token (feedback role), the API hosts of each configured cloud provider and the DAST targets.
+// air-gapped installs copy the DB dir in instead), each Git server's clone host (also without a token: public clones), its
+// API host when the worker has its token (git-api-proxy's list), the API hosts of each configured cloud provider and the DAST targets.
 // Built from the same values the proxies are configured from, never a hand-kept list: vulnDBHosts is dbupdate's
-// redirect allow-list, Git hosts are BERITE_GITLAB_URL's and BERITE_GITEA_URL's, cloud hosts come from ParseClouds
+// redirect allow-list, Git hosts are gitHosts, cloud hosts come from ParseClouds
 // via the worker; TestOutboundProxies checks them against deploy/git-proxy/entrypoint.sh.
 func outbound(gitTokens map[string]bool, gitHosts []GitHost, clouds map[string][]string, dast []string) []destination {
 	out := []destination{}
 	for _, h := range vulnDBHosts {
 		out = append(out, destination{Host: h, Feature: "vulnerability data update (berite dbupdate)"})
 	}
+	git := func(host, feature string) {
+		if d := (destination{Host: host, Feature: feature}); !slices.Contains(out, d) { // one server may have two logins
+			out = append(out, d)
+		}
+	}
 	for _, g := range gitHosts {
 		if g.Host == "" { // Gitea without BERITE_GITEA_URL
 			continue
 		}
 		name := providerNames[g.Name]
-		if !gitTokens[g.Name] {
-			out = append(out, destination{Host: g.Host, Feature: name + " repo scans (public clones, when COMPOSE_PROFILES has git)"})
+		if g.conn == nil && !gitTokens[g.Name] || g.conn != nil && !g.conn.LoginSet {
+			git(g.Host, name+" repo scans (public clones)")
 			continue
 		}
-		out = append(out, destination{Host: g.Host, Feature: name + " repo scans (clone, API, PR/MR feedback)"})
-		if u, err := url.Parse(g.API); err == nil && u.Host != g.Host {
-			out = append(out, destination{Host: u.Host, Feature: name + " repo scans (clone, API, PR/MR feedback)"})
+		git(g.Host, name+" repo scans (clone, API, PR/MR feedback)")
+		if u, err := url.Parse(g.API); err == nil {
+			git(u.Host, name+" repo scans (clone, API, PR/MR feedback)")
 		}
 	}
 	for _, p := range cloudNames {
@@ -127,12 +131,16 @@ func (s *Service) Outbound(w http.ResponseWriter, r *http.Request) {
 		rows, _ = s.Pool.Query(r.Context(), "SELECT name, hosts FROM cloud_provider WHERE configured")
 		_, err = pgx.ForEachRow(rows, []any{&name, &hosts}, func() error { clouds[name] = slices.Clone(hosts); return nil })
 	}
+	var hosts []GitHost
+	if err == nil {
+		hosts, err = s.gitHosts(r.Context())
+	}
 	if err != nil {
 		slog.Error("outbound", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	dests := outbound(tokens, []GitHost{s.GitHub, s.GitLab, s.Gitea}, clouds, s.DASTTargets)
+	dests := outbound(tokens, hosts, clouds, s.DASTTargets)
 	if u, err := url.Parse(s.AI.BaseURL); err == nil && s.AI.Enabled() {
 		dests = append(dests, destination{Host: u.Host, Feature: "AI assist (BERITE_AI_BASE_URL)"})
 	}

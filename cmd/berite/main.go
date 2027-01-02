@@ -1,7 +1,8 @@
 // Command berite is the single Berite binary. Roles:
 //
 //	berite api          HTTP server: landing page, /v1 API, /mcp (BERITE_MCP), /metrics (BERITE_METRICS_TOKEN)
-//	berite worker       runs queued scan jobs in Docker sandboxes
+//	berite worker       runs queued scan jobs in Docker sandboxes; --new-key <name>, for a BERITE_CONNECTION_KEY that is
+//	                    lost: deletes the saved logins that the new one, with this name, doesn't open, then exits
 //	berite all          api + worker in one process (single-node dev)
 //	berite docker-guard the only process with the Docker socket: serves the calls internal/docker makes on
 //	                    BERITE_GUARD_SOCKET (worker) and BERITE_GUARD_DBUPDATE_SOCKET (dbupdate) and checks every
@@ -12,7 +13,8 @@
 //	                    Kubernetes has passed its sandbox self-checks (/run/berite/ready exists)
 //	berite migrate      applies the embedded migrations, then exits; run it as the owner role
 //	berite admin        for whoever has a shell in the api's container: makes an Admin and prints a one-time link,
-//	                    lists the accounts and tokens (--list), signs everybody out and ends all tokens (--signout)
+//	                    lists the accounts, tokens and connections (--list), signs everybody out and ends all tokens
+//	                    (--signout)
 //	berite dbupdate     downloads the vulnerability DBs, the Trivy checks bundle and the DAST data (Nuclei templates, a
 //	                    ZAP add-on) into BERITE_VULNDB_DIR, then exits; the only step with network
 //	                    (grype.anchore.io, osv-vulnerabilities.storage.googleapis.com, ghcr.io +
@@ -47,6 +49,7 @@ import (
 
 	"github.com/berite-dev/berite/internal/ai"
 	"github.com/berite-dev/berite/internal/auth"
+	"github.com/berite-dev/berite/internal/connect"
 	"github.com/berite-dev/berite/internal/db"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/dockerguard"
@@ -101,6 +104,13 @@ func main() {
 		}
 		return
 	}
+	if role == "worker" && len(os.Args) > 2 {
+		if err := newKey(ctx, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	var err error
 	if role == "docker-guard" {
 		err = dockerGuard(ctx)
@@ -137,7 +147,35 @@ func admin(ctx context.Context, args []string) error {
 	}
 	accounts := auth.New(pool, cmp.Or(address, auth.DefaultAddress))
 	accounts.SharedToken = strings.TrimSpace(os.Getenv("BERITE_API_TOKEN")) // --list says whether it is on
-	return accounts.Command(ctx, args, os.Stdout)
+	if err := accounts.Command(ctx, args, os.Stdout); err != nil || args[0] != "--list" {
+		return err
+	}
+	return connect.Print(ctx, pool, os.Stdout)
+}
+
+// newKey is `berite worker --new-key <name>`. On Kubernetes the worker's pod runs it at each start while worker.newKey is
+// set, so a name that isn't the key's is no error: it deletes nothing, and the worker says what is wrong.
+func newKey(ctx context.Context, args []string) error {
+	if len(args) != 2 || args[0] != "--new-key" || args[1] == "" {
+		return errors.New("usage: berite worker [--new-key <name of the new BERITE_CONNECTION_KEY>]")
+	}
+	keys, err := connect.NewKeys(os.Getenv("BERITE_CONNECTION_KEY"))
+	if err != nil {
+		return err
+	}
+	pool, err := db.Open(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := db.Wait(ctx, pool, 2*time.Second); err != nil {
+		return err
+	}
+	said, err := keys.Forget(ctx, pool, args[1])
+	if err == nil {
+		fmt.Println(said)
+	}
+	return err
 }
 
 // publicURL is BERITE_PUBLIC_URL without a / at the end; "" = not set.
@@ -297,6 +335,24 @@ func run(ctx context.Context, role string) error {
 		if err := scan.RegistryLogin(os.Getenv, &svc.Registry); err != nil {
 			return err
 		}
+		svc.Worker, svc.APIProxy = true, os.Getenv("HTTPS_PROXY")
+		if svc.Keys, err = connect.NewKeys(os.Getenv("BERITE_CONNECTION_KEY")); err != nil {
+			return err
+		}
+		// Before it changes or uses anything: with a wrong key it must not act like a new install.
+		if err := svc.Keys.Start(ctx, pool); err != nil {
+			return err
+		}
+		envs, err := svc.EnvLogins(os.Getenv)
+		if err != nil {
+			return err
+		}
+		if err := svc.Keys.TakeOver(ctx, pool, envs); err != nil {
+			return fmt.Errorf("save the logins from .env as connections: %w", err)
+		}
+		if err := svc.ReportEnv(ctx); err != nil {
+			return fmt.Errorf("report the addresses in .env: %w", err)
+		}
 		svc.GitNetwork, svc.CloneDir, svc.ProxyDir = env("BERITE_GIT_NETWORK", "berite_git"), cloneDir, proxyDir
 		if svc.RepoMaxBytes, err = strconv.ParseInt(env("BERITE_REPO_MAX_BYTES", "2147483648"), 10, 64); err != nil || svc.RepoMaxBytes < 1 {
 			return errors.New("BERITE_REPO_MAX_BYTES: want the largest repo tree to scan in bytes, an integer >= 1 (default 2147483648 = 2 GiB)")
@@ -404,8 +460,12 @@ func run(ctx context.Context, role string) error {
 		// own worker: a click or an alert never waits behind a scan or an AI call.
 		opw := &queue.Worker{Pool: pool, Handlers: map[string]queue.Handler{scan.OpenProjectSendJob: svc.RunOpenProjectSend,
 			scan.OpenProjectProjectsJob: svc.RunOpenProjectProjects, scan.ChatAlertJob: svc.RunChatAlert,
-			scan.TaigaSendJob: svc.RunTaigaSend, scan.TaigaProjectsJob: svc.RunTaigaProjects, scan.FeedbackJob: svc.RunFeedback}, Lease: 2 * time.Minute}
-		wg.Go(func() { opw.Run(ctx) })
+			scan.TaigaSendJob: svc.RunTaigaSend, scan.TaigaProjectsJob: svc.RunTaigaProjects, scan.FeedbackJob: svc.RunFeedback,
+			connect.TestJob: svc.RunConnectionTest}, Lease: 2 * time.Minute}
+		wg.Go(func() {
+			svc.FollowConnections(ctx) // git-api-proxy is open then, or had 10 s
+			opw.Run(ctx)
+		})
 		svc.CheckTokens(ctx)                     // on their own: a git server that hangs holds up nothing
 		wg.Go(func() { svc.RunBeat(ctx) })       // the api tells a running worker from one that can't start
 		wg.Go(func() { svc.RunRescans(ctx) })    // returns at once when BERITE_RESCAN_INTERVAL is empty
@@ -422,6 +482,7 @@ func run(ctx context.Context, role string) error {
 						slog.Error("fail stale scans", "err", err)
 					}
 					failStaleRequests(ctx, svc)
+					svc.FollowConnections(ctx)
 					if n, err := svc.DeleteOldPRFindings(ctx); err != nil && ctx.Err() == nil {
 						slog.Error("delete old PR findings", "err", err)
 					} else if n > 0 {

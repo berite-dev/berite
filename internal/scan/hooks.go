@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/berite-dev/berite/internal/auth"
+	"github.com/berite-dev/berite/internal/connect"
 	"github.com/berite-dev/berite/internal/web"
 )
 
@@ -35,9 +36,44 @@ var (
 
 var providerNames = map[string]string{"github": "GitHub", "gitlab": "GitLab", "gitea": "Gitea"}
 
+// sender is the server that a webhook's address and secret speak for. It can only touch that one's repositories.
+type sender struct {
+	kind string // github | gitlab | gitea
+	name string // for the log
+	conn int64  // the connection's number in /v1/hooks/c/{id}; 0 = an old address, one per kind, with its secret in .env
+}
+
+func oldSender(kind string) sender { return sender{kind: kind, name: providerNames[kind]} }
+
 // asHook is r of a webhook that proved its secret: from here on it acts as a Member.
-func asHook(r *http.Request, provider string) *http.Request {
-	return r.WithContext(auth.With(r.Context(), auth.Person{Name: "webhook " + providerNames[provider], Role: "member", Via: "webhook"}))
+func asHook(r *http.Request, from sender) *http.Request {
+	return r.WithContext(auth.With(r.Context(), auth.Person{Name: "webhook " + from.name, Role: "member", Via: "webhook"}))
+}
+
+// ConnectionHook handles POST /v1/hooks/c/{id}, the webhook address of one connection: as GitHubHook, GitLabHook or
+// GiteaHook, whichever the connection is. 404 without a connection or a secret (connect's NewHook).
+func (s *Service) ConnectionHook(w http.ResponseWriter, r *http.Request) {
+	var from sender
+	var hash []byte
+	var secret *string
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		err = pgx.ErrNoRows
+	} else {
+		err = s.Pool.QueryRow(r.Context(), `SELECT c.id, c.kind, c.name, h.hash, h.secret FROM connection_hook h JOIN connection c ON c.id = h.connection_id WHERE c.id = $1`, id).
+			Scan(&from.conn, &from.kind, &from.name, &hash, &secret)
+	}
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	case err != nil:
+		slog.Error("webhook", "connection", id, "err", err)
+		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+	case from.kind == "gitlab":
+		s.tokenHook(w, r, from, hash)
+	default:
+		s.signedHook(w, r, from, deref(secret))
+	}
 }
 
 // GitHubHook handles POST /v1/hooks/github. 404 while BERITE_GITHUB_WEBHOOK_SECRET is unset; 401 unless
@@ -46,7 +82,7 @@ func asHook(r *http.Request, provider string) *http.Request {
 // → a scan of the head sha that posts feedback; closed (also merged) → its open findings fixed, once per delivery.
 // Anything else, and events for repos that are not registered, → 204. A scan → 202 {"id"}; the scan runs async.
 func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
-	s.signedHook(w, r, "github", s.GitHubSecret, "X-Hub-Signature-256", "sha256=", "X-GitHub-Event")
+	s.signedHook(w, r, oldSender("github"), s.GitHubSecret)
 }
 
 // GiteaHook handles POST /v1/hooks/gitea like GitHubHook (Gitea's payloads are GitHub's shape): X-Gitea-Signature is
@@ -54,18 +90,59 @@ func (s *Service) GitHubHook(w http.ResponseWriter, r *http.Request) {
 // on a PR is action synchronized, a retarget edited with changes.ref. Forgejo (a Gitea fork) uses this route too: it
 // sends the same payloads and X-Gitea-* copies of its own X-Forgejo-* headers, which are read when those are missing.
 func (s *Service) GiteaHook(w http.ResponseWriter, r *http.Request) {
-	sig, event := "X-Gitea-Signature", "X-Gitea-Event"
-	if r.Header.Get(sig) == "" {
-		sig = "X-Forgejo-Signature"
-	}
-	if r.Header.Get(event) == "" {
-		event = "X-Forgejo-Event"
-	}
-	s.signedHook(w, r, "gitea", s.GiteaSecret, sig, "", event)
+	s.signedHook(w, r, oldSender("gitea"), s.GiteaSecret)
 }
 
-// signedHook is a webhook whose body is signed with HMAC-SHA256: sigHeader = sigPrefix + its hex digest.
-func (s *Service) signedHook(w http.ResponseWriter, r *http.Request, provider, secret, sigHeader, sigPrefix, eventHeader string) {
+// repoSQL (a hookRepo's args) is the registered repository that an event is about: on the server that sent it, and with
+// that connection. Another connection's repository there has a login that this sender knows nothing of.
+const repoSQL = `SELECT id, url FROM repo WHERE lower(url) = ANY($1) AND provider = $2 AND connection_id IS NOT DISTINCT FROM $3`
+
+// hookRepo returns repoSQL's args for an event about repo (its address, or for Gitea its full name); nil = it isn't on the
+// server that sent it. An old address speaks for the server in .env, or for the connection that was saved from it, whose
+// lines may be gone by now, as long as that has the same address.
+func (s *Service) hookRepo(ctx context.Context, from sender, repo string) ([]any, error) {
+	id, address := from.conn, ""
+	if id == 0 {
+		var err error
+		if id, address, err = connect.TakenOver(ctx, s.Pool, from.kind); err != nil {
+			return nil, err
+		}
+	}
+	hosts, conn := s.envHosts(map[string]bool{from.kind: id == 0}), (*int64)(nil)
+	if id != 0 {
+		conn = &id
+		all, err := connect.Shown(ctx, s.Pool)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range all {
+			if c.ID == id && (address == "" || address == c.Settings["address"]) {
+				hosts = append(hosts, savedHost(c))
+			}
+		}
+	}
+	if from.kind == "gitea" && len(hosts) > 0 {
+		repo = hosts[0].Web + "/" + repo
+	}
+	h, canon, err := parseRepo(hosts, repo)
+	if err != nil {
+		return nil, nil // not a repository that Berite could have registered
+	}
+	return []any{spellings(h, canon), from.kind, conn}, nil
+}
+
+// signedHook is a webhook whose body is signed with HMAC-SHA256 (GitHub, Gitea, Forgejo).
+func (s *Service) signedHook(w http.ResponseWriter, r *http.Request, from sender, secret string) {
+	sigHeader, sigPrefix, eventHeader := "X-Hub-Signature-256", "sha256=", "X-GitHub-Event"
+	if from.kind == "gitea" {
+		sigHeader, sigPrefix, eventHeader = "X-Gitea-Signature", "", "X-Gitea-Event"
+		if r.Header.Get(sigHeader) == "" {
+			sigHeader = "X-Forgejo-Signature"
+		}
+		if r.Header.Get(eventHeader) == "" {
+			eventHeader = "X-Forgejo-Event"
+		}
+	}
 	if secret == "" {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
@@ -80,7 +157,7 @@ func (s *Service) signedHook(w http.ResponseWriter, r *http.Request, provider, s
 		web.JSON(w, http.StatusUnauthorized, map[string]string{"error": "bad signature"})
 		return
 	}
-	r = asHook(r, provider)
+	r = asHook(r, from)
 	var ev struct {
 		Ref, After, Action string
 		Deleted            bool
@@ -102,27 +179,27 @@ func (s *Service) signedHook(w http.ResponseWriter, r *http.Request, provider, s
 	}
 	repo := ev.Repository.HTMLURL
 	// Gitea builds html_url from the host the request that caused the event came in on (a PR opened through its API
-	// on an IP has http://<ip>/…), so a Gitea repo is its full_name on BERITE_GITEA_URL's host; parseRepo checks it.
-	if provider == "gitea" {
-		repo = "https://" + s.Gitea.Host + "/" + ev.Repository.FullName
+	// on an IP has http://<ip>/…), so a Gitea repo is its full_name on its server; hookRepo checks it.
+	if from.kind == "gitea" {
+		repo = ev.Repository.FullName
 	}
 	// Each provider sends only its own words (GitHub synchronize/changes.base, Gitea synchronized/changes.ref), so
 	// accepting both from either changes nothing; a deleted branch has no `deleted` on Gitea, only a zero sha.
 	switch r.Header.Get(eventHeader) {
 	case "push":
 		if deleted := ev.Deleted || ev.After != "" && strings.Trim(ev.After, "0") == ""; !deleted && ev.Ref == "refs/heads/"+ev.Repository.DefaultBranch {
-			s.hookScan(w, r, body, provider, repo, ev.After, nil, "", false)
+			s.hookScan(w, r, body, from, repo, ev.After, nil, "", false)
 			return
 		}
 	case "pull_request":
 		if ev.Action == "closed" {
-			s.hookClose(w, r, body, provider, repo, ev.Number)
+			s.hookClose(w, r, body, from, repo, ev.Number)
 			return
 		}
 		// edited with a new target branch = the PR was retargeted: rescan against the new target's file
 		retarget := ev.Action == "edited" && (set(ev.Changes.Base) || set(ev.Changes.Ref))
 		if a := ev.Action; a == "opened" || a == "synchronize" || a == "synchronized" || a == "reopened" || retarget {
-			s.hookScan(w, r, body, provider, repo, ev.PullRequest.Head.SHA, &ev.Number, ev.PullRequest.Base.Ref, retarget)
+			s.hookScan(w, r, body, from, repo, ev.PullRequest.Head.SHA, &ev.Number, ev.PullRequest.Base.Ref, retarget)
 			return
 		}
 	}
@@ -142,11 +219,17 @@ func (s *Service) GitLabHook(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Gitlab-Token")), []byte(s.GitLabSecret)) != 1 {
+	hash := sha256.Sum256([]byte(s.GitLabSecret))
+	s.tokenHook(w, r, oldSender("gitlab"), hash[:])
+}
+
+// tokenHook is a webhook that sends its secret along (GitLab); hash is the secret's SHA-256.
+func (s *Service) tokenHook(w http.ResponseWriter, r *http.Request, from sender, hash []byte) {
+	if sum := sha256.Sum256([]byte(r.Header.Get("X-Gitlab-Token"))); subtle.ConstantTimeCompare(sum[:], hash) != 1 {
 		web.JSON(w, http.StatusUnauthorized, map[string]string{"error": "bad token"})
 		return
 	}
-	r = asHook(r, "gitlab")
+	r = asHook(r, from)
 	body, ok := hookBody(w, r)
 	if !ok {
 		return
@@ -176,18 +259,18 @@ func (s *Service) GitLabHook(w http.ResponseWriter, r *http.Request) {
 	switch r.Header.Get("X-Gitlab-Event") {
 	case "Push Hook":
 		if ev.CheckoutSHA != "" && ev.Ref == "refs/heads/"+ev.Project.DefaultBranch {
-			s.hookScan(w, r, body, "gitlab", ev.Project.WebURL, ev.CheckoutSHA, nil, "", false)
+			s.hookScan(w, r, body, from, ev.Project.WebURL, ev.CheckoutSHA, nil, "", false)
 			return
 		}
 	case "Merge Request Hook":
 		if a := ev.Attrs.Action; a == "close" || a == "merge" {
-			s.hookClose(w, r, body, "gitlab", ev.Project.WebURL, ev.Attrs.IID)
+			s.hookClose(w, r, body, from, ev.Project.WebURL, ev.Attrs.IID)
 			return
 		}
 		// update with changes.target_branch = the MR was retargeted: rescan against the new target's file
 		retarget := ev.Attrs.Action == "update" && ev.Changes.TargetBranch != nil
 		if a := ev.Attrs.Action; a == "open" || a == "reopen" || a == "update" && ev.Attrs.OldRev != "" || retarget {
-			s.hookScan(w, r, body, "gitlab", ev.Project.WebURL, ev.Attrs.LastCommit.ID, &ev.Attrs.IID, ev.Attrs.TargetBranch, retarget)
+			s.hookScan(w, r, body, from, ev.Project.WebURL, ev.Attrs.LastCommit.ID, &ev.Attrs.IID, ev.Attrs.TargetBranch, retarget)
 			return
 		}
 	}
@@ -237,19 +320,24 @@ func hookBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 // duplicate and fixes nothing, so it can't fix a reopened PR/MR's findings again.
 // shortcut: a scan already saving its results can't be canceled and saves its findings open again; fix them after
 // it if that shows up.
-func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte, provider, webURL string, pr int) {
-	h, canon, err := s.parseRepo(webURL)
-	if err != nil || h.Name != provider || pr < 1 {
+func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte, from sender, repo string, pr int) {
+	which, err := s.hookRepo(r.Context(), from, repo)
+	if err != nil {
+		slog.Error("webhook", "provider", from.kind, "connection", from.conn, "err", err)
+		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return
+	}
+	if which == nil || pr < 1 {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	delivery, sum := hookKey(r, provider, body)
+	delivery, sum := hookKey(r, from.kind, body)
 	var fixed, repoID int64
 	var url string
 	errSeen := errors.New("seen")
 	err = auth.Change(r.Context(), s.Pool, func(tx pgx.Tx) (l auth.Line, err error) {
 		// a repo Berite doesn't know: nothing, not even the delivery's row (ErrNoRows → 204)
-		err = tx.QueryRow(r.Context(), `SELECT id, url FROM repo WHERE lower(url) = lower($1) AND provider = $2`, canon, provider).Scan(&repoID, &url)
+		err = tx.QueryRow(r.Context(), repoSQL, which...).Scan(&repoID, &url)
 		if err != nil {
 			return l, err
 		}
@@ -257,8 +345,8 @@ func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte,
 			return l, err
 		}
 		// the unique keys make this the seen check too, also for two copies at once
-		tag, err := tx.Exec(r.Context(), `INSERT INTO hook_delivery (provider, delivery, body_sha256) VALUES ($1, $2, $3)
-			ON CONFLICT DO NOTHING`, provider, delivery, sum[:])
+		tag, err := tx.Exec(r.Context(), `INSERT INTO hook_delivery (provider, connection_id, delivery, body_sha256) VALUES ($1, $2, $3, $4)
+			ON CONFLICT DO NOTHING`, from.kind, from.conn, delivery, sum[:])
 		if err == nil && tag.RowsAffected() == 0 {
 			return l, errSeen
 		}
@@ -284,15 +372,15 @@ func (s *Service) hookClose(w http.ResponseWriter, r *http.Request, body []byte,
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case errors.Is(err, errSeen):
-		slog.Info("webhook delivery already seen", "provider", provider, "pr", pr)
+		slog.Info("webhook delivery already seen", "provider", from.kind, "connection", from.conn, "pr", pr)
 		web.JSON(w, http.StatusAccepted, map[string]any{"status": "duplicate"})
 		return
 	case err != nil:
-		slog.Error("webhook close", "provider", provider, "err", err)
+		slog.Error("webhook close", "provider", from.kind, "connection", from.conn, "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	slog.Info("webhook PR closed", "provider", provider, "fixed", fixed)
+	slog.Info("webhook PR closed", "provider", from.kind, "connection", from.conn, "fixed", fixed)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -349,7 +437,7 @@ func hookKey(r *http.Request, provider string, body []byte) (*string, [32]byte) 
 	return delivery, sha256.Sum256(body)
 }
 
-// hookScan enqueues a scan for the registered repo at webURL (204 if there is none) and answers 202: of the PR/MR's
+// hookScan enqueues a scan for the registered repo that hookRepo finds (204 if there is none) and answers 202: of the PR/MR's
 // head sha, or of HEAD for a push to the default branch (main may move on before the worker gets there, and a sha
 // left behind would be a stale <repo>@<sha> copy). A delivery seen in the last hookWindow (same delivery id or same
 // body) answers 202 with the scan it got then, whatever that scan's state (replays after the scan finished). A
@@ -359,9 +447,14 @@ func hookKey(r *http.Request, provider string, body []byte) (*string, [32]byte) 
 // scans of other commits, which are stale. base: a
 // PR/MR's target branch ("" = the default branch), checked like a ref. retarget: the event changed that target, so a
 // queued or running scan of the sha (against the old target's file) is not reused and a queued one is canceled.
-func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, provider, webURL, sha string, pr *int, base string, retarget bool) {
-	h, canon, err := s.parseRepo(webURL)
-	if err != nil || h.Name != provider {
+func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, from sender, repo, sha string, pr *int, base string, retarget bool) {
+	which, err := s.hookRepo(r.Context(), from, repo)
+	if err != nil {
+		slog.Error("webhook", "provider", from.kind, "connection", from.conn, "err", err)
+		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return
+	}
+	if which == nil {
 		w.WriteHeader(http.StatusNoContent) // not a repo Berite could have registered
 		return
 	}
@@ -373,26 +466,25 @@ func (s *Service) hookScan(w http.ResponseWriter, r *http.Request, body []byte, 
 	if pr == nil {
 		ref = "HEAD"
 	}
-	delivery, sum := hookKey(r, provider, body)
-	repoID, id, _, err := s.hookQueue(r.Context(), "hook.scan", provider, delivery, sum, ref, pr, base, retarget,
-		`SELECT id, url FROM repo WHERE lower(url) = lower($1) AND provider = $2`, canon, provider)
+	delivery, sum := hookKey(r, from.kind, body)
+	repoID, id, _, err := s.hookQueue(r.Context(), "hook.scan", from, delivery, sum, ref, pr, base, retarget, repoSQL, which...)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case errors.Is(err, errHookSeen):
-		slog.Info("webhook delivery already seen", "provider", provider, "repo", repoID, "scan", id)
+		slog.Info("webhook delivery already seen", "provider", from.kind, "connection", from.conn, "repo", repoID, "scan", id)
 		web.JSON(w, http.StatusAccepted, map[string]any{"id": id, "status": "duplicate"})
 		return
 	case errors.Is(err, errHookFull):
 		web.JSON(w, http.StatusTooManyRequests, map[string]string{"error": "this repo has " + strconv.Itoa(queueCap(pr)) + " queued scans; try again later"})
 		return
 	case err != nil:
-		slog.Error("webhook scan", "provider", provider, "err", err)
+		slog.Error("webhook scan", "provider", from.kind, "connection", from.conn, "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	slog.Info("webhook scan queued", "provider", provider, "repo", repoID, "scan", id, "pr", pr != nil)
+	slog.Info("webhook scan queued", "provider", from.kind, "connection", from.conn, "repo", repoID, "scan", id, "pr", pr != nil)
 	web.JSON(w, http.StatusAccepted, map[string]any{"id": id, "status": "queued"})
 }
 
@@ -402,23 +494,23 @@ var errHookFull, errHookSeen = errors.New("full"), errors.New("seen")
 // with args, the delivery seen before (errHookSeen + the scan it got then), the PR/MR's stale scans canceled, a queued
 // or running scan to reuse, or a new one at ref (errHookFull at queueCap). fresh: the scan is new. action is the log's, for
 // a new scan or canceled ones.
-func (s *Service) hookQueue(ctx context.Context, action, provider string, delivery *string, sum [32]byte, ref string, pr *int, base string, retarget bool,
+func (s *Service) hookQueue(ctx context.Context, action string, from sender, delivery *string, sum [32]byte, ref string, pr *int, base string, retarget bool,
 	lookup string, args ...any) (repoID, id int64, fresh bool, err error) {
 	var queued int
 	var url string
 	err = auth.Change(ctx, s.Pool, func(tx pgx.Tx) (l auth.Line, err error) {
 		err = tx.QueryRow(ctx, lookup, args...).Scan(&repoID, &url)
 		if err == nil {
-			// Concurrent deliveries for one repo take turns, so a replay always sees the scan it repeats. An advisory lock,
-			// not FOR UPDATE: berite_api has no UPDATE on repo. 39 = this lock's key space; hashint8 never overflows.
+			// Concurrent deliveries for one repo take turns, so a replay always sees the scan it repeats. 39 = this lock's
+			// key space; hashint8 never overflows.
 			_, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(39, hashint8($1))`, repoID)
 		}
 		if err == nil {
 			_, err = tx.Exec(ctx, `DELETE FROM hook_delivery WHERE received_at < now() - $1::interval`, hookWindow)
 		}
 		if err == nil {
-			err = tx.QueryRow(ctx, `SELECT scan_id FROM hook_delivery WHERE provider = $1 AND (delivery = $2 OR body_sha256 = $3)
-				AND scan_id IS NOT NULL ORDER BY received_at LIMIT 1`, provider, delivery, sum[:]).Scan(&id) // NULL: a close's
+			err = tx.QueryRow(ctx, `SELECT scan_id FROM hook_delivery WHERE provider = $1 AND connection_id = $2 AND (delivery = $3 OR body_sha256 = $4)
+				AND scan_id IS NOT NULL ORDER BY received_at LIMIT 1`, from.kind, from.conn, delivery, sum[:]).Scan(&id) // NULL: a close's
 			if err == nil {
 				return l, errHookSeen
 			}
@@ -449,8 +541,8 @@ func (s *Service) hookQueue(ctx context.Context, action, provider string, delive
 			id, err = s.enqueue(ctx, tx, url, scanners, false, nil, &repoID, &ref, pr, nil, nil, base)
 		}
 		if err == nil { // another repo's delivery with the same id or body (can't happen with real providers): not recorded
-			_, err = tx.Exec(ctx, `INSERT INTO hook_delivery (provider, delivery, body_sha256, scan_id) VALUES ($1, $2, $3, $4)
-				ON CONFLICT DO NOTHING`, provider, delivery, sum[:], id)
+			_, err = tx.Exec(ctx, `INSERT INTO hook_delivery (provider, connection_id, delivery, body_sha256, scan_id) VALUES ($1, $2, $3, $4, $5)
+				ON CONFLICT DO NOTHING`, from.kind, from.conn, delivery, sum[:], id)
 		}
 		if fresh || canceled > 0 {
 			l = s.startLine(asset, ref, id)

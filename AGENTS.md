@@ -12,6 +12,7 @@ Berite is a self-hosted AppSec platform. A Go server runs open-source scanners i
 | `cmd/berite-exec/` | The first word of every scanner image's entrypoint |
 | `internal/scan/` | Scans, one file per feature (`sast.go`, `dast.go`, `image.go`, `registry.go`, `git.go`, `cloud.go`…) |
 | `internal/auth/` | Accounts, sessions, tokens, `berite admin` and the log |
+| `internal/connect/` | Saved Git servers: the lock around a login, its key, `/v1/connections` |
 | `internal/{queue,docker,dockerguard,kube,ai,sarif,web,db,mcp}/` | Job queue, Docker client, the Docker API proxy, scanner pods on Kubernetes, AI assist, SARIF, HTTP helpers, DB, MCP endpoint |
 | `migrations/` | SQL migrations, embedded in the binary |
 | `deploy/<tool>/` | One Dockerfile per image: the scanners, the proxies, and `fetch`, which downloads registry images and is a Go module of its own |

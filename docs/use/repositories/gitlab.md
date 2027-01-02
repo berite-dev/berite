@@ -1,12 +1,12 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2027-01-02
 ---
 
 # GitLab
 
 Berite clones repositories from gitlab.com or your own GitLab. With a webhook, it scans every push and merge request, and sets a commit status and a comment on each merge request. [Repositories and pull requests](index.md) says what the check and the comment show.
 
-Berite uses gitlab.com until you name your own GitLab. If its certificate comes from your own certificate authority (CA) or is self-signed, follow [A private certificate authority](index.md#a-private-certificate-authority) too. Without that, every scan fails with `git_cert` and no check is posted.
+If the certificate of your own GitLab comes from your own certificate authority (CA) or is self-signed, follow [A private certificate authority](index.md#a-private-certificate-authority) too. Without that, every scan fails with `git_cert` and no check is posted.
 
 !!! warning "Tested against a local GitLab only"
     We ran every step below on a local GitLab CE 19.6.3 container whose certificate came from a throwaway private CA: the project access token, the webhook and its recent events, the outbound allowlist, and a merge request with its commit status and comment, with a project access token and then a group access token. Not tested: other GitLab versions, GitLab behind a reverse proxy, and merge requests from forks.
@@ -26,20 +26,25 @@ For several projects in one group, a group access token with the same role and s
 <a href="../../assets/screens/gitlab-token-light.webp"><img src="../../assets/screens/gitlab-token-light.webp#only-light" alt="GitLab's project access token form: name berite, an expiration date, role Developer, and only the api scope checked"></a>
 <a href="../../assets/screens/gitlab-token-dark.webp"><img src="../../assets/screens/gitlab-token-dark.webp#only-dark" alt="GitLab's project access token form: name berite, an expiration date, role Developer, and only the api scope checked"></a>
 
-To clone only, `read_repository` with the Reporter role or higher is enough. For merge request checks, use `api` with the Developer role: the Reporter role can't set the commit status. `api` also lets the token push through the API, so give it only if you want the checks. Never a personal access token. The token stays on the worker; see [Tokens](index.md#tokens).
+To clone only, `read_repository` with the Reporter role or higher is enough. For merge request checks, use `api` with the Developer role: the Reporter role can't set the commit status. `api` also lets the token push through the API, so give it only if you want the checks. Never a personal access token. Only the worker can use the token; see [Tokens](index.md#tokens).
 
-## 2. Settings
+## 2. Save it in Berite
 
-In `.env`, with your GitLab's address (`https://host[:port]`, no path), the token and a new secret from `openssl rand -hex 32`:
+=== "In the browser"
 
-```sh
-COMPOSE_PROFILES=git
-BERITE_GITLAB_URL=https://gitlab.example.org
-BERITE_GITLAB_TOKEN=<the token>
-BERITE_GITLAB_WEBHOOK_SECRET=<the secret>
-```
+    As an Admin, open **Integrations** and select **Set up** on the GitLab card. Type your GitLab's address, for example `https://gitlab.example.org`, or leave `https://gitlab.com`. Paste the token, type your own password and select **Save and test**. After a few seconds it says **Connected, token accepted**. [Connect a Git server](index.md#connect-a-git-server) explains every field.
 
-Then run `docker compose up -d`. With a certificate from your own CA, add `BERITE_GIT_CA_FILE` as in [A private certificate authority](index.md#a-private-certificate-authority).
+=== "In `.env`"
+
+    For installs [without a key for saved logins](index.md#without-the-browser). With your GitLab's address (`https://host[:port]`, no path), the token and a new secret from `openssl rand -hex 32`. For gitlab.com, leave the address out:
+
+    ```sh
+    BERITE_GITLAB_URL=https://gitlab.example.org
+    BERITE_GITLAB_TOKEN=<the token>
+    BERITE_GITLAB_WEBHOOK_SECRET=<the secret>
+    ```
+
+    Then run `docker compose up -d`. With a certificate from your own CA, add `BERITE_GIT_CA_FILE` as in [A private certificate authority](index.md#a-private-certificate-authority).
 
 ## 3. Register the repository
 
@@ -49,13 +54,18 @@ Register the repository with its URL, for example `https://gitlab.example.org/gr
 
 Add a webhook to each project Berite scans. GitLab doesn't show a saved secret token again, not even to the project's maintainers. Our GitLab CE had no group webhooks.
 
-1. Publish `/v1/hooks/gitlab` as described in [Webhooks](../../api/webhooks.md#set-it-up).
-2. In the project: **Settings → Webhooks → Add new webhook**.
-3. Fill in:
-    - **URL:** `https://berite.example.org/v1/hooks/gitlab`
-    - **Secret token (not recommended):** the value of `BERITE_GITLAB_WEBHOOK_SECRET`. GitLab sends it as `X-Gitlab-Token`, which is what Berite checks. Berite doesn't check the **Signing token** yet, so leave that empty, and ignore GitLab's advice to switch to it.
+1. Under **Integrations**, open the server and select **Set up** beside **Webhook**. Type your own password and select **Make the secret**. Copy the address and the secret: Berite shows the secret only this once.
+2. Publish this address as described in [Webhooks](../../api/webhooks.md#set-it-up). If you opened Berite at `localhost`, put its public name in front, for example `https://berite.example.org/v1/hooks/c/3`.
+3. In the project: **Settings → Webhooks → Add new webhook**.
+4. Fill in:
+    - **URL:** the address
+    - **Secret token (not recommended):** the secret. GitLab sends it as `X-Gitlab-Token`, which is what Berite checks. Berite doesn't check the **Signing token** yet, so leave that empty, and ignore GitLab's advice to switch to it.
     - **Trigger:** **Push events** (all branches) and **Merge request events**.
-4. Select **Add webhook**.
+5. Select **Add webhook**.
+
+**With the login in `.env`,** or with a webhook you added before 0.18.0, the address is `https://berite.example.org/v1/hooks/gitlab` and the secret is the value of `BERITE_GITLAB_WEBHOOK_SECRET`. It [goes on working](../../api/webhooks.md#the-addresses-from-env).
+
+The picture has the address of an install with `.env`.
 
 <a href="../../assets/screens/gitlab-webhook-light.webp"><img src="../../assets/screens/gitlab-webhook-light.webp#only-light" alt="GitLab's webhook form: URL https://berite.example.org/v1/hooks/gitlab, no signing token, an empty secret token field, and the triggers Push events for all branches and Merge request events checked"></a>
 <a href="../../assets/screens/gitlab-webhook-dark.webp"><img src="../../assets/screens/gitlab-webhook-dark.webp#only-dark" alt="GitLab's webhook form: URL https://berite.example.org/v1/hooks/gitlab, no signing token, an empty secret token field, and the triggers Push events for all branches and Merge request events checked"></a>
@@ -84,8 +94,8 @@ When a code scanner's results are missing from the scan, the status is `failed`,
 |---|---|
 | Every scan fails with `git_cert`, and no check is posted | Give Berite your CA: [A private certificate authority](index.md#a-private-certificate-authority). Then scan again. |
 | Saving the webhook fails with `Invalid url given`, or a push shows `URL is blocked: Requests to the local network are not allowed` | Let GitLab call Berite's LAN address, as in [4. The webhook](#4-the-webhook). GitLab takes up to a minute to apply the change. |
-| **Recent events** show `401` | The secret tokens differ. Put the value of `BERITE_GITLAB_WEBHOOK_SECRET` in **Secret token (not recommended)**. |
-| **Recent events** show `404` | `BERITE_GITLAB_WEBHOOK_SECRET` is empty, so `/v1/hooks/gitlab` doesn't exist. Set it, then run `docker compose up -d`. |
+| **Recent events** show `401` | The secrets differ. [Make a new one](#4-the-webhook) and put it in **Secret token (not recommended)**. |
+| **Recent events** show `404` | This address has no secret: the server was deleted or got another address, or its secret was never made. [Make one](#4-the-webhook), and compare the address. |
 | A scan fails with `clone_failed` and `remote: Forbidden` | A private repository without a token, or a token that lacks the repository scope. See [1. A token for Berite](#1-a-token-for-berite). |
 | Each push also starts pipeline jobs that stay pending | See below. |
 

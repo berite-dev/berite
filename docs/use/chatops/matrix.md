@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2027-01-02
 ---
 
 # Matrix
@@ -114,7 +114,7 @@ BERITE_CHAT_USERS=@alice:example.org,@bob:example.org
 
 `BERITE_CHAT_URL` is the address Element and other clients connect to, not the server name after the `:` in user ids. Leave out `BERITE_CHAT_ALERT_CHANNEL` for commands only, or `BERITE_CHAT_CHANNELS` for alerts only.
 
-Then turn on the `chat` profile, set the public URL and, for a private certificate, your CA, and start: [Berite's settings](index.md#berites-settings) has those steps. All the settings are in [Configuration → Chat](../../run/configuration.md#chat).
+Then set the public URL and, for a private certificate, your CA, and start: [Berite's settings](index.md#berites-settings) has those steps. All the settings are in [Configuration → Chat](../../run/configuration.md#chat).
 
 On the **Network** page, commands read **Listening** once the worker's first request to the homeserver has answered, within about 30 seconds:
 

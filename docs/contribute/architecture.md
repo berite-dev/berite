@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 hide:
   - toc
 ---
@@ -27,8 +27,10 @@ In words:
 
 - Browsers and CI talk only to the api. It serves the landing page, the app at `/app/`, these docs at `/docs/` and the API at `/v1/`.
 - The api writes scans and jobs to PostgreSQL. The worker takes the jobs and starts the scanners through `docker-guard`, the only service with the Docker socket, which refuses any container that isn't a locked-down Berite scanner. The api reaches Docker only through `docker-proxy`, which allows image lookups and nothing else (and, on its own socket, one PostgreSQL 18 volume lookup for `migrate`).
-- Code scanners have no network. DAST scanners are on the internal `dast` network with the allow-listed targets. Clone sandboxes are on the internal `git` network and reach GitHub, your GitLab or your Gitea only through `git-proxy`. The cloud scanner is on the internal `cloud` network and reaches the provider APIs only through `cloud-proxy`. The container that downloads images from a registry is on the internal `fetch` network and reaches that registry only through `fetch-proxy`.
+- Code scanners have no network. DAST scanners are on the internal `dast` network with the allow-listed targets. Clone sandboxes are on the internal `git` network and reach their Git server only through `git-proxy`. The cloud scanner is on the internal `cloud` network and reaches the provider APIs only through `cloud-proxy`. The container that downloads images from a registry is on the internal `fetch` network and reaches that registry only through `fetch-proxy`.
 - These three proxies let through only the server of the running scan, and between scans nothing listens. The worker writes a small file, the list, and the proxy answers when it is open: `internal/scan/proxylist.go` is the worker's side, `deploy/git-proxy/entrypoint.sh` the proxy's, with the format. On Compose the lists are in memory (`tmpfs` volumes), on Kubernetes on the claim `berite-blobs`. [Security model](../run/security.md#one-server-per-scan) says what this protects.
+- The worker's own calls to Git servers, OpenProject, Taiga and the chat go through `git-api-proxy`. It follows a list of the same format, with the servers that have a login.
+- Logins an Admin saves in the browser are locked in PostgreSQL for the worker. The api locks them with the public half of `BERITE_CONNECTION_KEY` and can't open them; `internal/connect/` has the lock, the key and the routes. [Security model](../run/security.md#saved-logins) says what this protects.
 - With AI assist on, the worker reaches the model's endpoint only through `ai-proxy` on the internal `ai` network, which lets through that one host and port.
 - The worker writes each scan's SBOM and SARIF files to the blobs volume; the api reads them for the exports.
 - `dbupdate` is the only part that downloads vulnerability data. Scanners read it from the vulndb volume, read-only. [What leaves your network](../run/outbound.md) lists every host.
@@ -51,6 +53,7 @@ In words:
 | `cmd/berite/` | The binary: settings, roles, HTTP routes |
 | `internal/scan/` | Scans: one file per feature (`dast.go`, `cloud.go`, `image.go`, `git.go`, `sast.go`…) |
 | `internal/auth/` | Who may do what: accounts, sessions, tokens, `berite admin` and the log. The list of routes with their roles is in `cmd/berite/routes.go` |
+| `internal/connect/` | Saved Git servers: the kinds and their fields, the lock around a login, the key, taking over `.env`, `/v1/connections`. Never change `testdata/lock-v1-*`: these files are locks as they are in people's databases |
 | `internal/queue/` | The Postgres job queue |
 | `internal/docker/` | A small Docker Engine API client |
 | `internal/dockerguard/` | `docker-guard`: the filtering Docker API proxy |

@@ -18,7 +18,7 @@ func (s *Service) me(w http.ResponseWriter, r *http.Request, p Person) {
 	if p.Admin {
 		t, err := s.shared(r.Context())
 		if err != nil {
-			fail(w, err)
+			Fail(w, err)
 			return
 		}
 		out["shared_token"] = t
@@ -64,7 +64,7 @@ func (s *Service) SignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)
-	if !validName(name) {
+	if !ValidName(name) {
 		name = "" // no account has it, and the database refuses some characters
 	}
 	browser, _ := readCookie(r, knownCookie) // twice: as if there were none
@@ -78,7 +78,7 @@ func (s *Service) SignIn(w http.ResponseWriter, r *http.Request) {
 			LEFT JOIN membership m ON m.account_id = a.id AND m.team_id = `+everyone, name, digest(browser)).
 		Scan(&folded, &c.ID, &c.Name, &c.Admin, &c.Role, &c.hash, &c.active, &c.now, &c.unlocked, &known)
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	place, key := s.others, folded
@@ -90,7 +90,7 @@ func (s *Service) SignIn(w http.ResponseWriter, r *http.Request) {
 		err = errWrong
 	}
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	session := secret()
@@ -121,7 +121,7 @@ func (s *Service) SignIn(w http.ResponseWriter, r *http.Request) {
 		return Line{Account: c.ID, Who: c.Name, Via: "session", Action: "session.start", Thing: c.Name}, err
 	})
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	setCookie(w, r, sessionCookie, session, sessionAge)
@@ -147,15 +147,15 @@ func (s *Service) end(w http.ResponseWriter, r *http.Request, sql string, detail
 		return Line{Action: "session.end", Thing: p.Name, Detail: detail}, err
 	})
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	setCookie(w, r, sessionCookie, "", 0)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// confirm checks the password that somebody who is signed in typed again, and returns its hash.
-func (s *Service) confirm(r *http.Request, password string) (hash string, err error) {
+// Confirm checks the password that somebody who is signed in typed again, and returns its hash.
+func (s *Service) Confirm(r *http.Request, password string) (hash string, err error) {
 	if password == "" {
 		return "", errConfirm
 	}
@@ -186,13 +186,13 @@ func (s *Service) SetPassword(w http.ResponseWriter, r *http.Request) {
 	err := checkNewPassword(req.Password)
 	var old, hash string
 	if err == nil {
-		old, err = s.confirm(r, req.Old)
+		old, err = s.Confirm(r, req.Old)
 	}
 	if err == nil {
 		hash, err = hashPassword(req.Password)
 	}
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	p := From(r.Context())
@@ -208,7 +208,7 @@ func (s *Service) SetPassword(w http.ResponseWriter, r *http.Request) {
 		return Line{Action: "password.set", Thing: p.Name}, err
 	})
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

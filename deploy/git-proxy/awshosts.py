@@ -1,5 +1,5 @@
 # Regenerate/check cloud-proxy's AWS list on a Prowler bump. Offline: boto3 resolves endpoints locally.
-# docker run --rm --network none -e BERITE_PROXY_ROLE=cloud -v $PWD/deploy/git-proxy/entrypoint.sh:/e.sh:ro --entrypoint sh berite-git-proxy:1.11.3-b16 \
+# docker run --rm --network none -e BERITE_PROXY_ROLE=cloud -v $PWD/deploy/git-proxy/entrypoint.sh:/e.sh:ro --entrypoint sh berite-git-proxy:1.11.3-b17 \
 #   -c "printf '1 0\ncloud aws\n' >/tmp/l; sed 's|) follow ;;|) n=1; render </tmp/l; cat /tmp/filter; exit ;;|' /e.sh | sh" > /tmp/filter.txt
 # docker run -i --network none --read-only --cap-drop ALL --tmpfs /tmp -e HOME=/tmp -v $PWD/deploy/git-proxy/awshosts.py:/a.py:ro \
 #   --entrypoint python berite-prowler:5.55.0-b1 /a.py < /tmp/filter.txt

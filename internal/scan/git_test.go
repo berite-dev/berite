@@ -123,8 +123,11 @@ func TestNewGitHosts(t *testing.T) {
 	if want := (GitHost{Name: "gitea", Host: "gitea.example:3000", Web: "https://gitea.example:3000", API: "https://gitea.example:3000/api/v1", custom: true}); err != nil || gt != want {
 		t.Errorf("gitea: %+v %v, want %+v", gt, err, want)
 	}
+	if _, _, _, err := NewGitHosts(envOf("BERITE_GITEA_WEBHOOK_SECRET", "s")); err != nil {
+		t.Errorf("the address is saved as a connection, and only the webhook's secret is left: %v", err)
+	}
 	urlErr := ": want https://<host>[:port] (no path, no credentials)"
-	needURL := "BERITE_GITEA_TOKEN and BERITE_GITEA_WEBHOOK_SECRET need BERITE_GITEA_URL: set it, or leave all three empty"
+	needURL := "BERITE_GITEA_TOKEN needs BERITE_GITEA_URL: set it, or leave both empty"
 	other := "BERITE_GITEA_URL: want a host other than github.com and BERITE_GITLAB_URL's"
 	for _, c := range []struct {
 		env  []string
@@ -141,7 +144,6 @@ func TestNewGitHosts(t *testing.T) {
 		{[]string{"BERITE_GITEA_URL", "https://gitea.example#x"}, "BERITE_GITEA_URL" + urlErr},
 		{[]string{"BERITE_GITEA_URL", "gitea.example"}, "BERITE_GITEA_URL" + urlErr},
 		{[]string{"BERITE_GITEA_TOKEN", "t"}, needURL},
-		{[]string{"BERITE_GITEA_WEBHOOK_SECRET", "s"}, needURL},
 		{[]string{"BERITE_GITEA_URL", "https://GitHub.com"}, other},
 		{[]string{"BERITE_GITLAB_URL", "https://git.example:8443", "BERITE_GITEA_URL", "https://git.example:8443"}, other},
 		{[]string{"BERITE_GITEA_URL", "https://gitlab.com"}, other},
@@ -341,7 +343,7 @@ func TestParseRepoURL(t *testing.T) {
 		{"https://tok@gitea.example:3000/o/r", "", ""},     // token as user
 		{"", "", ""},
 	} {
-		h, got, err := s.parseRepo(c.in)
+		h, got, err := parseRepo(s.envHosts(allGit), c.in)
 		switch {
 		case c.want == "" && err == nil:
 			t.Errorf("%q accepted as %s", c.in, got)
@@ -350,11 +352,11 @@ func TestParseRepoURL(t *testing.T) {
 		}
 	}
 	// The refusals name every configured host, and Gitea only when it is configured.
-	if _, _, err := s.parseRepo("https://evil.example/o/r"); err == nil || err.Error() != "host must be github.com or gitlab.example:8443 (BERITE_GITLAB_URL) or gitea.example:3000 (BERITE_GITEA_URL)" {
+	if _, _, err := parseRepo(s.envHosts(allGit), "https://evil.example/o/r"); err == nil || err.Error() != "host must be github.com or gitlab.example:8443 (BERITE_GITLAB_URL) or gitea.example:3000 (BERITE_GITEA_URL)" {
 		t.Errorf("other host: %v", err)
 	}
 	s.Gitea.Host = ""
-	if _, _, err := s.parseRepo("https://gitea.example:3000/o/r"); err == nil || strings.Contains(err.Error(), "gitea") {
+	if _, _, err := parseRepo(s.envHosts(allGit), "https://gitea.example:3000/o/r"); err == nil || strings.Contains(err.Error(), "gitea") {
 		t.Errorf("Gitea off: %v", err)
 	}
 }
@@ -533,7 +535,7 @@ func TestHookAuth(t *testing.T) {
 
 // A webhook acts as a Member with the name of its server.
 func TestHookPerson(t *testing.T) {
-	p := auth.From(asHook(httptest.NewRequest("POST", "/v1/hooks/gitlab", nil), "gitlab").Context())
+	p := auth.From(asHook(httptest.NewRequest("POST", "/v1/hooks/gitlab", nil), oldSender("gitlab")).Context())
 	if p.Name != "webhook GitLab" || p.Via != "webhook" || !p.May(auth.Member) || p.May(auth.Lead) || p.ID != 0 {
 		t.Errorf("%+v", p)
 	}

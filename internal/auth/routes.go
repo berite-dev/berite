@@ -100,7 +100,7 @@ func (s *Service) need(rt Route) http.HandlerFunc {
 			}
 		}
 		if err != nil {
-			fail(w, err)
+			Fail(w, err)
 			return
 		}
 		rt.Do(w, r.WithContext(With(r.Context(), p)))

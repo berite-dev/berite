@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # Install with Docker Compose
@@ -32,6 +32,7 @@ Open `.env` in an editor and set these values. The rest can stay as they are for
 |---|---|
 | `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD`, `POSTGRES_API_PASSWORD`, `POSTGRES_WORKER_PASSWORD` | Four different passwords, one per database role. Make each with `openssl rand -hex 24`. Use hex only: they end up in a URL. |
 | `BERITE_FINGERPRINT_KEY` | The key Berite uses to recognise a finding across scans. Make it with `openssl rand -hex 32` and back it up: a new key makes every finding look new. |
+| `BERITE_CONNECTION_KEY` | The key that locks the logins you save in the browser, for example for your Git server. Make a second one with `openssl rand -hex 32`. Keep a copy in a password manager: without it, [every saved login is lost](connection-key.md). |
 | `BERITE_SCAN_ROOT` | The absolute path of the folder that holds the code you want to scan, for example `/home/you/code`. Berite can scan only folders inside it. Step 3 creates it if it doesn't exist yet. |
 | `SCAN_UID`, `SCAN_GID` | The owner of that folder: the output of `id -u` and `id -g`. |
 | `DOCKER_GID` | The group of the Docker socket: `stat -c %g /var/run/docker.sock`. |
@@ -72,6 +73,8 @@ api	Up About a minute (healthy)
 db	Up About a minute (healthy)
 docker-guard	Up About a minute (healthy)
 docker-proxy	Up About a minute
+git-api-proxy	Up About a minute
+git-proxy	Up About a minute
 worker	Up 56 seconds
 ```
 
@@ -128,7 +131,7 @@ curl -s -H "$auth" http://127.0.0.1:8080/v1/scans/1
 curl -s -H "$auth" http://127.0.0.1:8080/v1/findings
 ```
 
-Next: [add your colleagues](../use/accounts.md#add-somebody), or read [Use Berite](../use/index.md) to learn what the findings mean.
+Next: [connect your Git server](../use/repositories/index.md#connect-a-git-server), [add your colleagues](../use/accounts.md#add-somebody), or read [Use Berite](../use/index.md) to learn what the findings mean.
 
 ## Stop and start
 
@@ -156,7 +159,8 @@ This builds every image from the Dockerfiles in `deploy/`, which pin each downlo
 | `db` | PostgreSQL 19. Holds scans, findings and the job queue. Not reachable from outside the project. |
 | `dbupdate` | Downloads vulnerability data. You run it by hand or from cron; `up` never starts it. |
 | Scanner images | Downloaded or built by Compose on the first start; the worker starts them for each scan. The cloud scanner and Artemis come only with their profile in [`COMPOSE_PROFILES`](configuration.md#required). |
-| `git-proxy`, `git-api-proxy`, `cloud-proxy`, `ai-proxy` | Allow-list proxies for repository, OpenProject, Taiga, cloud and AI traffic. Off until you turn those features on. |
+| `git-proxy`, `git-api-proxy` | Allow-list proxies for Git servers, OpenProject, Taiga and chat. They always run, but let nothing through until you use one of these. |
+| `cloud-proxy`, `ai-proxy`, `fetch-proxy` | The same for clouds and clusters, AI and container registries. Off until you turn those features on. |
 | `docker-guard` | The only service with the Docker socket. The `worker` and `dbupdate` reach Docker through it. |
 | `docker-proxy` | Lets the `api` look up local images for image scans, and `migrate` check for a PostgreSQL 18 volume, and nothing else. |
 

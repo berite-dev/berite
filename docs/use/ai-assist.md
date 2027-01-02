@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # AI assist
@@ -48,7 +48,7 @@ When AI assist is off, the buttons are disabled and the section says how to turn
 
 AI assist works with any endpoint that speaks the OpenAI Chat Completions API: a local model server, one on your network or a hosted one. To turn it on:
 
-1. In `.env`, add `ai` to your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,ai` if you also scan repositories, or `COMPOSE_PROFILES=ai` if there is no such line yet. Don't add a second `COMPOSE_PROFILES` line: only the last one counts, so it would turn the others off. This starts `ai-proxy`, the worker's only way to the model.
+1. In `.env`, add `ai` to your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=cloud,ai` if you also scan clouds, or `COMPOSE_PROFILES=ai` if there is no such line yet. Don't add a second `COMPOSE_PROFILES` line: only the last one counts, so it would turn the others off. This starts `ai-proxy`, the worker's only way to the model.
 2. Set `BERITE_AI_BASE_URL` and `BERITE_AI_MODEL`, as in one of the examples below.
 3. Run `docker compose up -d` in Berite's folder.
 

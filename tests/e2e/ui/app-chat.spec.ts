@@ -180,7 +180,7 @@ test('every error class reads its text; an unknown class or a missing scan id st
     ['chat_auth', 'The chat server didn’t accept the alert: the key or the bot is wrong, or the webhook is locked to another channel.'],
     ['chat_rejected', 'The chat server refused the alert: the webhook was deleted, or the stream doesn’t exist.'],
     ['chat_cert', 'The chat server’s certificate isn’t trusted.'],
-    ['chat_unreachable', 'Berite can’t reach the chat server: check BERITE_CHAT_URL, and that chat is in COMPOSE_PROFILES.'],
+    ['chat_unreachable', 'Berite can’t reach the chat server: check BERITE_CHAT_URL, and that git-api-proxy runs.'],
     ['chat_error', 'The chat server answered with an error. The next alert tries again.'],
     ['chat_new_class', 'The chat server answered with an error. The next alert tries again.'],
     [null, 'The chat server answered with an error. The next alert tries again.'],
@@ -293,7 +293,7 @@ test('Matrix, every class reads the homeserver\'s text for alerts and for the sy
     ['chat_auth', 'The homeserver didn’t accept the bot’s access token: it is wrong or was logged out.', 'The homeserver didn’t accept the bot’s access token: it is wrong or was logged out.'],
     ['chat_rejected', 'The homeserver refused the request: check the room ids, and that every listed user is on the bot’s server.', 'The homeserver refused the request: check the room ids, and that every listed user is on the bot’s server.'],
     ['chat_cert', 'The chat server’s certificate isn’t trusted.', 'The chat server’s certificate isn’t trusted.'],
-    ['chat_unreachable', 'Berite can’t reach the chat server: check BERITE_CHAT_URL, and that chat is in COMPOSE_PROFILES.', 'Berite can’t reach the chat server: check BERITE_CHAT_URL, and that chat is in COMPOSE_PROFILES.'],
+    ['chat_unreachable', 'Berite can’t reach the chat server: check BERITE_CHAT_URL, and that git-api-proxy runs.', 'Berite can’t reach the chat server: check BERITE_CHAT_URL, and that git-api-proxy runs.'],
     ['chat_error', 'The chat server answered with an error. The next alert tries again.', 'The homeserver answered with an error; Berite keeps trying.'],
     ['chat_new_class', 'The chat server answered with an error. The next alert tries again.', 'The homeserver answered with an error; Berite keeps trying.'],
   ];

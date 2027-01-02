@@ -1,8 +1,11 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Upgrade and uninstall with Helm
+
+!!! warning "Before you upgrade to 0.18.0, keep a copy of `.env` and your values files"
+    You need them for the [way back](#go-back-to-the-version-before): 0.17.0 and older read the Secret `berite-env` and your values again. They know no accounts, no logins you saved in the browser and no role. Without the old Git tokens in `berite-env`, they can't clone a private repository.
 
 ## Upgrade to accounts
 
@@ -29,6 +32,19 @@ If the worker isn't Ready after the upgrade and its log says `permission denied`
 
 !!! warning "Not verified yet"
     The images of 0.18.0 aren't published yet. With images built from the source, we ran the upgrade from 0.17.0 on a test cluster, and the command in step 3 on a new install. We haven't tried it with an Ingress.
+
+## Upgrade to saved logins
+
+From 0.18.0 on, an Admin can save the logins of Git servers [in the browser](../../use/repositories/index.md#connect-a-git-server), several of each kind. **You don't have to do anything:** the tokens in `berite-env` work as before. `git.enabled` does nothing any more and may stay in your values.
+
+To move your logins into the browser, [make a key](../connection-key.md#make-it). The worker then saves them once. What happens, and which lines can go, is on the [page for Compose](../upgrading.md#upgrade-to-saved-logins). On Kubernetes, the lines are in three places:
+
+- the tokens in `.env`: delete them and [replace the Secret](settings.md#change-a-secret);
+- `git.gitlabURL` and `git.giteaURL` in your values: empty them;
+- `files.gitCA`: set it to `false`, in the same upgrade as the two addresses.
+
+!!! warning "Not verified yet"
+    We saved logins and used them on a test cluster, but moved logins from `.env` only with Docker Compose.
 
 ## Upgrade
 
@@ -70,6 +86,8 @@ helm rollback berite -n berite --wait --timeout 15m
 Your scans and findings stay, also those from after the upgrade. We tested this from 0.17.0 to 0.16.1.
 
 **Back to 0.17.0 or older, the accounts don't count:** those versions know only `BERITE_API_TOKEN`. It opens everything again, also if you switched it off, and without it in `berite-env` the api doesn't start.
+
+**Saved logins don't count either:** those versions read the Git tokens from `berite-env`, and the addresses and `git.enabled` from your values. `helm rollback` brings the old values back, but not the Secret. So first [replace `berite-env`](settings.md#change-a-secret) with your old `.env`. What is different then is on the [page for Compose](../upgrading.md#go-back-to-the-version-before).
 
 ## Uninstall
 

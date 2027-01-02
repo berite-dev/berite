@@ -87,7 +87,7 @@ func TestGitCA(t *testing.T) {
 		{"a certificate that doesn't parse", gitlab, "", badCert, fileErr},
 		{"a folder", "", gitea, dir, fileErr},
 		{"relative", "", gitea, "ca.pem", fileErr},
-		{"no git host", "", "", ca, "BERITE_GIT_CA_FILE needs BERITE_GITLAB_URL or BERITE_GITEA_URL: it is trusted only for those hosts"},
+		{"no git host", "", "", ca, "BERITE_GIT_CA_FILE needs BERITE_GITLAB_URL or BERITE_GITEA_URL: it is trusted only for those hosts. Servers saved in the app don't need it: empty this line"},
 		{"GitLab on github.com", "https://github.com", "", ca, "BERITE_GIT_CA_FILE: BERITE_GITLAB_URL is github.com's, which never trusts a private CA"},
 		{"GitLab on api.github.com:443", "https://api.github.com:443", gitea, ca, "BERITE_GIT_CA_FILE: BERITE_GITLAB_URL is github.com's, which never trusts a private CA"},
 	} {

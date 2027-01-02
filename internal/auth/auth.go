@@ -125,6 +125,9 @@ type refusal struct {
 
 func (e refusal) Error() string { return e.text }
 
+// Refuse is an error that Fail answers with code and text.
+func Refuse(code int, text string) error { return refusal{code, text} }
+
 var (
 	errNobody   = refusal{http.StatusUnauthorized, "not signed in"}
 	errTwice    = refusal{http.StatusUnauthorized, "another app on this address uses the same cookie"}
@@ -140,7 +143,8 @@ type later struct {
 
 func (e later) Error() string { return "too many tries: try again later" }
 
-func fail(w http.ResponseWriter, err error) {
+// Fail answers with what err says to people, or logs it and says "internal error".
+func Fail(w http.ResponseWriter, err error) {
 	if e, ok := errors.AsType[refusal](err); ok {
 		web.JSON(w, e.code, map[string]string{"error": e.text})
 	} else if e, ok := errors.AsType[later](err); ok {
@@ -148,19 +152,21 @@ func fail(w http.ResponseWriter, err error) {
 		web.JSON(w, http.StatusTooManyRequests, map[string]string{"error": e.Error()})
 	} else {
 		if !errors.Is(err, context.Canceled) {
-			slog.Error("accounts", "err", err)
+			slog.Error("request failed", "err", err)
 		}
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 	}
 }
 
-// read decodes a JSON request body, or answers and returns false.
-func read(w http.ResponseWriter, r *http.Request, v any) bool {
+func read(w http.ResponseWriter, r *http.Request, v any) bool { return Read(w, r, v, 8<<10) }
+
+// Read decodes a JSON request body of at most max bytes, or answers and returns false.
+func Read(w http.ResponseWriter, r *http.Request, v any, max int64) bool {
 	if !web.IsJSON(r) { // a text/plain POST needs no permission from the browser, so any page could send it
 		web.JSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 		return false
 	}
-	if err := web.DecodeJSON(w, r, v, 8<<10); err != nil {
+	if err := web.DecodeJSON(w, r, v, max); err != nil {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": web.BadJSON(err)})
 		return false
 	}

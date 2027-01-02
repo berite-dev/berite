@@ -29,7 +29,7 @@ git clone https://github.com/berite-dev/berite.git && cd berite
 git checkout "$(git describe --tags --abbrev=0)"   # the newest release
 cp .env.example .env && chmod 600 .env
 # fill in .env: the four POSTGRES_*PASSWORD values (openssl rand -hex 24 each),
-#   BERITE_FINGERPRINT_KEY (openssl rand -hex 32; back it up),
+#   BERITE_FINGERPRINT_KEY and BERITE_CONNECTION_KEY (openssl rand -hex 32 each; back them up),
 #   BERITE_SCAN_ROOT, SCAN_UID/SCAN_GID, DOCKER_GID, BERITE_VULNDB_DIR, BERITE_BLOB_DIR
 set -a; . ./.env; set +a
 mkdir -p "$BERITE_VULNDB_DIR" "$BERITE_BLOB_DIR" && chmod 750 "$BERITE_VULNDB_DIR" "$BERITE_BLOB_DIR"

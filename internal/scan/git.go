@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/berite-dev/berite/internal/auth"
+	"github.com/berite-dev/berite/internal/connect"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/queue"
 	"github.com/berite-dev/berite/internal/web"
@@ -43,6 +44,8 @@ type GitHost struct {
 	CA    string // worker only: BERITE_GIT_CA_FILE when this host's URL is set ("" = the default trust store)
 	// client trusts the system roots plus CA, for this host's API only; nil = gitHTTP
 	client *http.Client
+	conn   *connect.Saved // the saved connection this is; nil = from .env
+	ca     string         // its CA certificates, as text
 	// custom: the user set this host's URL (BERITE_GITLAB_URL, BERITE_GITEA_URL), the only hosts a cert error can
 	// mean a missing BERITE_GIT_CA_FILE (git_cert + the hint); github.com and the default gitlab.com never trust it
 	custom bool
@@ -60,7 +63,7 @@ func GitCA(getenv func(string) string, gl, gt *GitHost) error {
 	}
 	set := map[*GitHost]bool{gl: gl.custom, gt: gt.custom}
 	if !set[gl] && !set[gt] {
-		return errors.New("BERITE_GIT_CA_FILE needs BERITE_GITLAB_URL or BERITE_GITEA_URL: it is trusted only for those hosts")
+		return errors.New("BERITE_GIT_CA_FILE needs BERITE_GITLAB_URL or BERITE_GITEA_URL: it is trusted only for those hosts. Servers saved in the app don't need it: empty this line")
 	}
 	if set[gl] && slices.Contains([]string{"github.com:443", "api.github.com:443"}, hostPort(gl.Host)) {
 		return errors.New("BERITE_GIT_CA_FILE: BERITE_GITLAB_URL is github.com's, which never trusts a private CA")
@@ -80,10 +83,6 @@ func GitCA(getenv func(string) string, gl, gt *GitHost) error {
 // caClient is gitHTTP trusting the system roots plus the PEM CA file f (setting names it in errors): a clean absolute
 // path to a regular file of certificates only, never a key.
 func caClient(setting, f string) (*http.Client, error) {
-	roots, err := x509.SystemCertPool()
-	if err != nil {
-		roots = x509.NewCertPool()
-	}
 	bad := errors.New(setting + ": want the absolute path of a PEM CA file the worker can read")
 	var b []byte
 	// never reads a FIFO or device; docker-guard binds only a clean path
@@ -99,12 +98,26 @@ func caClient(setting, f string) (*http.Client, error) {
 			return nil, bad
 		}
 	}
-	if !roots.AppendCertsFromPEM(b) {
+	cl := trusting(b)
+	if cl == nil {
 		return nil, bad
+	}
+	return cl, nil
+}
+
+// trusting is gitHTTP with the system roots plus the certificates in pemText; nil if there is none.
+func trusting(pemText []byte) *http.Client {
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		roots = x509.NewCertPool()
+	}
+	if !roots.AppendCertsFromPEM(pemText) {
+		return nil
 	}
 	t := gitTransport.Clone()
 	t.TLSClientConfig = &tls.Config{RootCAs: roots}
-	return &http.Client{Timeout: gitHTTP.Timeout, CheckRedirect: gitHTTP.CheckRedirect, Transport: t}, nil
+	t.IdleConnTimeout = time.Second // a saved connection gets a new client for each use, and git-api-proxy has 32 places
+	return &http.Client{Timeout: gitHTTP.Timeout, CheckRedirect: gitHTTP.CheckRedirect, Transport: t}
 }
 
 // caConfig points git at the system roots plus the CA file (cloneScript's /tmp/ca.pem) for h's origin (h.Web) only.
@@ -119,7 +132,8 @@ func hostPort(h string) string {
 }
 
 // NewGitHosts returns the providers from BERITE_GITLAB_URL ("" = https://gitlab.com) and BERITE_GITEA_URL ("" = no
-// Gitea, and then BERITE_GITEA_TOKEN and BERITE_GITEA_WEBHOOK_SECRET must be empty too): https, a host, nothing else.
+// Gitea, and then BERITE_GITEA_TOKEN must be empty too; the webhook's secret stays when the address is saved as a
+// connection): https, a host, nothing else.
 func NewGitHosts(getenv func(string) string) (gh, gl, gt GitHost, err error) {
 	gh = GitHost{Name: "github", Host: "github.com", Web: "https://github.com", API: "https://api.github.com"}
 	if gl, err = forgeHost("gitlab", "BERITE_GITLAB_URL", cmp.Or(getenv("BERITE_GITLAB_URL"), "https://gitlab.com"), "/api/v4"); err != nil {
@@ -127,8 +141,8 @@ func NewGitHosts(getenv func(string) string) (gh, gl, gt GitHost, err error) {
 	}
 	gl.custom = getenv("BERITE_GITLAB_URL") != ""
 	if getenv("BERITE_GITEA_URL") == "" {
-		if getenv("BERITE_GITEA_TOKEN") != "" || getenv("BERITE_GITEA_WEBHOOK_SECRET") != "" {
-			err = errors.New("BERITE_GITEA_TOKEN and BERITE_GITEA_WEBHOOK_SECRET need BERITE_GITEA_URL: set it, or leave all three empty")
+		if getenv("BERITE_GITEA_TOKEN") != "" {
+			err = errors.New("BERITE_GITEA_TOKEN needs BERITE_GITEA_URL: set it, or leave both empty")
 		}
 		return gh, gl, GitHost{Name: "gitea"}, err
 	}
@@ -162,44 +176,41 @@ func forgeHost(name, setting, raw, api string) (GitHost, error) {
 	return GitHost{Name: name, Host: strings.ToLower(u.Host), Web: base, API: base + api}, nil
 }
 
-func (s *Service) host(name string) *GitHost {
-	switch name {
-	case "github":
-		return &s.GitHub
-	case "gitea":
-		return &s.Gitea
-	}
-	return &s.GitLab
-}
-
-// hosts are the providers in a fixed order; a Gitea without BERITE_GITEA_URL has Host "".
-func (s *Service) hosts() []*GitHost { return []*GitHost{&s.GitHub, &s.GitLab, &s.Gitea} }
-
 // repoSeg is one owner/group/repo path segment as GitHub and GitLab allow them (no leading '.' or '-').
 var repoSeg = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$`)
 
-// parseRepo checks a repo URL: https, host github.com or the Gitea host (exactly owner/repo) or the GitLab host
-// (group[/subgroup…]/project), no credentials, port, query, fragment or escapes. It returns the provider and the
-// canonical URL (host lower case, no trailing / or .git).
-func (s *Service) parseRepo(raw string) (*GitHost, string, error) {
-	forms, hosts := "https://github.com/<owner>/<repo> or https://"+s.GitLab.Host+"/<group>/<project>", "github.com or "+s.GitLab.Host+" (BERITE_GITLAB_URL)"
-	if s.Gitea.Host != "" {
-		forms, hosts = forms+" or https://"+s.Gitea.Host+"/<owner>/<repo>", hosts+" or "+s.Gitea.Host+" (BERITE_GITEA_URL)"
+// parseRepo checks a repo URL: https, on one of hosts, compared whole (GitHub, Gitea: exactly owner/repo, GitLab:
+// group[/subgroup…]/project), no credentials, query, fragment or escapes. It returns the host and the
+// canonical URL (the host as in hosts, no trailing / or .git).
+func parseRepo(hosts []GitHost, raw string) (*GitHost, string, error) {
+	var forms, names []string
+	for _, h := range hosts {
+		form, name := "https://"+h.Host+"/<owner>/<repo>", h.Host
+		if h.Name == "gitlab" {
+			form = "https://" + h.Host + "/<group>/<project>"
+		}
+		if h.conn == nil && h.Name != "github" {
+			name += " (BERITE_" + strings.ToUpper(h.Name) + "_URL)"
+		}
+		forms, names = append(forms, form), append(names, name)
 	}
-	bad := errors.New("url must be " + forms + ", without credentials, query or fragment")
+	bad := errors.New("url must be " + strings.Join(forms, " or ") + ", without credentials, query or fragment")
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery ||
 		u.Fragment != "" || strings.ContainsAny(raw, "#?@\\ \t\r\n") {
 		return nil, "", bad
 	}
 	var h *GitHost
-	for _, c := range s.hosts() {
-		if c.Host != "" && strings.EqualFold(u.Host, c.Host) {
-			h = c
+	for i := range hosts {
+		if strings.EqualFold(u.Host, hosts[i].Host) {
+			h = &hosts[i]
+			break
 		}
 	}
-	if h == nil {
-		return nil, "", errors.New("host must be " + hosts)
+	if h == nil && len(hosts) == 0 {
+		return nil, "", errors.New("no Git server is connected")
+	} else if h == nil {
+		return nil, "", errors.New("host must be " + strings.Join(names, " or "))
 	}
 	p := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), "/"), ".git")
 	segs := strings.Split(p, "/")
@@ -211,7 +222,7 @@ func (s *Service) parseRepo(raw string) (*GitHost, string, error) {
 			return nil, "", bad
 		}
 	}
-	return h, "https://" + strings.ToLower(u.Host) + "/" + p, nil
+	return h, "https://" + h.Host + "/" + p, nil
 }
 
 // fullName is the repo's path on its host: owner/repo, group/subgroup/project.
@@ -240,48 +251,86 @@ func validRef(ref string) bool {
 }
 
 type repoRow struct {
-	ID        int64     `json:"id"`
-	Provider  string    `json:"provider"`  // github | gitlab
-	URL       string    `json:"url"`       // canonical https://host/owner/repo
-	FullName  string    `json:"full_name"` // owner/repo (GitLab: group/…/project)
-	CreatedAt time.Time `json:"created_at"`
+	ID         int64     `json:"id"`
+	Provider   string    `json:"provider"`   // github | gitlab
+	URL        string    `json:"url"`        // canonical https://host/owner/repo
+	FullName   string    `json:"full_name"`  // owner/repo (GitLab: group/…/project)
+	Connection *int64    `json:"connection"` // its connection, which may be deleted; null = the server in .env
+	CreatedAt  time.Time `json:"created_at"`
 }
 
-// CreateRepo handles POST /v1/repos {"url": "https://github.com/o/r"}: 201 + the repo, 200 + the existing one when
-// the URL is registered already (idempotent), 400 for a URL parseRepo refuses.
+const repoCols = `id, provider, url, connection_id, created_at`
+
+func scanRepo(row pgx.Row) (x repoRow, err error) {
+	err = row.Scan(&x.ID, &x.Provider, &x.URL, &x.Connection, &x.CreatedAt)
+	x.FullName = fullName(x.URL)
+	return x, err
+}
+
+// CreateRepo handles POST /v1/repos {"url": "https://github.com/o/r", "connection": 4}: 201 + the repo, 200 + the existing
+// one when the URL is registered already (idempotent), 400 for a URL parseRepo refuses. connection is for a server with
+// several logins; without it the first of gitHosts counts. One that is registered moves to the connection given here, or
+// to the first one if its own is gone: its address, and so its findings, stay.
 func (s *Service) CreateRepo(w http.ResponseWriter, r *http.Request) {
 	if !web.IsJSON(r) { // same CORS reason as Create
 		web.JSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 		return
 	}
-	var in struct{ URL string }
+	var in struct {
+		URL        string
+		Connection *int64
+	}
 	if err := web.DecodeJSON(w, r, &in, 4<<10); err != nil {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": web.BadJSON(err)})
 		return
 	}
-	h, canon, err := s.parseRepo(in.URL)
-	if err != nil {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	var row repoRow
-	created := true
-	err = auth.Change(r.Context(), s.Pool, func(tx pgx.Tx) (auth.Line, error) {
-		err := tx.QueryRow(r.Context(), `INSERT INTO repo (provider, url) VALUES ($1, $2) ON CONFLICT (lower(url)) DO NOTHING
-			RETURNING id, provider, url, created_at`, h.Name, canon).Scan(&row.ID, &row.Provider, &row.URL, &row.CreatedAt)
-		return auth.Line{Action: "repo.add", Thing: row.URL, Detail: map[string]any{"repo": row.ID}}, err
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		created = false
-		err = s.Pool.QueryRow(r.Context(), `SELECT id, provider, url, created_at FROM repo WHERE lower(url) = lower($1)`, canon).
-			Scan(&row.ID, &row.Provider, &row.URL, &row.CreatedAt)
-	}
+	hosts, err := s.gitHosts(r.Context())
 	if err != nil {
 		slog.Error("create repo", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	row.FullName = fullName(row.URL)
+	h, canon, err := parseAnyPort(hosts, in.URL)
+	if in.Connection != nil && err == nil {
+		if own := only(hosts, in.Connection); len(own) == 0 {
+			err = errors.New("unknown connection")
+		} else if h, canon, err = parseAnyPort(own, in.URL); err != nil {
+			err = fmt.Errorf("connection %d has another address", *in.Connection)
+		}
+	}
+	if err != nil {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	var conn *int64
+	if h.conn != nil {
+		conn = &h.conn.ID
+	}
+	var row repoRow
+	created := false
+	err = auth.Change(r.Context(), s.Pool, func(tx pgx.Tx) (l auth.Line, err error) {
+		names := spellings(h, canon)
+		row, err = scanRepo(tx.QueryRow(r.Context(), `INSERT INTO repo (provider, url, connection_id) SELECT $1, $2, $3
+			WHERE NOT EXISTS (SELECT 1 FROM repo WHERE lower(url) = ANY($4)) ON CONFLICT (lower(url)) DO NOTHING RETURNING `+repoCols, h.Name, canon, conn, names))
+		if created = err == nil; created || !errors.Is(err, pgx.ErrNoRows) {
+			return auth.Line{Action: "repo.add", Thing: row.URL, Detail: map[string]any{"repo": row.ID}}, err
+		}
+		row, err = scanRepo(tx.QueryRow(r.Context(), `SELECT `+repoCols+` FROM repo WHERE lower(url) = ANY($1)`, names))
+		if err != nil || h.is(row.Connection) || h.Name != row.Provider {
+			return l, err
+		}
+		if _, err := hostOfRepo(hosts, row.Provider, row.URL, row.Connection); err == nil && in.Connection == nil {
+			return l, nil // it has its own, and nobody asked for another one
+		}
+		row.Connection = conn
+		_, err = tx.Exec(r.Context(), `UPDATE repo SET connection_id = $2 WHERE id = $1`, row.ID, conn)
+		return auth.Line{Action: "repo.change", Thing: row.URL, Detail: map[string]any{"repo": row.ID, "connection": conn}}, err
+	})
+	if err != nil {
+		slog.Error("create repo", "err", err)
+		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return
+	}
 	status := http.StatusOK
 	if created {
 		status = http.StatusCreated
@@ -290,24 +339,20 @@ func (s *Service) CreateRepo(w http.ResponseWriter, r *http.Request) {
 	web.JSON(w, status, row)
 }
 
-// ListRepos handles GET /v1/repos: {"repos": [...], "providers": [...], "worker": "…"}, newest first. providers says per
-// provider whether the worker has a token (token_set), since when its settings count (since: its last start, the only time
+// ListRepos handles GET /v1/repos: {"repos": [...], "providers": [...], "worker": "…"}, newest first. providers are the
+// Git servers a repository may be on, a saved connection's with its number (connection, null = from .env). Each says
+// whether the worker has a token (token_set), since when the settings in .env count (since: its last start, the only time
 // it reads them, chat's and the clouds' too), both null = no worker reported yet, what the last check of the token since
-// then found (checked_at, check_error: checkToken), and whether this api has the webhook secret (webhook). worker is
+// then found (checked_at, check_error: checkToken), and whether a webhook of it gets in (webhook). worker is
 // workerState's. shortcut: no pagination; a PoC registers a handful of repos.
 func (s *Service) ListRepos(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.Pool.Query(r.Context(), `SELECT id, provider, url, created_at FROM repo ORDER BY id DESC`)
+	rows, err := s.Pool.Query(r.Context(), `SELECT `+repoCols+` FROM repo ORDER BY id DESC`)
 	if err != nil {
 		slog.Error("list repos", "err", err)
 		web.JSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	repos, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (repoRow, error) {
-		var x repoRow
-		err := row.Scan(&x.ID, &x.Provider, &x.URL, &x.CreatedAt)
-		x.FullName = fullName(x.URL)
-		return x, err
-	})
+	repos, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (repoRow, error) { return scanRepo(row) })
 	type provider struct {
 		Name       string     `json:"name"`
 		Host       string     `json:"host"`
@@ -316,19 +361,43 @@ func (s *Service) ListRepos(w http.ResponseWriter, r *http.Request) {
 		Since      *time.Time `json:"since"`
 		CheckedAt  *time.Time `json:"checked_at"`
 		CheckError *string    `json:"check_error"`
+		Connection *int64     `json:"connection"`
+		Title      *string    `json:"title"`    // the connection's name
+		SavedAt    *time.Time `json:"saved_at"` // its login; null = none was ever saved, or it is .env's
 	}
-	ps := []provider{{Name: "github", Host: s.GitHub.Host, Webhook: s.GitHubSecret != ""}, {Name: "gitlab", Host: s.GitLab.Host, Webhook: s.GitLabSecret != ""}}
-	if s.Gitea.Host != "" { // listed only when BERITE_GITEA_URL is set: Gitea has no public default host
-		ps = append(ps, provider{Name: "gitea", Host: s.Gitea.Host, Webhook: s.GiteaSecret != ""})
+	var hosts []GitHost
+	if err == nil {
+		hosts, err = s.gitHosts(r.Context())
 	}
-	for i := range ps {
+	secrets := map[string]string{"env:github": s.GitHubSecret, "env:gitlab": s.GitLabSecret, "env:gitea": s.GiteaSecret}
+	hooked := map[int64]bool{} // the connections with a webhook address of their own, and those an old one speaks for
+	if err == nil {
+		var id int64
+		var from string
+		rows, _ := s.Pool.Query(r.Context(), `SELECT connection_id, '' FROM connection_hook
+			UNION ALL SELECT e.connection_id, e.name FROM env_takeover e JOIN connection c ON c.id = e.connection_id WHERE c.settings->>'address' = e.address`)
+		_, err = pgx.ForEachRow(rows, []any{&id, &from}, func() error { hooked[id] = hooked[id] || from == "" || secrets[from] != ""; return nil })
+	}
+	ps := []provider{}
+	for _, h := range hosts {
+		p := provider{Name: h.Name, Host: h.Host, Webhook: secrets["env:"+h.Name] != ""}
 		if err == nil {
-			err = s.Pool.QueryRow(r.Context(), `SELECT token_set, updated_at, checked_at, check_error FROM git_provider WHERE name = $1`, ps[i].Name).
-				Scan(&ps[i].TokenSet, &ps[i].Since, &ps[i].CheckedAt, &ps[i].CheckError)
+			err = s.Pool.QueryRow(r.Context(), `SELECT token_set, updated_at, checked_at, check_error FROM git_provider WHERE name = $1`, h.Name).
+				Scan(&p.TokenSet, &p.Since, &p.CheckedAt, &p.CheckError)
 			if errors.Is(err, pgx.ErrNoRows) {
 				err = nil
 			}
 		}
+		if c := h.conn; c != nil {
+			p.Connection, p.Title, p.SavedAt, p.Webhook, p.CheckedAt, p.CheckError = &c.ID, &c.Name, c.SavedAt, hooked[c.ID], c.CheckedAt, nil
+			if p.TokenSet != nil {
+				p.TokenSet = &c.LoginSet
+			}
+			if c.State != "" && c.State != "works" {
+				p.CheckError = &c.State
+			}
+		}
+		ps = append(ps, p)
 	}
 	worker := ""
 	if err == nil {
@@ -415,14 +484,18 @@ func (s *Service) DeleteRepo(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ReportProviders records whether this worker has each provider's token, for GET /v1/repos (the api never sees them). It
-// writes every provider's row and runs at the worker's start only: updated_at is the start GET /v1/repos gives as since,
-// and what an earlier start's check found says nothing about this one's token.
+// ReportProviders records whether this worker uses a token from .env for each provider, for GET /v1/repos (the api never
+// sees them). It writes every provider's row and runs at the worker's start only: updated_at is the start GET /v1/repos
+// gives as since, and what an earlier start's check found says nothing about this one's token.
 func (s *Service) ReportProviders(ctx context.Context) error {
-	for _, h := range s.hosts() {
+	used, err := connect.EnvUsed(ctx, s.Pool)
+	if err != nil {
+		return err
+	}
+	for _, h := range []GitHost{s.GitHub, s.GitLab, s.Gitea} {
 		if _, err := s.Pool.Exec(ctx, `INSERT INTO git_provider (name, token_set, seen_at) VALUES ($1, $2, now())
 			ON CONFLICT (name) DO UPDATE SET token_set = EXCLUDED.token_set, updated_at = now(), seen_at = now(), checked_at = NULL, check_error = NULL`,
-			h.Name, h.Token != ""); err != nil {
+			h.Name, used[h.Name] && h.Token != ""); err != nil {
 			return err
 		}
 	}
@@ -433,12 +506,17 @@ func (s *Service) ReportProviders(ctx context.Context) error {
 // start asks once more after no clear answer: the proxy may start later than the worker.
 var gitCheckTimeout, gitCheckAgain = 10 * time.Second, time.Minute
 
-// gitChecking holds the providers whose check is under way.
+// gitChecking holds the logins whose check is under way: a provider's in .env, or a connection's number.
 var gitChecking sync.Map
 
-// CheckTokens starts a check of each host's token and returns at once: the worker's start waits for no git server.
+// CheckTokens starts a check of each token in .env and returns at once: the worker's start waits for no git server. What
+// was found about a saved login stays in the database.
 func (s *Service) CheckTokens(ctx context.Context) {
-	for _, h := range s.hosts() {
+	used, err := connect.EnvUsed(ctx, s.Pool)
+	if err != nil {
+		slog.Error("git tokens not checked", "err", err)
+	}
+	for _, h := range s.envHosts(used) {
 		go func() {
 			// Without BERITE_GITLAB_URL the host is gitlab.com. A token for one's own GitLab must not go there because that
 			// line was forgotten, so the start asks only once a repository there is registered.
@@ -448,20 +526,21 @@ func (s *Service) CheckTokens(ctx context.Context) {
 					return
 				}
 			}
-			if s.checkToken(ctx, *h) != "unreachable" {
+			if s.checkToken(ctx, h) != "unreachable" {
 				return
 			}
 			select {
 			case <-ctx.Done():
 			case <-time.After(gitCheckAgain):
-				s.checkToken(ctx, *h)
+				s.checkToken(ctx, h)
 			}
 		}()
 	}
 }
 
 // checkToken asks h whether it knows its token (none: no request), and stores the time and returns a class: "" = it does,
-// refused, or unreachable = no clear answer (a timeout, a rate limit, a redirect, a page that isn't the API). It doesn't
+// refused, unreachable = no clear answer (a timeout, a rate limit, a redirect, a page that isn't the API), or for a saved
+// login untrusted = the certificate isn't (.env: unreachable, connection_state has a word for it). It doesn't
 // prove that the token may read every repository. The server's answer goes nowhere, not even to the log: Forgejo's
 // repeats the token. GitHub's /rate_limit needs no permission; GitLab and Gitea answer a token that may only clone with
 // a 403 that names the scope it lacks, and a blocked user's, which can't clone either, with one that doesn't.
@@ -470,10 +549,15 @@ func (s *Service) checkToken(ctx context.Context, h GitHost) (class string) {
 		return ""
 	}
 	// many scans can end at once: one check is enough, and git-api-proxy has 32 places for all its users
-	if _, busy := gitChecking.LoadOrStore(h.Name, true); busy {
+	id := any(h.Name)
+	if h.conn != nil {
+		id = h.conn.ID
+	}
+	if _, busy := gitChecking.LoadOrStore(id, true); busy {
 		return ""
 	}
-	defer gitChecking.Delete(h.Name)
+	defer gitChecking.Delete(id)
+	_, perr := s.apiHosts(ctx) // opens git-api-proxy
 	cctx, cancel := context.WithTimeout(ctx, gitCheckTimeout)
 	defer cancel()
 	path := map[string]string{"github": "/rate_limit", "gitlab": "/personal_access_tokens/self", "gitea": "/user"}[h.Name]
@@ -483,7 +567,10 @@ func (s *Service) checkToken(ctx context.Context, h GitHost) (class string) {
 		Active    bool            // GitLab
 		Login     string          // Gitea, Forgejo
 	}
-	err := s.gitAPI(cctx, &h, http.MethodGet, path, nil, &own)
+	err := perr
+	if err == nil {
+		err = s.gitAPI(cctx, &h, http.MethodGet, path, nil, &own)
+	}
 	if err == nil && own.Resources == nil && !own.Active && own.Login == "" {
 		err = errors.New("not the API's answer")
 	}
@@ -492,8 +579,20 @@ func (s *Service) checkToken(ctx context.Context, h GitHost) (class string) {
 	}
 	if errors.Is(err, errRefused) {
 		class = "refused"
+	} else if h.conn != nil && errors.As(err, new(*tls.CertificateVerificationError)) {
+		class = "untrusted"
 	} else if err != nil && !errors.Is(err, errScope) {
 		class = "unreachable"
+	}
+	if perr != nil {
+		slog.Warn("git token not checked", "provider", h.Name, "err", perr)
+	}
+	if h.conn != nil {
+		slog.Info("git token check", "connection", h.conn.ID, "provider", h.Name, "outcome", cmp.Or(class, "accepted"))
+		if err := connect.SetState(ctx, s.Pool, h.conn.ID, h.conn.SavedAt, cmp.Or(class, "works")); err != nil {
+			slog.Error("git token check not stored", "connection", h.conn.ID, "err", err)
+		}
+		return class
 	}
 	slog.Info("git token check", "provider", h.Name, "outcome", cmp.Or(class, "accepted"))
 	if _, err := s.Pool.Exec(ctx, `UPDATE git_provider SET checked_at = now(), check_error = NULLIF($2, '') WHERE name = $1`, h.Name, class); err != nil {
@@ -708,9 +807,10 @@ func hide(s, tok string) string {
 // branch, whose .beriteignore applies ("" = the default branch's).
 func (s *Service) runRepo(ctx context.Context, scanID int64, asset string, repoID *int64, ref string, pr *int, base string) error {
 	var provider, repoURL string
+	var conn *int64
 	err := pgx.ErrNoRows
 	if repoID != nil {
-		err = s.Pool.QueryRow(ctx, `SELECT provider, url FROM repo WHERE id = $1`, *repoID).Scan(&provider, &repoURL)
+		err = s.Pool.QueryRow(ctx, `SELECT provider, url, connection_id FROM repo WHERE id = $1`, *repoID).Scan(&provider, &repoURL, &conn)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &classErr{"repo_deleted", errors.New("the repo was deleted")}
@@ -718,10 +818,17 @@ func (s *Service) runRepo(ctx context.Context, scanID int64, asset string, repoI
 	if err != nil {
 		return err
 	}
-	// Re-check against this worker's config (BERITE_GITLAB_URL may have changed since the repo was registered).
-	h, canon, err := s.parseRepo(repoURL)
-	if err != nil || h.Name != provider || canon != repoURL || !validRef(ref) || base != "" && !validRef(base) {
-		return &classErr{"repo_rejected", fmt.Errorf("repo %s @ %q rejected by the worker: %v", repoURL, ref, err)}
+	hosts, err := s.gitHosts(ctx)
+	if err != nil {
+		return err
+	}
+	// Re-check against the servers as they are now: one may be gone, or have another address, since the repo was registered.
+	h, err := hostOfRepo(hosts, provider, repoURL, conn)
+	if err != nil {
+		return s.noServer(ctx, hosts, conn, fmt.Errorf("repo %s rejected by the worker: %w", repoURL, err))
+	}
+	if !validRef(ref) || base != "" && !validRef(base) {
+		return &classErr{"repo_rejected", fmt.Errorf("repo %s: ref %q or target branch %q rejected by the worker", repoURL, ref, base)}
 	}
 	// the token may have expired since the worker's start; the scan doesn't wait for the answer
 	defer func() { go s.checkToken(context.WithoutCancel(ctx), *h) }()
@@ -800,9 +907,20 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 		cfg = append(cfg, credHelper(h))
 		mounts = append(mounts, docker.Mount{Type: "bind", Source: tok, Target: "/run/berite/token", ReadOnly: true})
 	}
-	if h.CA != "" {
+	ca := h.CA
+	if h.ca != "" {
+		ca = dir + ".ca.token" // the ending: RemoveTokens deletes what a worker that died left
+		if err := os.WriteFile(ca, []byte(h.ca), 0o400); err != nil {
+			return dir, "", false, nil, err
+		}
+		defer os.Remove(ca)
+		if os.Getuid() == 0 {
+			os.Lchown(ca, uid, gid)
+		}
+	}
+	if ca != "" {
 		cfg = append(cfg, caConfig(h))
-		mounts = append(mounts, docker.Mount{Type: "bind", Source: h.CA, Target: "/run/berite/ca.pem", ReadOnly: true})
+		mounts = append(mounts, docker.Mount{Type: "bind", Source: ca, Target: "/run/berite/ca.pem", ReadOnly: true})
 	}
 	if s.GitProxy != "" {
 		cfg = append(cfg, "http.proxy="+s.GitProxy)
@@ -845,7 +963,7 @@ func (s *Service) clone(ctx context.Context, scanID int64, h *GitHost, repoURL, 
 	case exit == 3:
 		return dir, "", false, nil, &classErr{"repo_too_large", fmt.Errorf("%w: %s @ %q: tree over BERITE_REPO_MAX_BYTES (%d) or BERITE_REPO_MAX_FILES (%d)", queue.ErrNoRetry, repoURL, ref, s.RepoMaxBytes, s.RepoMaxFiles)}
 	case exit != 0 && h.custom && certBad.MatchString(msg): // github.com, the default gitlab.com: no setting can help
-		return dir, "", false, nil, &classErr{"git_cert", fmt.Errorf("%w: %s (git exited %d: %s)", queue.ErrNoRetry, untrustedCert, exit, msg)}
+		return dir, "", false, nil, &classErr{"git_cert", fmt.Errorf("%w: %s (git exited %d: %s)", queue.ErrNoRetry, h.certFix(), exit, msg)}
 	case exit != 0 && cloneFinal.MatchString(msg):
 		return dir, "", false, nil, &classErr{"clone_failed", fmt.Errorf("%w: git exited %d: %s", queue.ErrNoRetry, exit, msg)}
 	case exit != 0:

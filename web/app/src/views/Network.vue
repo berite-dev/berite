@@ -49,7 +49,7 @@ const features = computed(() => {
         </tbody>
       </table>
     </div>
-    <p class="muted note">Git hosts and cloud APIs are listed once their token or credentials are set on the worker; restart the worker after a change. Docker also pulls a scanner image from its registry when that image is missing.</p>
+    <p class="muted note">Git servers saved under Integrations are listed at once, what is set in .env after a restart of the worker. Docker also pulls a scanner image from its registry when that image is missing.</p>
     <ChatPanel />
   </div>
 </template>

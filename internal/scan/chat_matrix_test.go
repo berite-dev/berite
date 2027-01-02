@@ -284,7 +284,7 @@ func TestMatrixClient(t *testing.T) {
 	f.on("POST /join/", answer(200, `{"room_id":"!alerts:example.org"}`))
 	f.on("PUT /rooms/", answer(200, `{"event_id":"$x"}`))
 	md := mxAlertMD(s.PublicURL, mxHostile()[0])
-	if class, msg := s.matrixAlert(context.Background(), 41, md); class != "" {
+	if class, msg := s.matrixAlert(context.Background(), "berite-alert-41", md); class != "" {
 		t.Fatalf("alert: %s %s", class, msg)
 	}
 	sent, txns := f.snap()
@@ -299,18 +299,18 @@ func TestMatrixClient(t *testing.T) {
 	}
 	// encrypted alert room: nothing sent
 	f.on("GET /rooms/", answer(200, `{"algorithm":"m.megolm.v1.aes-sha2"}`))
-	if class, _ := s.matrixAlert(context.Background(), 42, md); class != "chat_encrypted" || f.count("PUT ") != 1 {
+	if class, _ := s.matrixAlert(context.Background(), "berite-alert-42", md); class != "chat_encrypted" || f.count("PUT ") != 1 {
 		t.Errorf("encrypted room: %s, %d sent", class, f.count("PUT "))
 	}
 	f.on("GET /rooms/", answer(404, `{"errcode":"M_NOT_FOUND"}`))
 	f.on("POST /join/", answer(403, `{"errcode":"M_FORBIDDEN","error":"You are not invited to this room."}`))
-	if class, msg := s.matrixAlert(context.Background(), 43, md); class != "chat_not_joined" || msg != "M_FORBIDDEN: You are not invited to this room." {
+	if class, msg := s.matrixAlert(context.Background(), "berite-alert-43", md); class != "chat_not_joined" || msg != "M_FORBIDDEN: You are not invited to this room." {
 		t.Errorf("not invited: %s %q", class, msg)
 	}
 	f.on("POST /join/", answer(200, `{}`))
 	wrong := *s
 	wrong.Chat.AlertToken = mxFakeToken()
-	if class, msg := wrong.matrixAlert(context.Background(), 44, md); class != "chat_auth" || strings.Contains(msg, wrong.Chat.AlertToken) || !strings.Contains(msg, "[redacted]") {
+	if class, msg := wrong.matrixAlert(context.Background(), "berite-alert-44", md); class != "chat_auth" || strings.Contains(msg, wrong.Chat.AlertToken) || !strings.Contains(msg, "[redacted]") {
 		t.Errorf("wrong token: %s %q", class, msg)
 	}
 	// 429: one wait when asked for at most 10 s, else the error

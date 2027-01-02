@@ -45,26 +45,45 @@ func (l *Line) by(p Person) {
 // Change runs fn and writes the line it returns in the same transaction: no change without its line. The line also goes
 // to the process's output, which nobody can change through Berite. fn returns a line without Action if nothing changed.
 func Change(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) (Line, error)) error {
-	var l Line
-	detail := []byte("{}")
+	return Changes(ctx, pool, func(tx pgx.Tx) ([]Line, error) {
+		l, err := fn(tx)
+		if l.Action == "" {
+			return nil, err
+		}
+		return []Line{l}, err
+	})
+}
+
+// Changes is Change for more than one line.
+func Changes(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) ([]Line, error)) error {
+	var lines []Line
+	var details [][]byte
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
-		if l, err = fn(tx); err != nil || l.Action == "" {
+		if lines, err = fn(tx); err != nil {
 			return err
 		}
-		if l.Via == "" {
-			l.by(From(ctx))
-		}
-		if l.Detail != nil {
-			if detail, err = json.Marshal(l.Detail); err != nil {
+		for i := range lines {
+			l, detail := &lines[i], []byte("{}")
+			if l.Via == "" {
+				l.by(From(ctx))
+			}
+			if l.Detail != nil {
+				if detail, err = json.Marshal(l.Detail); err != nil {
+					return err
+				}
+			}
+			if _, err = tx.Exec(ctx, `INSERT INTO audit (account_id, who, via, action, thing, detail) VALUES (nullif($1, 0::bigint), $2, $3, $4, $5, $6)`,
+				l.Account, l.Who, l.Via, l.Action, l.Thing, detail); err != nil {
 				return err
 			}
+			details = append(details, detail)
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO audit (account_id, who, via, action, thing, detail) VALUES (nullif($1, 0::bigint), $2, $3, $4, $5, $6)`,
-			l.Account, l.Who, l.Via, l.Action, l.Thing, detail)
-		return err
+		return nil
 	})
-	if err == nil && l.Action != "" {
-		slog.Info("audit", "who", l.Who, "via", l.Via, "action", l.Action, "thing", l.Thing, "detail", string(detail))
+	if err == nil {
+		for i, l := range lines {
+			slog.Info("audit", "who", l.Who, "via", l.Via, "action", l.Action, "thing", l.Thing, "detail", string(details[i]))
+		}
 	}
 	return err
 }
@@ -104,7 +123,7 @@ func (s *Service) Audit(w http.ResponseWriter, r *http.Request) {
 				and("account_id = $", n)
 			}
 		case "action":
-			if !validName(v[0]) { // the database refuses some characters
+			if !ValidName(v[0]) { // the database refuses some characters
 				bad = "action must be one of the log's, such as scan.start"
 			}
 			and("action = $", v[0])
@@ -112,7 +131,7 @@ func (s *Service) Audit(w http.ResponseWriter, r *http.Request) {
 			bad = "unknown parameter"
 		}
 		if bad != "" {
-			fail(w, refusal{http.StatusBadRequest, bad})
+			Fail(w, refusal{http.StatusBadRequest, bad})
 			return
 		}
 	}
@@ -128,7 +147,7 @@ func (s *Service) Audit(w http.ResponseWriter, r *http.Request) {
 	rows, _ := s.Pool.Query(r.Context(), `SELECT id, at, who, via, action, thing, detail FROM audit WHERE `+where+` ORDER BY id DESC LIMIT `+strconv.Itoa(limit), args...)
 	lines, err := pgx.CollectRows(rows, pgx.RowToStructByPos[line])
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	web.JSON(w, http.StatusOK, map[string]any{"lines": lines})

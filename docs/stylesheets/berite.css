@@ -138,8 +138,9 @@ form[data-md-component="palette"]:has(.md-option:focus-visible) label:not([hidde
 }
 
 /* Screenshots are links to the full-size file (docs/contribute/docs.md). The theme hides only the <img> of the other
-   colour scheme; hide its whole link too, so no empty link stays in the tab order. */
-[data-md-color-scheme="default"] a:has(> picture > img[src$="#only-dark"]),
-[data-md-color-scheme="slate"] a:has(> picture > img[src$="#only-light"]) {
+   colour scheme; hide its whole link too, so no empty link stays in the tab order. Only in the text: the logo is a
+   link with such a picture as well, and the phone's menu puts the focus on it. */
+[data-md-color-scheme="default"] .md-typeset a:has(> img[src$="#only-dark"], > picture > img[src$="#only-dark"]),
+[data-md-color-scheme="slate"] .md-typeset a:has(> img[src$="#only-light"], > picture > img[src$="#only-light"]) {
   display: none;
 }

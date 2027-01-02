@@ -205,3 +205,33 @@ test('Scans with wide text spacing: no "What to scan" mode is cut, from wide to 
     expect(cut, `${width}px`).toEqual([]);
   }
 });
+
+// WCAG 1.4.12: with that spacing the filter needs a row of its own instead of running under the panel or out of the page.
+test('Integrations with wide text spacing: every state filter can be read, with and without a panel', async ({ page }) => {
+  await signIn(page, '#/integrations');
+  await ready(page);
+  await page.evaluate(() => {
+    const own = new CSSStyleSheet();
+    own.replaceSync('* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, own];
+  });
+  const filters = page.getByRole('group', { name: 'State', exact: true }).getByRole('button');
+  for (const [hash, widths] of [['#/integrations', [1600, 1056, 870, 594, 322]], ['#/integrations?open=gitea', [1600, 1456, 1280, 960]]] as const) {
+    await page.evaluate((h) => { location.hash = h; }, hash);
+    await expect(page.locator('.ints.with-side')).toHaveCount(hash.includes('open') ? 1 : 0);
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 860 });
+      const cut = await filters.evaluateAll((all) => all.filter((b) => b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1 || b.getBoundingClientRect().right > b.closest('.ints-list')!.getBoundingClientRect().right + 1).map((b) => b.textContent!.trim()));
+      expect.soft(cut, `${hash} ${width}px`).toEqual([]);
+    }
+  }
+});
+
+// WCAG 2.4.7: the panel covers the page there, so the button behind it must not take the focus.
+test('Users, 390px with the form open: "New account" behind it is gone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 860 });
+  await signIn(page, '#/users?open=new');
+  await ready(page);
+  await expect(page.locator('.side')).toBeVisible();
+  await expect(page.locator('#open-new')).toBeHidden();
+});

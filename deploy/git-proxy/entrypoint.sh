@@ -11,12 +11,9 @@
 # The answer in /run/proxy/out/taken is "4711 ok" once exactly that is open, or "4711 bad": one wrong line, a time that
 # is over or a Tinyproxy that doesn't start, and nothing is open. Only the first line = nothing is open, "ok".
 #
-# feedback and ai serve the worker itself, from their settings, all the time:
-#   feedback = the provider APIs: api.github.com:443 + <GitLab host>:<port> [+ <Gitea host>:<port>] (GitLab and Gitea
-#              serve git and API on one host; Gitea only when BERITE_GITEA_URL is set) [+ <OpenProject host>:<port>]
-#              (the worker's Send to OpenProject; only when BERITE_OPENPROJECT_URL is set) [+ <chat host>:<port>]
-#              (the worker's chat alerts; only when BERITE_CHAT_URL is set) [+ <Taiga host>:<port>]
-#              (Send to Taiga; only when BERITE_TAIGA_URL is set)
+# feedback and ai serve the worker itself:
+#   feedback = the APIs of Git servers with a login, of tickets and of the chat. It follows a list in the same way, with
+#              host lines only. A new one doesn't cut a request that is on its way: Tinyproxy goes on and reads it.
 #   ai       = the worker's AI calls: only BERITE_AI_BASE_URL's host:port, as plain-HTTP requests for an http:// URL or
 #              as CONNECT for an https:// one (never both). Empty = deny everything. It never gets the API key.
 # Matching is case-insensitive on the whole request target, so plain-HTTP requests ("http://…", except ai's own rule),
@@ -27,6 +24,7 @@ role=${BERITE_PROXY_ROLE:-}
 ports=443
 timeout=120
 allow=
+names=/tmp/filter # where Tinyproxy reads the filter lines
 # forge VAR URL: one more CONNECT target, URL's host:port (https://<host>[:port], nothing else)
 forge() {
   u=${2%/}
@@ -91,7 +89,7 @@ config() {
     # Connect = one line per request with method + host:port (never headers, so never a token).
     echo 'LogLevel Connect'
     echo 'DisableViaHeader Yes'
-    echo 'Filter "/tmp/filter"'
+    echo "Filter \"$names\""
     echo 'FilterURLs On'
     echo 'FilterType ere'
     echo 'FilterDefaultDeny Yes'
@@ -121,6 +119,8 @@ render() (
   [ -z "$kind" ] || refuse "no line end at its end: it was cut off"
   config && echo "git-proxy ($role): list $n: allow CONNECT ${allow:-nothing}, nothing else" >&2
 )
+# feed: Tinyproxy reads the filter lines from a pipe, so once this is done it has them
+feed() { timeout 5 tee /tmp/pipe < /tmp/filter > /dev/null; }
 stop() { [ -z "$pid" ] || { kill -9 "$pid"; wait "$pid"; pid=''; } 2>/dev/null; } # -9 cuts open connections too
 # take: opens what the list says, or nothing, and answers
 take() {
@@ -132,9 +132,13 @@ take() {
   case "$n:$end" in :* | *: | *[!0-9:]* | *:???????????*) ;; *) render < /tmp/list && said=ok ;; esac
   if [ $said = ok ] && [ -s /tmp/filter ]; then
     said=bad
-    if [ "$(date +%s)" -lt "$end" ]; then
+    if [ "$(date +%s)" -ge "$end" ]; then :
+    elif [ -n "$pid" ]; then # role feedback, with an older list
+      kill -USR1 "$pid" && feed && said=ok
+    else
       tinyproxy -d -c /tmp/tinyproxy.conf &
       pid=$! tries=0
+      [ "$role" != feedback ] || feed
       # until port 3128 (0C38) listens (0A); a connection to it as a test would be an error in Tinyproxy's log every time
       until grep -qs ':0C38 [0-9A-F]*:0000 0A ' /proc/net/tcp /proc/net/tcp6; do
         tries=$((tries + 1))
@@ -144,6 +148,7 @@ take() {
       [ -z "$pid" ] || said=ok
     fi
   fi
+  [ $said = ok ] && [ -s /tmp/filter ] || stop
   [ $said = ok ] || echo "git-proxy ($role): the list is wrong or over, or Tinyproxy didn't start: nothing is open" >&2
   echo "$n $said" > /run/proxy/out/taken.new && mv /run/proxy/out/taken.new /run/proxy/out/taken
 }
@@ -152,19 +157,21 @@ follow() {
     { echo "git-proxy: $(id -u):$(id -g) must be able to read /run/proxy/in and to write /run/proxy/out" >&2; exit 1; }
   set +e # from here on, whatever fails leaves it closed until the next list
   pid='' have=''
+  [ "$role" != feedback ] || { names=/tmp/pipe && rm -f /tmp/pipe && mkfifo /tmp/pipe; }
   trap 'stop; exit 0' TERM INT
   echo "git-proxy ($role): waiting for a list, nothing is open" >&2
   while :; do
     n=''
     [ ! -f /run/proxy/in/list ] || read -r n _ < /run/proxy/in/list
     if [ "$n" != "$have" ]; then
-      stop
+      [ "$role" = feedback ] && [ -n "$n" ] || stop
       have=$n
       [ -z "$n" ] || take
     elif [ -n "$pid" ]; then
       if ! kill -0 "$pid" 2>/dev/null; then
         echo "git-proxy ($role): Tinyproxy died, nothing is open until the next list" >&2
         pid=''
+        [ "$role" != feedback ] || have='' # its next list may be days away: the same one again
       elif [ "$(date +%s)" -ge "$end" ]; then
         echo "git-proxy ($role): the time of list $n is over, nothing is open" >&2
         stop
@@ -174,53 +181,40 @@ follow() {
   done
 }
 case "$role" in
-  clone | cloud | fetch) follow ;;
-  feedback | ai) ;;
+  clone | cloud | fetch | feedback) follow ;;
+  ai) ;;
   *) echo "git-proxy: BERITE_PROXY_ROLE must be clone, feedback, cloud, ai or fetch" >&2; exit 1 ;;
 esac
-if [ "$role" = ai ]; then
-  # A local model can be silent for minutes before it answers: the worker's BERITE_AI_TIMEOUT must end a call, not
-  # Tinyproxy's idle timeout. shortcut: fixed 1 h, so BERITE_AI_TIMEOUT above 1h gets cut here; pass it in if needed.
-  timeout=3600
-  u=${BERITE_AI_BASE_URL:-}
-  : > /tmp/filter
-  if [ -n "$u" ]; then
-    case "$u" in
-      http://*) scheme=http p=80 ;;
-      https://*) scheme=https p=443 ;;
-      *) echo "git-proxy: BERITE_AI_BASE_URL must start with http:// or https://" >&2; exit 1 ;;
-    esac
-    hp=${u#*://}
-    hp=${hp%%/*}
-    host=${hp%:*}
-    case "$hp" in *:*) p=${hp##*:} ;; esac
-    case "$host" in "" | *[!A-Za-z0-9.-]* | .* | *.) echo "git-proxy: bad host in BERITE_AI_BASE_URL" >&2; exit 1 ;; esac
-    case "$p" in "" | *[!0-9]*) echo "git-proxy: bad port in BERITE_AI_BASE_URL" >&2; exit 1 ;; esac
-    [ "$p" -ge 1 ] && [ "$p" -le 65535 ] || { echo "git-proxy: bad port in BERITE_AI_BASE_URL" >&2; exit 1; }
-    ports=$p
-    if [ "$scheme" = https ]; then
-      echo "^$(esc "$host"):$p\$" > /tmp/filter
-      allow="CONNECT $host:$p"
-    else
-      # Clients leave out :80, so then both forms; the "/" or end after the port stops "host:80@other" or "host:801".
-      dp=":$p"
-      [ "$p" = 80 ] && dp="(:80)?"
-      echo "^http://$(esc "$host")$dp(/|\$)" > /tmp/filter
-      allow="plain HTTP to $host:$p"
-    fi
+# A local model can be silent for minutes before it answers: the worker's BERITE_AI_TIMEOUT must end a call, not
+# Tinyproxy's idle timeout. shortcut: fixed 1 h, so BERITE_AI_TIMEOUT above 1h gets cut here; pass it in if needed.
+timeout=3600
+u=${BERITE_AI_BASE_URL:-}
+: > /tmp/filter
+if [ -n "$u" ]; then
+  case "$u" in
+    http://*) scheme=http p=80 ;;
+    https://*) scheme=https p=443 ;;
+    *) echo "git-proxy: BERITE_AI_BASE_URL must start with http:// or https://" >&2; exit 1 ;;
+  esac
+  hp=${u#*://}
+  hp=${hp%%/*}
+  host=${hp%:*}
+  case "$hp" in *:*) p=${hp##*:} ;; esac
+  case "$host" in "" | *[!A-Za-z0-9.-]* | .* | *.) echo "git-proxy: bad host in BERITE_AI_BASE_URL" >&2; exit 1 ;; esac
+  case "$p" in "" | *[!0-9]*) echo "git-proxy: bad port in BERITE_AI_BASE_URL" >&2; exit 1 ;; esac
+  [ "$p" -ge 1 ] && [ "$p" -le 65535 ] || { echo "git-proxy: bad port in BERITE_AI_BASE_URL" >&2; exit 1; }
+  ports=$p
+  if [ "$scheme" = https ]; then
+    echo "^$(esc "$host"):$p\$" > /tmp/filter
+    allow="CONNECT $host:$p"
+  else
+    # Clients leave out :80, so then both forms; the "/" or end after the port stops "host:80@other" or "host:801".
+    dp=":$p"
+    [ "$p" = 80 ] && dp="(:80)?"
+    echo "^http://$(esc "$host")$dp(/|\$)" > /tmp/filter
+    allow="plain HTTP to $host:$p"
   fi
-else # feedback
-  echo "^api\\.github\\.com:443\$" > /tmp/filter
-  allow=api.github.com:443
-  forge BERITE_GITLAB_URL "${BERITE_GITLAB_URL:-https://gitlab.com}"
-  [ -z "${BERITE_GITEA_URL:-}" ] || forge BERITE_GITEA_URL "$BERITE_GITEA_URL" # off unless set: no public default
-  [ -z "${BERITE_OPENPROJECT_URL:-}" ] || forge BERITE_OPENPROJECT_URL "$BERITE_OPENPROJECT_URL"
-  [ -z "${BERITE_CHAT_URL:-}" ] || forge BERITE_CHAT_URL "$BERITE_CHAT_URL"
-  [ -z "${BERITE_TAIGA_URL:-}" ] || forge BERITE_TAIGA_URL "$BERITE_TAIGA_URL"
 fi
 config
-case "$role" in
-  ai) echo "git-proxy (ai): allow ${allow:-nothing (BERITE_AI_BASE_URL is empty)}, nothing else" >&2 ;;
-  *) echo "git-proxy ($role): allow CONNECT $allow, nothing else" >&2 ;;
-esac
+echo "git-proxy (ai): allow ${allow:-nothing (BERITE_AI_BASE_URL is empty)}, nothing else" >&2
 exec tinyproxy -d -c /tmp/tinyproxy.conf

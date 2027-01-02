@@ -131,7 +131,8 @@
         "vulndbMaxAge": {"$ref": "#/definitions/duration"},
         "repoMaxBytes": {"type": "string", "pattern": "^[0-9]+$"},
         "repoMaxFiles": {"type": "string", "pattern": "^[0-9]+$"},
-        "publicURL": {"$ref": "#/definitions/url"}
+        "publicURL": {"$ref": "#/definitions/url"},
+        "newKey": {"type": "string", "pattern": "^([0-9a-f]{12})?$"}
       }
     },
     "sandbox": {

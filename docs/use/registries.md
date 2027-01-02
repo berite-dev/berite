@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # Images from a container registry
@@ -100,7 +100,7 @@ A line is `<project or owner>/<image>:<tag>`, without the registry's address. In
 
     Keep each name in the file only once. Otherwise the last line counts, even when it is empty.
 
-2. Add `registry` to the `COMPOSE_PROFILES` line in `.env`, for example `COMPOSE_PROFILES=git,registry`. If there is none, or only one that starts with `#`, add `COMPOSE_PROFILES=registry`.
+2. Add `registry` to the `COMPOSE_PROFILES` line in `.env`, for example `COMPOSE_PROFILES=cloud,registry`. If there is none, or only one that starts with `#`, add `COMPOSE_PROFILES=registry`.
 3. On Harbor, check that the robot account's name survived. Compose prints each `$` as `$$`, so this is right:
 
     ```console

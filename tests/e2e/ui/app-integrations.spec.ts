@@ -35,6 +35,7 @@ const NOTHING: Answers = {
   '/v1/me': ADMIN,
   '/v1/meta': { name: 'berite', version: '0.0.0', ai: { enabled: false }, mcp: { enabled: false } },
   '/v1/repos': { repos: [], providers: [git('github', 'github.com', false), git('gitlab', 'gitlab.com', false)] },
+  '/v1/connections': { connections: [], key_set: false, old_key: 0, env: [] }, // no key: Git logins can't be saved in the browser. app-git-servers.spec.ts has the rest
   '/v1/openproject': { enabled: false }, '/v1/taiga': { enabled: false }, '/v1/chat': { server: null }, '/v1/registry': { host: null, lines: [], login_set: null },
   '/v1/outbound': { destinations: [] }, '/v1/scans': { scans: [] }, '/v1/findings/counts': { open: 0, kinds: {} },
 };
@@ -115,7 +116,7 @@ const STATES: [string, Answers, string, string, string | RegExp][] = [
   ['the project list was read', { '/v1/openproject': tool('openproject') }, 'OpenProject', 'Connected, 3 projects', 'Sends a finding as a work package.'],
   ['the list was read before the restart', { ...restarted(), '/v1/openproject': tool('openproject') }, 'OpenProject', 'Not checked, worked on 27 Dec', 'Worked on 27 Dec. Berite has restarted since, so today’s settings aren’t checked yet.'],
   ['a ticket was refused after the list was read', { '/v1/openproject': tool('openproject', { last_send: { status: 'failed', error: 'openproject_auth', at: day(28) } }) }, 'OpenProject', 'Needs attention, login not accepted', 'OpenProject didn’t accept the token: it is wrong or expired, or its user is locked.'],
-  ['a ticket never arrived', { '/v1/taiga': tool('taiga', { last_send: { status: 'failed', error: 'taiga_unreachable', at: day(28) } }) }, 'Taiga', 'Needs attention, not reachable', 'Berite can’t reach Taiga: check the URL, and that taiga is in COMPOSE_PROFILES.'],
+  ['a ticket never arrived', { '/v1/taiga': tool('taiga', { last_send: { status: 'failed', error: 'taiga_unreachable', at: day(28) } }) }, 'Taiga', 'Needs attention, not reachable', 'Berite can’t reach Taiga: check the URL, and that git-api-proxy runs.'],
   ['a ticket Berite may not add', { '/v1/taiga': tool('taiga', { last_send: { status: 'failed', error: 'taiga_forbidden', at: day(28) } }) }, 'Taiga', 'Needs attention, the last send failed', 'Add it to the project with the Berite role, then select Test.'],
   ['the list was read after a failed ticket', { '/v1/taiga': tool('taiga', { last_send: { status: 'failed', error: 'taiga_auth', at: day(26) } }) }, 'Taiga', 'Connected, 3 projects', 'Sends a finding as an issue.'],
   ['a ticket arrived', { '/v1/taiga': tool('taiga', { last_send: { status: 'sent', error: null, at: day(28) } }) }, 'Taiga', 'Connected, 3 projects', 'Sends a finding as an issue.'],
@@ -151,6 +152,7 @@ const STATES: [string, Answers, string, string, string | RegExp][] = [
 ];
 test('IN-02 each state says only what the API knows; "Connected" needs something that worked', async ({ page }) => {
   test.setTimeout(120_000);
+  await page.clock.setFixedTime(new Date('2026-12-30T12:00:00Z')); // a date of this year is shown without the year
   const answers: Answers = {};
   await stub(page, answers);
   for (const [what, over, name, line, says] of STATES) {
@@ -301,6 +303,13 @@ test('IN-06 the steps name settings to copy and never a value, for Compose and H
     await expect(side(page).getByRole('heading', { level: 3 }), id).toHaveText('Set it up');
     await expect(side(page).getByRole('link', { name: 'Open the docs' })).toHaveAttribute('href', /^\/docs\/use\/[a-z/-]+\/$/);
     await side(page).getByRole('button', { name: 'Compose', exact: true }).click();
+    if (['github', 'gitlab', 'gitea', 'forgejo'].includes(id)) { // their logins are saved in the browser, once there is a key
+      await expect(side(page).locator('.copy pre'), id).toHaveText(['openssl rand -hex 32', 'BERITE_CONNECTION_KEY=', 'docker compose up -d']);
+      await side(page).getByRole('button', { name: 'Helm' }).click();
+      await expect(side(page).locator('.copy pre'), id).toHaveText(['openssl rand -hex 32', 'BERITE_CONNECTION_KEY=']);
+      await expect(side(page).locator('ol')).toContainText('helm upgrade');
+      continue;
+    }
     const [env, run, ...rest] = await side(page).locator('.copy pre').allTextContents();
     expect(env, id).toMatch(/^(BERITE_[A-Z0-9_]+=\n?)+$/);
     expect([run, rest], id).toEqual(['docker compose up -d', []]);
@@ -319,8 +328,8 @@ test('IN-06 the steps name settings to copy and never a value, for Compose and H
   await side(page).getByRole('button', { name: 'Compose', exact: true }).click();
   await expect(side(page).locator('ol')).toContainText('Set BERITE_CHAT to zulip.');
   await expect(side(page).locator('ol')).toContainText('For alerts only, BERITE_CHAT_COMMAND_TOKEN, BERITE_CHAT_CHANNELS, BERITE_CHAT_USERS and BERITE_PUBLIC_URL may stay empty.');
-  await expect(side(page).locator('ol')).toContainText('Add chat to the COMPOSE_PROFILES line in .env. If there is none, or only one that starts with #, add COMPOSE_PROFILES=chat.');
-  for (const [id, line] of [['aws', 'Fill in these lines in .env. Add the ones that aren’t there yet. BERITE_AWS_ROLE_ARN may stay empty.'], ['github', 'BERITE_GITHUB_WEBHOOK_SECRET may stay empty.'], ['model', 'BERITE_AI_API_KEY may stay empty.']]) {
+  await expect(side(page).locator('ol')).not.toContainText('COMPOSE_PROFILES'); // git-api-proxy always runs
+  for (const [id, line] of [['aws', 'Fill in these lines in .env. Add the ones that aren’t there yet. BERITE_AWS_ROLE_ARN may stay empty.'], ['model', 'BERITE_AI_API_KEY may stay empty.']]) {
     await page.goto(`/app/#/integrations?open=${id}`);
     await expect(side(page).locator('ol')).toContainText(line);
   }
@@ -361,7 +370,7 @@ test('IN-07 a test for OpenProject and Taiga only: it asks the worker, waits for
 
   await page.goto('/app/#/integrations?open=openproject');
   await run.click();
-  await expect(side(page).getByRole('status').first()).toHaveText('The project list wasn’t refreshed. Berite can’t reach OpenProject: check the URL, and that openproject is in COMPOSE_PROFILES.');
+  await expect(side(page).getByRole('status').first()).toHaveText('The project list wasn’t refreshed. Berite can’t reach OpenProject: check the URL, and that git-api-proxy runs.');
   await expect(side(page).locator('.int-state')).toHaveText('Needs attention');
   await expect(side(page).locator('.copy pre').first()).toHaveText('BERITE_OPENPROJECT_URL=');
 

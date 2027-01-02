@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2027-01-02
 ---
 
 # Send to Taiga
@@ -126,8 +126,7 @@ The token never expires. It stays valid until its row is deleted; see [If the to
 
 ### 4. Berite's settings
 
-1. In `.env`, add `taiga` to your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,taiga`, or `COMPOSE_PROFILES=taiga` if there is no such line yet. Don't add a second line: only the last one counts. This starts `git-api-proxy`, the worker's only way to Taiga; `git` or `openproject` starts it too.
-2. Set the URL and the token:
+1. In `.env`, set the URL and the token:
 
     ```sh
     BERITE_TAIGA_URL=https://taiga.example.org
@@ -135,14 +134,14 @@ The token never expires. It stays valid until its row is deleted; see [If the to
     ```
 
     The URL is `https://` with your Taiga's host and, if it isn't 443, its port, with no path. Taiga under a sub-path, such as `https://example.org/taiga`, isn't supported.
-3. If your Taiga's certificate comes from your own certificate authority, or is self-signed, put that CA's certificate in a PEM file on the server and set its absolute path:
+2. If your Taiga's certificate comes from your own certificate authority, or is self-signed, put that CA's certificate in a PEM file on the server and set its absolute path:
 
     ```sh
     BERITE_TAIGA_CA_FILE=/etc/berite/taiga-ca.pem
     ```
 
-4. If you set your own `DATABASE_URL` for the worker instead of the one Compose builds, give it `pool_max_conns` of at least 4.
-5. Run `docker compose up -d` in Berite's folder.
+3. If you set your own `DATABASE_URL` for the worker instead of the one Compose builds, give it `pool_max_conns` of at least 4.
+4. Run `docker compose up -d` in Berite's folder.
 
 The worker reads the project list when it starts. To see whether it could, open [Integrations](integrations.md): Taiga says **Connected** and how many projects it found. When you add Berite's user to another project later, select **Test** there, or **Refresh** in the Taiga section of a finding.
 
@@ -193,10 +192,9 @@ Django admin also shows each token, and Taiga stores them unhashed: a Taiga supe
 
 ## Turn it off
 
-1. In `.env`, empty `BERITE_TAIGA_URL`, `BERITE_TAIGA_TOKEN` and `BERITE_TAIGA_CA_FILE`, and take `taiga` out of `COMPOSE_PROFILES`.
+1. In `.env`, empty `BERITE_TAIGA_URL`, `BERITE_TAIGA_TOKEN` and `BERITE_TAIGA_CA_FILE`.
 2. Run `docker compose up -d`. The section says "Off" again. Berite keeps the links to issues already sent, and the API still returns them, but the app doesn't show them.
-3. If neither `git` nor `openproject` is in `COMPOSE_PROFILES`, run `docker compose stop git-api-proxy`: `up -d` leaves running a service whose profile you turned off.
-4. To revoke Berite's access in Taiga too, delete its application token as in [If the token leaks](#if-the-token-leaks), step 1.
+3. To revoke Berite's access in Taiga too, delete its application token as in [If the token leaks](#if-the-token-leaks), step 1.
 
 ## Troubleshooting
 
@@ -214,7 +212,7 @@ The same reasons show when **Refresh** fails, after "The project list wasn't ref
 | "Berite's Taiga user can't add issues in this project. Add it to the project with the Berite role, then select Refresh." Taiga adds, for example, "You do not have permission to perform this action." | `taiga_forbidden` | Berite's user isn't a member of that project (any more), its role can't add issues, the project has its Issues module off, or the project is blocked. | Give the user the `Berite` role there ([step 2](#2-the-berite-role-in-each-project)), turn Issues on, or pick another project. Select **Refresh**, then **Try again**. |
 | "Taiga refused the issue." with `<field>: <error>` | `taiga_invalid` | Taiga answered 400. Its message says which field. | Fix that field's setting in the project, for example a required custom attribute. |
 | "Taiga's certificate isn't trusted." with "the Taiga server's certificate isn't trusted: set BERITE_TAIGA_CA_FILE" | `taiga_cert` | The certificate is from a CA the worker doesn't trust. | Set `BERITE_TAIGA_CA_FILE` to that CA's certificate, run `docker compose up -d`. |
-| "Berite can't reach Taiga: check the URL, and that taiga is in COMPOSE_PROFILES." | `taiga_unreachable` | The host name doesn't resolve, nothing answers, the call took more than 20 seconds, or `git-api-proxy` isn't running. The message names the cause, for example `GET /users/me: proxyconnect tcp: … connection refused` when the proxy isn't running. | Check `BERITE_TAIGA_URL`, and that `COMPOSE_PROFILES` has `taiga` (or `git` or `openproject`). |
+| "Berite can't reach Taiga: check the URL, and that git-api-proxy runs." | `taiga_unreachable` | The host name doesn't resolve, nothing answers, the call took more than 20 seconds, or `git-api-proxy` isn't running. The message names the cause, for example `GET /users/me: proxyconnect tcp: … connection refused` when the proxy isn't running. | Check `BERITE_TAIGA_URL`. If `docker compose ps` doesn't list `git-api-proxy`, run `docker compose up -d`. |
 | "Taiga answered with an error. Try again later." | `taiga_error` | Taiga failed (a 5xx), or answered something Berite didn't expect. | Try again later; Taiga's log says more. |
 | "The worker stopped during the send." | `interrupted` | The worker was stopped or restarted before the send finished. | Select **Try again**. Berite looks for the issue first, so this never makes a second one. |
 

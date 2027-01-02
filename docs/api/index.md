@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # API
@@ -28,7 +28,7 @@ These routes don't take a token:
 
 - [`/v1/meta`](meta.md) is public.
 - The [webhooks](webhooks.md) check their own secret.
-- The routes for [accounts, tokens and the log](accounts.md) need somebody who signed in with a password.
+- The routes for [accounts, tokens and the log](accounts.md) and for [Git servers](connections.md) need somebody who signed in with a password.
 
 If an `Authorization: Bearer` header is there, only its token counts, also when a cookie comes along. The [shared token](../use/accounts.md#the-shared-token) of installs from before 0.18.0 works the same way until an Admin switches it off.
 
@@ -100,6 +100,7 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 | [`POST /v1/repos`](repos.md#register-a-repository) | Admin | Register a repository |
 | [`GET /v1/repos`](repos.md#list-repositories) | Viewer | List repositories and providers |
 | [`DELETE /v1/repos/{id}`](repos.md#remove-a-repository) | Team lead | Remove a repository |
+| [`POST /v1/hooks/c/{id}`](webhooks.md) | none | Webhook of one [connected Git server](connections.md) |
 | [`POST /v1/hooks/github`](webhooks.md) | none | GitHub webhook |
 | [`POST /v1/hooks/gitlab`](webhooks.md) | none | GitLab webhook |
 | [`POST /v1/hooks/gitea`](webhooks.md) | none | Gitea webhook |
@@ -110,6 +111,6 @@ $ curl -s http://127.0.0.1:8080/v1/scans
 | [`GET /v1/outbound`](meta.md#outbound) | Admin | Hosts this install can reach |
 | [`GET /v1/meta`](meta.md#meta) | none | Name, version, license, source |
 
-The routes for signing in, accounts, tokens and the log are on [a page of their own](accounts.md).
+The routes for signing in, accounts, tokens and the log are on [a page of their own](accounts.md), and so are those for [Git servers](connections.md).
 
 Coding agents send a token to `POST /mcp`, which is off by default. See [Connect a coding agent (MCP)](../use/mcp.md).

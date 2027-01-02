@@ -72,7 +72,7 @@ export const fullName = (url) => url.replace(/^https:\/\/[^/]+\//, '')
 
 // each git host's provider, filled from GET /v1/repos by getRepos(): a self-hosted host can be GitLab or Gitea
 export const gitHosts = shallowRef({})
-/** 'github' | 'gitlab' | 'gitea' of a repo URL; a host the API doesn't list (yet, or any more) reads as GitLab, as before Gitea. */
+/** 'github' | 'gitlab' | 'gitea' of a repo URL; a host the API doesn't list (yet, or any more) and that has no repository reads as GitLab, as before Gitea. */
 export const repoProvider = (url) => { const h = url.split('/')[2]; return gitHosts.value[h] ?? (h === 'github.com' ? 'github' : 'gitlab') }
 
 /**
@@ -307,14 +307,17 @@ export const ERRORS = {
   dast_nuclei: 'This scan asks for Nuclei’s active checks, which the worker’s BERITE_DAST_NUCLEI no longer allows. The next scan uses the current setting. Set the same BERITE_DAST_NUCLEI for api and worker.',
   dast_network: 'The DAST network (BERITE_DAST_NETWORK) is missing, not internal, or holds a container that is not an allow-listed target. The worker log names it; fix that, then scan again.',
   request_cap: 'The web app scan ran past its window of BERITE_DAST_MAX_REQUESTS / BERITE_DAST_RATE seconds. Raise the limit, then scan again.',
-  proxy_not_ready: 'The proxy that lets a scan reach its server didn’t open, so nothing was scanned. Restart the proxy: docker compose restart git-proxy (cloud scans: cloud-proxy, registry images: fetch-proxy), or on Kubernetes kubectl -n berite rollout restart deployment/berite-git-proxy (cloud scans: deployment/berite-cloud-proxy). If it is missing, add git, cloud or registry to COMPOSE_PROFILES and run docker compose up -d. Then scan again. If the server is on port 80, 3128 or 10250, a restart doesn’t help: these ports are never allowed, so give it another one.',
+  proxy_not_ready: 'The proxy that lets a scan reach its server didn’t open, so nothing was scanned. Restart the proxy: docker compose restart git-proxy (cloud scans: cloud-proxy, registry images: fetch-proxy), or on Kubernetes kubectl -n berite rollout restart deployment/berite-git-proxy (cloud scans: deployment/berite-cloud-proxy). If it is missing, run docker compose up -d; cloud-proxy and fetch-proxy also need cloud or registry in COMPOSE_PROFILES. Then scan again. If the server is on port 80, 3128 or 10250, a restart doesn’t help: these ports are never allowed, so give it another one.',
   git_network: 'The clone sandbox network is missing or not internal (BERITE_GIT_NETWORK). The worker log names it.',
-  clone_failed: 'The repository could not be cloned. Check the branch or commit; a private repository also needs the provider token (BERITE_GITHUB_TOKEN, BERITE_GITLAB_TOKEN or BERITE_GITEA_TOKEN).',
-  git_cert: "The Git host's certificate isn't trusted. If your GitLab or Gitea uses an internal or self-signed certificate, set BERITE_GIT_CA_FILE to its CA (PEM), then run docker compose up -d.",
+  clone_failed: 'The repository could not be cloned. Check the branch or commit; a private repository also needs a login that may read it. An Admin sets it under Integrations.',
+  git_cert: 'The Git server’s certificate isn’t trusted. If it comes from your own certificate authority or is self-signed, an Admin adds that certificate to the server under Integrations.',
   clone_timeout: 'The clone took over 5 minutes, so Berite stopped it. Check that the Git host is reachable, or scan a smaller repository.',
   repo_too_large: 'The repository is over the size or file limit at that ref (BERITE_REPO_MAX_BYTES, BERITE_REPO_MAX_FILES); nothing was checked out. Raise the limits or scan a smaller ref.',
   repo_deleted: 'The repository was removed from Berite before the scan started. Add it again to scan it.',
   repo_rejected: 'The worker refused this repository or ref. BERITE_GITLAB_URL or BERITE_GITEA_URL may have changed since the repository was added.',
+  connection_deleted: 'The Git server of this repository was deleted in Berite, so nothing was scanned. An Admin saves one with the same address under Integrations. Then scan again.',
+  connection_address: 'The Git server of this repository has another address in Berite now, so nothing was scanned. An Admin changes it back under Integrations, or adds one with the old address. Then scan again.',
+  connection_unusable: 'Berite can’t use the login of this repository’s Git server, so nothing was scanned: it was changed outside Berite, or its key was lost. An Admin saves it again under Integrations. Then scan again.',
   image_missing: 'The image was no longer in this host’s Docker when the scan started. Pull or build it again, then scan again.',
   image_too_large: 'The image is over the size or file limit (BERITE_IMAGE_MAX_BYTES, BERITE_IMAGE_MAX_FILES; 8\u00a0GiB and 500,000 files by default), so it was not scanned. Raise the limits or scan a smaller image.',
   image_unsupported: 'A layer of this image is compressed with zstd or is damaged, so Berite can’t read it and nothing was scanned. Rebuild the image with gzip layers, then scan again.',
@@ -345,6 +348,7 @@ const FAILS = {
   target_rejected: 'URL not allowed', dast_artemis: 'settings changed', dast_nuclei: 'settings changed', dast_network: 'network not ready', request_cap: 'ran past its request limit',
   proxy_not_ready: 'proxy not ready', git_network: 'network not ready', clone_failed: 'could not be cloned', git_cert: 'certificate not trusted', clone_timeout: 'the clone took too long', repo_too_large: 'too large',
   repo_deleted: 'removed from Berite', repo_rejected: 'refused by the worker', image_missing: 'image not found', image_too_large: 'too large', image_unsupported: 'image not readable',
+  connection_deleted: 'its Git server was deleted', connection_address: 'its Git server has another address', connection_unusable: 'its login can’t be used',
   registry_auth: 'login not accepted', registry_unreachable: 'registry not reachable', registry_cert: 'certificate not trusted', registry_not_configured: 'not set up',
   cloud_not_configured: 'not set up', cloud_network: 'network not ready', cloud_unreachable: 'not reachable', cloud_auth: 'login not accepted', sbom_missing: 'the stored SBOM is gone',
 }
@@ -354,14 +358,22 @@ export const failText = (e) => FAILS[e] ?? 'failed'
 const PROVIDERS = { github: ['GitHub', 'BERITE_GITHUB_TOKEN', 'BERITE_GITHUB_WEBHOOK_SECRET'], gitlab: ['GitLab', 'BERITE_GITLAB_TOKEN', 'BERITE_GITLAB_WEBHOOK_SECRET'],
   gitea: ['Gitea', 'BERITE_GITEA_TOKEN', 'BERITE_GITEA_WEBHOOK_SECRET'] }
 export const providerName = (name) => PROVIDERS[name]?.[0] ?? name
+/** Whether the repository `r` is on the Git server `p`, both from GET /v1/repos. `connection` is null for what .env sets. */
+export const onServer = (r, p) => r.provider === p.name && (r.connection ?? null) === (p.connection ?? null)
 /** Why there is no token to check: none is set, or no worker has said so yet. What came of the check says integrations.js. */
 export function tokenText(p) {
   const [name, env] = PROVIDERS[p.name] ?? [p.name, 'its token']
+  if (p.connection != null) return p.token_set === false ? `${name} has no login. An Admin adds one under Integrations.` : `${name}: no worker has reported yet.`
   return p.token_set === false ? `${name} has no token: set ${env}.` : `${name}: no worker has reported yet, so it is not known whether ${env} is set.`
 }
-export const webhookText = (p) => (p.webhook ? 'Webhook secret set.' : `Webhooks off: set ${PROVIDERS[p.name]?.[2] ?? 'the webhook secret'}.`)
+export const webhookText = (p) => (p.webhook ? 'Webhook secret set.' : p.connection != null ? 'Webhooks off.' : `Webhooks off: set ${PROVIDERS[p.name]?.[2] ?? 'the webhook secret'}.`)
 /** What a missing token means, '' when it is set or not known. */
 export const noTokenText = (p) => (p?.token_set === false ? `${tokenText(p)} A public repository still clones; a private one fails.` : '')
+/** Why a scan of the repository `r` will fail, '' when nothing is known to be wrong. `providers` as in GET /v1/repos. */
+export function repoNote(r, providers) {
+  const p = r && providers?.find((x) => onServer(r, x))
+  return p || r?.connection == null ? noTokenText(p) : 'Its Git server was deleted in Berite. An Admin saves it again under Integrations.'
+}
 
 /** "Import · semgrep" for a SARIF upload (an import's scanner is its tool names, comma-separated), '' for a scan. */
 export const importText = (s) => (s.type === 'import' ? `Import · ${s.scanner === 'import' ? 'SARIF' : s.scanner.split(',').join(', ')}` : '')

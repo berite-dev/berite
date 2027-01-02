@@ -4,8 +4,9 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ICONS } from '../icons.js'
-import { SECTIONS, answerOf, failures, integrations, loadStates, workerDown } from '../integrations.js'
-import { focusId } from '../format.js'
+import { KEY, SECTIONS, answerOf, failures, integrations, loadStates, workerDown } from '../integrations.js'
+import { focusId, plural } from '../format.js'
+import GitPanel from '../components/GitPanel.vue'
 import IntegrationPanel from '../components/IntegrationPanel.vue'
 import IntegrationState from '../components/IntegrationState.vue'
 
@@ -42,8 +43,8 @@ const word = (i) => (i.state === 'off' ? 'Set up' : i.state === 'attention' && i
 
 const chosen = computed(() => integrations.value?.find((i) => i.id === route.query.open))
 const how = ref('env')
-const link = (id) => ({ query: { ...route.query, open: id } })
-const close = () => router.replace(link(undefined))
+const link = (i) => ({ query: { ...route.query, open: i?.id, server: i?.server } }) // server: the one of several that needs attention
+const close = () => router.replace(link())
 // the focus goes into the panel that opens, and back to its card when it closes: by Close, Esc or the browser's Back
 watch(() => route.query.open, async (id, was) => {
   if (chosen.value) return focusId('side-h')
@@ -60,11 +61,12 @@ watch(() => !!integrations.value, (ok) => { if (ok && chosen.value) nextTick(() 
       <div class="title-row">
         <div>
           <h1>Integrations</h1>
-          <p class="sub">Set in <code>.env</code> or the Helm values. Berite reads them when it starts.</p>
+          <p class="sub">Git servers are saved here. The others are set in <code>.env</code> or the Helm values, and Berite reads them when it starts.</p>
         </div>
       </div>
       <p v-if="failures.length" class="banner" role="alert">{{ failures.join(' ') }} <button class="link" type="button" :aria-disabled="reading" @click="load">{{ reading ? 'Loading…' : 'Retry' }}</button></p>
       <p v-if="workerDown" class="banner" role="alert">{{ workerDown }}</p>
+      <p v-if="answerOf('connections')?.old_key" class="banner">{{ plural(answerOf('connections').old_key, 'saved login') }} still on the old key. Keep both keys in {{ KEY }} until this line is gone.</p>
 
       <template v-if="!integrations"><span v-for="n in 6" :key="n" class="skel" /></template>
       <template v-else>
@@ -81,7 +83,7 @@ watch(() => !!integrations.value, (ok) => { if (ok && chosen.value) nextTick(() 
             <li v-for="i in list" :key="i.id" :class="{ chosen: i === chosen }">
               <div class="card-top">
                 <h3>{{ i.name }}</h3>
-                <RouterLink :id="`open-${i.id}`" class="btn" :to="link(i.id)" :aria-label="`${word(i)}: ${i.name}`" :aria-current="i === chosen ? 'true' : null">{{ word(i) }}</RouterLink>
+                <RouterLink :id="`open-${i.id}`" class="btn" :to="link(i)" :aria-label="`${word(i)}: ${i.name}`" :aria-current="i === chosen ? 'true' : null">{{ word(i) }}</RouterLink>
               </div>
               <p class="muted">{{ i.text }}</p>
               <IntegrationState :of="i" fact />
@@ -91,6 +93,7 @@ watch(() => !!integrations.value, (ok) => { if (ok && chosen.value) nextTick(() 
         <p v-if="!groups.length" class="empty" role="status">Nothing matches. Berite works with the integrations on this page only.</p>
       </template>
     </div>
-    <IntegrationPanel v-if="chosen" :key="chosen.id" v-model:how="how" :of="chosen" :answer="answerOf(chosen.id)" @close="close" />
+    <GitPanel v-if="chosen?.key" :key="chosen.id" :of="chosen" @close="close" />
+    <IntegrationPanel v-else-if="chosen" :key="chosen.id" v-model:how="how" :of="chosen" :answer="answerOf(chosen.id)" @close="close" />
   </div>
 </template>

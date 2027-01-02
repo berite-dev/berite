@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # Accounts, tokens and the log
@@ -28,7 +28,7 @@ Except for `GET /v1/me`, no token opens these routes: they need a session, the c
 
 ## Your password again
 
-Some requests need your own password once more, in the field `confirm`, so a stolen session isn't enough for them: a new token, a new account, a new Admin, a link, and switching the shared token on. Without it, or with a wrong one:
+Some requests need your own password once more, in the field `confirm`, so a stolen session isn't enough for them: a new token, a new account, a new Admin, a link, switching the shared token on, and [the login of a Git server](connections.md). Without it, or with a wrong one:
 
 ```json
 {"error":"this needs your own password again"}
@@ -176,7 +176,7 @@ curl -s -b berite.jar -X PATCH -H 'Content-Type: application/json' -d '{"role":"
 
 A parameter it doesn't know gets `400`.
 
-`via` says how somebody got in: `session` (a browser), `token <name>`, `shared token`, `MCP`, `chat`, `webhook`, `link` or `server` (the command `berite admin`). `who` is the account's name, or for example `webhook Gitea`, `chat`, `shared token` or `server`. It is empty when nobody signed in, as with a wrong password.
+`via` says how somebody got in: `session` (a browser), `token <name>`, `shared token`, `MCP`, `chat`, `webhook`, `link` or `server` (the command `berite admin`, and what the worker does by itself). `who` is the account's name, or for example `webhook Gitea`, `chat`, `shared token`, `worker` or `server`. It is empty when nobody signed in, as with a wrong password.
 
 | About | Actions |
 |---|---|
@@ -186,4 +186,6 @@ A parameter it doesn't know gets `400`.
 | Scans and imports | `scan.start`, `scan.cancel`, `import.add`; from a webhook, `hook.scan` and `hook.close` (a pull request was closed) |
 | Findings | `finding.ignore`, `finding.restore`, `ticket.send`, `ai.ask` |
 | VEX documents | `vex.add`, `vex.delete` |
-| Repositories | `repo.add`, `repo.delete` |
+| Repositories | `repo.add`, `repo.change` (it uses another login now), `repo.delete` |
+| Git servers | `connection.add`, `connection.change`, `connection.rename`, `connection.test`, `connection.hook` (a new webhook secret), `connection.delete`; from the worker, `connection.blocked` (it was changed outside Berite) and `connection.lost` (its login went with a lost key) |
+| Network | `address.new`: an address Berite connects to for the first time |

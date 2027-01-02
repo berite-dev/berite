@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Cloud accounts
@@ -119,7 +119,7 @@ Set all four or none. Berite works out the key's fingerprint itself, so there is
 ## Turn it on
 
 1. Put the credentials of each provider in `.env`, as in the sections above.
-2. Add `cloud` to `COMPOSE_PROFILES` (`COMPOSE_PROFILES=cloud`, or `git,cloud` if you also scan repositories). This adds the scanner's image, about 2 GB, and starts `cloud-proxy`, its only way out.
+2. Add `cloud` to `COMPOSE_PROFILES` (`COMPOSE_PROFILES=cloud`, or `ai,cloud` if you also use AI assist). This adds the scanner's image, about 2 GB, and starts `cloud-proxy`, its only way out.
 3. Run `docker compose up -d`. The first time, it downloads or builds the image, so it takes a few minutes.
 4. In the app, open **Scans**, pick **Cloud account**, choose the provider and select **Start scan**. Until that first scan ends, [Integrations](integrations.md) says **Not checked** for the provider, because only a scan uses the keys.
 
