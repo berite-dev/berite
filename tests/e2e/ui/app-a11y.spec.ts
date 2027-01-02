@@ -34,6 +34,7 @@ const VIEWS: [string, (page: Page) => Promise<string>][] = [
   ['finding detail', async () => '#/findings?status=all&f='], // f= empty: wide screens open the first row
   ['scans', async () => '#/scans'],
   ['scan detail', async (page) => `#/scans/${await doneScanId(page, false)}`],
+  ['vms', async () => '#/vms'],
   ['network', async () => '#/network'], // the destinations and the Chat panel
   ['my account', async () => '#/account'],
   ['users', async () => '#/users'],

@@ -123,7 +123,7 @@ export const refText = (s) => shortRef(s.ref) + (s.pr ? ` ${prTag(s.repo, s.pr)}
 export const scanName = (s, scans) => (s.type === 'registry' ? s.image.slice(s.image.indexOf('/') + 1) : scanLabel(s, scans))
 
 /** What a scan looked at: the directory, a DAST scan's target URL, an image ref, an SBOM's product, or a repo scan's owner/repo@ref, + its PR; `scans` tells twin repos apart. */
-export const scanLabel = (s, scans = []) => (s.sbom ? `${s.sbom.product} (SBOM)` : null) ?? s.path ?? s.target ?? s.image ?? (s.cloud ? cloudLabel(s.cloud, s.cloud_accounts) : null) ?? (s.repo ? `${fullName(s.repo)}@${refText(s)}${twin(s.repo, scans.map((x) => x.repo))}` : '')
+export const scanLabel = (s, scans = []) => (s.sbom ? `${s.sbom.product} (SBOM)` : s.vm ? `${s.path.slice(5)} (VM)` : null) ?? s.path ?? s.target ?? s.image ?? (s.cloud ? cloudLabel(s.cloud, s.cloud_accounts) : null) ?? (s.repo ? `${fullName(s.repo)}@${refText(s)}${twin(s.repo, scans.map((x) => x.repo))}` : '')
 
 /**
  * Repository label for a finding's asset. Findings carry the absolute asset path, scans the path relative to the
@@ -148,7 +148,7 @@ export function repoOf(asset, scans) {
  * A list passes one `memo` Map per pass: repoOf walks every scan, so it runs once per asset, not once per finding.
  */
 export const assetOf = (f, scans, memo = new Map()) => (f.kind === 'cloud' ? cloudLabel(f.asset, [f.account])
-  : f.asset.startsWith('sbom://') ? `${f.asset.slice(7)} (SBOM)` : memo.get(f.asset) ?? memo.set(f.asset, repoOf(f.asset, scans)).get(f.asset))
+  : f.asset.startsWith('sbom://') ? `${f.asset.slice(7)} (SBOM)` : f.asset.startsWith('vm://') ? `${f.asset.slice(5)} (VM)` : memo.get(f.asset) ?? memo.set(f.asset, repoOf(f.asset, scans)).get(f.asset))
 
 /** Prowler's remediation is Markdown: its **bold** and `code` marks dropped, so it reads as plain text (never rendered as HTML). */
 export const plainMd = (t) => t.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/`([^`\n]+)`/g, '$1')
@@ -394,6 +394,17 @@ export function dedent(code) {
 
 /** "3.4 MiB" for a file picked for upload (the API's caps: SARIF 20 MiB, SBOM 50 MiB) and for a registry's image. */
 export const bytes = (n) => (n < 1024 ? `${n}\u00a0B` : n < 1048576 ? `${(n / 1024).toFixed(1)}\u00a0KiB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)}\u00a0MiB` : `${(n / 1073741824).toFixed(1)}\u00a0GiB`) // nbsp: "9.4 KiB" never breaks
+
+/** What a VM said about itself: "debian 12, kernel 6.1.0-18-amd64, 312 packages"; Windows: its version and updates. */
+export const vmText = (v) => (v.windows ? `${v.os}, version ${v.kernel}, ${plural(v.packages, 'update')}` : `${v.os}, kernel ${v.kernel}, ${plural(v.packages, 'package')}`)
+/** What its restart is for. */
+export const restartText = (v) => `Restart this VM: ${v.windows ? 'installed updates wait for it' : 'a newer kernel is installed but not running'}.`
+/** A VM's open findings: "106 critical, 1,071 high, 4,003 in all"; "None" without any. */
+export function vmFindings(by) {
+  const all = Object.values(by).reduce((a, n) => a + n, 0)
+  const n = (x) => x.toLocaleString('en')
+  return all ? [by.critical && `${n(by.critical)} critical`, by.high && `${n(by.high)} high`, `${n(all)} in all`].filter(Boolean).join(', ') : 'None'
+}
 
 /** berite-tow-on-demand-scan-89; an SBOM import's product without the "(SBOM)" */
 export const fileStem = (s) => `berite-${(s.sbom?.product ?? scanLabel(s)).replace(/^(https?:)?\/+/, '').replace(/[^\w.-]+/g, '_') || 'root'}-scan-${s.id}`

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # Scans
@@ -170,7 +170,7 @@ A failed one, for a tag that isn't in the registry:
 
 ### SBOM imports
 
-`type` is `scan` for a scan you started, `import` for a [SARIF import](imports.md#sarif), `sbom` for an [SBOM import](imports.md#sbom) and `registry` for an [image from a registry](#images-from-a-registry). An SBOM import's `path` is `sbom://` and the product, and its `sbom` field says what the file held (`null` for every other scan):
+`type` is `scan` for a scan you started, `import` for a [SARIF import](imports.md#sarif), `sbom` for an [SBOM import](imports.md#sbom), `registry` for an [image from a registry](#images-from-a-registry) and `vm` for the [report of a VM](vms.md), whose `path` is `vm://` and its name. An SBOM import's `path` is `sbom://` and the product, and its `sbom` field says what the file held (`null` for every other scan):
 
 ```json
 "sbom": {
@@ -202,7 +202,7 @@ A scheduled rescan of a product is a new `sbom` scan of the stored SBOM, without
 | Parameter | Values |
 |---|---|
 | `status` | `queued`, `running`, `done`, `failed` or `canceled` |
-| `type` | `scan`, `import`, `sbom` or `registry` |
+| `type` | `scan`, `import`, `sbom`, `registry` or `vm` |
 | `newest` | `true`: only the newest finished scan of each target, see [below](#the-newest-scan-of-each-target) |
 
 ```console

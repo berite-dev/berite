@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Configuration
@@ -32,7 +32,7 @@ You set these once during the [install](install.md).
 | `DOCKER_GID` | The group that owns the Docker socket (`stat -c %g /var/run/docker.sock`). Only `docker-guard` and `docker-proxy` get it. |
 | `DOCKER_SOCKET` | Host path of the Docker socket. Default `/var/run/docker.sock`; for rootless Docker, `$XDG_RUNTIME_DIR/docker.sock`. |
 | `BERITE_REGISTRY` | Where Compose gets Berite's own images, not the registry it scans (`BERITE_SCAN_REGISTRY_URL`): `ghcr.io/berite-dev/` in `.env.example`, with the slash at the end. Empty: Compose [builds them](install.md#build-the-images-yourself). |
-| `COMPOSE_PROFILES` | Turns on optional parts: `git` for [repository scans](../use/repositories/index.md), `cloud` for [cloud accounts](../use/cloud-accounts.md) and [clusters](../use/kubernetes.md) with their scanners, `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), `taiga` for [Send to Taiga](#taiga), `chat` for [chat alerts](#chat), `registry` for [images from a registry](#images-from-a-registry), comma-separated for more than one (`git,cloud,ai`). |
+| `COMPOSE_PROFILES` | Turns on optional parts: `git` for [repository scans](../use/repositories/index.md), `cloud` for [cloud accounts](../use/cloud-accounts.md) and [clusters](../use/kubernetes.md) with their scanners, `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), `taiga` for [Send to Taiga](#taiga), `chat` for [chat alerts](#chat), `registry` for [images from a registry](#images-from-a-registry), `windows` for [Windows VMs](#vms), comma-separated for more than one (`git,cloud,ai`). |
 
 ## Server
 
@@ -76,6 +76,14 @@ Off by default. Read [Web apps](../use/web-apps.md) before you turn it on.
 | `BERITE_DAST_NETWORK` | worker, docker-guard | `berite_dast` | The internal Docker network the web app scanners and their targets join. Compose creates it. |
 | `BERITE_DAST_RATE` | worker | `50` | Requests per second of each Nuclei and Artemis run. |
 | `BERITE_DAST_MAX_REQUESTS` | worker | `30000` | Requests per Nuclei and Artemis run: each gets this many divided by `BERITE_DAST_RATE` seconds. Over it, the scan fails with `request_cap`. |
+
+## VMs
+
+Linux VMs need no setting: add them in the app. See [VMs](../use/vms.md).
+
+| Setting | Service | Default | What it does |
+|---|---|---|---|
+| `BERITE_VM_WINDOWS` | api, dbupdate | `off` | `on` also takes the reports of Windows VMs, and has `dbupdate` download the data for them. Set the same value for both services; it also needs `windows` in `COMPOSE_PROFILES`. See [Windows](../use/vms.md#windows). |
 
 ## Repositories and pull requests
 
@@ -240,6 +248,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 | `BERITE_ZAP_IMAGE` | `berite-zap:2.17.1-b2` |
 | `BERITE_NUCLEI_IMAGE` | `berite-nuclei:3.11.1-b2` |
 | `BERITE_ARTEMIS_IMAGE` | `berite-artemis:4.0.0-b7` (only with `artemis` in `COMPOSE_PROFILES`) |
+| `BERITE_VULS_IMAGE` | `berite-vuls:0.43.0-b1` (only with `windows` in `COMPOSE_PROFILES`; also used by `dbupdate`) |
 | `BERITE_GIT_IMAGE` | `berite-git:2.56.1` |
 | `BERITE_PROWLER_IMAGE` | `berite-prowler:5.55.0-b1` (only with `cloud` in `COMPOSE_PROFILES`) |
 | `BERITE_KUBESCAPE_IMAGE` | `berite-kubescape:4.0.23-b1` (only with `cloud` in `COMPOSE_PROFILES`) |
@@ -292,6 +301,7 @@ Every value is checked by the chart's `values.schema.json`; the defaults are in 
 | `ai.baseURL`, `ai.model`, `ai.monthlyTokens`, `ai.timeout`, `ai.prNotes` | `BERITE_AI_BASE_URL`, `BERITE_AI_MODEL`, `BERITE_AI_MONTHLY_TOKENS`, `BERITE_AI_TIMEOUT`, `BERITE_AI_PR_NOTES` |
 | `dast.targets` | `BERITE_DAST_TARGETS`, and the pods web app scans may reach. |
 | `dast.nuclei`, `dast.artemis`, `dast.rate`, `dast.maxRequests` | `BERITE_DAST_NUCLEI`, `BERITE_DAST_ARTEMIS`, `BERITE_DAST_RATE`, `BERITE_DAST_MAX_REQUESTS` |
+| `vm.windows` | `BERITE_VM_WINDOWS` |
 | `files.*` | The `BERITE_*_FILE` settings, from Secret `berite-files`: see [Add a file](helm/settings.md#add-a-file). |
 | `images.*` | The `BERITE_*_IMAGE` settings, as `repository@digest`. |
 | `sandbox.userNamespaces` | `BERITE_SANDBOX_USERNS`: every scanner pod runs in its own user namespace (`hostUsers: false`). Needs containerd 2.0 or later, Linux 6.3 or later and idmap mounts. |

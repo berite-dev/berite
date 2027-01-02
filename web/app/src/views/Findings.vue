@@ -315,10 +315,10 @@ watch(() => shown.value.findIndex((r) => String(r.id) === q.value.f), (i) => {
 
 // a DAST finding's asset is a target (a URL), not a repository; a cloud finding's is a cloud account; an image scan's
 // is the image ref (a scan's `image`); an SBOM import's is sbom://<product>
-const SCOPES = [['repository', 'repositories'], ['target', 'targets'], ['cloud account', 'cloud accounts'], ['image', 'images'], ['SBOM product', 'SBOM products'], ['cluster', 'clusters']] // cluster: only in the problems list
+const SCOPES = [['repository', 'repositories'], ['target', 'targets'], ['cloud account', 'cloud accounts'], ['image', 'images'], ['SBOM product', 'SBOM products'], ['cluster', 'clusters'], ['VM', 'VMs']] // cluster: only in the problems list
 const images = computed(() => new Set(scans.value.map((s) => s.image).filter(Boolean)))
 const targets = computed(() => new Set(scans.value.map((s) => s.target).filter(Boolean)))
-const scopeOf = (r) => (r.kind === 'dast' ? 1 : r.kind === 'cloud' ? 2 : r.kind === 'crypto' || images.value.has(r.asset) ? 3 : r.asset.startsWith('sbom://') ? 4 : 0)
+const scopeOf = (r) => (r.kind === 'dast' ? 1 : r.kind === 'cloud' ? 2 : r.kind === 'crypto' || images.value.has(r.asset) ? 3 : r.asset.startsWith('sbom://') ? 4 : r.asset.startsWith('vm://') ? 6 : 0)
 const scopeOfAsset = (a) => (a.asset === 'kubernetes' ? 5 : isCloud(a) ? 2 : targets.value.has(a.asset) ? 1 : scopeOf(a))
 const scopeWord = (k) => SCOPES[k][0].replace(/^./, (c) => c.toUpperCase())
 const assets = (rs, k) => new Set(rs.filter((r) => scopeOf(r) === k).map((r) => r.repo)).size

@@ -62,7 +62,7 @@ func (s *Service) Rescan(ctx context.Context, interval time.Duration) (n int, er
 		// interval ago.
 		rows, err := tx.Query(ctx, `WITH last AS (
 			SELECT DISTINCT ON (path, coalesce(ref, '')) id, path, scanner, include_untracked, target, repo_id, ref, image, image_digest, cloud, status, error, finished_at, type
-			FROM scan WHERE type NOT IN ('import', 'registry') AND path <> ALL($2) AND pr IS NULL AND status <> 'canceled'
+			FROM scan WHERE type NOT IN ('import', 'registry', 'vm') AND path <> ALL($2) AND pr IS NULL AND status <> 'canceled' -- a VM reports again itself
 			-- a line's findings stay as they are when it leaves the settings: an older scan of a local image of that name would close them
 			AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.type = 'registry' AND n.saving_at IS NOT NULL AND n.id > scan.id)
 			ORDER BY path, coalesce(ref, ''), id DESC -- a canceled scan is no last scan

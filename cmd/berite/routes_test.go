@@ -32,7 +32,7 @@ var routeTable = map[string]string{
 	"GET /": "open", "GET /healthz": "open", "GET /readyz": "open", "GET /v1/meta": "open",
 	"POST /v1/session": "open", "POST /v1/link": "open",
 	"POST /v1/hooks/github": "open", "POST /v1/hooks/gitlab": "open", "POST /v1/hooks/gitea": "open",
-	"POST /v1/hooks/mattermost": "open", "POST /v1/hooks/zulip": "open",
+	"POST /v1/hooks/mattermost": "open", "POST /v1/hooks/zulip": "open", "POST /v1/vms/report": "open",
 	"GET /metrics": "metrics",
 
 	"GET /v1/me": "viewer", "DELETE /v1/session": "viewer browser", "DELETE /v1/sessions": "viewer browser", "PUT /v1/me/password": "viewer browser",
@@ -53,6 +53,7 @@ var routeTable = map[string]string{
 	"POST /v1/imports": "member",
 	"GET /v1/vex":      "viewer", "POST /v1/vex": "member", "DELETE /v1/vex/{id}": "member",
 	"GET /v1/repos": "viewer", "POST /v1/repos": "admin", "DELETE /v1/repos/{id}": "lead",
+	"GET /v1/vms": "viewer", "POST /v1/vms": "admin", "DELETE /v1/vms/{id}": "lead",
 	"GET /v1/chat": "admin", "GET /v1/outbound": "admin",
 
 	"GET /mcp": "viewer token", "POST /mcp": "viewer token", "PUT /mcp": "viewer token", "PATCH /mcp": "viewer token", "DELETE /mcp": "viewer token", "OPTIONS /mcp": "viewer token",

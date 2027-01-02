@@ -185,7 +185,7 @@ func TestEveryChangeHasItsLine(t *testing.T) {
 			return as(fmt.Sprint(user), text)()
 		}
 	}
-	var link string
+	var link, vmToken string
 	confirm := `"confirm":"` + goodPassword + `"}`
 	session := func(name, path string) func() (int, string) { // signed in without the route
 		h := sha256.Sum256([]byte(name))
@@ -289,6 +289,17 @@ func TestEveryChangeHasItsLine(t *testing.T) {
 		{"POST /v1/hooks/mattermost", "", mattermost("3", "scan github/chat")}, // not one of the listed users
 		{"POST /v1/hooks/zulip", `-|chat|chat|scan.start|https://github.com/zulip/chat|{"ref": "HEAD", "scan": {scan}}`, otherUser(mention, "scan zulip/chat")},
 
+		{"POST /v1/vms", `1|admin|session|vm.add|web-1 (VM)|{}`, func() (int, string) {
+			code, out := admin.ask("POST", "/v1/vms", `{"name":"web-1"}`)
+			if m := regexp.MustCompile(`brt_[\w-]+`).FindString(out); m != "" {
+				vmToken = m
+			}
+			return code, out
+		}},
+		{"POST /v1/vms/report", `-|VM web-1|VM|vm.report|web-1 (VM)|{"scan": {scan}, "packages": 1}`, func() (int, string) {
+			return send(t, base, "POST", "/v1/vms/report", "os\tdebian\t12\nkernel\t6.1.0\ndeb\tbash\tii \t5.2\tamd64\tbash\t5.2\n", "Authorization", "Bearer "+vmToken)
+		}},
+		{"DELETE /v1/vms/{id}", `3|lead|session|vm.delete|web-1 (VM)|{"fixed": 0}`, func() (int, string) { return lead.ask("DELETE", "/v1/vms/"+newest("vm"), "") }},
 		{"DELETE /v1/repos/{id}", `3|lead|session|repo.delete|` + git + `|{"repo": {gone}}`, func() (int, string) {
 			return lead.ask("DELETE", "/v1/repos/"+cmp.Or(append(column(t, owner, `SELECT id::text FROM repo WHERE url = '`+git+`'`), "")[0], "0"), "")
 		}},
@@ -378,7 +389,7 @@ func TestEveryChangeHasItsLine(t *testing.T) {
 	}
 	stored := strings.Join(column(t, owner, `SELECT row_to_json(a)::text FROM audit a`), "\n")
 	for what, secret := range map[string]string{"password": goodPassword, "new password": newPassword, "token": laptop, "deleted token": old, "shared token": shared, "link": link, "session": admin.jar["berite_session"],
-		"made-up session": "made-up-session", "webhook secret": hookSecret, "chat token": chatToken, "note": typedNote, "file": fileText, "host's folders": root} {
+		"made-up session": "made-up-session", "VM's token": vmToken, "webhook secret": hookSecret, "chat token": chatToken, "note": typedNote, "file": fileText, "host's folders": root} {
 		if secret == "" || strings.Contains(stored, secret) {
 			t.Errorf("the %s is in the log", what)
 		}

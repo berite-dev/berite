@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # API
@@ -28,6 +28,7 @@ These routes don't take a token:
 
 - [`/v1/meta`](meta.md) is public.
 - The [webhooks](webhooks.md) check their own secret.
+- A [VM's report](vms.md#send-a-report) takes only the token of that VM.
 - The routes for [accounts, tokens and the log](accounts.md) need somebody who signed in with a password.
 
 If an `Authorization: Bearer` header is there, only its token counts, also when a cookie comes along. The [shared token](../use/accounts.md#the-shared-token) of installs from before 0.18.0 works the same way until an Admin switches it off.

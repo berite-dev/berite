@@ -37,7 +37,7 @@ Go 1.27.5
   URL:       https://go.dev/
   Used for:  the language, compiler and standard library of Berite and of
              our Gitleaks, Betterleaks, Syft, Grype, OSV-Scanner, Trivy, Grant,
-             Nuclei, katana, gosec, govulncheck and image download builds; the
+             Nuclei, katana, gosec, govulncheck, Vuls and image download builds; the
              gosec and govulncheck images carry the Go toolchain itself
 
 pgx 5.14.1
@@ -374,6 +374,31 @@ Python packages in the Artemis image
   /usr/local/lib/python3.13/site-packages
   Used for:  running Artemis, its task queue and its database migrations
 
+Vuls 0.43.0
+  Copyright: Future Corporation and the Vuls contributors
+  Licence:   GPL-3.0 (checked 2027-01-02)
+             https://github.com/future-architect/vuls/blob/v0.43.0/LICENSE
+  Source:    https://github.com/future-architect/vuls/tree/v0.43.0
+  URL:       https://github.com/future-architect/vuls
+  Used for:  finding the updates a Windows VM misses, only if you switch
+             that on (BERITE_VM_WINDOWS). We build upstream's tagged
+             source unmodified (the recipe is deploy/vuls/Dockerfile in
+             Berite's source) and run it as a separate program, in its
+             own container. The image has its licence, and those of the
+             modules built into it, under /licenses
+
+bbolt 1.5.1, klauspost/compress 1.21.0, golang.org/x/sys 0.45.0
+  Copyright: Copyright (c) 2013 Ben Johnson (bbolt); The Go Authors,
+             Klaus Post, The Snappy-Go Authors; its xxhash: Caleb Spare
+             (compress); The Go Authors (x/sys)
+  Licence:   MIT (bbolt); BSD-3-Clause, its xxhash MIT (compress);
+             BSD-3-Clause (x/sys)
+             https://github.com/etcd-io/bbolt/blob/v1.5.1/LICENSE
+             https://github.com/klauspost/compress/blob/v1.21.0/LICENSE
+             https://github.com/golang/sys/blob/v0.45.0/LICENSE
+  Used for:  our own program in the Vuls image, which cuts Vuls'
+             database down to the part about Windows
+
 Kubescape 4.0.23
   Copyright: The Kubescape authors (a CNCF project)
   Licence:   Apache-2.0
@@ -519,8 +544,8 @@ distroless (static, Debian 13)
              https://github.com/GoogleContainerTools/distroless/blob/main/LICENSE
   URL:       https://github.com/GoogleContainerTools/distroless
   Used for:  the base of the Berite, Gitleaks, Betterleaks, Syft, Grype,
-             OSV-Scanner, Trivy, Grant, Nuclei, gosec, govulncheck, Opengrep
-             and image download images
+             OSV-Scanner, Trivy, Grant, Nuclei, gosec, govulncheck, Opengrep,
+             Vuls and image download images
 
 Debian 13
   Copyright: The Debian Project and the authors of each package
@@ -637,6 +662,14 @@ EPSS (Exploit Prediction Scoring System)
   attribution). They come inside the Grype vulnerability database.
   https://www.first.org/epss
   Used for: the EPSS percentage and, with Grype, the risk number
+
+Vuls nightly database
+  Built by the Vuls project from public sources, for Windows those of
+  Microsoft, NVD and MITRE among others. The project states no licence
+  for the collection (checked 2027-01-02). Your install downloads it from
+  the project itself, only with BERITE_VM_WINDOWS; we ship no copy.
+  https://github.com/vulsio/vuls-nightly-db
+  Used for: the updates and vulnerabilities of Windows
 
 Go vulnerability database (vuln.go.dev)
   By the Go team at Google. Database entries are licensed under

@@ -131,7 +131,7 @@ func (f *stdlibFix) flush() error {
 }
 
 // sarifTools is every scanner that produces findings, in the order of a SARIF result's properties.sources.
-var sarifTools = []*scanner{&gitleaks, &betterleaks, &grype, &osv, &trivy, &grant, &zap, &nuclei, &artemis, &artemisInject, &nucleiActive, &bandit, &gosec, &opengrep, &prowler, &kubescape}
+var sarifTools = []*scanner{&gitleaks, &betterleaks, &grype, &osv, &trivy, &grant, &zap, &nuclei, &artemis, &artemisInject, &nucleiActive, &bandit, &gosec, &opengrep, &prowler, &kubescape, &vuls}
 
 // fetchImage downloads one image from a registry as a file (deploy/fetch); BERITE_FETCH_IMAGE overrides it.
 const fetchImage = "berite-fetch:0.22.1-b5"

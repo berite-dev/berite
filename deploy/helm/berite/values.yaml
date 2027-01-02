@@ -4,7 +4,7 @@
 
 # Image digests: deploy/helm/push-images.sh builds every image, pushes it to your registry and writes this block.
 # Each entry is {repository, digest}; the chart only ever uses repository@digest. artemis is needed only when
-# dast.artemis is not off.
+# dast.artemis is not off, vuls only when vm.windows is on.
 images: {}
 
 # uid/gid of every Berite pod but PostgreSQL (compose's SCAN_UID/SCAN_GID)
@@ -33,7 +33,7 @@ externalDatabase:
 storage:
   storageClassName: ""
   blobs: 20Gi
-  vulndb: 10Gi
+  vulndb: 10Gi # 30Gi with vm.windows: its data unpacks to 17 GB for a few minutes
 
 # A claim you fill with code for path scans, mounted read-only. Empty = path scans off.
 scanRoot:
@@ -146,6 +146,10 @@ dast:
   nuclei: detect
   rate: "50"
   maxRequests: "30000"
+
+# VMs send their own reports. Linux needs nothing here; "on" also checks Windows (image vuls, compose profile `windows`).
+vm:
+  windows: "off"
 
 # Keys of Secret berite-files (you create it with --from-file), mounted at /etc/berite/files in the worker
 files:

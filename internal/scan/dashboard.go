@@ -34,7 +34,7 @@ const newestScan = `(scan.status = 'done' OR scan.status = 'failed' AND scan.fin
 
 // targetType (SQL): what scan looked at.
 const targetType = `CASE WHEN scan.ref IS NOT NULL THEN 'repo' WHEN scan.target IS NOT NULL THEN 'target' WHEN scan.image IS NOT NULL THEN 'image'
-	WHEN scan.cloud IS NOT NULL THEN 'cloud' WHEN scan.type = 'sbom' THEN 'sbom' ELSE 'path' END`
+	WHEN scan.cloud IS NOT NULL THEN 'cloud' WHEN scan.type IN ('sbom', 'vm') THEN scan.type ELSE 'path' END`
 
 // scanSums (SQL) is what the dashboard reads from the scans, one row. $1: the days, $2: when each begins.
 const scanSums = `WITH s AS MATERIALIZED (

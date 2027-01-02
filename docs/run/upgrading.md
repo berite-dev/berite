@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Upgrading
@@ -64,7 +64,7 @@ We tested the steps below on an upgrade from 0.16.1 to 0.17.0 with the published
 
     This needs `BERITE_REGISTRY=ghcr.io/berite-dev/` in `.env`, which installs from 0.12.1 or earlier don't have yet. If you [build the images yourself](install.md#build-the-images-yourself), run `docker compose build --pull --no-cache` in place of `docker compose pull`. `--no-cache` rebuilds every image from scratch, so they get the newest operating-system security fixes. This takes as long as the first build (about 15 to 20 minutes). Without it, Docker reuses the package layers it built last time, even with `--pull`.
 
-    The cloud scanner's image is only updated with `cloud` in `COMPOSE_PROFILES`, and the one of Artemis only with `artemis`.
+    The cloud scanner's image is only updated with `cloud` in `COMPOSE_PROFILES`, the one of Artemis only with `artemis`, and the one for Windows VMs only with `windows`.
 
 5. Update the vulnerability data, since a new version can pin newer data. Until this has run, web app scans can fail with `vulndb_stale`:
 

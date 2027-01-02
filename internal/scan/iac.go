@@ -399,39 +399,14 @@ var maxBundleEntries = 50_000
 // updateChecks downloads the checks bundle into dir/trivy (swapped in like the Grype DB). Files are world-readable:
 // Trivy runs as the scanned dir's owner, not the DB owner, and the checks are public data.
 func updateChecks(ctx context.Context, hc *http.Client, dir string) error {
-	var tok struct{ Token string }
-	if err := getJSON(ctx, hc, checksRegistry+"/token?service=ghcr.io&scope=repository:"+checksRepo+":pull", nil, &tok); err != nil {
-		return fmt.Errorf("trivy checks token: %w", err)
-	}
-	auth := http.Header{"Authorization": {"Bearer " + tok.Token}, "Accept": {"application/vnd.oci.image.manifest.v1+json"}}
-	var man struct {
-		Layers []struct{ MediaType, Digest string }
-	}
-	if err := getJSON(ctx, hc, checksRegistry+"/v2/"+checksRepo+"/manifests/"+checksTag, auth, &man); err != nil {
-		return fmt.Errorf("trivy checks manifest: %w", err)
-	}
-	digest := ""
-	for _, l := range man.Layers {
-		if l.MediaType == checksLayer {
-			digest = l.Digest
-		}
-	}
-	sum, ok := strings.CutPrefix(digest, "sha256:")
-	if !ok || len(sum) != 64 {
-		return fmt.Errorf("trivy checks manifest: no %s layer", checksLayer)
-	}
 	tmp := filepath.Join(dir, "tmp")
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		return err
 	}
 	archive := filepath.Join(tmp, "checks.tar.gz")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, checksRegistry+"/v2/"+checksRepo+"/blobs/"+digest, nil)
+	digest, err := downloadLayer(ctx, hc, checksRepo, checksTag, checksLayer, archive)
 	if err != nil {
-		return err
-	}
-	req.Header = auth.Clone() // Go drops Authorization on the redirect to the blob host (another domain)
-	if err := downloadReq(hc, req, archive, sum); err != nil {
-		return fmt.Errorf("trivy checks: %w", err)
+		return fmt.Errorf("trivy checks %w", err)
 	}
 	next := filepath.Join(dir, "trivy.new")
 	os.RemoveAll(next)
@@ -460,6 +435,39 @@ func updateChecks(ctx context.Context, hc *http.Client, dir string) error {
 		return err
 	}
 	return swapIn(dir, "trivy")
+}
+
+// downloadLayer writes the layer of type media of repo:tag on ghcr.io to dst, checked against its digest, which it returns.
+func downloadLayer(ctx context.Context, hc *http.Client, repo, tag, media, dst string) (digest string, err error) {
+	var tok struct{ Token string }
+	if err := getJSON(ctx, hc, checksRegistry+"/token?service=ghcr.io&scope=repository:"+repo+":pull", nil, &tok); err != nil {
+		return "", fmt.Errorf("token: %w", err)
+	}
+	auth := http.Header{"Authorization": {"Bearer " + tok.Token}, "Accept": {"application/vnd.oci.image.manifest.v1+json"}}
+	var man struct {
+		Layers []struct{ MediaType, Digest string }
+	}
+	if err := getJSON(ctx, hc, checksRegistry+"/v2/"+repo+"/manifests/"+tag, auth, &man); err != nil {
+		return "", fmt.Errorf("manifest: %w", err)
+	}
+	for _, l := range man.Layers {
+		if l.MediaType == media {
+			digest = l.Digest
+		}
+	}
+	sum, ok := strings.CutPrefix(digest, "sha256:")
+	if !ok || len(sum) != 64 {
+		return "", fmt.Errorf("manifest: no %s layer", media)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, checksRegistry+"/v2/"+repo+"/blobs/"+digest, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header = auth.Clone() // Go drops Authorization on the redirect to the blob host (another domain)
+	if err := downloadReq(hc, req, dst, sum); err != nil {
+		return "", fmt.Errorf("layer: %w", err)
+	}
+	return digest, nil
 }
 
 // untar unpacks a .tar.gz bundle into dst: regular files and dirs only (a pax global header, as in GitHub's

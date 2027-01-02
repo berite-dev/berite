@@ -57,6 +57,7 @@ x-images: &images
   BERITE_PROWLER_IMAGE: ${BERITE_PROWLER_IMAGE:-${BERITE_REGISTRY-}berite-prowler:5.55.0-b1}
   BERITE_KUBESCAPE_IMAGE: ${BERITE_KUBESCAPE_IMAGE:-${BERITE_REGISTRY-}berite-kubescape:4.0.23-b1}
   BERITE_FETCH_IMAGE: ${BERITE_FETCH_IMAGE:-${BERITE_REGISTRY-}berite-fetch:0.22.1-b5}
+  BERITE_VULS_IMAGE: ${BERITE_VULS_IMAGE:-${BERITE_REGISTRY-}berite-vuls:0.43.0-b1}
 
 x-app: &app
   <<: *hardening
@@ -199,6 +200,15 @@ services:
     command: [--check]
     mem_limit: 256m
     tmpfs: [/tmp]
+  # Opt-in check of Windows VMs (BERITE_VM_WINDOWS), built only with COMPOSE_PROFILES=windows, as artemis.
+  vuls:
+    <<: *scanner
+    profiles: [windows]
+    build: deploy/vuls
+    image: ${BERITE_REGISTRY-}berite-vuls:0.43.0-b1
+    command: [check]
+    tmpfs: [/tmp]
+    mem_limit: 256m
   nuclei:
     <<: *oneshot
     build: deploy/nuclei
@@ -443,6 +453,7 @@ services:
     profiles: [update] # never started by `up`
     depends_on:
       grype: { condition: service_completed_successfully } # imports the Grype DB in a --network none sandbox
+      vuls: { condition: service_completed_successfully, required: false } # only with the windows profile
       docker-guard: { condition: service_healthy }
     networks: [egress]
     # Runs as the vulndb owner (dbupdate refuses root-owned dirs; Grype/OSV sandboxes run as that uid).
@@ -453,6 +464,8 @@ services:
     environment:
       BERITE_VULNDB_DIR: ${BERITE_VULNDB_DIR}
       BERITE_GRYPE_IMAGE: ${BERITE_GRYPE_IMAGE:-${BERITE_REGISTRY-}berite-grype:0.124.0-b1}
+      BERITE_VM_WINDOWS: ${BERITE_VM_WINDOWS:-off} # on: also fetches the data for Windows, 325 MB that unpack to 17 GB for a few minutes
+      BERITE_VULS_IMAGE: ${BERITE_VULS_IMAGE:-${BERITE_REGISTRY-}berite-vuls:0.43.0-b1}
       BERITE_DOCKER_SOCKET: /run/docker-guard-dbupdate/docker.sock # Docker only through docker-guard, its own socket
     volumes:
       - vulndb:${BERITE_VULNDB_DIR}
@@ -484,6 +497,7 @@ services:
       BERITE_DAST_TARGETS: ${BERITE_DAST_TARGETS:-} # DAST allow-list (origins); empty = DAST off. Same value on worker
       BERITE_DAST_ARTEMIS: ${BERITE_DAST_ARTEMIS:-off} # off | detect | inject: the Artemis runs a new scan gets. Same on worker
       BERITE_DAST_NUCLEI: ${BERITE_DAST_NUCLEI:-detect} # detect | active: active also sends attack templates. Same on worker
+      BERITE_VM_WINDOWS: ${BERITE_VM_WINDOWS:-off} # on: takes the reports of Windows VMs. Same on dbupdate
       # The api checks repo URLs against BERITE_GITLAB_URL/BERITE_GITEA_URL and verifies webhooks; never gets a token.
       # Empty secret = that /v1/hooks/* route answers 404.
       BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-}
@@ -556,6 +570,7 @@ services:
       fetch: { condition: service_completed_successfully, required: false } # only with the registry profile
       # required false: skipped without the artemis profile. With it, `up --wait` still fails on a failed check.
       artemis: { condition: service_completed_successfully, required: false }
+      vuls: { condition: service_completed_successfully, required: false } # only with the windows profile
       ai-proxy: { condition: service_started, required: false } # only with the ai profile
       docker-guard: { condition: service_healthy }
     # Runs as the owner of BERITE_SCAN_ROOT so it can read the secret span of 0600 files for the fingerprint.

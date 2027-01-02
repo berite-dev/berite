@@ -10,7 +10,8 @@ those phrases. Every field a valid sandbox may leave out is behind has(): with f
 {{- range $key, $_ := include "berite.scanners" . | fromYaml -}}
 {{- $images = append $images (include "berite.image" (dict "root" $ "key" $key)) -}}
 {{- end -}}
-{{- $grype := include "berite.image" (dict "root" . "key" "grype") -}}
+{{- $imports := list (include "berite.image" (dict "root" . "key" "grype")) -}}
+{{- if eq .Values.vm.windows "on" }}{{ $imports = append $imports (include "berite.image" (dict "root" . "key" "vuls")) }}{{ end -}}
 {{- $root := .Values.scanRoot.existingClaim -}}
 {{- $claims := list "berite-blobs" "berite-vulndb" -}}
 {{- if $root }}{{ $claims = append $claims $root }}{{ end -}}
@@ -44,7 +45,7 @@ spec:
       expression: "request.operation == 'CREATE' && (!has(request.subResource) || request.subResource == '')"
     - name: images
       expression: >-
-        variables.client == 'dbupdate' ? {{ list $grype | toJson | replace "\"" "'" }} :
+        variables.client == 'dbupdate' ? {{ $imports | toJson | replace "\"" "'" }} :
         {{ $images | toJson | replace "\"" "'" }}
     - name: pvcVols
       expression: >-

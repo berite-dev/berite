@@ -229,7 +229,7 @@ async function submitSbom(name) {
 }
 
 // earlier values for the field's datalist: an SBOM import's products, else the paths or refs of the other scans
-const known = computed(() => (mode.value === 'repo_id' ? [] : [...new Set((scans.value ?? []).map((s) => (mode.value === 'sbom' ? s.sbom?.product : !s.sbom && s.type !== 'registry' && s[mode.value === 'import' ? 'path' : mode.value])).filter((p) => p && !p.startsWith('/')))]))
+const known = computed(() => (mode.value === 'repo_id' ? [] : [...new Set((scans.value ?? []).map((s) => (mode.value === 'sbom' ? s.sbom?.product : !s.sbom && !s.vm && s.type !== 'registry' && s[mode.value === 'import' ? 'path' : mode.value])).filter((p) => p && !p.startsWith('/')))]))
 const summary = computed(() => {
   const s = scans.value?.[0]
   if (filter.value) return older.value ? `The newest ${scans.value.length.toLocaleString('en')} scans that match the filter.` : `${plural(scans.value.length, 'scan')} ${scans.value.length === 1 ? 'matches' : 'match'} the filter.`

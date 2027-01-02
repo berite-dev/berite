@@ -40,6 +40,9 @@ kubescape: BERITE_KUBESCAPE_IMAGE
 {{- if ne .Values.dast.artemis "off" }}
 artemis: BERITE_ARTEMIS_IMAGE
 {{- end }}
+{{- if eq .Values.vm.windows "on" }}
+vuls: BERITE_VULS_IMAGE
+{{- end }}
 {{- end }}
 
 {{/* BERITE_DAST_TARGETS: the same list that builds the net=dast egress rules */}}

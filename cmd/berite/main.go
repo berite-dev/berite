@@ -190,6 +190,9 @@ func run(ctx context.Context, role string) error {
 	if svc.DASTArtemis = env("BERITE_DAST_ARTEMIS", "off"); !slices.Contains(scan.ArtemisModes, svc.DASTArtemis) {
 		return errors.New("BERITE_DAST_ARTEMIS: want off, detect or inject (default off)")
 	}
+	if svc.VMWindows, err = vmWindows(); err != nil {
+		return err
+	}
 	// Same for Nuclei's attack templates.
 	if svc.DASTNuclei = env("BERITE_DAST_NUCLEI", "detect"); !slices.Contains(scan.NucleiModes, svc.DASTNuclei) {
 		return errors.New("BERITE_DAST_NUCLEI: want detect or active (default detect)")
@@ -594,7 +597,14 @@ func dbUpdate(ctx context.Context) error {
 	default:
 		return errors.New("BERITE_SANDBOX: want docker or kubernetes (default docker)")
 	}
-	return scan.UpdateVulnDB(ctx, sb, vulndb, os.Getenv("BERITE_GRYPE_IMAGE"))
+	windows, err := vmWindows()
+	if err != nil {
+		return err
+	}
+	if err := scan.UpdateVulnDB(ctx, sb, vulndb, os.Getenv("BERITE_GRYPE_IMAGE")); err != nil || !windows {
+		return err
+	}
+	return scan.UpdateVuls(ctx, sb, vulndb, os.Getenv("BERITE_VULS_IMAGE")) // last: if it fails, every other scan has its data
 }
 
 // skippedUpgrade stops migrate on an empty database (no schema_migrations yet) while PostgreSQL 18's volume
@@ -765,7 +775,16 @@ func images() map[string]string {
 		"nuclei-active": os.Getenv("BERITE_NUCLEI_IMAGE"), "bandit": os.Getenv("BERITE_BANDIT_IMAGE"),
 		"gosec": os.Getenv("BERITE_GOSEC_IMAGE"), "opengrep": os.Getenv("BERITE_OPENGREP_IMAGE"),
 		"govulncheck": os.Getenv("BERITE_GOVULNCHECK_IMAGE"), "prowler": os.Getenv("BERITE_PROWLER_IMAGE"), "kubescape": os.Getenv("BERITE_KUBESCAPE_IMAGE"),
-		"fetch": os.Getenv("BERITE_FETCH_IMAGE")}
+		"fetch": os.Getenv("BERITE_FETCH_IMAGE"), "vuls": os.Getenv("BERITE_VULS_IMAGE")}
+}
+
+// vmWindows is BERITE_VM_WINDOWS: whether Windows VMs are checked. dbupdate reads it too, for the data that takes.
+func vmWindows() (bool, error) {
+	v := env("BERITE_VM_WINDOWS", "off")
+	if v != "on" && v != "off" {
+		return false, errors.New("BERITE_VM_WINDOWS: want on or off (default off)")
+	}
+	return v == "on", nil
 }
 
 // dockerGuard is the docker-guard role: the only process with the Docker socket (BERITE_DOCKER_SOCKET here is
@@ -800,7 +819,7 @@ func newGuard(up http.RoundTripper, vols []dockerguard.Vol, modcache string) fun
 }
 
 // serveGuards serves the worker's guard on BERITE_GUARD_SOCKET and dbupdate's on BERITE_GUARD_DBUPDATE_SOCKET until
-// ctx ends or one fails. Only dbupdate's may mount <vulndb>/grype.new writable, for its Grype import (vulndb.go): a
+// ctx ends or one fails. Only dbupdate's may mount <vulndb>/grype.new writable, for its imports (vulndb.go): a
 // worker that could write it could hide vulnerabilities. Compose mounts each socket's folder into one client only.
 // Each guard labels its containers with its own value, so neither socket controls the other's sandboxes.
 func serveGuards(ctx context.Context, guard func(own string, exact ...string) *dockerguard.Guard, vulndb string) error {

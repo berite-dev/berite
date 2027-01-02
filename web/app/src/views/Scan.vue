@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, all, page, getRepos, download, isLive, stateWord, usePoll } from '../api.js'
-import { when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText, cryptoText, reveal, repoProvider, prTag, dash, registryFacts } from '../format.js'
+import { vmText, restartText, when, duration, plural, errorText, fileStem, sevClass, sevRank, where, rowNote, byKind, gapHint, gapSentences, scanLabel, assetOf, shortRef, importText, kindName, shortDigest, reachText, CLOUDS, cloudName, findingTitle, statusText, viaMcp, sbomText, cryptoText, reveal, repoProvider, prTag, dash, registryFacts } from '../format.js'
 import ScanProgress from '../components/ScanProgress.vue'
 import VexPanel from '../components/VexPanel.vue'
 
@@ -190,6 +190,7 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
         </p>
         <ScanProgress v-if="scan" :scan="scan" return-focus="scan-state" @update="(s) => { scan = s; kick() }" @refresh="() => fetchScan().then(kick, () => {})" />
         <p v-if="scan?.sbom" class="sub">{{ sbomText(scan.sbom) }}</p>
+        <p v-if="scan?.vm" class="sub">{{ vmText(scan.vm) }}</p>
         <p v-if="done && scan.registry?.same_as" class="sub">Same image as <RouterLink :to="`/scans/${scan.registry.same_as}`">scan {{ scan.registry.same_as }}</RouterLink>, packages checked again.</p>
       </div>
     </div>
@@ -204,6 +205,9 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
           <span v-if="scan.registry?.message">Reason: {{ reveal(scan.registry.message) }}</span>
           <span>Nothing was marked fixed: this image’s open findings stay open.</span>
         </template>
+      </div>
+      <div v-if="scan?.vm?.reboot" class="failure caution panel">
+        <strong>{{ restartText(scan.vm) }}</strong>
       </div>
       <!-- an SBOM with under half the components of the product's last one: what it fixed may be a broken export -->
       <div v-if="scan?.sbom?.warning" class="failure caution panel">
@@ -327,7 +331,7 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
           <RouterLink v-if="repo && found?.length" :to="{ path: '/findings', query: { repo, status: 'all' } }">View all in Findings</RouterLink>
         </div>
         <p v-if="foundError" class="pad-x field-error" role="alert">{{ foundError }} <button class="link" type="button" @click="loadFound(scan.id)">Retry</button></p>
-        <p v-else-if="found && !found.length" class="pad-x muted">None. A later scan of this {{ scan.target ? 'URL' : scan.repo ? 'repository' : scan.image ? 'image' : scan.cloud === 'kubernetes' ? 'cluster' : scan.cloud ? 'account' : scan.sbom ? 'product' : 'directory' }} has seen them since, or this scan found nothing.</p>
+        <p v-else-if="found && !found.length" class="pad-x muted">None. A later scan of this {{ scan.target ? 'URL' : scan.repo ? 'repository' : scan.image ? 'image' : scan.cloud === 'kubernetes' ? 'cluster' : scan.cloud ? 'account' : scan.sbom ? 'product' : scan.vm ? 'VM' : 'directory' }} has seen them since, or this scan found nothing.</p>
         <table v-else>
           <caption class="sr-only">Up to 8 of the findings this scan was the last to report, most severe first.</caption>
           <thead><tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col" class="c-loc">Location</th><th scope="col" class="c-src">Reported by</th></tr></thead>
@@ -346,7 +350,7 @@ const vexAsset = computed(() => (scan.value && !scan.value.target && !scan.value
         </table>
       </section>
 
-      <VexPanel v-if="vexAsset" :asset="vexAsset" :tree="!!(scan.repo || (scan.path && !scan.sbom))" :findings="ignored" @change="loadFound(scan.id)" />
+      <VexPanel v-if="vexAsset" :asset="vexAsset" :tree="!!(scan.repo || (scan.path && !scan.sbom && !scan.vm))" :findings="ignored" @change="loadFound(scan.id)" />
     </template>
   </div>
 </template>

@@ -40,7 +40,7 @@ test('the rail opens and closes from its toggle, shows its labels when open and 
   await page.keyboard.press('Enter');
   await expect(close).toHaveAttribute('aria-expanded', 'true');
   await expect(close).toBeFocused();
-  for (const name of ['Dashboard', 'Findings', 'Scans', 'Repositories', 'Network', 'Sign out', 'Fold menu']) {
+  for (const name of ['Dashboard', 'Findings', 'Scans', 'Repositories', 'VMs', 'Network', 'Sign out', 'Fold menu']) {
     const span = rail.getByRole(name === 'Sign out' || name === 'Fold menu' ? 'button' : 'link', { name }).locator('span');
     expect((await span.boundingBox())!.width, `${name} label shown`).toBeGreaterThan(20);
   }
@@ -356,7 +356,7 @@ test('the menu: its groups in order, the numbers of the API, and one current pag
   await page.setViewportSize({ width: 1440, height: 900 });
   await stub(page);
   await start(page);
-  await expect(main(page).locator('.nav > span')).toHaveText(['Dashboard', 'Findings', 'Scans', 'Repositories', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Users', 'Log', 'Docs', 'Theme: System', 'My account', 'Sign out', 'Fold menu']);
+  await expect(main(page).locator('.nav > span')).toHaveText(['Dashboard', 'Findings', 'Scans', 'Repositories', 'VMs', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Users', 'Log', 'Docs', 'Theme: System', 'My account', 'Sign out', 'Fold menu']);
   await expect(main(page).getByRole('list', { name: 'Findings by kind' }).getByRole('link')).toHaveCount(8);
   await expect(main(page).getByRole('list', { name: 'Settings' }).getByRole('link').first()).toHaveAccessibleName('Integrations 1 needs attention');
   await expect(entry(page, 'Findings')).toHaveAccessibleName('Findings 1,047');
@@ -455,8 +455,8 @@ test('folded: each entry keeps its name, and shows it beside the bar for the mou
   await page.setViewportSize({ width: 1440, height: 900 });
   await stub(page);
   await start(page, '#/network', 'closed');
-  await expect(main(page).getByRole('link')).toHaveCount(19); // Berite, five pages, eight kinds, three settings, Docs, My account
-  const names = ['Dashboard', 'Findings', 'Scans', 'Repositories', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Users', 'Log', 'Docs', 'Theme: System', 'My account', 'Sign out', 'Open menu'];
+  await expect(main(page).getByRole('link')).toHaveCount(20); // Berite, six pages, eight kinds, three settings, Docs, My account
+  const names = ['Dashboard', 'Findings', 'Scans', 'Repositories', 'VMs', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Users', 'Log', 'Docs', 'Theme: System', 'My account', 'Sign out', 'Open menu'];
   const tip = page.locator('.tip');
   for (const name of names) {
     await entry(page, name).hover();
@@ -494,7 +494,7 @@ test('no icon moves when the menu folds or opens', async ({ page }) => {
   await expect(entry(page, 'Integrations')).toContainText('needs attention');
   const icons = () => page.locator('.rail .nav > svg').evaluateAll((l) => l.map((e) => { const { x, y } = e.getBoundingClientRect(); return [x, y]; }));
   const open = await icons();
-  expect(open).toHaveLength(21);
+  expect(open).toHaveLength(22);
   await entry(page, 'Fold menu').click();
   await expect(entry(page, 'Open menu')).toBeVisible();
   expect(await icons()).toEqual(open);
@@ -505,7 +505,7 @@ test('folded, every icon fits a small laptop without scrolling', async ({ page }
   await stub(page);
   await start(page, '#/network', 'closed');
   await expect(entry(page, 'Crypto').locator('svg')).toBeVisible();
-  for (const height of [650, 722, 723, 824, 825]) { // 825: from here on the groups are as far apart as in the open menu
+  for (const height of [650, 751, 752, 855, 856]) { // 856: from here on the groups are as far apart as in the open menu
     await page.setViewportSize({ width: 1366, height });
     expect(await page.locator('.rail-list').evaluate((e) => e.scrollHeight - e.clientHeight), `${height}px`).toBe(0);
   }
@@ -527,7 +527,7 @@ test('in a low window the menu scrolls by itself, never the page, and Tab brings
   const bar = await box(page, 'nav.rail');
   expect(bar).toMatchObject({ y: 0, height: 420 });
   await page.locator('.mark').focus();
-  for (const name of ['Dashboard', 'Findings', 'Scans', 'Repositories', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Users', 'Log', 'Docs', 'Theme: System', 'My account', 'Sign out', 'Fold menu']) {
+  for (const name of ['Dashboard', 'Findings', 'Scans', 'Repositories', 'VMs', 'Network', 'Dependencies', 'Code', 'Secrets', 'IaC', 'Cloud', 'DAST', 'Licenses', 'Crypto', 'Integrations', 'Users', 'Log', 'Docs', 'Theme: System', 'My account', 'Sign out', 'Fold menu']) {
     await page.keyboard.press('Tab');
     if (await list.evaluate((e) => e === document.activeElement)) await page.keyboard.press('Tab'); // Firefox stops at a scrolling box
     await expect(entry(page, name)).toBeFocused();

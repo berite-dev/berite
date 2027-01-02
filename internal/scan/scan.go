@@ -74,6 +74,7 @@ type Service struct {
 	// the scanners join, the requests per second and per scanner run of Nuclei and Artemis.
 	DASTTargets               []string
 	DASTArtemis, DASTNuclei   string
+	VMWindows                 bool // BERITE_VM_WINDOWS (api): take the reports of Windows VMs
 	DASTNetwork               string
 	DASTRate, DASTMaxRequests int
 	// Git providers (git.go). GitHub, GitLab, Gitea: both roles (Host checks repo URLs; Gitea's "" = off); tokens in the
@@ -267,6 +268,9 @@ func (s *Service) thing(asset string) string {
 	if product, ok := strings.CutPrefix(asset, sbomAsset("")); ok {
 		return product + " (SBOM)"
 	}
+	if name, ok := strings.CutPrefix(asset, vmAsset("")); ok {
+		return name + " (VM)"
+	}
 	return cmp.Or(cloudEco[asset], relative(s.realRoot(), asset))
 }
 
@@ -330,6 +334,7 @@ type scanRow struct {
 	Scanner       string          `json:"scanner"`
 	Type          string          `json:"type"`              // scan | import (a SARIF upload; scanner = its tool names) | sbom (an SBOM upload) | registry (an image of BERITE_SCAN_REGISTRY_IMAGES)
 	SBOM          json.RawMessage `json:"sbom"`              // sbom: {"format", "spec_version", "product", "version", "components", "without_purl", "previous_components" (the product's last SBOM's, null = its first), "warning" (over half fewer, or over half fewer that can be checked)}; null otherwise
+	VM            json.RawMessage `json:"vm"`                // vm: vmReport; null: another type
 	Untracked     bool            `json:"include_untracked"` // false: a git work tree was scanned as tracked files only
 	Status        string          `json:"status"`
 	Error         *string         `json:"error"`
@@ -358,11 +363,11 @@ type scanRow struct {
 }
 
 const scanCols = `id, CASE WHEN target IS NULL AND ref IS NULL AND image IS NULL AND cloud IS NULL THEN path END, target, CASE WHEN ref IS NOT NULL THEN path END, repo_id, ref, commit_sha, pr,
-	image, image_digest, cloud, cloud_accounts, cloud_results, scanner, type, sbom, include_untracked, status, error, findings, findings_by_kind, new_findings, fixed_findings, reopened_findings, raw_findings,
+	image, image_digest, cloud, cloud_accounts, cloud_results, scanner, type, sbom, vm, include_untracked, status, error, findings, findings_by_kind, new_findings, fixed_findings, reopened_findings, raw_findings,
 	round(raw_findings::numeric / NULLIF(COALESCE(reported_findings, findings), 0), 2)::float8, unchecked_dependencies, coverage_gaps, sast_not_reported, ignore_file, vex, registry - 'max_bytes' - 'max_files', crypto, progress, created_at, started_at, finished_at,
 	CASE WHEN type = 'registry' THEN CASE WHEN status NOT IN ('queued', 'running') -- rescanLines' rule: any end counts
 			AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.type = 'registry' AND n.id > scan.id) THEN finished_at END
-		WHEN type <> 'import' AND pr IS NULL AND (ref IS NULL OR repo_id IS NOT NULL) AND (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (` + permanentFailures + `))
+		WHEN type NOT IN ('import', 'vm') AND pr IS NULL AND (ref IS NULL OR repo_id IS NOT NULL) AND (status = 'done' OR status = 'failed' AND coalesce(error, '') NOT IN (` + permanentFailures + `))
 		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.path = scan.path AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type <> 'import' AND n.pr IS NULL AND n.id > scan.id AND n.status <> 'canceled'
 			AND (n.type <> 'registry' OR n.saving_at IS NOT NULL)) -- a line's scan that saved nothing left the local image's findings alone
 		-- Rescan's other units: a repo's HEAD and push shas are one asset, so are an image ID's names (see Rescan)
@@ -377,7 +382,7 @@ const scanCols = `id, CASE WHEN target IS NULL AND ref IS NULL AND image IS NULL
 // names of BERITE_SCAN_REGISTRY_IMAGES' lines.
 func (sc *scanRow) scan(row pgx.Row, root string, interval time.Duration, targets, lines []string) error {
 	var last *time.Time // finished_at of the asset's last scan, if this is it
-	err := row.Scan(&sc.ID, &sc.Path, &sc.Target, &sc.Repo, &sc.RepoID, &sc.Ref, &sc.Commit, &sc.PR, &sc.Image, &sc.ImageDigest, &sc.Cloud, &sc.CloudAccounts, &sc.CloudResults, &sc.Scanner, &sc.Type, &sc.SBOM, &sc.Untracked, &sc.Status, &sc.Error,
+	err := row.Scan(&sc.ID, &sc.Path, &sc.Target, &sc.Repo, &sc.RepoID, &sc.Ref, &sc.Commit, &sc.PR, &sc.Image, &sc.ImageDigest, &sc.Cloud, &sc.CloudAccounts, &sc.CloudResults, &sc.Scanner, &sc.Type, &sc.SBOM, &sc.VM, &sc.Untracked, &sc.Status, &sc.Error,
 		&sc.Findings, &sc.ByKind, &sc.NewFindings, &sc.FixedFindings,
 		&sc.Reopened, &sc.RawFindings, &sc.DupRatio, &sc.Unchecked, &sc.CoverageGaps, &sc.NotReported, &sc.IgnoreFile, &sc.VEX, &sc.Registry, &sc.Crypto, &sc.Progress, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt, &last)
 	if sc.Target != nil && last != nil { // Rescan skips a target dropped from BERITE_DAST_TARGETS
@@ -534,7 +539,7 @@ func stream(w http.ResponseWriter, rows pgx.Rows, name string, next func() (any,
 	io.WriteString(w, "]}\n")
 }
 
-// List handles GET /v1/scans?limit=100&before=<id>&status=queued|running|done|failed|canceled&type=scan|import|sbom|registry
+// List handles GET /v1/scans?limit=100&before=<id>&status=queued|running|done|failed|canceled&type=scan|import|sbom|registry|vm
 // &newest=true, newest first. newest=true keeps the newest finished scan of each target, a failed one for 30 days (newestScan).
 func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 	limit, before, ok := page(w, r, "status", "type", "newest")
@@ -546,8 +551,8 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "status must be queued, running, done, failed or canceled"})
 		return
 	}
-	if typ != "" && !slices.Contains([]string{"scan", "import", "sbom", "registry"}, typ) {
-		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "type must be scan, import, sbom or registry"})
+	if typ != "" && !slices.Contains([]string{"scan", "import", "sbom", "registry", "vm"}, typ) {
+		web.JSON(w, http.StatusBadRequest, map[string]string{"error": "type must be scan, import, sbom, registry or vm"})
 		return
 	}
 	where := ""
@@ -1029,9 +1034,9 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 	// An upload (or a rescan of its stored copy) retried after a newer one finished would fix what that one found: it
 	// ends canceled, like a PR/MR's scans of older commits. A SARIF import fixes only its own tools' findings.
 	tag, err := s.Pool.Exec(ctx, `UPDATE scan SET status = 'canceled', error = 'canceled', finished_at = now()
-		WHERE id = $1 AND status IN ('queued', 'running') AND type IN ('import', 'sbom') AND EXISTS (SELECT 1 FROM scan n
+		WHERE id = $1 AND status IN ('queued', 'running') AND type IN ('import', 'sbom', 'vm') AND EXISTS (SELECT 1 FROM scan n
 			WHERE n.path = scan.path AND n.id > scan.id AND n.ref IS NOT DISTINCT FROM scan.ref AND n.type = scan.type AND n.status = 'done'
-			AND (n.type = 'sbom' OR string_to_array(n.scanner, ',') && $2::text[]))`, p.ScanID, p.Tools)
+			AND (n.type IN ('sbom', 'vm') OR string_to_array(n.scanner, ',') && $2::text[]))`, p.ScanID, p.Tools)
 	if err != nil {
 		return fmt.Errorf("scan %d: %w", p.ScanID, err)
 	} else if tag.RowsAffected() > 0 {
@@ -1086,6 +1091,8 @@ func (s *Service) RunJob(ctx context.Context, payload []byte) error {
 			err = s.runImport(ctx, p.ScanID, importAsset(path, ref), p.Tools)
 		case typ == "sbom":
 			err = s.runSBOM(ctx, p.ScanID, path, p.From)
+		case typ == "vm":
+			err = s.runVM(ctx, p.ScanID, path)
 		case cloud != nil:
 			err = s.runCloud(ctx, p.ScanID, *cloud)
 		case typ == "registry":

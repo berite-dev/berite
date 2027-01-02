@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # Install with Docker Compose
@@ -155,7 +155,7 @@ This builds every image from the Dockerfiles in `deploy/`, which pin each downlo
 | `worker` | Takes scans from the queue and runs the scanners, one container per scanner. |
 | `db` | PostgreSQL 19. Holds scans, findings and the job queue. Not reachable from outside the project. |
 | `dbupdate` | Downloads vulnerability data. You run it by hand or from cron; `up` never starts it. |
-| Scanner images | Downloaded or built by Compose on the first start; the worker starts them for each scan. The cloud scanner and Artemis come only with their profile in [`COMPOSE_PROFILES`](configuration.md#required). |
+| Scanner images | Downloaded or built by Compose on the first start; the worker starts them for each scan. The cloud scanner, Artemis and the one for Windows VMs come only with their profile in [`COMPOSE_PROFILES`](configuration.md#required). |
 | `git-proxy`, `git-api-proxy`, `cloud-proxy`, `ai-proxy` | Allow-list proxies for repository, OpenProject, Taiga, cloud and AI traffic. Off until you turn those features on. |
 | `docker-guard` | The only service with the Docker socket. The `worker` and `dbupdate` reach Docker through it. |
 | `docker-proxy` | Lets the `api` look up local images for image scans, and `migrate` check for a PostgreSQL 18 volume, and nothing else. |

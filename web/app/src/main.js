@@ -7,6 +7,7 @@ import Findings from './views/Findings.vue'
 import Scans from './views/Scans.vue'
 import Scan from './views/Scan.vue'
 import Repos from './views/Repos.vue'
+import Vms from './views/Vms.vue'
 import Network from './views/Network.vue'
 import Integrations from './views/Integrations.vue'
 import { linkSecret } from './api.js'
@@ -32,6 +33,7 @@ const router = createRouter({
     { path: '/scans', component: Scans, meta: { title: 'Scans' } },
     { path: '/scans/:id(\\d+)', component: Scan, meta: { title: 'Scan' } },
     { path: '/repos', component: Repos, meta: { title: 'Repositories' } },
+    { path: '/vms', component: Vms, meta: { title: 'VMs' } },
     { path: '/network', component: Network, meta: { title: 'Network', role: 'admin' } },
     { path: '/integrations', component: Integrations, meta: { title: 'Integrations', role: 'admin' } },
     // these load when they are opened; `open`: for people who aren't signed in
