@@ -1,9 +1,9 @@
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
 import { all, may, newScans, getRepos, repoCount, addRepo, removeRepo, startScan, isLive, stateWord, usePoll } from '../api.js'
-import { readStates } from '../integrations.js'
+import { gitServers } from '../integrations.js'
 import IntegrationState from '../components/IntegrationState.vue'
-import { when, plural, providerName, tokenText, noTokenText, webhookText, refText, twin, focusId } from '../format.js'
+import { when, plural, providerName, tokenText, repoNote, onServer, webhookText, refText, twin, focusId } from '../format.js'
 
 // GET /v1/repos: {repos, providers}; scans give each repo its latest scan
 const data = ref(null) // null = loading
@@ -33,23 +33,30 @@ watch(repos, (r) => { repoCount.value = r.length }) // added or removed here: th
 const urls = computed(() => repos.value.map((x) => x.url))
 const name = (r) => r.full_name + twin(r.url, urls.value)
 const providers = computed(() => data.value?.providers ?? [])
-const provider = (name) => providers.value.find((p) => p.name === name)
 // the same state and words as on Integrations: a clone that failed, or what the worker's check of the token found
-const states = computed(() => data.value && readStates({ errors: {}, repos: data.value, scans: scans.value }))
-const stateOf = (p) => states.value.find((i) => i.id === p.name)
-// "github.com, gitlab.com or git.example.org": Gitea is listed only when BERITE_GITEA_URL is set
-const hosts = computed(() => {
-  const h = ['github.com', provider('gitlab')?.host ?? 'your GitLab host', provider('gitea')?.host].filter(Boolean)
-  return `${h.slice(0, -1).join(', ')} or ${h.at(-1)}`
-})
+const servers = computed(() => (data.value ? gitServers({ errors: {}, repos: data.value, scans: scans.value }) : []))
+// "github.com, gitlab.com or git.example.org"
+const hosts = computed(() => new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(new Set(providers.value.length ? providers.value.map((p) => p.host) : ['github.com', 'your GitLab host'])))
+/** "GitHub", and with its name where two logins are saved for one server: "GitHub, acme". */
+const serverName = (p) => providerName(p.name) + (p.title && providers.value.some((x) => x !== p && x.host === p.host) ? `, ${p.title}` : '')
+const serverOf = (r) => providers.value.find((p) => onServer(r, p)) ?? { name: r.provider }
 const lastScan = (r) => scans.value.find((s) => s.repo_id === r.id) // newest first
 // the soonest scheduled rescan of any of its refs (null on every scan while BERITE_RESCAN_INTERVAL is off)
 const nextRescan = (r) => scans.value.filter((s) => s.repo_id === r.id && s.next_rescan_at).map((s) => s.next_rescan_at).sort()[0]
 // said where a scan is started, so a missing token is known before the clone fails
-const tokenNote = (r) => noTokenText(provider(r.provider))
+const tokenNote = (r) => repoNote(r, providers.value)
 
 // add by URL; the API's 400 names the allowed hosts and shows at the field
 const url = ref('')
+// with two logins for one server, the Admin says which one the repository uses
+const logins = computed(() => {
+  const host = /^https:\/\/([^/]+)\//i.exec(url.value.trim())?.[1].toLowerCase(), l = providers.value.filter((p) => p.connection != null && p.host === host)
+  return l.length > 1 ? l : []
+})
+const picked = ref(0)
+// a repository that is in the list already keeps its login unless the Admin picks another
+const listed = computed(() => repos.value.find((r) => r.url === url.value.trim().replace(/(\.git)?\/*$/, ''))?.connection)
+const login = computed(() => logins.value.find((p) => p.connection === picked.value) ?? logins.value.find((p) => p.connection === listed.value) ?? logins.value[0])
 const adding = ref(false)
 const addError = ref('')
 async function add() {
@@ -58,11 +65,13 @@ async function add() {
   adding.value = true
   addError.value = ''
   try {
-    const r = await addRepo(u)
-    const known = repos.value.some((x) => x.id === r.id)
-    if (data.value && !known) data.value.repos = [r, ...repos.value] // no list (load failed): the live line still says it
+    const use = login.value
+    const r = await addRepo(u, use?.connection)
+    const known = repos.value.find((x) => x.id === r.id)
+    if (data.value) data.value.repos = known ? repos.value.map((x) => (x === known ? r : x)) : [r, ...repos.value] // no list (load failed): the live line still says it
     url.value = ''
-    live.value = known ? `${name(r)} is already in the list.` : `Added ${name(r)}.`
+    picked.value = 0
+    live.value = !known ? `Added ${name(r)}.` : use && known.connection !== r.connection ? `${name(r)} uses the login ${use.title} now.` : `${name(r)} is already in the list.`
     liveScan.value = 0
   } catch (e) {
     if (e.status !== 401) addError.value = `Couldn't add the repository: ${e.message}.`
@@ -142,6 +151,10 @@ const summary = computed(() => (repos.value.length
         <label for="repo-url">Repository URL</label>
         <input id="repo-url" v-model="url" name="url" class="input mono" inputmode="url" autocomplete="off" spellcheck="false" required
           aria-describedby="repo-url-hint repo-add-error" :aria-invalid="addError ? 'true' : null">
+        <template v-if="login">
+          <label for="repo-login">Login</label>
+          <select id="repo-login" class="select" :value="login.connection" @change="picked = Number($event.target.value)"><option v-for="p in logins" :key="p.connection" :value="p.connection">{{ p.title }}</option></select>
+        </template>
         <button class="btn primary" type="submit" :aria-disabled="adding">{{ adding ? 'Adding…' : 'Add repository' }}</button>
         <p id="repo-url-hint" class="hint">An https URL on {{ hosts }}, such as <code>https://github.com/owner/repo</code>.</p>
         <p id="repo-add-error" class="field-error" role="alert">{{ addError }}</p>
@@ -156,11 +169,11 @@ const summary = computed(() => (repos.value.length
       <section class="panel providers" aria-labelledby="providers-h">
         <h2 id="providers-h" class="sr-only">Git providers</h2>
         <ul>
-          <li v-for="p in providers" :key="p.name">
+          <li v-for="{ p, ...s } in servers" :key="p.connection ?? p.name">
             <div>
-              <h3>{{ providerName(p.name) }}</h3>
-              <IntegrationState :of="stateOf(p)" fact />
-              <p class="muted">{{ stateOf(p).why || tokenText(p) }}</p>
+              <h3>{{ serverName(p) }}</h3>
+              <IntegrationState :of="s" fact />
+              <p class="muted">{{ s.why || tokenText(p) }}<template v-if="may('admin') && p.connection != null && (s.fix || p.token_set === false)">{{ ' ' }}<RouterLink :to="{ path: '/integrations', query: { open: p.name, server: p.connection } }">{{ s.fix ? 'Fix it' : 'Add a login' }}<span class="sr-only"> for {{ serverName(p) }}, {{ p.host }}</span></RouterLink></template></p>
             </div>
             <span class="mono muted">{{ p.host }}</span>
             <span class="muted">{{ webhookText(p) }}</span>
@@ -173,7 +186,7 @@ const summary = computed(() => (repos.value.length
       <div v-if="data && !repos.length" class="panel empty">
         <strong>{{ may('admin') ? 'Add your first repository' : 'No repositories yet' }}</strong>
         <p v-if="!may('admin')">An Admin adds the first one.</p>
-        <p v-else>Paste a {{ provider('gitea') ? 'GitHub, GitLab or Gitea' : 'GitHub or GitLab' }} URL above. Then scan a branch or a commit; the findings show up like a directory’s.</p>
+        <p v-else>Paste a {{ providers.some((p) => p.name === 'gitea') ? 'GitHub, GitLab or Gitea' : 'GitHub or GitLab' }} URL above. Then scan a branch or a commit; the findings show up like a directory’s.</p>
       </div>
 
       <div v-else class="list panel">
@@ -199,7 +212,7 @@ const summary = computed(() => (repos.value.length
                   <span class="sub mono path">{{ r.url }}</span>
                   <span v-if="lastScan(r)" class="sub phone">Scan {{ lastScan(r).id }}: {{ stateWord(lastScan(r)) }}, {{ refText(lastScan(r)) }}</span>
                 </td>
-                <td class="c-wide">{{ providerName(r.provider) }}</td>
+                <td class="c-wide">{{ serverName(serverOf(r)) }}</td>
                 <td class="c-dir">
                   <template v-if="lastScan(r)">
                     <RouterLink class="mono" :to="`/scans/${lastScan(r).id}`">Scan {{ lastScan(r).id }}</RouterLink>

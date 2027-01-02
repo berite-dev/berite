@@ -36,13 +36,18 @@ test('the log: each action as a short sentence, and what the name of the thing l
     [line('vex.add', 'shop', { document: 2, statements: 1, ignored: 0 })[2], '1 statement, 0 findings ignored'],
     [line('ticket.send', 'finding 7: x in shop', { findings: [7], to: 'Taiga', project: 'Website' }), ['ayse', 'Sent a ticket for finding 7: x in shop', 'To Taiga, Website', 'Browser']],
     [line('ai.ask', 'finding 7: x in shop', { findings: [7], question: 'fix' })[2], 'Suggest a fix'],
+    [line('connection.add', 'Build server', { address: 'https://git.example.org', login: true }), ['ayse', 'Added the connection Build server', 'https://git.example.org, with a login', 'Browser']],
+    [line('connection.change', 'Build server', { address: 'https://git.example.org', login: false })[2], 'https://git.example.org, without a login'],
+    [line('connection.rename', 'Build server', { name: 'CI' })[2], 'Now CI'],
+    [line('connection.blocked', 'Build server', {}, 'worker', 'server'), ['worker', 'Changed outside Berite, so not used any more: Build server', '', 'Berite itself']],
+    [line('address.new', 'git.example.org:443', {}, 'worker', 'server')[1], 'Will connect to git.example.org:443'],
     [line('made.up', 'something'), ['ayse', 'made.up something', '', 'Browser']], // a newer server
   ]) assert.deepEqual(got, want)
 })
 
 test('the log’s menu has every action the server writes, and no other', () => {
-  const go = ['auth', 'scan', 'mcp'].flatMap((d) => { const dir = new URL(`../../../internal/${d}/`, import.meta.url); return readdirSync(dir).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go')).map((f) => readFileSync(new URL(f, dir), 'utf8')) }).join('\n')
-  const written = new Set([...go.matchAll(/"((?:session|password|account|link|token|shared_token|scan|hook|import|finding|vex|repo|ticket|ai)\.[a-z]+)"/g)].map((m) => m[1])).difference(new Set(['ai.run', 'scan.run'])) // those two are kinds of jobs
+  const go = ['auth', 'scan', 'mcp', 'connect'].flatMap((d) => { const dir = new URL(`../../../internal/${d}/`, import.meta.url); return readdirSync(dir).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go')).map((f) => readFileSync(new URL(f, dir), 'utf8')) }).join('\n')
+  const written = new Set([...go.matchAll(/"((?:address|connection|session|password|account|link|token|shared_token|scan|hook|import|finding|vex|repo|ticket|ai)\.[a-z]+)"/g)].map((m) => m[1])).difference(new Set(['ai.run', 'scan.run'])) // those two are kinds of jobs
   assert.deepEqual(Object.keys(ACTIONS).sort(), [...written].sort())
 })
 

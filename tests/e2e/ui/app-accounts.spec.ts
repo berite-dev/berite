@@ -354,7 +354,7 @@ for (const role of ['viewer', 'member', 'lead', 'admin'] as const) {
       await expect(heading(page, title)).toBeVisible();
       await expect(page.getByText('Only Admins can open this page.')).toHaveCount(1 - from('admin'));
     }
-    if (!from('admin')) expect(asked.filter((p) => /^\/v1\/(accounts|audit|chat|outbound|tokens)/.test(p))).toEqual([]);
+    if (!from('admin')) expect(asked.filter((p) => /^\/v1\/(accounts|audit|chat|connections|outbound|tokens)/.test(p))).toEqual([]);
     await go('#/account');
     await expect(heading(page, 'My account')).toBeVisible();
     expect(refused, 'no 403 anywhere').toEqual([]);

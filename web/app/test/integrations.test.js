@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { FILES, INTEGRATIONS, OPTIONAL, SETTINGS, readStates } from '../src/integrations.js'
+import { FILES, INTEGRATIONS, KEY, OPTIONAL, SETTINGS, readStates } from '../src/integrations.js'
 import { MARKS } from '../src/icons.js'
 import { when, webhookText } from '../src/format.js'
 
@@ -12,7 +12,7 @@ const read = (path) => readFileSync(repo(path), 'utf8')
 test('every setting the steps name is a line of .env.example, and every setting is used', () => {
   const lines = new Set(read('.env.example').match(/^#? ?BERITE_\w+(?==)/gm).map((l) => l.replace(/^# ?/, '')))
   assert.deepEqual(Object.keys(SETTINGS).filter((name) => !lines.has(name)), [])
-  const used = new Set(INTEGRATIONS.flatMap((i) => [...(i.env ?? []), ...(i.login ?? []), i.ca, i.storage, i.pick?.[0]]).filter(Boolean))
+  const used = new Set(INTEGRATIONS.flatMap((i) => [...(i.env ?? []), ...(i.login ?? []), i.ca, i.storage, i.pick?.[0], KEY]).filter(Boolean))
   assert.deepEqual([...used].filter((name) => !(name in SETTINGS)), [])
   assert.deepEqual(Object.keys(SETTINGS).filter((name) => !used.has(name)), [])
   assert.deepEqual(OPTIONAL.filter((name) => !used.has(name)), [])

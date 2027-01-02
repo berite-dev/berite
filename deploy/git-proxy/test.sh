@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the real proxy image and plays its neighbours: the worker, which writes the list, a sandbox, which asks, and the
-# servers. Everything stays in one network namespace without a way out. Checks that a sandbox's proxy opens only what
-# its list says, and nothing between two lists, after its time or when something dies.
+# servers. Everything stays in one network namespace without a way out. Checks that a proxy opens only what its list says,
+# and nothing between two lists, after its time or when something dies.
 # Usage: sh deploy/git-proxy/test.sh [image, default: the one compose.yaml names, in $BERITE_REGISTRY]. Needs Docker, about 3 minutes.
 set -eu
 
@@ -223,10 +223,39 @@ want "another server" 403 "$(ask $two)"
 want "the storage on the registry's port" 403 "$(ask three.example.org:8443)"
 want "'cloud aws'" "bad, nothing listens" "$(put 60 "cloud aws"), $(ask $aws)"
 
-echo "== feedback and ai: from their settings, without a list"
+echo "== feedback: a new list cuts nothing"
+three=three.example.org:443
+docker exec "$id-worker" rm -f /run/proxy/in/list
 proxy feedback -e "BERITE_GITLAB_URL=https://$one"
-want "feedback" "I am one" "$(ask $one)"
+want "without a list, whatever the settings say" "nothing listens" "$(ask $one)"
+want "an empty list" "ok, nothing listens" "$(put 600), $(ask $one)"
+want "a list with server one" "ok, I am one" "$(put 600 "host $one"), $(ask $one)"
 want "another server" 403 "$(ask $two)"
+hold $one 60
+sleep 1
+want "a connection to server one" "I am one" "$(held)"
+want "one more server, on another port" "ok, I am three" "$(put 600 "host $one" "host $three"), $(ask $three)"
+want "the port of one on the other" 403 "$(ask three.example.org:8443)"
+want "server one" "I am one" "$(ask $one)"
+want "a list without server one" "ok, 403" "$(put 600 "host $three"), $(ask $one)"
+sleep 1
+want "the open connection to server one" "I am one" "$(held)"
+i=0 said=''
+while [ $i -lt 10 ]; do # each time at once, not a second later
+	i=$((i + 1))
+	said="$said$(put 600 "host $one")$(ask $one)$(ask $three)$(put 600 "host $three")$(ask $one)$(ask $three)|"
+done
+want "10 times to and fro" 10 "$(echo "$said" | grep -o 'okI am one403ok403I am three|' | grep -c .)"
+docker exec "$id-proxy" killall -9 tinyproxy
+sleep 2.5
+want "2.5 s after Tinyproxy died" "I am three" "$(ask $three)"
+for bad in "host one.example.org:80" "host one.example.org:3128" "host one.example.org:10250" "cloud aws" "$one" ""; do
+	want "'$bad'" "bad, nothing listens" "$(put 600 "host $one" "$bad"), $(ask $one)"
+done
+want "a good list" "ok, I am one" "$(put 600 "host $one"), $(ask $one)"
+want "an empty list" "ok, nothing listens" "$(put 600), $(ask $one)"
+
+echo "== ai: from its setting, without a list"
 proxy ai -e "BERITE_AI_BASE_URL=https://$two/v1"
 want "ai" "I am two" "$(ask $two)"
 want "another server" 403 "$(ask $one)"

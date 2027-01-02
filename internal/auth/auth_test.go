@@ -146,7 +146,7 @@ func TestValidName(t *testing.T) {
 	for name, ok := range map[string]bool{"efe": true, "Ayşe Yılmaz": true, "ci-bot@example.org": true, strings.Repeat("ş", 64): true,
 		"": false, strings.Repeat("a", 65): false, " efe": false, "efe ": false, "-x": false, "--list": false, "a\nb": false, "a\x00b": false,
 		"a\x1b[31mb": false, "a\u202eb": false, "a\u200bb": false, "a\xffb": false, "a\u00a0b": false} {
-		if validName(name) != ok {
+		if ValidName(name) != ok {
 			t.Errorf("%q: want %v", name, ok)
 		}
 	}

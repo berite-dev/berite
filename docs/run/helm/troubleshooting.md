@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Troubleshooting with Helm
@@ -12,6 +12,7 @@ A failed scan has the same error classes as on Docker Compose: [Troubleshooting 
 | `docker compose logs api` | `kubectl -n berite logs deployment/berite-api` |
 | `docker compose logs migrate` | `kubectl -n berite logs deployment/berite-worker -c migrate` |
 | `docker compose exec api /berite admin …` | `kubectl -n berite exec deploy/berite-api -- /berite admin …` |
+| `docker compose run --rm worker worker --new-key <name>` | The value `worker.newKey`: [If the key is lost](../connection-key.md#if-it-is-lost) |
 | `docker compose restart git-proxy` | `kubectl -n berite rollout restart deployment/berite-git-proxy` |
 | `docker compose run --rm dbupdate` | A Job from the CronJob: [Run it now](vulnerability-data.md#run-it-now) |
 | A setting in `.env` | A value or a secret: [Change settings](settings.md) |

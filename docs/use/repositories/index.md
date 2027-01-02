@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Repositories and pull requests
@@ -8,15 +8,48 @@ Berite can clone a GitHub, GitLab, Gitea or Forgejo repository and scan any bran
 
 This page covers what every provider shares. Each provider's page has its token, settings, webhook and troubleshooting: [GitHub](github.md), [GitLab](gitlab.md), [Gitea](gitea.md) and [Forgejo](forgejo.md).
 
-Repository scans are off until your administrator turns on the `git` profile (`COMPOSE_PROFILES=git`). Without it, you can register a repository but its scans fail with `proxy_not_ready`.
+Public repositories on github.com and gitlab.com need no setup: [register one and scan it](#register-and-scan). For private ones, for a server of your own and for checks on pull requests, an Admin connects the Git server first.
+
+## Connect a Git server
+
+An [Admin](../accounts.md#what-each-role-may-do) does this in the browser. Nothing is restarted.
+
+1. Make a token for Berite on the Git server, with the least access that works: for [GitHub](github.md#1-a-token-for-berite), [GitLab](gitlab.md#1-a-token-for-berite), [Gitea](gitea.md#1-a-user-and-a-token-for-berite) or [Forgejo](forgejo.md#1-a-user-and-a-token-for-berite).
+2. In Berite, open **Integrations** and select **Set up** on the card of GitHub, GitLab, Gitea or Forgejo.
+3. Fill in:
+    - **Address:** your server's, for example `https://git.example.org`. GitHub has no such field.
+    - **Access token:** the token from step 1. Empty means public repositories only. GitHub always needs one here.
+    - **Certificate from your own authority (CA):** only if the server's certificate is from [your own CA](#a-private-certificate-authority).
+    - **Your own password:** the one you sign in to Berite with.
+4. Select **Save and test**. After a few seconds, it says **Connected, token accepted**, or what is wrong.
+
+Nobody can read a saved token back, not even an Admin.
+
+**No form, but steps with `BERITE_CONNECTION_KEY`?** This install has no key for saved logins yet. [Make one](../../run/connection-key.md#make-it), or set the login [in `.env`](#without-the-browser).
+
+### Several servers
+
+Select **Add another server** in the panel for a second GitLab, Gitea or Forgejo, or for a second login on the same server. Gitea and Forgejo servers are in one list, under Gitea. Each server has its own token, certificate and webhook, and a repository uses only the login of its own server.
+
+With two logins for one server, **Repositories** asks which one a new repository uses. To give a repository another login, add it again and pick that login. Its findings stay.
+
+### Change or delete a server
+
+- **New token:** select **Change** beside **Token**. The next scan uses it.
+- **New address or certificate:** type the token again too, because Berite can't read the old one. With a new address, the webhook stops: [make a new secret](../../api/webhooks.md#set-it-up). Repositories keep the old address, so their scans fail with `connection_address`. Add them again with the new one.
+- **Delete:** the token is deleted for good. Repositories, scans and findings stay, but new scans fail with `connection_deleted`. If you save a server with the same address later, it takes these repositories over. Its webhook has a new address.
+
+### Without the browser
+
+An install without `BERITE_CONNECTION_KEY` takes one GitHub token, one GitLab and one Gitea or Forgejo from `.env`. Each provider's page has the lines. **With a key, these lines no longer count:** the worker saves their logins once, and from then on you change them under **Integrations**. See [Upgrade to saved logins](../../run/upgrading.md#upgrade-to-saved-logins).
 
 ## Register and scan
 
-1. As an [Admin](../accounts.md#what-each-role-may-do), open **Repositories**, paste the URL, for example `https://github.com/owner/repo`, and select **Add repository**. Only `https://` URLs on github.com, your GitLab host or your Gitea or Forgejo host are accepted.
+1. As an [Admin](../accounts.md#what-each-role-may-do), open **Repositories**, paste the URL, for example `https://github.com/owner/repo`, and select **Add repository**. Only `https://` URLs on github.com, gitlab.com or a connected server are accepted.
 2. As a Member or more, open **Scans**, pick **Repository**, choose it, and type a branch, a tag or a commit. A commit must be its full 40-character sha; for a branch or tag whose name looks like a short sha, type `refs/heads/<name>` or `refs/tags/<name>`. Leave it empty for the default branch. If a name is both a branch and a tag, Berite scans the branch.
 
-<a href="../../assets/screens/repos-light.webp"><picture><source media="(max-width: 600px)" srcset="../../assets/screens/repos-mobile-light.webp 1.5x"><img src="../../assets/screens/repos-light.webp#only-light" alt="The Repositories page: GitHub and GitLab not set up, Gitea connected because it accepts the token, with its webhook secret set, and three registered repositories: juice-shop/juice-shop and OWASP/NodeGoat on GitHub, not scanned yet, and demo/NodeGoat on Gitea, whose last scan 5 of pull request #1 is done"></picture></a>
-<a href="../../assets/screens/repos-dark.webp"><picture><source media="(max-width: 600px)" srcset="../../assets/screens/repos-mobile-dark.webp 1.5x"><img src="../../assets/screens/repos-dark.webp#only-dark" alt="The Repositories page: GitHub and GitLab not set up, Gitea connected because it accepts the token, with its webhook secret set, and three registered repositories: juice-shop/juice-shop and OWASP/NodeGoat on GitHub, not scanned yet, and demo/NodeGoat on Gitea, whose last scan 5 of pull request #1 is done"></picture></a>
+<a href="../../assets/screens/repos-light.webp"><picture><source media="(max-width: 600px)" srcset="../../assets/screens/repos-mobile-light.webp 1.5x"><img src="../../assets/screens/repos-light.webp#only-light" alt="The Repositories page: GitHub and two Gitea servers, gitea.example.com and forgejo.example.com, connected because they accept their tokens, each with its webhook secret set; GitLab not set up, with the link Add a login; and three registered repositories: web/shop on forgejo.example.com and acme/website on GitHub, not scanned yet, and team/api on gitea.example.com, whose last scan 5 of pull request #1 is done"></picture></a>
+<a href="../../assets/screens/repos-dark.webp"><picture><source media="(max-width: 600px)" srcset="../../assets/screens/repos-mobile-dark.webp 1.5x"><img src="../../assets/screens/repos-dark.webp#only-dark" alt="The Repositories page: GitHub and two Gitea servers, gitea.example.com and forgejo.example.com, connected because they accept their tokens, each with its webhook secret set; GitLab not set up, with the link Add a login; and three registered repositories: web/shop on forgejo.example.com and acme/website on GitHub, not scanned yet, and team/api on gitea.example.com, whose last scan 5 of pull request #1 is done"></picture></a>
 
 With the API: `POST /v1/repos {"url":"https://github.com/owner/repo"}`, then `POST /v1/scans {"repo_id":1,"ref":"main"}`. Public repositories need no token.
 
@@ -39,7 +72,7 @@ A new commit cancels the request's scans of older commits that are still waiting
 
 If a code scanner's results are missing from the scan (its report went over a limit, see [Coverage gaps](../coverage-gaps.md#code-not-checked), Opengrep didn't finish, or gosec could load none of the Go code), Berite can't vouch for the change. The status is then an error (GitHub and Gitea `error`, GitLab `failed`), which blocks a required check like a failed scan does. Its description names the tool first, for example `Bandit's results are missing (report had over 20000 findings); 0 new (0 critical/high), 0 open`, and the comment lists each such tool under **Not checked**. With the API, that tool is `null` in the scan's `sast_not_reported.by_tool`.
 
-To set this up, your administrator publishes the webhook routes, sets a webhook secret and adds the webhook in GitHub, GitLab, Gitea or Forgejo. See [Webhooks](../../api/webhooks.md), and the page of your provider: [GitHub](github.md#4-the-webhook), [GitLab](gitlab.md#4-the-webhook), [Gitea](gitea.md#4-the-webhook) or [Forgejo](forgejo.md#4-the-webhook).
+To set this up, an Admin publishes the webhook's address, makes a secret and adds both in GitHub, GitLab, Gitea or Forgejo. See [Webhooks](../../api/webhooks.md), and the page of your provider: [GitHub](github.md#4-the-webhook), [GitLab](gitlab.md#4-the-webhook), [Gitea](gitea.md#4-the-webhook) or [Forgejo](forgejo.md#4-the-webhook).
 
 !!! warning "How we tested this"
     For GitHub, we ran it on a private github.com repository, with GitHub's command-line tool relaying the events instead of a public webhook URL; see [GitHub](github.md). For GitLab, Gitea and Forgejo we ran it against a local GitLab, Gitea and Forgejo; see [GitLab](gitlab.md#on-a-merge-request), [Gitea](gitea.md#on-a-pull-request) and [Forgejo](forgejo.md#on-a-pull-request).
@@ -84,38 +117,44 @@ A pull request scan keeps no files, so the model gets the finding's facts and, f
 
 Create a token for Berite only, with the least access that works:
 
-- **GitHub** (`BERITE_GITHUB_TOKEN`): a fine-grained personal access token, for selected repositories only, with an expiry. Contents: read. For pull request checks, also Commit statuses: write and Pull requests: write. Never a classic token: its `repo` scope covers every repository you can reach. See [GitHub](github.md#1-a-token-for-berite).
-- **GitLab** (`BERITE_GITLAB_TOKEN`): a project access token (or group access token) with an expiry. To clone only: `read_repository`, with the Reporter role or higher. For merge request checks: `api` with the Developer role, which also clones; the Reporter role can't set the commit status. `api` also lets the token push through the API, so give it only if you want the checks. Never a personal access token. See [GitLab](gitlab.md#1-a-token-for-berite).
-- **Gitea** (`BERITE_GITEA_TOKEN`): an access token of a user made for Berite, not an admin. `read:repository` to clone. For pull request checks: `write:repository` (for the commit status), `write:issue` (for the comment) and `read:user` (so Berite finds its own comment). `write:repository` also lets the token push, so give it only if you want the checks. See [Gitea](gitea.md#1-a-user-and-a-token-for-berite). A Forgejo token takes the same scopes; see [Forgejo](forgejo.md#1-a-user-and-a-token-for-berite).
+- **GitHub:** a fine-grained personal access token, for selected repositories only, with an expiry. Contents: read. For pull request checks, also Commit statuses: write and Pull requests: write. Never a classic token: its `repo` scope covers every repository you can reach. See [GitHub](github.md#1-a-token-for-berite).
+- **GitLab:** a project access token (or group access token) with an expiry. To clone only: `read_repository`, with the Reporter role or higher. For merge request checks: `api` with the Developer role, which also clones; the Reporter role can't set the commit status. `api` also lets the token push through the API, so give it only if you want the checks. Never a personal access token. See [GitLab](gitlab.md#1-a-token-for-berite).
+- **Gitea:** an access token of a user made for Berite, not an admin. `read:repository` to clone. For pull request checks: `write:repository` (for the commit status), `write:issue` (for the comment) and `read:user` (so Berite finds its own comment). `write:repository` also lets the token push, so give it only if you want the checks. See [Gitea](gitea.md#1-a-user-and-a-token-for-berite). A Forgejo token takes the same scopes; see [Forgejo](forgejo.md#1-a-user-and-a-token-for-berite).
 
-The token stays on the worker. git reads it from a short-lived file next to the clone; it never shows up in URLs, logs, the API or the database.
+Only the worker can use the token. git reads it from a short-lived file next to the clone; it never shows up in URLs, logs or the API. The database holds a saved token only [locked with a key](../../run/connection-key.md) that the worker has.
 
-When the worker starts, and after each repository scan, it asks the provider whether it knows the token. Without `BERITE_GITLAB_URL`, it asks gitlab.com only once a repository there is registered. **Repositories** and [Integrations](../integrations.md) show the answer:
+After **Save and test** and after each repository scan, Berite asks the provider whether it knows the token. For a token in `.env`, it also asks when the worker starts; for gitlab.com only if a repository there is registered. **Repositories** and [Integrations](../integrations.md) show the answer:
 
 | State | Meaning |
 |---|---|
 | **Connected** | The provider accepts the token. That doesn't prove that the token may read every repository: only a scan of a private one does. |
-| **Needs attention** | The token is wrong, deleted or expired, or its user is blocked. Create a new one, put it in the setting named above and run `docker compose up -d`. Or the last clone of a repository failed. |
-| **Not checked** | No clear answer yet. Check that `git` is in `COMPOSE_PROFILES`. |
+| **Needs attention** | The token is wrong, deleted or expired, or its user is blocked: make a new one and select **Change the login**. Or the certificate isn't trusted, the server can't be reached, or the last clone failed. The panel under **Integrations** says which |
+| **Not checked** | No clear answer yet. Check that `git-api-proxy` runs. |
 
 ## A private certificate authority
 
-If your GitLab, Gitea or Forgejo has an HTTPS certificate from your own certificate authority (CA), or a self-signed one, Berite refuses it until you give it that CA. Until then, every scan of it fails with `git_cert` and no check is posted. Your administrator sets this up once:
+If your GitLab, Gitea or Forgejo has an HTTPS certificate from your own certificate authority (CA), or a self-signed one, Berite refuses it until you give it that CA. Until then, **Integrations** says **certificate not trusted**, every scan of it fails with `git_cert` and no check is posted.
 
-1. Get the CA certificate as a PEM file, a text file that starts with `-----BEGIN CERTIFICATE-----`, from whoever issued the server's certificate. For a self-signed certificate, use the certificate itself. If the server doesn't send its intermediate certificates, add them to the same file. With both a GitLab and a Gitea or Forgejo on different CAs, put both CAs in the file. Put certificates only in it, never the CA's private key: Berite refuses a file that holds a key, and some PKI tools write the key and the certificate into one `.pem` file.
-2. Copy it to the Berite server, for example to `/etc/berite/git-ca.pem`, and make it readable: `chmod 644 /etc/berite/git-ca.pem`. A CA certificate is public, so that is safe. Write the path plainly, without `..` or `.` in it: Berite refuses any other path at startup.
-3. Check it against your server from the Berite server:
+1. Get the CA certificate as a PEM file, a text file that starts with `-----BEGIN CERTIFICATE-----`, from whoever issued the server's certificate. For a self-signed certificate, use the certificate itself. If the server doesn't send its intermediate certificates, add them to the same file. Put certificates only in it, never the CA's private key: Berite refuses a key, and some PKI tools write the key and the certificate into one `.pem` file.
+2. Check it against your server from the Berite server:
 
     ```sh
-    curl -sS -o /dev/null -w '%{http_code}\n' --cacert /etc/berite/git-ca.pem https://gitea.example.org/
+    curl -sS -o /dev/null -w '%{http_code}\n' --cacert git-ca.pem https://gitea.example.org/
     ```
 
     It prints a status such as `200`, or `302` from a GitLab, which sends you to its sign-in page. With the wrong CA, curl says `curl: (60) SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)`.
 
-4. In `.env`, add `BERITE_GIT_CA_FILE=/etc/berite/git-ca.pem`, then run `docker compose up -d`. Compose recreates `docker-guard` and `worker`. If you later change the file but not its path, run `docker compose restart worker`.
-5. Scan the repository again: a scan that failed with `git_cert` isn't retried.
+3. Under **Integrations**, select **Change** beside the server's **Token**. Open **Certificate from your own authority (CA)** and paste the whole text of the file, from `BEGIN CERTIFICATE` to `END CERTIFICATE`. Type the token and your password, then select **Save and test**.
+4. Scan the repository again: a scan that failed with `git_cert` isn't retried.
 
-Berite trusts this CA only for the hosts in `BERITE_GITLAB_URL` and `BERITE_GITEA_URL`, next to the public CAs, so a GitLab with a public certificate and a Gitea with a private one work together. github.com, the vulnerability data update and cloud scans never trust it. For gitlab.com, leave `BERITE_GITLAB_URL` empty: set to `https://gitlab.com`, gitlab.com would trust your CA too. See [Configuration](../../run/configuration.md#repositories-and-pull-requests) for the setting's rules, and [Troubleshooting](../../run/troubleshooting.md#the-worker-or-api-doesnt-start) if the worker doesn't start.
+Berite trusts this CA only for this one server, next to the public CAs.
+
+**With the login in `.env`,** do this in place of step 3:
+
+1. Copy the file to the Berite server, for example to `/etc/berite/git-ca.pem`, and make it readable: `chmod 644 /etc/berite/git-ca.pem`. A CA certificate is public, so that is safe. Write the path plainly, without `..` or `.` in it: Berite refuses any other path at startup.
+2. Add `BERITE_GIT_CA_FILE=/etc/berite/git-ca.pem` to `.env`, then run `docker compose up -d`. If you later change the file but not its path, run `docker compose restart worker`.
+
+This file counts for the hosts in `BERITE_GITLAB_URL` and `BERITE_GITEA_URL`, and for no other. If the two have different CAs, put both in the file. For gitlab.com, leave `BERITE_GITLAB_URL` empty: set to `https://gitlab.com`, gitlab.com would trust your CA too. See [Configuration](../../run/configuration.md#repositories-and-pull-requests) for the setting's rules, and [Troubleshooting](../../run/troubleshooting.md#the-worker-or-api-doesnt-start) if the worker doesn't start.
 
 ## Limits
 

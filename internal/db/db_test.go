@@ -42,9 +42,12 @@ func TestRuntimeGrants(t *testing.T) {
 	}
 	want := []string{
 		"berite_api account INSERT", "berite_api account SELECT", "berite_api account UPDATE", "berite_api ai_result SELECT", "berite_api audit SELECT",
-		"berite_api chat_state SELECT", "berite_api cloud_provider SELECT", "berite_api finding SELECT", "berite_api finding_source SELECT", "berite_api git_provider SELECT",
+		"berite_api chat_state SELECT", "berite_api cloud_provider SELECT",
+		"berite_api connection INSERT", "berite_api connection SELECT", "berite_api connection_hook DELETE", "berite_api connection_hook INSERT", "berite_api connection_hook SELECT", "berite_api connection_hook UPDATE",
+		"berite_api connection_key SELECT", "berite_api connection_login DELETE", "berite_api connection_login INSERT", "berite_api connection_state SELECT", "berite_api env_state SELECT", "berite_api env_takeover SELECT",
+		"berite_api finding SELECT", "berite_api finding_source SELECT", "berite_api git_provider SELECT",
 		"berite_api hook_delivery DELETE", "berite_api hook_delivery INSERT", "berite_api hook_delivery SELECT", "berite_api import_component INSERT", "berite_api import_result INSERT",
-		"berite_api known_browser DELETE", "berite_api known_browser INSERT", "berite_api known_browser SELECT", "berite_api known_browser UPDATE",
+		"berite_api known_address SELECT", "berite_api known_browser DELETE", "berite_api known_browser INSERT", "berite_api known_browser SELECT", "berite_api known_browser UPDATE",
 		"berite_api link DELETE", "berite_api link INSERT", "berite_api link SELECT", "berite_api link UPDATE",
 		"berite_api membership DELETE", "berite_api membership INSERT", "berite_api membership SELECT", "berite_api membership UPDATE",
 		"berite_api openproject_send SELECT", "berite_api openproject_state SELECT", "berite_api registry_state SELECT",
@@ -57,12 +60,16 @@ func TestRuntimeGrants(t *testing.T) {
 		"berite_worker ai_result INSERT", "berite_worker ai_result SELECT", "berite_worker ai_result UPDATE",
 		"berite_worker chat_state INSERT", "berite_worker chat_state SELECT", "berite_worker chat_state UPDATE",
 		"berite_worker cloud_provider INSERT", "berite_worker cloud_provider SELECT", "berite_worker cloud_provider UPDATE",
+		"berite_worker connection INSERT", "berite_worker connection SELECT", "berite_worker connection_hook INSERT", "berite_worker connection_key INSERT", "berite_worker connection_key SELECT",
+		"berite_worker connection_login DELETE", "berite_worker connection_login INSERT", "berite_worker connection_login SELECT", "berite_worker connection_login UPDATE",
+		"berite_worker connection_state DELETE", "berite_worker connection_state INSERT", "berite_worker connection_state SELECT", "berite_worker connection_state UPDATE", "berite_worker env_state INSERT", "berite_worker env_state SELECT", "berite_worker env_state UPDATE", "berite_worker env_takeover INSERT", "berite_worker env_takeover SELECT",
 		"berite_worker finding DELETE", "berite_worker finding INSERT", "berite_worker finding SELECT", "berite_worker finding UPDATE",
 		"berite_worker finding_source INSERT", "berite_worker finding_source SELECT", "berite_worker finding_source UPDATE",
 		"berite_worker git_provider INSERT", "berite_worker git_provider SELECT", "berite_worker git_provider UPDATE",
 		"berite_worker hook_delivery DELETE", "berite_worker hook_delivery INSERT", "berite_worker hook_delivery SELECT",
 		"berite_worker import_component DELETE", "berite_worker import_component SELECT", "berite_worker import_result DELETE", "berite_worker import_result SELECT",
-		"berite_worker job DELETE", "berite_worker job INSERT", "berite_worker job SELECT", "berite_worker job UPDATE", "berite_worker membership SELECT",
+		"berite_worker job DELETE", "berite_worker job INSERT", "berite_worker job SELECT", "berite_worker job UPDATE",
+		"berite_worker known_address INSERT", "berite_worker known_address SELECT", "berite_worker membership SELECT",
 		"berite_worker openproject_send SELECT", "berite_worker openproject_send UPDATE", "berite_worker openproject_state INSERT",
 		"berite_worker openproject_state SELECT", "berite_worker openproject_state UPDATE",
 		"berite_worker registry_state INSERT", "berite_worker registry_state SELECT", "berite_worker registry_state UPDATE", "berite_worker repo SELECT",
@@ -307,6 +314,135 @@ func TestAssetOwner(t *testing.T) {
 		}
 		if got == nil && c.want != "" || got != nil && *got != c.want {
 			t.Errorf("asset_owner(%q, %v) = %v, want %q", c.asset, c.web, got, c.want)
+		}
+	}
+}
+
+// Saved logins: the api's role puts a lock in and never gets one out, not in a result, not through what another statement
+// does with it, and not in an error. It can't write what the worker tells it either.
+func TestConnectionGrants(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	// try runs sql as role on three connections with the numbers -1 to -3, all with the same lock, and rolls back. out is
+	// everything the role gets to see: each value and every part of the error.
+	const marker = "this-stands-for-a-locked-login-of-sixty-or-more-bytes-in-the-table"
+	try := func(role, sql string) (code, out string) {
+		t.Helper()
+		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `INSERT INTO connection (id, kind, name, settings) OVERRIDING SYSTEM VALUE SELECT -n, 'gitlab', 'grants-test-' || n, '{}' FROM generate_series(1, 3) n;
+				INSERT INTO connection_login (connection_id, sealed, key_name, login_set) SELECT -n, '`+marker+`', 'k', true FROM generate_series(1, 3) n;
+				INSERT INTO connection (id, kind, name, settings) OVERRIDING SYSTEM VALUE VALUES (-4, 'gitlab', 'grants-test-4', '{}');
+				INSERT INTO connection_key (name, public) VALUES ('grants-test', decode(repeat('07', 32), 'hex')); INSERT INTO known_address VALUES ('grants-test');
+				INSERT INTO env_takeover (name, connection_id, address, lines, key_name) VALUES ('grants-test', -1, 'a', '{}', 'k'); INSERT INTO connection_state (connection_id, saved_at, answer) VALUES (-1, now(), 'works');
+				INSERT INTO env_state (kind, used, settings) VALUES ('grants-test', true, '{}');
+				INSERT INTO connection_hook (connection_id, secret) VALUES (-1, 'made-up'); ANALYZE connection_login; SET LOCAL ROLE `+role); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := tx.Query(ctx, sql, pgx.QueryExecModeSimpleProtocol)
+			for err == nil && rows.Next() {
+				for _, v := range rows.RawValues() {
+					out += string(v) + "|"
+				}
+			}
+			if err == nil {
+				err = rows.Err()
+			}
+			if err == nil {
+				err = pgx.ErrTxClosed // roll back
+			}
+			return err
+		})
+		if e, ok := errors.AsType[*pgconn.PgError](err); ok {
+			return e.Code, out + fmt.Sprintf("%+v", *e)
+		} else if err != pgx.ErrTxClosed {
+			t.Errorf("as %s: %s: %v", role, sql, err)
+		}
+		return "", out
+	}
+	shows := func(out string) bool {
+		return strings.Contains(out, marker[:12]) || strings.Contains(out, fmt.Sprintf("%x", marker[:12]))
+	}
+	const stats, denied = `SELECT most_common_vals::text FROM pg_stats WHERE tablename = 'connection_login' AND attname = 'sealed'`, "42501"
+	for _, sql := range []string{`SELECT sealed FROM connection_login`, stats} {
+		if _, out := try("berite_worker", sql); !shows(out) {
+			t.Errorf("the worker must read the lock, or this test finds nothing: %s: %s", sql, out)
+		}
+	}
+
+	const one, insert = ` WHERE connection_id = -1`, `INSERT INTO connection_login (connection_id, sealed, key_name, login_set) VALUES (-1, 'new', 'k', true) `
+	for _, c := range []struct{ role, sql, code string }{
+		// what it needs
+		{"berite_api", `UPDATE connection_login SET sealed = 'new', key_name = 'k', login_set = false, saved_at = now()` + one, ""},
+		{"berite_api", strings.Replace(insert, "-1", "-4", 1), ""}, {"berite_api", `DELETE FROM connection_login` + one, ""},
+		{"berite_api", `SELECT connection_id, key_name, login_set, saved_at FROM connection_login`, ""}, {"berite_api", stats, ""},
+		// reading it
+		{"berite_api", `SELECT sealed FROM connection_login`, denied}, {"berite_api", `SELECT * FROM connection_login`, denied}, {"berite_api", `SELECT l::text FROM connection_login l`, denied},
+		{"berite_api", `SELECT to_jsonb(l) FROM connection_login l`, denied}, {"berite_api", `SELECT octet_length(sealed) FROM connection_login`, denied},
+		{"berite_api", `SELECT connection_id FROM connection_login WHERE sealed > 't'`, denied}, {"berite_api", `SELECT connection_id FROM connection_login ORDER BY sealed`, denied},
+		{"berite_api", `SELECT c.id FROM connection c JOIN connection_login l ON l.sealed = 'x'`, denied}, {"berite_api", `COPY connection_login TO STDOUT`, denied}, {"berite_api", `COPY connection_login (sealed) TO STDOUT`, denied},
+		{"berite_api", `CREATE TEMP TABLE x AS SELECT sealed FROM connection_login`, denied}, {"berite_api", `SELECT stavalues1::text FROM pg_statistic`, denied},
+		// through a change
+		{"berite_api", `UPDATE connection_login SET key_name = 'k'` + one + ` RETURNING sealed`, denied}, {"berite_api", `UPDATE connection_login SET sealed = 'new'` + one + ` RETURNING old.sealed`, denied},
+		{"berite_api", `UPDATE connection_login SET sealed = 'new'` + one + ` RETURNING *`, denied}, {"berite_api", `DELETE FROM connection_login` + one + ` RETURNING sealed`, denied},
+		{"berite_api", `UPDATE connection_login SET key_name = encode(sealed, 'escape')`, denied}, {"berite_api", `UPDATE connection_login SET sealed = sealed || 'x'`, denied},
+		{"berite_api", `UPDATE connection SET name = encode(l.sealed, 'escape') FROM connection_login l WHERE l.connection_id = id`, denied}, {"berite_api", `DELETE FROM connection_login WHERE sealed = 'x'`, denied},
+		{"berite_api", insert + `ON CONFLICT (connection_id) DO UPDATE SET sealed = EXCLUDED.sealed`, denied}, {"berite_api", insert + `ON CONFLICT (connection_id) DO UPDATE SET key_name = 'x' RETURNING sealed`, denied},
+		{"berite_api", insert + `ON CONFLICT (connection_id) DO UPDATE SET key_name = encode(connection_login.sealed, 'escape')`, denied}, {"berite_api", insert + `ON CONFLICT (connection_id) DO SELECT RETURNING sealed`, denied},
+		{"berite_api", `MERGE INTO connection_login l USING connection c ON l.connection_id = c.id WHEN MATCHED THEN UPDATE SET key_name = encode(l.sealed, 'escape')`, denied},
+		{"berite_api", `MERGE INTO connection_login l USING connection c ON l.connection_id = c.id WHEN MATCHED THEN DELETE RETURNING l.sealed`, denied},
+		// through an error's text: each of these fails on a row that holds the lock
+		{"berite_api", insert, "23505"}, {"berite_api", `UPDATE connection_login SET key_name = NULL`, "23502"}, {"berite_api", `UPDATE connection_login SET saved_at = NULL`, "23502"},
+		{"berite_api", `UPDATE connection_login SET sealed = NULL`, "23502"}, {"berite_api", `UPDATE connection_login SET sealed = decode(repeat('00', 262145), 'hex')`, "23514"},
+		{"berite_api", `UPDATE connection_login SET key_name = (1 / (connection_id + 1))::text`, "22012"},
+		// giving itself the right, or the lock to another connection
+		{"berite_api", `ALTER TABLE connection_login OWNER TO berite_api`, denied},
+		{"berite_api", `CREATE TRIGGER x AFTER UPDATE ON connection_login FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()`, denied},
+		{"berite_api", `UPDATE connection_login SET connection_id = -4` + one, denied},
+
+		// the api: what only the worker says
+		{"berite_api", `INSERT INTO connection_key (name, public) VALUES ('x', sha256('x'))`, denied}, {"berite_api", `UPDATE connection_key SET public = sha256('x')`, denied}, {"berite_api", `DELETE FROM connection_key`, denied},
+		{"berite_api", `INSERT INTO known_address VALUES ('x')`, denied}, {"berite_api", `UPDATE known_address SET address = 'x'`, denied}, {"berite_api", `DELETE FROM known_address`, denied},
+		{"berite_api", `INSERT INTO env_takeover (name, connection_id, address, lines, key_name) VALUES ('x', -1, 'a', '{}', 'k')`, denied}, {"berite_api", `UPDATE env_takeover SET lines = '{}'`, denied}, {"berite_api", `DELETE FROM env_takeover`, denied},
+		{"berite_api", `INSERT INTO env_state (kind, used, settings) VALUES ('x', true, '{}')`, denied}, {"berite_api", `UPDATE env_state SET used = true`, denied}, {"berite_api", `DELETE FROM env_state`, denied}, {"berite_api", `UPDATE known_address SET told_at = now()`, denied},
+		{"berite_api", `INSERT INTO connection_state (connection_id, saved_at, answer) VALUES (-2, now(), 'works')`, denied}, {"berite_api", `UPDATE connection_state SET answer = 'works'`, denied}, {"berite_api", `DELETE FROM connection_state`, denied},
+		{"berite_api", `TRUNCATE connection_key`, denied}, {"berite_api", `TRUNCATE known_address`, denied}, {"berite_api", `TRUNCATE env_takeover`, denied}, {"berite_api", `SELECT setval('connection_key_id_seq', 1)`, denied},
+		{"berite_api", `SELECT k.public, a.address, e.name, s.answer, v.state FROM connection_key k, known_address a, env_takeover e, connection_state s, env_state v`, ""},
+		// a repository's connection, never its address: that is its findings' asset
+		{"berite_api", `UPDATE repo SET connection_id = -1`, ""}, {"berite_api", `UPDATE repo SET url = 'x'`, denied}, {"berite_worker", `UPDATE repo SET connection_id = -1`, ""}, {"berite_worker", `UPDATE repo SET url = 'x'`, denied}, {"berite_worker", `DELETE FROM repo`, denied},
+		// the row stays what it is
+		{"berite_api", `UPDATE connection SET kind = 'gitea'`, denied}, {"berite_api", `DELETE FROM connection`, denied}, {"berite_api", `UPDATE connection SET settings = '[]'`, "23514"},
+
+		// the worker
+		{"berite_worker", `UPDATE connection_login SET sealed = 'new', key_name = 'k2'`, ""}, {"berite_worker", strings.Replace(insert, "-1", "-4", 1), ""}, {"berite_worker", `DELETE FROM connection_login`, ""},
+		{"berite_worker", `INSERT INTO connection (kind, name, settings) VALUES ('gitlab', 'grants-test', '{}') RETURNING id`, ""}, {"berite_worker", `UPDATE connection SET settings = '{}'`, denied}, {"berite_worker", `DELETE FROM connection`, denied},
+		{"berite_worker", `INSERT INTO connection_hook (connection_id, secret) VALUES (-2, 'x')`, ""}, {"berite_worker", `SELECT * FROM connection_hook`, denied},
+		{"berite_worker", `INSERT INTO connection_state (connection_id, saved_at, answer) VALUES (-1, now(), 'refused') ON CONFLICT (connection_id) DO UPDATE SET saved_at = EXCLUDED.saved_at, checked_at = now(), answer = EXCLUDED.answer`, ""},
+		{"berite_worker", `INSERT INTO connection_state (connection_id, saved_at, answer) VALUES (-2, now(), 'text of a server')`, "23514"},
+		{"berite_worker", `INSERT INTO connection_key (name, public) VALUES ('x', sha256('x')), ('', NULL)`, ""}, {"berite_worker", `UPDATE connection_key SET name = 'x'`, denied}, {"berite_worker", `DELETE FROM connection_key`, denied},
+		{"berite_worker", `INSERT INTO known_address VALUES ('x') ON CONFLICT DO NOTHING RETURNING address`, ""}, {"berite_worker", `DELETE FROM known_address`, denied},
+		{"berite_worker", `UPDATE known_address SET told_at = now()`, ""}, {"berite_worker", `UPDATE known_address SET address = 'x'`, denied},
+		{"berite_worker", `INSERT INTO env_takeover (name, connection_id, address, lines, key_name) VALUES ('x', -1, 'a', '{}', 'k')`, ""}, {"berite_worker", `DELETE FROM env_takeover`, denied},
+		{"berite_worker", `UPDATE env_takeover SET lines = '{}', key_name = 'k2'`, ""}, {"berite_worker", `UPDATE env_takeover SET connection_id = -2`, denied}, {"berite_worker", `UPDATE env_takeover SET name = 'x'`, denied},
+		{"berite_worker", `INSERT INTO env_state (kind, used, settings) VALUES ('grants-test', false, '{}') ON CONFLICT (kind) DO UPDATE SET used = EXCLUDED.used`, ""}, {"berite_worker", `DELETE FROM connection_state`, ""},
+	} {
+		code, out := try(c.role, c.sql)
+		if code != c.code {
+			t.Errorf("as %s: %s: %q, want code %q", c.role, c.sql, code, c.code)
+		}
+		if c.role == "berite_api" && shows(out) {
+			t.Errorf("as %s: %s shows the lock", c.role, c.sql)
 		}
 	}
 }

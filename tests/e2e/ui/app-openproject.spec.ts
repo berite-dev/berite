@@ -224,7 +224,7 @@ test('every error class reads in plain words; a worker that stopped mid-send rea
     ['openproject_auth', 'OpenProject didn’t accept the token: it is wrong or expired, or its user is locked.', 'You did not provide the correct credentials.'],
     ['openproject_invalid', 'OpenProject refused the work package, for example for a required custom field.', 'Severity can’t be blank.'],
     ['openproject_cert', 'OpenProject’s certificate isn’t trusted.', 'the OpenProject server’s certificate isn’t trusted: set BERITE_OPENPROJECT_CA_FILE'],
-    ['openproject_unreachable', 'Berite can’t reach OpenProject: check the URL, and that openproject is in COMPOSE_PROFILES.', 'GET /projects: Forbidden'],
+    ['openproject_unreachable', 'Berite can’t reach OpenProject: check the URL, and that git-api-proxy runs.', 'GET /projects: Forbidden'],
     ['openproject_error', 'OpenProject answered with an error. Try again later.', '500 Internal Server Error'],
     ['openproject_off', 'The worker has no BERITE_OPENPROJECT_TOKEN. Set it, then run docker compose up -d.', null],
   ]) {

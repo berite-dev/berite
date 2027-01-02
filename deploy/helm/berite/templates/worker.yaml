@@ -68,6 +68,22 @@ spec:
           resources:
             requests: {cpu: 50m, memory: 64Mi}
             limits: {cpu: 500m, memory: 64Mi}
+        {{- with $v.worker.newKey }}
+        # the old key is lost: deletes the logins that the new one doesn't open, and nothing if that has another name
+        - name: new-key
+          image: {{ include "berite.image" (dict "root" $ "key" "berite") }}
+          args: [worker, --new-key, {{ . | quote }}]
+          env:
+            {{- include "berite.secretEnv" (dict "name" "BERITE_CONNECTION_KEY" "optional" true) | nindent 12 }}
+            {{- include "berite.secretEnv" (dict "name" "POSTGRES_WORKER_PASSWORD") | nindent 12 }}
+            - name: DATABASE_URL
+              value: {{ include "berite.dbURL" (dict "root" $ "role" "berite_worker" "passwordVar" "POSTGRES_WORKER_PASSWORD" "pool" 1) | quote }}
+          securityContext:
+            {{- include "berite.containerSecurity" $ | nindent 12 }}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 64Mi}
+        {{- end }}
       containers:
         - name: worker
           image: {{ include "berite.image" (dict "root" . "key" "berite") }}
@@ -94,6 +110,8 @@ spec:
             {{- end }}
             - {name: BERITE_SCAN_TIMEOUT, value: {{ $v.worker.scanTimeout | quote }}}
             {{- include "berite.secretEnv" (dict "name" "BERITE_FINGERPRINT_KEY") | nindent 12 }}
+            # opens the logins saved in the app; without it, none can be saved there. Never for the api
+            {{- include "berite.secretEnv" (dict "name" "BERITE_CONNECTION_KEY" "optional" true) | nindent 12 }}
             - {name: BERITE_RESCAN_INTERVAL, value: {{ $v.worker.rescanInterval | quote }}}
             - {name: BERITE_SAST_MIN_SEVERITY, value: {{ $v.worker.sastMinSeverity | quote }}}
             - {name: BERITE_DAST_TARGETS, value: {{ include "berite.dastTargets" . | quote }}}
@@ -134,7 +152,7 @@ spec:
             {{- include "berite.secretEnv" (dict "name" "BERITE_TAIGA_TOKEN" "optional" true) | nindent 12 }}
             {{- end }}
             - {name: BERITE_GIT_NETWORK, value: git}
-            # where the worker tells git-proxy and cloud-proxy what the running scan may reach, see proxies.yaml
+            # where the worker tells git-proxy, cloud-proxy and git-api-proxy what they may let through, see proxies.yaml
             - {name: BERITE_PROXY_DIR, value: /var/lib/berite/blobs/proxy}
             - {name: BERITE_GIT_PROXY, value: "http://git-proxy:3128"}
             # the worker's own HTTPS is PR/MR feedback, OpenProject, Taiga and chat only; its Kubernetes client ignores proxies

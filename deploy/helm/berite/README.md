@@ -15,7 +15,7 @@ docs: <https://docs.berite.dev/run/helm/> (source: [docs/run/helm/](../../../doc
 | api Deployment + Service (8080, no Ingress: bring your own). It serves the app only (`BERITE_SITE=off`): `/` goes to `/app/`, docs links to docs.berite.dev, and there's no landing page | `berite-api` |
 | worker Deployment (1 replica, `Recreate`), init containers `db-init`, `migrate` | `berite-worker` |
 | PostgreSQL StatefulSet + Service, claim `pg19` | `berite-postgres` |
-| Proxies: Deployment `berite-<name>` + Service `<name>`, all four always. `git-proxy` and `cloud-proxy` run on the worker's node and open only the server of the running scan, which the worker writes into `proxy/<name>/in` of `berite-blobs` | `git-proxy`, `git-api-proxy`, `cloud-proxy`, `ai-proxy` |
+| Proxies: Deployment `berite-<name>` + Service `<name>`, all four always. `git-proxy`, `git-api-proxy` and `cloud-proxy` run on the worker's node and open only what the worker writes into `proxy/<name>/in` of `berite-blobs`: the server of the running scan, or for `git-api-proxy` the APIs of what has a login | `git-proxy`, `git-api-proxy`, `cloud-proxy`, `ai-proxy` |
 | Daily CronJob | `berite-dbupdate` |
 | Data claims, kept on uninstall | `berite-blobs`, `berite-vulndb` |
 | Admission policies + bindings (cluster-scoped) | `berite-sandbox-pods.<ns>`, `berite-sandbox-secrets.<ns>` |

@@ -5,10 +5,12 @@
 #   C5 no secret value in any rendered pod spec, and the chart renders no Secret
 #   D1 dbupdate mounts only its own sandboxes' out dirs of berite-blobs
 #   D2 the api mounts only the scan results of berite-blobs, read-only
-#   D3 all four proxies are there whatever is on, and never two pods of one; the sandboxes' two mount only their own list,
+#   D3 all four proxies are there whatever is on, and never two pods of one; three of them mount only their own list,
 #      read-only, and their answer, with the worker's group and on its node; the policy keeps sandboxes away from both;
-#      with every feature off, the worker can't reach git-api-proxy, which always lets api.github.com through
+#      the worker always reaches git-api-proxy, whose list is empty while nothing is set up
 #   D4 every pod that can be the first on a fresh data disk gives it the worker's group
+#   D5 only the worker gets BERITE_CONNECTION_KEY, which opens the saved logins; worker.newKey adds the step that deletes
+#      those of a lost key, after migrate and before the worker
 #   M5 every Pod field in those schemas is classified in pod-fields.txt
 #   V1 Chart.yaml's version and appVersion, and compose.yaml's berite image, are the release in
 #      .release-please-manifest.json
@@ -156,7 +158,7 @@ for v in "$values" "$tmp/plain.yaml"; do
 		END { out() }' "$tmp/proxies.yaml" >"$tmp/$p.yaml"
 		set -- "rollingUpdate: {maxSurge: 0, maxUnavailable: 1}"
 		mounts=0
-		case $p in git-proxy | cloud-proxy)
+		case $p in git-proxy | git-api-proxy | cloud-proxy)
 			mounts=3 # the two mounts and the volume
 			set -- "$@" "fsGroup: 65532" "fsGroupChangePolicy: OnRootMismatch" "app.kubernetes.io/component: worker" \
 				"{name: blobs, mountPath: /run/proxy/in, subPath: proxy/$p/in, readOnly: true}" "{name: blobs, mountPath: /run/proxy/out, subPath: proxy/$p/out}"
@@ -167,14 +169,14 @@ for v in "$values" "$tmp/plain.yaml"; do
 	done
 done
 # the values, then how many of the worker's own rules name git-api-proxy
-for want in "$tmp/plain.yaml 0" "$values 1"; do
+for want in "$tmp/plain.yaml 1" "$values 1"; do
 	got=$(helm template berite "$chart" -n berite -f "${want% *}" --show-only templates/networkpolicies.yaml |
 		awk '/^  name: / {w = $2 == "berite-worker"} w && /component: git-api-proxy$/ {n++} END {print n + 0}')
 	[ "$got" -eq "${want##* }" ] || { echo "D3: with ${want% *}, $got rules let the worker reach git-api-proxy, want ${want##* }" && exit 1; }
 done
 grep -qF "(!(m.name in variables.blobsVols) || !m.subPath.matches('^proxy(/|\$)'))" "$tmp/out.yaml" ||
 	{ echo "D3: the policy lets a sandbox mount a proxy's list" && exit 1; }
-echo "D3: 4 proxies with everything on and off, one pod each, two lists"
+echo "D3: 4 proxies with everything on and off, one pod each, three lists"
 
 echo "== D4 a fresh disk gets the worker's group from any pod"
 if grep -nE 'claimName: berite-(blobs|vulndb), readOnly' "$tmp/out.yaml"; then echo "D4: a read-only claim leaves a fresh disk without the group; make the mount read-only instead" && exit 1; fi
@@ -185,8 +187,24 @@ function out() {
 }
 /^---/ { out(); next }
 { doc = doc $0 "\n" }
-END { out(); print "D4: " n " pods with a data claim"; exit bad || n != 5 }' "$tmp/out.yaml" >"$tmp/d4.txt" || { sed -n 1,12p "$tmp/d4.txt" && echo "D4: want 5 pods with a data claim, each with the group" && exit 1; }
+END { out(); print "D4: " n " pods with a data claim"; exit bad || n != 6 }' "$tmp/out.yaml" >"$tmp/d4.txt" || { sed -n 1,12p "$tmp/d4.txt" && echo "D4: want 6 pods with a data claim, each with the group" && exit 1; }
 tail -n 1 "$tmp/d4.txt"
+
+echo "== D5 the key to the saved logins"
+helm template berite "$chart" -n berite -f "$values" --set worker.newKey=aaaaaaaaaaaa >"$tmp/newkey.yaml"
+for f in "$tmp/out.yaml 1" "$tmp/newkey.yaml 2"; do
+	got=$(awk '
+	function out() { n = gsub(/name: BERITE_CONNECTION_KEY\n/, "&", doc); if (doc ~ /BERITE_CONNECTION_KEY/) print (doc ~ /\nkind: Deployment\n/ && doc ~ /\n  name: berite-worker\n/ ? "worker" : "other"), n; doc = "\n" }
+	/^---/ { out(); next }
+	{ doc = doc $0 "\n" }
+	END { out() }' "${f% *}")
+	[ "$got" = "worker ${f##* }" ] || { echo "D5: in ${f% *}, BERITE_CONNECTION_KEY is in: $got" && exit 1; }
+done
+! grep -q 'name: new-key' "$tmp/out.yaml" || { echo "D5: the step new-key is there without worker.newKey" && exit 1; }
+steps=$(awk '/^        - name: (migrate|new-key|worker)$/ { printf "%s ", $3 }' "$tmp/newkey.yaml")
+[ "$steps" = "migrate new-key worker " ] || { echo "D5: the worker's steps are: $steps" && exit 1; }
+grep -qF 'args: [worker, --new-key, "aaaaaaaaaaaa"]' "$tmp/newkey.yaml" || { echo "D5: new-key runs something else" && exit 1; }
+echo "D5: the worker only"
 
 echo "== M5 Pod fields classified"
 # the union over every version C2 checks: the policy is a deny-list, so a newer field must be classified too

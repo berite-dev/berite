@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Configuration
@@ -17,6 +17,7 @@ You set these once during the [install](install.md).
 | Setting | Service | Default | What it does |
 |---|---|---|---|
 | `BERITE_FINGERPRINT_KEY` | worker | none, required by Compose | The key for finding fingerprints, at least 32 bytes as hex (`openssl rand -hex 32`). Keep it stable and back it up: a new key makes every finding new. |
+| `BERITE_CONNECTION_KEY` | worker | empty (no login can be saved in the browser) | The key that locks the logins Admins save in the browser: 32 bytes as hex (`openssl rand -hex 32`), and a value you use nowhere else. With it, the worker saves the Git logins in `.env` once, and then those lines no longer count. To change it: `<new key>,<old key>`. Back it up, but not beside the database: see [The key for saved logins](connection-key.md). |
 | `BERITE_SCAN_ROOT` | api, worker, docker-guard | none, required by Compose | Absolute path of the folder whose subfolders you can scan. Mounted read-only at the same path. Without it, folder scans are off. |
 | `BERITE_VULNDB_DIR` | worker, dbupdate, docker-guard | none, required by Compose | Absolute path for the vulnerability data (3.6 GB, up to 7 GB during an update). Must belong to `SCAN_UID`. |
 | `BERITE_BLOB_DIR` | api, worker, docker-guard | none, required by Compose | Absolute path for each scan's SBOM and SARIF files and for repository clones. Must belong to `SCAN_UID`. |
@@ -32,7 +33,7 @@ You set these once during the [install](install.md).
 | `DOCKER_GID` | The group that owns the Docker socket (`stat -c %g /var/run/docker.sock`). Only `docker-guard` and `docker-proxy` get it. |
 | `DOCKER_SOCKET` | Host path of the Docker socket. Default `/var/run/docker.sock`; for rootless Docker, `$XDG_RUNTIME_DIR/docker.sock`. |
 | `BERITE_REGISTRY` | Where Compose gets Berite's own images, not the registry it scans (`BERITE_SCAN_REGISTRY_URL`): `ghcr.io/berite-dev/` in `.env.example`, with the slash at the end. Empty: Compose [builds them](install.md#build-the-images-yourself). |
-| `COMPOSE_PROFILES` | Turns on optional parts: `git` for [repository scans](../use/repositories/index.md), `cloud` for [cloud accounts](../use/cloud-accounts.md) and [clusters](../use/kubernetes.md) with their scanners, `ai` for [AI assist](#ai-assist), `openproject` for [Send to OpenProject](#openproject), `taiga` for [Send to Taiga](#taiga), `chat` for [chat alerts](#chat), `registry` for [images from a registry](#images-from-a-registry), comma-separated for more than one (`git,cloud,ai`). |
+| `COMPOSE_PROFILES` | Turns on optional parts: `cloud` for [cloud accounts](../use/cloud-accounts.md) and [clusters](../use/kubernetes.md) with their scanners, `ai` for [AI assist](#ai-assist), `registry` for [images from a registry](#images-from-a-registry), `artemis` for [Artemis](../use/web-apps.md#artemis), comma-separated for more than one (`cloud,ai`). `git`, `openproject`, `taiga` and `chat` from before 0.18.0 do nothing any more. |
 
 ## Server
 
@@ -79,25 +80,25 @@ Off by default. Read [Web apps](../use/web-apps.md) before you turn it on.
 
 ## Repositories and pull requests
 
-Dormant until you set them. Read [Repositories and pull requests](../use/repositories/index.md) first.
+An Admin [connects Git servers in the browser](../use/repositories/index.md#connect-a-git-server), and needs none of the GitHub, GitLab and Gitea settings below and no `BERITE_GIT_CA_FILE`. These are for installs without `BERITE_CONNECTION_KEY`. With that key, the worker saves the tokens, addresses and CA from here once, and then only the three webhook secrets still count, for webhooks [at the old addresses](../api/webhooks.md#the-addresses-from-env).
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
 | `BERITE_GITHUB_TOKEN` | worker | empty | Fine-grained GitHub token for private clones and pull request feedback. Empty: public repositories only, no feedback. |
 | `BERITE_GITLAB_TOKEN` | worker | empty | GitLab project or group access token, for private clones and merge request feedback. |
-| `BERITE_GITLAB_URL` | api, worker, git-api-proxy | `https://gitlab.com` | Your GitLab, `https://host[:port]` with no path. |
+| `BERITE_GITLAB_URL` | api, worker | `https://gitlab.com` | Your GitLab, `https://host[:port]` with no path. |
 | `BERITE_GITHUB_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the GitHub webhook. Empty: `/v1/hooks/github` answers `404`. |
 | `BERITE_GITLAB_WEBHOOK_SECRET` | api | empty (webhook off) | Secret token of the GitLab webhook. Empty: `/v1/hooks/gitlab` answers `404`. |
-| `BERITE_GITEA_URL` | api, worker, git-api-proxy | empty (Gitea off) | Your Gitea or Forgejo, `https://host[:port]` with no path, on a host other than github.com and your GitLab's. Set alone, public repositories clone. A certificate from your own CA, or a self-signed one, also needs `BERITE_GIT_CA_FILE`. |
+| `BERITE_GITEA_URL` | api, worker | empty (Gitea off) | Your Gitea or Forgejo, `https://host[:port]` with no path, on a host other than github.com and your GitLab's. Set alone, public repositories clone. A certificate from your own CA, or a self-signed one, also needs `BERITE_GIT_CA_FILE`. |
 | `BERITE_GITEA_TOKEN` | worker | empty | Access token of Berite's Gitea or Forgejo user, for private clones and pull request feedback. Needs `BERITE_GITEA_URL`. |
-| `BERITE_GITEA_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the Gitea or Forgejo webhook. Empty: `/v1/hooks/gitea` answers `404`. Needs `BERITE_GITEA_URL`. |
+| `BERITE_GITEA_WEBHOOK_SECRET` | api | empty (webhook off) | Secret of the Gitea or Forgejo webhook. Empty: `/v1/hooks/gitea` answers `404`. |
 | `BERITE_GIT_CA_FILE` | worker, docker-guard | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your GitLab's, Gitea's or Forgejo's HTTPS certificate, for example `/etc/berite/git-ca.pem`. Covers both: put both CAs in the file if they differ. Needs `BERITE_GITLAB_URL` or `BERITE_GITEA_URL`. Trusted only for the hosts in those two settings, next to the public CAs; github.com, the vulnerability data update and cloud scans never trust it. For gitlab.com, leave `BERITE_GITLAB_URL` empty, or gitlab.com trusts the CA too. Certificates only: a file that also holds a private key is refused. The path must be plain, without `..` or `.`. Compose mounts it read-only at the same path, and a path that doesn't exist stops `docker compose up`. See [A private certificate authority](../use/repositories/index.md#a-private-certificate-authority). |
 | `BERITE_PUBLIC_URL` | api, worker | empty | The URL your team opens Berite at, without `/app/`. Empty means `http://berite.localhost:8080`. The [links to choose a password](../use/accounts.md#add-somebody) start with it, and its host is always allowed. Pull request statuses and comments, and [chat alerts and replies](../use/chatops/index.md), link to `<url>/app/#/scans/<id>`, and [OpenProject work packages](../use/openproject.md), [Taiga issues](../use/taiga.md) and the [findings table](../api/findings.md#findings-as-a-table-csv) to `<url>/app/#/findings?f=<id>&status=all`. |
 | `BERITE_REPO_MAX_BYTES` | worker | `2147483648` (2 GiB) | Largest repository tree a scan checks out, and the most a folder scan copies of the files Git tracks. Bigger fails with `repo_too_large`. |
 | `BERITE_REPO_MAX_FILES` | worker | `300000` | Most files a scanned repository may have. More fails with `repo_too_large`. |
 | `BERITE_GIT_NETWORK` | worker, docker-guard | `berite_git` | The internal Docker network clone containers join. Compose creates it. |
 | `BERITE_GIT_PROXY` | worker | `http://git-proxy:3128` in Compose | The allow-list proxy clones go through. Compose sets it. |
-| `BERITE_PROXY_DIR` | worker | `/run/proxy` in Compose | Where the worker tells the allow-list proxies of clones, cloud scans and registry downloads which server the running scan may reach. Compose and the chart set it. |
+| `BERITE_PROXY_DIR` | worker | `/run/proxy` in Compose | Where the worker tells `git-proxy`, `cloud-proxy` and `fetch-proxy` which server the running scan may reach, and `git-api-proxy` which servers have a login. Compose and the chart set it. |
 | `BERITE_CLONE_DIR` | worker | `$BERITE_BLOB_DIR/clones` in Compose | Where clones live while a scan runs. Must be inside `BERITE_BLOB_DIR` (`docker-guard` refuses clones anywhere else) and not inside `BERITE_SCAN_ROOT`. |
 
 ## Cloud accounts
@@ -131,7 +132,7 @@ An endpoint setting is only a scheme, a host and a port from 1 to 65535 (or none
 
 Off until you set `BERITE_SCAN_REGISTRY_URL` (`BERITE_REGISTRY` is where Compose gets Berite's own images). Then Berite scans the images you list from your Harbor, Gitea or Forgejo registry, or from [AWS, Azure or Oracle](../use/registries.md#aws-azure-and-oracle). Read [Images from a container registry](../use/registries.md) first: it needs a login that can only read, and each line must name the tag you deploy. Docker Compose only.
 
-A download container fetches each image. It reaches the registry only through `fetch-proxy`, which lets through the host and port of `BERITE_SCAN_REGISTRY_URL` and `BERITE_SCAN_REGISTRY_STORAGE_URL`, for AWS ECR also [two more AWS hosts](outbound.md#every-destination), and nothing else. Turn it on with `registry` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,registry` (a second line replaces the first).
+A download container fetches each image. It reaches the registry only through `fetch-proxy`, which lets through the host and port of `BERITE_SCAN_REGISTRY_URL` and `BERITE_SCAN_REGISTRY_STORAGE_URL`, for AWS ECR also [two more AWS hosts](outbound.md#every-destination), and nothing else. Turn it on with `registry` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=cloud,registry` (a second line replaces the first).
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
@@ -149,7 +150,7 @@ A download container fetches each image. It reaches the registry only through `f
 
 Off until you set `BERITE_AI_BASE_URL` and `BERITE_AI_MODEL`. Then the **Explain**, **Suggest a fix** and **Triage hint** buttons of a finding ask a model you choose, through any OpenAI-compatible API: a local Ollama, a model server on your network or a hosted one ([which servers work](../use/ai-assist.md#which-servers-work), with an Ollama example). The answers are suggestions only: they never change a finding.
 
-The worker reaches the model only through `ai-proxy`, which lets through the host and port of `BERITE_AI_BASE_URL` and nothing else. Turn it on with `ai` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,ai` (a second line replaces the first).
+The worker reaches the model only through `ai-proxy`, which lets through the host and port of `BERITE_AI_BASE_URL` and nothing else. Turn it on with `ai` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=cloud,ai` (a second line replaces the first).
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
@@ -167,11 +168,11 @@ The worker reaches the model only through `ai-proxy`, which lets through the hos
 
 Off until you set `BERITE_OPENPROJECT_URL`. Then **Send to OpenProject** on a finding creates one work package in an OpenProject project you pick. Read [Send to OpenProject](../use/openproject.md) first: it needs a dedicated OpenProject user with the Member role in those projects, and that user's API token.
 
-The worker reaches OpenProject only through `git-api-proxy`, which lets through the host and port of `BERITE_OPENPROJECT_URL` and nothing else. Turn it on with `openproject` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,openproject`; `git` starts it too.
+The worker reaches OpenProject only through `git-api-proxy`, which opens exactly the host and port of `BERITE_OPENPROJECT_URL` for it.
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
-| `BERITE_OPENPROJECT_URL` | api, worker, git-api-proxy | empty (off) | Your OpenProject, `https://host[:port]` with no path, for example `https://openproject.example.org`. `http://`, a path (OpenProject under a sub-path), a user name or password, a query and a fragment are refused. |
+| `BERITE_OPENPROJECT_URL` | api, worker | empty (off) | Your OpenProject, `https://host[:port]` with no path, for example `https://openproject.example.org`. `http://`, a path (OpenProject under a sub-path), a user name or password, a query and a fragment are refused. |
 | `BERITE_OPENPROJECT_TOKEN` | worker | empty | The API token of Berite's OpenProject user. Needs `BERITE_OPENPROJECT_URL`. Only the worker gets it; it is never logged, stored or returned by the API. |
 | `BERITE_OPENPROJECT_CA_FILE` | worker | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your OpenProject's HTTPS certificate, for example `/etc/berite/openproject-ca.pem`. Trusted only for OpenProject's host, next to the public CAs. Needs `BERITE_OPENPROJECT_URL`; refused for `openproject.com` hosts, whose certificates are public. Certificates only: a file that also holds a private key is refused. Compose mounts it read-only at the same path. |
 
@@ -183,11 +184,11 @@ Send to OpenProject gives the worker a third database connection: a worker `DATA
 
 Off until you set `BERITE_TAIGA_URL`. Then **Send to Taiga** on a finding creates one issue in a Taiga project you pick. Read [Send to Taiga](../use/taiga.md) first: it needs a dedicated Taiga user with a `Berite` role in those projects, and an application token of that user. OpenProject and Taiga may both be on.
 
-The worker reaches Taiga only through `git-api-proxy`, which lets through the host and port of `BERITE_TAIGA_URL` and nothing else. Turn it on with `taiga` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,taiga`; `git` or `openproject` starts it too.
+The worker reaches Taiga only through `git-api-proxy`, which opens exactly the host and port of `BERITE_TAIGA_URL` for it.
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
-| `BERITE_TAIGA_URL` | api, worker, git-api-proxy | empty (off) | Your Taiga, `https://host[:port]` with no path, for example `https://taiga.example.org`. `http://`, a path (Taiga under a sub-path, `TAIGA_SUBPATH`), a user name or password, a query and a fragment are refused. |
+| `BERITE_TAIGA_URL` | api, worker | empty (off) | Your Taiga, `https://host[:port]` with no path, for example `https://taiga.example.org`. `http://`, a path (Taiga under a sub-path, `TAIGA_SUBPATH`), a user name or password, a query and a fragment are refused. |
 | `BERITE_TAIGA_TOKEN` | worker | empty | The application token of Berite's Taiga user. Needs `BERITE_TAIGA_URL`. Only the worker gets it; it is never logged, stored or returned by the API. |
 | `BERITE_TAIGA_CA_FILE` | worker | empty | Absolute path, on the server, of a PEM file with the CA certificate that signed your Taiga's HTTPS certificate, for example `/etc/berite/taiga-ca.pem`. Trusted only for Taiga's host, next to the public CAs. Needs `BERITE_TAIGA_URL`; refused for `taiga.io` hosts, whose certificates are public. Certificates only: a file that also holds a private key is refused. Compose mounts it read-only at the same path. |
 
@@ -199,12 +200,12 @@ Send to Taiga uses the same worker connection as Send to OpenProject: a worker `
 
 Off until you set `BERITE_CHAT`. Then Berite posts an alert to one Mattermost or Zulip channel, or one Matrix room, when a scan finds new critical or high findings, and answers `status` and `scan` commands from the channels or rooms you list. Read [Chat alerts and commands](../use/chatops/index.md) first: it needs a webhook and a slash command (Mattermost), two bots (Zulip) or a bot account and an unencrypted room (Matrix), and, for Zulip, a reverse proxy rule.
 
-The worker reaches the chat server only through `git-api-proxy`, which lets through the host and port of `BERITE_CHAT_URL` and nothing else. Turn it on with `chat` in your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,chat`; `git` and `openproject` start it too. Mattermost and Zulip commands come in through your reverse proxy at `/v1/hooks/mattermost` or `/v1/hooks/zulip`, so the api needs no way out. On Matrix nothing comes in: the worker reads the listed rooms from the homeserver, through `git-api-proxy` too.
+The worker reaches the chat server only through `git-api-proxy`, which opens exactly the host and port of `BERITE_CHAT_URL` for it. Mattermost and Zulip commands come in through your reverse proxy at `/v1/hooks/mattermost` or `/v1/hooks/zulip`, so the api needs no way out. On Matrix nothing comes in: the worker reads the listed rooms from the homeserver, through `git-api-proxy` too.
 
 | Setting | Service | Default | What it does |
 |---|---|---|---|
 | `BERITE_CHAT` | api, worker | empty (off) | `mattermost`, `zulip` or `matrix`: one chat server per install. Every other `BERITE_CHAT_*` setting needs it. |
-| `BERITE_CHAT_URL` | api, worker, git-api-proxy | empty | The chat server, `https://host[:port]` with no path, for example `https://chat.example.org`. On Matrix, the homeserver's address for clients, for example `https://matrix.example.org`, not the server name in user ids. Required with `BERITE_CHAT`. `http://`, a path, a user name or password, a query and a fragment are refused. |
+| `BERITE_CHAT_URL` | api, worker | empty | The chat server, `https://host[:port]` with no path, for example `https://chat.example.org`. On Matrix, the homeserver's address for clients, for example `https://matrix.example.org`, not the server name in user ids. Required with `BERITE_CHAT`. `http://`, a path, a user name or password, a query and a fragment are refused. |
 | `BERITE_CHAT_ALERT_TOKEN` | worker | empty (no alerts) | Mattermost: the 26 lower-case letters and digits at the end of the incoming webhook's URL. Zulip: the API key of the incoming webhook bot, 32 letters and digits. Matrix: the bot's access token, 16 to 1024 letters, digits and `. _ ~ + / = -`; it sends the alerts and reads the commands. Only the worker gets it; it is never logged, stored or returned by the API. |
 | `BERITE_CHAT_ALERT_BOT` | worker | empty | Zulip only, required with the alert token: the incoming webhook bot's email, for example `berite-alerts-bot@chat.example.org`. |
 | `BERITE_CHAT_ALERT_CHANNEL` | worker | empty | Zulip, required with the alert token: the name of the channel alerts go to, at most 60 characters. The topic is always `Berite alerts`. Matrix: the alert room's id, which starts with `!`; empty for no alerts. A Mattermost webhook posts only to its own channel, so Mattermost refuses this setting. |
@@ -251,7 +252,7 @@ The worker starts these images for each scan, and `docker-guard` starts no other
 
 `DATABASE_URL` is the PostgreSQL connection string. Compose builds one per service from the passwords above, so you don't set it yourself in a Compose install.
 
-Compose also sets `BERITE_PROXY_ROLE` on the proxy containers itself, gives `ai-proxy` only `BERITE_AI_BASE_URL`, and `git-api-proxy` only the Git host URLs, `BERITE_OPENPROJECT_URL`, `BERITE_TAIGA_URL` and `BERITE_CHAT_URL`. Leave them alone.
+Compose also sets `BERITE_PROXY_ROLE` on the proxy containers itself, and gives `ai-proxy` only `BERITE_AI_BASE_URL`. Leave them alone.
 
 ## On Kubernetes
 
@@ -275,13 +276,14 @@ Every value is checked by the chart's `values.schema.json`; the defaults are in 
 | `worker.repoMaxBytes`, `worker.repoMaxFiles` | `BERITE_REPO_MAX_BYTES`, `BERITE_REPO_MAX_FILES` |
 | `worker.publicURL` | `BERITE_PUBLIC_URL` |
 | `scanRoot.existingClaim` | `BERITE_SCAN_ROOT`: the claim, mounted read-only. Empty: folder scans are off. |
-| `git.enabled` | Lets the worker use `git-api-proxy`, for comments on pull requests and the [token check](outbound.md#the-token-check). Clones work without it. |
+| `worker.newKey` | Only after `BERITE_CONNECTION_KEY` was [lost](connection-key.md#if-it-is-lost): the new key's name. Deletes the saved logins it doesn't open. |
+| `git.enabled` | Nothing any more. It remains so that older values files still work. |
 | `git.gitlabURL`, `git.giteaURL` | `BERITE_GITLAB_URL`, `BERITE_GITEA_URL` |
-| `openproject.enabled` | Lets the worker use `git-api-proxy` and gives it `BERITE_OPENPROJECT_TOKEN`. |
+| `openproject.enabled` | Gives the worker `BERITE_OPENPROJECT_TOKEN`. |
 | `openproject.url` | `BERITE_OPENPROJECT_URL` |
-| `taiga.enabled` | Lets the worker use `git-api-proxy` and gives it `BERITE_TAIGA_TOKEN`. |
+| `taiga.enabled` | Gives the worker `BERITE_TAIGA_TOKEN`. |
 | `taiga.url` | `BERITE_TAIGA_URL` |
-| `chat.server`, `chat.url` | `BERITE_CHAT`, `BERITE_CHAT_URL`. A URL lets the worker use `git-api-proxy`. |
+| `chat.server`, `chat.url` | `BERITE_CHAT`, `BERITE_CHAT_URL` |
 | `chat.alertBot`, `chat.alertChannel`, `chat.signingKey`, `chat.channels`, `chat.users` | `BERITE_CHAT_ALERT_BOT`, `BERITE_CHAT_ALERT_CHANNEL`, `BERITE_CHAT_SIGNING_KEY`, `BERITE_CHAT_CHANNELS`, `BERITE_CHAT_USERS` |
 | `cloud.enabled`, `cloud.providers` | Nothing any more: the keys in `berite-env` and `berite-files` are enough. They remain so that older values files still work. |
 | `cloud.awsEndpointURL`, `cloud.azureEndpointURL`, `cloud.gcpEndpointURL`, `cloud.ociEndpointURL` | `BERITE_AWS_ENDPOINT_URL`, `BERITE_AZURE_ENDPOINT_URL`, `BERITE_GCP_ENDPOINT_URL`, `BERITE_OCI_ENDPOINT_URL` |
@@ -305,6 +307,7 @@ The chart reads these keys from `berite-env`, and passes each one only to the po
 
 - `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD`, `POSTGRES_API_PASSWORD`, `POSTGRES_WORKER_PASSWORD`;
 - `BERITE_FINGERPRINT_KEY`;
+- `BERITE_CONNECTION_KEY`, for [logins saved in the browser](connection-key.md). Only the worker gets it;
 - `BERITE_API_TOKEN`, only while old scripts need the [shared token](../use/accounts.md#the-shared-token);
 - `BERITE_METRICS_TOKEN`;
 - `BERITE_GITHUB_TOKEN`, `BERITE_GITLAB_TOKEN`, `BERITE_GITEA_TOKEN` and the three `*_WEBHOOK_SECRET` keys;

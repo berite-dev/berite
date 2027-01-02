@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/berite-dev/berite/internal/auth"
+	"github.com/berite-dev/berite/internal/connect"
 	"github.com/berite-dev/berite/internal/scan"
 	"github.com/berite-dev/berite/internal/web"
 )
@@ -43,6 +44,9 @@ type site struct {
 
 // routes is the list. mcp is nil while BERITE_MCP is off.
 func routes(svc *scan.Service, a *auth.Service, s site, mcp http.HandlerFunc) []auth.Route {
+	conns := connect.Service{Auth: a, OldHooks: map[string]bool{"github": svc.GitHubSecret != "", "gitlab": svc.GitLabSecret != "", "gitea": svc.GiteaSecret != ""},
+		Own: map[string]string{"BERITE_API_TOKEN": a.SharedToken, "BERITE_METRICS_TOKEN": a.MetricsToken, "BERITE_GITHUB_WEBHOOK_SECRET": svc.GitHubSecret, "BERITE_GITLAB_WEBHOOK_SECRET": svc.GitLabSecret,
+			"BERITE_GITEA_WEBHOOK_SECRET": svc.GiteaSecret, "BERITE_CHAT_COMMAND_TOKEN": svc.Chat.CommandToken}}
 	list := []auth.Route{
 		{Pattern: "GET /", Role: auth.Open, AnyHost: true, Do: s.files.ServeHTTP},
 		{Pattern: "GET /healthz", Role: auth.Open, AnyHost: true, Do: func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) }},
@@ -76,6 +80,15 @@ func routes(svc *scan.Service, a *auth.Service, s site, mcp http.HandlerFunc) []
 		{Pattern: "POST /v1/accounts/{id}/link", Role: auth.Admin, BrowserOnly: true, Do: a.NewLink},
 		{Pattern: "PUT /v1/shared-token", Role: auth.Admin, BrowserOnly: true, Do: a.SetSharedToken},
 		{Pattern: "GET /v1/audit", Role: auth.Admin, BrowserOnly: true, Do: a.Audit},
+
+		// a new address or login needs the Admin's password again
+		{Pattern: "GET /v1/connections", Role: auth.Admin, BrowserOnly: true, Do: conns.List},
+		{Pattern: "POST /v1/connections", Role: auth.Admin, BrowserOnly: true, Do: conns.Add},
+		{Pattern: "PUT /v1/connections/{id}", Role: auth.Admin, BrowserOnly: true, Do: conns.Change},
+		{Pattern: "PATCH /v1/connections/{id}", Role: auth.Admin, BrowserOnly: true, Do: conns.Rename},
+		{Pattern: "DELETE /v1/connections/{id}", Role: auth.Admin, BrowserOnly: true, Do: conns.Delete},
+		{Pattern: "POST /v1/connections/{id}/test", Role: auth.Admin, BrowserOnly: true, Do: conns.Test},
+		{Pattern: "POST /v1/connections/{id}/hook", Role: auth.Admin, BrowserOnly: true, Do: conns.NewHook},
 
 		{Pattern: "GET /v1/dashboard", Role: auth.Viewer, Do: svc.Dashboard},
 		{Pattern: "POST /v1/scans", Role: auth.Member, Do: svc.Create}, // something new: Admin
@@ -115,7 +128,8 @@ func routes(svc *scan.Service, a *auth.Service, s site, mcp http.HandlerFunc) []
 		{Pattern: "DELETE /v1/vex/{id}", Role: auth.Member, Do: svc.DeleteVEX},
 
 		// each checks its own secret and then acts as a Member
-		{Pattern: "POST /v1/hooks/github", Role: auth.Open, Do: svc.GitHubHook},
+		{Pattern: "POST /v1/hooks/c/{id}", Role: auth.Open, Do: svc.ConnectionHook},
+		{Pattern: "POST /v1/hooks/github", Role: auth.Open, Do: svc.GitHubHook}, // this one and the next two: for what came from .env
 		{Pattern: "POST /v1/hooks/gitlab", Role: auth.Open, Do: svc.GitLabHook},
 		{Pattern: "POST /v1/hooks/gitea", Role: auth.Open, Do: svc.GiteaHook},
 		{Pattern: "POST /v1/hooks/mattermost", Role: auth.Open, Do: svc.MattermostHook},

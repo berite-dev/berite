@@ -1,9 +1,10 @@
 <script setup>
 // One integration beside the list: its state, what the API knows about it, and the steps to set it up, fix it or change it.
+// A Git server's login can be saved here instead (GitPanel.vue) once Berite has a key: then these are the steps to that key.
 // Hosts and server messages are data: text interpolation only, never v-html.
 import { ref, computed, nextTick } from 'vue'
 import { ICONS } from '../icons.js'
-import { FILES, OPTIONAL, SETTINGS, setAnswer } from '../integrations.js'
+import { FILES, KEY, OPTIONAL, SETTINGS, setAnswer } from '../integrations.js'
 import { useProjectList } from '../tickets.js'
 import IntegrationState from './IntegrationState.vue'
 
@@ -57,9 +58,27 @@ const steps = computed(() => {
   ]).filter((s) => s?.text)
 })
 
+const noKey = computed(() => props.of.key === false)
+const keySteps = computed(() => [
+  { text: 'Make a key. It protects the logins you save here.', copy: ['openssl rand -hex 32'] },
+  { text: how.value === 'env' ? 'Put it in this line of `.env`. Add the line if it isn’t there yet.' : 'Add it to the Secret `berite-env` under this name.', copy: [`${KEY}=`] },
+  steps.value.at(-1),
+  { text: 'Keep a copy of the key, but not beside a backup of the database. Without it, every saved login must be typed in again.' },
+])
+// [title, what it is for, its steps]
+const blocks = computed(() => {
+  const { state, fix, lines } = props.of, known = state !== 'unknown' && (state !== 'attention' || fix)
+  return [
+    known && !(noKey.value && state === 'off') && [{ off: 'Set it up', attention: 'Fix it' }[state] ?? 'Change it', noKey.value && lines ? 'This login comes from `.env`.' : '', steps.value],
+    noKey.value && (known || lines) && [state === 'off' ? 'Set it up' : 'Save it here instead', `Berite needs a key once. Then you ${state === 'off' ? 'type in the address and the login' : 'change the address and the login'} on this page, without a restart.`, keySteps.value],
+  ].filter(Boolean)
+})
+
 const said = ref('')
-async function copy(n) {
-  const pre = document.getElementById(`copy-${n}`)
+const from = ref(0) // the block whose lines were copied
+async function copy(b, n) {
+  const pre = document.getElementById(`copy-${b}-${n}`)
+  from.value = b
   said.value = ''
   await nextTick() // the same words again are announced again
   try { await navigator.clipboard.writeText(pre.textContent); said.value = 'Copied.' } catch { getSelection().selectAllChildren(pre); said.value = 'Copy failed. The lines are marked: press Ctrl C.' }
@@ -87,21 +106,22 @@ async function copy(n) {
       <p class="side-said" role="status">{{ list.said.value }}</p>
     </template>
 
-    <section v-if="of.state !== 'unknown' && (of.state !== 'attention' || of.fix)" class="side-steps" aria-labelledby="steps-h">
+    <section v-for="([title, what, list], b) in blocks" :key="title" class="side-steps" :aria-labelledby="`steps-${b}`">
       <div class="side-head">
-        <h3 id="steps-h">{{ { off: 'Set it up', attention: 'Fix it' }[of.state] ?? 'Change it' }}</h3>
-        <div class="seg" role="group" aria-label="How you run Berite">
+        <h3 :id="`steps-${b}`">{{ title }}</h3>
+        <div v-if="!b" class="seg" role="group" aria-label="How you run Berite">
           <button type="button" :aria-pressed="how === 'env'" @click="how = 'env'">Compose</button>
           <button type="button" :aria-pressed="how === 'helm'" @click="how = 'helm'">Helm</button>
         </div>
       </div>
+      <p v-if="what"><template v-for="(t, m) in what.split('`')" :key="m"><code v-if="m % 2">{{ t }}</code><template v-else>{{ t }}</template></template></p>
       <ol>
-        <li v-for="(s, n) in steps" :key="how + n">
+        <li v-for="(s, n) in list" :key="how + n">
           <p><template v-for="(t, m) in s.text.split('`')" :key="m"><code v-if="m % 2">{{ t }}</code><template v-else>{{ t }}</template></template><template v-if="s.link">{{ ' ' }}<a :href="s.link[0]">{{ s.link[1] }}</a></template></p>
-          <div v-if="s.copy" class="copy"><pre :id="`copy-${n}`">{{ s.copy.join('\n') }}</pre><button class="btn" type="button" :aria-label="`Copy ${s.copy.length > 1 ? `${s.copy.length} lines` : s.copy[0].replace('=', '')}`" @click="copy(n)">Copy</button></div>
+          <div v-if="s.copy" class="copy"><pre :id="`copy-${b}-${n}`">{{ s.copy.join('\n') }}</pre><button class="btn" type="button" :aria-label="`Copy ${s.copy.length > 1 ? `${s.copy.length} lines` : s.copy[0].replace('=', '')}`" @click="copy(b, n)">Copy</button></div>
         </li>
       </ol>
-      <p class="side-said" role="status">{{ said }}</p>
+      <p class="side-said" role="status">{{ from === b ? said : '' }}</p>
     </section>
   </aside>
 </template>

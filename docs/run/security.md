@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Security model
@@ -27,7 +27,7 @@ Betterleaks can check whether a key it found still works by sending the key to i
 | Scanner | Network | What it can reach |
 |---|---|---|
 | Web app scanners (ZAP, Nuclei, Artemis) | `berite_dast`: internal, and its gateway has no address | Only containers on that network. Before each scan, the worker checks that every other container there is an allow-listed target and refuses to scan if not. The host and its ports are unreachable. Artemis sends every request through a proxy in its own sandbox that refuses any origin but the target's, and its database and queue listen only inside that sandbox. |
-| Repository clone (git) | `berite_git`: internal, gateway without an address | Only `git-proxy`, which lets through only the server the repository is on: `github.com`, your GitLab host or your Gitea host. git reads your provider token from a read-only file in this sandbox. On GitHub, the proxy refuses `api.github.com`, so the token can't reach the API from there. On GitLab and Gitea, the API is on the clone host, so it can. With `BERITE_GIT_CA_FILE`, git trusts that CA for your GitLab and Gitea hosts only; for github.com it keeps the public CAs alone. Give the token only the scopes in [Tokens](../use/repositories/index.md#tokens): read-only for cloning, plus the check scopes only if you want pull and merge request checks. |
+| Repository clone (git) | `berite_git`: internal, gateway without an address | Only `git-proxy`, which lets through only the server the repository is on. git reads your provider token from a read-only file in this sandbox. On GitHub, the proxy refuses `api.github.com`, so the token can't reach the API from there. On GitLab and Gitea, the API is on the clone host, so it can. A CA you add for a Git server counts for that server only; for github.com, git keeps the public CAs alone. Give the token only the scopes in [Tokens](../use/repositories/index.md#tokens): read-only for cloning, plus the check scopes only if you want pull and merge request checks. |
 | Cloud and cluster scanners (Prowler, Kubescape) | `berite_cloud`: internal, gateway without an address | Only `cloud-proxy`, which lets through the API hosts of the one provider that is scanned or, for a cluster scan, exactly the host and port of `BERITE_K8S_URL`. No cloud metadata endpoint. Some of those hosts serve every customer of the provider: S3 on AWS, and Object Storage, vault management and identity domains on OCI. A tricked cloud scanner could still send data to someone else's bucket there. |
 | Image download (container registry) | `berite_fetch`: internal, gateway without an address | Only `fetch-proxy`, which lets through exactly the host and port of `BERITE_SCAN_REGISTRY_URL`, and of `BERITE_SCAN_REGISTRY_STORAGE_URL` if set. For AWS ECR, these are also the region's ECR API and the one S3 bucket with its images. The container reads the registry's login from a read-only file, so [create one that can only read](../use/registries.md#1-create-a-login-that-can-only-read). It writes the image to a file and never unpacks or starts it. The scanners that read the file have no network. |
 
@@ -74,8 +74,8 @@ The Helm chart keeps the same sandbox rules, with Kubernetes' own tools instead 
 - **RBAC instead of the socket.** The worker and `dbupdate` may create, read and delete pods and create and delete Secrets in Berite's namespace, and nothing cluster-wide. Their ServiceAccount tokens last one hour. Scanner pods run as a ServiceAccount without a token.
 - **Pod Security `restricted`** on the namespace refuses root, host namespaces and privileged pods. The chart refuses to install without it.
 - **Two admission policies instead of `docker-guard`.** `berite-sandbox-pods.<namespace>` and `berite-sandbox-secrets.<namespace>` check every pod and Secret the worker and `dbupdate` create or delete, whatever it carries. A pod must be a scanner pod by name and labels, run one pinned Berite scanner image with its own entrypoint, stay on the worker's node, get no DNS and no network except through its `net` label, stay within the limits (4 GiB, 2 CPUs, a deadline), and mount only its own Secret, memory and Berite's data claims: the scan root and the vulnerability data read-only. `dbupdate` may start the Grype image only.
-- **NetworkPolicies instead of Docker networks.** `berite-default-deny` blocks all traffic in the namespace, and one policy per part allows what it needs. A scanner pod without a network gets nothing. A clone pod may reach only `git-proxy`, a cloud scan only `cloud-proxy` and its emulators, a web app scan only its targets' pods. The worker may reach `git-api-proxy` only while [a feature that needs it](outbound.md#on-kubernetes) is on. Only `dbupdate` (port 443) and the proxies may reach outside the cluster, never the link-local `169.254.0.0/16` range.
-- **[One server per scan](#one-server-per-scan)** works the same. The lists are in the folder `proxy` of the claim `berite-blobs`. `git-proxy` and `cloud-proxy` mount only their own list, read-only, and the admission policy refuses a scanner pod that mounts one.
+- **NetworkPolicies instead of Docker networks.** `berite-default-deny` blocks all traffic in the namespace, and one policy per part allows what it needs. A scanner pod without a network gets nothing. A clone pod may reach only `git-proxy`, a cloud scan only `cloud-proxy` and its emulators, a web app scan only its targets' pods. The worker may always reach `git-api-proxy`, which [opens only what has a login](outbound.md#on-kubernetes). Only `dbupdate` (port 443) and the proxies may reach outside the cluster, never the link-local `169.254.0.0/16` range.
+- **[One server per scan](#one-server-per-scan)** works the same. The lists are in the folder `proxy` of the claim `berite-blobs`. `git-proxy`, `git-api-proxy` and `cloud-proxy` mount only their own list, read-only, and the admission policy refuses a scanner pod that mounts one.
 - **A ResourceQuota** bounds how many pods and Secrets the namespace may hold, and their CPU and memory.
 - **The worker checks the cluster** at every start: it asks for scanner pods that break the rules, which must be refused, and starts a pod without a network that must get no answer from cluster DNS. Until both checks pass, it takes no scans: see [The worker isn't Ready](helm/troubleshooting.md#the-worker-isnt-ready).
 
@@ -87,7 +87,7 @@ NetworkPolicy can't block a pod from its own node, so a scanner pod can reach th
 - **The API** checks who you are and [what your role may do](../use/accounts.md#what-each-role-may-do) on every `/v1` route, except for signing in, `/v1/meta` and the webhooks, which check their own secret. It rejects unknown `Host` headers (`421`), so a web page you visit can't reach it through DNS rebinding. It answers to JSON bodies only, so another site's form can't post to it.
 - **The metrics token** (`BERITE_METRICS_TOKEN`, off by default) opens only `/metrics` and reads only totals there, no findings and no names; see [Monitoring with Prometheus](monitoring.md).
 - Secrets in findings are redacted. Secret findings never store the secret, and code snippets of credential rules have every string literal masked.
-- Tokens and cloud keys stay in the worker. They are never written to the database, logs, API answers or findings. Git gets the token through a short-lived file that only exists while it runs.
+- Tokens and cloud keys from `.env` stay in the worker. They are never written to the database, logs, API answers or findings. [Logins saved in the browser](#saved-logins) are in the database, locked. Git gets the token through a short-lived file that only exists while it runs.
 - **AI assist** (off by default) reaches its model only through `ai-proxy`, which lets through the host and port of `BERITE_AI_BASE_URL` and refuses everything else: plain HTTP for an `http://` URL, a tunnel for `https://`. The proxy never gets `BERITE_AI_API_KEY`, and the worker masks secrets before it sends a finding's code, including the secrets Berite found elsewhere in the same folder; see [AI assist](configuration.md#ai-assist).
 - **Send to OpenProject** (off by default) reaches OpenProject only through `git-api-proxy`, which lets through the host and port of `BERITE_OPENPROJECT_URL` over HTTPS and nothing else, and never follows a redirect. OpenProject's tokens have no scopes, so give Berite a user of its own that is only a Member of the projects it sends to; see [Send to OpenProject](../use/openproject.md#1-a-user-for-berite-in-openproject). Scanned text can't mention or notify anyone there, and no code, evidence or secret is sent.
 - **Chat alerts and commands** (off by default) reach your Mattermost, Zulip or Matrix homeserver only through `git-api-proxy`, for the host and port of `BERITE_CHAT_URL` over HTTPS. The alert key stays in the worker and the command token in the api. Scanned text goes out as inline code, so it can't mention anyone, link or make the chat server fetch. A command can only read repository scans' state or scan a registered repository's default branch. Zulip doesn't sign its requests, so your reverse proxy must let only the Zulip server reach `/v1/hooks/zulip`; see [Chat alerts and commands](../use/chatops/index.md#only-the-chat-server-may-reach-the-hook). On Matrix, one access token in the worker sends alerts and reads commands, and it is the whole bot account: give it a non-admin bot that is only in Berite's rooms. Use only unencrypted rooms on a homeserver with federation off, or rooms closed to other servers, and keep URL previews off; see [Matrix](../use/chatops/matrix.md).
@@ -96,14 +96,29 @@ NetworkPolicy can't block a pod from its own node, so a scanner pod can reach th
     2. Under **Users**, check that user's e-mail address. If it isn't yours, treat the account as taken over: untick **Active** (that ends its logins and sessions), create a new Taiga user for Berite with the `Berite` role and max 0 projects, and make a new token.
     3. Otherwise set a new password, make a new token and put it in `BERITE_TAIGA_TOKEN`.
 - **Finding fingerprints are keyed** with `BERITE_FINGERPRINT_KEY`, so a database dump doesn't let anyone confirm a guessed secret offline. Without the key, the fingerprints of secret, code and IaC findings, which hash scanned content, are left out of the API, MCP and SARIF exports. Setting the key also keys the fingerprints in stored SARIF exports in `BERITE_BLOB_DIR` at the next worker start. Without the key, the worker blanks those fingerprints in SARIF exports stored by older versions, once, at its next start.
-- **Certificates:** Berite trusts the public certificate authorities. Each CA file setting adds a CA for a few hosts only. `BERITE_GIT_CA_FILE` is for your GitLab and Gitea hosts: their clones and pull request feedback trust it next to the public CAs. `BERITE_AZURE_CA_FILE` and `BERITE_OCI_CA_FILE` are for that cloud emulator only, instead of the public CAs. `BERITE_OPENPROJECT_CA_FILE` is for your OpenProject's host only, next to the public CAs, and `BERITE_TAIGA_CA_FILE` for your Taiga's host only. `BERITE_SCAN_REGISTRY_CA_FILE` is for downloads from your registry and its storage only, next to the public CAs. Whoever holds the private key of a CA you add can pose as those hosts to Berite, so add only the CA that signed their certificates.
+- **Certificates:** Berite trusts the public certificate authorities. Each CA file setting adds a CA for a few hosts only. A CA saved with a Git server is for that server only, and `BERITE_GIT_CA_FILE` for the GitLab and Gitea in `.env`: clones and pull request feedback trust it next to the public CAs. `BERITE_AZURE_CA_FILE` and `BERITE_OCI_CA_FILE` are for that cloud emulator only, instead of the public CAs. `BERITE_OPENPROJECT_CA_FILE` is for your OpenProject's host only, next to the public CAs, and `BERITE_TAIGA_CA_FILE` for your Taiga's host only. `BERITE_SCAN_REGISTRY_CA_FILE` is for downloads from your registry and its storage only, next to the public CAs. Whoever holds the private key of a CA you add can pose as those hosts to Berite, so add only the CA that signed their certificates.
+
+## Saved logins
+
+An Admin can [save the login of a Git server](../use/repositories/index.md#connect-a-git-server) in the browser. Berite locks it before it writes it to the database.
+
+- **Only the worker can open it,** with [`BERITE_CONNECTION_KEY`](connection-key.md). The `api`, which browsers talk to, can lock a login but not open one. So a flaw in the api, or a copy of the database, shows no saved login.
+- **The address is locked in with the login.** If somebody changes the address, the certificate or the kind in the database, the worker doesn't use the login any more. The app then says **changed outside Berite**.
+- **The password is needed again** to save or change a login and to make a webhook secret. A token can't do any of it, not even an Admin's.
+- **New addresses are announced** in the log and in your chat: see [When an Admin adds a server](outbound.md#when-an-admin-adds-a-server).
+
+**What stays open:**
+
+- Somebody who controls the api sees a login while an Admin types it. He can also use a saved login at its own server: add a repository there, scan it and read the findings.
+- The webhook secrets of GitHub, Gitea and Forgejo are readable in the database, because the api checks signatures with them. They open nothing else: whoever has one can start and cancel scans of that server's repositories.
+- An Admin can have Berite connect to any address in your network, except for [a few](outbound.md#when-an-admin-adds-a-server).
 
 ## Signing in
 
 - **Passwords** are stored as slow hashes (PBKDF2 with SHA-256, 600,000 rounds), tokens and sessions as hashes. A copy of the database doesn't show them.
 - **The cookie** can't be read by scripts. Over HTTPS, browsers send it to this one host name only, and only encrypted.
 - **Requests from other sites** are refused, so a page you visit can't press a button in Berite.
-- **A stolen session** can't make a token, an account, an Admin or a link: each needs the person's own password again.
+- **A stolen session** can't make a token, an account, an Admin or a link, and can't save a login or make a webhook secret: each needs the person's own password again.
 - **Guessing:** after ten wrong passwords for a name, that name waits until 15 minutes after the first one.
 
 **What stays open:**
@@ -216,15 +231,16 @@ Do this if somebody signed in who shouldn't, or could read `.env` or a backup.
     Ended: 1 sessions, 2 tokens and 1 open links. 4 browsers count as new ones. The shared token is off.
     ```
 
-2. Look for accounts you don't know. An Admin the intruder made is still there:
+2. Look for accounts and Git servers you don't know. An Admin the intruder made is still there, and so is a server:
 
     ```sh
     docker compose exec api /berite admin --list
     ```
 
-3. Get a new password for yourself with `docker compose exec api /berite admin yourname`. Then, under **Users**, switch off the accounts you don't know, and make a new link for everybody whose password may be known.
-4. Read the **Log**, and compare it with the api's output (`docker compose logs api`), which has the same lines. Somebody with the database's superuser password can change the log, but not that output.
-5. If somebody could read `.env` or was on the server, change the database passwords:
+3. Get a new password for yourself with `docker compose exec api /berite admin yourname`. Then, under **Users**, switch off the accounts you don't know, and make a new link for everybody whose password may be known. Under **Integrations**, delete the Git servers you don't know.
+4. Read the **Log**. The action **New address** shows every address Berite has connected to, also those of deleted servers. Look for **Changed outside Berite** too: somebody was in the database. Save that server again with a new token.
+5. Compare the log with the api's output (`docker compose logs api`), which has the same lines. Somebody with the database's superuser password can change the log, but not that output.
+6. If somebody could read `.env` or was on the server, change the database passwords:
 
     ```sh
     new=$(openssl rand -hex 24)
@@ -236,7 +252,10 @@ Do this if somebody signed in who shouldn't, or could read `.env` or a backup.
     docker compose up -d --wait
     ```
 
-6. In that case, also replace every other secret in `.env`: `BERITE_METRICS_TOKEN`, which `--signout` doesn't know, the webhook secrets, and the tokens and keys for your git server, cloud, board, chat and registry. Keep `BERITE_FINGERPRINT_KEY`: a new one makes every finding look new.
+7. In that case, also replace every other secret in `.env`: `BERITE_METRICS_TOKEN`, which `--signout` doesn't know, the webhook secrets, and the tokens and keys for your cloud, board, chat and registry. Keep `BERITE_FINGERPRINT_KEY`: a new one makes every finding look new.
+8. Replace the logins of your Git servers: make new tokens there, delete the old ones and save the new ones under **Integrations**. Make new webhook secrets there too. Then [change `BERITE_CONNECTION_KEY`](connection-key.md#change-it). The new key alone isn't enough: the old one still opens an old copy of the database.
+
+If the worker doesn't start afterwards and names `BERITE_CONNECTION_KEY`, the intruder may have changed saved logins. Follow [If it is lost](connection-key.md#if-it-is-lost) with the key you have now, and type the logins in again. If Berite still stops, also when you open **Integrations**, [restore a backup](backups.md#restore) from before.
 
 **What this doesn't undo:** `--signout` changes no password, role or account. What the intruder did to findings, VEX documents and repositories stays too. The log says what it was. To get the old state back, [restore a backup](backups.md#restore) from before.
 

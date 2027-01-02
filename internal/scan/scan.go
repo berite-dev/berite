@@ -31,6 +31,7 @@ import (
 
 	"github.com/berite-dev/berite/internal/ai"
 	"github.com/berite-dev/berite/internal/auth"
+	"github.com/berite-dev/berite/internal/connect"
 	"github.com/berite-dev/berite/internal/docker"
 	"github.com/berite-dev/berite/internal/kube"
 	"github.com/berite-dev/berite/internal/queue"
@@ -79,7 +80,12 @@ type Service struct {
 	// Git providers (git.go). GitHub, GitLab, Gitea: both roles (Host checks repo URLs; Gitea's "" = off); tokens in the
 	// worker only. Worker: the clone sandbox's network and optional proxy, the clone dir, the app link in PR/MR feedback.
 	// Api: the webhook secrets ("" = that webhook answers 404).
-	GitHub, GitLab, Gitea                   GitHost
+	GitHub, GitLab, Gitea GitHost
+	// Saved connections (connections.go). Worker: this process may open their locks, with Keys (BERITE_CONNECTION_KEY;
+	// none = nothing is saved). The api reads the rows as they are and uses no login. APIProxy: the worker's HTTPS_PROXY.
+	Worker                                  bool
+	Keys                                    connect.Keys
+	APIProxy                                string
 	GitNetwork, GitProxy, CloneDir          string
 	RepoMaxBytes                            int64 // BERITE_REPO_MAX_BYTES (worker): a clone's tree over this fails repo_too_large
 	RepoMaxFiles                            int64 // BERITE_REPO_MAX_FILES (worker): a clone's tree with more entries, or a folder with more tracked files, fails repo_too_large
@@ -1213,6 +1219,7 @@ func (s *Service) cleanup(id int64) {
 	if s.CloneDir != "" {
 		os.RemoveAll(filepath.Join(s.CloneDir, n))
 		os.Remove(filepath.Join(s.CloneDir, n+".token"))
+		os.Remove(filepath.Join(s.CloneDir, n+".ca.token"))
 	}
 	if s.BlobDir != "" {
 		os.RemoveAll(filepath.Join(s.BlobDir, "scans", n, "src"))

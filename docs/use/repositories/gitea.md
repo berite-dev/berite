@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2027-01-02
 ---
 
 # Gitea
@@ -24,20 +24,25 @@ Gitea must serve HTTPS. If its certificate comes from your own certificate autho
 <a href="../../assets/screens/gitea-token-light.webp"><img src="../../assets/screens/gitea-token-light.webp#only-light" alt="Gitea's Generate New Token form: name berite, access All, issue and repository set to Read and Write, user set to Read, every other permission No Access"></a>
 <a href="../../assets/screens/gitea-token-dark.webp"><img src="../../assets/screens/gitea-token-dark.webp#only-dark" alt="Gitea's Generate New Token form: name berite, access All, issue and repository set to Read and Write, user set to Read, every other permission No Access"></a>
 
-To clone only, `read:repository` is enough. For pull request checks: `write:repository` (for the commit status), `write:issue` (for the comment) and `read:user` (so Berite finds its own comment). `write:repository` also lets the token push, so give it only if you want the checks. The token stays on the worker; see [Tokens](index.md#tokens).
+To clone only, `read:repository` is enough. For pull request checks: `write:repository` (for the commit status), `write:issue` (for the comment) and `read:user` (so Berite finds its own comment). `write:repository` also lets the token push, so give it only if you want the checks. Only the worker can use the token; see [Tokens](index.md#tokens).
 
-## 2. Settings
+## 2. Save it in Berite
 
-In `.env`, with your Gitea's address (`https://host[:port]`, no path) and a new secret from `openssl rand -hex 32`:
+=== "In the browser"
 
-```sh
-COMPOSE_PROFILES=git
-BERITE_GITEA_URL=https://gitea.example.org
-BERITE_GITEA_TOKEN=<the token>
-BERITE_GITEA_WEBHOOK_SECRET=<the secret>
-```
+    As an Admin, open **Integrations** and select **Set up** on the Gitea card. Type your Gitea's address, for example `https://gitea.example.org`. Paste the token, type your own password and select **Save and test**. After a few seconds it says **Connected, token accepted**. [Connect a Git server](index.md#connect-a-git-server) explains every field.
 
-Then run `docker compose up -d`. **Repositories** now shows Gitea as connected once it has accepted the token, with its webhook secret set. See [Configuration](../../run/configuration.md#repositories-and-pull-requests) for the rules of each setting. With a certificate from your own CA, add `BERITE_GIT_CA_FILE` as in [A private certificate authority](index.md#a-private-certificate-authority).
+=== "In `.env`"
+
+    For installs [without a key for saved logins](index.md#without-the-browser). With your Gitea's address (`https://host[:port]`, no path), the token and a new secret from `openssl rand -hex 32`:
+
+    ```sh
+    BERITE_GITEA_URL=https://gitea.example.org
+    BERITE_GITEA_TOKEN=<the token>
+    BERITE_GITEA_WEBHOOK_SECRET=<the secret>
+    ```
+
+    Then run `docker compose up -d`. See [Configuration](../../run/configuration.md#repositories-and-pull-requests) for the rules of each setting. With a certificate from your own CA, add `BERITE_GIT_CA_FILE` as in [A private certificate authority](index.md#a-private-certificate-authority).
 
 ## 3. Register the repository
 
@@ -47,14 +52,19 @@ Paste its URL, for example `https://gitea.example.org/owner/repo`, in **Reposito
 
 Add one **system webhook**, or one webhook per organization, not one per repository. Everyone who can see a webhook can read its secret, and with Berite's secret a repository admin could send fake events for every other registered repository.
 
-1. Publish `/v1/hooks/gitea` as described in [Webhooks](../../api/webhooks.md#set-it-up).
-2. As a Gitea admin: **Site Administration → Integrations → Webhooks**, then under **System Webhooks**, **Add Webhook → Gitea**. For an organization instead: the organization's **Settings → Webhooks → Add Webhook → Gitea**.
-3. Fill in:
-    - **Target URL:** `https://berite.example.org/v1/hooks/gitea`
+1. Under **Integrations**, open the server and select **Set up** beside **Webhook**. Type your own password and select **Make the secret**. Copy the address and the secret: Berite shows the secret only this once.
+2. Publish this address as described in [Webhooks](../../api/webhooks.md#set-it-up). If you opened Berite at `localhost`, put its public name in front, for example `https://berite.example.org/v1/hooks/c/3`.
+3. As a Gitea admin: **Site Administration → Integrations → Webhooks**, then under **System Webhooks**, **Add Webhook → Gitea**. For an organization instead: the organization's **Settings → Webhooks → Add Webhook → Gitea**.
+4. Fill in:
+    - **Target URL:** the address
     - **HTTP Method:** `POST`, **POST Content Type:** `application/json`
-    - **Secret:** the value of `BERITE_GITEA_WEBHOOK_SECRET`
+    - **Secret:** the secret
     - **Trigger On:** **Custom Events…**, then **Push**, **Pull Request** and **Pull Request Synchronized** (new commits on a pull request)
-4. Select **Add Webhook**.
+5. Select **Add Webhook**.
+
+**With the login in `.env`,** or with a webhook you added before 0.18.0, the address is `https://berite.example.org/v1/hooks/gitea` and the secret is the value of `BERITE_GITEA_WEBHOOK_SECRET`. It [goes on working](../../api/webhooks.md#the-addresses-from-env).
+
+The picture has the address of an install with `.env`.
 
 <a href="../../assets/screens/gitea-webhook-light.webp"><img src="../../assets/screens/gitea-webhook-light.webp#only-light" alt="Gitea's Add System Webhook form: target URL https://berite.example.org/v1/hooks/gitea, POST, application/json, an empty secret field, and custom events with Push, Pull Request and Pull Request Synchronized checked"></a>
 <a href="../../assets/screens/gitea-webhook-dark.webp"><img src="../../assets/screens/gitea-webhook-dark.webp#only-dark" alt="Gitea's Add System Webhook form: target URL https://berite.example.org/v1/hooks/gitea, POST, application/json, an empty secret field, and custom events with Push, Pull Request and Pull Request Synchronized checked"></a>
@@ -86,9 +96,9 @@ When a code scanner's results are missing from the scan, the status is `error`, 
 |---|---|
 | Every scan fails with `git_cert`, and no check is posted | Give Berite your CA: [A private certificate authority](index.md#a-private-certificate-authority). Then scan again. |
 | Gitea doesn't deliver to Berite's LAN address | Add it to `ALLOWED_HOST_LIST`, as in [4. The webhook](#4-the-webhook). |
-| **Recent Deliveries** show `401 {"error":"bad signature"}` | The secrets differ. Put the value of `BERITE_GITEA_WEBHOOK_SECRET` in the webhook's **Secret**. |
-| **Recent Deliveries** show `404` | `BERITE_GITEA_WEBHOOK_SECRET` is empty, so `/v1/hooks/gitea` doesn't exist. Set it, then run `docker compose up -d`. |
-| A scan fails with `clone_failed` | `remote: Forbidden`: a private repository without a token, or a token that lacks the repository scope; see [1. A user and a token for Berite](#1-a-user-and-a-token-for-berite). `CONNECT tunnel failed, response 500`: git-proxy couldn't reach the host; check the host name in `BERITE_GITEA_URL`, DNS, and git-proxy's log. |
+| **Recent Deliveries** show `401 {"error":"bad signature"}` | The secrets differ. [Make a new one](#4-the-webhook) and put it in the webhook's **Secret**. |
+| **Recent Deliveries** show `404` | This address has no secret: the server was deleted or got another address, or its secret was never made. [Make one](#4-the-webhook), and compare the address. |
+| A scan fails with `clone_failed` | `remote: Forbidden`: a private repository without a token, or a token that lacks the repository scope; see [1. A user and a token for Berite](#1-a-user-and-a-token-for-berite). `CONNECT tunnel failed, response 500`: git-proxy couldn't reach the host; check the server's address, DNS, and git-proxy's log. |
 | The api or worker stops with a `BERITE_GITEA_URL`, `BERITE_GITEA_TOKEN` or `BERITE_GIT_CA_FILE` message | See [The worker or api doesn't start](../../run/troubleshooting.md#the-worker-or-api-doesnt-start). |
 
 Other errors: [Troubleshooting](../../run/troubleshooting.md#a-scan-failed).

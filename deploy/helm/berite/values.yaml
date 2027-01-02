@@ -68,6 +68,9 @@ worker:
   repoMaxBytes: "2147483648"
   repoMaxFiles: "300000"
   publicURL: ""
+  # Only after BERITE_CONNECTION_KEY was lost: the new key's name, which the worker's log gives. Deletes the saved logins
+  # that the new key doesn't open. Take it out again afterwards.
+  newKey: ""
 
 sandbox:
   # Upper bound the admission policy puts on a sandbox's activeDeadlineSeconds: at least worker.scanTimeout + 60 s
@@ -78,18 +81,18 @@ sandbox:
 
 # Git hosts: git-proxy for clones, git-api-proxy for PR/MR feedback
 git:
-  enabled: false # true: the worker may use git-api-proxy, for PR/MR feedback and the token check. Clones don't need it
+  enabled: false # has no effect any more: git-api-proxy opens what has a login
   gitlabURL: ""
   giteaURL: ""
 
-# Send to OpenProject (compose profile `openproject`): git-api-proxy, also without git. url = https://<host>[:port],
+# Send to OpenProject, through git-api-proxy. url = https://<host>[:port],
 # required when enabled; the token is BERITE_OPENPROJECT_TOKEN in berite-env (the worker gets it only when enabled),
 # its CA files.openprojectCA.
 openproject:
   enabled: false
   url: ""
 
-# Chat alerts and commands (compose profile `chat`). server: mattermost | zulip | matrix | "" (off). url =
+# Chat alerts and commands. server: mattermost | zulip | matrix | "" (off). url =
 # https://<host>[:port] of the chat server (Matrix: the homeserver's client API); git-api-proxy allows exactly it.
 # Tokens come from berite-env: BERITE_CHAT_ALERT_TOKEN (the worker only; Matrix: the bot's access token, which also
 # reads commands), BERITE_CHAT_COMMAND_TOKEN (the api only; not Matrix), each read only while server is set; the CA is

@@ -274,7 +274,7 @@ test('every error class reads in plain words; a worker that stopped mid-send rea
     ['taiga_forbidden', FORBIDDEN, 'the Taiga project has its Issues module turned off'],
     ['taiga_invalid', 'Taiga refused the issue.', 'subject: This field is required.'],
     ['taiga_cert', 'Taiga’s certificate isn’t trusted.', 'the Taiga server\'s certificate isn\'t trusted: set BERITE_TAIGA_CA_FILE'],
-    ['taiga_unreachable', 'Berite can’t reach Taiga: check the URL, and that taiga is in COMPOSE_PROFILES.', 'GET /users/me: Forbidden'],
+    ['taiga_unreachable', 'Berite can’t reach Taiga: check the URL, and that git-api-proxy runs.', 'GET /users/me: Forbidden'],
     ['taiga_error', 'Taiga answered with an error. Try again later.', '500 Internal Server Error'],
     ['taiga_off', 'The worker has no BERITE_TAIGA_TOKEN. Set it, then run docker compose up -d.', null],
     ['something_new', 'Taiga answered with an error. Try again later.', null],

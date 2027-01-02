@@ -146,12 +146,13 @@ export const repoCount = ref(null)
 export async function getRepos() {
   const d = { ...await getJson('/v1/repos') } // a copy: the menu may have asked for the same answer, and the Repositories page changes its own
   repoCount.value = d.repos.length
-  gitHosts.value = Object.fromEntries(d.providers.map((p) => [p.host, p.name]))
+  // a repository knows its kind of server, also after that one was deleted or got another address
+  gitHosts.value = Object.fromEntries([...d.repos.map((r) => [r.url.split('/')[2], r.provider]), ...d.providers.map((p) => [p.host, p.name])])
   return d
 }
 
-/** POST /v1/repos: the repo, new (201) or the one already registered (200). */
-export const addRepo = async (url) => (await send('POST', '/v1/repos', { url })).json()
+/** POST /v1/repos: the repo, new (201) or the one already registered (200). `connection`: the saved Git server whose login it uses. */
+export const addRepo = async (url, connection) => (await send('POST', '/v1/repos', { url, connection })).json()
 /** DELETE /v1/repos/{id}: its scans and findings stay. */
 export const removeRepo = (id) => api(`/v1/repos/${id}`, { method: 'DELETE' })
 

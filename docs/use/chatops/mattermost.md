@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-24
+revision_date: 2027-01-02
 ---
 
 # Mattermost
@@ -80,7 +80,7 @@ BERITE_CHAT_CHANNELS=<channel id>,<channel id>
 BERITE_CHAT_USERS=<user id>,<user id>
 ```
 
-Then turn on the `chat` profile, set the public URL and, for a private certificate, your CA, and start: [Berite's settings](index.md#berites-settings) has those steps. All the settings are in [Configuration → Chat](../../run/configuration.md#chat).
+Then set the public URL and, for a private certificate, your CA, and start: [Berite's settings](index.md#berites-settings) has those steps. All the settings are in [Configuration → Chat](../../run/configuration.md#chat).
 
 ## A command and its reply
 

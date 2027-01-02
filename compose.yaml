@@ -30,7 +30,7 @@ x-proxy: &proxy
   <<: *hardening
   build: deploy/git-proxy
   # Tinyproxy version + -b<n>, bumped on every entrypoint.sh change: `up` without --build then can't reuse an old image.
-  image: ${BERITE_REGISTRY-}berite-git-proxy:1.11.3-b16
+  image: ${BERITE_REGISTRY-}berite-git-proxy:1.11.3-b17
   tmpfs: [/tmp]
   mem_limit: 128m # the kernel's buffers count too: up to 36 MB for one large download on Linux 6.16 or later
   cpus: 0.5
@@ -281,17 +281,16 @@ services:
     image: ${BERITE_REGISTRY-}berite-fetch:0.22.1-b5
     command: [-h]
 
-  # The only ways out for Git providers: CONNECT proxies (Tinyproxy), one per side. git-proxy, for clone sandboxes on
-  # `git`, lets through only the server of the running clone: the worker writes its name into git-proxy-in, the proxy
-  # answers in git-proxy-out, and between clones nothing listens (deploy/git-proxy/entrypoint.sh has the format).
-  # git-api-proxy, for the worker's PR/MR feedback on `git-feedback`, exactly api.github.com:443 + the hosts and ports of
-  # the settings below. Any other name, IP or port gets 403 before it connects. Only these, cloud-proxy, ai-proxy,
-  # fetch-proxy and dbupdate are on `egress`. Off unless the
-  # `git` profile is on (COMPOSE_PROFILES=git in .env): without it repo scans fail proxy_not_ready. README "What leaves
-  # your network". Log: one line per request, method + host:port (never headers).
+  # The only ways out for Git servers: CONNECT proxies (Tinyproxy), one per side, always on, because an Admin can save a
+  # Git server in the browser at any time. git-proxy, for clone sandboxes on `git`, lets through only the server of the
+  # running clone: the worker writes its name into git-proxy-in, the proxy answers in git-proxy-out, and between clones
+  # nothing listens (deploy/git-proxy/entrypoint.sh has the format). git-api-proxy, for the worker's own calls on
+  # `git-feedback` (PR/MR feedback, tickets, chat), follows a list too: the Git servers with a login, and the addresses of
+  # OpenProject, Taiga and the chat. Any other name, IP or port gets 403 before it connects, and nothing set up = nothing
+  # listens. Only these, cloud-proxy, ai-proxy, fetch-proxy and dbupdate are on `egress`. README "What leaves your
+  # network". Log: one line per request, method + host:port (never headers).
   git-proxy:
     <<: *proxy
-    profiles: [git]
     environment:
       BERITE_PROXY_ROLE: clone
     volumes: [git-proxy-in:/run/proxy/in:ro, git-proxy-out:/run/proxy/out]
@@ -299,15 +298,10 @@ services:
     networks: [git, egress]
   git-api-proxy:
     <<: *proxy
-    # also on with the openproject, taiga or chat profile alone: none of them needs repo scans
-    profiles: [git, openproject, taiga, chat]
     environment:
       BERITE_PROXY_ROLE: feedback
-      BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-}
-      BERITE_GITEA_URL: ${BERITE_GITEA_URL:-}
-      BERITE_OPENPROJECT_URL: ${BERITE_OPENPROJECT_URL:-} # + exactly its host:port, for the worker's Send to OpenProject
-      BERITE_CHAT_URL: ${BERITE_CHAT_URL:-} # + exactly its host:port, for the worker's chat alerts
-      BERITE_TAIGA_URL: ${BERITE_TAIGA_URL:-} # + exactly its host:port, for the worker's Send to Taiga
+    volumes: [git-api-proxy-in:/run/proxy/in:ro, git-api-proxy-out:/run/proxy/out]
+    pids_limit: 64 # as git-proxy
     networks: [git-feedback, egress]
   # Prowler's and Kubescape's only way out (same image, role `cloud`), with a list like git-proxy's: the API hosts of the
   # one provider that is scanned (its names are in deploy/git-proxy/entrypoint.sh), or the scanned cluster's API server.
@@ -591,20 +585,24 @@ services:
       BERITE_VULNDB_DIR: ${BERITE_VULNDB_DIR}
       BERITE_VULNDB_MAX_AGE: ${BERITE_VULNDB_MAX_AGE:-48h} # older DB → scans fail with vulndb_stale
       BERITE_BLOB_DIR: ${BERITE_BLOB_DIR}
+      # Opens the logins that Admins save in the browser (openssl rand -hex 32; empty = none can be saved). Only here: the
+      # api gets the public half from the database. To change it: <new key>,<old key>.
+      BERITE_CONNECTION_KEY: ${BERITE_CONNECTION_KEY:-}
       # Git providers, all empty = dormant (public clones only, no PR/MR feedback). Tokens live only here (README
-      # "Git repositories"); git gets them through a 0400 file, never env/argv.
+      # "Git repositories"); git gets them through a 0400 file, never env/argv. With BERITE_CONNECTION_KEY, the worker
+      # saves these once as connections, and then the lines count no more.
       BERITE_GITHUB_TOKEN: ${BERITE_GITHUB_TOKEN:-}
       BERITE_GITLAB_TOKEN: ${BERITE_GITLAB_TOKEN:-}
-      BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-} # same value as the api and git-api-proxy; empty = https://gitlab.com
+      BERITE_GITLAB_URL: ${BERITE_GITLAB_URL:-} # same value as the api; empty = https://gitlab.com
       BERITE_GITEA_TOKEN: ${BERITE_GITEA_TOKEN:-}
-      BERITE_GITEA_URL: ${BERITE_GITEA_URL:-} # same value as the api and git-api-proxy; empty = no Gitea
+      BERITE_GITEA_URL: ${BERITE_GITEA_URL:-} # same value as the api; empty = no Gitea
       BERITE_GIT_CA_FILE: ${BERITE_GIT_CA_FILE:-} # their CA (host path, mounted below); trusted only for those two hosts
       BERITE_PUBLIC_URL: ${BERITE_PUBLIC_URL:-} # link in PR/MR statuses and comments
       BERITE_GIT_NETWORK: ${BERITE_GIT_NETWORK:-berite_git} # = networks.git below (the worker refuses a non-internal one)
       # Where the worker tells the sandboxes' proxies what the running scan may reach: <dir>/<service>/in and out, below
       BERITE_PROXY_DIR: /run/proxy
       BERITE_GIT_PROXY: http://git-proxy:3128 # clone sandboxes: the server of the running clone only
-      # Worker's own HTTPS = PR/MR feedback only (api.github.com, your GitLab's and Gitea's API); Docker + DB don't use it.
+      # Worker's own HTTPS = PR/MR feedback, tickets and chat; Docker + DB don't use it.
       HTTPS_PROXY: http://git-api-proxy:3128
       BERITE_REPO_MAX_BYTES: ${BERITE_REPO_MAX_BYTES:-2147483648} # 2 GiB; a bigger tree fails repo_too_large
       BERITE_REPO_MAX_FILES: ${BERITE_REPO_MAX_FILES:-300000} # more tree entries fail repo_too_large (inode bomb)
@@ -658,13 +656,12 @@ services:
       BERITE_AI_MONTHLY_TOKENS: ${BERITE_AI_MONTHLY_TOKENS:-1000000}
       BERITE_AI_TIMEOUT: ${BERITE_AI_TIMEOUT:-180s}
       BERITE_AI_PR_NOTES: ${BERITE_AI_PR_NOTES:-off} # on: AI hints in PR/MR comments; needs AI assist on
-      # Send to OpenProject (off while the URL is empty; https://<host>[:port] only, = the api's and git-api-proxy's,
-      # which COMPOSE_PROFILES=openproject or git starts). The token (a non-admin user's API token) lives only here.
+      # Send to OpenProject (off while the URL is empty; https://<host>[:port] only, = the api's). The
+      # token (a non-admin user's API token) lives only here.
       BERITE_OPENPROJECT_URL: ${BERITE_OPENPROJECT_URL:-}
       BERITE_OPENPROJECT_TOKEN: ${BERITE_OPENPROJECT_TOKEN:-}
       BERITE_OPENPROJECT_CA_FILE: ${BERITE_OPENPROJECT_CA_FILE:-} # its CA (host path, mounted below); trusted only for that host
-      # Chat alerts (off while the alert token is empty; COMPOSE_PROFILES=chat or git starts git-api-proxy, which allows
-      # exactly BERITE_CHAT_URL's host:port). The alert token (Mattermost: the incoming webhook's key; Zulip: the
+      # Chat alerts (off while the alert token is empty). The alert token (Mattermost: the incoming webhook's key; Zulip: the
       # incoming-webhook bot's API key; Matrix: the bot's access token, which also reads commands) lives only here.
       BERITE_CHAT: ${BERITE_CHAT:-}
       BERITE_CHAT_URL: ${BERITE_CHAT_URL:-}
@@ -672,7 +669,7 @@ services:
       BERITE_CHAT_ALERT_BOT: ${BERITE_CHAT_ALERT_BOT:-} # Zulip: the bot's email
       BERITE_CHAT_ALERT_CHANNEL: ${BERITE_CHAT_ALERT_CHANNEL:-} # Zulip: the stream; Matrix: the alert room's id
       BERITE_CHAT_CA_FILE: ${BERITE_CHAT_CA_FILE:-} # its CA (host path, mounted below); trusted only for that host
-      # Send to Taiga: the same three, for Taiga (COMPOSE_PROFILES=taiga); the token is a Taiga application token.
+      # Send to Taiga: the same three, for Taiga; the token is a Taiga application token.
       BERITE_TAIGA_URL: ${BERITE_TAIGA_URL:-}
       BERITE_TAIGA_TOKEN: ${BERITE_TAIGA_TOKEN:-}
       BERITE_TAIGA_CA_FILE: ${BERITE_TAIGA_CA_FILE:-}
@@ -686,7 +683,9 @@ services:
       - vulndb:${BERITE_VULNDB_DIR}:ro # only read here; sandboxes bind grype/, osv/, trivy/ from the same host path
       - blobs:${BERITE_BLOB_DIR} # SBOM + SARIF per scan; read by the Grype/OSV sandboxes and the api
       - docker-guard:/run/docker-guard:ro # the checked Docker API; the worker never sees the Docker socket
-      # the lists of the three sandbox proxies (in), and their answers (out)
+      # the lists of the sandboxes' three proxies and of git-api-proxy (in), and their answers (out)
+      - git-api-proxy-in:/run/proxy/git-api-proxy/in
+      - git-api-proxy-out:/run/proxy/git-api-proxy/out:ro
       - git-proxy-in:/run/proxy/git-proxy/in
       - git-proxy-out:/run/proxy/git-proxy/out:ro
       - cloud-proxy-in:/run/proxy/cloud-proxy/in
@@ -773,13 +772,15 @@ volumes:
     driver_opts: { type: tmpfs, device: tmpfs, o: "uid=${SCAN_UID},gid=${SCAN_GID},mode=0700,size=64k" }
   docker-guard-dbupdate:
     driver_opts: { type: tmpfs, device: tmpfs, o: "uid=${SCAN_UID},gid=${SCAN_GID},mode=0700,size=64k" }
-  # What each sandbox proxy may let through (in: the worker writes, that proxy reads) and its answer (out: the other way
+  # What each of these proxies may let through (in: the worker writes, that proxy reads) and its answer (out: the other way
   # round), in memory, so a restart of the machine forgets it. 65534 = the proxy's user. Two volumes per proxy: in one,
   # the proxy could replace its own list. Only the worker and that one proxy mount them (deploy/compose-check.sh).
   git-proxy-in: &proxy-in
     driver_opts: { type: tmpfs, device: tmpfs, o: "uid=${SCAN_UID},gid=65534,mode=0750,size=64k" }
   git-proxy-out: &proxy-out
     driver_opts: { type: tmpfs, device: tmpfs, o: "uid=65534,gid=${SCAN_GID},mode=0750,size=64k" }
+  git-api-proxy-in: *proxy-in
+  git-api-proxy-out: *proxy-out
   cloud-proxy-in: *proxy-in
   cloud-proxy-out: *proxy-out
   fetch-proxy-in: *proxy-in

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-29
+revision_date: 2027-01-02
 ---
 
 # Chat alerts and commands
@@ -108,7 +108,7 @@ berite.example.org {
 	}
 	@hooks {
 		method POST
-		path /v1/hooks/github /v1/hooks/gitlab /v1/hooks/gitea
+		path /v1/hooks/c/* /v1/hooks/github /v1/hooks/gitlab /v1/hooks/gitea
 	}
 	handle @hooks {
 		reverse_proxy 127.0.0.1:8080
@@ -125,18 +125,17 @@ berite.example.org {
 
 ### Berite's settings
 
-1. In `.env`, add `chat` to your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,chat`, or `COMPOSE_PROFILES=chat` if there is no such line yet. Don't add a second line: only the last one counts. This starts `git-api-proxy`, the worker's only way to the chat server; `git` and `openproject` start it too.
-2. Set the server and what you collected: the block for [Mattermost](mattermost.md#6-berites-settings), [Zulip](zulip.md#6-berites-settings) or [Matrix](matrix.md#5-berites-settings).
+1. In `.env`, set the server and what you collected: the block for [Mattermost](mattermost.md#6-berites-settings), [Zulip](zulip.md#6-berites-settings) or [Matrix](matrix.md#5-berites-settings).
 
     `BERITE_CHAT_URL` is `https://` with the chat server's host and, if it isn't 443, its port, with no path. Leave out the alert settings for commands only, or the command settings for alerts only. With `BERITE_CHAT_USERS` empty, nobody may start scans, and `status` still works.
-3. Set `BERITE_PUBLIC_URL` to the address your team opens Berite at, for the links. For Mattermost and Zulip, add the host name the chat server calls to `BERITE_ALLOWED_HOSTS`.
-4. If the chat server's certificate comes from your own certificate authority, or is self-signed, put that CA's certificate in a PEM file on the server and set its absolute path:
+2. Set `BERITE_PUBLIC_URL` to the address your team opens Berite at, for the links. For Mattermost and Zulip, add the host name the chat server calls to `BERITE_ALLOWED_HOSTS`.
+3. If the chat server's certificate comes from your own certificate authority, or is self-signed, put that CA's certificate in a PEM file on the server and set its absolute path:
 
     ```sh
     BERITE_CHAT_CA_FILE=/etc/berite/chat-ca.pem
     ```
 
-5. Run `docker compose up -d` in Berite's folder. The **Network** page's **Chat** panel shows the server, and **On** for alerts and commands. **On** means that the settings are there, not that they work: [cause an alert](../integrations.md#cause-an-alert) to test them.
+4. Run `docker compose up -d` in Berite's folder. The **Network** page's **Chat** panel shows the server, and **On** for alerts and commands. **On** means that the settings are there, not that they work: [cause an alert](../integrations.md#cause-an-alert) to test them.
 
 All the settings are in [Configuration → Chat](../../run/configuration.md#chat).
 
@@ -169,10 +168,9 @@ On Matrix the panel has more states: see [Matrix](matrix.md#what-each-state-mean
 
 ## Turn it off
 
-1. In `.env`, empty `BERITE_CHAT` and every `BERITE_CHAT_*` setting, and take `chat` out of `COMPOSE_PROFILES`.
+1. In `.env`, empty `BERITE_CHAT` and every `BERITE_CHAT_*` setting.
 2. Run `docker compose up -d`. The panel says "Off", and `/v1/hooks/mattermost` and `/v1/hooks/zulip` answer `404`.
-3. If neither `git` nor `openproject` is in `COMPOSE_PROFILES` either, run `docker compose stop git-api-proxy`: `up -d` leaves running a service whose profile you turned off.
-4. In the chat server, delete the webhook and the slash command, or deactivate the two bots. On Matrix, log the bot's token out (as in [Rotate the token](matrix.md#rotate-the-token)), or deactivate the bot.
+3. In the chat server, delete the webhook and the slash command, or deactivate the two bots. On Matrix, log the bot's token out (as in [Rotate the token](matrix.md#rotate-the-token)), or deactivate the bot.
 
 ## Troubleshooting
 
@@ -183,7 +181,7 @@ A failed alert shows on the panel as "Failed for scan N at …", the reason, and
 | "The chat server didn't accept the alert: the key or the bot is wrong, or the webhook is locked to another channel." | `chat_auth` | The chat server answered 401 or 403. Zulip adds "Invalid API key". | Copy the key again ([Mattermost](mattermost.md#2-alerts-an-incoming-webhook), [Zulip](zulip.md#2-alerts-an-incoming-webhook-bot)), and for Zulip the bot's email. Run `docker compose up -d`. |
 | "The chat server refused the alert: the webhook was deleted, or the stream doesn't exist." | `chat_rejected` | 400 or 404. Mattermost adds "Failed to handle the payload … for incoming webhook [redacted]", Zulip "Channel '…' does not exist". | Make a new webhook, or fix `BERITE_CHAT_ALERT_CHANNEL`: the channel's name, exactly. |
 | "The chat server's certificate isn't trusted." with "the chat server's certificate isn't trusted: set BERITE_CHAT_CA_FILE" | `chat_cert` | The certificate is from a CA the worker doesn't trust. | Set `BERITE_CHAT_CA_FILE` to that CA's certificate, run `docker compose up -d`. |
-| "Berite can't reach the chat server: check BERITE_CHAT_URL, and that chat is in COMPOSE_PROFILES." | `chat_unreachable` | The host name doesn't resolve, nothing answers, or `git-api-proxy` isn't running. The message names the cause. | Check `BERITE_CHAT_URL`, and that `COMPOSE_PROFILES` has `chat` (or `git` or `openproject`). |
+| "Berite can't reach the chat server: check BERITE_CHAT_URL, and that git-api-proxy runs." | `chat_unreachable` | The host name doesn't resolve, nothing answers, or `git-api-proxy` isn't running. The message names the cause. | Check `BERITE_CHAT_URL`. If `docker compose ps` doesn't list `git-api-proxy`, run `docker compose up -d`. |
 | "The chat server answered with an error. The next alert tries again." | `chat_error` | A 5xx, or an answer Berite didn't expect. | Read the chat server's log. |
 
 On Matrix, some reasons read differently: see [Matrix](matrix.md#troubleshooting).

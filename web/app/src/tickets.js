@@ -29,7 +29,7 @@ export function ticketWhy(tool, error, again = 'Refresh') {
     [`${tool}_forbidden`]: `Berite’s ${t.name} user can’t add ${t.ticket}s in this project. ${t.join}${thenRefresh(again)}`,
     [`${tool}_invalid`]: `${t.name} refused the ${t.ticket}${t.invalid}.`,
     [`${tool}_cert`]: `${t.name}’s certificate isn’t trusted.`,
-    [`${tool}_unreachable`]: `Berite can’t reach ${t.name}: check the URL, and that ${tool} is in COMPOSE_PROFILES.`,
+    [`${tool}_unreachable`]: `Berite can’t reach ${t.name}: check the URL, and that git-api-proxy runs.`,
     [`${tool}_error`]: `${t.name} answered with an error. Try again later.`,
     interrupted: 'The worker stopped during the send.',
   }

@@ -320,6 +320,14 @@ func chatErr(err error) (class, msg string) {
 	return "chat_unreachable", err.Error()
 }
 
+// chatPost posts text where alerts go. On Matrix, the same txn posts once.
+func (s *Service) chatPost(ctx context.Context, txn, text string) (class, msg string) {
+	if s.Chat.Server == "matrix" {
+		return s.matrixAlert(ctx, txn, text)
+	}
+	return s.chatSend(ctx, text)
+}
+
 // RunChatAlert is the queue handler for ChatAlertJob: it posts the scan's alert and stores the outcome. Refusals a
 // retry can't fix (chat_auth, chat_rejected, chat_cert; Matrix: chat_encrypted, chat_not_joined) aren't retried; the
 // rest get the queue's attempts.
@@ -338,12 +346,7 @@ func (s *Service) RunChatAlert(ctx context.Context, payload []byte) error {
 		return err
 	}
 	sctx, cancel := context.WithTimeout(ctx, time.Minute)
-	var class, msg string
-	if s.Chat.Server == "matrix" {
-		class, msg = s.matrixAlert(sctx, p.ScanID, text)
-	} else {
-		class, msg = s.chatSend(sctx, text)
-	}
+	class, msg := s.chatPost(sctx, "berite-alert-"+strconv.FormatInt(p.ScanID, 10), text)
 	cancel()
 	slog.Info("chat alert", "scan", p.ScanID, "outcome", map[bool]string{true: "sent", false: class}[class == ""], "message", msg)
 	octx, ocancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second) // store it even at the lease's end
@@ -684,7 +687,7 @@ func (s *Service) chatScan(ctx context.Context, provider, delivery string, body 
 	if repoID == 0 {
 		return no, false
 	}
-	_, id, fresh, err := s.hookQueue(ctx, "scan.start", provider, &delivery, sha256.Sum256(body), "HEAD", nil, "", false, `SELECT id, url FROM repo WHERE id = $1`, repoID)
+	_, id, fresh, err := s.hookQueue(ctx, "scan.start", sender{kind: provider}, &delivery, sha256.Sum256(body), "HEAD", nil, "", false, `SELECT id, url FROM repo WHERE id = $1`, repoID)
 	switch {
 	case errors.Is(err, errHookSeen):
 		slog.Info("chat command already seen", "provider", provider, "repo", repoID, "scan", id)

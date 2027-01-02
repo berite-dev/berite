@@ -68,18 +68,18 @@ func (s *Service) Tokens(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("account"); v != "" {
 		var err error
 		if id, err = strconv.ParseInt(v, 10, 64); err != nil {
-			fail(w, errNotFound)
+			Fail(w, errNotFound)
 			return
 		}
 	}
 	if id != p.ID && !p.Admin {
-		fail(w, errRole)
+		Fail(w, errRole)
 		return
 	}
 	rows, _ := s.Pool.Query(r.Context(), `SELECT `+tokenCols+` FROM token WHERE account_id = $1 ORDER BY id DESC`, id)
 	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[token])
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	web.JSON(w, http.StatusOK, map[string]any{"tokens": all})
@@ -106,15 +106,15 @@ func (s *Service) NewToken(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	var err error
-	if !validName(req.Name) {
-		err = errName
+	if !ValidName(req.Name) {
+		err = ErrName
 	} else if req.Days < 1 || req.Days > 365 {
 		err = errDays
 	} else {
-		_, err = s.confirm(r, req.Confirm)
+		_, err = s.Confirm(r, req.Confirm)
 	}
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	var out struct {
@@ -139,7 +139,7 @@ func (s *Service) NewToken(w http.ResponseWriter, r *http.Request) {
 		return Line{Action: "token.new", Thing: req.Name, Detail: map[string]any{"account": a.Name, "days": req.Days, "read_only": req.ReadOnly}}, err
 	})
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	web.JSON(w, http.StatusCreated, out)
@@ -150,7 +150,7 @@ func (s *Service) DeleteToken(w http.ResponseWriter, r *http.Request) {
 	missing := refusal{http.StatusNotFound, "token not found"}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		fail(w, missing)
+		Fail(w, missing)
 		return
 	}
 	err = s.accountChange(r, false, func(ctx context.Context, tx pgx.Tx) (Line, error) {
@@ -163,7 +163,7 @@ func (s *Service) DeleteToken(w http.ResponseWriter, r *http.Request) {
 		return Line{Action: "token.delete", Thing: name, Detail: map[string]any{"account": account}}, err
 	})
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -184,7 +184,7 @@ func (s *Service) SetSharedToken(w http.ResponseWriter, r *http.Request) {
 	} else if *req.On && s.SharedToken == "" {
 		err = refusal{http.StatusConflict, "there is no shared token: BERITE_API_TOKEN isn't set"}
 	} else if *req.On {
-		_, err = s.confirm(r, req.Confirm)
+		_, err = s.Confirm(r, req.Confirm)
 	}
 	if err == nil {
 		err = s.accountChange(r, true, func(ctx context.Context, tx pgx.Tx) (Line, error) {
@@ -196,7 +196,7 @@ func (s *Service) SetSharedToken(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

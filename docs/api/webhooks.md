@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # Webhooks
@@ -8,9 +8,12 @@ GitHub, GitLab, Gitea and Forgejo call these routes on every push and pull or me
 
 | Route | Checks | Secret setting |
 |---|---|---|
+| `POST /v1/hooks/c/{id}` | What its server sends: GitHub, GitLab, Gitea or Forgejo, as below | Made in the app, for [this one server](#set-it-up) |
 | `POST /v1/hooks/github` | `X-Hub-Signature-256` (HMAC-SHA256 of the body) | `BERITE_GITHUB_WEBHOOK_SECRET` |
 | `POST /v1/hooks/gitlab` | `X-Gitlab-Token` | `BERITE_GITLAB_WEBHOOK_SECRET` |
 | `POST /v1/hooks/gitea` (Gitea and Forgejo) | `X-Gitea-Signature`, or Forgejo's `X-Forgejo-Signature` (HMAC-SHA256 of the body, plain hex) | `BERITE_GITEA_WEBHOOK_SECRET` |
+
+Each Git server an Admin [connected](../use/repositories/index.md#connect-a-git-server) has an address of its own, with its number in place of `{id}`. Its webhook can start, cancel and close scans of that server's repositories only. The other three are [the addresses from `.env`](#the-addresses-from-env).
 
 While a secret is unset, its route doesn't exist:
 
@@ -41,7 +44,7 @@ $ curl -s -X POST -H 'Content-Type: application/json' -H 'X-Gitlab-Event: Push H
     berite.example.org {
     	@hooks {
     		method POST
-    		path /v1/hooks/github /v1/hooks/gitlab /v1/hooks/gitea
+    		path /v1/hooks/c/* /v1/hooks/github /v1/hooks/gitlab /v1/hooks/gitea
     	}
     	handle @hooks {
     		reverse_proxy 127.0.0.1:8080
@@ -52,13 +55,28 @@ $ curl -s -X POST -H 'Content-Type: application/json' -H 'X-Gitlab-Event: Push H
     }
     ```
 
-2. In `.env`, add the public hostname to `BERITE_ALLOWED_HOSTS`, set the secret (`openssl rand -hex 32`), and set `BERITE_PUBLIC_URL` to the address your team opens the app at, so checks link back to the scan. Then run `docker compose up -d`.
-3. Add the webhook in the provider with the same secret.
-    - **GitHub:** Payload URL `https://berite.example.org/v1/hooks/github`, content type `application/json`, events **Pushes** and **Pull requests**.
-    - **GitLab:** in each project, URL `https://berite.example.org/v1/hooks/gitlab`, the secret in **Secret token (not recommended)**, not in **Signing token**, triggers **Push events** and **Merge request events**. See [GitLab](../use/repositories/gitlab.md#4-the-webhook).
-    - **Gitea:** a system or organization webhook of type Gitea, Target URL `https://berite.example.org/v1/hooks/gitea`, `POST`, `application/json`, the secret, custom events **Push**, **Pull Request** and **Pull Request Synchronized**. See [Gitea](../use/repositories/gitea.md#4-the-webhook) for where to add it, and why not per repository.
+2. In `.env`, add the public hostname to `BERITE_ALLOWED_HOSTS`, and set `BERITE_PUBLIC_URL` to the address your team opens the app at, so checks link back to the scan. Then run `docker compose up -d`.
+3. In the app, open **Integrations** and the server, and select **Set up** beside **Webhook**. Type your own password and select **Make the secret**. Copy the address and the secret: Berite shows the secret only this once. If you opened Berite at `localhost`, put the public name in front of the address: `https://berite.example.org/v1/hooks/c/3`.
+4. Add the webhook in the provider, with that address and secret.
+    - **GitHub:** as Payload URL, content type `application/json`, events **Pushes** and **Pull requests**.
+    - **GitLab:** in each project, as URL, the secret in **Secret token (not recommended)**, not in **Signing token**, triggers **Push events** and **Merge request events**. See [GitLab](../use/repositories/gitlab.md#4-the-webhook).
+    - **Gitea:** a system or organization webhook of type Gitea, as Target URL, `POST`, `application/json`, the secret, custom events **Push**, **Pull Request** and **Pull Request Synchronized**. See [Gitea](../use/repositories/gitea.md#4-the-webhook) for where to add it, and why not per repository.
     - **Forgejo:** as for Gitea, with a webhook of type Forgejo and custom events **Push**, and **Modification** and **Synchronized** under pull request events. See [Forgejo](../use/repositories/forgejo.md).
-4. [Register the repository](repos.md) in Berite. Events for other repositories are ignored.
+5. [Register the repository](repos.md) in Berite. Events for other repositories are ignored.
+
+**A new secret:** select **Show** beside **Webhook**, then **Make a new secret**. The old one stops working at once, so put the new one into the provider too.
+
+**If you change the server's address in Berite,** its webhook stops and answers `404`, because the old server must not start scans on the new one. Make a new secret and put it into the new server. A new token or certificate changes nothing for the webhook.
+
+**If you delete the server and save it again,** it has a new number, and so a new webhook address.
+
+## The addresses from `.env`
+
+`/v1/hooks/github`, `/v1/hooks/gitlab` and `/v1/hooks/gitea` belong to the one server of each kind that `.env` names. Their secrets are `BERITE_GITHUB_WEBHOOK_SECRET`, `BERITE_GITLAB_WEBHOOK_SECRET` and `BERITE_GITEA_WEBHOOK_SECRET`.
+
+**They go on working** after the worker has [saved that login](../run/upgrading.md#upgrade-to-saved-logins), as long as the secret stays in `.env`. You don't have to change a webhook. To move one to the new kind of address, make a secret in the app, put both into the provider, and only then delete the line from `.env`.
+
+If you delete that server in the app, or change its address, the old webhook address answers `204` and starts nothing.
 
 ## Answers
 
@@ -70,7 +88,7 @@ $ curl -s -X POST -H 'Content-Type: application/json' -H 'X-Gitlab-Event: Push H
 | `204` | Nothing to do: another event, another branch, or a repository that isn't registered. Also the answer to a closed or merged pull or merge request |
 | `400` | The body isn't JSON, or the event has no commit sha or pull request number, or an invalid target branch name, or (GitHub, Gitea) the body took over 5 s to arrive |
 | `401` | Wrong signature or token |
-| `404` | The secret isn't set |
+| `404` | This address has no secret: none was made or set, or the server was deleted or got another address |
 | `413` | The body is over 1 MiB |
 | `429` | The repository already has 20 queued pull or merge request scans, for a pull or merge request event, or 5 other queued scans (pushes, chat commands, the API), for a push. GitHub doesn't send a refused event again: use **Redeliver** in the webhook's recent deliveries, or push to the pull request. Or (GitHub, Gitea, with `Retry-After`) 4 other GitHub or Gitea deliveries were being read for the 5 seconds this one waited for its turn; both sign the body, so Berite reads only a few unchecked ones at a time |
 

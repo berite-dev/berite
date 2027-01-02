@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # Accounts, roles and tokens
@@ -44,7 +44,7 @@ An account has one of four roles. Each may do everything the one before it may:
 | **Viewer** | Read the dashboard, scans, findings, repositories and VEX documents, and download exports. Change nothing |
 | **Member** | Scan again what Berite knows, cancel scans, ignore and restore findings, send them to OpenProject or Taiga, ask the AI, upload and delete VEX documents, and import a new version of a known SBOM or SARIF file |
 | **Team lead** | Import the SBOM of a new product, remove a repository, and refresh the project lists of OpenProject and Taiga |
-| **Admin** | Scan something new, add a repository, and see **Network**, **Integrations**, **Users** and **Log** |
+| **Admin** | Scan something new, add a repository, [connect Git servers](repositories/index.md#connect-a-git-server), and see **Network**, **Integrations**, **Users** and **Log** |
 
 Everybody may change their own password and make tokens for themselves. All accounts see the same scans and findings: Berite has no teams yet.
 
@@ -108,7 +108,7 @@ A token signs a script or a [coding agent](mcp.md) in without your password. It 
 <a href="../assets/screens/account-token-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/account-token-mobile-light.webp 1.5x"><img src="../assets/screens/account-token-light.webp#only-light" alt="The Tokens part of My account: the token laptop with its end and last use, and the form for a new one with the name nightly-report, 90 days, It may only read ticked and the field Your own password"></picture></a>
 <a href="../assets/screens/account-token-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/account-token-mobile-dark.webp 1.5x"><img src="../assets/screens/account-token-dark.webp#only-dark" alt="The Tokens part of My account: the token laptop with its end and last use, and the form for a new one with the name nightly-report, 90 days, It may only read ticked and the field Your own password"></picture></a>
 
-Tokens start with `brt_`. [API → Authentication](../api/index.md#authentication) shows how to send one. No token, not even an Admin's, can change accounts, passwords or tokens or read the log.
+Tokens start with `brt_`. [API → Authentication](../api/index.md#authentication) shows how to send one. No token, not even an Admin's, can change accounts, passwords, tokens or Git servers or read the log.
 
 **Delete** ends a token at once. A new password doesn't end your tokens.
 
@@ -143,7 +143,7 @@ An Admin can switch it on again under **Users**, with their own password, as lon
 <a href="../assets/screens/log-light.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/log-mobile-light.webp 1.5x"><img src="../assets/screens/log-light.webp#only-light" alt="The Log page with the filters Person and Action and one line per action: sign-ins, two wrong passwords for kerem, a token made by ayse, a scan started by elif, findings ignored by elif and restored by deniz, and the shared token switched off. The last column says Browser or One-time link"></picture></a>
 <a href="../assets/screens/log-dark.webp"><picture><source media="(max-width: 600px)" srcset="../assets/screens/log-mobile-dark.webp 1.5x"><img src="../assets/screens/log-dark.webp#only-dark" alt="The Log page with the filters Person and Action and one line per action: sign-ins, two wrong passwords for kerem, a token made by ayse, a scan started by elif, findings ignored by elif and restored by deniz, and the shared token switched off. The last column says Browser or One-time link"></picture></a>
 
-- **In it:** sign-ins and wrong passwords, accounts, passwords, links, tokens, scans, imports, ignored and restored findings, tickets, questions to the AI, VEX documents and repositories. The [API page](../api/accounts.md#the-log) lists every action.
+- **In it:** sign-ins and wrong passwords, accounts, passwords, links, tokens, scans, imports, ignored and restored findings, tickets, questions to the AI, VEX documents, repositories and Git servers. Every address Berite connects to for the first time has a line too. The [API page](../api/accounts.md#the-log) lists every action.
 - **Never in it:** passwords, tokens, links, your notes on findings, and names nobody has. People sometimes type their password in the name field.
 - **Wrong passwords** come as one line per account with the number of tries, 15 minutes after the first one.
 - **Kept for a year.** Nobody can change or remove a line through Berite.
@@ -157,7 +157,7 @@ time=2026-12-30T18:47:34.749Z level=INFO msg=audit who=server via=server action=
 
 ## List everything from the server
 
-`--list` prints all accounts, Admins first, and all tokens, without signing in:
+`--list` prints all accounts, Admins first, all tokens and all Git servers, without signing in:
 
 ```console
 $ docker compose exec api /berite admin --list

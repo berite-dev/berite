@@ -5,7 +5,7 @@ test.describe.configure({ timeout: 60_000 });
 
 // The public docs at /docs/ (Zensical): axe, CSP + no third-party requests, internal links.
 // 4 page types: landing grid, numbered steps + admonitions, wide reference tables, API page with long code blocks.
-const DOC_PAGES = ['/docs/', '/docs/run/install/', '/docs/run/configuration/', '/docs/api/scans/'];
+const DOC_PAGES = ['/docs/', '/docs/run/install/', '/docs/run/configuration/', '/docs/api/scans/', '/docs/use/ai-assist/'];
 
 // Collects CSP violations and requests to other origins; call before page.goto.
 async function watch(page: Page, origin: string) {

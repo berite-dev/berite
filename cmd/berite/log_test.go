@@ -58,6 +58,8 @@ type logCall struct {
 	do         func() (int, string)
 }
 
+var hookSecretRe = regexp.MustCompile(`"secret":"([A-Z2-7]{26,})"`)
+
 // noLine are the routes that aren't a GET and change nothing somebody decides: they read a list of projects again.
 var noLine = []string{"POST /v1/openproject/refresh", "POST /v1/taiga/refresh"}
 
@@ -124,7 +126,9 @@ func TestEveryChangeHasItsLine(t *testing.T) {
 	exec(t, owner, `DELETE FROM repo; UPDATE scan SET status = 'done';
 		INSERT INTO finding (key, asset, kind, scanner, rule_id, title, file, purl, severity, last_seen_scan_id) SELECT 'k' || n, '`+asset+`', 'dependency', 'grype', 'CVE-2026-' || n, 'title', 'f',
 			'pkg:npm/p' || n || '@1.0.0', 'high', 1 FROM generate_series(2, 9) n;
+		INSERT INTO repo (provider, url, connection_id) VALUES ('gitea', 'https://gitea.example.org/team/moved', 1); -- that isn't its server
 		INSERT INTO cloud_provider (name, configured) VALUES ('aws', true);
+		INSERT INTO connection_key (name, public) VALUES ('k', decode('`+hex.EncodeToString(connectionKey(t).Public())+`', 'hex'));
 		INSERT INTO openproject_state (id, token_set, projects) VALUES (1, true, '[{"id":3,"identifier":"shop","name":"Shop"}]');
 		INSERT INTO taiga_state (id, token_set, projects) VALUES (1, true, '[{"id":3,"slug":"shop","name":"Shop"}]')`)
 
@@ -185,7 +189,7 @@ func TestEveryChangeHasItsLine(t *testing.T) {
 			return as(fmt.Sprint(user), text)()
 		}
 	}
-	var link string
+	var link, newHook string
 	confirm := `"confirm":"` + goodPassword + `"}`
 	session := func(name, path string) func() (int, string) { // signed in without the route
 		h := sha256.Sum256([]byte(name))
@@ -195,6 +199,13 @@ func TestEveryChangeHasItsLine(t *testing.T) {
 			return pat.ask("DELETE", path, "")
 		}
 	}
+	onConnection := func(method, path, body string) func() (int, string) { // the newest one
+		return func() (int, string) { return admin.ask(method, "/v1/connections/"+newest("connection")+path, body) }
+	}
+	gitLab := func(host, token string) string {
+		return `"settings":{"address":"https://` + host + `","ca":""},"login":{"token":"` + token + `"},` + confirm
+	}
+	const savedLogin = "made-up-git-login"
 	ignore := `"status":"ignored","reason":"false_positive","note":"` + typedNote + `"`
 	const git = "https://github.com/team/app"
 
@@ -220,8 +231,32 @@ func TestEveryChangeHasItsLine(t *testing.T) {
 		}},
 		{"DELETE /v1/tokens/{id}", `2|member|session|token.delete|old|{"account": "member"}`, ask(member, "DELETE", "/v1/tokens/2", "")},
 
+		{"POST /v1/connections", `1|admin|session|connection.add|our GitLab|{"kind": "gitlab", "login": true, "address": "https://gitlab.example.org", "connection": {connection}}`,
+			ask(admin, "POST", "/v1/connections", `{"kind":"gitlab","name":"our GitLab",`+gitLab("GitLab.example.org", savedLogin))},
+		{"PATCH /v1/connections/{id}", `1|admin|session|connection.rename|our GitLab|{"kind": "gitlab", "name": "GitLab", "connection": {connection}}`, onConnection("PATCH", "", `{"name":"GitLab"}`)},
+		{"PATCH /v1/connections/{id}", "", onConnection("PATCH", "", `{"name":"GitLab"}`)},
+		{"POST /v1/connections/{id}/test", `1|admin|session|connection.test|GitLab|{"kind": "gitlab", "connection": {connection}}`, onConnection("POST", "/test", "")},
+		{"POST /v1/connections/{id}/test", "", onConnection("POST", "/test", "")}, // the answer is on its way
+		{"PUT /v1/connections/{id}", `1|admin|session|connection.change|GitLab|{"kind": "gitlab", "login": false, "address": "https://10.0.0.5", "connection": {connection}}`, onConnection("PUT", "", "{"+gitLab("10.0.0.5", ""))},
+		{"POST /v1/repos", `1|admin|session|repo.change|https://gitea.example.org/team/moved|{"repo": {repo}, "connection": null}`, ask(admin, "POST", "/v1/repos", `{"url":"https://gitea.example.org/team/moved"}`)},
+		{"POST /v1/repos", "", ask(admin, "POST", "/v1/repos", `{"url":"https://gitea.example.org/team/moved"}`)},
+		{"POST /v1/connections/{id}/hook", `1|admin|session|connection.hook|GitLab|{"kind": "gitlab", "connection": {connection}}`, func() (int, string) {
+			code, out := onConnection("POST", "/hook", "{"+confirm)()
+			if m := hookSecretRe.FindStringSubmatch(out); m != nil {
+				newHook = m[1]
+			}
+			return code, ""
+		}},
+		{"POST /v1/repos", `1|admin|session|repo.add|https://10.0.0.5/team/app|{"repo": {repo}}`, ask(admin, "POST", "/v1/repos", `{"url":"https://10.0.0.5/team/app"}`)},
+		{"POST /v1/hooks/c/{id}", `-|webhook GitLab|webhook|hook.scan|https://10.0.0.5/team/app|{"ref": "HEAD", "scan": {scan}}`, func() (int, string) {
+			return send(t, base, "POST", "/v1/hooks/c/"+newest("connection"), `{"ref":"refs/heads/main","checkout_sha":"`+sha("a")+`","project":{"web_url":"https://10.0.0.5/team/app","default_branch":"main"}}`,
+				"X-Gitlab-Event", "Push Hook", "X-Gitlab-Token", newHook)
+		}},
+		{"DELETE /v1/connections/{id}", `1|admin|session|connection.delete|GitLab|{"kind": "gitlab", "connection": {connection}}`, onConnection("DELETE", "", "")},
+
 		{"POST /v1/repos", `1|admin|session|repo.add|` + git + `|{"repo": {repo}}`, ask(admin, "POST", "/v1/repos", `{"url":"`+git+`"}`)},
 		{"POST /v1/repos", "", ask(admin, "POST", "/v1/repos", `{"url":"`+git+`"}`)},
+
 		{"POST /v1/scans", `1|admin|session|scan.start|aws|{"scan": {scan}}`, ask(admin, "POST", "/v1/scans", `{"path":"aws"}`)},
 		{"POST /v1/scans/{id}/cancel", `3|lead|session|scan.cancel|aws|{"scan": {scan}}`, func() (int, string) { return lead.ask("POST", "/v1/scans/"+newest("scan")+"/cancel", "") }},
 		{"POST /v1/scans", `2|member|token laptop|scan.start|app|{"scan": {scan}}`, ask(agent, "POST", "/v1/scans", `{"path":"app"}`)},
@@ -345,7 +380,7 @@ func TestEveryChangeHasItsLine(t *testing.T) {
 		}
 		var want []string
 		if c.line != "" {
-			want = []string{regexp.MustCompile(`\{(scan|repo|vex_document)\}`).ReplaceAllStringFunc(strings.ReplaceAll(c.line, "{gone}", gone), func(table string) string {
+			want = []string{regexp.MustCompile(`\{(scan|repo|vex_document|connection)\}`).ReplaceAllStringFunc(strings.ReplaceAll(c.line, "{gone}", gone), func(table string) string {
 				return newest(strings.Trim(table, "{}"))
 			})}
 		}
@@ -378,7 +413,7 @@ func TestEveryChangeHasItsLine(t *testing.T) {
 	}
 	stored := strings.Join(column(t, owner, `SELECT row_to_json(a)::text FROM audit a`), "\n")
 	for what, secret := range map[string]string{"password": goodPassword, "new password": newPassword, "token": laptop, "deleted token": old, "shared token": shared, "link": link, "session": admin.jar["berite_session"],
-		"made-up session": "made-up-session", "webhook secret": hookSecret, "chat token": chatToken, "note": typedNote, "file": fileText, "host's folders": root} {
+		"made-up session": "made-up-session", "webhook secret": hookSecret, "connection's webhook secret": newHook, "chat token": chatToken, "note": typedNote, "file": fileText, "git login": savedLogin, "host's folders": root} {
 		if secret == "" || strings.Contains(stored, secret) {
 			t.Errorf("the %s is in the log", what)
 		}

@@ -5,7 +5,7 @@ const ERRORS = {
   chat_auth: 'The chat server didn’t accept the alert: the key or the bot is wrong, or the webhook is locked to another channel.',
   chat_rejected: 'The chat server refused the alert: the webhook was deleted, or the stream doesn’t exist.',
   chat_cert: 'The chat server’s certificate isn’t trusted.',
-  chat_unreachable: 'Berite can’t reach the chat server: check BERITE_CHAT_URL, and that chat is in COMPOSE_PROFILES.',
+  chat_unreachable: 'Berite can’t reach the chat server: check BERITE_CHAT_URL, and that git-api-proxy runs.',
   chat_error: 'The chat server answered with an error. The next alert tries again.',
   chat_encrypted: 'The alert room is encrypted: Berite sends nothing there. Use an unencrypted room.',
   chat_not_joined: 'Berite isn’t in the alert room and can’t join it: invite the bot.',

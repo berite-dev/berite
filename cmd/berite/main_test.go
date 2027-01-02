@@ -364,7 +364,7 @@ func TestWorkerStartTidiesUpFirst(t *testing.T) {
 	lists := t.TempDir()
 	list := func(name string) string { return filepath.Join(lists, name, "in", "list") }
 	open := "4711 1798480000\nhost git.example.org:443\n"
-	for _, name := range []string{"git-proxy", "cloud-proxy", "fetch-proxy"} {
+	for _, name := range []string{"git-proxy", "git-api-proxy", "cloud-proxy", "fetch-proxy"} {
 		if err := errors.Join(os.MkdirAll(filepath.Dir(list(name)), 0o700), os.WriteFile(list(name), []byte(open), 0o600)); err != nil {
 			t.Fatal(err)
 		}
@@ -403,7 +403,7 @@ func TestWorkerStartTidiesUpFirst(t *testing.T) {
 		t.Errorf("the api's start touched a token file: %v", err)
 	}
 	start("worker")
-	for _, name := range []string{"git-proxy", "cloud-proxy", "fetch-proxy"} {
+	for _, name := range []string{"git-proxy", "git-api-proxy", "cloud-proxy", "fetch-proxy"} {
 		if b, err := os.ReadFile(list(name)); !regexp.MustCompile("^[0-9]+ 0\n$").Match(b) {
 			t.Errorf("%s's list after the start: %q, %v", name, b, err)
 		}

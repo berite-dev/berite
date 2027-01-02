@@ -210,7 +210,7 @@ func TestTokenCheckWaits(t *testing.T) {
 	s.Docker = docker.New(filepath.Join(t.TempDir(), "none.sock")) // no Docker: the clone fails at once
 	release := make(chan struct{})
 	var asked [3]atomic.Int32
-	for i, h := range s.hosts() {
+	for i, h := range []*GitHost{&s.GitHub, &s.GitLab, &s.Gitea} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			asked[i].Add(1)
 			<-release

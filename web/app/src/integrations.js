@@ -2,7 +2,7 @@
 import { shallowRef, computed } from 'vue'
 import { getJson, getRepos, latest, loadLatest } from './api.js'
 import { SERVERS, readChat } from './chat.js'
-import { CLOUDS, cloudName, dayText, errorText, noTokenText, plural, tokenText, when } from './format.js'
+import { CLOUDS, cloudName, dayText, errorText, noTokenText, onServer, plural, tokenText, when } from './format.js'
 import { TOOLS, noProjects, ticketWhy } from './tickets.js'
 
 /**
@@ -11,6 +11,7 @@ import { TOOLS, noProjects, ticketWhy } from './tickets.js'
  * up in .env.example and values.yaml.
  */
 export const SETTINGS = {
+  BERITE_CONNECTION_KEY: '',
   BERITE_GITHUB_TOKEN: '', BERITE_GITHUB_WEBHOOK_SECRET: '',
   BERITE_GITLAB_URL: 'git.gitlabURL', BERITE_GITLAB_TOKEN: '', BERITE_GITLAB_WEBHOOK_SECRET: '',
   BERITE_GITEA_URL: 'git.giteaURL', BERITE_GITEA_TOKEN: '', BERITE_GITEA_WEBHOOK_SECRET: '',
@@ -30,6 +31,8 @@ export const SETTINGS = {
   BERITE_AI_BASE_URL: 'ai.baseURL', BERITE_AI_MODEL: 'ai.model', BERITE_AI_API_KEY: '',
   BERITE_MCP: 'api.mcp',
 }
+/** Opens the logins saved in the browser. */
+export const KEY = 'BERITE_CONNECTION_KEY'
 /** The settings that may stay empty when an integration is set up; for chat, when only alerts are wanted. */
 export const OPTIONAL = ['BERITE_GITHUB_WEBHOOK_SECRET', 'BERITE_GITLAB_URL', 'BERITE_GITLAB_WEBHOOK_SECRET', 'BERITE_GITEA_WEBHOOK_SECRET', 'BERITE_AWS_ROLE_ARN', 'BERITE_AI_API_KEY',
   'BERITE_CHAT_COMMAND_TOKEN', 'BERITE_CHAT_SIGNING_KEY', 'BERITE_CHAT_CHANNELS', 'BERITE_CHAT_USERS', 'BERITE_PUBLIC_URL']
@@ -50,8 +53,8 @@ export const SECTIONS = [
 export const STATES = { connected: 'Connected', attention: 'Needs attention', unchecked: 'Not checked', unknown: 'Not known', off: 'Not set up' }
 
 const GITEA_ENV = ['BERITE_GITEA_URL', 'BERITE_GITEA_TOKEN', 'BERITE_GITEA_WEBHOOK_SECRET']
-const REPOS = { sec: 'repos', read: git, profile: 'git', on: ['git.enabled'], ca: 'BERITE_GIT_CA_FILE' }
-const CHAT = { sec: 'chat', read: chat, profile: 'chat', on: [], ca: 'BERITE_CHAT_CA_FILE' }
+const REPOS = { sec: 'repos', read: git, on: ['git.enabled'], ca: 'BERITE_GIT_CA_FILE' }
+const CHAT = { sec: 'chat', read: chat, on: [], ca: 'BERITE_CHAT_CA_FILE' }
 const CLOUD = { sec: 'cloud', read: cloud, profile: 'cloud', on: [], docs: 'use/cloud-accounts' }
 /**
  * make: what to do on the other side first, renew: the same for a login that no longer works; pick: which of the fixed
@@ -69,16 +72,17 @@ export const INTEGRATIONS = [
   { ...REPOS, id: 'gitea', name: 'Gitea', text: 'Scans repositories. Comments on pull requests.', docs: 'use/repositories/gitea',
     make: 'Make a user for Berite in Gitea with access to the repositories you scan, and a token for it.',
     renew: 'Make a new token for Berite’s user in Gitea, with access to every repository you scan.', env: GITEA_ENV },
-  { ...REPOS, id: 'forgejo', name: 'Forgejo', text: 'Uses Gitea’s settings, so it’s one or the other.', docs: 'use/repositories/forgejo',
-    make: 'Make a user for Berite in Forgejo with access to the repositories you scan, and a token for it. Forgejo uses the Gitea settings.', env: GITEA_ENV },
+  { ...REPOS, id: 'forgejo', name: 'Forgejo', text: 'Works like Gitea. Comments on pull requests.', docs: 'use/repositories/forgejo',
+    make: 'Make a user for Berite in Forgejo with access to the repositories you scan, and a token for it.',
+    renew: 'Make a new token for Berite’s user in Forgejo, with access to every repository you scan.', env: GITEA_ENV },
   { id: 'openproject', sec: 'tickets', name: 'OpenProject', text: 'Sends a finding as a work package.', docs: 'use/openproject', read: ticket,
     make: 'Make a user for Berite in OpenProject, not an admin, with the Member role in each project. Then make its API token.',
     renew: 'Make a new API token for Berite’s user in OpenProject.',
-    env: ['BERITE_OPENPROJECT_URL', 'BERITE_OPENPROJECT_TOKEN'], profile: 'openproject', on: ['openproject.enabled'], ca: 'BERITE_OPENPROJECT_CA_FILE' },
+    env: ['BERITE_OPENPROJECT_URL', 'BERITE_OPENPROJECT_TOKEN'], on: ['openproject.enabled'], ca: 'BERITE_OPENPROJECT_CA_FILE' },
   { id: 'taiga', sec: 'tickets', name: 'Taiga', text: 'Sends a finding as an issue.', docs: 'use/taiga', read: ticket,
     make: 'Make a user for Berite in Taiga with the Berite role in each project. Then make its application token.',
     renew: 'Make a new application token for Berite’s user in Taiga.',
-    env: ['BERITE_TAIGA_URL', 'BERITE_TAIGA_TOKEN'], profile: 'taiga', on: ['taiga.enabled'], ca: 'BERITE_TAIGA_CA_FILE' },
+    env: ['BERITE_TAIGA_URL', 'BERITE_TAIGA_TOKEN'], on: ['taiga.enabled'], ca: 'BERITE_TAIGA_CA_FILE' },
   { ...CHAT, id: 'zulip', name: 'Zulip', text: 'Alerts in a channel, and commands from it.', docs: 'use/chatops/zulip',
     make: 'Make two bots in Zulip: an incoming webhook bot for alerts and an outgoing webhook bot for commands.', pick: ['BERITE_CHAT', 'zulip'],
     renew: 'Make a new API key for the incoming webhook bot in Zulip.',
@@ -132,7 +136,7 @@ const off = (facts, fact = '') => ({ state: 'off', fact, facts })
 const sees = (state) => (fact, why, facts, fix, message, next) => ({ state, fact, why, facts, fix, message, next }) // message: the other side's own words; next: a sentence after them
 const attention = sees('attention'), unchecked = sees('unchecked'), unknown = sees('unknown')
 const NO_WORKER = 'no worker has reported yet'
-const WHAT = { repos: 'the repositories', openproject: 'the OpenProject state', taiga: 'the Taiga state', chat: 'the chat state', outbound: 'the destinations', scans: 'the scans', registry: 'the registry’s images', meta: 'the server’s settings' }
+const WHAT = { repos: 'the repositories', connections: 'the saved Git servers', openproject: 'the OpenProject state', taiga: 'the Taiga state', chat: 'the chat state', outbound: 'the destinations', scans: 'the scans', registry: 'the registry’s images', meta: 'the server’s settings' }
 export const lostText = (key, message) => `Couldn’t load ${WHAT[key]}: ${message}.`
 const lost = (d, key) => unknown('its state didn’t load', lostText(key, d.errors[key] ?? 'the answer has no such field'))
 
@@ -172,36 +176,66 @@ function fix(i, error, login, rooms = []) {
   if (cls === 'auth' || cls === 'rejected') return { text: i.renew, env: login }
 }
 
-function git(i, d) {
-  if (!d.repos?.providers) return lost(d, 'repos')
-  const name = i.id === 'forgejo' ? 'gitea' : i.id
-  const p = d.repos.providers.find((x) => x.name === name)
-  if (!p) return off()
-  if (i.id === 'forgejo') return unknown('Berite can’t tell it from Gitea', `${p.host} is set. It may be a Gitea or a Forgejo server: Berite can’t tell the two apart, so its state is under Gitea.`)
-  const repos = d.repos.repos.filter((r) => r.provider === name)
-  // each repository's newest scan that says whether a clone worked: it has the commit it cloned, or failed on the way there
-  const cloned = (id) => d.scans?.find((s) => s.repo_id === id && (s.commit || ['clone_failed', 'clone_timeout', 'git_cert', 'git_network', 'proxy_not_ready'].includes(s.error)))
+/** What the worker found out about a login saved here: a few words for the card, and the sentence. */
+const TROUBLE = {
+  refused: [SHORT.auth, (n) => `${n} doesn’t accept the token: it is wrong, deleted or expired, or its user is blocked. Make a new one and change the login.`],
+  untrusted: [SHORT.cert, (n) => `The certificate of this ${n} isn’t trusted. If it comes from your own certificate authority, add that one’s certificate: change the login.`],
+  unreachable: [SHORT.unreachable, (n) => `Berite got no answer from ${n}’s API. Check the address, and that the server runs.`],
+  changed: ['changed outside Berite', () => 'Somebody changed this server in the database and not on this page, so Berite doesn’t use it. Check the address, then save it again with its token.'],
+  lost: ['its login is gone', () => 'The key for this login was lost, so nobody can open it any more. Save it again with its token.'],
+}
+/** One Git server, an entry `p` of GET /v1/repos' providers: saved here (p.connection is its number), or from .env. */
+function server(i, p, d) {
+  const saved = p.connection != null, repos = d.repos.repos.filter((r) => onServer(r, p))
+  // each repository's newest scan that says whether a clone worked: it has the commit it cloned, or failed on the way there.
+  // One from before the login was saved says nothing about it
+  const cloned = (id) => d.scans?.find((s) => s.repo_id === id && !(Date.parse(ranAt(s)) < Date.parse(p.saved_at)) && (s.commit || ['clone_failed', 'clone_timeout', 'git_cert', 'git_network', 'proxy_not_ready'].includes(s.error)))
   const clones = repos.map((r) => ({ ...cloned(r.id), name: r.full_name })).filter((s) => s.id).sort((a, b) => b.id - a.id)
   const last = clones.find((s) => !s.commit) ?? clones[0] // a public repository that works must not hide a private one that doesn't
   const facts = [['Address', p.host], ['Token', token(p.token_set, p.check_error === 'refused' ? 'git_auth' : null)], ['Webhook secret', p.webhook ? 'Set' : 'Not set'], ['Repositories', repos.length.toLocaleString('en')],
     last && [last.commit ? 'Last clone' : 'Last clone failed', `${last.name}, ${when(last.finished_at ?? last.created_at)}`]]
-  const login = i.env.filter((e) => e.endsWith('_TOKEN'))
-  if (last && !last.commit) return attention('the last clone failed', (last.error !== 'proxy_not_ready' && noTokenText(p)) || errorText(last.error), facts, last.error === 'clone_failed' ? { text: i.renew, env: login } : fix(i, last.error),
-    undefined, restarted(d, ranAt(last), 'scan'))
-  if (p.token_set === false) return off(facts, repos.length ? 'public repositories only' : name === 'gitea' ? 'no token yet' : '')
+  const login = i.env.filter((e) => e.endsWith('_TOKEN')), [fact, why] = (saved && TROUBLE[p.check_error]) || []
+  if (fact) return attention(fact, why(i.name), facts, {})
+  if (last && !last.commit) return attention('the last clone failed', (last.error !== 'proxy_not_ready' && noTokenText(p)) || errorText(last.error), facts,
+    saved ? {} : last.error === 'clone_failed' ? { text: i.renew, env: login } : fix(i, last.error), undefined, saved ? undefined : restarted(d, ranAt(last), 'scan'))
+  if (p.token_set === false) return off(facts, repos.length || p.saved_at ? 'public repositories only' : p.name === 'gitea' ? 'no token yet' : '')
   if (p.token_set == null) return unchecked(NO_WORKER, tokenText(p), facts)
   // no clone proves the token: git sends it only when the server asks for one, and a public repository never does. The worker's
   // own check does, once per start and after each repository scan; it says nothing about which repositories the token may read
   if (p.check_error === 'refused') return attention(SHORT.auth, `${i.name} doesn’t accept the token: it is wrong, deleted or expired, or its user is blocked. Make a new one and set it as ${login[0]}.`, facts, { text: i.renew, env: login })
   if (!d.scans) return lost(d, 'scans')
+  if (saved && !p.checked_at) return unchecked('not tested yet', 'Berite hasn’t tested this login yet.', facts)
   // without an address the host is gitlab.com, and the worker's start sends no token there before a repository of it is registered
   if (!p.checked_at && p.host === 'gitlab.com' && !repos.some((r) => r.url?.startsWith('https://gitlab.com/'))) {
     return unchecked('token set', 'BERITE_GITLAB_URL is empty, so the token is for gitlab.com. Berite checks it there once you add a repository from gitlab.com. If you run your own GitLab, set BERITE_GITLAB_URL.', facts)
   }
   if (!p.checked_at) return unchecked('token set', `Berite hasn’t checked the token yet. It asks ${i.name} when it starts and after each repository scan.`, facts)
   const at = `${dayText(p.checked_at)} ${when(p.checked_at).slice(11)}`
-  if (p.check_error) return unchecked('no answer to the token check', `Berite couldn’t check the token on ${at}: ${i.name} didn’t answer as expected. Check that git is in COMPOSE_PROFILES. Berite asks again after the next repository scan.`, facts)
-  return connected(d, p.checked_at, 'token accepted', facts, `${i.name} accepts the token, checked on ${at}.`)
+  if (p.check_error) return unchecked('no answer to the token check', `Berite couldn’t check the token on ${at}: ${i.name} didn’t answer as expected. Check that git-api-proxy runs. Berite asks again after the next repository scan.`, facts)
+  // what was found out about a saved login outlives a restart
+  return connected(d, saved ? d.repos.providers[0].since : p.checked_at, 'token accepted', facts, `${i.name} accepts the token, checked on ${at}.`)
+}
+/** Every Git server of `d`, {repos, scans}, with its state; `p` is its entry in GET /v1/repos. */
+export const gitServers = (d) => d.repos.providers.map((p) => {
+  const s = server(INTEGRATIONS.find((i) => i.id === p.name), p, d)
+  return { ...s, p, facts: (s.facts ?? []).filter(Boolean) }
+})
+
+const WORST = ['attention', 'unknown', 'unchecked', 'connected']
+/** A kind of Git server: the state of the worst one. key: whether logins can be saved here (undefined: the api doesn't say);
+ *  lines: what the worker does with the kind's lines in .env. */
+function git(i, d) {
+  if (!d.repos?.providers) return lost(d, 'repos')
+  if (d.errors?.connections) return lost(d, 'connections')
+  const kind = i.id === 'forgejo' ? 'gitea' : i.id, servers = gitServers(d).filter((s) => s.p.name === kind)
+  const more = { key: d.connections?.key_set, lines: d.connections?.env?.find((e) => e.kind === kind), servers }
+  if (i.id === 'forgejo') return { ...(!servers.length ? off() : unknown('Berite can’t tell it from Gitea', servers.length > 1 || servers[0].p.connection != null ? 'Your Gitea and Forgejo servers are in one list, under Gitea: Berite can’t tell the two apart.'
+    : `${servers[0].p.host} is set. It may be a Gitea or a Forgejo server: Berite can’t tell the two apart, so its state is under Gitea.`)), ...more }
+  const used = servers.filter((s) => s.state !== 'off').sort((a, b) => WORST.indexOf(a.state) - WORST.indexOf(b.state)), [first] = used
+  const state = { ...(first ?? servers[0] ?? off()), ...more }
+  if (used.length > 1) state.fact = first.state === 'connected' ? plural(used.length, 'server') : `${first.p.title ?? first.p.host}: ${first.fact}`
+  if (servers.length > 1 && first?.state === 'attention') state.server = first.p.connection ?? 'env' // the one its card opens
+  return more.lines?.state === 'changed' && state.state !== 'attention' ? { ...state, state: 'attention', fact: 'changed in .env, not used', fix: {} } : state
 }
 
 function ticket(i, d) {
@@ -305,7 +339,7 @@ export const readStates = (d) => INTEGRATIONS.map((i) => {
 
 // ---------- the answers, read once for the menu's number and the page
 const answers = shallowRef(null) // null = not read yet; {errors, repos, …}
-const SOURCES = { repos: getRepos, scans: loadLatest, ...Object.fromEntries(['openproject', 'taiga', 'chat', 'outbound', 'registry', 'meta'].map((k) => [k, () => getJson(`/v1/${k}`)])) }
+const SOURCES = { repos: getRepos, scans: loadLatest, ...Object.fromEntries(['connections', 'openproject', 'taiga', 'chat', 'outbound', 'registry', 'meta'].map((k) => [k, () => getJson(`/v1/${k}`)])) }
 export const readAt = shallowRef(0) // when they were read
 /** every: with all the scans, for the page; the menu reads the newest 100. */
 export async function loadStates(every = false) {
@@ -319,6 +353,11 @@ export async function loadStates(every = false) {
 /** One answer, and its change by the page's test. */
 export const answerOf = (key) => answers.value?.[key] ?? null
 export const setAnswer = (key, value) => { answers.value = { ...answers.value, [key]: value } }
+/** Reads the Git servers again, after a change and while one is tested. */
+export async function readGit() {
+  const [connections, repos] = await Promise.all([getJson('/v1/connections'), getRepos()])
+  answers.value = { ...answers.value, connections, repos }
+}
 /** The one sentence for a worker that doesn't run, '' otherwise. */
 export const workerDown = computed(() => (answers.value?.repos?.worker === 'stopped' ? WORKER.stopped[1] : ''))
 export const failures = computed(() => Object.entries(answers.value?.errors ?? {}).map(([k, message]) => lostText(k, message)))

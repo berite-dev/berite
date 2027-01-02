@@ -47,16 +47,16 @@ func getAccount(ctx context.Context, tx pgx.Tx, id string) (a account, err error
 	return a, err
 }
 
-// validName: 1 to 64 printable characters, so nothing in the log or on a terminal hides or moves text. A name with a -
+// ValidName: 1 to 64 printable characters, so nothing in the log or on a terminal hides or moves text. A name with a -
 // in front would be an option of `berite admin`.
-func validName(name string) bool {
+func ValidName(name string) bool {
 	return name != "" && utf8.RuneCountInString(name) <= 64 && name == strings.TrimSpace(name) && name[0] != '-' &&
 		!strings.ContainsFunc(name, func(c rune) bool { return !unicode.IsPrint(c) || c == utf8.RuneError })
 }
 
 var (
-	errName  = refusal{http.StatusBadRequest, "name must be 1 to 64 printable characters, without a - in front"}
-	errUsed  = refusal{http.StatusConflict, "this name is taken"}
+	ErrName  = refusal{http.StatusBadRequest, "name must be 1 to 64 printable characters, without a - in front"}
+	ErrUsed  = refusal{http.StatusConflict, "this name is taken"}
 	errCI    = refusal{http.StatusBadRequest, "an account for CI can't be an Admin"}
 	errLast  = refusal{http.StatusConflict, "this is the last Admin who can sign in"}
 	errRoles = refusal{http.StatusBadRequest, "role must be lead, member or viewer"}
@@ -68,12 +68,12 @@ func lockAccounts(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-// adminChange is Change for what an Admin does to accounts: one at a time, and only if he is still an Admin by then.
-func (s *Service) adminChange(r *http.Request, fn func(context.Context, pgx.Tx) (Line, error)) error {
+// AdminChange is Change for what only Admins do: one at a time, and only if he is still an Admin by then.
+func (s *Service) AdminChange(r *http.Request, fn func(context.Context, pgx.Tx) (Line, error)) error {
 	return s.accountChange(r, true, fn)
 }
 
-// accountChange is adminChange, with admin false for what everybody may do to his own account. His session must still be
+// accountChange is AdminChange, with admin false for what everybody may do to his own account. His session must still be
 // there: `berite admin --signout` holds the same lock, so nothing a request made meanwhile is left behind.
 func (s *Service) accountChange(r *http.Request, admin bool, fn func(context.Context, pgx.Tx) (Line, error)) error {
 	ctx, p := r.Context(), From(r.Context())
@@ -101,7 +101,7 @@ func (s *Service) accountChange(r *http.Request, admin bool, fn func(context.Con
 func addAccount(ctx context.Context, tx pgx.Tx, name, role string, admin, ci bool) (id int64, err error) {
 	err = tx.QueryRow(ctx, `INSERT INTO account (name, admin, ci) VALUES ($1, $2, $3) RETURNING id`, name, admin, ci).Scan(&id)
 	if e, ok := errors.AsType[*pgconn.PgError](err); ok && e.Code == "23505" { // unique_violation
-		return 0, errUsed
+		return 0, ErrUsed
 	}
 	if err == nil {
 		_, err = tx.Exec(ctx, `INSERT INTO membership (account_id, team_id, role) VALUES ($1, `+everyone+`, $2)`, id, role)
@@ -114,7 +114,7 @@ func (s *Service) Accounts(w http.ResponseWriter, r *http.Request) {
 	rows, _ := s.Pool.Query(r.Context(), accountSQL+` ORDER BY lower(a.name COLLATE pg_c_utf8)`)
 	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[account])
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	web.JSON(w, http.StatusOK, map[string]any{"accounts": all})
@@ -134,21 +134,21 @@ func (s *Service) NewAccount(w http.ResponseWriter, r *http.Request) {
 		req.Role = cmp.Or(req.Role, "viewer") // counts once he is no Admin any more: then the least
 	}
 	var err error
-	if !validName(req.Name) {
-		err = errName
+	if !ValidName(req.Name) {
+		err = ErrName
 	} else if ranks[req.Role] == 0 {
 		err = errRoles
 	} else if req.CI && req.Admin {
 		err = errCI
 	} else {
-		_, err = s.confirm(r, req.Confirm)
+		_, err = s.Confirm(r, req.Confirm)
 	}
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	out := map[string]any{}
-	err = s.adminChange(r, func(ctx context.Context, tx pgx.Tx) (Line, error) {
+	err = s.AdminChange(r, func(ctx context.Context, tx pgx.Tx) (Line, error) {
 		id, err := addAccount(ctx, tx, req.Name, req.Role, req.Admin, req.CI)
 		if err != nil {
 			return Line{}, err
@@ -162,7 +162,7 @@ func (s *Service) NewAccount(w http.ResponseWriter, r *http.Request) {
 		return Line{Action: "account.new", Thing: req.Name, Detail: map[string]any{"role": req.Role, "admin": req.Admin, "ci": req.CI}}, err
 	})
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	web.JSON(w, http.StatusCreated, out)
@@ -179,17 +179,17 @@ func (s *Service) ChangeAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Role != nil && ranks[*req.Role] == 0 {
-		fail(w, errRoles)
+		Fail(w, errRoles)
 		return
 	}
 	if req.Confirm != "" { // checked before the transaction, which holds the lock
-		if _, err := s.confirm(r, req.Confirm); err != nil {
-			fail(w, err)
+		if _, err := s.Confirm(r, req.Confirm); err != nil {
+			Fail(w, err)
 			return
 		}
 	}
 	var a account
-	err := s.adminChange(r, func(ctx context.Context, tx pgx.Tx) (l Line, err error) {
+	err := s.AdminChange(r, func(ctx context.Context, tx pgx.Tx) (l Line, err error) {
 		if a, err = getAccount(ctx, tx, r.PathValue("id")); err != nil {
 			return l, err
 		}
@@ -218,7 +218,7 @@ func (s *Service) ChangeAccount(w http.ResponseWriter, r *http.Request) {
 		return l, saveAccount(ctx, tx, a)
 	})
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	web.JSON(w, http.StatusOK, a)

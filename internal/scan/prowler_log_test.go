@@ -121,8 +121,8 @@ func TestParseProwlerCaps(t *testing.T) {
 }
 
 // TestOutboundProxies: GET /v1/outbound against what git-proxy really lets through. The real
-// deploy/git-proxy/entrypoint.sh runs here (its folders moved to a test dir, tinyproxy a no-op) per role and config, or
-// for a sandbox's proxy per list; every allow-list line must be covered by a listed host and every listed host must
+// deploy/git-proxy/entrypoint.sh runs here (its folders moved to a test dir, tinyproxy a no-op) per role and list, with the
+// worker's own list for git-api-proxy; every allow-list line must be covered by a listed host and every listed host must
 // cover a line, so the list and the proxies can't drift apart.
 func TestOutboundProxies(t *testing.T) {
 	script, err := os.ReadFile(filepath.Join("..", "..", "deploy", "git-proxy", "entrypoint.sh"))
@@ -130,27 +130,13 @@ func TestOutboundProxies(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	for _, f := range []string{"tinyproxy", "grep"} { // the script greps /proc/net/tcp for Tinyproxy's port
-		if err := os.WriteFile(filepath.Join(bin, f), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	// Tinyproxy only reads its names, which git-api-proxy gives it through a pipe; the script greps /proc/net/tcp for its port
+	for f, text := range map[string]string{"tinyproxy": `cat "$(sed -n 's/^Filter "\(.*\)"$/\1/p' "$3")" >/dev/null`, "grep": "exit 0"} {
+		if err := os.WriteFile(filepath.Join(bin, f), []byte("#!/bin/sh\n"+text+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	filter := func(env ...string) []string {
-		t.Helper()
-		dir := t.TempDir()
-		cmd := exec.Command("sh", "-s")
-		cmd.Stdin = strings.NewReader(strings.ReplaceAll(string(script), "/tmp/", dir+"/"))
-		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin"}, env...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("entrypoint %v: %v %s", env, err, out)
-		}
-		b, err := os.ReadFile(filepath.Join(dir, "filter"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.Fields(string(b))
-	}
-	// list gives a sandbox's proxy the worker's list, and returns what it lets through then and its answer, ok or bad
+	// list gives a proxy the worker's list, and returns what it lets through then and its answer, ok or bad
 	list := func(role string, lines ...string) ([]string, string) {
 		t.Helper()
 		dir := t.TempDir()
@@ -188,6 +174,17 @@ func TestOutboundProxies(t *testing.T) {
 		f, said := list(role, lines...)
 		if said != "ok" {
 			t.Errorf("%s %q: %s", role, lines, said)
+		}
+		return f
+	}
+	// api: what git-api-proxy lets through for a worker with a token for each Git server
+	api := func(s *Service) []string {
+		t.Helper()
+		s.GitHub.Token, s.GitLab.Token, s.Gitea.Token = "made-up", "made-up", "made-up"
+		lines := s.apiLines(s.envHosts(allGit))
+		f, said := list("feedback", lines...)
+		if said != "ok" {
+			t.Errorf("feedback %q: %s", lines, said)
 		}
 		return f
 	}
@@ -247,7 +244,7 @@ func TestOutboundProxies(t *testing.T) {
 				clone = append(clone, opened("clone", h.Host)...)
 			}
 		}
-		feedback := filter(append([]string{"BERITE_PROXY_ROLE=feedback"}, c...)...)
+		feedback := api(&Service{GitHub: gh, GitLab: gl, Gitea: gt})
 		all := func(d []destination) []string {
 			return slices.Concat(listed(d, "GitHub"), listed(d, "GitLab"), listed(d, "Gitea"))
 		}
@@ -271,7 +268,7 @@ func TestOutboundProxies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clone, feedback := opened("clone", gh.Host, gl.Host), filter("BERITE_PROXY_ROLE=feedback", opURL)
+	clone, feedback := opened("clone", gh.Host, gl.Host), api(&Service{GitHub: gh, GitLab: gl, OpenProject: op})
 	d := append(outbound(map[string]bool{"github": true, "gitlab": true}, []GitHost{gh, gl, gt}, nil, nil), op.outbound()...)
 	same("openproject", slices.Concat(listed(d, "GitHub"), listed(d, "GitLab"), listed(d, "OpenProject")),
 		slices.Compact(slices.Sorted(slices.Values(slices.Concat(clone, feedback)))))
@@ -284,7 +281,7 @@ func TestOutboundProxies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	feedback = filter("BERITE_PROXY_ROLE=feedback", chatURL)
+	feedback = api(&Service{GitHub: gh, GitLab: gl, Chat: chat})
 	d = append(outbound(map[string]bool{"github": true, "gitlab": true}, []GitHost{gh, gl, gt}, nil, nil), chat.outbound(true)...)
 	same("chat", slices.Concat(listed(d, "GitHub"), listed(d, "GitLab"), listed(d, "Chat alerts (Zulip)")),
 		slices.Compact(slices.Sorted(slices.Values(slices.Concat(clone, feedback)))))
@@ -297,7 +294,7 @@ func TestOutboundProxies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	feedback = filter("BERITE_PROXY_ROLE=feedback", opURL, tgURL)
+	feedback = api(&Service{GitHub: gh, GitLab: gl, OpenProject: op, Taiga: tg})
 	d = slices.Concat(outbound(map[string]bool{"github": true, "gitlab": true}, []GitHost{gh, gl, gt}, nil, nil), op.outbound(), tg.outbound())
 	same("taiga", slices.Concat(listed(d, "GitHub"), listed(d, "GitLab"), listed(d, "OpenProject"), listed(d, "Taiga")),
 		slices.Compact(slices.Sorted(slices.Values(slices.Concat(clone, feedback)))))

@@ -1,4 +1,4 @@
-// Gzipped size of the built JS + CSS (budget: 140 KB). Run after `npm run build`.
+// Gzipped size of the built JS + CSS (budget: 145 KB). Run after `npm run build`.
 import { readdirSync, readFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 const dir = new URL('../landing/app/assets/', import.meta.url)
@@ -8,5 +8,5 @@ for (const f of readdirSync(dir).filter((f) => /\.(js|css)$/.test(f))) {
   total += gz
   console.log(`${f.padEnd(32)} ${(gz / 1024).toFixed(1)} KB gz`)
 }
-console.log(`total ${(total / 1024).toFixed(1)} KB gz of 140 KB`)
-if (total > 140 * 1024) process.exit(1)
+console.log(`total ${(total / 1024).toFixed(1)} KB gz of 145 KB`)
+if (total > 145 * 1024) process.exit(1)

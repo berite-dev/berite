@@ -32,13 +32,16 @@ var routeTable = map[string]string{
 	"GET /": "open", "GET /healthz": "open", "GET /readyz": "open", "GET /v1/meta": "open",
 	"POST /v1/session": "open", "POST /v1/link": "open",
 	"POST /v1/hooks/github": "open", "POST /v1/hooks/gitlab": "open", "POST /v1/hooks/gitea": "open",
-	"POST /v1/hooks/mattermost": "open", "POST /v1/hooks/zulip": "open",
+	"POST /v1/hooks/c/{id}": "open", "POST /v1/hooks/mattermost": "open", "POST /v1/hooks/zulip": "open",
 	"GET /metrics": "metrics",
 
 	"GET /v1/me": "viewer", "DELETE /v1/session": "viewer browser", "DELETE /v1/sessions": "viewer browser", "PUT /v1/me/password": "viewer browser",
 	"GET /v1/tokens": "viewer browser", "POST /v1/tokens": "viewer browser", "DELETE /v1/tokens/{id}": "viewer browser",
 	"GET /v1/accounts": "admin browser", "POST /v1/accounts": "admin browser", "PATCH /v1/accounts/{id}": "admin browser",
 	"POST /v1/accounts/{id}/link": "admin browser", "PUT /v1/shared-token": "admin browser", "GET /v1/audit": "admin browser",
+	"GET /v1/connections": "admin browser", "POST /v1/connections": "admin browser", "PUT /v1/connections/{id}": "admin browser",
+	"PATCH /v1/connections/{id}": "admin browser", "DELETE /v1/connections/{id}": "admin browser", "POST /v1/connections/{id}/test": "admin browser",
+	"POST /v1/connections/{id}/hook": "admin browser",
 
 	"GET /v1/dashboard": "viewer",
 	"GET /v1/scans":     "viewer", "GET /v1/scans/{id}": "viewer", "GET /v1/scans/{id}/sbom": "viewer", "GET /v1/scans/{id}/sbom.csv": "viewer",

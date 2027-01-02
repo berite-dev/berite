@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Install with Helm
@@ -34,7 +34,7 @@ kubectl label namespace berite pod-security.kubernetes.io/enforce=restricted \
 
 ## 3. Create the secrets
 
-Berite's database passwords and its fingerprint key go into a Secret called `berite-env`, made from a `.env` file. The chart never renders a Secret itself. Write the file, readable only by you:
+Berite's database passwords and its two keys go into a Secret called `berite-env`, made from a `.env` file. The chart never renders a Secret itself. Write the file, readable only by you:
 
 ```sh
 install -m 600 /dev/null .env
@@ -44,11 +44,14 @@ POSTGRES_APP_PASSWORD=$(openssl rand -hex 24)
 POSTGRES_API_PASSWORD=$(openssl rand -hex 24)
 POSTGRES_WORKER_PASSWORD=$(openssl rand -hex 24)
 BERITE_FINGERPRINT_KEY=$(openssl rand -hex 32)
+BERITE_CONNECTION_KEY=$(openssl rand -hex 32)
 EOF
 kubectl -n berite create secret generic berite-env --from-env-file=.env
 ```
 
-Back up `.env`, above all `BERITE_FINGERPRINT_KEY`: a new key makes every finding look new. Tokens for Git hosts, cloud accounts, AI assist, OpenProject and Taiga go into the same file later; [Configuration → On Kubernetes](../configuration.md#on-kubernetes) lists them. A Compose `.env` works too: the chart reads only the keys it needs.
+Back up `.env`, above all the two keys. A new `BERITE_FINGERPRINT_KEY` makes every finding look new. Without `BERITE_CONNECTION_KEY`, the logins you save in the browser [are lost](../connection-key.md). Keep this backup [away from the database's](backups.md).
+
+You save the logins of Git servers in the browser. Tokens for cloud accounts, AI assist, OpenProject and Taiga go into the same file later; [Configuration → On Kubernetes](../configuration.md#on-kubernetes) lists them. A Compose `.env` works too: the chart reads only the keys it needs.
 
 ## 4. Create a claim for folder scans
 
@@ -111,14 +114,14 @@ To change the code later, start the same pod again. Folder names on Kubernetes m
 
 ## 5. Write your values file
 
-Settings that aren't secret go into a values file. Each key is checked against the chart's schema, and [Configuration → On Kubernetes](../configuration.md#on-kubernetes) lists which setting each one sets. For the claim from step 4 and Berite's comments on pull requests, write `berite-values.yaml`:
+Settings that aren't secret go into a values file. Each key is checked against the chart's schema, and [Configuration → On Kubernetes](../configuration.md#on-kubernetes) lists which setting each one sets. For the claim from step 4, write `berite-values.yaml`:
 
 ```yaml
 scanRoot:
   existingClaim: berite-scan-root
-git:
-  enabled: true
 ```
+
+Without that claim, start with an empty file.
 
 Berite's data goes on your cluster's default StorageClass. For another one, set `storage.storageClassName`, and `postgres.storageClassName` for the database.
 
@@ -222,7 +225,7 @@ curl -s -H "$auth" -H 'Content-Type: application/json' -d '{"repo_id":1}' http:/
 
 This scan of Berite's own repository took about 2 minutes on a test cluster.
 
-Private repositories, GitLab, Gitea and pull request checks need a token and more settings: see [Repositories and pull requests](../../use/repositories/index.md), and [Change settings](settings.md) for where those settings go on Kubernetes.
+For private repositories, your own GitLab, Gitea or Forgejo, and pull request checks, [connect the Git server](../../use/repositories/index.md#connect-a-git-server) in the browser.
 
 Next: [Use Berite](../../use/index.md) to learn what the findings mean.
 

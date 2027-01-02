@@ -52,16 +52,21 @@ func (s *Service) startFeedback(ctx context.Context, scanID int64) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var provider, repoURL, sha string
+	var conn *int64
 	var pr int
-	err := s.Pool.QueryRow(ctx, `SELECT r.provider, r.url, s.ref, s.pr FROM scan s JOIN repo r ON r.id = s.repo_id WHERE s.id = $1 AND s.pr IS NOT NULL
+	err := s.Pool.QueryRow(ctx, `SELECT r.provider, r.url, r.connection_id, s.ref, s.pr FROM scan s JOIN repo r ON r.id = s.repo_id WHERE s.id = $1 AND s.pr IS NOT NULL
 		AND NOT EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = s.repo_id AND n.pr = s.pr AND n.id > s.id AND coalesce(n.commit_sha, n.ref) = s.ref)`,
-		scanID).Scan(&provider, &repoURL, &sha, &pr)
+		scanID).Scan(&provider, &repoURL, &conn, &sha, &pr)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return
 	}
+	var hosts []GitHost
 	if err == nil {
-		h := s.host(provider)
-		if h.Token == "" || !shaRe.MatchString(sha) {
+		hosts, err = s.apiHosts(ctx)
+	}
+	if err == nil {
+		h, herr := hostOfRepo(hosts, provider, repoURL, conn)
+		if herr != nil || h.Token == "" || !shaRe.MatchString(sha) {
 			return
 		}
 		err = s.postStatus(ctx, h, fullName(repoURL), sha, pr, "pending", "Berite is scanning this commit", s.scanLink(scanID))
@@ -139,21 +144,26 @@ func (s *Service) hintsIn(ctx context.Context, id int64) {
 func (s *Service) postFeedback(ctx context.Context, scanID int64, hints bool) error {
 	var provider, repoURL, status string
 	var errClass, sha *string
+	var conn *int64
 	var pr int
 	var newer, sameNewer bool
-	err := s.Pool.QueryRow(ctx, `SELECT r.provider, r.url, s.status, s.error, coalesce(s.commit_sha, s.ref), s.pr,
+	err := s.Pool.QueryRow(ctx, `SELECT r.provider, r.url, r.connection_id, s.status, s.error, coalesce(s.commit_sha, s.ref), s.pr,
 		EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = s.repo_id AND n.pr = s.pr AND n.id > s.id),
 		EXISTS (SELECT 1 FROM scan n WHERE n.repo_id = s.repo_id AND n.pr = s.pr AND n.id > s.id AND coalesce(n.commit_sha, n.ref) = coalesce(s.commit_sha, s.ref))
-		FROM scan s JOIN repo r ON r.id = s.repo_id WHERE s.id = $1 AND s.pr IS NOT NULL`, scanID).Scan(&provider, &repoURL, &status, &errClass, &sha, &pr, &newer, &sameNewer)
+		FROM scan s JOIN repo r ON r.id = s.repo_id WHERE s.id = $1 AND s.pr IS NOT NULL`, scanID).Scan(&provider, &repoURL, &conn, &status, &errClass, &sha, &pr, &newer, &sameNewer)
 	if errors.Is(err, pgx.ErrNoRows) || sameNewer || hints && (newer || status != "done") { // not a PR/MR scan, the repo was deleted, or a newer scan of this commit owns its status
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	h := s.host(provider)
-	if h.Token == "" {
-		return nil
+	hosts, err := s.apiHosts(ctx)
+	if err != nil {
+		return err
+	}
+	h, err := hostOfRepo(hosts, provider, repoURL, conn)
+	if err != nil || h.Token == "" {
+		return nil // its server is gone, or has no login: nobody waits for an answer there
 	}
 	if sha == nil || !shaRe.MatchString(*sha) {
 		return errors.New("no commit sha to post a status on")
@@ -735,7 +745,7 @@ func (s *Service) gitAPI(ctx context.Context, h *GitHost, method, path string, i
 	resp, err := cmp.Or(h.client, gitHTTP).Do(req)
 	if err != nil {
 		if h.custom && errors.As(err, new(*tls.CertificateVerificationError)) {
-			return fmt.Errorf("%s %s: %s (%w)", method, path, untrustedCert, err)
+			return fmt.Errorf("%s %s: %s (%w)", method, path, h.certFix(), err)
 		}
 		return err
 	}

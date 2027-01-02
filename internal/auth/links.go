@@ -28,7 +28,7 @@ func (s *Service) UseLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkNewPassword(req.Password); err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	ctx, browser := r.Context(), secret()
@@ -58,7 +58,7 @@ func (s *Service) UseLink(w http.ResponseWriter, r *http.Request) {
 		return Line{Account: id, Who: name, Via: "link", Action: "password.set", Thing: name}, err
 	})
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	setCookie(w, r, knownCookie, browser, knownAge)
@@ -71,13 +71,13 @@ func (s *Service) NewLink(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &req) {
 		return
 	}
-	if _, err := s.confirm(r, req.Confirm); err != nil {
-		fail(w, err)
+	if _, err := s.Confirm(r, req.Confirm); err != nil {
+		Fail(w, err)
 		return
 	}
 	var link string
 	var expires time.Time
-	err := s.adminChange(r, func(ctx context.Context, tx pgx.Tx) (Line, error) {
+	err := s.AdminChange(r, func(ctx context.Context, tx pgx.Tx) (Line, error) {
 		a, err := getAccount(ctx, tx, r.PathValue("id"))
 		if err == nil && a.CI {
 			err = refusal{http.StatusConflict, "an account for CI has no password"}
@@ -91,7 +91,7 @@ func (s *Service) NewLink(w http.ResponseWriter, r *http.Request) {
 		return Line{Action: "link.new", Thing: a.Name}, err
 	})
 	if err != nil {
-		fail(w, err)
+		Fail(w, err)
 		return
 	}
 	web.JSON(w, http.StatusCreated, map[string]any{"link": link, "expires_at": expires})

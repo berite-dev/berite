@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Troubleshooting
@@ -38,14 +38,17 @@ An import, or a rescan of an imported SBOM, that waits for its retry ends `cance
 | `dast_nuclei` | The scan asks for Nuclei's active checks, but the worker's `BERITE_DAST_NUCLEI` is `detect`, for example after the setting was turned down while the scan was queued. No retry. | Scan again: a new scan, and the next scheduled rescan, use the current setting. Set the same `BERITE_DAST_NUCLEI` for `api` and `worker`. |
 | `dast_network` | The DAST network is missing, not internal, or holds a container that is not an allow-listed target. No retry. | The worker log names the container. Remove it from the network. |
 | `request_cap` | The web app scan ran past its window of `BERITE_DAST_MAX_REQUESTS` / `BERITE_DAST_RATE` seconds. This also happens when the web app stops answering while Nuclei runs. No retry. | Check that the web app is up, or raise the limit. |
-| `proxy_not_ready` | The allow-list proxy of this scan (`git-proxy`, `cloud-proxy` or `fetch-proxy`) didn't open for it within 10 seconds, so nothing left your network and nothing was scanned. Berite tries twice more by itself. The proxy isn't running, its profile is missing in `COMPOSE_PROFILES`, or it refused the server's address: [ports 80, 3128 and 10250](outbound.md#ports-a-scan-cant-use) are never allowed, and the proxy's log says, for example, `the list has port 3128`. | Check the proxy's log, for example `docker compose logs git-proxy`. Restart it: `docker compose restart git-proxy`, or on Kubernetes `kubectl -n berite rollout restart deployment/berite-git-proxy`. For a missing profile, set `COMPOSE_PROFILES` (`git`, `cloud` or `registry`), then run `docker compose up -d`. |
+| `proxy_not_ready` | The allow-list proxy of this scan (`git-proxy`, `cloud-proxy` or `fetch-proxy`) didn't open for it within 10 seconds, so nothing left your network and nothing was scanned. Berite tries twice more by itself. The proxy isn't running, or it refused the server's address: [ports 80, 3128 and 10250](outbound.md#ports-a-scan-cant-use) are never allowed, and the proxy's log says, for example, `the list has port 3128`. | Check the proxy's log, for example `docker compose logs git-proxy`. Restart it: `docker compose restart git-proxy`, or on Kubernetes `kubectl -n berite rollout restart deployment/berite-git-proxy`. If it is missing, run `docker compose up -d`; `cloud-proxy` and `fetch-proxy` also need `cloud` or `registry` in `COMPOSE_PROFILES`. |
 | `git_network` | The clone network is missing or not internal. No retry. | Run `docker compose up -d` so Compose creates it. |
-| `clone_failed` | The repository could not be cloned: wrong branch or commit, or a private repository without a token or with a token that lacks the repository scope (`remote: Forbidden`). `CONNECT tunnel failed, response 500` means git-proxy couldn't reach the host: check the host name in `BERITE_GITEA_URL` or `BERITE_GITLAB_URL`, DNS, and git-proxy's log. On github.com, or on gitlab.com with `BERITE_GITLAB_URL` empty, a certificate error also ends here: something between Berite and that host intercepts TLS, and `BERITE_GIT_CA_FILE` can't help. | Check the ref and the token. For a certificate error, find what intercepts the connection. |
-| `git_cert` | The HTTPS certificate of the GitLab or Gitea in `BERITE_GITLAB_URL` or `BERITE_GITEA_URL` isn't trusted: it comes from a private CA or is self-signed, and `BERITE_GIT_CA_FILE` is empty or holds another CA. The worker log shows `the git host's certificate isn't trusted: set BERITE_GIT_CA_FILE (git exited 128: fatal: unable to access '…': SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)\n)` (or another verify error, such as `self-signed certificate (18)`), and for a pull request also `PR/MR feedback not posted` with `the git host's certificate isn't trusted: set BERITE_GIT_CA_FILE (… x509: certificate signed by unknown authority)`. No retry, and no check is posted. | Set `BERITE_GIT_CA_FILE` to the CA that signed the certificate, see [A private certificate authority](../use/repositories/index.md#a-private-certificate-authority). Then scan again. |
+| `clone_failed` | The repository could not be cloned: wrong branch or commit, or a private repository without a token or with a token that lacks the repository scope (`remote: Forbidden`). `CONNECT tunnel failed, response 500` means git-proxy couldn't reach the host: check the server's address, DNS, and git-proxy's log. On github.com, and on gitlab.com with no CA of your own, a certificate error also ends here: something between Berite and that host intercepts TLS. | Check the ref. A private repository needs a login that may read it: an Admin sets it under **Integrations**. For a certificate error, find what intercepts the connection. |
+| `git_cert` | The HTTPS certificate of your GitLab, Gitea or Forgejo isn't trusted: it comes from a private CA or is self-signed, and Berite doesn't have that CA. The worker log shows `the git host's certificate isn't trusted: set BERITE_GIT_CA_FILE (git exited 128: fatal: unable to access '…': SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)\n)` (or another verify error, such as `self-signed certificate (18)`), and for a pull request also `PR/MR feedback not posted` with `the git host's certificate isn't trusted: set BERITE_GIT_CA_FILE (… x509: certificate signed by unknown authority)`. No retry, and no check is posted. | Give Berite the CA that signed the certificate, see [A private certificate authority](../use/repositories/index.md#a-private-certificate-authority). Then scan again. |
 | `clone_timeout` | The clone took over 5 minutes, or crawled at under 1 KB/s for a minute. No retry. | Check that the Git host is reachable, or scan a smaller repository. |
 | `repo_too_large` | The repository is over `BERITE_REPO_MAX_BYTES` or `BERITE_REPO_MAX_FILES` at that ref (nothing was checked out), or a folder tracks more files than `BERITE_REPO_MAX_FILES`, more than `BERITE_REPO_MAX_BYTES` of them, or over 16 MiB of path names. No retry. | Raise the limits or scan a smaller ref or folder. |
 | `repo_deleted` | The repository was removed from Berite before the scan started. No retry. | Register it again. |
-| `repo_rejected` | The worker refused the repository, for example because `BERITE_GITLAB_URL` or `BERITE_GITEA_URL` changed. No retry. | Register the repository again. |
+| `repo_rejected` | No server in `.env` has this repository's address, for example because `BERITE_GITLAB_URL` or `BERITE_GITEA_URL` changed, or the branch's name isn't allowed. No retry. | Add the repository again. |
+| `connection_deleted` | The Git server of this repository was deleted in Berite, so nothing was scanned. No retry. | An Admin saves one with the same address under **Integrations**. Then scan again. |
+| `connection_address` | The Git server of this repository has another address in Berite now, so nothing was scanned. No retry. | An Admin changes it back under **Integrations**, or adds one with the old address. Then scan again. |
+| `connection_unusable` | Berite can't use the login of this repository's Git server: it was [changed outside Berite](#a-git-server-says-changed-outside-berite), or [its key was lost](connection-key.md#if-it-is-lost). No retry. | An Admin saves it again under **Integrations**. Then scan again. |
 | `image_missing` | The image was gone from the host's Docker when the scan started. For an [image from a registry](../use/registries.md): the registry has no such image or tag, or no tag matches the pattern. On Gitea and Forgejo also: someone pushed the tag again during the download. No retry. | Pull or build it again. For a registry, correct the line in `BERITE_SCAN_REGISTRY_IMAGES` or push the image. After a push during the download, the next scan takes the new image. |
 | `image_too_large` | The image is over `BERITE_IMAGE_MAX_BYTES` or `BERITE_IMAGE_MAX_FILES`. No retry. | Scan a smaller image. |
 | `image_unsupported` | A layer is compressed with zstd or damaged. For an image from a registry also: it isn't a Linux container image but, for example, a Helm chart. No retry. | Rebuild the image with gzip layers. |
@@ -62,6 +65,39 @@ An import, or a rescan of an imported SBOM, that waits for its retry ends `cance
 Scheduled rescans skip an asset whose last scan failed in a way a rescan can't fix (for example `image_missing` or `repo_deleted`), until a scan you start by hand succeeds. An image from a registry is different: Berite tries its line again at every rescan, whatever the error was, because the next push can fix it.
 
 A scan that stays `queued` while the worker log has `job failed` with `not retried: the job's payload is over 64 KiB` was not queued by Berite: its own jobs are a few KiB at most. Check who can write to the database. The next worker start marks the scan `interrupted`.
+
+### A Git server says "changed outside Berite"
+
+Somebody changed this server in the database and not in the app. Berite stopped using its login, because the address may lead to somebody else's server. The log has a line **Changed outside Berite, so not used any more**.
+
+1. Find out who did it. If nobody in your team did, go through [After a break-in](security.md#after-a-break-in).
+2. Under **Integrations**, select the server and compare its address with the real one.
+3. Select **Change the login**, correct the address, type the token and your password, and select **Save and test**.
+
+### Messages of a saved Git server
+
+**Integrations** and **Repositories** show these for a Git server:
+
+| It says | What to do |
+|---|---|
+| **login not accepted** | The token is wrong, deleted or expired, or its user is blocked. Make a new one and select **Change the login** |
+| **certificate not trusted** | Add [your CA's certificate](../use/repositories/index.md#a-private-certificate-authority) |
+| **not reachable** | Berite got no answer from the server's API. Check the address, and that the server runs |
+| **changed outside Berite** | See [above](#a-git-server-says-changed-outside-berite) |
+| **its login is gone** | The [key was lost](connection-key.md#if-it-is-lost). Select **Change the login** and type it in again |
+| **changed in .env, not used** | A line in `.env` has changed, but Berite uses the login saved here. If it is a new token, change the login here. Then delete the lines the panel names from `.env` |
+| "Berite can't save it here" | This login goes on working from `.env`. The reason is next to it, for example an address [Berite refuses](outbound.md#when-an-admin-adds-a-server) |
+| "No answer within a minute" | The worker isn't running, or it is busy. Look at its log, then select **Test** |
+
+When you save a login, the form can also say:
+
+- `a login can't be saved yet: set BERITE_CONNECTION_KEY (openssl rand -hex 32) and restart Berite`
+
+    [Make a key](connection-key.md#make-it). If you have just done that, wait until the worker runs.
+
+- `BERITE_CONNECTION_KEY must not be BERITE_API_TOKEN: set it to <new key>,<old key> (openssl rand -hex 32) and restart Berite`
+
+    The key needs a value of its own. Put a new one in front of it, as in [Change it](connection-key.md#change-it). The same message comes for `BERITE_METRICS_TOKEN`, a webhook secret and `BERITE_CHAT_COMMAND_TOKEN`.
 
 ### Messages of AWS ECR
 
@@ -131,6 +167,10 @@ Read it with `docker compose logs worker` (or `api`), fix `.env`, and run `docke
 | Message starts with | Fix |
 |---|---|
 | `BERITE_FINGERPRINT_KEY: want >= 32 bytes as hex` | Make one with `openssl rand -hex 32`. |
+| `BERITE_CONNECTION_KEY: want 32 bytes as hex (openssl rand -hex 32)` | Make one with that command. It has 64 characters. |
+| `BERITE_CONNECTION_KEY: want one key, or the new one, a comma and the old one` | Leave at most two keys in the line. |
+| `BERITE_CONNECTION_KEY is missing, but 1 saved connection(s) need the key named …` | Put the key back: [If it is wrong or missing](connection-key.md#if-it-is-wrong-or-missing). |
+| `BERITE_CONNECTION_KEY is the key named …, but 1 saved connection(s) need the key named …` | It is another key than the one the logins were saved with. Put the right one back, or after a change, write `<new key>,<old key>`. Only if it is gone: [If it is lost](connection-key.md#if-it-is-lost). |
 | `BERITE_AWS_ACCESS_KEY_ID and BERITE_AWS_SECRET_ACCESS_KEY: set both or neither` | Set both AWS keys, or empty both. |
 | `BERITE_AZURE_TENANT_ID, BERITE_AZURE_CLIENT_ID, BERITE_AZURE_CLIENT_SECRET: set all three or none` | Set all three Azure settings, or empty all three. |
 | `BERITE_AZURE_ENDPOINT_URL: want https://<host>[:port] of an Azure-compatible API` | Use `https://`, no path, and a port from 1 to 65535 or none, for example `https://floci-az:4577`. |
@@ -154,12 +194,12 @@ Read it with `docker compose logs worker` (or `api`), fix `.env`, and run `docke
 | `BERITE_OCI_CA_FILE needs BERITE_OCI_ENDPOINT_URL` | The CA file is only for an emulator. Empty `BERITE_OCI_CA_FILE` to scan real OCI. |
 | `BERITE_OCI_CA_FILE: want the absolute path of a PEM CA file the worker can read` | Give the absolute path of a file that starts with `-----BEGIN CERTIFICATE-----` and that `SCAN_UID` can read. |
 | `schema is at …, this binary needs …` | The `migrate` job didn't run. Start with `docker compose up -d --wait`, not by starting `api` alone. |
-| `BERITE_GITEA_URL: want https://<host>[:port] (no path, no credentials)` | Use `https://` in lower case, your Gitea's host, and a port from 1 to 65535 or none, for example `https://gitea.example.org`. `git-api-proxy` may stop too, with `git-proxy: BERITE_GITEA_URL must be https://<host>[:port]`, `bad host in BERITE_GITEA_URL` or `bad port in BERITE_GITEA_URL`. |
+| `BERITE_GITEA_URL: want https://<host>[:port] (no path, no credentials)` | Use `https://` in lower case, your Gitea's host, and a port from 1 to 65535 or none, for example `https://gitea.example.org`. |
 | `BERITE_GITEA_URL: want a host other than github.com and BERITE_GITLAB_URL's` | Gitea needs its own host. Empty `BERITE_GITEA_URL` if your Git host is GitHub or GitLab. |
-| `BERITE_GITEA_TOKEN and BERITE_GITEA_WEBHOOK_SECRET need BERITE_GITEA_URL: …` | Set `BERITE_GITEA_URL`, or empty all three Gitea settings. |
+| `BERITE_GITEA_TOKEN needs BERITE_GITEA_URL: set it, or leave both empty` | Set `BERITE_GITEA_URL`, or empty both. |
 | `BERITE_GIT_CA_FILE: want the absolute path of a PEM CA file the worker can read` | Give the absolute path of a file that starts with `-----BEGIN CERTIFICATE-----` and that `SCAN_UID` can read, not a folder, a relative path or a path with `..` or `.` in it. If the file doesn't exist, `docker compose up` stops before Berite starts, with `bind source path does not exist: <path>`. |
 | `BERITE_GIT_CA_FILE: holds a private key; keep only the CA certificate(s)` | The file has a private key next to the certificate. Write a copy with the `CERTIFICATE` blocks only and point the setting at it. |
-| `BERITE_GIT_CA_FILE needs BERITE_GITLAB_URL or BERITE_GITEA_URL: it is trusted only for those hosts` | Set your GitLab's or Gitea's URL, or empty `BERITE_GIT_CA_FILE`. |
+| `BERITE_GIT_CA_FILE needs BERITE_GITLAB_URL or BERITE_GITEA_URL: it is trusted only for those hosts. Servers saved in the app don't need it: empty this line` | Set your GitLab's or Gitea's URL, or empty `BERITE_GIT_CA_FILE`. |
 | `BERITE_GIT_CA_FILE: BERITE_GITLAB_URL is github.com's, which never trusts a private CA` | Set `BERITE_GITLAB_URL` to your GitLab, or empty it. |
 | `BERITE_SCAN_REGISTRY_URL: want https://<host>[:port] (no path, no credentials)` (or `BERITE_SCAN_REGISTRY_STORAGE_URL`) | Use `https://`, the host and a port from 1 to 65535 or none, for example `https://harbor.example.com`. |
 | `BERITE_SCAN_REGISTRY_IMAGES needs BERITE_SCAN_REGISTRY_URL` | Set `BERITE_SCAN_REGISTRY_URL`, or empty `BERITE_SCAN_REGISTRY_IMAGES`. |

@@ -13,7 +13,12 @@ export const ACTIONS = {
   'hook.close': ['Closed a pull request', 'Closed the pull request'], 'import.add': ['Imported a file', 'Imported a file into'],
   'finding.ignore': ['Ignored findings', 'Ignored'], 'finding.restore': ['Restored findings', 'Restored'], 'ticket.send': ['Sent a ticket', 'Sent a ticket for'], 'ai.ask': ['Asked the AI', 'Asked the AI about'],
   'vex.add': ['Added a VEX document', 'Added a VEX document for'], 'vex.delete': ['Deleted a VEX document', 'Deleted a VEX document of'],
-  'repo.add': ['Added a repository', 'Added the repository'], 'repo.delete': ['Removed a repository', 'Removed the repository'],
+  'connection.add': ['Added a connection', 'Added the connection'], 'connection.change': ['Changed a connection', 'Changed the connection'], 'connection.rename': ['Renamed a connection', 'Renamed the connection'],
+  'connection.delete': ['Deleted a connection', 'Deleted the connection'], 'connection.test': ['Tested a connection', 'Tested the connection'],
+  'connection.hook': ['Made a webhook secret', 'Made a webhook secret for'],
+  'connection.blocked': ['Stopped using a connection', 'Changed outside Berite, so not used any more:'], 'connection.lost': ['Lost a login', 'Deleted the login, because its key is lost, of'],
+  'address.new': ['New address', 'Will connect to'],
+  'repo.add': ['Added a repository', 'Added the repository'], 'repo.change': ['Changed a repository’s login', 'Changed the login of'], 'repo.delete': ['Removed a repository', 'Removed the repository'],
 }
 export const actionText = ({ action }) => ACTIONS[action]?.at(-1) ?? action
 /** The thing's name; '' where the line has said it. */
@@ -21,7 +26,7 @@ export const thingText = (l) => (l.thing === l.who || l.action.startsWith('share
 
 const VIA = { session: 'Browser', MCP: 'MCP', chat: 'Chat', webhook: 'Webhook', link: 'One-time link', server: 'Command on the server', 'shared token': 'Shared token' }
 /** How the person got in: "Browser", "MCP, token laptop", "Token laptop". */
-export const viaText = (l) => (l.via.startsWith('token ') ? `Token ${l.via.slice(6)}` : VIA[l.via] ?? l.via) + (l.detail.token && l.via === 'MCP' ? `, token ${l.detail.token}` : '')
+export const viaText = (l) => (l.who === 'worker' && l.via === 'server' ? 'Berite itself' : l.via.startsWith('token ') ? `Token ${l.via.slice(6)}` : VIA[l.via] ?? l.via) + (l.detail.token && l.via === 'MCP' ? `, token ${l.detail.token}` : '')
 
 export const whoText = (l) => l.who || 'Not known'
 
@@ -42,6 +47,8 @@ export function detailText({ action, detail: d }) {
     case 'ai.ask': return { explain: 'Explain', fix: 'Suggest a fix', triage: 'Triage hint' }[d.question] ?? d.question ?? ''
     case 'scan.start': case 'hook.scan': return d.ref && d.ref !== 'HEAD' ? d.ref : ''
     case 'hook.close': return [d.fixed && `${plural(d.fixed, 'finding')} marked fixed`, d.canceled && `${plural(d.canceled, 'scan')} canceled`].filter(Boolean).join(', ')
+    case 'connection.add': case 'connection.change': return `${d.address}, ${d.login ? 'with a login' : 'without a login'}`
+    case 'connection.rename': return `Now ${d.name}`
     default: return ''
   }
 }

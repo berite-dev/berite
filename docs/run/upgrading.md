@@ -1,10 +1,13 @@
 ---
-revision_date: 2026-12-31
+revision_date: 2027-01-02
 ---
 
 # Upgrading
 
 This page is for Docker Compose. On Kubernetes, see [Upgrade with Helm](helm/upgrading.md).
+
+!!! warning "Before you upgrade to 0.18.0, keep a copy of `.env`"
+    You need it for the [way back](#go-back-to-the-version-before): 0.17.0 and older read `.env` again. They know no accounts, no logins you saved in the browser and no role. Without the old Git lines in `.env`, they can't clone a private repository, and some installs don't even start.
 
 ## Upgrade to accounts
 
@@ -35,13 +38,39 @@ From 0.18.0 on, everybody signs in with a name and a password. `BERITE_API_TOKEN
 !!! warning "Not verified yet"
     The images of 0.18.0 aren't published yet. We tried the upgrade from 0.17.0 and the way back on a small Compose install without a worker, with the new program in the old image.
 
+## Upgrade to saved logins
+
+From 0.18.0 on, an Admin can save the logins of Git servers [in the browser](../use/repositories/index.md#connect-a-git-server), several of each kind. **You don't have to do anything:** the logins in your `.env` work as before.
+
+**What happens by itself:** `git-proxy` and `git-api-proxy` now always run, and let nothing through until something needs them. So `git`, `openproject`, `taiga` and `chat` in `COMPOSE_PROFILES` do nothing any more. You can leave them there.
+
+**To move your logins into the browser:**
+
+1. Copy `.env` to a safe place, for the way back.
+2. [Make a key](connection-key.md#make-it) and restart. The worker saves the Git logins from `.env` once, with their addresses and your CA file. Repositories, findings and webhooks stay as they are.
+3. Open **Integrations** and select your Git server. When the login is saved, the panel lists the lines you can delete from `.env`.
+4. Delete them, then run `docker compose up -d`.
+
+| Line in `.env` | After that |
+|---|---|
+| `BERITE_GITHUB_TOKEN`, `BERITE_GITLAB_URL`, `BERITE_GITLAB_TOKEN`, `BERITE_GITEA_URL`, `BERITE_GITEA_TOKEN`, `BERITE_GIT_CA_FILE` | Can go, as soon as the panel lists them |
+| `BERITE_GITHUB_WEBHOOK_SECRET`, `BERITE_GITLAB_WEBHOOK_SECRET`, `BERITE_GITEA_WEBHOOK_SECRET` | **Keep each one** until you have given its webhook [a new address](../api/webhooks.md#the-addresses-from-env) |
+| `BERITE_CONNECTION_KEY` and everything else | Stays |
+
+From then on, a new token in `.env` changes nothing. The panel then says **changed in .env, not used**: change the login there.
+
+If the panel says that Berite can't save a login here, that login goes on working from `.env`, and the reason is next to it.
+
+!!! warning "Not verified yet"
+    The images of 0.18.0 aren't published yet. We ran all of this from 0.17.0, and the way back, on a Compose install with a local Gitea and a local Forgejo, with the new program in the old image. We haven't tried it with github.com, gitlab.com or a GitLab of your own.
+
 ## Upgrade
 
 An upgrade is: back up, get the new source, rebuild, update the vulnerability data. The database schema updates itself: every start runs the `migrate` job before `api` and `worker`, and those two refuse to start on an old schema.
 
 We tested the steps below on an upgrade from 0.16.1 to 0.17.0 with the published images, and the way back: every scan, finding and repository and the ignored findings came across unchanged, and the same scans again found nothing new and closed nothing.
 
-1. [Back up](backups.md) the database and `.env`.
+1. [Back up](backups.md) the database and `.env`, in two places.
 2. Get the new version:
 
     ```sh
@@ -85,6 +114,15 @@ docker compose up -d --wait
 If you had already run step 5, run `docker compose run --rm dbupdate` again too: a version can expect other data. We tested this from 0.17.0 to 0.16.1. If the old version doesn't start on the new database, [restore the backup](backups.md#over-a-running-install) from step 1.
 
 **Back to 0.17.0 or older, the accounts don't count:** those versions know only `BERITE_API_TOKEN`. It opens everything again, also if you switched it off, and without it in `.env` they don't start. When you upgrade again, the accounts, passwords and the switched-off token are as you left them.
+
+**Back to 0.17.0 or older, saved logins don't count either:** those versions read Git logins from `.env` only. Before you start the old version, put back the `.env` from before the upgrade, with the `BERITE_GITHUB_`, `BERITE_GITLAB_` and `BERITE_GITEA_` lines, `BERITE_GIT_CA_FILE` and `COMPOSE_PROFILES=git`. If only `BERITE_GITEA_WEBHOOK_SECRET` is left of the Gitea lines, 0.17.0 doesn't start: `BERITE_GITEA_TOKEN and BERITE_GITEA_WEBHOOK_SECRET need BERITE_GITEA_URL: set it, or leave all three empty`. With the old `.env`:
+
+- A login you changed in the browser is the old one again. If you have deleted that token on the Git server, type the new one into `.env`.
+- A server you deleted in the browser is connected again, if it is in that `.env`.
+- Repositories on a server you added only in the browser stay in the list, but their scans fail with `repo_rejected`.
+- Webhooks at the old addresses work. Those at `/v1/hooks/c/…` get `404`.
+
+When you upgrade again with the same `BERITE_CONNECTION_KEY`, the saved logins are as you left them.
 
 **Before you go back to 0.17.0 or older** after scanning [images from a registry](../use/registries.md), empty `BERITE_RESCAN_INTERVAL`: those versions look for the image in the server's Docker, and if it has one of the same name, that scan can mark the registry image's findings fixed.
 

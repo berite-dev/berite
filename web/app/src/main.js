@@ -8,7 +8,6 @@ import Scans from './views/Scans.vue'
 import Scan from './views/Scan.vue'
 import Repos from './views/Repos.vue'
 import Network from './views/Network.vue'
-import Integrations from './views/Integrations.vue'
 import { linkSecret } from './api.js'
 import './tokens.css'
 import './app.css'
@@ -33,8 +32,8 @@ const router = createRouter({
     { path: '/scans/:id(\\d+)', component: Scan, meta: { title: 'Scan' } },
     { path: '/repos', component: Repos, meta: { title: 'Repositories' } },
     { path: '/network', component: Network, meta: { title: 'Network', role: 'admin' } },
-    { path: '/integrations', component: Integrations, meta: { title: 'Integrations', role: 'admin' } },
     // these load when they are opened; `open`: for people who aren't signed in
+    { path: '/integrations', component: () => import('./views/Integrations.vue'), meta: { title: 'Integrations', role: 'admin' } },
     { path: '/users', component: () => import('./views/Users.vue'), meta: { title: 'Users', role: 'admin' } },
     { path: '/log', component: () => import('./views/Log.vue'), meta: { title: 'Log', role: 'admin' } },
     { path: '/account', component: () => import('./views/Account.vue'), meta: { title: 'My account' } },
