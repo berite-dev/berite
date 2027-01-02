@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # Contribute
@@ -31,6 +31,12 @@ go test -race -p 1 ./...
 ```
 
 `-p 1` tests one package at a time, as CI does, because the packages share the database. On 4 CPU cores the run takes about 8 minutes, or about 1 minute without `-race`. Tests that need the vulnerability data or a locally built scanner image skip themselves unless those are there, in CI too.
+
+After a change to AI assist's requests, ask a real model the same questions Berite asks. This test spends the endpoint's tokens, so it runs only with `BERITE_AI_LIVE=1`. Set `BERITE_AI_API=anthropic` and `BERITE_AI_API_KEY` too for [Claude](../use/ai-assist.md#claude):
+
+```sh
+BERITE_AI_LIVE=1 BERITE_AI_BASE_URL=http://127.0.0.1:11434/v1 BERITE_AI_MODEL=gemma4:e4b go test ./internal/ai -run TestLive -count=1 -v
+```
 
 Run Berite from source, with the API and the worker in one process. It needs `DATABASE_URL` from above, pointing at a database that `bin/berite migrate` has set up. `bin/berite admin` makes the first Admin and prints the link to choose a password:
 

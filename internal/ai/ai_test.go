@@ -154,6 +154,7 @@ func TestParseConfig(t *testing.T) {
 		t.Errorf("String() shows the key: %s", s)
 	}
 	for name, m := range map[string]map[string]string{
+		"BERITE_AI_API":            {"BERITE_AI_API": "claude", "BERITE_AI_BASE_URL": "http://h/v1", "BERITE_AI_MODEL": "m"},
 		"BERITE_AI_BASE_URL":       {"BERITE_AI_BASE_URL": "ftp://h/v1", "BERITE_AI_MODEL": "m"},
 		"BERITE_AI_BASE_URL ":      {"BERITE_AI_BASE_URL": "http://" + key + "@h/v1", "BERITE_AI_MODEL": "m"},
 		"BERITE_AI_BASE_URL  ":     {"BERITE_AI_BASE_URL": "http://h/v1?key=" + key, "BERITE_AI_MODEL": "m"},
@@ -248,6 +249,58 @@ func TestChat(t *testing.T) {
 	}
 	if a, err = c.Chat(context.Background(), "sys", "user", 100, true); err != nil || !a.Estimated || a.PromptTokens != 1 {
 		t.Errorf("Chat without usage = %+v, %v", a, err)
+	}
+}
+
+// BERITE_AI_API=anthropic: the Messages API's request, and its answers as Berite reads and counts them.
+func TestChatClaude(t *testing.T) {
+	key := fakeSecret(upper32, 24)
+	var body map[string]any
+	var answer string
+	srv, reqs := chatServer(t, func(w http.ResponseWriter, b map[string]any) {
+		body = b
+		io.WriteString(w, answer)
+	})
+	c, err := ParseConfig(env(map[string]string{"BERITE_AI_API": "anthropic", "BERITE_AI_BASE_URL": srv.URL + "/v1", "BERITE_AI_MODEL": "m",
+		"BERITE_AI_API_KEY": key, "BERITE_AI_PROXY": "off"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const usage = `"usage":{"input_tokens":12,"cache_creation_input_tokens":2,"cache_read_input_tokens":5,"output_tokens":3}`
+	for _, tc := range []struct {
+		name, answer, class string
+		want                Answer
+	}{
+		{"text without the thinking", `{"type":"message","stop_reason":"end_turn","content":[{"type":"thinking","thinking":"hmm","signature":"s"},` +
+			`{"type":"text","text":"hi "},{"type":"text","text":"there"}],` + usage + `}`, "", Answer{Content: "hi there", PromptTokens: 19, Completion: 3}},
+		{"refusal, its partial text dropped", `{"type":"message","stop_reason":"refusal","content":[{"type":"text","text":"To exploit"}],` + usage + `}`,
+			ErrRefused, Answer{PromptTokens: 19, Completion: 3}},
+		{"all tokens spent on thinking", `{"type":"message","stop_reason":"max_tokens","content":[],` + usage + `}`, "", Answer{PromptTokens: 19, Completion: 3}},
+		{"no usage", `{"type":"message","content":[{"type":"text","text":"hi"}]}`, "", Answer{Content: "hi", PromptTokens: 3, Completion: 10, Estimated: true}},
+		{"another API's answer", `{"choices":[{"message":{"content":"hi"}}]}`, ErrEndpoint, Answer{PromptTokens: 3, Completion: 10, Estimated: true}},
+	} {
+		answer = tc.answer
+		a, err := c.Chat(context.Background(), "ssss", "uuuuuuuu", 10, false)
+		class := ""
+		if ce := (*CallError)(nil); errors.As(err, &ce) {
+			class = ce.Class
+		}
+		if a != tc.want || class != tc.class {
+			t.Errorf("%s: %+v, class %q; want %+v, class %q", tc.name, a, class, tc.want, tc.class)
+		}
+	}
+	r := (*reqs)[0]
+	if r.URL.Path != "/v1/messages" || r.Header.Get("anthropic-version") == "" || r.Header.Get("Authorization") != "Bearer "+key {
+		t.Errorf("request: %s, version %q, auth set %v", r.URL, r.Header.Get("anthropic-version"), r.Header.Get("Authorization") != "")
+	}
+	// the API refuses temperature, and a system message among the messages
+	if got, _ := json.Marshal(body); string(got) != `{"max_tokens":10,"messages":[{"content":"uuuuuuuu","role":"user"}],"model":"m","system":"ssss"}` {
+		t.Errorf("body: %s", got)
+	}
+	c.Chat(context.Background(), "ssss", "uuuuuuuu", 10, true)
+	format, _ := json.Marshal(body["output_config"])
+	if !strings.Contains(string(format), `"type":"json_schema"`) || !strings.Contains(string(format), `"additionalProperties":false`) {
+		t.Errorf("triage format: %s", format)
 	}
 }
 

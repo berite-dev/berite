@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-30
+revision_date: 2027-01-02
 ---
 
 # AI assist
@@ -46,7 +46,7 @@ When AI assist is off, the buttons are disabled and the section says how to turn
 <a href="../assets/screens/ai-off-light.webp"><img src="../assets/screens/ai-off-light.webp#only-light" alt="AI assist off: Off. Set BERITE_AI_BASE_URL and BERITE_AI_MODEL to turn it on, a link to the AI assist settings, and the three buttons disabled"></a>
 <a href="../assets/screens/ai-off-dark.webp"><img src="../assets/screens/ai-off-dark.webp#only-dark" alt="AI assist off: Off. Set BERITE_AI_BASE_URL and BERITE_AI_MODEL to turn it on, a link to the AI assist settings, and the three buttons disabled"></a>
 
-AI assist works with any endpoint that speaks the OpenAI Chat Completions API: a local model server, one on your network or a hosted one. To turn it on:
+AI assist works with any endpoint that speaks the OpenAI Chat Completions API or Claude's Messages API: a local model server, one on your network or a hosted one. To turn it on:
 
 1. In `.env`, add `ai` to your existing `COMPOSE_PROFILES` line, for example `COMPOSE_PROFILES=git,ai` if you also scan repositories, or `COMPOSE_PROFILES=ai` if there is no such line yet. Don't add a second `COMPOSE_PROFILES` line: only the last one counts, so it would turn the others off. This starts `ai-proxy`, the worker's only way to the model.
 2. Set `BERITE_AI_BASE_URL` and `BERITE_AI_MODEL`, as in one of the examples below.
@@ -66,6 +66,7 @@ Berite talks to any server or service with an OpenAI-compatible Chat Completions
 | [vLLM](https://docs.vllm.ai) | `http://<host>:8000/v1` | only if started with `--api-key` | no |
 | [LocalAI](https://localai.io) | `http://<host>:8080/v1` | only if you set one | no |
 | A hosted service: OpenAI, or another provider with an OpenAI-compatible API | its `https://` URL, for OpenAI `https://api.openai.com/v1` | yes | no |
+| [Claude](#claude), with `BERITE_AI_API=anthropic` | `https://api.anthropic.com/v1` | yes | yes, with `claude-haiku-5-5`, `claude-sonnet-5-6` and `claude-opus-5-6` |
 
 The ports are each server's default. `<host>` is the machine's name or IPv4 address, never `localhost`: inside a container, `localhost` is the container itself. If a server ignores the JSON request, a small model may answer the triage hint in the wrong form, and Berite shows "The model's answer wasn't valid."
 
@@ -121,8 +122,24 @@ BERITE_AI_API_KEY=<your key>
 
 Only the worker gets the key, and Berite never logs it or shows it. A hosted model costs money per token: set a [monthly cap](#the-monthly-cap) that fits your budget.
 
+### Claude
+
+Set `BERITE_AI_API=anthropic`, so Berite sends `POST <base URL>/messages` in the format of [Claude's Messages API](https://platform.claude.com/docs/en/api/messages/create). Create a key in the [Claude Console](https://platform.claude.com/keys/api-keys), scoped to one workspace, and pick a [model](https://platform.claude.com/docs/en/about-claude/models/overview):
+
+```sh
+BERITE_AI_API=anthropic
+BERITE_AI_BASE_URL=https://api.anthropic.com/v1
+BERITE_AI_MODEL=claude-haiku-5-5
+BERITE_AI_API_KEY=<your key>
+```
+
+For the triage hint, Claude gets the answer's JSON schema and keeps to it. Two things differ from other models:
+
+- **Claude can decline a finding.** Its safety rules may refuse security questions. Berite then shows "The model declined to answer about this finding." and keeps no part of the answer.
+- **Its thinking counts.** An answer may use 4,096 tokens, and those Claude spends on thinking are among them and in the monthly cap. In our tests on one short finding, an answer used 80 to 520.
+
 !!! warning "Not verified yet"
-    We tested AI assist with a local Ollama only. The other servers in the table use the same API but weren't tried, and the `https://` path through `ai-proxy` was tested against a local stand-in, not a hosted service.
+    We tested AI assist with a local Ollama and with Claude, also through `ai-proxy`. Claude never declined a finding in our tests, so that message was only tested against a stand-in. The other servers in the table weren't tried.
 
 ## Turn it off
 
@@ -166,5 +183,6 @@ A failed request says why in the app, after **No answer.** Berite never retries 
 | "This month's AI token cap is reached (BERITE_AI_MONTHLY_TOKENS). It resets on the 1st (UTC)." | The [monthly cap](#the-monthly-cap) is used up. | Wait for the 1st, or raise `BERITE_AI_MONTHLY_TOKENS` and run `docker compose up -d`. |
 | The answer is still waiting after a minute or more | The worker asks one request at a time, so yours may wait behind another. A model on a CPU, or one loading for the first time, can take minutes. | Wait. In our tests, a small model on Ollama answered in 2 to 6 seconds, plus 10 to 30 seconds when it was loaded for the first time. |
 | "The model didn't answer in time (BERITE_AI_TIMEOUT)." | It took longer than `BERITE_AI_TIMEOUT` (default `180s`). | Raise `BERITE_AI_TIMEOUT`, under `1h`, or use a faster model. |
+| "The model declined to answer about this finding." | Claude's safety rules refused the request. | Read the finding yourself, or use another model. Asking again rarely helps. |
 | "The model's answer wasn't valid." | The answer didn't have the expected form. A triage hint must be one JSON object with a verdict and a reason; small models sometimes get it wrong. | Select **Ask again**. If it keeps failing, use a larger model, or one whose server supports JSON output. |
 | "Berite couldn't reach the AI endpoint." | `ai-proxy` isn't running (the `ai` profile is off), the address is wrong, or the model server doesn't accept connections from Berite's containers. | Check `COMPOSE_PROFILES` and `BERITE_AI_BASE_URL`, and that the model server listens on an address other than `127.0.0.1`. |

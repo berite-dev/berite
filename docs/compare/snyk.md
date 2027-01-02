@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-19
+revision_date: 2027-01-02
 ---
 
 # Snyk
@@ -33,7 +33,7 @@ Berite is a free, self-hosted application security platform under the AGPL-3.0. 
 - **Sandboxed Scanners:** every scanner runs in its own container with a read-only file system and no Linux capabilities. Code, dependency, secret, license and image scans get [no network at all](../run/security.md#the-scanner-sandbox).
 - **Air-Gapped Installs:** scanners use vulnerability data downloaded ahead of time. You can stop the download and [copy the data in by hand](../run/vulnerability-data.md#air-gapped-installs).
 - **One List From Many Scanners:** Berite runs [well-known open-source scanners](../use/checks.md) and keeps one finding when several report the same problem, with every scanner listed as a [source](../use/findings.md).
-- **AI With Your Own Model:** [AI assist](../use/ai-assist.md) explains findings and suggests fixes with any OpenAI-compatible endpoint, including a model server on your own network. It is off until your administrator turns it on.
+- **AI With Your Own Model:** [AI assist](../use/ai-assist.md) explains findings and suggests fixes with any OpenAI-compatible endpoint or the Claude API, including a model server on your own network. It is off until your administrator turns it on.
 - **Gitea and Forgejo Too:** Berite connects to Gitea and Forgejo directly, like GitHub and GitLab: a webhook, a commit status and one summary comment, with no pipeline step per repository ([Repositories and pull requests](../use/repositories/index.md)). Snyk connects to GitHub, GitLab, Bitbucket and Azure Repos ([SCM integrations](https://docs.snyk.io/developer-tools/integrations/scm-integrations/organization-level-integrations)), and the Snyk CLI also runs in any CI, Gitea and Forgejo Actions included ([CI/CD](https://docs.snyk.io/developer-tools/snyk-ci-cd-integrations)).
 - **Open Formats In and Out:** findings export as SARIF and packages as CycloneDX or SPDX ([Exports](../use/exports.md)). Berite imports SARIF from other tools, SBOMs and VEX statements ([Imports](../api/imports.md)).
 - **No Paid Tiers or Seat Counts:** all of Berite is under the [GNU AGPL v3.0](../index.md#self-hosted), with no closed or paid-only features and nothing counted per developer.

@@ -1,5 +1,5 @@
 ---
-revision_date: 2026-12-28
+revision_date: 2027-01-02
 ---
 
 # Findings
@@ -379,7 +379,7 @@ The call is all or nothing. After any of these errors, no finding has changed:
 
 ## AI assist
 
-When [AI assist](../run/configuration.md#ai-assist) is on, a model you run or choose can explain a finding, suggest a fix or give a triage hint. Berite sends one request per action to your OpenAI-compatible endpoint, with secrets masked first. The answer is a suggestion only: it never changes the finding's status or triage.
+When [AI assist](../run/configuration.md#ai-assist) is on, a model you run or choose can explain a finding, suggest a fix or give a triage hint. Berite sends one request per action to your endpoint, with secrets masked first. The answer is a suggestion only: it never changes the finding's status or triage.
 
 ### Ask
 
@@ -438,7 +438,8 @@ curl -s -X POST -H "$auth" http://127.0.0.1:8080/v1/findings/38/ai/triage
 |---|---|
 | `timeout` | No answer within `BERITE_AI_TIMEOUT` |
 | `unreachable` | Berite couldn't connect to the endpoint |
-| `endpoint_error` | The endpoint answered with an error, or not as an OpenAI-compatible API |
+| `endpoint_error` | The endpoint answered with an error, or not as the API in `BERITE_AI_API` |
+| `refused` | The model declined to answer about this finding. Only the Claude API reports this |
 | `invalid_answer` | The answer didn't follow the format. A triage answer must be the JSON object above; it isn't asked again |
 | `cap_reached` | This month's tokens (UTC) reached `BERITE_AI_MONTHLY_TOKENS` |
 | `off` | The worker has AI assist off |

@@ -654,6 +654,7 @@ services:
       # only here: the api and ai-proxy never get it.
       BERITE_AI_BASE_URL: ${BERITE_AI_BASE_URL:-}
       BERITE_AI_MODEL: ${BERITE_AI_MODEL:-}
+      BERITE_AI_API: ${BERITE_AI_API:-openai} # anthropic: BERITE_AI_BASE_URL speaks Claude's Messages API
       BERITE_AI_API_KEY: ${BERITE_AI_API_KEY:-}
       BERITE_AI_MONTHLY_TOKENS: ${BERITE_AI_MONTHLY_TOKENS:-1000000}
       BERITE_AI_TIMEOUT: ${BERITE_AI_TIMEOUT:-180s}
